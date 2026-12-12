@@ -27,8 +27,10 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.UnionType;
 import javax.lang.model.util.ElementFilter;
 import javax.tools.Diagnostic;
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
@@ -49,6 +51,7 @@ import org.checkerframework.framework.util.Heuristics;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.InternalUtils;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
 
@@ -83,6 +86,11 @@ public final class InterningVisitor extends BaseTypeVisitor<InterningAnnotatedTy
    */
   private final @Nullable DeclaredType typeToCheck = typeToCheck();
 
+  /** The javac type utilities, which determine whether one type can be cast to another. */
+  private final com.sun.tools.javac.code.Types javacTypes =
+      com.sun.tools.javac.code.Types.instance(
+          InternalUtils.getJavacContext(checker.getProcessingEnvironment()));
+
   /** The Comparable.compareTo method. */
   private final ExecutableElement comparableCompareTo =
       TreeUtils.getMethod(
@@ -98,9 +106,11 @@ public final class InterningVisitor extends BaseTypeVisitor<InterningAnnotatedTy
   }
 
   /**
-   * Returns true if interning should be verified for the input expression. By default, all classes
-   * are checked for interning unless {@code -Acheckclass} is specified.
+   * Returns true if interning should be verified for the input expression: that is, true unless
+   * {@code -Acheckclass} is specified and the expression's value cannot be an instance of the
+   * specified class.
    *
+   * @param tree an expression
    * @return true if interning should be verified for the input expression
    * @see <a href="https://checkerframework.org/manual/#interning-checks">What the Interning Checker
    *     checks</a>
@@ -110,8 +120,7 @@ public final class InterningVisitor extends BaseTypeVisitor<InterningAnnotatedTy
       return true;
     }
 
-    TypeMirror type = TreeUtils.typeOf(tree);
-    return types.isSubtype(type, typeToCheck) || types.isSubtype(typeToCheck, type);
+    return TypesUtils.canAlias(TreeUtils.typeOf(tree), typeToCheck, javacTypes);
   }
 
   /** Checks comparison operators, == and !=, for INTERNING violations. */
@@ -143,33 +152,9 @@ public final class InterningVisitor extends BaseTypeVisitor<InterningAnnotatedTy
       return super.visitBinary(tree, p);
     }
 
-    // If shouldCheckExpression returns true for either the LHS or RHS,
-    // this method proceeds with the interning check.
-
-    // Justification: Consider the following scenario:
-
-    // interface I { ... }
-    // class A { ... }
-    // class B extends A implements I { ... }
-    // ...
-    // I i;
-    // A a;
-    // ...
-    // if (a == i) { ... }
-
-    // The Java compiler does not issue a compilation error for the (a == i) comparison because,
-    // even though A does not implement I, 'a' could be assigned an instance of B, and B does
-    // implement I (note that the compiler does not need to know about the existence of B
-    // in order to assume this).
-
-    // Now suppose the user passes -AcheckClass=A on the command-line.
-    // I is not a subtype or supertype of A, so shouldCheckExpression will not return true for
-    // I.
-    // But the interning check must be performed, given the argument above.  Therefore if
-    // shouldCheckExpression returns true for either the LHS or the RHS, this method proceeds
-    // with the interning check.
-
-    if (!shouldCheckExpression(leftOp) && !shouldCheckExpression(rightOp)) {
+    // Check the comparison only if each operand's value might be an instance of the class to check;
+    // otherwise, the comparison cannot compare two instances of that class.
+    if (!shouldCheckExpression(leftOp) || !shouldCheckExpression(rightOp)) {
       return super.visitBinary(tree, p);
     }
 
@@ -867,11 +852,42 @@ public final class InterningVisitor extends BaseTypeVisitor<InterningAnnotatedTy
       // Maybe a type variable or wildcard had no upper bound
       return false;
     }
+    return classIsAnnotated(tm);
+  }
 
+  /**
+   * Returns true if the declaration of the type, or of its concrete upper bound, has an @Interned
+   * annotation. For an intersection type, returns true if the declaration of any of its bounds has
+   * an @Interned annotation, because every value of the intersection type is a value of each bound.
+   * For a union type, returns true if the declaration of every alternative has an @Interned
+   * annotation, because a value of the union type is a value of just one alternative.
+   *
+   * @param tm a type
+   * @return true if the type's declaration has an @Interned annotation
+   */
+  private boolean classIsAnnotated(TypeMirror tm) {
     tm = TypesUtils.findConcreteUpperBound(tm);
     if (tm == null || tm.getKind() == TypeKind.ARRAY) {
       // Bound of a wildcard might be null
       return false;
+    }
+
+    if (tm.getKind() == TypeKind.INTERSECTION) {
+      for (TypeMirror bound : ((IntersectionType) tm).getBounds()) {
+        if (classIsAnnotated(bound)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    if (tm.getKind() == TypeKind.UNION) {
+      for (TypeMirror alternative : ((UnionType) tm).getAlternatives()) {
+        if (!classIsAnnotated(alternative)) {
+          return false;
+        }
+      }
+      return true;
     }
 
     if (tm.getKind() != TypeKind.DECLARED) {
