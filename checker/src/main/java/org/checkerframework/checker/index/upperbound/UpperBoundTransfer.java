@@ -29,6 +29,7 @@ import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
 import org.checkerframework.dataflow.cfg.node.AssignmentNode;
+import org.checkerframework.dataflow.cfg.node.BinaryOperationNode;
 import org.checkerframework.dataflow.cfg.node.CaseNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.IntegerLiteralNode;
@@ -38,7 +39,9 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NumericalAdditionNode;
 import org.checkerframework.dataflow.cfg.node.NumericalMultiplicationNode;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
+import org.checkerframework.dataflow.cfg.node.TernaryExpressionNode;
 import org.checkerframework.dataflow.cfg.node.TypeCastNode;
+import org.checkerframework.dataflow.cfg.node.UnaryOperationNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
@@ -132,6 +135,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   private final ExecutableElement stringLengthMethod;
 
   /**
+   * The assignment whose array dimension {@link #visitAssignment} is relating to the length of the
+   * assigned array, or null if it is not doing so. When this is non-null, the refinements that
+   * {@link #propagateToOperands} makes hold when this assignment completes, rather than when an
+   * enclosing comparison completes (see {@link #nodesWithValueWhenRefined}).
+   */
+  private @Nullable AssignmentNode arrayDimensionAssignment = null;
+
+  /**
    * Creates a new UpperBoundTransfer.
    *
    * @param analysis the analysis for this transfer function
@@ -153,11 +164,18 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * Case 1: Refine the type of expressions used as an array dimension to be less than the length of
    * the array to which the new array is assigned. For example, in "int[] array = new int[expr];",
    * the type of expr is @LTEqLengthOf("array").
+   *
+   * <p>Also discards the bound of a value that is stored into a {@code float} (see {@link
+   * #discardBoundOfFloat}).
    */
   @Override
   public TransferResult<CFValue, CFStore> visitAssignment(
       AssignmentNode node, TransferInput<CFValue, CFStore> in) {
     TransferResult<CFValue, CFStore> result = super.visitAssignment(node, in);
+
+    if (TypeKindUtils.primitiveOrBoxedToTypeKind(node.getTarget().getType()) == TypeKind.FLOAT) {
+      return discardBoundOfFloat(node, result);
+    }
 
     Node expNode = node.getExpression();
 
@@ -186,9 +204,51 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
       JavaExpression dimExpr = JavaExpression.fromNode(dim);
       insertRefinedQualifier(result.getRegularStore(), dimExpr, combined);
-      propagateToOperands(newInfo, dim, in, result.getRegularStore());
+      // The refinements of the operands of `dim` hold when `node` completes.  Code that is
+      // evaluated later, as `i = 0` in `sink(a = new int[i + 1], a[i], i = 0)`, does not matter.
+      arrayDimensionAssignment = node;
+      try {
+        propagateToOperands(newInfo, dim, in, result.getRegularStore());
+      } finally {
+        arrayDimensionAssignment = null;
+      }
     }
     return result;
+  }
+
+  /**
+   * Given the result of the transfer function for an assignment to a {@code float} (or {@code
+   * Float}), returns a result in which neither the assignment nor its target has a {@link
+   * LessThanLengthOf} or polymorphic qualifier. The Upper Bound Checker gives a {@code float} that
+   * is converted from an integral value the type of that value, but rounding might make the {@code
+   * float} greater than the integral value, so the bound might not hold for the {@code float}. If
+   * {@code n} is 67108870 and has type {@code @LTLengthOf("a")}, and {@code a.length} is 67108871,
+   * then after {@code float f = n}, {@code f} is 67108872.0f. A later conversion to {@code double},
+   * as in {@code double d = f}, would otherwise carry the invalid bound to a variable that {@link
+   * #mightBeRoundedToFloat} cannot recognize. A literal qualifier is kept, because {@link
+   * UpperBoundAnnotatedTypeFactory#getWidenedAnnotations} discards it if rounding changes it.
+   *
+   * @param node an assignment whose target has type {@code float} or {@code Float}
+   * @param result the result of the transfer function for {@code node}
+   * @return {@code result}, without the bound of the assigned value
+   */
+  private TransferResult<CFValue, CFStore> discardBoundOfFloat(
+      AssignmentNode node, TransferResult<CFValue, CFStore> result) {
+    QualifierHierarchy hierarchy = analysis.getTypeFactory().getQualifierHierarchy();
+    UBQualifier qualifier = getUBQualifier(hierarchy, result.getResultValue());
+    if (!qualifier.isLessThanLengthQualifier() && !qualifier.isPoly()) {
+      return result;
+    }
+    JavaExpression target = JavaExpression.fromNode(node.getTarget());
+    if (CFAbstractStore.canInsertJavaExpression(target)) {
+      if (result.containsTwoStores()) {
+        result.getThenStore().replaceValue(target, atypeFactory.UNKNOWN);
+        result.getElseStore().replaceValue(target, atypeFactory.UNKNOWN);
+      } else {
+        result.getRegularStore().replaceValue(target, atypeFactory.UNKNOWN);
+      }
+    }
+    return recreateTransferResult(atypeFactory.UNKNOWN, result);
   }
 
   /**
@@ -328,13 +388,17 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * this method uses only the compile-time constant value of {@code offsetNode}, if there is one,
    * and otherwise returns UNKNOWN.
    *
+   * <p>If {@link #arrayDimensionAssignment} is non-null, then the qualifier will be inserted after
+   * that assignment completes instead (see {@link #nodesWithValueWhenRefined}).
+   *
    * @param qualifier the qualifier to offset
    * @param offsetNode a node in an operand of a comparison, whose value is the offset
    * @param op '+' to add the value of {@code offsetNode}, or '-' to subtract it
    * @return {@code qualifier} plus or minus the value of {@code offsetNode}
    */
   private UBQualifier offsetByComparedNode(UBQualifier qualifier, Node offsetNode, char op) {
-    if (keepsValueUntilComparisonCompletes(offsetNode)
+    // Like keepsValueUntilComparisonCompletes, but as of when the refinements hold.
+    if (nodesWithValueWhenRefined(offsetNode).contains(withoutValuePreservingWidening(offsetNode))
         && JavaExpression.fromNode(offsetNode).isDeterministic(atypeFactory)) {
       return op == '+'
           ? qualifier.plusOffset(offsetNode, atypeFactory)
@@ -403,13 +467,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       AnnotationMirror smallerAnno,
       CFStore store,
       TransferInput<CFValue, CFStore> in) {
-    // If evaluating `smaller` might change the value of `larger`, as in `arr.length > (i =
-    // clear())` where `clear()` reassigns `arr`, then `largerAnno` and the qualifiers derived from
-    // it might not hold after the comparison.
-    if (mayBeChangedByLaterOperand(larger)) {
-      return;
-    }
     // larger > smaller
+    // `largerAnno` describes the value of `larger` when it was evaluated.  Evaluating `smaller`
+    // might change an expression that it mentions, as in `arr.length > (i = clear())` where
+    // `clear()` reassigns `arr`; qualifierWhenComparisonCompletes omits such bounds.  A change to
+    // `larger` itself does not matter, as in `limit > i + (limit = 0)`:  only `smaller` is refined.
     UBQualifier largerQual = qualifierWhenComparisonCompletes(largerAnno, larger);
     // larger + 1 >= smaller, if both are integral
     UBQualifier largerQualPlus1 = largerQual.plusOffset(1);
@@ -425,11 +487,30 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // widening conversion, such as the one that converts an integral operand to the type of the
       // comparison.
       TypeMirror largerType = JavaExpression.fromNode(larger).getType();
+      // A bound such as @LTLengthOf("a") holds for every value that is less than a value that
+      // satisfies it, but a literal or polymorphic qualifier does not: a literal qualifier denotes
+      // an exact value.  As in the integral case, where `largerQualPlus1` is UNKNOWN for such a
+      // qualifier, use only a LessThanLengthOf qualifier.
+      UBQualifier largerBound =
+          largerQual.isLessThanLengthQualifier() ? largerQual : UpperBoundUnknownQualifier.UNKNOWN;
       UBQualifier integralBound =
-          TypesUtils.isFloatingPoint(largerType) ? largerQual : largerQualPlus1;
+          TypesUtils.isFloatingPoint(largerType) ? largerBound : largerQualPlus1;
+      // In a `double` comparison, an expression whose value was rounded to a `float` to compute
+      // the value of `smaller`, such as `i` in `limit > (f = i)`, does not have the compared value,
+      // but `larger` was not rounded to a `float`.  If `limit` is 16777216.5, then `limit > (f =
+      // i)` is true for `i` equal to 16777217, because `f` is 16777216.0f.  A `float` expression
+      // has
+      // the compared value, because converting a `float` to a `double` is exact.
+      boolean smallerMightBeRoundedToFloat =
+          isDoubleComparison(larger, smaller) && mightBeRoundedToFloat(smaller);
       for (Node internal : nodesWithValueOf(smaller)) {
         JavaExpression expr = JavaExpression.fromNode(internal);
-        UBQualifier bound = TypesUtils.isFloatingPoint(expr.getType()) ? largerQual : integralBound;
+        if (smallerMightBeRoundedToFloat
+            && TypeKindUtils.primitiveOrBoxedToTypeKind(expr.getType()) != TypeKind.FLOAT) {
+          continue;
+        }
+        UBQualifier bound =
+            TypesUtils.isFloatingPoint(expr.getType()) ? largerBound : integralBound;
         insertRefinedQualifier(store, expr, rightQualifier.combineFacts(bound));
       }
       // nodesWithValueOf omits an integral value that a conversion rounds, such as `i` in
@@ -458,44 +539,6 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
     UBQualifier refinedRight = rightQualifier.combineFacts(largerQualPlus1);
     insertRefinedQualifierForComparedNode(store, smaller, refinedRight);
-  }
-
-  /**
-   * Returns true if the value of {@code operand}, an operand of a numerical comparison, might have
-   * been rounded to a {@code float} before the comparison converts it to the type of the
-   * comparison: that is, if {@code operand} has type {@code float} or {@code Float}, or if it is an
-   * assignment, conversion, or cast and the value that it assigns or converts might have been
-   * rounded to a {@code float}. For example, the value of {@code d = (f = n)} for a {@code double}
-   * {@code d} and a {@code float} {@code f} might have been rounded to a {@code float}, but the
-   * value of {@code d = i} for an {@code int} {@code i} was not. The conversion that the comparison
-   * itself performs, such as that of {@code a.length} in {@code f < a.length}, does not count: it
-   * converts both operands in the same monotonic way.
-   *
-   * @param operand an operand of a numerical comparison
-   * @return true if the value of {@code operand} might have been rounded to a {@code float} before
-   *     the comparison
-   */
-  private static boolean mightBeRoundedToFloat(Node operand) {
-    Node node = operand;
-    while (node instanceof WideningConversionNode widening) {
-      node = widening.getOperand();
-    }
-    while (true) {
-      if (TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType()) == TypeKind.FLOAT) {
-        return true;
-      }
-      if (node instanceof AssignmentNode assignment) {
-        node = assignment.getExpression();
-      } else if (node instanceof WideningConversionNode widening) {
-        node = widening.getOperand();
-      } else if (node instanceof NarrowingConversionNode narrowing) {
-        node = narrowing.getOperand();
-      } else if (node instanceof TypeCastNode cast) {
-        node = cast.getOperand();
-      } else {
-        return false;
-      }
-    }
   }
 
   /**
@@ -554,12 +597,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (isFloatingPointComparison(left, right)) {
       return;
     }
-    // If evaluating `right` might change the value of `left`, as in `arr.length >= (i = clear())`
-    // where `clear()` reassigns `arr`, then `leftAnno` and the qualifiers derived from it might not
-    // hold after the comparison.
-    if (mayBeChangedByLaterOperand(left)) {
-      return;
-    }
+    // As in refineGT, qualifierWhenComparisonCompletes omits the bounds of `leftAnno` that
+    // evaluating `right` might invalidate, as in `arr.length >= (i = clear())` where `clear()`
+    // reassigns `arr`.
     UBQualifier leftQualifier = qualifierWhenComparisonCompletes(leftAnno, left);
     // `right` might be the left operand of the comparison, so its own qualifier might not hold when
     // the comparison completes either.
@@ -640,7 +680,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (!(qualifier instanceof LessThanLengthOf ltl)) {
       return qualifier;
     }
-    Predicate<JavaExpression> mayChange = mayChangeBeforeComparisonCompletes(node);
+    // The qualifier of an arithmetic operation is computed from the qualifiers of its operands,
+    // which describe the values that the operands' expressions had when the operands were
+    // evaluated.  So consider the writes after the first operand is evaluated, as in `a.length -
+    // reset()` where `reset()` reassigns `a`.
+    Predicate<JavaExpression> mayChange =
+        mayChangeBeforeComparisonCompletes(firstEvaluatedOperand(node));
     if (mayChange == null) {
       return qualifier;
     }
@@ -653,6 +698,42 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // Conservatively assume that an expression that cannot be parsed might change.
       return je == null || mayChange.test(je);
     });
+  }
+
+  /**
+   * Returns a node that is evaluated, when {@code node} is evaluated, no later than any node whose
+   * qualifier the qualifier of {@code node} is computed from. Looks through assignments, casts,
+   * conversions, and unary operations to their operands, through binary operations to their left
+   * operands, and through conditional expressions to their conditions. For example, returns {@code
+   * a.length} for {@code (i = a.length - reset())}, and returns {@code flag} for {@code (flag ? x :
+   * y)}. A conditional expression's condition does not contribute to the conditional expression's
+   * qualifier, but the condition is evaluated before either branch, so the writes after the
+   * condition include the writes after each branch.
+   *
+   * @param node a node
+   * @return a node that is evaluated, when {@code node} is evaluated, no later than any node whose
+   *     qualifier the qualifier of {@code node} is computed from
+   */
+  private static Node firstEvaluatedOperand(Node node) {
+    while (true) {
+      if (node instanceof AssignmentNode assignment) {
+        node = assignment.getExpression();
+      } else if (node instanceof TypeCastNode cast) {
+        node = cast.getOperand();
+      } else if (node instanceof WideningConversionNode widening) {
+        node = widening.getOperand();
+      } else if (node instanceof NarrowingConversionNode narrowing) {
+        node = narrowing.getOperand();
+      } else if (node instanceof UnaryOperationNode unary) {
+        node = unary.getOperand();
+      } else if (node instanceof BinaryOperationNode binary) {
+        node = binary.getLeftOperand();
+      } else if (node instanceof TernaryExpressionNode ternary) {
+        node = ternary.getConditionOperand();
+      } else {
+        return node;
+      }
+    }
   }
 
   /**
@@ -1256,16 +1337,33 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Inserts {@code qual} into {@code store}, as {@link #insertRefinedQualifier} does, for each
    * expression that has the value of {@code node} when the comparison that contains {@code node}
-   * completes (see {@link #nodesWithValueOf}).
+   * completes, or when {@link #arrayDimensionAssignment} completes if it is non-null (see {@link
+   * #nodesWithValueWhenRefined}).
    *
    * @param store a store, which this method side-effects
    * @param node a node in an operand of a comparison
    * @param qual the refined qualifier of each expression that has the value of {@code node}
    */
   private void insertRefinedQualifierForComparedNode(CFStore store, Node node, UBQualifier qual) {
-    for (Node internal : nodesWithValueOf(node)) {
+    for (Node internal : nodesWithValueWhenRefined(node)) {
       insertRefinedQualifier(store, JavaExpression.fromNode(internal), qual);
     }
+  }
+
+  /**
+   * Returns the nodes that have the value of the given node when the refinements that this transfer
+   * function is making hold: when {@link #arrayDimensionAssignment} completes if it is non-null
+   * (see {@link #nodesWithValueOfWhenAssignmentCompletes}), and otherwise when the comparison that
+   * contains the node completes (see {@link #nodesWithValueOf}).
+   *
+   * @param node a node in an operand of a comparison, or in the right-hand side of {@link
+   *     #arrayDimensionAssignment} if it is non-null
+   * @return the nodes that have the value of {@code node} when the refinements hold
+   */
+  private List<Node> nodesWithValueWhenRefined(Node node) {
+    return arrayDimensionAssignment == null
+        ? nodesWithValueOf(node)
+        : nodesWithValueOfWhenAssignmentCompletes(node, arrayDimensionAssignment);
   }
 
   /**
@@ -1357,11 +1455,16 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     // TODO: This cannot be done in strengthenAnnotationOfEqualTo, because that does not provide
     // transfer input.
     List<Node> caseNodes = n.getCaseOperands();
+    // The then store holds if the selector matches any one of the labels, so the refinement for
+    // one label does not hold for the case body if the case has several labels. For example, in
+    // `switch (a.length - j)`, the labels of `case 0, 1` give `j <= a.length` and `j < a.length`,
+    // but only the first holds if the selector is 0.
+    if (caseNodes.size() != 1) {
+      return result;
+    }
     AssignmentNode assign = n.getSwitchOperand();
     Node switchNode = assign.getExpression();
-    for (Node caseNode : caseNodes) {
-      refineSubtrahendWithOffset(switchNode, caseNode, false, in, result.getThenStore());
-    }
+    refineSubtrahendWithOffset(switchNode, caseNodes.get(0), false, in, result.getThenStore());
     return result;
   }
 

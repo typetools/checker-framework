@@ -131,6 +131,17 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  // Widening `f` to `double` in a separate statement also keeps the value that rounding gave it.
+  void greaterThanRoundedFloatInDoubleVariable(int[] a, @LTLengthOf("#1") int n, int i) {
+    float f = n;
+    double d = f;
+    double e;
+    if (d > (e = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
   void greaterThanRoundedFloatCastToDouble(int[] a, @LTLengthOf("#1") int n, int i) {
     float f;
     double e;
@@ -152,6 +163,19 @@ public class FloatingPointUpperBoundRounding {
       @LTLengthOf("a") int j = i;
       // :: error: (assignment)
       @LTLengthOf(value = "a", offset = "1") int k = i;
+    }
+  }
+
+  // `limit > (f = i)` does not imply that `i` is less than `limit`, because rounding might make `f`
+  // less than `i`.  If `n` is 16777216, `limit` is 16777216.5, `i` is 16777217, and `a.length` is
+  // 16777217, then `f` is 16777216.0f, so `limit > (f = i)` is true, but `i` is not less than
+  // `a.length`.
+  void greaterThanFractionalRoundedFloat(int[] a, @LTLengthOf("#1") int n, int i) {
+    double limit = n + 0.5;
+    float f;
+    if (limit > (f = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
     }
   }
 

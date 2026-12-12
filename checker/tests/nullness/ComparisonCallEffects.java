@@ -93,6 +93,33 @@ public class ComparisonCallEffects {
     }
   }
 
+  // Java does not evaluate the arm of a conditional expression that a constant condition does not
+  // select.
+  void constantConditionalUnselectedArm() {
+    if (item == token(DEBUG ? clear() : false)) {
+      item.toString();
+    }
+    if (item == token(!DEBUG ? false : clear())) {
+      item.toString();
+    }
+  }
+
+  // Java evaluates the arm of a conditional expression that a constant condition selects.
+  void constantConditionalSelectedArm() {
+    if (item == token(!DEBUG ? clear() : false)) {
+      // :: error: [dereference.of.nullable]
+      item.toString();
+    }
+  }
+
+  // Java might evaluate either arm of a conditional expression whose condition is not a constant.
+  void conditionalEitherArm(boolean b) {
+    if (item == token(b ? false : clear())) {
+      // :: error: [dereference.of.nullable]
+      item.toString();
+    }
+  }
+
   // A call that side-effects `this.item` might change it after the left operand reads it.
   void sideEffectsOnlySameField() {
     if (item == clearItem()) {
@@ -191,6 +218,34 @@ public class ComparisonCallEffects {
   void freshArrayLength() {
     if (lookup(new int[1].length) != null) {
       lookup(new int[1].length).toString();
+    }
+  }
+
+  @Pure
+  static @Nullable Object lookupArray(int[] a) {
+    return (System.identityHashCode(a) & 1) == 0 ? "" : null;
+  }
+
+  // Each evaluation of `new int[1]` creates a different array.
+  void freshArrayIdentity() {
+    if (lookupArray(new int[1]) != null) {
+      // :: error: [dereference.of.nullable]
+      lookupArray(new int[1]).toString();
+    }
+  }
+
+  // An element of a fresh array depends only on the initializers and the index.
+  void freshArrayElement() {
+    if (lookup(new int[] {1}[0]) != null) {
+      lookup(new int[] {1}[0]).toString();
+    }
+  }
+
+  // The right operand changes an initializer of the array in the left operand.
+  void freshArrayElementChangedInitializer(int n) {
+    if (lookup(new int[] {n}[0]) == nonNull(n = 1)) {
+      // :: error: [dereference.of.nullable]
+      lookup(new int[] {n}[0]).toString();
     }
   }
 

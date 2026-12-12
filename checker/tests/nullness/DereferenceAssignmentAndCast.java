@@ -73,6 +73,25 @@ public class DereferenceAssignmentAndCast {
     y.toString();
   }
 
+  static void sink(int i, int j, @Nullable Object o) {}
+
+  // The dereference makes `o` non-null until the third argument reassigns it.
+  void laterArgumentAssignsAfterDereferenceOfCast(@Nullable Object o) {
+    // :: error: [dereference.of.nullable]
+    sink(((String) o).length(), o.hashCode(), o = null);
+    // :: error: [dereference.of.nullable]
+    o.toString();
+  }
+
+  // The dereference makes `s` and `t` non-null until the third argument reassigns `t`.
+  void laterArgumentAssignsAfterDereferenceOfAssignment(@Nullable String s, @Nullable String t) {
+    // :: error: [dereference.of.nullable]
+    sink((s = t).length(), t.hashCode(), t = null);
+    s.toString();
+    // :: error: [dereference.of.nullable]
+    t.toString();
+  }
+
   // The index reassigns `b`, so `b` is not non-null after the array access.
   void arrayAccessIndexAssigns(String @Nullable [] a, String @Nullable [] b) {
     // :: error: [accessing.nullable]

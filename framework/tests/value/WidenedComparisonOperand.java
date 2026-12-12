@@ -125,6 +125,25 @@ public class WidenedComparisonOperand {
     }
   }
 
+  void intRangeComparedToFloatZero(@IntRange(from = -20000000, to = 20000000) int i) {
+    if (i > 0f) {
+      // Rounding to float might change `i`, but not its sign.
+      @IntRange(from = 1, to = 20000000) int j = i;
+    } else {
+      @IntRange(from = -20000000, to = 0) int k = i;
+    }
+  }
+
+  void floatVariableFromLargeIntVal(@IntVal(16777217) int i) {
+    float f = i;
+    if (f > 0d) {
+      // `f` is 16777216f, so this branch is reachable.
+      @DoubleVal(16777216) float ok = f;
+      // :: error: (assignment)
+      @DoubleVal(0) float wrong = f;
+    }
+  }
+
   void floatVariableFromSmallInt(
       @IntRange(from = 0, to = 100) int i, @IntRange(from = 0, to = 1000) int j) {
     float f = i;

@@ -82,12 +82,47 @@ public class SameLenComparisonChangesOperand {
     }
   }
 
+  // The access `c[k]` is safe only because the comparison makes `e` the same length as `c`.
   void unchangedNameInType(int[] a, int[] b, int[] d) {
     int[] c = a;
-    if (a.length == keepSecond(d = new int[0], b).length) {
-      for (int k = 0; k < a.length; k++) {
+    int[] e;
+    if (a.length == (e = keepSecond(d = new int[0], b)).length) {
+      for (int k = 0; k < e.length; k++) {
         c[k] = 0;
       }
+    }
+  }
+
+  int[] field = new int[0];
+
+  // Not side-effect-free.
+  int[] resetAndReturn(int[] b) {
+    field = new int[0];
+    return b;
+  }
+
+  // The call reassigns `field` after the left operand reads it.  The type of the left operand names
+  // `saved`, which still has the length of the array that was compared.
+  void overwrittenOperandKeepsUnchangedName(int[] b) {
+    int[] saved = field;
+    int[] e;
+    if (field.length == (e = resetAndReturn(b)).length) {
+      for (int k = 0; k < e.length; k++) {
+        saved[k] = 0;
+        // :: error: (array.access.unsafe.high)
+        field[k] = 0;
+      }
+    }
+  }
+
+  // The right operand reassigns `field`, so the comparison does not relate `field` to `c`.  But
+  // `saved` still has the length of the array that `field` referred to when it was compared.
+  void overwrittenOperandKeepsOtherNames(int[] b, int[] c) {
+    int[] saved = this.field;
+    if (this.field.length == (c = resetAndReturn(b)).length) {
+      int @SameLen("c") [] x = saved;
+      // :: error: [assignment]
+      int @SameLen("this.field") [] y = c;
     }
   }
 
@@ -158,6 +193,17 @@ public class SameLenComparisonChangesOperand {
   <T extends Integer> void unchangedByToStringOfTypeVariable(Box box, T i, String s) {
     if (("p" + i).length() == (s = setText(box, "abc")).length()) {
       String u = "p" + i;
+      for (int k = 0; k < u.length(); k++) {
+        s.charAt(k);
+      }
+    }
+  }
+
+  // Every value of `T` is a `String`, whose string conversion does not call a `toString()` method
+  // that might read the heap.
+  <T extends String> void unchangedByStringTypeVariable(Box box, T v, String s) {
+    if (("p" + v).length() == (s = setText(box, "abc")).length()) {
+      String u = "p" + v;
       for (int k = 0; k < u.length(); k++) {
         s.charAt(k);
       }

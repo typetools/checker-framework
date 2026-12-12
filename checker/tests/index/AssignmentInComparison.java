@@ -1,3 +1,4 @@
+import org.checkerframework.checker.index.qual.IndexOrHigh;
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.LessThan;
@@ -105,14 +106,33 @@ public class AssignmentInComparison {
   }
 
   // The right operand reassigns `limit`.  The compared value of `limit` is `a.length`, and the
-  // right operand does not reassign `a`, so `i < a.length` does hold.  But the Upper Bound Checker
-  // does not refine a comparison whose larger operand is changed by the other operand, so it does
-  // not learn that `i < a.length`.
+  // right operand does not reassign `a`, so `i < a.length` does hold.
   static void otherOperandReassignsLargerOperand(int[] a, @NonNegative int i) {
     int limit = a.length;
     if (limit > i + (limit = 0)) {
-      // :: error: [array.access.unsafe.high]
       int value = a[i];
+    }
+  }
+
+  static void otherOperandReassignsLargerOperandGTE(int[] a, @NonNegative int i) {
+    int limit = a.length - 1;
+    if (limit >= i + (limit = 0)) {
+      int value = a[i];
+    }
+  }
+
+  // `shrinkArr()` reassigns `arr` after the subtraction reads `arr.length`, so the comparison says
+  // nothing about the length of the new `arr`.
+  void minuendReassignedBySubtrahend(@NonNegative int i) {
+    if (arr.length - shrinkArr() > i) {
+      // :: error: [assignment]
+      @LTLengthOf("arr") int x = i;
+    }
+  }
+
+  void minuendUnchangedBySubtrahend(@NonNegative int i) {
+    if (arr.length - 1 > i) {
+      @LTLengthOf(value = "arr", offset = "1") int x = i;
     }
   }
 
@@ -208,6 +228,44 @@ public class AssignmentInComparison {
     if ((x = y) + deterministic() < a.length) {
       @LTLengthOf(value = "a", offset = "deterministic()")
       int w = x;
+    }
+  }
+
+  static void nondeterministicGreaterOperand(int n) {
+    int copy;
+    if (choose() > (copy = n)) {
+      // Another call to `choose()` might return a different value than the one compared to `copy`.
+      // :: error: [assignment]
+      @LessThan("choose()") int x = copy;
+    }
+  }
+
+  static void deterministicGreaterOperand(int n) {
+    int copy;
+    if (deterministic() > (copy = n)) {
+      @LessThan("deterministic()") int x = copy;
+    }
+  }
+
+  // If `limit` is 33554432.5 and `n` is 33554433, then `f` is 33554432.0f, so the comparison is
+  // true, but `n` is not less than `limit`.
+  static void roundedToFloatInDoubleComparison(double limit, int n) {
+    float f;
+    if (limit > (f = n)) {
+      // :: error: [assignment]
+      @LessThan("limit") int x = n;
+    }
+  }
+
+  // Evaluating the conditional expression writes nothing, so its value is the compared value.
+  static void conditionalGreaterOperand(
+      int[] a,
+      boolean flag,
+      @IndexOrHigh("#1") int x,
+      @IndexOrHigh("#1") int y,
+      @NonNegative int i) {
+    if (i < (flag ? x : y)) {
+      int value = a[i];
     }
   }
 
@@ -395,5 +453,27 @@ public class AssignmentInComparison {
       // :: error: [assignment]
       @LTLengthOf("a") int y = i;
     }
+  }
+
+  static void sink(int[] a, int x, int y) {}
+
+  // The dimension relates `i` to the length of `a` when the assignment to `a` completes.  The
+  // reassignment of `i` in a later argument does not matter, because the store accounts for it.
+  static void arrayDimensionOperandReassignedLater(@NonNegative int i) {
+    int[] a;
+    sink(a = new int[i + 1], a[i], i = 0);
+  }
+
+  @IntVal(1) int incrementF() {
+    f++;
+    return 1;
+  }
+
+  // `incrementF()` changes `this.f` after it is read for the dimension, so after the assignment
+  // `this.f` might be `a.length`.
+  void arrayDimensionOperandChangedInDimension() {
+    int[] a = new int[this.f + incrementF()];
+    // :: error: [array.access.unsafe.high]
+    int x = a[this.f];
   }
 }

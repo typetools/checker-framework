@@ -23,11 +23,12 @@ assignment node.  Its signature changed from
 to
 `processCommonAssignment(TransferInput, AssignmentNode assignment, Node lhs,
 Node rhs, S store, V rhsValue)`.
-A subclass that overrides the old signature must override the new one instead;
-`CFAbstractTransfer` no longer calls the old one.  New method
+If you override it, update your override to the new signature.  The old
+signature is deprecated and final, so an override of it does not compile;
+`visitAssignment` does not call it.  New method
 `CFAbstractTransfer.rhsMayRelocateTarget()` returns true if evaluating an
-assignment's right-hand side might change the location that its target
-denotes, as in `n.next = (n = o)`.
+assignment's right-hand side, or the write that the assignment performs, might
+change the location that its target denotes, as in `n.next = (n = o)`.
 
 Renamed `CFAbstractTransfer.splitAssignments()` to `nodesWithValueOf()`.  Its
 result omits each node that a store can hold a value for, or that is a unary or
@@ -55,6 +56,10 @@ subclass that needs its override to affect refinements must also override
 `insertValueForNodesWithValueOf()`, and insert values for the nodes that its
 `nodesWithValueOf()` returns.
 
+New method `CFAbstractTransfer.nodesWithValueOfWhenAssignmentCompletes()` is
+like `nodesWithValueOf()`, but for a fact that holds when an enclosing
+assignment completes rather than when an enclosing comparison completes.
+
 To refine an operand of a comparison, an override of
 `CFAbstractTransfer.strengthenAnnotationOfEqualTo` should call the new method
 `CFAbstractTransfer.insertValueForNodesWithValueOf`.
@@ -75,11 +80,19 @@ comparison's operands still have their values when the comparison completes:
   contains an expression that might change before the comparison completes.
 * `annotationChangedBeforeComparisonCompletes()` returns a reusable test that
   is equivalent to `containsExpressionChangedBeforeComparisonCompletes()`, or
-  null if no annotation of the operand can contain such an expression.
-* `sourcePath()` returns the path to the source tree that a node represents.
+  null if no annotation of the operand can contain such an expression.  If the
+  operand has no source path, the test cannot parse the expressions in an
+  annotation, so it treats every annotation that contains an expression as
+  changed.
+* `sourcePath()` returns the path to the source tree that a node represents,
+  or null if there is none, as for a node that the control flow graph
+  introduces.  A caller must check for null; a null result does not mean that
+  the node's value or the expressions in its annotations are unchanged.
 
 New method `CFAbstractTransfer.keepsValueUntilComparisonCompletes()` tells
-whether `nodesWithValueOf()` returns a node itself.
+whether `nodesWithValueOf()` returns a node itself.  New method
+`CFAbstractTransfer.withoutValuePreservingWidening()` returns a node without
+the value-preserving widening conversions that wrap it.
 
 `CFAbstractStore.canAlias()` is now final.  It calls the new method
 `CFAbstractAnalysis.canAlias()`, which calls the new method
@@ -89,6 +102,10 @@ whether `nodesWithValueOf()` returns a node itself.
 `CFAbstractTransfer.nodesWithValueOf()` looks through a cast that does not
 change the value of its operand, such as `(long) i`.  New method
 `CFAbstractTransfer.isValuePreservingCast()` returns true for such a cast.
+New method `CFAbstractTransfer.nodesWithValueOfWhereEvaluated()` is like
+`nodesWithValueOf()`, but it ignores the code that is evaluated after the node,
+for a refinement that holds where the node is evaluated, such as of the
+receiver of a field access.
 
 New methods in `JavaExpression`:
 
