@@ -1,6 +1,6 @@
 // Edge cases of `@SideEffectsOnly` checking that involve aliases of local variables: inherited
-// fields, conditional arrays, stores through call results, boxed array indexes, implicit enclosing
-// instances, and `catch` parameters.
+// fields and methods, conditional arrays, stores through call results, boxed array indexes and
+// dimensions, implicit enclosing instances, `catch` parameters, and `switch` selectors.
 
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
@@ -23,12 +23,53 @@ public class AliasedLocalSeonlyEdgeCases {
   static class Outer {
     int counter;
 
+    Cell cell;
+
+    @SideEffectsOnly("this")
+    void bumpOuter() {
+      counter++;
+    }
+
+    @Pure
+    Cell pick(Outer o) {
+      return o.cell;
+    }
+
     class Inner extends Outer {
       // `counter` is inherited, so it is `this.counter`, not `Outer.this.counter`.
       @SideEffectsOnly("this")
       void bumpInherited() {
         counter++;
         this.counter++;
+        super.counter++;
+      }
+
+      // An unqualified call to an inherited method is a call on `this`, not on `Outer.this`.
+      @SideEffectsOnly("this")
+      void callInherited() {
+        bumpOuter();
+        this.bumpOuter();
+      }
+
+      @SideEffectsOnly("Outer.this")
+      void callInheritedWithEnclosingInstancePermitted() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        bumpOuter();
+        Outer.this.bumpOuter();
+      }
+
+      @SideEffectsOnly("this.pick(Outer.this)")
+      void pickEnclosingInstance() {
+        Cell a = this.pick(Outer.this);
+        a.val++;
+      }
+
+      // `this.pick(this)` might be a different cell than `this.pick(Outer.this)`.
+      @SideEffectsOnly("this.pick(Outer.this)")
+      void pickThis() {
+        Cell a = this.pick(this);
+        // :: error: (purity.incorrect.sideeffectsonly)
+        a.val++;
       }
 
       @SideEffectsOnly("this")
@@ -85,6 +126,20 @@ public class AliasedLocalSeonlyEdgeCases {
     modifyFirstElement(new Cell[] {(flag ? this.left : p)[0]});
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(new Cell[] {(flag ? p : this.right)[0]});
+  }
+
+  // One branch reads a fresh cell from an inline array, and the other a permitted cell.
+  @SideEffectsOnly("this")
+  void inlineFreshArrayInConditionalArray(boolean flag) {
+    modifyFirstElement(new Cell[] {(flag ? new Cell[] {new Cell()} : this.left)[0]});
+  }
+
+  @SideEffectsOnly("this")
+  void inlineArrayWithParameterInConditionalArray(boolean flag, Cell[] p) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(new Cell[] {(flag ? new Cell[] {new Cell()} : p)[0]});
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(new Cell[] {(flag ? new Cell[] {p[0]} : this.left)[0]});
   }
 
   static class Saver {
@@ -192,5 +247,64 @@ public class AliasedLocalSeonlyEdgeCases {
       ex = fresh;
       modifyChild(fresh);
     }
+  }
+
+  static class OtherException extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+
+    @SideEffectFree
+    @SuppressWarnings("purity") // Throwable's constructor records the stack trace.
+    OtherException() {}
+  }
+
+  RuntimeException savedOther;
+
+  // The handler that publishes its parameter cannot catch the object that `a` holds: that object
+  // is thrown in a different `try` statement, and it is not an `OtherException`.
+  @SideEffectsOnly("this")
+  void freshExceptionNotCaughtByUnrelatedHandler() {
+    CellException a = new CellException();
+    a.child = new Cell[] {new Cell()};
+    CellException b = a;
+    try {
+      throw a;
+    } catch (CellException ex) {
+      // Nothing to do.
+    }
+    try {
+      throw new OtherException();
+    } catch (OtherException ex) {
+      this.savedOther = ex;
+    }
+    modifyChild(b);
+  }
+
+  @SideEffectFree
+  static String tag(Cell[] a) {
+    return "tag";
+  }
+
+  // The selector chooses a result, but it is not stored.
+  @SideEffectsOnly("this")
+  void freshArrayInSwitchSelector() {
+    Cell[] a = {new Cell()};
+    this.left =
+        switch (tag(a)) {
+          default -> this.right;
+        };
+    modifyFirstElement(a);
+  }
+
+  @SideEffectFree
+  static Integer size(Cell[] a) {
+    return a.length;
+  }
+
+  // A boxed array dimension is not stored in the new array.
+  @SideEffectsOnly("this")
+  void freshArrayInBoxedDimension() {
+    Cell[] a = {new Cell()};
+    this.left = new Cell[size(a)];
+    modifyFirstElement(a);
   }
 }
