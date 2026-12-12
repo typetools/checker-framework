@@ -1,0 +1,259 @@
+import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.qual.Deterministic;
+import org.checkerframework.dataflow.qual.Pure;
+import org.checkerframework.dataflow.qual.SideEffectsOnly;
+
+// The effects of the code in a comparison determine which operands the comparison refines.
+public class ComparisonCallEffects {
+
+  @Nullable Object item;
+
+  int counter;
+
+  @SideEffectsOnly("this.counter")
+  Object next() {
+    counter++;
+    return new Object();
+  }
+
+  @SideEffectsOnly("this.item")
+  Object clearItem() {
+    item = null;
+    return new Object();
+  }
+
+  // A call that side-effects only `this.counter` does not change `this.item`.
+  void sideEffectsOnlyOtherField() {
+    if (item == next()) {
+      item.toString();
+    }
+  }
+
+  @SideEffectsOnly("this.counter")
+  int nextInt() {
+    return counter++;
+  }
+
+  @SideEffectsOnly("this.counter")
+  Integer nextInteger() {
+    return counter++;
+  }
+
+  @Pure
+  static Object token(long l) {
+    return "";
+  }
+
+  // The value of the call is widened, as an argument to `token`.
+  void sideEffectsOnlyOtherFieldWidened() {
+    if (item == token(nextInt())) {
+      item.toString();
+    }
+  }
+
+  // The value of the call is unboxed and widened.
+  void sideEffectsOnlyOtherFieldUnboxed() {
+    if (item == token(nextInteger())) {
+      item.toString();
+    }
+  }
+
+  // Not side-effect-free.
+  boolean clear() {
+    item = null;
+    return true;
+  }
+
+  @Pure
+  static Object token(boolean b) {
+    return "";
+  }
+
+  static final boolean DEBUG = false;
+
+  // Java does not evaluate the right operand of `&&` when the left operand is the constant false.
+  void shortCircuitAndNotEvaluated() {
+    if (item == token(DEBUG && clear())) {
+      item.toString();
+    }
+  }
+
+  // Java does not evaluate the right operand of `||` when the left operand is the constant true.
+  void shortCircuitOrNotEvaluated() {
+    if (item == token(!DEBUG || clear())) {
+      item.toString();
+    }
+  }
+
+  // Java might evaluate the right operand of `&&`.
+  void shortCircuitAndEvaluated(boolean b) {
+    if (item == token(b && clear())) {
+      // :: error: [dereference.of.nullable]
+      item.toString();
+    }
+  }
+
+  // Java does not evaluate the arm of a conditional expression that a constant condition does not
+  // select.
+  void constantConditionalUnselectedArm() {
+    if (item == token(DEBUG ? clear() : false)) {
+      item.toString();
+    }
+    if (item == token(!DEBUG ? false : clear())) {
+      item.toString();
+    }
+  }
+
+  // Java evaluates the arm of a conditional expression that a constant condition selects.
+  void constantConditionalSelectedArm() {
+    if (item == token(!DEBUG ? clear() : false)) {
+      // :: error: [dereference.of.nullable]
+      item.toString();
+    }
+  }
+
+  // Java might evaluate either arm of a conditional expression whose condition is not a constant.
+  void conditionalEitherArm(boolean b) {
+    if (item == token(b ? false : clear())) {
+      // :: error: [dereference.of.nullable]
+      item.toString();
+    }
+  }
+
+  // A call that side-effects `this.item` might change it after the left operand reads it.
+  void sideEffectsOnlySameField() {
+    if (item == clearItem()) {
+      // :: error: [dereference.of.nullable]
+      item.toString();
+    }
+  }
+
+  static @Nullable Object staticItem;
+
+  // Not side-effect-free.
+  ComparisonCallEffects qualify() {
+    return this;
+  }
+
+  // The qualifier of a static field access is evaluated before the field is read.
+  void staticFieldWithImpureQualifier() {
+    if (qualify().staticItem != null) {
+      staticItem.toString();
+    }
+  }
+
+  void assignedStaticFieldWithImpureQualifier() {
+    Object y;
+    if ((y = qualify().staticItem) != null) {
+      staticItem.toString();
+      y.toString();
+    }
+  }
+
+  // The right operand is evaluated after the static field is read.
+  void staticFieldWithImpureRightOperand() {
+    if (staticItem == qualify()) {
+      // :: error: [dereference.of.nullable]
+      staticItem.toString();
+    }
+  }
+
+  static int count;
+
+  interface Echo {
+    // Increments `ComparisonCallEffects.count`.
+    @Deterministic
+    @SideEffectsOnly("ComparisonCallEffects.count")
+    @Nullable Object echo(@Nullable Object x);
+  }
+
+  // The writes of a call precede its result, so they do not change it.
+  void callResult(Echo e, @Nullable Object x) {
+    if (e.echo(x) != null) {
+      e.echo(x).toString();
+    }
+  }
+
+  // Likewise when the call is the right-hand side of an assignment.
+  void assignedCallResult(Echo e, @Nullable Object x) {
+    Object y;
+    if ((y = e.echo(x)) != null) {
+      e.echo(x).toString();
+      y.toString();
+    }
+  }
+
+  static class Cursor {
+    @Nullable Object value;
+
+    // Not side-effect-free.
+    @Deterministic
+    @Nullable Object read() {
+      return value;
+    }
+  }
+
+  Cursor current = new Cursor();
+
+  // The first call to `read()` might reassign `current`, so the second call might be on a
+  // different object.
+  void repeatedCallMightChangeItsReceiver() {
+    if (current.read() != null) {
+      // :: error: [dereference.of.nullable]
+      current.read().toString();
+    }
+  }
+
+  @Pure
+  static @Nullable Object lookup(int i) {
+    return null;
+  }
+
+  @Pure
+  static Object nonNull(int i) {
+    return "";
+  }
+
+  // The length of a fresh array depends only on its dimension.
+  void freshArrayLength() {
+    if (lookup(new int[1].length) != null) {
+      lookup(new int[1].length).toString();
+    }
+  }
+
+  @Pure
+  static @Nullable Object lookupArray(int[] a) {
+    return (System.identityHashCode(a) & 1) == 0 ? "" : null;
+  }
+
+  // Each evaluation of `new int[1]` creates a different array.
+  void freshArrayIdentity() {
+    if (lookupArray(new int[1]) != null) {
+      // :: error: [dereference.of.nullable]
+      lookupArray(new int[1]).toString();
+    }
+  }
+
+  // An element of a fresh array depends only on the initializers and the index.
+  void freshArrayElement() {
+    if (lookup(new int[] {1}[0]) != null) {
+      lookup(new int[] {1}[0]).toString();
+    }
+  }
+
+  // The right operand changes an initializer of the array in the left operand.
+  void freshArrayElementChangedInitializer(int n) {
+    if (lookup(new int[] {n}[0]) == nonNull(n = 1)) {
+      // :: error: [dereference.of.nullable]
+      lookup(new int[] {n}[0]).toString();
+    }
+  }
+
+  // The right operand changes the dimension of the array in the left operand.
+  void freshArrayLengthChangedDimension(int n) {
+    if (lookup(new int[n].length) == nonNull(n = 1)) {
+      // :: error: [dereference.of.nullable]
+      lookup(new int[n].length).toString();
+    }
+  }
+}

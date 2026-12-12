@@ -1,11 +1,14 @@
 package org.checkerframework.framework.flow;
 
 import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.tree.UnaryTree;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
@@ -13,6 +16,7 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
 import javax.tools.Diagnostic;
+import org.checkerframework.checker.nullness.qual.EnsuresNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
@@ -20,8 +24,10 @@ import org.checkerframework.dataflow.analysis.ForwardAnalysisImpl;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
+import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
@@ -109,7 +115,8 @@ public abstract class CFAbstractAnalysis<
    * null stands for the null result, so test membership with {@link Map#containsKey} rather than
    * comparing the result of {@link Map#get} to null.
    *
-   * <p>The keys are nodes of a single control flow graph, so {@link #performAnalysis} clears this.
+   * <p>{@link #initFields} clears this. As for {@link #nodesWithValueOfCache}, this can still hold
+   * nodes of more than one control flow graph.
    *
    * <p>This is an {@link IdentityHashMap} because the cached values are viewpoint-adapted to a
    * particular call site, but {@link MethodInvocationNode#equals} compares only the target and the
@@ -119,6 +126,69 @@ public abstract class CFAbstractAnalysis<
    */
   private final IdentityHashMap<MethodInvocationNode, @Nullable List<JavaExpression>>
       sideEffectsOnlyExpressionsCache = new IdentityHashMap<>();
+
+  /**
+   * The expressions in the values of {@link #sideEffectsOnlyExpressionsCache} that are field
+   * accesses or array accesses but that a {@code @SideEffectsOnly} annotation lists as an object
+   * rather than as a location, such as {@code holder.box} that viewpoint adaptation yields for
+   * {@code #1} at a call {@code m(holder.box)}. See {@link #designatesSideEffectedObject}.
+   *
+   * <p>This is an identity set, because the same expression might be listed as a location at
+   * another call site, as {@code holder.box} is at a call {@code holder.m()} to a method that is
+   * annotated as {@code @SideEffectsOnly("this.box")}. {@link #initFields} clears this along with
+   * {@link #sideEffectsOnlyExpressionsCache}.
+   */
+  private final Set<JavaExpression> sideEffectedObjectAccesses =
+      Collections.newSetFromMap(new IdentityHashMap<>());
+
+  /**
+   * Cache for {@link CFAbstractTransfer#nodesWithValueOf}, whose result depends only on its
+   * argument and on the trees around the argument's tree, but which would otherwise be recomputed
+   * once per dataflow iteration per comparison.
+   *
+   * <p>{@link #initFields} clears this, so that it does not retain the nodes of every control flow
+   * graph that was analyzed. It can still hold nodes of more than one control flow graph: a query
+   * to an {@link org.checkerframework.dataflow.analysis.AnalysisResult} for a graph that was
+   * analyzed earlier replays a block of that graph (see {@link #runAnalysisFor}) without calling
+   * {@link #initFields}, and so adds that graph's nodes. Identity keys prevent a node of one graph
+   * from matching an entry for a node of another graph. This is an {@link IdentityHashMap} because
+   * the result depends on the trees around the node, but {@link Node#equals} can be true for nodes
+   * that represent different trees.
+   *
+   * <p>When the graph belongs to a compilation unit other than the one being analyzed, the trees
+   * around the node cannot be found, so {@link CFAbstractTransfer#nodesWithValueOf} assumes that
+   * the enclosing comparison might write every location, including every local variable. Such a
+   * result is less precise than the one computed when the graph's compilation unit is being
+   * analyzed, so {@link #clearRootDependentCachesIfRootChanged} discards this cache when the
+   * compilation unit that is being analyzed changes.
+   */
+  final IdentityHashMap<Node, List<Node>> nodesWithValueOfCache = new IdentityHashMap<>();
+
+  /**
+   * Cache for {@code CFAbstractTransfer.abstractValueMayChangeBeforeComparison}, whose result, like
+   * that of {@link CFAbstractTransfer#nodesWithValueOf}, depends only on its argument and on the
+   * trees around the argument's tree. {@link #initFields} clears this; see {@link
+   * #nodesWithValueOfCache} for why it can still hold nodes of more than one control flow graph,
+   * why it is an {@link IdentityHashMap}, and why {@link #clearRootDependentCachesIfRootChanged}
+   * also clears it.
+   */
+  final IdentityHashMap<Node, Boolean> abstractValueMayChangeBeforeComparisonCache =
+      new IdentityHashMap<>();
+
+  /**
+   * The compilation unit that was being analyzed when the entries of {@link #nodesWithValueOfCache}
+   * and {@link #abstractValueMayChangeBeforeComparisonCache} were computed; null if they are empty.
+   */
+  private @Nullable CompilationUnitTree rootDependentCachesRoot;
+
+  /**
+   * Cache for {@code CFAbstractTransfer.localVariableAssignments}, which {@code
+   * CFAbstractTransfer.postfixTreeOfTemporary} would otherwise compute by scanning a block once per
+   * temporary variable that the block uses. {@link #initFields} clears this; see {@link
+   * #nodesWithValueOfCache} for why it can still hold blocks of more than one control flow graph.
+   */
+  final IdentityHashMap<Block, Map<String, @Nullable UnaryTree>> localVariableAssignmentsCache =
+      new IdentityHashMap<>();
 
   /**
    * Cache for {@link StringToJavaExpression#atMethodDecl}, as called by {@link
@@ -197,9 +267,39 @@ public abstract class CFAbstractAnalysis<
     }
     this.fieldValues.clear();
     this.fieldValues.addAll(fieldValues);
-    // The cache's keys are nodes of the control flow graph that was analyzed previously.
-    sideEffectsOnlyExpressionsCache.clear();
     super.performAnalysis(cfg);
+  }
+
+  @Override
+  @EnsuresNonNull("this.cfg")
+  protected void initFields(ControlFlowGraph cfg) {
+    // The caches' keys are nodes of the control flow graph that was analyzed previously.  Clear
+    // them here rather than in `performAnalysis(cfg, fieldValues)`, so that the inherited
+    // `performAnalysis(cfg)` clears them too.
+    sideEffectsOnlyExpressionsCache.clear();
+    sideEffectedObjectAccesses.clear();
+    nodesWithValueOfCache.clear();
+    abstractValueMayChangeBeforeComparisonCache.clear();
+    localVariableAssignmentsCache.clear();
+    rootDependentCachesRoot = null;
+    super.initFields(cfg);
+  }
+
+  /**
+   * Clears {@link #nodesWithValueOfCache} and {@link #abstractValueMayChangeBeforeComparisonCache}
+   * if the compilation unit that is being analyzed is not the one for which their entries were
+   * computed. Their entries depend on whether the trees around a node are in the compilation unit
+   * that is being analyzed. Call this before reading or writing either cache.
+   */
+  void clearRootDependentCachesIfRootChanged() {
+    CompilationUnitTree root = checker.getPathToCompilationUnit().getCompilationUnit();
+    @SuppressWarnings("interning:not.interned") // checking for identity, for caching
+    boolean differentTree = rootDependentCachesRoot != root;
+    if (differentTree) {
+      nodesWithValueOfCache.clear();
+      abstractValueMayChangeBeforeComparisonCache.clear();
+      rootDependentCachesRoot = root;
+    }
   }
 
   /**
@@ -230,6 +330,26 @@ public abstract class CFAbstractAnalysis<
     List<JavaExpression> result = computeSideEffectsOnlyExpressions(method, methodInvocationNode);
     sideEffectsOnlyExpressionsCache.put(methodInvocationNode, result);
     return result;
+  }
+
+  /**
+   * Returns true if the given expression, which is an element of a result of {@link
+   * #getSideEffectsOnlyExpressions}, designates an object that the call might modify, rather than a
+   * field or array element that the call might reassign. An expression designates a location if it
+   * is a field access or an array access, unless it is the viewpoint adaptation of an expression
+   * that is neither, as {@code holder.box} is for {@code #1} at a call {@code m(holder.box)}.
+   *
+   * <p>A call might modify every object that is reached through an expression that it side-effects,
+   * whether that expression designates an object or a location. But a call that side-effects an
+   * object might also modify the object through other references to it, whereas a call that
+   * side-effects a location reassigns only that location.
+   *
+   * @param seOnlyExpr an element of a result of {@link #getSideEffectsOnlyExpressions}
+   * @return true if {@code seOnlyExpr} designates an object rather than a location
+   */
+  public boolean designatesSideEffectedObject(JavaExpression seOnlyExpr) {
+    return !(seOnlyExpr instanceof FieldAccess || seOnlyExpr instanceof ArrayAccess)
+        || sideEffectedObjectAccesses.contains(seOnlyExpr);
   }
 
   /**
@@ -339,6 +459,14 @@ public abstract class CFAbstractAnalysis<
             // over-approximates the side effects, and `CFAbstractStore.isSideEffected` conflates
             // them in the stored expressions likewise, so a stored `super.get().f` is matched.
             exprJe = JavaExpression.superToThis(exprJe);
+            if ((exprJe instanceof FieldAccess || exprJe instanceof ArrayAccess)
+                && !(atDeclaration instanceof FieldAccess
+                    || atDeclaration instanceof ArrayAccess)) {
+              // The annotation lists an object, such as `#1` or `this`, that the call passes as a
+              // field or an array element, such as `holder.box`.  The call might modify that
+              // object, not merely reassign the location that holds it.
+              sideEffectedObjectAccesses.add(exprJe);
+            }
             seOnlyExpressions.add(exprJe);
             representable = new SideEffectsOnlyExpression(declaringMethod, seOnlyExpr, exprJe);
           }
@@ -527,5 +655,22 @@ public abstract class CFAbstractAnalysis<
    */
   public ProcessingEnvironment getEnv() {
     return env;
+  }
+
+  /**
+   * Returns true if the given expressions might evaluate to the same object, judging by their
+   * types. See {@link TypesUtils#canAlias} for details, including the cases in which the answer is
+   * not conservative.
+   *
+   * <p>{@link CFAbstractStore#canAlias} calls this method, and so does code that has no store. A
+   * checker that changes the aliasing judgment overrides this method, not {@link
+   * CFAbstractStore#canAlias}.
+   *
+   * @param a an expression
+   * @param b another expression
+   * @return true if {@code a} and {@code b} might evaluate to the same object
+   */
+  public boolean canAlias(JavaExpression a, JavaExpression b) {
+    return TypesUtils.canAlias(a.getType(), b.getType(), types);
   }
 }

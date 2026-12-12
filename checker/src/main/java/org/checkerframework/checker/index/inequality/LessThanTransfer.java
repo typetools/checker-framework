@@ -1,7 +1,9 @@
 package org.checkerframework.checker.index.inequality;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Predicate;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.index.IndexAbstractTransfer;
@@ -18,6 +20,7 @@ import org.checkerframework.framework.flow.CFAnalysis;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
+import org.checkerframework.javacutil.TypeKindUtils;
 import org.plumelib.util.CollectionsP;
 
 /**
@@ -50,22 +53,33 @@ public class LessThanTransfer extends IndexAbstractTransfer {
     // left > right so right < left
     // Refine right to @LessThan("left")
     JavaExpression leftJe = JavaExpression.fromNode(left);
-    if (leftJe != null && !leftJe.isAssignableByOtherCode()) {
+    LessThanAnnotatedTypeFactory factory = (LessThanAnnotatedTypeFactory) analysis.getTypeFactory();
+    // If evaluating `right` might change the value of `left`, as in `i > (i = 0)`, then the
+    // comparison says nothing about the current value of `left`.  If `left` is not deterministic,
+    // as for a call to a nondeterministic method `choose()`, then a later evaluation of it might
+    // yield a different value than the one that was compared.
+    if (leftJe != null
+        && !leftJe.isAssignableByOtherCode()
+        && leftJe.isDeterministic(factory)
+        && !mayBeChangedByLaterOperand(left)) {
       if (isDoubleOrFloatLiteral(leftJe)) {
         return;
       }
-      LessThanAnnotatedTypeFactory factory =
-          (LessThanAnnotatedTypeFactory) analysis.getTypeFactory();
       List<String> lessThanExpressions = factory.getLessThanExpressions(rightAnno);
       if (lessThanExpressions == null) {
         // right is already bottom, nothing to refine.
         return;
       }
+      lessThanExpressions = lessThanExpressionsWhenComparisonCompletes(lessThanExpressions, right);
       String leftString = leftJe.toString();
       if (!lessThanExpressions.contains(leftString)) {
         lessThanExpressions = CollectionsP.append(lessThanExpressions, leftString);
-        JavaExpression rightJe = JavaExpression.fromNode(right);
-        store.insertValue(rightJe, factory.createLessThanQualifier(lessThanExpressions));
+        AnnotationMirror refinedRightAnno = factory.createLessThanQualifier(lessThanExpressions);
+        if (isDoubleComparison(left, right) && mightBeRoundedToFloat(right)) {
+          insertValueForUnroundedNodes(store, right, refinedRightAnno);
+        } else {
+          insertValueForComparedNode(store, right, refinedRightAnno);
+        }
       }
     }
   }
@@ -85,22 +99,26 @@ public class LessThanTransfer extends IndexAbstractTransfer {
       return;
     }
     JavaExpression leftJe = JavaExpression.fromNode(left);
-    if (leftJe != null && !leftJe.isAssignableByOtherCode()) {
+    LessThanAnnotatedTypeFactory factory = (LessThanAnnotatedTypeFactory) analysis.getTypeFactory();
+    // As in refineGT, `left` must still have the compared value after the comparison.
+    if (leftJe != null
+        && !leftJe.isAssignableByOtherCode()
+        && leftJe.isDeterministic(factory)
+        && !mayBeChangedByLaterOperand(left)) {
       if (isDoubleOrFloatLiteral(leftJe)) {
         return;
       }
-      LessThanAnnotatedTypeFactory factory =
-          (LessThanAnnotatedTypeFactory) analysis.getTypeFactory();
       List<String> lessThanExpressions = factory.getLessThanExpressions(rightAnno);
       if (lessThanExpressions == null) {
         // right is already bottom, nothing to refine.
         return;
       }
+      lessThanExpressions = lessThanExpressionsWhenComparisonCompletes(lessThanExpressions, right);
       String leftIncremented = incrementedExpression(leftJe);
       if (!lessThanExpressions.contains(leftIncremented)) {
         lessThanExpressions = CollectionsP.append(lessThanExpressions, leftIncremented);
-        JavaExpression rightJe = JavaExpression.fromNode(right);
-        store.insertValue(rightJe, factory.createLessThanQualifier(lessThanExpressions));
+        AnnotationMirror refinedRightAnno = factory.createLessThanQualifier(lessThanExpressions);
+        insertValueForComparedNode(store, right, refinedRightAnno);
       }
     }
   }
@@ -127,6 +145,62 @@ public class LessThanTransfer extends IndexAbstractTransfer {
         }
         AnnotationMirror refine = factory.createLessThanQualifier(expressions);
         return recreateTransferResult(refine, result);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Inserts the given annotation for each expression of type {@code float} (or {@code Float}) that
+   * has the value of {@code node} when the comparison that contains {@code node} completes. {@code
+   * node} is an operand of a {@code double} comparison whose value might have been rounded to a
+   * {@code float} (see {@link #mightBeRoundedToFloat}). The comparison does not imply the fact for
+   * an expression whose value was rounded to a {@code float} to compute the value of {@code node}:
+   * the other operand is not rounded to a {@code float}. If the {@code double} {@code limit} is
+   * 33554432.5 and the {@code int} {@code n} is 33554433, then {@code limit > (f = n)} is true,
+   * because {@code f} is 33554432.0f, but {@code n} is not less than {@code limit}. A {@code float}
+   * expression has the compared value, because converting a {@code float} to a {@code double} is
+   * exact.
+   *
+   * @param store the store to modify
+   * @param node an operand of a {@code double} comparison whose value might have been rounded to a
+   *     {@code float}
+   * @param anno the annotation to insert
+   */
+  private void insertValueForUnroundedNodes(CFStore store, Node node, AnnotationMirror anno) {
+    for (Node internal : nodesWithValueOf(node)) {
+      JavaExpression expr = JavaExpression.fromNode(internal);
+      if (TypeKindUtils.primitiveOrBoxedToTypeKind(expr.getType()) == TypeKind.FLOAT) {
+        store.insertValue(expr, anno);
+      }
+    }
+  }
+
+  /**
+   * Returns the given expressions that {@code node} is less than, except those whose value might
+   * change after the value of {@code node} is computed and before the comparison that contains
+   * {@code node} completes. For example, if {@code x} is {@code @LessThan("bound")}, then the
+   * result for {@code (bound = x)} omits {@code "bound"}, because after the assignment {@code x}
+   * equals {@code bound}.
+   *
+   * @param expressions the expressions that {@code node} is less than
+   * @param node a node in an operand of a comparison
+   * @return the expressions in {@code expressions} that {@code node} is still less than when the
+   *     comparison completes
+   */
+  private List<String> lessThanExpressionsWhenComparisonCompletes(
+      List<String> expressions, Node node) {
+    Predicate<AnnotationMirror> changed = annotationChangedBeforeComparisonCompletes(node);
+    if (changed == null) {
+      return expressions;
+    }
+    LessThanAnnotatedTypeFactory factory = (LessThanAnnotatedTypeFactory) analysis.getTypeFactory();
+    List<String> result = new ArrayList<>(expressions.size());
+    for (String expression : expressions) {
+      AnnotationMirror anno =
+          factory.createLessThanQualifier(Collections.singletonList(expression));
+      if (!changed.test(anno)) {
+        result.add(expression);
       }
     }
     return result;
