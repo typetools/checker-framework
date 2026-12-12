@@ -339,9 +339,7 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
           // relevant type, so use the type of the first initializer instead.  Every element of
           // `types` has the same relevance, so the join is then the join of the qualifiers.
           lubTM =
-              gatf == null || gatf.isRelevant(componentTM)
-                  ? componentTM
-                  : type.getUnderlyingType();
+              gatf == null || gatf.isRelevant(componentTM) ? componentTM : type.getUnderlyingType();
         } else {
           lub = qualHierarchy.leastUpperBoundShallow(lub, lubTM, anno, type.getUnderlyingType());
         }
