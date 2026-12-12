@@ -46,6 +46,17 @@ public class Test {
 
   void log() {}
 
+  // The call of mightThrow() has two exceptional edges to the catch block, labeled IOException and
+  // RuntimeException.  A backward live-variable analysis finds y live before the call, because the
+  // catch block reads y.
+  public void backwardStoreAlongSeveralLabels(Object y) {
+    try {
+      mightThrow();
+    } catch (Exception e) {
+      Object copy = y;
+    }
+  }
+
   // The finally block that assigns `finished` has one exceptional copy, which rethrows
   // IOException, RuntimeException, and Error to three different catch blocks.  The nested finally
   // blocks before it use up CFGTranslationPhaseOne.EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET.  If the
@@ -139,6 +150,169 @@ public class Test {
       } catch (RuntimeException e) {
       }
     } catch (Error e) {
+    }
+  }
+
+  static class CloseException1 extends Exception {}
+
+  static class CloseException2 extends Exception {}
+
+  interface CloseThrows1 extends AutoCloseable {
+    @Override
+    void close() throws CloseException1;
+  }
+
+  interface CloseThrows2 extends AutoCloseable {
+    @Override
+    void close() throws CloseException2;
+  }
+
+  interface CloseThrowsBoth extends CloseThrows1, CloseThrows2 {}
+
+  // The resource's type inherits two abstract close() methods, so the implicit close() call can
+  // throw only the checked exceptions that both of them can throw:  none.
+  public void closeInheritedFromTwoInterfaces(CloseThrowsBoth resource) {
+    try (CloseThrowsBoth r = resource) {}
+  }
+
+  // The resource's type is an intersection type, so, as javac does, the implicit close() call can
+  // throw the checked exceptions of the close() method of each bound:  both CloseException1 and
+  // CloseException2.
+  public void closeOfIntersectionType(Object resource) {
+    try (var r = (CloseThrows1 & CloseThrows2) resource) {
+    } catch (CloseException1 e) {
+    } catch (CloseException2 e) {
+    }
+  }
+
+  interface CloseThrowsUnchecked extends AutoCloseable {
+    @Override
+    void close() throws IllegalStateException;
+  }
+
+  // The implicit close() call throws IllegalStateException, which is unchecked.
+  public void closeThrowingUncheckedException(CloseThrowsUnchecked resource) {
+    try (CloseThrowsUnchecked r = resource) {}
+  }
+
+  abstract static class AbstractCloseThrowsNothing implements AutoCloseable {
+    @Override
+    public abstract void close();
+  }
+
+  interface CloseThrowsIOException extends AutoCloseable {
+    @Override
+    void close() throws IOException;
+  }
+
+  // The class's abstract close() does not override the interface's close(), because the class does
+  // not implement the interface.
+  abstract static class AbstractClassAndInterface extends AbstractCloseThrowsNothing
+      implements CloseThrowsIOException {}
+
+  // The resource's type inherits an abstract close() from a class and another from an interface, so
+  // the implicit close() call can throw only the checked exceptions that both of them can throw:
+  // none.  Method resolution chooses the interface's close(), whose declaration throws IOException.
+  public void closeOfAbstractClassAndInterface(AbstractClassAndInterface resource) {
+    try (AbstractClassAndInterface r = resource) {}
+  }
+
+  interface GenericResource<E extends Exception> extends AutoCloseable {
+    @Override
+    void close() throws E;
+  }
+
+  // As a member of GenericResource<RuntimeException>, close() throws no checked exception.
+  public void closeOfParameterizedType(GenericResource<RuntimeException> resource) {
+    try (GenericResource<RuntimeException> r = resource) {}
+  }
+
+  // As a member of GenericResource<IOException>, close() throws IOException.
+  public void closeOfParameterizedTypeThrowingIOException(GenericResource<IOException> resource) {
+    try (GenericResource<IOException> r = resource) {
+    } catch (IOException e) {
+    }
+  }
+
+  interface CloseThrowsTypeVariable1<E extends Exception> extends AutoCloseable {
+    @Override
+    void close() throws E;
+  }
+
+  interface CloseThrowsTypeVariable2<F extends Exception> extends AutoCloseable {
+    @Override
+    void close() throws F;
+  }
+
+  interface CloseThrowsBothTypeVariables<E extends Exception, F extends Exception>
+      extends CloseThrowsTypeVariable1<E>, CloseThrowsTypeVariable2<F> {}
+
+  // Neither of E and F is a subtype of the other, so the implicit close() call can throw no checked
+  // exception, even though both have the same bound.
+  public <E extends IOException, F extends IOException> void closeOfTwoTypeVariables(
+      CloseThrowsBothTypeVariables<E, F> resource) {
+    try (CloseThrowsBothTypeVariables<E, F> r = resource) {}
+  }
+
+  // Both declarations of close() throw E.
+  public <E extends IOException> void closeOfSameTypeVariable(
+      CloseThrowsBothTypeVariables<E, E> resource) {
+    try (CloseThrowsBothTypeVariables<E, E> r = resource) {
+    } catch (IOException e) {
+    }
+  }
+
+  interface CloseThrowsIOExceptionOverride<E extends Exception> extends GenericResource<E> {
+    // An unchecked override:  IOException is allowed by the erasure of E, but not by E.
+    @Override
+    void close() throws IOException;
+  }
+
+  // The implicit close() call invokes the overriding declaration, which throws IOException.  The
+  // overridden declaration, which throws CloseException1 as a member of this type, does not
+  // matter.
+  public void closeOfOverridingDeclaration(
+      CloseThrowsIOExceptionOverride<CloseException1> resource) {
+    try (CloseThrowsIOExceptionOverride<CloseException1> r = resource) {
+    } catch (IOException e) {
+    }
+  }
+
+  interface Tagged {}
+
+  // A final class that does not implement Tagged, so no instance of it is a Tagged.
+  static final class UntaggedException extends IOException {}
+
+  interface TaggedResource<E extends IOException & Tagged> extends AutoCloseable {
+    @Override
+    void close() throws E;
+  }
+
+  public void throwUntagged() throws UntaggedException {}
+
+  // close() cannot throw the UntaggedException that the try block throws, because E is a Tagged.
+  // So the addSuppressed() call for that primary exception cannot throw IllegalArgumentException.
+  public <E extends IOException & Tagged> void selfSuppressionIntersectionBound(
+      TaggedResource<E> resource) throws IOException {
+    try (TaggedResource<E> r = resource) {
+      throwUntagged();
+    }
+  }
+
+  interface CloseThrowsUntagged extends AutoCloseable {
+    @Override
+    void close() throws UntaggedException;
+  }
+
+  public <E extends IOException & Tagged> void throwTagged() throws E {}
+
+  // close() cannot throw the primary exception of type E that the try block throws, because an
+  // UntaggedException is not a Tagged.  So the addSuppressed() call for that primary exception
+  // cannot throw IllegalArgumentException.
+  public <E extends IOException & Tagged> void selfSuppressionIntersectionPrimary(
+      CloseThrowsUntagged resource) throws IOException {
+    try (CloseThrowsUntagged r = resource) {
+      this.<E>throwTagged();
     }
   }
 

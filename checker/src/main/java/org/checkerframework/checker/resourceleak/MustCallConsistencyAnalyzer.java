@@ -2135,10 +2135,9 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Returns all successor blocks for some block, except for those corresponding to ignored
-   * exception types. See {@link RLCCalledMethodsAnalysis#isIgnoredExceptionType(TypeMirror)}. Each
-   * exceptional successor is paired with the type of exception that leads to it, for use in error
-   * messages.
+   * Returns all successor blocks for some block, except for the exceptional successors along
+   * ignored edges (see {@link RLCCalledMethodsAnalysis#isIgnoredExceptionalEdge}). Each exceptional
+   * successor is paired with the type of exception that leads to it, for use in error messages.
    *
    * @param block input block
    * @return the successor blocks, each paired with the type of exception for the CFG edge from
@@ -2157,7 +2156,7 @@ public class MustCallConsistencyAnalyzer {
       Map<TypeMirror, Set<Block>> exceptionalSuccessors = excBlock.getExceptionalSuccessors();
       for (Map.Entry<TypeMirror, Set<Block>> entry : exceptionalSuccessors.entrySet()) {
         TypeMirror exceptionType = entry.getKey();
-        if (!cmAtf.isIgnoredExceptionType(exceptionType)) {
+        if (!cmAtf.isIgnoredExceptionalEdge(excBlock.getNode(), exceptionType)) {
           for (Block exSucc : entry.getValue()) {
             result.add(new SuccessorAndExceptionType(exSucc, exceptionType));
           }
