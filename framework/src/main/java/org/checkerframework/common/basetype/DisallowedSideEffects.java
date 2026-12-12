@@ -641,13 +641,23 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             ElementUtils.resolveNoArgumentCall(
                 iteratorType, iteratorMethodName, checker.getProcessingEnvironment());
         if (iteratorElem == null || !hasSideEffectContract(iteratorElem)) {
-          // The method that resolution chose might have no side-effect contract even though
-          // `Iterator`'s method does.  For example, if the iterator's type extends both
+          // The method that resolution chose might have no side-effect contract even though a
+          // method that it overrides does.  For example, if the iterator's type extends both
           // `Iterator<Object>` and an unrelated interface that declares an unannotated `String
           // next()`, then resolution chooses the latter for its more specific return type.  The
-          // method that runs overrides `Iterator`'s method, so it obeys `Iterator`'s contract,
-          // which is the contract of the call that javac's translation makes.
-          iteratorElem = iteratorInterfaceMethod(iteratorMethodName);
+          // method that runs overrides the method of the declared return type of `iterator()`,
+          // and `Iterator`'s method, so it obeys their contracts.  Prefer the declared return
+          // type's method, whose contract may be more specific than `Iterator`'s, which is the
+          // contract of the call that javac's translation makes.
+          ExecutableElement declaredElem =
+              ElementUtils.resolveNoArgumentCall(
+                  iteratorMethod.getReturnType(),
+                  iteratorMethodName,
+                  checker.getProcessingEnvironment());
+          iteratorElem =
+              declaredElem != null && hasSideEffectContract(declaredElem)
+                  ? declaredElem
+                  : iteratorInterfaceMethod(iteratorMethodName);
         }
         if (iteratorElem == null) {
           checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", iteratorMethodName);
