@@ -263,6 +263,24 @@ public class DesugaredCalls {
     for (Object o : r) {}
   }
 
+  // The bound of the iterator's type parameter declares a `next()` whose contract is more specific
+  // than `Iterator.next()`'s, and resolution chooses the unannotated `StringNext.next()`.  The
+  // method that runs overrides `LoggingObjectNext`'s, so the check uses that contract rather than
+  // `Iterator.next()`'s.
+  interface LoggingBoth extends LoggingObjectNext, StringNext {}
+
+  abstract static class LoggingSource<I extends LoggingObjectNext> implements Iterable<Object> {
+    @Override
+    @SideEffectFree
+    public abstract I iterator();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverUnannotatedMoreSpecificLoggingNext(LoggingSource<LoggingBoth> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
   // The iterator of a raw `IntersectionIterable` has the erased type `Iterator`, but it is still an
   // `I`, so the check uses `LoggingNext.next()`, which `I` inherits, not `Iterator.next()`.
   interface LoggingNext extends Iterator<String> {
