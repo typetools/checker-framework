@@ -855,6 +855,26 @@ public final class TypesUtils {
   }
 
   /**
+   * Returns the type whose members are the members of an expression of the given type: its upper
+   * bound (see {@link #upperBound}), or if that is a union type, the least upper bound of the
+   * union's alternatives. A multi-catch parameter, such as {@code e} in {@code catch (A | B e)},
+   * has a union type, whose members are those of the least upper bound of the alternatives (JLS
+   * 14.20).
+   *
+   * <p>The result is not captured.
+   *
+   * @param type the type of an expression, such as the receiver of a method call
+   * @return the type whose members are the members of an expression of type {@code type}
+   */
+  public static TypeMirror upperBoundForMemberLookup(TypeMirror type) {
+    TypeMirror result = upperBound(type);
+    if (result.getKind() == TypeKind.UNION) {
+      result = ((Type.UnionClassType) result).getLub();
+    }
+    return result;
+  }
+
+  /**
    * Returns the type parameter for this wildcard from the underlying type's bound field. This field
    * is sometimes null; in that case, this method returns null.
    *
@@ -1397,22 +1417,35 @@ public final class TypesUtils {
   // Substitutions
 
   /**
-   * Returns the return type of a method, given the receiver of the method call.
+   * Returns the return type of the given method as a member of the given receiver type. For
+   * example, if {@code methodElement} is {@code Iterable.iterator()}, whose declared return type is
+   * {@code Iterator<T>}, and {@code receiverType} is {@code List<String>}, then the result is
+   * {@code Iterator<String>}.
    *
-   * @param methodElement a method
-   * @param substitutedReceiverType the receiver type, after substitution
-   * @param env the environment
-   * @return the return type of the method
+   * <p>This substitutes the receiver's type arguments for the type parameters of the method's
+   * class, but it does not infer the method's own type arguments. Therefore, for a generic method
+   * the result might differ from the type of a call's result: for {@code <T> T value()}, the result
+   * is {@code T}, even though the call in {@code String s = receiver.value()} has type {@code
+   * String}.
+   *
+   * @param methodElement the method, which is a member of {@code receiverType}
+   * @param receiverType the type of a receiver expression
+   * @param env the processing environment
+   * @return the return type of {@code methodElement} as a member of {@code receiverType}, which
+   *     might contain captured type variables
    */
   public static TypeMirror substituteMethodReturnType(
-      Element methodElement, TypeMirror substitutedReceiverType, ProcessingEnvironment env) {
+      Element methodElement, TypeMirror receiverType, ProcessingEnvironment env) {
 
     com.sun.tools.javac.code.Types types =
         com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
 
-    Type substitutedMethodType =
-        types.memberType((Type) substitutedReceiverType, (Symbol) methodElement);
-    return substitutedMethodType.getReturnType();
+    // The receiver expression's type is captured, but its upper bound might not be, as for a type
+    // variable whose bound is `List<?>`.  As a member of an uncaptured type, a method's return
+    // type might be a wildcard, which is not a type.
+    Type site = (Type) upperBoundForMemberLookup(receiverType);
+    site = types.capture(site);
+    return types.memberType(site, (Symbol) methodElement).getReturnType();
   }
 
   /**
@@ -1748,7 +1781,8 @@ public final class TypesUtils {
    * access on a raw type.
    *
    * <p>If {@code receiverType} is a type variable, a wildcard, or an intersection type, then its
-   * bounds are tested, because the member is a member of a bound.
+   * bounds are tested, because the member is a member of a bound. If {@code receiverType} is a
+   * union type, then its least upper bound is tested, because the member is a member of that.
    *
    * @param receiverType the receiver of the access; for a constructor invocation, the class being
    *     instantiated. Null stands for an unknown receiver, for which this method returns false. Do
@@ -1797,6 +1831,11 @@ public final class TypesUtils {
           }
         }
         return false;
+      }
+      case UNION -> {
+        // A multi-catch parameter, such as `e` in `catch (A | B e)`, has a union type, whose
+        // members are those of the least upper bound of the alternatives (JLS 14.20).
+        return isRawCall(((Type.UnionClassType) receiverType).getLub(), member, env);
       }
       default -> {
         return false;
