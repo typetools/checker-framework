@@ -52,6 +52,87 @@ public class SideEffectsOnlyWholeObjectAlias {
     }
   }
 
+  @SideEffectsOnly("#1")
+  static void clearNullable(@Nullable Box b) {
+    if (b != null) {
+      b.item = null;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static Object clearNullableAndGet(@Nullable Box b, Object witness) {
+    if (b != null) {
+      b.item = null;
+    }
+    return witness;
+  }
+
+  // A call that side-effects only null modifies no object.
+  void fieldUnchangedByNullArgument(Box a, Object witness) {
+    if (a.item != null) {
+      clearNullable(null);
+      a.item.toString();
+    }
+    if (a.item == clearNullableAndGet(null, witness)) {
+      a.item.toString();
+    }
+  }
+
+  // A nullable argument might be `a`.
+  void fieldOfNullableAlias(Box a, @Nullable Box b) {
+    if (a.item != null) {
+      clearNullable(b);
+      // :: error: (dereference.of.nullable)
+      a.item.toString();
+    }
+  }
+
+  static class Holder {
+    Box box = new Box();
+  }
+
+  // `holder.box` might be `a`.  The annotation lists the object that the call passes, not the field
+  // `holder.box` that holds it.
+  void fieldOfAliasPassedAsField(Box a, Holder holder) {
+    if (a.item != null) {
+      clear(holder.box);
+      // :: error: (dereference.of.nullable)
+      a.item.toString();
+    }
+  }
+
+  void fieldOfAliasPassedAsFieldInComparison(Box a, Holder holder, Object witness) {
+    if (a.item == clearAndGet(holder.box, witness)) {
+      // :: error: (dereference.of.nullable)
+      a.item.toString();
+    }
+  }
+
+  // `boxes[0]` might be `a`.
+  void fieldOfAliasPassedAsElement(Box a, Box[] boxes) {
+    if (a.item != null) {
+      clear(boxes[0]);
+      // :: error: (dereference.of.nullable)
+      a.item.toString();
+    }
+  }
+
+  Box box = new Box();
+
+  @SideEffectsOnly("this.box")
+  void reassignBox() {
+    box = new Box();
+  }
+
+  // A call that side-effects the field `this.box` reassigns it, but does not modify the object
+  // that it held, which `a` might be.
+  void fieldOfObjectInReassignedField(Box a) {
+    if (a.item != null) {
+      reassignBox();
+      a.item.toString();
+    }
+  }
+
   // No object is both a Box and an Other.
   void fieldOfUnrelated(Box a, Other o) {
     if (a.item != null) {
