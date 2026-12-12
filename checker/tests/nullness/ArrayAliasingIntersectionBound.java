@@ -90,6 +90,17 @@ public class ArrayAliasingIntersectionBound {
     }
   }
 
+  // A varargs call creates an `Integer[]`, the erasure of `T[]`, so `xs` and `alias` can be the
+  // same array.
+  @SafeVarargs
+  static <T extends Integer & Runnable> void varargsOfErasure(@Nullable T... xs) {
+    @Nullable Integer[] alias = xs;
+    alias[0] = 1;
+    xs[0] = null;
+    // :: error: [dereference.of.nullable]
+    alias[0].intValue();
+  }
+
   static void unrelatedArrays(@Nullable Integer[] is, @Nullable String[] ss) {
     if (is[0] != null) {
       ss[0] = null;
