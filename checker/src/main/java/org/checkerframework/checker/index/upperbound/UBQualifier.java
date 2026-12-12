@@ -1151,6 +1151,10 @@ public abstract class UBQualifier {
      */
     @Override
     public UBQualifier minusOffset(int value) {
+      if (value == Integer.MIN_VALUE) {
+        // -value is not an int.
+        return UpperBoundUnknownQualifier.UNKNOWN;
+      }
       OffsetEquation newOffset = OffsetEquation.createOffsetForInt(-value);
       return addOffset(newOffset);
     }
@@ -1201,11 +1205,23 @@ public abstract class UBQualifier {
     /**
      * Returns a new qualifier, which is this qualifier plus the given offset.
      *
+     * <p>Omits each (sequence, offset) pair whose new integer part is not an int. Under {@code
+     * LTLengthOf}, a larger offset is a stronger bound, so an integer part that wrapped around
+     * could record a bound that does not hold. For example, adding -2147483647 to the offset -2
+     * would yield 2147483647.
+     *
      * @param newOffset the offset to add to this
      * @return a new qualifier, which is this qualifier plus the given offset
      */
     private UBQualifier addOffset(OffsetEquation newOffset) {
-      OffsetEquationFunction addOffsetFunc = eq -> eq.copyAdd('+', newOffset);
+      OffsetEquationFunction addOffsetFunc =
+          eq -> {
+            long intPart = (long) eq.getIntPart() + newOffset.getIntPart();
+            if (intPart < Integer.MIN_VALUE || intPart > Integer.MAX_VALUE) {
+              return null;
+            }
+            return eq.copyAdd('+', newOffset);
+          };
       return computeNewOffsets(addOffsetFunc);
     }
 
