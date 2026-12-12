@@ -1746,9 +1746,9 @@ public class ToIndexFileConverterTest {
 
   /**
    * A classpath class is not the counterpart of a stub member type if its class file gives it a
-   * different simple name, even if it has the stub member type's binary name and is a member of
-   * the counterpart of the stub member type's declaring class. The class file of {@code Base$N}
-   * names it {@code O}, so the converter treats the stub member type {@code N}, which has no access
+   * different simple name, even if it has the stub member type's binary name and is a member of the
+   * counterpart of the stub member type's declaring class. The class file of {@code Base$N} names
+   * it {@code O}, so the converter treats the stub member type {@code N}, which has no access
    * modifier, as public.
    */
   @Test

@@ -1918,8 +1918,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param declaration a type declaration in the stub file
    * @return the class on the classpath with the same binary name as {@code declaration}, or null if
-   *     there is none, it is declared differently, it or the class that declares it cannot be loaded
-   *     or read, or the class loader refuses to load it
+   *     there is none, it is declared differently, it or the class that declares it cannot be
+   *     loaded or read, or the class loader refuses to load it
    */
   private @Nullable Class<?> classpathClass(TypeDeclaration<?> declaration) {
     if (classpathClassCache.containsKey(declaration)) {
@@ -1941,8 +1941,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param clazz a class on the classpath, with the same binary name as {@code declaration}
    * @param declaration a type declaration in the stub file
    * @return true if {@code clazz} is declared as {@code declaration} is, false if not, if the class
-   *     that declares {@code clazz} cannot be loaded or read, or if the class loader refuses to load
-   *     it
+   *     that declares {@code clazz} cannot be loaded or read, or if the class loader refuses to
+   *     load it
    */
   private boolean isDeclaredAs(Class<?> clazz, TypeDeclaration<?> declaration) {
     TypeDeclaration<?> enclosing = enclosingTypeDeclaration(declaration);
@@ -2490,8 +2490,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param supertype a supertype in an {@code extends} or {@code implements} clause
    * @return a {@link TypeDeclaration} if the stub file declares the supertype, a {@link Class} if
    *     it is on the classpath, {@link UndeterminedMemberType#INSTANCE} if the type that the name
-   *     denotes cannot be determined because a class that its resolution reaches cannot be read,
-   *     or null if it is not found
+   *     denotes cannot be determined because a class that its resolution reaches cannot be read, or
+   *     null if it is not found
    */
   private @Nullable Object resolveSupertype(ClassOrInterfaceType supertype) {
     @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameWithScope
