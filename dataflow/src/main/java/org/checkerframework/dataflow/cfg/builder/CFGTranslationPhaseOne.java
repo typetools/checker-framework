@@ -84,6 +84,7 @@ import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.ReferenceType;
 import javax.lang.model.type.TypeKind;
@@ -2951,6 +2952,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * inherits {@code void close() throws IOException} and {@code void close() throws SQLException}
    * from two interfaces, the result is empty.
    *
+   * <p>If the type of the resource is an intersection type, as for {@code var r = (I & J) o}, then
+   * javac's Flow.visitTry resolves {@code close} separately as a member of each bound that is a
+   * subtype of {@code AutoCloseable}, and the implicit call might throw the exceptions of each.
+   * This method does the same, so if {@code I} and {@code J} declare {@code void close() throws
+   * IOException} and {@code void close() throws SQLException}, then the result is {@code
+   * [IOException, SQLException]}. A type variable or declared type with the same bounds, such as
+   * {@code K extends I, J}, instead inherits a single merged {@code close}, so the result for it is
+   * empty.
+   *
    * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
    * @return the types in the {@code throws} clause of {@code close}, as a member of the type of the
@@ -2958,9 +2968,35 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    */
   private List<? extends TypeMirror> throwsClauseOfClose(Tree resourceDeclarationTree) {
     TypeMirror resourceType = TreeUtils.typeOf(resourceDeclarationTree);
-    List<TypeMirror> result =
-        ElementUtils.getThrownTypesOfNoArgumentCall(resourceType, "close", env);
-    if (result == null) {
+    if (resourceType.getKind() != TypeKind.INTERSECTION) {
+      List<TypeMirror> result =
+          ElementUtils.getThrownTypesOfNoArgumentCall(resourceType, "close", env);
+      if (result == null) {
+        throw new BugInCF(
+            "no close method for %s of type %s", resourceDeclarationTree, resourceType);
+      }
+      return result;
+    }
+    TypeMirror autoCloseable = types.erasure(getTypeMirror(AutoCloseable.class));
+    List<TypeMirror> result = new ArrayList<>();
+    boolean anyCloseable = false;
+    for (TypeMirror bound : ((IntersectionType) resourceType).getBounds()) {
+      if (!types.isSubtype(types.erasure(bound), autoCloseable)) {
+        continue;
+      }
+      List<TypeMirror> thrownTypes =
+          ElementUtils.getThrownTypesOfNoArgumentCall(bound, "close", env);
+      if (thrownTypes == null) {
+        continue;
+      }
+      anyCloseable = true;
+      for (TypeMirror thrownType : thrownTypes) {
+        if (result.stream().noneMatch(other -> types.isSameType(other, thrownType))) {
+          result.add(thrownType);
+        }
+      }
+    }
+    if (!anyCloseable) {
       throw new BugInCF("no close method for %s of type %s", resourceDeclarationTree, resourceType);
     }
     return result;
