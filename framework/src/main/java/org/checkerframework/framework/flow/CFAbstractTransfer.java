@@ -1,9 +1,11 @@
 package org.checkerframework.framework.flow;
 
 import com.sun.source.tree.AnnotatedTypeTree;
+import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
+import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
@@ -25,7 +27,11 @@ import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.IntersectionType;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
+import javax.lang.model.type.WildcardType;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.PolyNull;
@@ -41,13 +47,22 @@ import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.UnderlyingAST;
 import org.checkerframework.dataflow.cfg.UnderlyingAST.CFGLambda;
 import org.checkerframework.dataflow.cfg.UnderlyingAST.CFGMethod;
+import org.checkerframework.dataflow.cfg.block.Block;
+import org.checkerframework.dataflow.cfg.block.SingleSuccessorBlock;
 import org.checkerframework.dataflow.cfg.node.AbstractNodeVisitor;
 import org.checkerframework.dataflow.cfg.node.AnyPatternNode;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
 import org.checkerframework.dataflow.cfg.node.AssignmentNode;
+import org.checkerframework.dataflow.cfg.node.BinaryOperationNode;
+import org.checkerframework.dataflow.cfg.node.BitwiseAndNode;
+import org.checkerframework.dataflow.cfg.node.BitwiseOrNode;
+import org.checkerframework.dataflow.cfg.node.BitwiseXorNode;
+import org.checkerframework.dataflow.cfg.node.BooleanLiteralNode;
 import org.checkerframework.dataflow.cfg.node.CaseNode;
 import org.checkerframework.dataflow.cfg.node.ClassNameNode;
+import org.checkerframework.dataflow.cfg.node.ConditionalAndNode;
 import org.checkerframework.dataflow.cfg.node.ConditionalNotNode;
+import org.checkerframework.dataflow.cfg.node.ConditionalOrNode;
 import org.checkerframework.dataflow.cfg.node.DeconstructorPatternNode;
 import org.checkerframework.dataflow.cfg.node.EqualToNode;
 import org.checkerframework.dataflow.cfg.node.ExpressionStatementNode;
@@ -55,6 +70,8 @@ import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.InstanceOfNode;
 import org.checkerframework.dataflow.cfg.node.LambdaResultExpressionNode;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
+import org.checkerframework.dataflow.cfg.node.MarkerNode;
+import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -65,6 +82,8 @@ import org.checkerframework.dataflow.cfg.node.StringConversionNode;
 import org.checkerframework.dataflow.cfg.node.SwitchExpressionNode;
 import org.checkerframework.dataflow.cfg.node.TernaryExpressionNode;
 import org.checkerframework.dataflow.cfg.node.ThisNode;
+import org.checkerframework.dataflow.cfg.node.TypeCastNode;
+import org.checkerframework.dataflow.cfg.node.ValueLiteralNode;
 import org.checkerframework.dataflow.cfg.node.VariableDeclarationNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.FieldAccess;
@@ -83,7 +102,10 @@ import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
+import org.checkerframework.framework.type.QualifierHierarchy;
+import org.checkerframework.framework.type.QualifierUpperBounds;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.Contract;
 import org.checkerframework.framework.util.Contract.ConditionalPostcondition;
@@ -97,6 +119,7 @@ import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TreeUtilsAfterJava17.PatternCaseLabelUtils;
+import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * The default analysis transfer function for the Checker Framework. It propagates information
@@ -649,31 +672,90 @@ public abstract class CFAbstractTransfer<
    */
   @Override
   public TransferResult<V, S> visitNode(Node n, TransferInput<V, S> in) {
-    V value = null;
-
-    // TODO: handle implicit/explicit this and go to correct factory method
-    Tree tree = n.getTree();
-    if (tree != null) {
-      if (TreeUtils.canHaveTypeAnnotation(tree)) {
-        value = getValueFromFactory(tree, n);
-      }
-    }
-
-    return createTransferResult(value, in);
+    return createTransferResult(getValueFromFactory(n), in);
   }
 
   /**
-   * Creates a TransferResult.
+   * Returns the abstract value of the given node according to the type factory, or null if the node
+   * has no tree or its tree cannot have a type annotation.
    *
-   * <p>This default implementation returns the input information unchanged, or in the case of
-   * conditional input information, merged.
+   * @param n a node
+   * @return the abstract value of the node according to the type factory, or null
+   */
+  private @Nullable V getValueFromFactory(Node n) {
+    // TODO: Handle implicit/explicit this and go to correct factory method.
+    Tree tree = n.getTree();
+    if (tree != null && TreeUtils.canHaveTypeAnnotation(tree)) {
+      return getValueFromFactory(tree, n);
+    }
+    return null;
+  }
+
+  /**
+   * Creates a TransferResult with the given value and the stores of the given input, merging the
+   * input's then-store and else-store if it has them.
    *
-   * @param value the value; possibly null
+   * <p>If the input has a regular store, the result has that store. If the input has a then-store
+   * and an else-store, the result also has a then-store and an else-store, but each is the least
+   * upper bound of the input's two stores. The result's then-store and else-store are distinct
+   * objects, so a caller can refine either one in place.
+   *
+   * <p>There are two situations when creating a transfer result, depending on what the then-store
+   * and else-store of the input describe:
+   *
+   * <ul>
+   *   <li>The input stores describe a node evaluated earlier, such as an operand. The facts in
+   *       their then-store and else-store need not be true when this node is true or false,
+   *       respectively. For example, the then-store of {@code isNonNull(x)} does not hold when
+   *       {@code Boolean.logicalXor(true, isNonNull(x))} is true. In that case, use this method,
+   *       which merges the input stores.
+   *   <li>The input stores describe this node, as for a cast, or this node passes them along
+   *       unchanged for a later node to use, as for a boolean literal that is the right operand of
+   *       {@code ==}. In that case, use {@link #createTransferResultKeepingStores}, which keeps the
+   *       input stores.
+   * </ul>
+   *
+   * @param value the abstract value of the result; possibly null
    * @param in the transfer input
-   * @return the input information, as a TransferResult
+   * @return a TransferResult with the given value, as modified by {@link #finishValue}, and the
+   *     merged stores of {@code in}
    */
   @SideEffectFree
   protected TransferResult<V, S> createTransferResult(@Nullable V value, TransferInput<V, S> in) {
+    if (in.containsTwoStores()) {
+      // This computes the least upper bound even when the two stores are equal, because the
+      // `equals` method of some stores ignores some facts. For example, InitializationStore ignores
+      // the values of invariant fields.
+      S thenStore = in.getThenStore().leastUpperBound(in.getElseStore());
+      S elseStore = thenStore.copy();
+      return new ConditionalTransferResult<>(
+          finishValue(value, thenStore, elseStore), thenStore, elseStore);
+    } else {
+      S store = in.getRegularStore();
+      return new RegularTransferResult<>(finishValue(value, store), store);
+    }
+  }
+
+  /**
+   * Creates a TransferResult with the given value and the stores of the given input, keeping the
+   * input's then-store and else-store if it has them.
+   *
+   * <p>For example, the input of {@code a && b} merges the stores of the short-circuit edge from
+   * {@code a} and the stores of {@code b}, so its then-store and else-store describe {@code a &&
+   * b}.
+   *
+   * <p>Use this method when the input's then-store and else-store describe the current node, or
+   * when the current node passes them along unchanged for a later node to use. Otherwise, use
+   * {@link #createTransferResult(CFAbstractValue, TransferInput)}, which explains the difference.
+   *
+   * @param value the abstract value of the result; possibly null
+   * @param in the transfer input
+   * @return a TransferResult with the given value, as modified by {@link #finishValue}, and the
+   *     stores of {@code in}
+   */
+  @SideEffectFree
+  protected TransferResult<V, S> createTransferResultKeepingStores(
+      @Nullable V value, TransferInput<V, S> in) {
     if (in.containsTwoStores()) {
       S thenStore = in.getThenStore();
       S elseStore = in.getElseStore();
@@ -686,16 +768,15 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Creates a TransferResult just like the given one, but with the given annotation as its value.
-   *
-   * <p>This default implementation returns the input information unchanged, or in the case of
-   * conditional input information, merged.
+   * Creates a TransferResult whose value has the given annotation and type, and whose stores are
+   * those of the given input, merged as by {@link #createTransferResult(CFAbstractValue,
+   * TransferInput)}.
    *
    * @param anno the annotation for the result value
    * @param tm the type for the result value
    * @param in the transfer input
-   * @return the input information, as a TransferResult
-   * @see #createTransferResult(CFAbstractValue, TransferInput)
+   * @return a TransferResult with a value built from {@code anno} and {@code tm}, as modified by
+   *     {@link #finishValue}, and the merged stores of {@code in}
    */
   @SideEffectFree
   protected TransferResult<V, S> createTransferResult(
@@ -742,6 +823,213 @@ public abstract class CFAbstractTransfer<
         analysis.createSingleAnnotationValue(anno, in.getResultValue().getUnderlyingType()), in);
   }
 
+  /**
+   * Returns a TransferResult whose value is the literal's value according to the type factory.
+   *
+   * <p>If {@code n} is a boolean literal that is the right operand of {@code ==}, {@code !=},
+   * {@code &}, {@code |}, or {@code ^} (possibly within parentheses, {@code !} operators, casts,
+   * and explicit calls to {@code booleanValue()}), the result's then-store and else-store are the
+   * then-store and else-store of {@code in}. These describe the operator's left operand, and {@link
+   * #createTransferResultOfBooleanOperator} uses them to compute the operator's then-store and
+   * else-store. Otherwise, the result's stores are those of {@code in}, merged as by {@link
+   * #createTransferResult(CFAbstractValue, TransferInput)}.
+   */
+  @Override
+  public TransferResult<V, S> visitValueLiteral(ValueLiteralNode n, TransferInput<V, S> in) {
+    if (n instanceof BooleanLiteralNode
+        && in.containsTwoStores()
+        && isRightOperandOfBooleanOperator(n.getTree())) {
+      return createTransferResultKeepingStores(getValueFromFactory(n), in);
+    }
+    return super.visitValueLiteral(n, in);
+  }
+
+  /**
+   * Returns true if the given tree is the right operand of {@code ==}, {@code !=}, {@code &},
+   * {@code |}, or {@code ^}, possibly within parentheses, {@code !} operators, casts, and explicit
+   * calls to {@code Boolean.booleanValue()}.
+   *
+   * @param tree a tree
+   * @return true if the tree is the right operand of a boolean operator
+   */
+  private boolean isRightOperandOfBooleanOperator(Tree tree) {
+    TreePath path = analysis.atypeFactory.getPath(tree);
+    if (path == null) {
+      return false;
+    }
+    Tree operand = tree;
+    for (TreePath parentPath = path.getParentPath();
+        parentPath != null;
+        parentPath = parentPath.getParentPath()) {
+      Tree parent = parentPath.getLeaf();
+      switch (parent.getKind()) {
+        case PARENTHESIZED, TYPE_CAST, LOGICAL_COMPLEMENT -> operand = parent;
+        case MEMBER_SELECT -> {
+          // An explicit unboxing call, such as `((Boolean) true).booleanValue()`, has no side
+          // effects and equals its receiver.  Skip over both the method access and the call.
+          TreePath invocationPath = parentPath.getParentPath();
+          if (invocationPath == null
+              || !(invocationPath.getLeaf() instanceof MethodInvocationTree invocation)) {
+            return false;
+          }
+          @SuppressWarnings("interning:not.interned") // reference equality of trees
+          boolean isMethodSelect = invocation.getMethodSelect() == parent;
+          if (!isMethodSelect
+              || !isBooleanValueMethod(TreeUtils.elementFromUse((MemberSelectTree) parent))) {
+            return false;
+          }
+          operand = invocation;
+          parentPath = invocationPath;
+        }
+        case EQUAL_TO, NOT_EQUAL_TO, AND, OR, XOR -> {
+          @SuppressWarnings("interning:not.interned") // reference equality of trees
+          boolean isRightOperand = ((BinaryTree) parent).getRightOperand() == operand;
+          return isRightOperand;
+        }
+        default -> {
+          return false;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if the given element is the method {@code Boolean.booleanValue()}.
+   *
+   * @param elt an element
+   * @return true if the element is {@code Boolean.booleanValue()}
+   */
+  private static boolean isBooleanValueMethod(Element elt) {
+    if (!(elt instanceof ExecutableElement method
+        && !ElementUtils.isStatic(method)
+        && method.getParameters().isEmpty()
+        && method.getSimpleName().contentEquals("booleanValue"))) {
+      return false;
+    }
+    TypeElement enclosingType = ElementUtils.enclosingTypeElement(method);
+    return enclosingType != null
+        && enclosingType.getQualifiedName().contentEquals("java.lang.Boolean");
+  }
+
+  /**
+   * A method access merges the then-store and else-store of its input, as most nodes do; see {@link
+   * #createTransferResult}.
+   *
+   * <p>The exception is the target of an unboxing or boxing call, such as {@code
+   * isNonNull(x).booleanValue} or {@code Boolean.valueOf}. The then-store and else-store of its
+   * input describe the value being unboxed or boxed, so the method access passes them along for the
+   * call to use; see {@link #visitUnboxingCall} and {@link #visitBoxingCall}.
+   */
+  @Override
+  public TransferResult<V, S> visitMethodAccess(MethodAccessNode n, TransferInput<V, S> in) {
+    if (in.containsTwoStores() && (isTargetOfUnboxingCall(n) || isTargetOfBoxingCall(n))) {
+      return createTransferResultKeepingStores(getValueFromFactory(n), in);
+    }
+    return super.visitMethodAccess(n, in);
+  }
+
+  /**
+   * Returns true if the given method access is the target of an unboxing call.
+   *
+   * @param n a method access
+   * @return true if the method access is the target of an unboxing call
+   */
+  @SuppressWarnings("interning:not.interned") // CFG node identity
+  private static boolean isTargetOfUnboxingCall(MethodAccessNode n) {
+    // Cheap filter: an unboxing method is declared in a boxed primitive type.  This avoids
+    // scanning the block for most method accesses.  Test the declaring type rather than the
+    // receiver's type, which may be a type variable with a boxed-primitive bound, as in
+    // `((T) b).booleanValue()` where `T extends Boolean`.  An unboxing method also has no
+    // parameters and returns a primitive.
+    ExecutableElement method = n.getMethod();
+    if (!method.getParameters().isEmpty() || !method.getReturnType().getKind().isPrimitive()) {
+      return false;
+    }
+    TypeElement declaringType = ElementUtils.enclosingTypeElement(method);
+    if (declaringType == null || !TypesUtils.isBoxedPrimitive(declaringType.asType())) {
+      return false;
+    }
+    return nextNode(n) instanceof MethodInvocationNode call
+        && call.isUnboxing()
+        && call.getTarget() == n;
+  }
+
+  /**
+   * Returns true if the given method access is the target of a boxing call that the CFG builder
+   * inserted, such as {@code Boolean.valueOf} in {@code Boolean.valueOf(isNonNull(x))}.
+   *
+   * @param n a method access
+   * @return true if the method access is the target of a boxing call
+   */
+  @SuppressWarnings("interning:not.interned") // CFG node identity
+  private static boolean isTargetOfBoxingCall(MethodAccessNode n) {
+    // Cheap filter: the receiver of a boxing call is the name of a boxed primitive type.  This
+    // avoids scanning the block for most method accesses.
+    if (!(n.getReceiver() instanceof ClassNameNode)
+        || !TypesUtils.isBoxedPrimitive(n.getReceiver().getType())) {
+      return false;
+    }
+    return nextNode(n) instanceof MethodInvocationNode call
+        && call.isBoxing()
+        && call.getTarget() == n;
+  }
+
+  /**
+   * Returns true if the given class name is the receiver of the target of a boxing call that the
+   * CFG builder inserted, such as {@code Boolean} in {@code Boolean.valueOf(isNonNull(x))}.
+   *
+   * @param n a class name
+   * @return true if the class name is the receiver of the target of a boxing call
+   */
+  @SuppressWarnings("interning:not.interned") // CFG node identity
+  private static boolean isClassOfBoxingCall(ClassNameNode n) {
+    // Cheap filter: the class of a boxing call is a boxed primitive type.  This avoids scanning the
+    // block for most class names.
+    if (!TypesUtils.isBoxedPrimitive(n.getType())) {
+      return false;
+    }
+    return nextNode(n) instanceof MethodAccessNode access
+        && access.getReceiver() == n
+        && isTargetOfBoxingCall(access);
+  }
+
+  /**
+   * Returns the node that the given node passes its transfer result to: the next node in its block
+   * or, if the given node is the last node of its block, the first node of the block's successor.
+   * Returns null if there is no such node or if the block has more than one successor.
+   *
+   * @param n a node
+   * @return the node after {@code n}, or null if there is no single such node
+   */
+  @SuppressWarnings("interning:not.interned") // CFG node identity
+  private static @Nullable Node nextNode(Node n) {
+    Block block = n.getBlock();
+    if (block == null) {
+      return null;
+    }
+    // The next node follows n in its block or, if n can throw an exception, begins the block that
+    // succeeds it.
+    List<Node> nodes = block.getNodes();
+    int i = 0;
+    while (i < nodes.size() && nodes.get(i) != n) {
+      i++;
+    }
+    i++;
+    if (i >= nodes.size()) {
+      if (!(block instanceof SingleSuccessorBlock ssb)) {
+        return null;
+      }
+      block = ssb.getSuccessor();
+      if (block == null || block.getNodes().isEmpty()) {
+        return null;
+      }
+      nodes = block.getNodes();
+      i = 0;
+    }
+    return nodes.get(i);
+  }
+
   @Override
   public TransferResult<V, S> visitClassName(ClassNameNode n, TransferInput<V, S> in) {
     // The tree underlying a class name is a type tree.
@@ -759,6 +1047,11 @@ public abstract class CFAbstractTransfer<
       }
     }
 
+    if (in.containsTwoStores() && isClassOfBoxingCall(n)) {
+      // The then-store and else-store describe the value being boxed.  Pass them along for the
+      // boxing call to use; see visitBoxingCall.
+      return createTransferResultKeepingStores(value, in);
+    }
     return createTransferResult(value, in);
   }
 
@@ -818,9 +1111,10 @@ public abstract class CFAbstractTransfer<
   @Override
   public TransferResult<V, S> visitTernaryExpression(
       TernaryExpressionNode n, TransferInput<V, S> p) {
-    TransferResult<V, S> result = super.visitTernaryExpression(n, p);
-    S thenStore = result.getThenStore();
-    S elseStore = result.getElseStore();
+    // Each branch ends by assigning the value of the expression, and the input merges the stores
+    // at the ends of the branches. So, the input's then-store and else-store describe this node.
+    S thenStore = p.getThenStore();
+    S elseStore = p.getElseStore();
 
     V thenValue = p.getValueOfSubNode(n.getThenOperand());
     V elseValue = p.getValueOfSubNode(n.getElseOperand());
@@ -844,31 +1138,222 @@ public abstract class CFAbstractTransfer<
     return visitLocalVariable(n.getSwitchExpressionVar(), vsTransferInput);
   }
 
-  /** Reverses the roles of the 'thenStore' and 'elseStore'. */
+  /**
+   * Reverses the roles of the 'thenStore' and 'elseStore', unless the operand is a constant. The
+   * then-store and else-store of a constant describe an earlier node; see {@link
+   * #visitValueLiteral}.
+   */
   @Override
-  public TransferResult<V, S> visitConditionalNot(ConditionalNotNode n, TransferInput<V, S> p) {
-    TransferResult<V, S> result = super.visitConditionalNot(n, p);
-    S thenStore = result.getThenStore();
-    S elseStore = result.getElseStore();
-    return new ConditionalTransferResult<>(result.getResultValue(), elseStore, thenStore);
+  public TransferResult<V, S> visitConditionalNot(ConditionalNotNode n, TransferInput<V, S> in) {
+    if (!in.containsTwoStores() || NodeUtils.constantBooleanValue(n.getOperand()) != null) {
+      return createTransferResultKeepingStores(getValueFromFactory(n), in);
+    }
+    // The negation's then-store is the operand's else-store, and vice versa.
+    S thenStore = in.getElseStore();
+    S elseStore = in.getThenStore();
+    return new ConditionalTransferResult<>(
+        finishValue(getValueFromFactory(n), thenStore, elseStore), thenStore, elseStore);
+  }
+
+  /**
+   * The input's then-store is that of {@code b}, and its else-store merges those of {@code a} and
+   * {@code b}, so they describe {@code a && b}.
+   */
+  @Override
+  public TransferResult<V, S> visitConditionalAnd(ConditionalAndNode n, TransferInput<V, S> in) {
+    return createTransferResultKeepingStores(getValueFromFactory(n), in);
+  }
+
+  /**
+   * The input's then-store merges those of {@code a} and {@code b}, and its else-store is that of
+   * {@code b}, so they describe {@code a || b}.
+   */
+  @Override
+  public TransferResult<V, S> visitConditionalOr(ConditionalOrNode n, TransferInput<V, S> in) {
+    return createTransferResultKeepingStores(getValueFromFactory(n), in);
+  }
+
+  /** A cast has the value of its operand, which is evaluated just before it. */
+  @Override
+  public TransferResult<V, S> visitTypeCast(TypeCastNode n, TransferInput<V, S> in) {
+    return createTransferResultKeepingStores(getValueFromFactory(n), in);
+  }
+
+  /** A marker evaluates nothing, so it does not change which node the input's stores describe. */
+  @Override
+  public TransferResult<V, S> visitMarker(MarkerNode n, TransferInput<V, S> in) {
+    return createTransferResultKeepingStores(getValueFromFactory(n), in);
+  }
+
+  @Override
+  public TransferResult<V, S> visitBitwiseAnd(BitwiseAndNode n, TransferInput<V, S> in) {
+    TransferResult<V, S> result = createTransferResultOfBooleanOperator(n, in, (l, r) -> l && r);
+    return result != null ? result : super.visitBitwiseAnd(n, in);
+  }
+
+  @Override
+  public TransferResult<V, S> visitBitwiseOr(BitwiseOrNode n, TransferInput<V, S> in) {
+    TransferResult<V, S> result = createTransferResultOfBooleanOperator(n, in, (l, r) -> l || r);
+    return result != null ? result : super.visitBitwiseOr(n, in);
+  }
+
+  @Override
+  public TransferResult<V, S> visitBitwiseXor(BitwiseXorNode n, TransferInput<V, S> in) {
+    TransferResult<V, S> result = createTransferResultOfBooleanOperator(n, in, (l, r) -> l ^ r);
+    return result != null ? result : super.visitBitwiseXor(n, in);
+  }
+
+  /** The truth table of a binary boolean operator. */
+  @FunctionalInterface
+  private interface BooleanOperator {
+    /**
+     * Returns the value of the operator for the given operands.
+     *
+     * @param left the left operand
+     * @param right the right operand
+     * @return the value of the operator
+     */
+    boolean apply(boolean left, boolean right);
+  }
+
+  /**
+   * Returns true if the type is {@code boolean} or {@code Boolean}, or is a type variable or
+   * wildcard whose upper bound is {@code Boolean} or an intersection type with a {@code Boolean}
+   * component. The CFG does not unbox an operand whose type is such a type variable.
+   *
+   * @param type a type
+   * @return true if the type is {@code boolean}, {@code Boolean}, or bounded by {@code Boolean}
+   */
+  private static boolean isBooleanOrBoundedByBoolean(TypeMirror type) {
+    TypeMirror bound = TypesUtils.upperBound(type);
+    if (bound instanceof IntersectionType intersection) {
+      for (TypeMirror component : intersection.getBounds()) {
+        if (TypesUtils.isBooleanType(component)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return TypesUtils.isBooleanType(bound);
+  }
+
+  /**
+   * Returns a TransferResult for the given boolean operator, whose then-store and else-store are
+   * derived from those of {@code in}. Returns null if {@code operatorNode} does not have boolean
+   * operands, or if it is {@code ==} or {@code !=} with two boxed operands, which Java compares by
+   * reference.
+   *
+   * <p>The then-store and else-store of {@code in} describe one of the operands, called the
+   * described operand: the right operand, which is evaluated last, or the left operand if the right
+   * operand is a constant (see {@link #visitValueLiteral}).
+   *
+   * <p>The result's then-store is the least upper bound of whichever of the described operand's
+   * stores can hold when the operator is true. The described operand's then-store is included if
+   * the described operand can be true when the operator is true, and is omitted otherwise.
+   * Likewise, the described operand's else-store is included if the described operand can be false
+   * when the operator is true, and is omitted otherwise. In determining this, the other operand can
+   * be either true or false, unless it is a constant. The result's else-store is defined likewise,
+   * for when the operator is false. For example, the then-store of {@code a & b} is the then-store
+   * of {@code b}, and the then-store of {@code a == false} is the else-store of {@code a}.
+   *
+   * @param operatorNode a node for a binary operator
+   * @param in the input to the transfer function for {@code operatorNode}
+   * @param truthTable the truth table of the operator
+   * @return a TransferResult for {@code operatorNode}, or null if its operands are not boolean
+   *     values
+   */
+  private @Nullable TransferResult<V, S> createTransferResultOfBooleanOperator(
+      BinaryOperationNode operatorNode, TransferInput<V, S> in, BooleanOperator truthTable) {
+    Node leftN = operatorNode.getLeftOperand();
+    Node rightN = operatorNode.getRightOperand();
+    if (!isBooleanOrBoundedByBoolean(leftN.getType())
+        || !isBooleanOrBoundedByBoolean(rightN.getType())
+        // The CFG does not unbox two boxed operands of == or !=, which Java compares by reference.
+        // Their references can differ even when their values are equal.
+        || ((operatorNode instanceof EqualToNode || operatorNode instanceof NotEqualNode)
+            && leftN.getType().getKind() != TypeKind.BOOLEAN
+            && rightN.getType().getKind() != TypeKind.BOOLEAN)) {
+      return null;
+    }
+    V value = getValueFromFactory(operatorNode);
+    if (!in.containsTwoStores()) {
+      return createTransferResult(value, in);
+    }
+    Boolean rightConstant = NodeUtils.constantBooleanValue(rightN);
+    boolean describedIsLeft = rightConstant != null;
+    // The value of the other operand, or null if it is not a constant.
+    Boolean otherConstant =
+        rightConstant != null ? rightConstant : NodeUtils.constantBooleanValue(leftN);
+    boolean[] otherValues =
+        otherConstant != null ? new boolean[] {otherConstant} : new boolean[] {true, false};
+    // Which of the described operand's stores the result's then-store and else-store include.
+    boolean thenIncludesThen = false;
+    boolean thenIncludesElse = false;
+    boolean elseIncludesThen = false;
+    boolean elseIncludesElse = false;
+    for (boolean otherValue : otherValues) {
+      if (describedIsLeft
+          ? truthTable.apply(true, otherValue)
+          : truthTable.apply(otherValue, true)) {
+        thenIncludesThen = true;
+      } else {
+        elseIncludesThen = true;
+      }
+      if (describedIsLeft
+          ? truthTable.apply(false, otherValue)
+          : truthTable.apply(otherValue, false)) {
+        thenIncludesElse = true;
+      } else {
+        elseIncludesElse = true;
+      }
+    }
+    // If the operator is never true, as for {@code a & false}, any then-store is sound, so use the
+    // described operand's then-store, which is the most precise one at hand; likewise if the
+    // operator is never false.
+    S thenStore = lubOfIncludedStores(thenIncludesThen, thenIncludesElse, in, in.getThenStore());
+    S elseStore =
+        (thenIncludesThen && thenIncludesElse && elseIncludesThen && elseIncludesElse)
+            // The two least upper bounds are the same; compute it once.
+            ? thenStore.copy()
+            : lubOfIncludedStores(elseIncludesThen, elseIncludesElse, in, in.getElseStore());
+    return new ConditionalTransferResult<>(
+        finishValue(value, thenStore, elseStore), thenStore, elseStore);
+  }
+
+  /**
+   * Returns the least upper bound of the included stores among the then-store and else-store of
+   * {@code in}, or {@code noneIncluded} if neither is included.
+   *
+   * @param includesThen true if the then-store of {@code in} is included
+   * @param includesElse true if the else-store of {@code in} is included
+   * @param in a transfer input that has a then-store and an else-store
+   * @param noneIncluded the store to return if neither store is included
+   * @return the least upper bound of the included stores, or {@code noneIncluded}
+   */
+  private S lubOfIncludedStores(
+      boolean includesThen, boolean includesElse, TransferInput<V, S> in, S noneIncluded) {
+    if (includesThen && includesElse) {
+      return in.getThenStore().leastUpperBound(in.getElseStore());
+    } else if (includesThen) {
+      return in.getThenStore();
+    } else if (includesElse) {
+      return in.getElseStore();
+    } else {
+      return noneIncluded;
+    }
   }
 
   @Override
   public TransferResult<V, S> visitEqualTo(EqualToNode n, TransferInput<V, S> p) {
-    TransferResult<V, S> res = super.visitEqualTo(n, p);
+    TransferResult<V, S> res = createTransferResultOfBooleanOperator(n, p, (l, r) -> l == r);
+    if (res == null) {
+      res = super.visitEqualTo(n, p);
+    }
 
     Node leftN = n.getLeftOperand();
     Node rightN = n.getRightOperand();
     V leftV = p.getValueOfSubNode(leftN);
     V rightV = p.getValueOfSubNode(rightN);
-
-    if (res.containsTwoStores()
-        && (NodeUtils.isConstantBoolean(leftN, false)
-            || NodeUtils.isConstantBoolean(rightN, false))) {
-      S thenStore = res.getElseStore();
-      S elseStore = res.getThenStore();
-      res = new ConditionalTransferResult<>(res.getResultValue(), thenStore, elseStore);
-    }
 
     // if annotations differ, use the one that is more precise for both
     // sides (and add it to the store if possible)
@@ -879,20 +1364,15 @@ public abstract class CFAbstractTransfer<
 
   @Override
   public TransferResult<V, S> visitNotEqual(NotEqualNode n, TransferInput<V, S> p) {
-    TransferResult<V, S> res = super.visitNotEqual(n, p);
+    TransferResult<V, S> res = createTransferResultOfBooleanOperator(n, p, (l, r) -> l != r);
+    if (res == null) {
+      res = super.visitNotEqual(n, p);
+    }
 
     Node leftN = n.getLeftOperand();
     Node rightN = n.getRightOperand();
     V leftV = p.getValueOfSubNode(leftN);
     V rightV = p.getValueOfSubNode(rightN);
-
-    if (res.containsTwoStores()
-        && (NodeUtils.isConstantBoolean(leftN, true)
-            || NodeUtils.isConstantBoolean(rightN, true))) {
-      S thenStore = res.getElseStore();
-      S elseStore = res.getThenStore();
-      res = new ConditionalTransferResult<>(res.getResultValue(), thenStore, elseStore);
-    }
 
     // if annotations differ, use the one that is more precise for both
     // sides (and add it to the store if possible)
@@ -1020,7 +1500,9 @@ public abstract class CFAbstractTransfer<
 
   @Override
   public TransferResult<V, S> visitReturn(ReturnNode n, TransferInput<V, S> p) {
-    TransferResult<V, S> result = super.visitReturn(n, p);
+    // The then-store and else-store describe the returned expression. They are used to check
+    // conditional postconditions.
+    TransferResult<V, S> result = createTransferResultKeepingStores(getValueFromFactory(n), p);
 
     if (shouldPerformWholeProgramInference(n.getTree())) {
       // Retrieves class containing the method
@@ -1052,7 +1534,8 @@ public abstract class CFAbstractTransfer<
   @Override
   public TransferResult<V, S> visitLambdaResultExpression(
       LambdaResultExpressionNode n, TransferInput<V, S> in) {
-    return n.getResult().accept(this, in);
+    // The result is evaluated just before this node, so the input already describes it.
+    return createTransferResultKeepingStores(in.getValueOfSubNode(n.getResult()), in);
   }
 
   /**
@@ -1098,6 +1581,13 @@ public abstract class CFAbstractTransfer<
   public TransferResult<V, S> visitMethodInvocation(
       MethodInvocationNode n, TransferInput<V, S> in) {
 
+    if (n.isUnboxing()) {
+      return visitUnboxingCall(n, in);
+    }
+    if (n.isBoxing() && in.containsTwoStores()) {
+      return visitBoxingCall(n, in);
+    }
+
     S store = in.getRegularStore();
 
     ExecutableElement method = n.getTarget().getMethod();
@@ -1115,9 +1605,17 @@ public abstract class CFAbstractTransfer<
     V factoryValue = (invocationTree == null) ? null : getValueFromFactory(invocationTree, n);
     // look up the call's value in the store (if possible)
     V storeValue = store.getValue(n);
-    V resValue = moreSpecificValue(factoryValue, storeValue);
+    V resValue =
+        n.isBoxing()
+            ? getBoxingCallValue(n, in, factoryValue, storeValue)
+            : moreSpecificValue(factoryValue, storeValue);
 
-    store.updateForMethodCall(n, resValue);
+    // For a boxing conversion, do not store the adapted value `resValue`:  a later conversion of
+    // the same value would read it from the store and adapt it again, and a later explicit call
+    // such as `Integer.valueOf(x)` would get the adapted value.  Keep the store's unadapted value
+    // instead.  (visitUnboxingCall does the same for an unboxing conversion.)
+    V unadaptedValue = n.isBoxing() ? storeValue : resValue;
+    store.updateForMethodCall(n, unadaptedValue);
 
     // add new information based on postcondition
     processPostconditions(n, store, method, invocationTree);
@@ -1130,6 +1628,211 @@ public abstract class CFAbstractTransfer<
 
     return new ConditionalTransferResult<>(
         finishValue(resValue, thenStore, elseStore), thenStore, elseStore);
+  }
+
+  /**
+   * The transfer function for an unboxing call, such as {@code booleanValue()}, that the CFG
+   * inserts or that is written explicitly. Such a call has no side effects, and its result equals
+   * its receiver. Therefore, the call keeps its receiver's stores, including any separate
+   * then-store and else-store. For a {@code Boolean} receiver, those hold the facts that are true
+   * when the receiver is true or false, respectively.
+   *
+   * <p>There is no whole-program inference, because the unboxing method is a JDK method of a boxed
+   * primitive type.
+   *
+   * @param n an unboxing call
+   * @param in the transfer input
+   * @return the transfer result for {@code n}
+   */
+  private TransferResult<V, S> visitUnboxingCall(MethodInvocationNode n, TransferInput<V, S> in) {
+    ExecutableElement method = n.getTarget().getMethod();
+    // The CFG builds a tree for each unboxing call, but a custom CFG might not.  Handle a missing
+    // tree as visitMethodInvocation does.  (JavaExpression.fromNode, which the store lookups and
+    // updates below use, does not require a tree.)
+    ExpressionTree unboxingTree = n.getTree();
+
+    S thenStore = in.getThenStore();
+    S elseStore = in.getElseStore();
+
+    // Determine the abstract value for the method call.
+    V factoryValue = (unboxingTree == null) ? null : getValueFromFactory(unboxingTree, n);
+    // look up the call's value in the stores (if possible)
+    V thenStoreValue = thenStore.getValue(n);
+    V elseStoreValue = elseStore.getValue(n);
+    V storeValue =
+        (thenStoreValue == null || elseStoreValue == null)
+            ? null
+            : thenStoreValue.leastUpperBound(elseStoreValue);
+    V resValue = moreSpecificValue(factoryValue, storeValue);
+    // An explicit call such as `x.intValue()` is an ordinary method call, not an unboxing
+    // conversion (JLS 5.1.8), so its value is not adapted for unboxing.  Only an unboxing
+    // conversion that the CFG builder inserted, which is not in the source code, is adapted.
+    if (!n.getInSource()) {
+      // For an unboxing conversion such as the `x.intValue()` that the CFG builder inserts for `x`,
+      // `factoryValue` (the type that the type factory computes for the call) comes from the
+      // declared return type of `intValue()`, which lacks the qualifiers of `x`.  So also use the
+      // qualifiers of `x`, the value being unboxed.  Where the two are incomparable, the qualifier
+      // of `x` wins, because the declared return type, such as `@FenumUnqualified int`, says
+      // nothing about `x`.
+      V receiverValue = in.getValueOfSubNode(n.getTarget().getReceiver());
+      // Adapt `factoryValue` too, so that its qualifiers cannot override the qualifiers that
+      // `getUnboxedAnnotations` gives the unboxed value.  For the unboxing of an enhanced for
+      // loop's element, as in `for (int x : anIntegerArray)`, `factoryValue` is the type of the
+      // element before unboxing, such as `@Interned Integer`.  Otherwise, `factoryValue` is the
+      // declared return type of the unboxing method, such as `@NotPromoted int`.  Adapt
+      // `storeValue` as well:  the unboxing conversion has the same key in the store as an
+      // explicit call such as `x.intValue()`, whose stored value has not been adapted for
+      // unboxing.  (A conversion does not store its adapted value; see below.)
+      // In each hierarchy that `getUnboxedAnnotations` omits, the unboxed value has the qualifier
+      // of `fallback`.
+      V fallback = resValue;
+      if (n.getIterableExpression() != null) {
+        // For the unboxing of an enhanced for loop's element, `factoryValue` is the element before
+        // unboxing.  If its type is a type variable, such as `T` for `List<T>`, then it and
+        // `storeValue` might lack a qualifier in some hierarchy.  In each such hierarchy, use the
+        // declared return type of the unboxing method.
+        V declaredValue =
+            analysis.createAbstractValue(
+                analysis.atypeFactory.getAnnotatedType(method).getReturnType());
+        if (fallback == null) {
+          fallback = declaredValue;
+        } else if (declaredValue != null) {
+          V completedFallback =
+              createAbstractValue(fallback.getAnnotations(), n.getType(), declaredValue);
+          if (completedFallback != null) {
+            fallback = completedFallback;
+          }
+        }
+      }
+      resValue =
+          moreSpecificValue(
+              getUnboxedValue(n.getType(), factoryValue, fallback),
+              getUnboxedValue(n.getType(), storeValue, fallback));
+      resValue = moreSpecificValue(getUnboxedValue(n.getType(), receiverValue, resValue), resValue);
+    }
+
+    // Do not store the adapted value `resValue`:  a later conversion of the same value would read
+    // it from the store and adapt it again, and a later explicit call such as `x.intValue()` would
+    // get the adapted value.  Instead, store in each store the unadapted value for that store, so
+    // that a postcondition about the call, such as one about `#1.intValue()`, can read it.  For the
+    // unboxing of an enhanced for loop's element, `factoryValue` is the element before unboxing,
+    // which is not the call's value, so keep just the store's value.
+    boolean factoryValueIsCallValue = n.getInSource() || n.getIterableExpression() == null;
+    JavaExpression callExpr = JavaExpression.fromNode(n);
+    thenStore.replaceValue(
+        callExpr,
+        factoryValueIsCallValue ? moreSpecificValue(factoryValue, thenStoreValue) : thenStoreValue);
+    elseStore.replaceValue(
+        callExpr,
+        factoryValueIsCallValue ? moreSpecificValue(factoryValue, elseStoreValue) : elseStoreValue);
+
+    // add new information based on postcondition and conditional postcondition
+    processPostconditions(n, thenStore, method, unboxingTree);
+    processPostconditions(n, elseStore, method, unboxingTree);
+    processConditionalPostconditions(n, method, unboxingTree, thenStore, elseStore);
+
+    return new ConditionalTransferResult<>(
+        finishValue(resValue, thenStore, elseStore), thenStore, elseStore);
+  }
+
+  /**
+   * The transfer function for a boxing call that the CFG builder inserted, such as {@code
+   * Boolean.valueOf(isNonNull(x))}, whose input has a then-store and an else-store. Such a call has
+   * no side effects, and its result equals its argument. Therefore, the call keeps the stores of
+   * its argument, including the separate then-store and else-store. For a {@code boolean} argument,
+   * those hold the facts that are true when the argument is true or false, respectively; for
+   * example, {@code return x != null;} in a method that returns {@code Boolean} can satisfy a
+   * conditional postcondition such as {@code @EnsuresNonNullIf}.
+   *
+   * <p>The result has the same value as in {@link #visitMethodInvocation}; see {@link
+   * #getBoxingCallValue}. As there, the call's postconditions and conditional postconditions are
+   * processed, in both stores.
+   *
+   * <p>There is no whole-program inference, because the boxing method is a JDK method of a boxed
+   * primitive type.
+   *
+   * @param n a boxing call
+   * @param in the transfer input, which has a then-store and an else-store
+   * @return the transfer result for {@code n}
+   */
+  private TransferResult<V, S> visitBoxingCall(MethodInvocationNode n, TransferInput<V, S> in) {
+    ExecutableElement method = n.getTarget().getMethod();
+    ExpressionTree boxingTree = n.getTree();
+
+    S thenStore = in.getThenStore();
+    S elseStore = in.getElseStore();
+
+    V factoryValue = (boxingTree == null) ? null : getValueFromFactory(boxingTree, n);
+    V thenStoreValue = thenStore.getValue(n);
+    V elseStoreValue = elseStore.getValue(n);
+    V storeValue =
+        (thenStoreValue == null || elseStoreValue == null)
+            ? null
+            : thenStoreValue.leastUpperBound(elseStoreValue);
+    V resValue = getBoxingCallValue(n, in, factoryValue, storeValue);
+
+    // As in visitUnboxingCall, do not store the adapted value `resValue`; see
+    // visitMethodInvocation.
+
+    // add new information based on postcondition and conditional postcondition
+    processPostconditions(n, thenStore, method, boxingTree);
+    processPostconditions(n, elseStore, method, boxingTree);
+    processConditionalPostconditions(n, method, boxingTree, thenStore, elseStore);
+
+    return new ConditionalTransferResult<>(
+        finishValue(resValue, thenStore, elseStore), thenStore, elseStore);
+  }
+
+  /**
+   * Returns the abstract value of a boxing call that the CFG builder inserted, such as {@code
+   * Integer.valueOf(x)}.
+   *
+   * <p>{@code factoryValue} comes from the declared return type of {@code valueOf()}, which lacks
+   * the qualifiers of {@code x}. So the result also uses the qualifiers of {@code x}, the value
+   * being boxed. Where the two are incomparable, the qualifier of {@code x} wins.
+   *
+   * <p>{@code factoryValue} and {@code storeValue} are adapted by {@link #getBoxedValue} too, so
+   * that their qualifiers cannot override the qualifiers that {@link
+   * AnnotatedTypeFactory#getBoxedAnnotations} gives the boxed value. For the boxing of an enhanced
+   * for loop's element, {@code factoryValue} is the element before boxing. Otherwise, {@code
+   * factoryValue} is the declared return type of the boxing method, and {@code storeValue} is the
+   * value of an explicit call such as {@code Integer.valueOf(x)}, which has the same key in the
+   * store.
+   *
+   * @param n a boxing call
+   * @param in the transfer input
+   * @param factoryValue the value of {@code n} from the type factory, or null
+   * @param storeValue the value of {@code n} in the store, or null
+   * @return the abstract value of {@code n}
+   */
+  private @Nullable V getBoxingCallValue(
+      MethodInvocationNode n,
+      TransferInput<V, S> in,
+      @Nullable V factoryValue,
+      @Nullable V storeValue) {
+    V operandValue = in.getValueOfSubNode(n.getArgument(0));
+    // In each hierarchy that `getBoxedAnnotations` omits, the boxed value has the qualifier of
+    // `fallback`.
+    V fallback;
+    if (n.getIterableExpression() != null) {
+      // For the boxing of an enhanced for loop's element, as in `for (Integer x : anIntArray)`,
+      // `factoryValue` is the type of the element before boxing, such as `@Interned int`, so it is
+      // no fallback.  Use the store's value, or if the store has none, the declared return type of
+      // the boxing method.
+      ExecutableElement method = n.getTarget().getMethod();
+      fallback =
+          storeValue != null
+              ? storeValue
+              : analysis.createAbstractValue(
+                  analysis.atypeFactory.getAnnotatedType(method).getReturnType());
+    } else {
+      fallback = moreSpecificValue(factoryValue, storeValue);
+    }
+    V resValue =
+        moreSpecificValue(
+            getBoxedValue(n.getType(), factoryValue, fallback),
+            getBoxedValue(n.getType(), storeValue, fallback));
+    return moreSpecificValue(getBoxedValue(n.getType(), operandValue, resValue), resValue);
   }
 
   @Override
@@ -1253,17 +1956,18 @@ public abstract class CFAbstractTransfer<
    * @param invocationNode a method call or an object creation
    * @param store a store; is side-effected by this method
    * @param executableElement the method or constructor being called
-   * @param invocationTree the tree for the method call or the object creation
+   * @param invocationTree the tree for the method call or the object creation; may be null for a
+   *     method call in a custom CFG
    */
   protected void processPostconditions(
       Node invocationNode,
       S store,
       ExecutableElement executableElement,
-      ExpressionTree invocationTree) {
+      @Nullable ExpressionTree invocationTree) {
     ContractsFromMethod contractsUtils = analysis.atypeFactory.getContractsFromMethod();
     Set<Postcondition> postconditions = contractsUtils.getPostconditions(executableElement);
     processPostconditionsAndConditionalPostconditions(
-        invocationNode, invocationTree, store, null, postconditions);
+        invocationNode, executableElement, invocationTree, store, store, postconditions);
   }
 
   /**
@@ -1272,21 +1976,26 @@ public abstract class CFAbstractTransfer<
    *
    * @param invocationNode a method call
    * @param methodElement the method being called
-   * @param invocationTree the tree for the method call
+   * @param invocationTree the tree for the method call; may be null in a custom CFG
    * @param thenStore the "then" store; is side-effected by this method
    * @param elseStore the "else" store; is side-effected by this method
    */
   protected void processConditionalPostconditions(
       MethodInvocationNode invocationNode,
       ExecutableElement methodElement,
-      ExpressionTree invocationTree,
+      @Nullable ExpressionTree invocationTree,
       S thenStore,
       S elseStore) {
     ContractsFromMethod contractsUtils = analysis.atypeFactory.getContractsFromMethod();
     Set<ConditionalPostcondition> conditionalPostconditions =
         contractsUtils.getConditionalPostconditions(methodElement);
     processPostconditionsAndConditionalPostconditions(
-        invocationNode, invocationTree, thenStore, elseStore, conditionalPostconditions);
+        invocationNode,
+        methodElement,
+        invocationTree,
+        thenStore,
+        elseStore,
+        conditionalPostconditions);
   }
 
   /**
@@ -1294,14 +2003,18 @@ public abstract class CFAbstractTransfer<
    * stores after an invocation.
    *
    * @param invocationNode a method call node or an object creation node
-   * @param invocationTree the tree for the method call or for the object creation
+   * @param executableElement the method or constructor whose contracts are {@code postconditions}
+   * @param invocationTree the tree for the method call or for the object creation; may be null for
+   *     a method call in a custom CFG. It is used only as the location of diagnostics; if it is
+   *     null, diagnostics are reported at {@code executableElement}.
    * @param thenStore the "then" store; is side-effected by this method
    * @param elseStore the "else" store; is side-effected by this method
    * @param postconditions the postconditions
    */
   private void processPostconditionsAndConditionalPostconditions(
       Node invocationNode,
-      ExpressionTree invocationTree,
+      ExecutableElement executableElement,
+      @Nullable ExpressionTree invocationTree,
       S thenStore,
       S elseStore,
       Set<? extends Contract> postconditions) {
@@ -1311,11 +2024,11 @@ public abstract class CFAbstractTransfer<
       stringToJavaExpr =
           stringExpr ->
               StringToJavaExpression.atMethodInvocation(stringExpr, min, analysis.checker);
-    } else if (invocationNode instanceof ObjectCreationNode) {
+    } else if (invocationNode instanceof ObjectCreationNode ocn) {
       stringToJavaExpr =
           stringExpr ->
               StringToJavaExpression.atConstructorInvocation(
-                  stringExpr, (NewClassTree) invocationTree, analysis.checker);
+                  stringExpr, ocn.getTree(), analysis.checker);
     } else {
       throw new BugInCF(
           "CFAbstractTransfer.processPostconditionsAndConditionalPostconditions received "
@@ -1347,15 +2060,15 @@ public abstract class CFAbstractTransfer<
         }
       } catch (JavaExpressionParseException e) {
         // report errors here
+        // A call in a custom CFG might have no tree; then, report at the called method.
+        Object errorSource = invocationTree != null ? invocationTree : executableElement;
         if (e.isFlowParseError()) {
           Object[] args = new Object[e.args.length + 1];
-          args[0] =
-              ElementUtils.getSimpleSignature(
-                  (ExecutableElement) TreeUtils.elementFromUse(invocationTree));
+          args[0] = ElementUtils.getSimpleSignature(executableElement);
           System.arraycopy(e.args, 0, args, 1, e.args.length);
-          analysis.checker.reportError(invocationTree, "flowexpr.parse.error.postcondition", args);
+          analysis.checker.reportError(errorSource, "flowexpr.parse.error.postcondition", args);
         } else {
-          analysis.checker.report(invocationTree, new DiagMessage(e));
+          analysis.checker.report(errorSource, new DiagMessage(e));
         }
       }
     }
@@ -1403,36 +2116,17 @@ public abstract class CFAbstractTransfer<
     return lubResult;
   }
 
-  // /**
-  //  * In a cast {@code (@A C) e} of some expression {@code e} to a new type {@code @A C}, we
-  // usually
-  //  * take the annotation of the type {@code C} (here {@code @A}). However, if the inferred
-  //  * annotation of {@code e} is more precise, we keep that one.
-  //  */
-  // @Override
-  // public TransferResult<V, S> visitTypeCast(TypeCastNode n,
-  // TransferInput<V, S> p) {
-  // TransferResult<V, S> result = super.visitTypeCast(n, p);
-  // V value = result.getResultValue();
-  // V operandValue = p.getValueOfSubNode(n.getOperand());
-  // // Normally we take the value of the type cast node. However, if the old
-  // // flow-refined value was more precise, we keep that value.
-  // V resultValue = moreSpecificValue(value, operandValue);
-  // result.setResultValue(resultValue);
-  // return result;
-  // }
-
   /**
    * Returns the abstract value of {@code (value1, value2)} that is more specific. If the two are
-   * incomparable, then {@code value1} is returned.
+   * incomparable, then {@code value1} is returned. If either is null, the other is returned.
    *
-   * @param value1 an abstract value
-   * @param value2 another abstract value
+   * @param value1 an abstract value, or null
+   * @param value2 another abstract value, or null
    * @return the more specific value of the two parameters, or, if they are incomparable, {@code
-   *     value1}
+   *     value1}; null if both parameters are null
    */
   @Pure
-  public V moreSpecificValue(V value1, V value2) {
+  public @PolyNull V moreSpecificValue(@PolyNull V value1, @PolyNull V value2) {
     if (value1 == null) {
       return value2;
     }
@@ -1582,6 +2276,163 @@ public abstract class CFAbstractTransfer<
             type.getKind());
 
     return analysis.createAbstractValue(widenedAnnos, type);
+  }
+
+  /**
+   * Returns an abstract value with the given primitive {@code type} and the annotations from {@code
+   * annotatedValue}, adapted for unboxing by {@link AnnotatedTypeFactory#getUnboxedAnnotations} and
+   * limited to the qualifier upper bound of {@code type} (see {@link
+   * QualifierUpperBounds#limitToBound}). For example, the Lock Checker unboxes a
+   * {@code @GuardedBy("lock")} value to a {@code @GuardedBy({}) int}, because an {@code int} is a
+   * copy that no lock guards. This is only called at an unboxing conversion.
+   *
+   * <p>If {@code annotatedValue} lacks an annotation in some hierarchy and its type is a type
+   * variable, such as {@code T} for {@code T extends @Odd Integer}, or a wildcard bounded by one,
+   * such as {@code ? extends T}, then this method uses the effective annotation of the type
+   * variable's upper bound in that hierarchy.
+   *
+   * <p>In each hierarchy in which the adapted annotations still lack an annotation, as they do if
+   * {@link AnnotatedTypeFactory#getUnboxedAnnotations} omits that hierarchy, the result has the
+   * annotation of {@code fallback}, limited to the qualifier upper bound of {@code type}.
+   *
+   * @param type the primitive type to unbox to
+   * @param annotatedValue a value to unbox
+   * @param fallback a value whose annotations complete the result, or null
+   * @return an abstract value with the given {@code type} and the annotations from {@code
+   *     annotatedValue}, adapted for unboxing; returns null if {@code annotatedValue} is null or if
+   *     the result lacks an annotation in some hierarchy
+   */
+  @SideEffectFree
+  protected @Nullable V getUnboxedValue(
+      TypeMirror type, @Nullable V annotatedValue, @Nullable V fallback) {
+    if (annotatedValue == null) {
+      return null;
+    }
+    AnnotationMirrorSet unboxedAnnos =
+        analysis.atypeFactory.getUnboxedAnnotations(
+            completeWithTypeVariableBound(annotatedValue), type.getKind());
+    // The return type is @Nullable, not @PolyNull as for getWidenedValue(), because the result can
+    // be null even when `annotatedValue` is non-null:  createAbstractValue() returns null if the
+    // completed annotations lack an annotation in some hierarchy.
+    return createAbstractValue(unboxedAnnos, type, fallback);
+  }
+
+  /**
+   * Returns the annotations of {@code value}. If the type of {@code value} is a type variable, the
+   * result also contains, in each hierarchy in which {@code value} lacks an annotation, the
+   * effective annotation of the type variable's upper bound. A value whose type is a type variable
+   * lacks an annotation in a hierarchy when its qualifier in that hierarchy is that of the type
+   * variable. For example, for {@code T extends @IntVal(1) Integer}, the result for a value of type
+   * {@code T} without annotations is {@code @IntVal(1)}.
+   *
+   * <p>If the type of {@code value} is a wildcard or a captured type variable, such as {@code ?
+   * extends T} or its capture, this method uses the type variable that bounds it, such as {@code
+   * T}.
+   *
+   * @param value an abstract value
+   * @return the annotations of {@code value}, completed with the annotations of the upper bound of
+   *     its type if that type is a type variable
+   */
+  private AnnotationMirrorSet completeWithTypeVariableBound(V value) {
+    AnnotationMirrorSet annos = value.getAnnotations();
+    QualifierHierarchy qualHierarchy = analysis.atypeFactory.getQualifierHierarchy();
+    if (annos.size() == qualHierarchy.getTopAnnotations().size()) {
+      return annos;
+    }
+    // Find the declared type variable that bounds the type of `value`.  A wildcard or a captured
+    // type variable has no declaration whose annotations give its bound, so use its upper bound.
+    TypeMirror type = value.getUnderlyingType();
+    while (true) {
+      if (type instanceof WildcardType wildcard && wildcard.getExtendsBound() != null) {
+        type = wildcard.getExtendsBound();
+      } else if (TypesUtils.isCapturedTypeVariable(type)) {
+        type = ((TypeVariable) type).getUpperBound();
+      } else {
+        break;
+      }
+    }
+    if (type.getKind() != TypeKind.TYPEVAR || TypesUtils.isCapturedOrSyntheticTypeVariable(type)) {
+      return annos;
+    }
+    AnnotatedTypeVariable typeVar =
+        (AnnotatedTypeVariable)
+            analysis.atypeFactory.getAnnotatedType(((TypeVariable) type).asElement());
+    AnnotationMirrorSet result = new AnnotationMirrorSet(annos);
+    for (AnnotationMirror boundAnno :
+        AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, typeVar)) {
+      if (qualHierarchy.findAnnotationInSameHierarchy(annos, boundAnno) == null) {
+        result.add(boundAnno);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns an abstract value with the given boxed {@code type} and the annotations from {@code
+   * annotatedValue}, adapted for boxing by {@link AnnotatedTypeFactory#getBoxedAnnotations} and
+   * limited to the qualifier upper bound of {@code type} (see {@link
+   * QualifierUpperBounds#limitToBound}). This is only called at a boxing conversion.
+   *
+   * <p>In each hierarchy in which the adapted annotations lack an annotation, as they do if {@link
+   * AnnotatedTypeFactory#getBoxedAnnotations} omits that hierarchy, the result has the annotation
+   * of {@code fallback}, limited to the qualifier upper bound of {@code type}.
+   *
+   * @param type the boxed primitive type to box to, such as {@code Integer}
+   * @param annotatedValue a value to box
+   * @param fallback a value whose annotations complete the result, or null
+   * @return an abstract value with the given {@code type} and the annotations from {@code
+   *     annotatedValue}, adapted for boxing; returns null if {@code annotatedValue} is null or if
+   *     the result lacks an annotation in some hierarchy
+   */
+  @SideEffectFree
+  protected @Nullable V getBoxedValue(
+      TypeMirror type, @Nullable V annotatedValue, @Nullable V fallback) {
+    if (annotatedValue == null) {
+      return null;
+    }
+    AnnotationMirrorSet boxedAnnos =
+        analysis.atypeFactory.getBoxedAnnotations(
+            annotatedValue.getAnnotations(), analysis.getTypes().unboxedType(type).getKind());
+    // The return type is @Nullable, not @PolyNull; see the comment in getUnboxedValue().
+    return createAbstractValue(boxedAnnos, type, fallback);
+  }
+
+  /**
+   * Returns an abstract value with the given {@code type} and {@code annos}, plus the annotation of
+   * {@code fallback} in each hierarchy in which {@code annos} lacks an annotation, limited to the
+   * qualifier upper bound of {@code type} (see {@link QualifierUpperBounds#limitToBound}).
+   *
+   * <p>The limit applies to the completed annotations, because {@code fallback} need not respect
+   * the bound of {@code type}. For example, for the unboxing of an enhanced for loop's element, as
+   * in {@code for (int x : anIntegerArray)}, {@code fallback} might be the boxed element.
+   *
+   * @param annos the annotations of the result; might lack an annotation in some hierarchy
+   * @param type the type of the result
+   * @param fallback a value whose annotations complete {@code annos}, or null
+   * @return an abstract value with the given {@code type} and {@code annos}, completed from {@code
+   *     fallback} and limited to the qualifier upper bound of {@code type}; null if the result
+   *     lacks an annotation in some hierarchy
+   */
+  @SideEffectFree
+  private @Nullable V createAbstractValue(
+      AnnotationMirrorSet annos, TypeMirror type, @Nullable V fallback) {
+    if (fallback != null) {
+      QualifierHierarchy qualHierarchy = analysis.atypeFactory.getQualifierHierarchy();
+      AnnotationMirrorSet completed = null;
+      for (AnnotationMirror fallbackAnno : fallback.getAnnotations()) {
+        if (qualHierarchy.findAnnotationInSameHierarchy(annos, fallbackAnno) == null) {
+          if (completed == null) {
+            completed = new AnnotationMirrorSet(annos);
+          }
+          completed.add(fallbackAnno);
+        }
+      }
+      if (completed != null) {
+        annos = completed;
+      }
+    }
+    annos = analysis.atypeFactory.getQualifierUpperBounds().limitToBound(type, annos);
+    return analysis.createAbstractValue(annos, type);
   }
 
   @Override
