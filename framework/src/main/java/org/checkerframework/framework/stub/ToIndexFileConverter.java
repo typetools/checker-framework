@@ -2458,7 +2458,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @return the member type named {@code identifier} that {@code c} declares, or null if there is
    *     none
    * @throws UnloadableMemberTypeException if {@code c} declares a member type named {@code
-   *     identifier}, but it cannot be loaded, such as because its class file is missing or malformed
+   *     identifier}, but it cannot be loaded, such as because its class file is missing or
+   *     malformed
    * @throws LinkageError if {@code c} declares a member type named {@code identifier}, but the
    *     class whose binary name is that of the member type is loadable and is not confirmed to be
    *     that member type, such as because the class files disagree about whether {@code c} declares

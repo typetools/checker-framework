@@ -2554,9 +2554,9 @@ public class ToIndexFileConverterTest {
    * of the sought name, even if a class with the member type's binary name is loadable but
    * disagrees with the class file of the class that it names as its declaring class. The classpath
    * class {@code D} extends {@code Q$A} and implements {@code I}, which declares a member type
-   * {@code X}. The class file of {@code Q$A} lists no member types. The class file of {@code
-   * Q$A$X} is that of a member type {@code A$X} of {@code Q}, and the class file of {@code Q} lists
-   * no member types, so reading the declaring class of {@code Q$A$X} throws an {@link
+   * {@code X}. The class file of {@code Q$A} lists no member types. The class file of {@code Q$A$X}
+   * is that of a member type {@code A$X} of {@code Q}, and the class file of {@code Q} lists no
+   * member types, so reading the declaring class of {@code Q$A$X} throws an {@link
    * IncompatibleClassChangeError}. {@code Q$A} does not declare {@code X}, so the converter
    * resolves {@code D.X} to {@code I.X}.
    */
@@ -2746,14 +2746,14 @@ public class ToIndexFileConverterTest {
    * member type {@code Y}. The converter cannot read the member types of {@code X}: the class file
    * of {@code X} is deleted after {@code X} is loaded, and the superclass of its member type {@code
    * N} is not on the classpath. So it cannot tell whether {@code X} declares {@code Y}. It must
-   * resolve {@code X.Y} neither to {@code I.Y} nor to the
-   * top-level class {@code B$X$Y}, whose binary name is that of a member type {@code Y} of {@code
-   * B.X}. The stub file writes the name as {@code X.Y} in the body of {@code C}, qualified by
-   * {@code C} and by {@code C}'s fully qualified name, and as {@code X.Y} via {@code import B.*;}
-   * in the body of {@code D}. A later {@code import E.*;} makes available another member type
-   * {@code X}, which declares a member type {@code Y}, but {@code import B.*;} determines what
-   * {@code X} names, so the converter must not resolve {@code X.Y} to {@code E.X.Y} either. The
-   * converter leaves each name unresolved and writes it in the JAIF as the stub file writes it.
+   * resolve {@code X.Y} neither to {@code I.Y} nor to the top-level class {@code B$X$Y}, whose
+   * binary name is that of a member type {@code Y} of {@code B.X}. The stub file writes the name as
+   * {@code X.Y} in the body of {@code C}, qualified by {@code C} and by {@code C}'s fully qualified
+   * name, and as {@code X.Y} via {@code import B.*;} in the body of {@code D}. A later {@code
+   * import E.*;} makes available another member type {@code X}, which declares a member type {@code
+   * Y}, but {@code import B.*;} determines what {@code X} names, so the converter must not resolve
+   * {@code X.Y} to {@code E.X.Y} either. The converter leaves each name unresolved and writes it in
+   * the JAIF as the stub file writes it.
    */
   @Test
   public void testUndeterminedMemberTypeIsNotTopLevelClassWithDollar() throws Exception {
