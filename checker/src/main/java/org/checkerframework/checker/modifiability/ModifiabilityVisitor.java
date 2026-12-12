@@ -108,7 +108,8 @@ public class ModifiabilityVisitor extends SourceVisitor<Void, Void> {
     if (methodElt == null || methodElt.getAnnotation(ThrowsUnsupportedOperation.class) == null) {
       return;
     }
-    if (!ModifiabilityBaseVisitor.implIsUOE(tree, types, elements)) {
+    if (!TreeUtils.bodyIsThrowNew(
+        tree, UnsupportedOperationException.class, checker.getProcessingEnvironment())) {
       checker.reportError(tree, "throwsuoe.implementation.not.uoe");
     }
   }

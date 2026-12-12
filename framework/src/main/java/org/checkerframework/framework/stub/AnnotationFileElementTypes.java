@@ -960,7 +960,8 @@ public class AnnotationFileElementTypes {
   private void prepJdkFromFile(URL jdkDirectory) {
     Path root;
     try {
-      root = Paths.get(jdkDirectory.toURI());
+      // jdkDirectory is a "file:" URL.  File.toPath() returns a path on the default file system.
+      root = new File(jdkDirectory.toURI()).toPath();
     } catch (URISyntaxException e) {
       throw new BugInCF("Cannot parse URL: " + jdkDirectory.toString(), e);
     }
