@@ -2033,10 +2033,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     }
 
     // A binary name that only the input JAIF file defines does not establish which of its `$`
-    // characters separate member types, so use it only after the lookups above.
+    // characters separate member types, so use it only after the lookups above, and only if
+    // `className` is not the fully qualified name of a type that the stub file or the classpath
+    // declares.
     String jaifGuess = jaifSpellingGuess(cuPkgName, context.onDemandImports(), className);
     if (jaifGuess != null) {
-      return jaifGuess;
+      String confirmed =
+          confirmedFullyQualifiedBinaryName(context.onDemandImports(), className, cu);
+      return confirmed != null ? confirmed : jaifGuess;
     }
 
     // No import on demand makes available a type with the resulting name.  Use a guess that an
@@ -2056,6 +2060,49 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // shadow the package that the first identifier of a qualified name names (JLS 6.5.2).  Use a
     // guess from an inaccessible stub-declared type only if the name is not a fully qualified one.
     return onDemandImportGuess(context.onDemandImports(), className, cu, false);
+  }
+
+  /**
+   * Returns the binary name of the type that {@code className}, as a fully qualified name, denotes,
+   * if the stub file or the classpath declares that type. For example, for {@code q.A}, the result
+   * is {@code q.A} if the stub file declares, or the classpath has, a top-level class {@code A} in
+   * package {@code q}.
+   *
+   * <p>The result is null if an import on demand makes available an accessible stub-declared type
+   * that the first identifier of {@code className} names, because that type shadows the package of
+   * the same name (JLS 6.5.2). The result is also null if the type cannot be determined.
+   *
+   * @param onDemandImports the prefixes of the imports on demand, such as {@code java.util} for
+   *     {@code import java.util.*;}
+   * @param className a class name
+   * @param cu the stub file's compilation unit, or null not to consider the types that the stub
+   *     file declares
+   * @return the binary name of the type that the stub file or the classpath declares and that
+   *     {@code className} denotes as a fully qualified name, or null
+   */
+  private @Nullable @BinaryName String confirmedFullyQualifiedBinaryName(
+      List<@FullyQualifiedName String> onDemandImports,
+      @FullyQualifiedName String className,
+      @Nullable CompilationUnit cu) {
+    try {
+      if (onDemandImportGuess(onDemandImports, className, cu, true) != null) {
+        return null;
+      }
+      String binaryName = classBinaryName(className, cu);
+      if (binaryName == null) {
+        return null;
+      }
+      // `classBinaryName` can yield a guess, such as `q.B$Missing` for `q.B.Missing` where the stub
+      // file declares `q.B` without `Missing`.  A guess does not take precedence over a JAIF
+      // spelling guess.
+      if ((cu != null && stubDeclarationOfBinaryName(cu, binaryName) != null)
+          || classExists(binaryName)) {
+        return binaryName;
+      }
+      return null;
+    } catch (UndeterminedNameException e) {
+      return null;
+    }
   }
 
   /**

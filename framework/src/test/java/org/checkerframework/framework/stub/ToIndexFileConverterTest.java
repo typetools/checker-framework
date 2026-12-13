@@ -5044,6 +5044,42 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A binary name that only the input JAIF file defines, such as {@code p.q$A}, does not take
+   * precedence over a type that the stub file declares and whose fully qualified name is the name
+   * as written, such as {@code q.A}.
+   */
+  @Test
+  public void testJaifBinaryNameDoesNotOverrideStubDeclaredFullyQualifiedName() throws Exception {
+    String jaif =
+        convertWithDefs(
+            new String[] {"package p:", "annotation @q$A:"},
+            "package p;",
+            "class C {",
+            "  void m(q.A x) {}",
+            "}",
+            "package q;",
+            "public class A {}");
+    assertMethod(jaif, "C", "m(Lq/A;)V");
+  }
+
+  /**
+   * A binary name that only the input JAIF file defines, such as {@code p.java$util$List}, does not
+   * take precedence over a class on the classpath whose fully qualified name is the name as
+   * written, such as {@code java.util.List}.
+   */
+  @Test
+  public void testJaifBinaryNameDoesNotOverrideClasspathFullyQualifiedName() throws Exception {
+    String jaif =
+        convertWithDefs(
+            new String[] {"package p:", "annotation @java$util$List:"},
+            "package p;",
+            "class C {",
+            "  void m(java.util.List x) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/util/List;)V");
+  }
+
+  /**
    * A static import whose member type's class file disagrees with the class file of the imported
    * type does not stop the conversion. The class file of {@code Q$A} lists {@code Q$A$X} as its
    * member type {@code X}, but the class file of {@code Q$A$X} is that of a member type {@code A$X}
