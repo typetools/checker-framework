@@ -2268,10 +2268,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param isSuperReference true if the call is through a {@code super} method reference, which
    *     runs {@code implementation} itself rather than an override of it
    * @param messageKey the key of the error message to report, or null to report no error
-   * @return true if some call might not guarantee what {@code implementation}'s body assumes; that
-   *     is, if this method reports an error or, when {@code messageKey} is null, would report one
+   * @return the purity kinds that {@code implementation}'s body assumes of some functional-interface
+   *     argument but that some call might not guarantee of it; empty if every call guarantees what
+   *     the body assumes. An error is reported (when {@code messageKey} is non-null) exactly when
+   *     the result is non-empty.
    */
-  boolean checkImplementationFunctionalParameters(
+  EnumSet<PurityKind> checkImplementationFunctionalParameters(
       Tree reportTree,
       ExecutableElement implementation,
       List<CallableDeclaration> declarations,
@@ -2281,11 +2283,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       boolean isSuperReference,
       @Nullable @CompilerMessageKey String messageKey) {
     ProcessingEnvironment env = atypeFactory.getProcessingEnv();
+    EnumSet<PurityKind> result = EnumSet.noneOf(PurityKind.class);
     if (PurityChecker.functionalParameterKinds(atypeFactory, implementation, env).isEmpty()) {
       // The implementation assumes nothing of its functional-interface arguments.
-      return false;
+      return result;
     }
-    boolean result = false;
     List<? extends VariableElement> params = implementation.getParameters();
     for (int i = 0; i < params.size(); i++) {
       ExecutableElement parameterFunction =
@@ -2307,6 +2309,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       if (assumed.isEmpty()) {
         continue;
       }
+      // Whether the body might rely on the parameter; computed when first needed.
+      @Nullable Boolean mightRely = null;
+      boolean reported = false;
       for (CallableDeclaration callable : declarations) {
         ExecutableElement declaration = callable.declaration();
         int declarationIndex = i + offset;
@@ -2327,29 +2332,36 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
                 declarationType.getParameterTypes().get(declarationIndex),
                 parameterFunction,
                 env);
-        if (!provided.containsAll(assumed)) {
-          // The error message names the first declaration whose calls lack the guarantee.
-          if (mightRelyOnFunctionalParameter(
-              implementation,
-              params.get(i),
-              parameterFunction,
-              receiverType,
-              exactReceiverClass,
-              isSuperReference)) {
-            if (messageKey == null) {
-              return true;
-            }
-            result = true;
-            checker.reportErrorOnce(
-                reportTree,
-                messageKey,
-                params.get(i).getSimpleName(),
-                ElementUtils.getSimpleDescription(implementation),
-                purityKindsToString(assumed),
-                ElementUtils.getSimpleDescription(declaration),
-                purityKindsToString(provided));
-          }
+        if (provided.containsAll(assumed)) {
+          continue;
+        }
+        if (mightRely == null) {
+          mightRely =
+              mightRelyOnFunctionalParameter(
+                  implementation,
+                  params.get(i),
+                  parameterFunction,
+                  receiverType,
+                  exactReceiverClass,
+                  isSuperReference);
+        }
+        if (!mightRely) {
           break;
+        }
+        EnumSet<PurityKind> missing = EnumSet.copyOf(assumed);
+        missing.removeAll(provided);
+        result.addAll(missing);
+        // The error message names the first declaration whose calls lack the guarantee.
+        if (messageKey != null && !reported) {
+          reported = true;
+          checker.reportErrorOnce(
+              reportTree,
+              messageKey,
+              params.get(i).getSimpleName(),
+              ElementUtils.getSimpleDescription(implementation),
+              purityKindsToString(assumed),
+              ElementUtils.getSimpleDescription(declaration),
+              purityKindsToString(provided));
         }
       }
     }
@@ -2366,16 +2378,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param declarations the methods through which a call can run the referenced method, as computed
    *     by {@link #callableDeclarationsThatRun}
    * @param messageKey the key of the error message to report, or null to report no error
-   * @return true if some call might not guarantee what the referenced method's body assumes
+   * @return the purity kinds that the referenced method's body assumes of some functional-interface
+   *     argument but that some call might not guarantee of it
    */
-  boolean checkMethodReferenceFunctionalParameters(
+  EnumSet<PurityKind> checkMethodReferenceFunctionalParameters(
       MemberReferenceTree memberTree,
       List<CallableDeclaration> declarations,
       @Nullable @CompilerMessageKey String messageKey) {
     MemberReferenceKind kind = MemberReferenceKind.getMemberReferenceKind(memberTree);
     if (kind == MemberReferenceKind.ARRAY_CTOR) {
       // An array constructor has no functional-interface parameter.
-      return false;
+      return EnumSet.noneOf(PurityKind.class);
     }
     // A `super` method reference runs the referenced method itself, not an override of it.
     boolean isSuperReference = kind == MemberReferenceKind.SUPER;
@@ -2473,7 +2486,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * superclass is not considered, because it was checked at the inherited method's declaration or
    * for the superclass's declaration. An interface method that the superclass has, but that the
    * inherited method implements only with the type arguments that {@code classTree} gives the
-   * superclass, is considered.
+   * superclass, or only as a member of the raw superclass type, is considered.
    *
    * <p>Under {@code -Ainfer}, reports no error, but instead records in whole-program inference the
    * purity of the interface method and of each method that it overrides, as constrained by the
@@ -2482,9 +2495,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * accounted for when the inherited method's declaration or the superclass's declaration is
    * visited.) Otherwise, inference could infer that the interface method is purer than the
    * inherited method, and a later checking run would report {@code purity.inherited}. If a call
-   * through one of those methods might not guarantee what the inherited method's body assumes of
-   * its functional-interface arguments, then the inherited method's purity does not hold for such a
-   * call, so it is treated as having none.
+   * through one of those methods might not guarantee a purity kind that the inherited method's body
+   * assumes of its functional-interface arguments, then the inherited method's purity of that kind
+   * does not hold for such a call, so it is treated as lacking that kind.
    *
    * <p>The methods through which a call can run an inherited method are collected from all the
    * interfaces together, so an interface method and a method that it overrides yield at most one
@@ -2506,18 +2519,21 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     TypeElement superclassElt = (TypeElement) superclassType.asElement();
     Set<TypeElement> superclassSupertypes =
         new HashSet<>(ElementUtils.getAllSupertypes(superclassElt, env));
-    // An interface of the superclass needs to be considered only if the superclass type has type
-    // arguments.  Then a method that the superclass inherits might implement the interface's method
-    // only with the type arguments that classTree supplies, as `Base<T>.run(IntSupplier, T)` does
+    // An interface of the superclass needs to be considered only if some type parameter is in
+    // scope in the superclass's declaration, so that the superclass type is parameterized or raw.
+    // Then a method that the superclass inherits might implement the interface's method only with
+    // the type arguments that classTree supplies, as `Base<T>.run(IntSupplier, T)` does
     // `Weak.run(IntSupplier, String)` in `class Sub extends Mid<String>`, where
     // `abstract class Mid<T> extends Base<T> implements Weak`.  The type arguments might be those
     // of an enclosing type, as in `class Sub extends Outer<String>.Mid`, where `Mid` is an inner
-    // class of `Outer<T>` and extends `Base<T>`; isParameterizedType accounts for them.
-    boolean superclassIsParameterized = TypesUtils.isParameterizedType(superclassType);
+    // class of `Outer<T>` and extends `Base<T>`.  Likewise, the inherited method might implement
+    // the interface's method only as an erased member of a raw superclass, as `Base<T>.run(T)`
+    // does `Weak.run(Object)` in `class Sub extends Mid`.
+    boolean superclassMightBeSpecialized = TypesUtils.isGenericOrEnclosedByGeneric(superclassElt);
     List<TypeElement> interfaces = new ArrayList<>();
     for (TypeElement supertype : ElementUtils.getAllSupertypes(classElt, env)) {
       if (supertype.getKind().isInterface()
-          && (superclassIsParameterized || !superclassSupertypes.contains(supertype))) {
+          && (superclassMightBeSpecialized || !superclassSupertypes.contains(supertype))) {
         interfaces.add(supertype);
       }
     }
@@ -2571,12 +2587,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         // Like `inferMethodReferencePurity`, ignore the -Aassume* command-line options.
         EnumSet<PurityKind> inheritedKinds = PurityUtils.getPurityKinds(atypeFactory, inherited);
         // The inherited method's purity holds only for arguments that have the purity that its body
-        // assumes of them.  If a call through one of the methods does not guarantee that, then the
-        // inherited method's purity says nothing about the call.
-        if (assumesFunctionalArguments
-            && checkImplementationFunctionalParameters(
-                classTree, inherited, declarations, 0, classType, false, false, null)) {
-          inheritedKinds.clear();
+        // assumes of them.  If a call through one of the methods does not guarantee a kind of that
+        // purity, then the inherited method's purity of that kind says nothing about the call.
+        if (assumesFunctionalArguments) {
+          inheritedKinds.removeAll(
+              checkImplementationFunctionalParameters(
+                  classTree, inherited, declarations, 0, classType, false, false, null));
         }
         inferFunctionalMethodPurity(new ArrayList<>(methods), inheritedKinds, classTree);
         continue;
@@ -4379,9 +4395,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * method was required to check. This is the analogue, for a method reference, of the inference
    * that {@link #checkLambdaPurity} performs for a lambda.
    *
-   * <p>If a call through one of those methods might not guarantee the purity that the referenced
+   * <p>If a call through one of those methods might not guarantee a purity kind that the referenced
    * method's body assumes of its functional-interface arguments, then the referenced method's
-   * purity does not hold for such a call, so it is treated as having none.
+   * purity of that kind does not hold for such a call, so it is treated as lacking that kind.
    *
    * <p>This method does not depend on {@link #checkMethodReferenceAsOverride}, which skips some
    * method references. Inference must account for every method reference, or else it could infer
@@ -4409,12 +4425,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     // As for an inherited implementation (see `checkInheritedImplementationFunctionalParameters`),
     // the referenced method's purity holds only for arguments that have the purity that its body
     // assumes of them.  If a call through one of the methods does not guarantee that, then the
-    // referenced method's purity says nothing about the call.  `kindsSafeToInfer` does not account
-    // for this, because the corresponding parameter of such a method need not be a
-    // functional-interface parameter:  its type might be a type variable, for example.
-    if (checkMethodReferenceFunctionalParameters(tree, declarations, null)) {
-      referencedKinds.clear();
-    }
+    // referenced method's purity of each kind that the call does not guarantee says nothing about
+    // the call.  `kindsSafeToInfer` does not account for this, because the corresponding parameter
+    // of such a method need not be a functional-interface parameter:  its type might be a type
+    // variable, for example.
+    referencedKinds.removeAll(checkMethodReferenceFunctionalParameters(tree, declarations, null));
     inferFunctionalMethodPurity(
         declarations.stream().map(CallableDeclaration::declaration).toList(),
         referencedKinds,
