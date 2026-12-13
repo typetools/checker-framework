@@ -402,6 +402,46 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     return (Map<? extends @Nullable String, ? extends @Nullable String> x) -> result;
   }
 
+  // As above, but the type argument of the lower bound is itself a wildcard, `? extends @Nullable
+  // String`, so the qualifiers of its extends bound are transferred to the extends bound of javac's
+  // wildcard, `? extends CharSequence`.
+
+  interface CharSequenceMapOp<
+      T extends Map<? extends @Nullable CharSequence, ? extends @NonNull String>> {
+    T apply(T x);
+  }
+
+  CharSequenceMapOp<? super Map<? extends @Nullable String, String>> lowerBoundWildcard(
+      Map<? extends @Nullable CharSequence, ? extends @NonNull String> result) {
+    return (Map<? extends @Nullable CharSequence, ? extends @Nullable String> x) -> result;
+  }
+
+  CharSequenceMapOp<? super Map<? extends @Nullable String, String>> lowerBoundWildcardNullable(
+      Map<? extends @Nullable CharSequence, ? extends @Nullable String> result) {
+    // :: error: [return]
+    return (Map<? extends @Nullable CharSequence, ? extends @Nullable String> x) -> result;
+  }
+
+  // As above, but the type argument of the lower bound is an array type, `String @Nullable []`,
+  // so its qualifier is transferred to the extends bound of javac's wildcard, `? extends
+  // Serializable`.
+
+  interface SerializableMapOp<
+      T extends Map<? extends @Nullable Serializable, ? extends @NonNull String>> {
+    T apply(T x);
+  }
+
+  SerializableMapOp<? super Map<String @Nullable [], String>> lowerBoundArray(
+      Map<? extends @Nullable Serializable, ? extends @NonNull String> result) {
+    return (Map<? extends @Nullable Serializable, ? extends @Nullable String> x) -> result;
+  }
+
+  SerializableMapOp<? super Map<String @Nullable [], String>> lowerBoundArrayNullable(
+      Map<? extends @Nullable Serializable, ? extends @Nullable String> result) {
+    // :: error: [return]
+    return (Map<? extends @Nullable Serializable, ? extends @Nullable String> x) -> result;
+  }
+
   // The only occurrence of the type variable in the functional method's parameter types has a
   // primary qualifier, which substitution replaces.  The lambda parameter's type still determines
   // the nested qualifiers of the ground type argument, but not its primary qualifier.
