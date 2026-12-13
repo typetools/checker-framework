@@ -75,9 +75,7 @@ public class SwitchGuardChangesSelector {
       case String s when clear() -> {}
       case null -> {}
       default -> {
-        // A guard cannot assign `saved`, but a case label does not refine any part of an
-        // assignment selector after a guard.
-        // :: error: [dereference.of.nullable]
+        // A guard cannot assign `saved`, so a case label refines it, but not `stringField`.
         saved.toString();
         // :: error: [dereference.of.nullable]
         stringField.toString();
@@ -90,9 +88,7 @@ public class SwitchGuardChangesSelector {
       case String s when clear() -> {}
       case null -> {}
       default -> {
-        // A guard cannot assign `local`, but a case label does not refine any part of an
-        // assignment selector after a guard.
-        // :: error: [dereference.of.nullable]
+        // A guard cannot assign `local`, so a case label refines it, but not `stringField`.
         local.toString();
         // :: error: [dereference.of.nullable]
         stringField.toString();

@@ -2771,9 +2771,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           noteSideEffects(guardSideEffects);
           if (!isLastCaseOfExhaustive) {
             extendWithExtendedNode(new ConditionalJump(thisBodyLabel, nextCaseLabel));
-          } else {
+          } else if (!isConstantTrue(guardTree)) {
             // If the guard of the last case of an exhaustive switch is false, no case matches and
-            // the switch throws an exception.
+            // the switch throws an exception.  A guard that is the constant `true` cannot be
+            // false, so control always continues from it to the case body.
             Label guardFalseLabel = new Label();
             extendWithExtendedNode(new ConditionalJump(thisBodyLabel, guardFalseLabel));
             addLabelForNextNode(guardFalseLabel);
@@ -2827,6 +2828,19 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       }
 
       addLabelForNextNode(nextCaseLabel);
+    }
+
+    /**
+     * Returns true if {@code tree} is a constant expression (JLS 15.29) whose value is {@code
+     * true}.
+     *
+     * @param tree an expression tree
+     * @return true if {@code tree} is a constant expression whose value is {@code true}
+     */
+    private boolean isConstantTrue(ExpressionTree tree) {
+      // javac represents a boolean constant value as an Integer: 1 for true and 0 for false.
+      Object value = ((Type) TreeUtils.typeOf(tree)).constValue();
+      return Boolean.TRUE.equals(value) || (value instanceof Integer i && i != 0);
     }
 
     /**

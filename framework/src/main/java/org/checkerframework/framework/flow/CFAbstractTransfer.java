@@ -73,6 +73,7 @@ import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.qual.Pure;
@@ -1412,7 +1413,7 @@ public abstract class CFAbstractTransfer<
     AssignmentNode assign = n.getSwitchOperand();
     V switchValue = store.getValue(JavaExpression.fromNode(assign.getTarget()));
     // The value that this case matches, which refines the binding variable of a type pattern.
-    V matchedValue = computeMatchedValue(n, store, switchValue);
+    V matchedValue = computeMatchedValue(n, store, getTestedReferenceValue(assign, switchValue));
     for (Node caseOperand : n.getCaseOperands()) {
       S matchStore = thenStoreIn.copy();
       V caseValue = in.getValueOfSubNode(caseOperand);
@@ -1437,10 +1438,15 @@ public abstract class CFAbstractTransfer<
       TransferResult<V, S> result =
           new ConditionalTransferResult<>(
               finishValue(null, store), matchStore, elseStoreIn.copy(), false);
-      if (refineSelectorExpression) {
-        result =
-            strengthenAnnotationOfEqualTo(
-                result, caseOperand, assign.getExpression(), caseValue, switchValue, false);
+      // Refine each part of the selector expression that still denotes the value that the switch
+      // tests.  For example, in `switch (field = saved)`, a guard might assign `field` but cannot
+      // assign the local variable `saved`.
+      for (Node selectorPart : splitAssignments(assign.getExpression())) {
+        if (refineSelectorExpression || selectorPartDenotesSwitchValue(n, selectorPart)) {
+          result =
+              strengthenAnnotationOfEqualTo(
+                  result, caseOperand, selectorPart, caseValue, switchValue, false);
+        }
       }
       // Update value of switch temporary variable
       result =
@@ -1520,6 +1526,10 @@ public abstract class CFAbstractTransfer<
    * If the selector expression is an assignment, such as {@code switch (selector = saved)}, each
    * assignment target and the right-hand side are handled separately.
    *
+   * <p>For a method call, this method clears the value of each subexpression that contains the
+   * method call, not only of the whole selector expression. For example, for {@code switch
+   * (holder().shape)}, it clears the values of both {@code holder().shape} and {@code holder()}.
+   *
    * @param store a store; not modified
    * @param n a case node
    * @param clearModifiable if true, also clear the value of each part that code with side effects
@@ -1529,12 +1539,24 @@ public abstract class CFAbstractTransfer<
    */
   private S clearStaleSelectorValues(S store, CaseNode n, boolean clearModifiable) {
     S result = store.copy();
+    // Clears the value of each visited subexpression that contains a method call.
+    JavaExpressionScanner<Void> methodCallClearer =
+        new JavaExpressionScanner<>() {
+          @Override
+          public Void visit(JavaExpression expr, Void p) {
+            super.visit(expr, p);
+            if (expr.containsOfClass(MethodCall.class)) {
+              result.clearValue(expr);
+            }
+            return null;
+          }
+        };
     for (Node part : splitAssignments(n.getSwitchOperand().getExpression())) {
       JavaExpression partExpr = JavaExpression.fromNode(part);
-      if (partExpr.containsOfClass(MethodCall.class)
-          || (clearModifiable
-              && !(partExpr instanceof FieldAccess)
-              && mightBeChangedByOtherCode(partExpr))) {
+      methodCallClearer.scan(partExpr, null);
+      if (clearModifiable
+          && !(partExpr instanceof FieldAccess)
+          && mightBeChangedByOtherCode(partExpr)) {
         result.clearValue(partExpr);
       }
     }
@@ -1542,10 +1564,37 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Returns the value that the switch tests against a type pattern: usually {@code switchValue},
+   * the value of the switch temporary variable. If the CFG unboxed the selector expression, as it
+   * does for a selector of type {@code Integer} in a switch that has no {@code case null} label,
+   * then the switch temporary variable holds the unboxed primitive. A type pattern, such as {@code
+   * case Integer j}, matches the original reference, whose qualifiers can differ from those of the
+   * primitive: for example, in the Interning Checker, every {@code int} is {@code @Interned} but an
+   * {@code Integer} need not be. In that case, this method returns the value of the original
+   * reference, which the analysis computed when the switch evaluated the selector expression.
+   *
+   * @param assign the assignment of the switch selector expression to the switch temporary variable
+   * @param switchValue the value of the switch temporary variable, or null
+   * @return the value of the reference that the switch tests, or null if it is unknown
+   */
+  private @Nullable V getTestedReferenceValue(AssignmentNode assign, @Nullable V switchValue) {
+    Node expr = assign.getExpression();
+    if (expr instanceof MethodInvocationNode unboxed
+        && expr.getType().getKind().isPrimitive()
+        && !assign.getTarget().getType().getKind().isPrimitive()) {
+      // The CFG represents unboxing as a call to a method such as `intValue()` on the reference.
+      return analysis.getValue(unboxed.getTarget().getReceiver());
+    }
+    return switchValue;
+  }
+
+  /**
    * Returns the value that case {@code n} matches, which refines the binding variable of a type
    * pattern that is a label of {@code n}: the value of the switch temporary variable, reconciled
    * with the current value of the selector expression if code that ran since the switch evaluated
-   * the selector expression might have invalidated it.
+   * the selector expression might have invalidated it. For a selector that the CFG unboxed, the
+   * caller passes the value of the original reference instead of the value of the switch temporary
+   * variable; see {@link #getTestedReferenceValue}.
    *
    * <p>If side effects can change the qualifiers of an object's aliases (see {@link
    * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), then a side effect, such as the guard
@@ -1554,24 +1603,27 @@ public abstract class CFAbstractTransfer<
    * {@code case List<?> l when clear(xs)}, where {@code clear} is annotated as
    * {@code @SideEffectsOnly("#1")}, the store keeps the refinement of the temporary variable but
    * not of {@code xs}. If the selector expression still evaluates to the object that the switch
-   * tests, this method returns the least upper bound of the two values, so that a stale refinement
-   * of the temporary variable does not refine the binding variable or restore the refinement of the
-   * selector expression. Otherwise, it returns null.
+   * tests, this method returns the current value of the selector expression, which the store
+   * updated for the side effect, so that a stale refinement of the temporary variable does not
+   * refine the binding variable or restore the refinement of the selector expression. Otherwise, it
+   * returns null.
    *
-   * <p>If the side effect removed the value of the switch temporary variable from the store, then
-   * this method returns the current value of the selector expression, if the selector expression
-   * still evaluates to the object that the switch tests. For example, a call to an impure method
-   * that is annotated {@code @EnsuresNonEmpty("#1")} might unrefine the temporary variable, but the
-   * postcondition refines the selector expression.
+   * <p>The current value of the selector expression also reflects a postcondition of the side
+   * effect, which the value of the temporary variable might not. For example, a call to a method
+   * that is annotated {@code @EnsuresNonEmpty("#1")} refines the selector expression, whether the
+   * call unrefines the temporary variable or, if the method is annotated
+   * {@code @SideEffectsOnly("#1")}, keeps the temporary variable's earlier value.
    *
    * <p>The result is null if code that the CFG does not represent might have had a side effect,
    * because the store reflects the effect on neither the switch temporary variable nor the selector
    * expression. For example, in {@code case List<?> l when r instanceof R(var items)}, the accessor
-   * {@code items()} might empty the list that the switch tests.
+   * {@code items()} might empty the list that the switch tests. The result is also null if the
+   * selector expression has no current value to reconcile with, such as a binary operation.
    *
    * @param n a case node
    * @param store the store before {@code n}
-   * @param switchValue the value of the switch temporary variable in {@code store}, or null
+   * @param switchValue the value of the switch temporary variable in {@code store}, or of the
+   *     original reference if the CFG unboxed the selector expression; or null
    * @return the value that case {@code n} matches, or null if it is unknown
    */
   private @Nullable V computeMatchedValue(CaseNode n, S store, @Nullable V switchValue) {
@@ -1605,10 +1657,15 @@ public abstract class CFAbstractTransfer<
             selectorValue == null ? declaredValue : moreSpecificValue(declaredValue, selectorValue);
       }
     }
-    if (selectorValue == null || switchValue == null) {
-      return selectorValue;
+    if (selectorValue == null) {
+      // There is no current value of the selector expression to reconcile with, as for a binary
+      // operation.  A side effect cannot change the qualifiers of a value unless side effects
+      // unrefine aliases.
+      return analysis.atypeFactory.sideEffectsUnrefineAliases ? null : switchValue;
     }
-    return switchValue.leastUpperBound(selectorValue);
+    // Do not join with `switchValue`:  its refinement might be stale, and the join would discard a
+    // postcondition that the intervening code established for the selector expression.
+    return selectorValue;
   }
 
   /**
@@ -1657,10 +1714,26 @@ public abstract class CFAbstractTransfer<
    * @return true if the switch selector expression still denotes the value that the switch tests
    */
   protected boolean selectorExpressionDenotesSwitchValue(CaseNode n) {
+    return selectorPartDenotesSwitchValue(n, n.getSwitchOperand().getExpression());
+  }
+
+  /**
+   * Returns true if {@code selectorPart} is known to still denote the value that the switch tests,
+   * at {@code n}. {@code selectorPart} is the switch selector expression or, if the selector
+   * expression is an assignment such as {@code switch (field = saved)}, one of its parts (see
+   * {@link #splitAssignments}). Such a part might denote the tested value even if the whole
+   * selector expression does not: in the example, a guard might assign {@code field} but cannot
+   * assign the local variable {@code saved}.
+   *
+   * @param n a case node
+   * @param selectorPart the selector expression of {@code n}, or a part of it
+   * @return true if {@code selectorPart} still denotes the value that the switch tests
+   */
+  private boolean selectorPartDenotesSwitchValue(CaseNode n, Node selectorPart) {
     if (!n.sideEffectSinceSelector()) {
       return true;
     }
-    JavaExpression selector = JavaExpression.fromNode(n.getSwitchOperand().getExpression());
+    JavaExpression selector = JavaExpression.fromNode(selectorPart);
     // A method call is excluded even if its receiver and arguments are unassignable, because the
     // method might read mutable state (such as a static field) that the intervening code changed.
     if (selector.containsOfClass(MethodCall.class)) {

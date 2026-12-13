@@ -145,8 +145,12 @@ public class CaseNode extends Node {
    * 14.11.1.1), which matches no label of any case. Examples are an enum constant or a permitted
    * subclass that was added after the switch was compiled, and a record whose component is null
    * when the corresponding nested pattern is a record pattern: {@code new Outer(null)} does not
-   * match {@code case Outer(Inner(var x))}. Such a value causes the switch to throw a
-   * MatchException, which is an exceptional successor of this node.
+   * match {@code case Outer(Inner(var x))}. Such a value causes the switch to throw an exception,
+   * which is an exceptional successor of this node. The exception is a MatchException if the source
+   * version is 21 or later. Otherwise, it is an IncompatibleClassChangeError, which the code that
+   * javac generates throws for those source versions: for example, for an exhaustive switch over an
+   * enum compiled for Java 17, given a constant that was added to the enum after the switch was
+   * compiled.
    *
    * <p>A false result means only that the CFG tests this case's labels, not that they can fail to
    * match. For example, given an enum with constants {@code A} and {@code B}, {@code case A, B}
@@ -168,10 +172,12 @@ public class CaseNode extends Node {
    * <p>If so, that code might have changed the value of the switch selector expression (the
    * right-hand side of {@link #getSwitchOperand()}), which then might no longer denote the value
    * that the switch tests. For example, the code might assign a field that is the selector
-   * expression, or might mutate the object that the selector expression evaluates to. Then, a fact
-   * about the value that was tested against the case expressions need not hold for the selector
-   * expression. It does hold for the synthetic variable (the left-hand side of {@link
-   * #getSwitchOperand()}), which always denotes that value.
+   * expression. Then, a fact about the value that was tested against the case expressions need not
+   * hold for the selector expression. The synthetic variable (the left-hand side of {@link
+   * #getSwitchOperand()}) always denotes the tested value: if that value is a reference, the
+   * synthetic variable still refers to the same object. However, the code might also mutate that
+   * object, so a fact about the object's mutable state, such as that a list is non-empty, need not
+   * hold for the synthetic variable either.
    *
    * @return true if code that might have side effects can run between the evaluation of the switch
    *     selector expression and this node
@@ -183,11 +189,12 @@ public class CaseNode extends Node {
   /**
    * Returns true if code that might have side effects, and that the CFG does not represent, can run
    * between the evaluation of the switch selector expression and this node. An example is a call to
-   * a record accessor that is not side-effect-free, which a record pattern makes. A store does not
-   * reflect the effect of such code, so a store's value for the synthetic variable (the left-hand
-   * side of {@link #getSwitchOperand()}) or for the selector expression might be stale: for
-   * example, the accessor might mutate the object that the switch tests. If this is true, then
-   * {@link #sideEffectSinceSelector()} is also true.
+   * a record accessor that is not side-effect-free, which a record pattern makes. Such code also
+   * includes a call to a constructor that is not side-effect-free: the CFG represents the call, but
+   * a store does not apply its side effects. A store does not reflect the effect of such code, so a
+   * store's value for the synthetic variable (the left-hand side of {@link #getSwitchOperand()}) or
+   * for the selector expression might be stale: for example, the accessor might mutate the object
+   * that the switch tests. If this is true, then {@link #sideEffectSinceSelector()} is also true.
    *
    * @return true if code that might have side effects, and that the CFG does not represent, can run
    *     between the evaluation of the switch selector expression and this node
