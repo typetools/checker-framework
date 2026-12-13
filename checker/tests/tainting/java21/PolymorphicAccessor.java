@@ -93,7 +93,7 @@ public class PolymorphicAccessor {
   // accessor's. Only the accessor's @PolyTainted is resolved, to @Untainted.
   void polymorphicTypeArgument(@Untainted ListHolder<@PolyTainted String> h) {
     @Untainted List<@PolyTainted String> fromAccessor = h.data();
-    if (h instanceof ListHolder<@PolyTainted String>(var xs)) {
+    if (h instanceof ListHolder<String>(var xs)) {
       @Untainted List<@PolyTainted String> fromVar = xs;
     }
   }
