@@ -5619,14 +5619,14 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // The result is a new type, so it may be side-effected.
     AnnotatedTypeMirror lub = AnnotatedTypes.leastUpperBound(this, type1, type2);
     if (lub.getKind() == TypeKind.ARRAY
-        && type1 instanceof AnnotatedArrayType
-        && type2 instanceof AnnotatedArrayType) {
+        && type1 instanceof AnnotatedArrayType arrayType1
+        && type2 instanceof AnnotatedArrayType arrayType2) {
       // AnnotatedTypes.leastUpperBound already combined the component types at every array
       // dimension, so only the innermost component type needs to be combined by this method.
       // Descend to it rather than recomputing the least upper bound of each array suffix.
       AnnotatedArrayType lubArray = (AnnotatedArrayType) lub;
-      AnnotatedTypeMirror component1 = ((AnnotatedArrayType) type1).getComponentType();
-      AnnotatedTypeMirror component2 = ((AnnotatedArrayType) type2).getComponentType();
+      AnnotatedTypeMirror component1 = arrayType1.getComponentType();
+      AnnotatedTypeMirror component2 = arrayType2.getComponentType();
       while (lubArray.getComponentType() instanceof AnnotatedArrayType lubComponent
           && component1 instanceof AnnotatedArrayType array1
           && component2 instanceof AnnotatedArrayType array2) {
