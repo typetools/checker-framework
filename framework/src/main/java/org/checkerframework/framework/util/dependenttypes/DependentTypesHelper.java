@@ -1502,9 +1502,9 @@ public class DependentTypesHelper {
    * the field of a different object than the one it reads, because the implicit receiver of {@code
    * f} is the current object (see {@link #sameObjectReferences}).
    *
-   * <p>The caller must check that the assignment performs no conversion, which might change the
-   * value, as in {@code end = (int) end} where {@code end} is a {@code long}: a {@link
-   * JavaExpression} does not represent a conversion.
+   * <p>The caller must check that the two sides of the assignment perform the same conversions,
+   * because a conversion might change the value, as in {@code end = (int) end} where {@code end} is
+   * a {@code long}: a {@link JavaExpression} does not represent a conversion.
    *
    * @param targetTree the left-hand side of an assignment
    * @param valueTree the right-hand side of the assignment
@@ -2025,10 +2025,9 @@ public class DependentTypesHelper {
 
       @Override
       public Void visitAnnotation(AnnotationTree annotationTree, Void p) {
-        // An annotation is not evaluated.  An argument such as `value = ONE` in
-        // `(int @MinLen(value = ONE) []) b` is an assignment tree whose target is an annotation
-        // element, not a variable.  The operand of a cast is scanned, because the cast is not an
-        // annotation.
+        // An annotation, as in the type of a cast `(int @MinLen(value = ONE) []) b`, is not
+        // evaluated.  An argument such as `value = ONE` is an AssignmentTree, but it assigns an
+        // annotation element, not a variable.  The operand of a cast is still scanned.
         return null;
       }
 
@@ -2205,10 +2204,12 @@ public class DependentTypesHelper {
 
   /**
    * Returns true if {@code expression}, parsed at {@code path}, might contain an access of {@code
-   * field} with any receiver: that is, if it contains such an access, an access with receiver
-   * {@code this} of a field with the same name (whose text might denote an access of {@code field}
-   * of an enclosing object), or a method call other than {@code String.length()} (which might read
-   * {@code field}), or if it cannot be parsed at {@code path}.
+   * field} with any receiver: that is, if it contains such an access or a method call other than
+   * {@code String.length()} (which might read {@code field}), or if it cannot be parsed at {@code
+   * path}. An access of a field with the same name as {@code field} whose receiver is {@code this}
+   * or {@code super} counts as an access of {@code field}: a standardized expression prints {@code
+   * Outer.this.f} as "this.f", which in a class that declares its own field {@code f} parses as an
+   * access of that field.
    *
    * @param expression a standardized Java expression, such as "a.length" or "this.f"
    * @param field a field
@@ -2232,14 +2233,15 @@ public class DependentTypesHelper {
 
       @Override
       protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Void p) {
-        // The text "this.f" does not determine which class's field `f` it accesses:  in a class
-        // `Inner` that declares a field `f`, the standardized text of `Outer.this.f` is also
-        // "this.f", but it parses as `Inner.f`.  So, an access of a field with the same name and
-        // a `this` receiver might access `field`.
-        VariableElement accessedField = fieldAccessExpr.getField();
-        if (accessedField.equals(field)
-            || (fieldAccessExpr.getReceiver() instanceof ThisReference
-                && accessedField.getSimpleName().contentEquals(field.getSimpleName()))) {
+        VariableElement accessed = fieldAccessExpr.getField();
+        // A standardized expression prints both `this` and `Outer.this` as "this", so "this.f"
+        // might have been `Outer.this.f`, even if it parses as an access of a field `f` that the
+        // current class declares.  Treat it as an access of each field named `f`.  Likewise for
+        // `super` and `Outer.super`.
+        JavaExpression receiver = fieldAccessExpr.getReceiver();
+        if (accessed.equals(field)
+            || ((receiver instanceof ThisReference || receiver instanceof SuperReference)
+                && accessed.getSimpleName().equals(field.getSimpleName()))) {
           found = true;
         }
         return super.visitFieldAccess(fieldAccessExpr, p);

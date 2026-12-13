@@ -269,17 +269,19 @@ public class SameLenTransfer extends CFTransfer {
       return false;
     }
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
-    if (target instanceof ArrayAccess arrayAccess) {
-      // Check the array and the index, not the element itself: `operand` assigns the element, but
-      // that does not change which element `target` denotes.
+    if (target instanceof FieldAccess fieldAccess) {
+      return dependentTypesHelper.mightNameVariableAssignedIn(
+          fieldAccess.getReceiver().toString(), operand);
+    } else if (target instanceof ArrayAccess arrayAccess) {
+      // Examine the array and the index, not the element:  the assignment to the element itself,
+      // within `operand`, does not change which element `target` denotes.
       return dependentTypesHelper.mightNameVariableAssignedIn(
               arrayAccess.getArray().toString(), operand)
           || dependentTypesHelper.mightNameVariableAssignedIn(
               arrayAccess.getIndex().toString(), operand);
+    } else {
+      return dependentTypesHelper.mightNameVariableAssignedIn(target.toString(), operand);
     }
-    JavaExpression determinant =
-        target instanceof FieldAccess fieldAccess ? fieldAccess.getReceiver() : target;
-    return dependentTypesHelper.mightNameVariableAssignedIn(determinant.toString(), operand);
   }
 
   /**
