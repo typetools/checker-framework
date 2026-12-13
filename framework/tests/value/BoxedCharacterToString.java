@@ -25,9 +25,9 @@ public class BoxedCharacterToString {
   void largeCharacterRangeToString(@IntRange(from = 65, to = 90) Character c) {
     @ArrayLen({1, 4}) String lengthResult = "" + c;
     // :: error: [assignment]
-    @ArrayLen(1) String wrongNonNull = "" + c;
+    @ArrayLen(1) String lengthOne = "" + c;
     // :: error: [assignment]
-    @ArrayLen(4) String wrongNull = "" + c;
+    @ArrayLen(4) String lengthFour = "" + c;
   }
 
   void unrefinedCharacterToString(Character c) {
