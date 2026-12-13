@@ -241,8 +241,8 @@ public class AccumulationTransfer
    * <p>This implementation returns true if an argument of the invocation contains an assignment
    * that might change the value of {@code expr}. For example, in {@code r.b(r = s)}, a
    * postcondition about {@code this} describes the original value of {@code r}; and in {@code
-   * ensureB(r, r = s)}, a postcondition about {@code #1} describes the original value of {@code
-   * r}. Like {@link #mightHaveBeenReassigned}, this method does not consider whether a method
+   * ensureB(r, r = s)}, a postcondition about {@code #1} describes the original value of {@code r}.
+   * Like {@link #mightHaveBeenReassigned}, this method does not consider whether a method
    * invocation in an argument might change the value of a field.
    */
   @Override

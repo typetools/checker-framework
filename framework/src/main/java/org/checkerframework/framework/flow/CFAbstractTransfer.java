@@ -1292,8 +1292,8 @@ public abstract class CFAbstractTransfer<
   /**
    * Returns true if a postcondition about {@code expr} should not be added to the store after
    * {@code invocationTree}, because {@code expr} might denote a different object after the
-   * invocation than the one that the postcondition describes. For example, in {@code r.b(r = s)},
-   * a postcondition about {@code this} describes the original value of {@code r}, but afterward
+   * invocation than the one that the postcondition describes. For example, in {@code r.b(r = s)}, a
+   * postcondition about {@code this} describes the original value of {@code r}, but afterward
    * {@code r} denotes the value of {@code s}.
    *
    * <p>This implementation returns false. Subclasses can override it.
