@@ -1616,8 +1616,8 @@ final class IgnoredAnnotations {
     private final boolean forGlb;
 
     /**
-     * True if the type hierarchy compares array component types covariantly, that is, if the
-     * {@code -AinvariantArrays} command-line option is not given; see {@link
+     * True if the type hierarchy compares array component types covariantly, that is, if the {@code
+     * -AinvariantArrays} command-line option is not given; see {@link
      * PositionTest#arrayComponentsAreCovariant}.
      */
     private final boolean covariantArrays;
@@ -2539,8 +2539,8 @@ final class IgnoredAnnotations {
   }
 
   /**
-   * Returns true if {@link #occurrencesMatch} holds for {@code patternComponent}, the component type
-   * of an array in the subclass's declaration of its supertype, and {@code partComponent}, the
+   * Returns true if {@link #occurrencesMatch} holds for {@code patternComponent}, the component
+   * type of an array in the subclass's declaration of its supertype, and {@code partComponent}, the
    * component type of the corresponding array of the supertype being compared, which is the bound
    * of a wildcard. Array components are covariant, so the type hierarchy compares the component
    * types in the wildcard's direction, as it compares the arrays: for example, given {@code class
