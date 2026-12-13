@@ -32,8 +32,9 @@ import org.checkerframework.javacutil.TypesUtils;
  * <ul>
  *   <li>an assignment, a compound assignment, or an increment or decrement;
  *   <li>instantiation of an anonymous class, whose initializers run;
- *   <li>string concatenation with an operand whose type is a reference type other than {@code
- *       String} or a boxed primitive type, which calls the operand's {@code toString()} method;
+ *   <li>string concatenation, including {@code +=} on a {@code String}, with an operand whose type
+ *       is a reference type other than {@code String} or a boxed primitive type, which calls the
+ *       operand's {@code toString()} method;
  *   <li>an enhanced {@code for} loop, which calls {@code iterator()}, {@code hasNext()}, and {@code
  *       next()} if it iterates over an {@code Iterable}; and
  *   <li>a try-with-resources statement, which calls {@code close()}.
@@ -44,8 +45,9 @@ import org.checkerframework.javacutil.TypesUtils;
  *
  * <p>The CFG does not represent some of the calls above as method invocations, so a store does not
  * reflect their effect: the calls of record accessor methods that a deconstruction pattern makes,
- * and the call of {@code toString()} in string conversion. This class distinguishes such a call
- * that might have a side effect.
+ * and the call of {@code toString()} in string conversion. A store also does not apply the side
+ * effects of a constructor call, including the initializers of an anonymous class, though the CFG
+ * represents it. This class distinguishes such a call that might have a side effect.
  *
  * <p>The entry point is {@link #sideEffects(Tree, AnnotationProvider)}.
  */
@@ -148,11 +150,13 @@ import org.checkerframework.javacutil.TypesUtils;
 
   @Override
   public Void visitNewClass(NewClassTree tree, Void p) {
-    if (tree.getClassBody() != null) {
-      // It's an anonymous class.  Its initializers run when it is instantiated.
+    // An anonymous class's initializers run when it is instantiated.  The CFG represents a
+    // constructor call, but a store does not apply its side effects (see
+    // CFAbstractTransfer.visitObjectCreation), so they are unrepresented.
+    if (tree.getClassBody() != null
+        || !annotationProvider.isSideEffectFree(TreeUtils.elementFromUse(tree))) {
       mightHaveSideEffects = true;
-    } else if (!annotationProvider.isSideEffectFree(TreeUtils.elementFromUse(tree))) {
-      mightHaveSideEffects = true;
+      mightHaveUnrepresentedSideEffects = true;
     }
     return super.visitNewClass(tree, p);
   }
@@ -166,6 +170,13 @@ import org.checkerframework.javacutil.TypesUtils;
   @Override
   public Void visitCompoundAssignment(CompoundAssignmentTree tree, Void p) {
     mightHaveSideEffects = true;
+    // `s += x`, for a String s, calls toString() on x (JLS 15.26.2, 5.1.11).  The CFG does not
+    // represent the call.  The left-hand side is a String, whose conversion has no side effect.
+    if (tree.getKind() == Tree.Kind.PLUS_ASSIGNMENT
+        && TypesUtils.isString(TreeUtils.typeOf(tree.getVariable()))
+        && stringConversionMightHaveSideEffects(TreeUtils.typeOf(tree.getExpression()))) {
+      mightHaveUnrepresentedSideEffects = true;
+    }
     return super.visitCompoundAssignment(tree, p);
   }
 

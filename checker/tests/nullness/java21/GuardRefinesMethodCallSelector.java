@@ -65,4 +65,34 @@ public class GuardRefinesMethodCallSelector {
           current().toString();
     }
   }
+
+  static class Holder {
+    @Nullable Shape shape;
+  }
+
+  static @Nullable Holder holderField;
+
+  @Pure
+  static @Nullable Holder holder() {
+    return holderField;
+  }
+
+  static boolean clearHolder() {
+    holderField = null;
+    return false;
+  }
+
+  // The guard's side effect might change holder(), which the selector expression contains, so a
+  // fact about holder() from before the guard does not hold after it.
+  void sideEffectOnMethodCallInSelector() {
+    if (holder() == null) {
+      return;
+    }
+    switch (holder().shape) {
+      case Circle c when clearHolder() -> {}
+      default ->
+          // :: error: (dereference.of.nullable)
+          holder().toString();
+    }
+  }
 }
