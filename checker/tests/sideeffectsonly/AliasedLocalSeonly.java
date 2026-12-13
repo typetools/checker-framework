@@ -1003,6 +1003,52 @@ public class AliasedLocalSeonly {
     modifyFirstElement(b);
   }
 
+  // `rows` might hold the intermediate array of the nested initializer or a new array that holds
+  // `n`, but neither puts `n` into the array that `a` holds.
+  @SideEffectsOnly("this")
+  void projectedIntermediateArrayOrUnrelatedArray(boolean flag, Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[][][] box = {{a}};
+    Cell[][] rows = flag ? box[0] : new Cell[][] {{n}};
+    modifyFirstElement(a);
+  }
+
+  // A store into the intermediate array of the nested initializer replaces the array that `a`
+  // holds, but does not change that array's contents.
+  @SideEffectsOnly("this")
+  void storeIntoProjectedIntermediateArray(Cell[] p) {
+    Cell[] a = {new Cell()};
+    Cell[][][] box = {{a}};
+    Cell[][] rows = box[0];
+    rows[0] = p;
+    modifyFirstElement(a);
+  }
+
+  // A store into the contents of the intermediate array of the nested initializer might change the
+  // contents of the array that `a` holds.
+  @SideEffectsOnly("this")
+  void deepStoreIntoProjectedIntermediateArray(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[][][] box = {{a}};
+    Cell[][] rows = box[0];
+    rows[0][0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  // A read from the intermediate array of the nested initializer might hold the array that `a`
+  // holds.
+  @SideEffectsOnly("this")
+  void readFromProjectedIntermediateArray(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[][][] box = {{a}};
+    Cell[][] rows = box[0];
+    Cell[] row = rows[0];
+    row[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
   interface ArrayFactory {
     @SideEffectFree
     Cell[] get();

@@ -2474,8 +2474,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // is treated as if it were assigned each local variable that the value mentions.
     identityPairs.addAll(localAssignments.opaqueAliasPairs);
 
+    // Pairs of a local variable and an abstract object that the object that the local variable
+    // holds might contain, in addition to those in `localAssignments.contentAliasPairs`.
+    Set<IPair<VariableElement, VariableElement>> containmentPairs = new HashSet<>(2);
     Map<VariableElement, Set<VariableElement>> pointsTo =
-        computePointsTo(localAssignments, identityPairs, atypeFactory.getProcessingEnv());
+        computePointsTo(
+            localAssignments, identityPairs, containmentPairs, atypeFactory.getProcessingEnv());
 
     // Compute a least fixed point.  Adding a local variable to a set can make a stored value or an
     // operand that is that local variable no longer fresh, and can affect the local variable's
@@ -2535,6 +2539,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         changed |= sets.addLike(pair.second, pair.first);
       }
       for (IPair<VariableElement, VariableElement> pair : localAssignments.contentAliasPairs) {
+        changed |= sets.addContainment(pair.first, pair.second);
+      }
+      for (IPair<VariableElement, VariableElement> pair : containmentPairs) {
         changed |= sets.addContainment(pair.first, pair.second);
       }
       // A local variable that is read from another's object, as `row` is in `Node[] row = box[0];`,
@@ -2662,11 +2669,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * {@link #isCopyOnly}): every object that it holds is one that another local variable holds.
    *
    * <p>A read from an object, as in {@code Node[] row = box[0];}, does not add to the contents of
-   * {@code box}'s abstract objects: what it reads is already in them.
+   * {@code box}'s abstract objects: what it reads is already in them. But a read whose value might
+   * be an array that contains an abstract object, as {@code rows} might after {@code Cell[][][] box
+   * = {{a}}; Cell[][] rows = box[0];} (see {@link #mightContain}), puts that abstract object in the
+   * contents of the abstract object that the reader stands for, and is recorded in {@code
+   * containmentPairs}.
    *
    * @param localAssignments the assignments to local variables in the code being checked
    * @param identityPairs pairs of local variables such that the first might hold the objects that
    *     the second holds
+   * @param containmentPairs a set to which this method adds pairs of a local variable and an
+   *     abstract object such that the object that the local variable holds might contain the
+   *     abstract object, but that are not recorded in {@link
+   *     LocalAssignmentScanner#contentAliasPairs}
    * @param env the processing environment
    * @return a map from each local variable to the abstract objects that it might hold; a local
    *     variable that is absent might hold only the abstract object that it stands for
@@ -2674,6 +2689,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   private static Map<VariableElement, Set<VariableElement>> computePointsTo(
       LocalAssignmentScanner localAssignments,
       List<IPair<VariableElement, VariableElement>> identityPairs,
+      Set<IPair<VariableElement, VariableElement>> containmentPairs,
       ProcessingEnvironment env) {
     Types types = env.getTypeUtils();
     Map<VariableElement, Set<VariableElement>> pointsTo = new HashMap<>(2);
@@ -2721,13 +2737,22 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             read.addAll(containedObjects);
           }
         }
-        TypeMirror readerType = types.erasure(pair.second.asType());
-        Set<VariableElement> readerPointsTo = pointsTo(pointsTo, pair.second);
+        VariableElement reader = pair.second;
+        TypeMirror readerType = types.erasure(reader.asType());
+        Set<VariableElement> readerPointsTo = pointsTo(pointsTo, reader);
         for (VariableElement object : reachableObjects(read, contents)) {
+          TypeMirror objectType = types.erasure(object.asType());
           // An object whose type is incompatible with the reader's cannot be the value read, as
           // the array that `a` holds is not the `Node` that `Node n = box[0][0];` reads.
-          if (mightHoldOrContain(readerType, types.erasure(object.asType()), env)) {
+          if (TypesUtils.isCastable(objectType, readerType, env)) {
             changed |= readerPointsTo.add(object);
+          }
+          // The value read might be an intermediate array of a nested array initializer, which
+          // contains the object.  The reader stands for that intermediate array, which is not the
+          // object itself.
+          if (mightContain(readerType, objectType, env)) {
+            changed |= contents.computeIfAbsent(reader, k -> new HashSet<>(2)).add(object);
+            changed |= containmentPairs.add(IPair.of(reader, object));
           }
         }
       }
@@ -2736,35 +2761,35 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if a value of type {@code readerType} might be an object of type {@code
-   * objectType}, or might be an array that contains such an object, directly or through nested
-   * arrays.
+   * Returns true if a value of type {@code readerType} might be an array that contains an object of
+   * type {@code objectType}, directly or through nested arrays.
    *
    * <p>{@link LocalAssignmentScanner#recordInitialContents} records no abstract object for an
    * intermediate array of a nested array initializer, as the {@code Cell[][]} in {@code Cell[][][]
    * box = {{a}};}. It records the array that {@code a} holds as in the contents of {@code box}'s
    * object. So a read of that intermediate array, as in {@code Cell[][] rows = box[0];}, might hold
-   * an array that contains the array that {@code a} holds, and {@link #computePointsTo}
-   * conservatively treats {@code rows} as though it might hold the array that {@code a} holds.
+   * an array that contains the array that {@code a} holds, and {@link #computePointsTo} records the
+   * array that {@code a} holds as in the contents of the abstract object that {@code rows} stands
+   * for. It does not treat {@code rows} as though it might hold the array that {@code a} holds,
+   * because a value that is stored into the contents of the object that {@code rows} holds is not
+   * stored into the contents of the array that {@code a} holds.
    *
    * @param readerType the erased type of a local variable that reads a value from an object
    * @param objectType the erased type of an abstract object
    * @param env the processing environment
-   * @return true if a value of type {@code readerType} might be or contain an object of type {@code
-   *     objectType}
+   * @return true if a value of type {@code readerType} might be an array that contains an object of
+   *     type {@code objectType}
    */
-  private static boolean mightHoldOrContain(
+  private static boolean mightContain(
       TypeMirror readerType, TypeMirror objectType, ProcessingEnvironment env) {
     TypeMirror type = readerType;
-    while (true) {
+    while (type.getKind() == TypeKind.ARRAY) {
+      type = ((ArrayType) type).getComponentType();
       if (TypesUtils.isCastable(objectType, type, env)) {
         return true;
       }
-      if (type.getKind() != TypeKind.ARRAY) {
-        return false;
-      }
-      type = ((ArrayType) type).getComponentType();
     }
+    return false;
   }
 
   /**
