@@ -47,6 +47,13 @@ public abstract class AbstractAnalysis<
   /** True if the analysis is currently running. */
   protected boolean isRunning = false;
 
+  /**
+   * True if {@link #performAnalysis} is computing the fixpoint. False while {@code runAnalysisFor}
+   * replays transfer functions to answer a query about a store, though {@link #isRunning} is true
+   * then too.
+   */
+  private boolean isComputingFixpoint = false;
+
   /** The transfer function for regular nodes. */
   // TODO: make final. Currently, the transferFunction has a reference to the analysis, so it
   //  can't be created until the Analysis is initialized.
@@ -144,6 +151,7 @@ public abstract class AbstractAnalysis<
           "AbstractAnalysis::performAnalysis() shouldn't be called when the analysis is running.");
     }
     isRunning = true;
+    isComputingFixpoint = true;
     try {
       init(cfg);
       while (!worklist.isEmpty()) {
@@ -156,6 +164,7 @@ public abstract class AbstractAnalysis<
       // currentInput is not reset:  runAnalysisFor, which may run after the analysis, returns it
       // for reentrant queries.
       isRunning = false;
+      isComputingFixpoint = false;
       currentNode = null;
       currentTree = null;
     }
@@ -506,6 +515,13 @@ public abstract class AbstractAnalysis<
    * Calls the transfer function for node {@code node}, after setting that node as the current node.
    * This method requires a {@code transferInput} that the method can modify.
    *
+   * <p>During the fixpoint computation, this also records the value of an assignment to an
+   * effectively final local variable in {@link #finalLocalValues}. A replay of the transfer function
+   * to answer a query about a store (see {@code runAnalysisFor}) does not change {@link
+   * #finalLocalValues}: the analysis result shares that map, and the replay of one of several
+   * assignments to the variable would replace or remove the value that the fixpoint computation
+   * recorded.
+   *
    * @param node the given node
    * @param transferInput the transfer input
    * @return the output of the transfer function
@@ -523,7 +539,7 @@ public abstract class AbstractAnalysis<
     setCurrentNode(node);
     TransferResult<V, S> transferResult = node.accept(transferFunction, transferInput);
     setCurrentNode(null);
-    if (node instanceof AssignmentNode assignment) {
+    if (isComputingFixpoint && node instanceof AssignmentNode assignment) {
       // store the flow-refined value effectively for final local variables
       Node lhst = assignment.getTarget();
       if (lhst instanceof LocalVariableNode lhs) {

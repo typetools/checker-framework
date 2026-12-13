@@ -426,6 +426,24 @@ public class Reassignment {
     }
   }
 
+  // A pure method that might choose a holder based on its argument.
+  @org.checkerframework.dataflow.qual.Pure
+  SharedHolder pick(String key) {
+    return SharedHolder.shared;
+  }
+
+  // Converting `token` to a string calls its `toString` method, which might return a different
+  // string each time, so the two calls to `pick` might return different holders, and the
+  // assignment is not a self-assignment.
+  void stringConversionInReceiverIsNotSelfAssignment(Object token, int i, int j) {
+    if (i >= 0 && i < pick("" + token).arr.length) {
+      if (i == (j = first(i, pick("" + token).arr = pick("" + token).arr))) {
+        // :: error: [array.access.unsafe.high.range]
+        pick("" + token).arr[j] = 0;
+      }
+    }
+  }
+
   // An operand of an equality test reassigns `k`, the index of its own assignment target, after
   // the target was evaluated.  When `k` is 0 on entry, the assignment writes `rows[0]`, but
   // afterward `rows[k]` denotes `rows[1]`, so the equality must not give `rows[k]` the same length
@@ -771,6 +789,34 @@ public class Reassignment {
       // :: error: [array.access.unsafe.high.range]
       out[i] = 0;
     }
+  }
+
+  // An operand of the dimension reads `box.n` before it reassigns `box`, so afterward
+  // `sizes[box.n + Box.width]` might denote a different element than the one that the operand
+  // read.  The allocation must not give that element a bound.
+  void dimensionOperandReassignsVariableInItsOwnKey(
+      @NonNegative int @MinLen(21) [] sizes, Box box, Box other, int i) {
+    int[] out = new int[sizes[box.n + (box = other).width] + 1];
+    if (i >= 0 && i <= sizes[box.n + Box.width]) {
+      // :: error: [array.access.unsafe.high.range]
+      out[i] = 0;
+    }
+  }
+
+  // No variable is reassigned, so the allocation gives the operand `sizes[box.n]` a bound.
+  void dimensionOperandWithStableKey(@NonNegative int @MinLen(11) [] sizes, Box box, int i) {
+    int[] out = new int[sizes[box.n] + 1];
+    if (i >= 0 && i <= sizes[box.n]) {
+      out[i] = 0;
+    }
+  }
+
+  // A later dimension reassigns `n`, so no bound is stored for `m + n` or for `n`.  But `n` was
+  // positive when the first dimension read it, so `m` is less than the length of `a`.
+  void laterDimensionReassignsSiblingOperand(
+      int[][] a, @IntRange(from = 0, to = 100) int m, @IntRange(from = 1, to = 100) int n) {
+    a = new int[m + n][n = 1];
+    @LTLengthOf("a") int k = m;
   }
 
   static class OuterWithField {

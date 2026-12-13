@@ -47,7 +47,9 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.ArrayCreation;
+import org.checkerframework.dataflow.expression.BinaryOperation;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.FormalParameter;
 import org.checkerframework.dataflow.expression.JavaExpression;
@@ -1502,6 +1504,10 @@ public class DependentTypesHelper {
    * because a conversion might change the value, as in {@code end = (int) end} where {@code end} is
    * a {@code long}: a {@link JavaExpression} does not represent a conversion.
    *
+   * <p>This method assumes concurrent semantics if the {@code -AconcurrentSemantics} command-line
+   * option is given (see {@link #isSelfAssignment(Tree, Tree, JavaExpression, JavaExpression,
+   * boolean)}).
+   *
    * @param targetTree the left-hand side of an assignment
    * @param valueTree the right-hand side of the assignment
    * @param target the Java expression for {@code targetTree}
@@ -1510,11 +1516,64 @@ public class DependentTypesHelper {
    */
   public boolean isSelfAssignment(
       Tree targetTree, Tree valueTree, JavaExpression target, JavaExpression value) {
+    return isSelfAssignment(
+        targetTree,
+        valueTree,
+        target,
+        value,
+        factory.getChecker().hasOption("concurrentSemantics"));
+  }
+
+  /**
+   * Like {@link #isSelfAssignment(Tree, Tree, JavaExpression, JavaExpression)}, but under
+   * concurrent semantics, also returns false if another thread might reassign a variable that
+   * selects which variable {@code target} denotes: the receiver of a field access, or the array or
+   * the index of an array access. Java evaluates the selectors of the left-hand side before the
+   * right-hand side, so if another thread reassigns {@code k} in between, then {@code rows[k] =
+   * rows[k]} might assign one element the value of another. A selector that is a local variable,
+   * as {@code k} is in that assignment if {@code rows} and {@code k} are local variables, cannot
+   * be reassigned by another thread.
+   *
+   * @param targetTree the left-hand side of an assignment
+   * @param valueTree the right-hand side of the assignment
+   * @param target the Java expression for {@code targetTree}
+   * @param value the Java expression for {@code valueTree}
+   * @param concurrentSemantics true if another thread might run between the evaluations of the two
+   *     sides of the assignment
+   * @return true if the assignment does not change the value of {@code target}
+   */
+  public boolean isSelfAssignment(
+      Tree targetTree,
+      Tree valueTree,
+      JavaExpression target,
+      JavaExpression value,
+      boolean concurrentSemantics) {
     return value.syntacticEquals(target)
         && sameObjectReferences(targetTree, valueTree)
         && isPureThroughout(target)
         && !discardsQualifier(targetTree)
-        && !discardsQualifier(valueTree);
+        && !discardsQualifier(valueTree)
+        && !(concurrentSemantics && selectorIsAssignableByOtherCode(target));
+  }
+
+  /**
+   * Returns true if other code, such as another thread, might reassign a variable in an expression
+   * that selects which variable {@code target} denotes: the receiver of a field access, or the array
+   * or the index of an array access.
+   *
+   * @param target the Java expression for the left-hand side of an assignment
+   * @return true if other code might reassign a variable that selects which variable {@code
+   *     target} denotes
+   */
+  private static boolean selectorIsAssignableByOtherCode(JavaExpression target) {
+    if (target instanceof FieldAccess fieldAccess) {
+      return fieldAccess.getReceiver().isAssignableByOtherCode();
+    } else if (target instanceof ArrayAccess arrayAccess) {
+      return arrayAccess.getArray().isAssignableByOtherCode()
+          || arrayAccess.getIndex().isAssignableByOtherCode();
+    } else {
+      return false;
+    }
   }
 
   /**
@@ -1809,11 +1868,16 @@ public class DependentTypesHelper {
    * creation yields a fresh array each time it is evaluated, though {@link
    * ArrayCreation#isDeterministic} might return true: for example, in {@code pick(new
    * Object[0]).arr = pick(new Object[0]).arr}, a pure method {@code pick} might choose a different
-   * object for each of the two arrays, such as by their identity hash codes.
+   * object for each of the two arrays, such as by their identity hash codes. Likewise, a string
+   * concatenation that converts an object to a string, as {@code "" + token} does, calls the
+   * object's {@code toString} method, which might return a different string each time; but {@link
+   * BinaryOperation} represents no method call. A concatenation of strings and primitive values,
+   * such as {@code "" + n}, is deterministic.
    *
    * @param expression a Java expression
    * @return true if {@code expression} and each of its subexpressions are deterministic and
-   *     side-effect-free, and {@code expression} contains no array creation
+   *     side-effect-free, and {@code expression} contains no array creation and no conversion of an
+   *     object to a string
    */
   private boolean isPureThroughout(JavaExpression expression) {
     if (!expression.isDeterministic(factory)) {
@@ -1853,6 +1917,29 @@ public class DependentTypesHelper {
       protected Void visitArrayCreation(ArrayCreation arrayCreationExpr, Void p) {
         impure = true;
         return super.visitArrayCreation(arrayCreationExpr, p);
+      }
+
+      @Override
+      protected Void visitBinaryOperation(BinaryOperation binaryOpExpr, Void p) {
+        if (binaryOpExpr.getOperationKind() == Tree.Kind.PLUS
+            && TypesUtils.isString(binaryOpExpr.getType())
+            && (callsToString(binaryOpExpr.getLeft()) || callsToString(binaryOpExpr.getRight()))) {
+          impure = true;
+        }
+        return super.visitBinaryOperation(binaryOpExpr, p);
+      }
+
+      /*
+       * Returns true if converting {@code operand} to a string, as a string concatenation does,
+       * might call a {@code toString} method:  that is, if its type is neither primitive nor
+       * {@code String}.
+       *
+       * @param operand an operand of a string concatenation
+       * @return true if converting {@code operand} to a string might call a {@code toString} method
+       */
+      boolean callsToString(JavaExpression operand) {
+        TypeMirror type = operand.getType();
+        return !type.getKind().isPrimitive() && !TypesUtils.isString(type);
       }
     }
     ImpurityFinder finder = new ImpurityFinder();
