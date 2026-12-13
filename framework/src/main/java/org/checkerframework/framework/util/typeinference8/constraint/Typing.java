@@ -567,15 +567,16 @@ public class Typing extends TypeConstraint {
 
   /**
    * Returns true if {@code type} is a proper type that was made by applying at least one
-   * instantiation that ignores annotations (see {@link ProperType#getOriginVariables}). Inference
-   * ignores the annotations at some positions of such a type, such as a type argument that replaced
-   * a use of a variable.
+   * instantiation that ignores annotations (see {@link ProperType#getOriginInferenceVariables}).
+   * Inference ignores the annotations at some positions of such a type, such as a type argument
+   * that replaced a use of a variable.
    *
    * @param type a type
    * @return true if inference might ignore the annotations at some position of {@code type}
    */
   private static boolean mightHaveIgnoredPositions(AbstractType type) {
-    return type instanceof ProperType properType && !properType.getOriginVariables().isEmpty();
+    return type instanceof ProperType properType
+        && !properType.getOriginInferenceVariables().isEmpty();
   }
 
   /**
