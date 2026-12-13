@@ -6,6 +6,8 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -212,7 +214,9 @@ public final class Resolution {
    * Returns the variables in {@code vars} whose instantiations ignore annotations (see {@link
    * AbstractType#ignoreAnnotations}), ordered so that each comes after the others of them that the
    * origin of one of its proper lower bounds contains (see {@link ProperType#getOriginVariables}).
-   * Variables that depend on each other cyclically come last, in the order of {@code vars}.
+   * Variables that depend on each other cyclically come together, in the order of {@code vars},
+   * after the variables that the cycle depends on and before the variables that depend on the
+   * cycle.
    *
    * @param vars variables
    * @return the variables in {@code vars} whose instantiations ignore annotations, in dependency
@@ -229,33 +233,135 @@ public final class Resolution {
         ignoring.add(var);
       }
     }
-    // Maps each variable that has not been ordered yet to the variables that it must come after.
-    Map<Variable, Set<Variable>> remaining = new LinkedHashMap<>();
+    // Maps each variable in `ignoring` to the other variables in `ignoring` that it depends on.
+    Map<Variable, Set<Variable>> dependsOn = new LinkedHashMap<>();
     for (Variable var : ignoring) {
-      Set<Variable> dependencies = new HashSet<>();
+      Set<Variable> dependencies = new LinkedHashSet<>();
       for (ProperType bound : var.getBounds().findProperLowerAndIgnoringEqualBounds()) {
         dependencies.addAll(bound.getOriginVariables());
       }
       dependencies.retainAll(ignoring);
       dependencies.remove(var);
-      remaining.put(var, dependencies);
+      dependsOn.put(var, dependencies);
     }
-    List<Variable> ordered = new ArrayList<>(remaining.size());
-    while (!remaining.isEmpty()) {
-      List<Variable> ready = new ArrayList<>();
-      for (Map.Entry<Variable, Set<Variable>> entry : remaining.entrySet()) {
-        if (Collections.disjoint(entry.getValue(), remaining.keySet())) {
-          ready.add(entry.getKey());
+    return new DependencyOrderer(dependsOn).order();
+  }
+
+  /**
+   * Orders the keys of a map from each variable to the variables that it depends on, so that each
+   * key comes after the keys that it depends on. Keys that depend on each other cyclically come
+   * together, in the order of the keys of the map, after the keys that the cycle depends on and
+   * before the keys that depend on the cycle.
+   *
+   * <p>This class uses Tarjan's algorithm, which finds the strongly connected components of a graph
+   * and emits each component after every component that it reaches, in time linear in the size of
+   * the graph. This class then sorts the keys of each component into the order of the keys of the
+   * map, which takes O(n log n) time in all for n keys. A strongly connected component is a maximal
+   * set of keys in which each key depends, directly or indirectly, on every other one, such as a
+   * cycle; a key that is in no cycle is a component by itself.
+   */
+  private static final class DependencyOrderer {
+
+    /**
+     * The map from each key to the keys that it depends on. Its iteration order is the order of the
+     * keys.
+     */
+    private final Map<Variable, Set<Variable>> dependsOn;
+
+    /** The keys of {@link #dependsOn}, in the iteration order of {@link #dependsOn}. */
+    private final List<Variable> keys;
+
+    /** Maps each key to its position in {@link #keys}. */
+    private final Map<Variable, Integer> keyPosition = new HashMap<>();
+
+    /**
+     * For each key that the search has visited, the number of keys that the search visited before
+     * it.
+     */
+    private final Map<Variable, Integer> visitIndex = new HashMap<>();
+
+    /** The visited keys whose components the search has not emitted yet. */
+    private final Deque<Variable> stack = new ArrayDeque<>();
+
+    /** The keys in {@link #stack}. */
+    private final Set<Variable> onStack = new HashSet<>();
+
+    /** The keys that the search has emitted, in dependency order. */
+    private final List<Variable> ordered = new ArrayList<>();
+
+    /**
+     * Creates a DependencyOrderer.
+     *
+     * @param dependsOn a map from each variable to the variables that it depends on, each of which
+     *     is a key of the map
+     */
+    DependencyOrderer(Map<Variable, Set<Variable>> dependsOn) {
+      this.dependsOn = dependsOn;
+      this.keys = new ArrayList<>(dependsOn.keySet());
+      for (int i = 0; i < keys.size(); i++) {
+        keyPosition.put(keys.get(i), i);
+      }
+    }
+
+    /**
+     * Returns the keys of the map, in dependency order.
+     *
+     * @return the keys of the map, in dependency order
+     */
+    List<Variable> order() {
+      for (Variable key : keys) {
+        if (!visitIndex.containsKey(key)) {
+          visit(key);
         }
       }
-      if (ready.isEmpty()) {
-        ordered.addAll(remaining.keySet());
-        break;
-      }
-      ordered.addAll(ready);
-      remaining.keySet().removeAll(ready);
+      return ordered;
     }
-    return ordered;
+
+    /**
+     * Visits {@code key} and every unvisited key that it depends on, directly or indirectly.
+     * Appends to {@link #ordered} each strongly connected component whose root is one of them, once
+     * the search has emitted every component that it depends on.
+     *
+     * @param key an unvisited key
+     * @return the smallest {@link #visitIndex} of a key in {@link #stack} that the search reached
+     *     from {@code key} (Tarjan's "low link")
+     */
+    private int visit(Variable key) {
+      int index = visitIndex.size();
+      visitIndex.put(key, index);
+      int lowLink = index;
+      stack.push(key);
+      onStack.add(key);
+      Set<Variable> dependencies = dependsOn.get(key);
+      assert dependencies != null : "@AssumeAssertion(nullness): each dependency is a key";
+      for (Variable dependency : dependencies) {
+        Integer dependencyIndex = visitIndex.get(dependency);
+        if (dependencyIndex == null) {
+          lowLink = Math.min(lowLink, visit(dependency));
+        } else if (onStack.contains(dependency)) {
+          lowLink = Math.min(lowLink, dependencyIndex);
+        }
+      }
+      if (lowLink == index) {
+        // `key` is the root of a strongly connected component, whose members are `key` and the
+        // keys above it in `stack`. Appending `keys.get(position)` rather than `member` puts in
+        // `ordered` the key object itself, even if `member` is a different object that equals it.
+        List<Integer> positions = new ArrayList<>();
+        Variable member;
+        do {
+          member = stack.pop();
+          onStack.remove(member);
+          Integer position = keyPosition.get(member);
+          assert position != null : "@AssumeAssertion(nullness): each dependency is a key";
+          positions.add(position);
+        } while (member != key);
+        Collections.sort(positions);
+        for (int position : positions) {
+          ordered.add(keys.get(position));
+        }
+      }
+      return lowLink;
+    }
   }
 
   /**
