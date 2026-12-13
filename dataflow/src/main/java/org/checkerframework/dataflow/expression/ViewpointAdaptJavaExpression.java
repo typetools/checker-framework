@@ -1,11 +1,16 @@
 package org.checkerframework.dataflow.expression;
 
 import java.util.List;
+import org.checkerframework.checker.nullness.qual.EnsuresNonNullIf;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.qual.Pure;
 
 /**
  * This class has methods to viewpoint-adapt {@link JavaExpression} by replacing {@link
  * ThisReference} and {@link FormalParameter} expressions with the given {@link JavaExpression}s.
+ * When it replaces {@link ThisReference} by an expression other than {@code this} or {@code super},
+ * it also replaces {@link SuperReference}, except as the receiver of a call to an overridable
+ * method.
  */
 public final class ViewpointAdaptJavaExpression extends JavaExpressionConverter {
 
@@ -88,6 +93,59 @@ public final class ViewpointAdaptJavaExpression extends JavaExpressionConverter 
       return thisReference;
     }
     return super.visitThisReference(thisExpr, unused);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>{@code super} denotes the same object as {@code this}, so it is replaced by the expression
+   * that replaces {@code this}, unless that expression is itself {@code this} or {@code super}, in
+   * which case {@code super} already denotes that object. For example, at a call {@code
+   * other.n(k)}, a parameter type {@code @KeyFor("super")} becomes {@code @KeyFor("other")}.
+   * Otherwise, a key for the caller's map could be passed where a key for {@code other}'s map is
+   * required.
+   */
+  @Override
+  protected JavaExpression visitSuperReference(SuperReference superExpr, Void unused) {
+    if (replacesSuper()) {
+      return thisReference;
+    }
+    return super.visitSuperReference(superExpr, unused);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>The receiver {@code super} of a call {@code super.m()} is not replaced, unless {@code m} is
+   * final or private: {@code super.m()} invokes the superclass's {@code m} directly, whereas a call
+   * on the expression that replaces {@code this} dispatches on the run-time class of its receiver.
+   * The arguments are viewpoint-adapted.
+   */
+  @Override
+  protected JavaExpression visitMethodCall(MethodCall methodCallExpr, Void unused) {
+    if (replacesSuper()
+        && methodCallExpr.getReceiver() instanceof SuperReference superRef
+        && !MethodCall.cannotBeOverridden(methodCallExpr.getElement())) {
+      return new MethodCall(
+          methodCallExpr.getType(),
+          methodCallExpr.getElement(),
+          superRef,
+          convert(methodCallExpr.getArguments()));
+    }
+    return super.visitMethodCall(methodCallExpr, unused);
+  }
+
+  /**
+   * Returns true if this converter replaces {@code super} by {@link #thisReference}.
+   *
+   * @return true if this converter replaces {@code super} by {@link #thisReference}
+   */
+  @EnsuresNonNullIf(expression = "thisReference", result = true)
+  @Pure
+  private boolean replacesSuper() {
+    return thisReference != null
+        && !(thisReference instanceof ThisReference)
+        && !(thisReference instanceof SuperReference);
   }
 
   @Override
