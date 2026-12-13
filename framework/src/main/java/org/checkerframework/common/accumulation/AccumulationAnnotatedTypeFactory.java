@@ -5,6 +5,7 @@ import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.expr.BinaryExpr;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.UnaryExpr;
+import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.ClassTree;
@@ -442,6 +443,14 @@ public abstract class AccumulationAnnotatedTypeFactory
     // are evaluated during construction.)
     @Override
     public Boolean visitClass(ClassTree tree, Void p) {
+      return false;
+    }
+
+    // An annotation, such as one in the type of a cast, is not evaluated.  Its element-value
+    // pairs, such as "value = {"a"}", are AssignmentTrees whose left-hand side is an annotation
+    // element, not a variable.
+    @Override
+    public Boolean visitAnnotation(AnnotationTree tree, Void p) {
       return false;
     }
   }

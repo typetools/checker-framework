@@ -324,4 +324,10 @@ public class ReassignReceiverInArgument {
     ensureA(r, x);
     requiresA(r);
   }
+
+  void annotatedCastInArgument(Req r, Object o) {
+    // The annotation in the cast is not evaluated; its element-value pair is not an assignment.
+    r.b((@CalledMethods({}) Object) o);
+    requiresB(r);
+  }
 }
