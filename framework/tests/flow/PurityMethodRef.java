@@ -165,6 +165,38 @@ public class PurityMethodRef {
         (java.io.Serializable & GenSefFunc<? extends String>)
             PurityMethodRef::mySideEffectFreeMethod;
     Object f5 = (java.io.Serializable & GenPlainFunc<? extends String>) PurityMethodRef::myMethod;
+    // The method that requires purity is in a generic bound other than the one that declares the
+    // functional method.
+    // :: error: [purity.methodref]
+    Object f6 = (PlainFunc & GenSefFunc<String>) PurityMethodRef::myMethod;
+    Object f7 = (PlainFunc & GenSefFunc<String>) PurityMethodRef::mySideEffectFreeMethod;
+  }
+
+  interface DefaultConsume<T> {
+    @SideEffectFree
+    default void consume(T x) {}
+  }
+
+  /** As a member of {@code StringConsume<String>}, {@code DefaultConsume.consume} matches. */
+  interface StringConsume<T> extends DefaultConsume<T> {
+    void consume(String x);
+  }
+
+  static void consumeString(String s) {}
+
+  @SideEffectFree
+  static void sideEffectFreeConsumeString(String s) {}
+
+  /**
+   * The functional method is StringConsume.consume. A call through {@code
+   * DefaultConsume<String>.consume} can run the reference, although DefaultConsume.consume is not
+   * override-equivalent to it in {@code StringConsume<T>}.
+   */
+  void inheritedDefaultMethodOfGroundBound() {
+    // :: error: [purity.methodref]
+    Object f1 = (StringConsume<String> & java.io.Serializable) PurityMethodRef::consumeString;
+    Object f2 =
+        (StringConsume<String> & java.io.Serializable) PurityMethodRef::sideEffectFreeConsumeString;
   }
 
   /** Inherits {@code SefFunc.doNothing} and {@code PureFunc.doNothing}, which differ in purity. */
