@@ -44,7 +44,9 @@ import org.checkerframework.framework.qual.MonotonicQualifier;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeFactory.AnnotationWithMetaAnnotation;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
+import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationBuilder;
+import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.plumelib.util.CollectionsP;
@@ -797,9 +799,48 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         (old, newValue) -> {
           assert newValue != null
               : "@AssumeAssertion(nullness): shouldInsert ensures a non-null value";
-          return newValue.greatestLowerBound(old);
+          return glbRetainingOldAnnotations(old, newValue);
         },
         permitNondeterministic);
+  }
+
+  /**
+   * Returns the greatest lower bound of {@code old} and {@code newValue}, except that in each
+   * hierarchy where {@code newValue} has no annotation but {@code old} does, the result has the
+   * annotation of {@code old}. The greatest lower bound alone might have no annotation in such a
+   * hierarchy: if {@code newValue} is an unannotated type variable, then a primary annotation of
+   * {@code old} that lies strictly between the bounds of the type variable does not yield a type
+   * that is a subtype of both. Both values describe the expression, however, so the annotation of
+   * {@code old} still holds.
+   *
+   * @param old the previous value, or null
+   * @param newValue the new value
+   * @return the greatest lower bound of {@code old} and {@code newValue}, retaining the annotations
+   *     of {@code old} in hierarchies where {@code newValue} has none
+   */
+  private V glbRetainingOldAnnotations(@Nullable V old, V newValue) {
+    V glb = newValue.greatestLowerBound(old);
+    if (old == null) {
+      return glb;
+    }
+    QualifierHierarchy qualHierarchy = analysis.getTypeFactory().getQualifierHierarchy();
+    AnnotationMirrorSet glbAnnos = glb.getAnnotations();
+    AnnotationMirrorSet retained = null;
+    for (AnnotationMirror oldAnno : old.getAnnotations()) {
+      AnnotationMirror top = qualHierarchy.getTopAnnotation(oldAnno);
+      if (qualHierarchy.findAnnotationInHierarchy(newValue.getAnnotations(), top) == null
+          && qualHierarchy.findAnnotationInHierarchy(glbAnnos, top) == null) {
+        if (retained == null) {
+          retained = new AnnotationMirrorSet();
+        }
+        retained.add(oldAnno);
+      }
+    }
+    if (retained == null) {
+      return glb;
+    }
+    V result = glb.withAnnotationsInMissingHierarchies(retained);
+    return result == null ? glb : result;
   }
 
   /**
