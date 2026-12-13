@@ -11,6 +11,11 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+`CFAbstractStore.canAlias()` is now final.  It calls the new method
+`CFAbstractAnalysis.canAlias()`, which calls the new method
+`TypesUtils.canAlias()`.  To change the aliasing judgment, override
+`CFAbstractAnalysis.canAlias()`.
+
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
 unboxing conversion.  A type system that adapts qualifiers at boxing or
@@ -54,7 +59,10 @@ primitive type.
 
 `DisallowedSideEffects.isCoveredByAnnotation()` takes a second argument,
 `isAssignmentTarget`, which is true if the expression is assigned to and false
-if its value is mutated.
+if its value is mutated, and a third argument, `singleExecutionSite`.
+`DisallowedSideEffects.isDisallowedAssignmentTarget()` takes a `SideEffect`,
+which includes the `singleExecutionSite`, rather than a `JavaExpression`; a
+subclass that overrode the old version must override the new version instead.
 
 ### Closed issues
 
