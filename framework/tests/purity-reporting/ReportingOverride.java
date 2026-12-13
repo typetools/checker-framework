@@ -36,7 +36,11 @@ public class ReportingOverride {
   }
 
   int impureLambdaArgument() {
-    // :: error: [purity.functional.argument] :: error: [purityreporting.override]
-    return call(s -> count++);
+    return call(
+        // :: error: [purity.functional.argument]
+        s -> {
+          // :: error: [purityreporting.override]
+          return count++;
+        });
   }
 }
