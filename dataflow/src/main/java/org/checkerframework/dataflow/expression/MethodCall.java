@@ -244,9 +244,9 @@ public class MethodCall extends JavaExpression {
 
   /**
    * Returns true if {@code expression} {@linkplain JavaExpression reaches} no mutable object: the
-   * expression's type is one that {@link #typeReachesNoMutableObject} accepts; or the expression
-   * is the literal {@code null}, possibly cast to a reference type, or a class literal, such as
-   * {@code Foo.class}.
+   * expression's type is one that {@link #typeReachesNoMutableObject} accepts; or the expression is
+   * the literal {@code null}, possibly cast to a reference type, or a class literal, such as {@code
+   * Foo.class}.
    *
    * <p>A static field, such as an enum constant, might reach a mutable object, so this method
    * returns false for it.
