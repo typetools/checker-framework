@@ -142,6 +142,58 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // A class whose constructor empties the list.  The CFG represents the constructor call, but the
+  // store does not apply its side effects.  As for Clearing, the test does not check `xs`.
+  static class Clearer {
+    Clearer(List<?> l) {
+      l.clear();
+    }
+  }
+
+  void constructorInGuard(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when new Clearer(xs) == null -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // A class whose toString() empties the list.  String concatenation calls toString(), but the CFG
+  // does not represent the call.  As for Clearing, the test does not check `xs`.
+  static class ClearingMarker {
+    List<?> l;
+
+    ClearingMarker(List<?> l) {
+      this.l = l;
+    }
+
+    @Override
+    public String toString() {
+      l.clear();
+      return "";
+    }
+  }
+
+  String text = "";
+
+  void stringCompoundAssignmentInGuard(List<String> xs, ClearingMarker marker) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when (text += marker) == null -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
   // A side effect on only the selector expression does not unrefine the switch temporary variable,
   // which is an alias of the selector expression.  The stale refinement of the temporary variable
   // must neither refine a binding variable nor restore the refinement of the selector expression.
@@ -261,6 +313,27 @@ public class SwitchGuardEmptiesSelector {
     }
     switch (xs) {
       case List<String> first when ensure(xs) -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // A guard whose side effect is limited to the selector expression does not unrefine the switch
+  // temporary variable, but the guard's postcondition refines the selector expression.  The
+  // temporary variable's earlier value does not weaken that postcondition.
+
+  @EnsuresNonEmpty("#1")
+  @SideEffectsOnly("#1")
+  static boolean ensureOnly(List<String> l) {
+    l.add("");
+    return false;
+  }
+
+  void sideEffectsOnlyPostconditionLastCase(List<String> xs) {
+    switch (xs) {
+      case List<String> first when ensureOnly(xs) -> {}
       case List<String> last -> {
         requireNonEmpty(xs);
         requireNonEmpty(last);
