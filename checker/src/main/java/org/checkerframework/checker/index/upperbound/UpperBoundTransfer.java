@@ -225,9 +225,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // expression, and store no fact whose offset is such an expression, such as the fact
       // `@LTLengthOf(value = "a", offset = "a.length - 1")` that would be derived for `i`.  Other
       // facts remain valid, such as `@LTEqLengthOf("a")` for `i`, which follows from the old
-      // `a.length` being non-negative.  Likewise, the dimension might name a variable that it
-      // assigns after reading it, as `sizes[box.n + (box = other).width]` reads `box.n`, so store
-      // no fact for a dimension that names a variable that a dimension assigns.
+      // `a.length` being non-negative.  Likewise, store no fact for a dimension that names a
+      // variable that a dimension assigns:  the dimension might have read the variable before the
+      // assignment, as `sizes[box.n + (box = other).width]` reads `box.n`, but a Java expression
+      // omits the qualifier `(box = other)` of the static field `Box.width`.
       if (!stalePrevious.test(dimExpr.toString())) {
         UBQualifier previousQualifier =
             withoutFactsNaming(stalePrevious).apply(getUBQualifier(dim, in));
@@ -286,8 +287,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * only once, rather than once per expression.
    *
    * @param nodes nodes, possibly assignment nodes
-   * @return a predicate that is true of each Java expression that might name a variable that one
-   *     of {@code nodes} assigns
+   * @return a predicate that is true of each Java expression that might name a variable that one of
+   *     {@code nodes} assigns
    */
   private Predicate<String> mightNameVariableAssignedIn(Node... nodes) {
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
@@ -576,11 +577,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       Predicate<String> staleNew) {
     JavaExpression operandJe = JavaExpression.fromNode(operand);
     String operandString = operandJe.toString();
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
     if (staleNew.test(operandString)
         || (otherIsEvaluatedLater
-            && atypeFactory
-                .getDependentTypesHelper()
-                .mightNameVariableAssignedIn(operandString, other))) {
+            && dependentTypesHelper.mightNameVariableAssignedIn(operandString, other))) {
       return;
     }
     if (qualifier instanceof LessThanLengthOf ltlQualifier) {

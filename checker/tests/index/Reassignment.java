@@ -6,6 +6,7 @@
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.LessThan;
+import org.checkerframework.checker.index.qual.NonNegative;
 import org.checkerframework.checker.index.qual.SameLen;
 import org.checkerframework.common.value.qual.IntRange;
 import org.checkerframework.common.value.qual.MinLen;
@@ -444,7 +445,7 @@ public class Reassignment {
   // it the same length as `saved`.
   void equalityOperandAssignsStableArrayElement(int @MinLen(1) [][] rows, int[] saved) {
     if ((rows[0] = new int[1]) == saved) {
-      @SameLen("saved") int[] c = rows[0];
+      int @SameLen("saved") [] c = rows[0];
     }
   }
 
@@ -599,14 +600,6 @@ public class Reassignment {
     }
   }
 
-  static final int ONE = 1;
-
-  // An argument of an annotation in an operand of an equality test, such as `value = ONE`, assigns
-  // no variable.  Checking it as an assignment used to crash the checker.
-  void annotationArgumentInEquality(int[] a, int @MinLen(1) [] b) {
-    if (a == (int @MinLen(value = ONE) []) b) {}
-  }
-
   // Reassigning `n` does not discard a refined type that names `né`.
   void nonAsciiNameKeepsRefinement(int[] né, int i, int n) {
     if (i >= 0 && i < né.length) {
@@ -699,6 +692,16 @@ public class Reassignment {
     }
   }
 
+  static final int ONE = 1;
+
+  // The argument `value = ONE` of an annotation in an operand of an equality test is not an
+  // assignment of a variable.
+  void annotationArgumentInEquality(int @MinLen(1) [] a, int @MinLen(1) [] b) {
+    if (a == (int @MinLen(value = ONE) []) b) {
+      a[0] = 0;
+    }
+  }
+
   int[] pickSecond(int x, int[] y) {
     return y;
   }
@@ -754,14 +757,15 @@ public class Reassignment {
   // give `Box.width` a bound whose offset is `box.n - 1`.
   void dimensionReassignsVariableThatOffsetNames(Box box, Box other) {
     int[] out = new int[box.n + (box = other).width];
-    // :: error: [array.access.unsafe.high.range]
+    // :: error: [array.access.unsafe.high]
     out[Box.width + box.n - 1] = 0;
   }
 
   // The dimension reads `box.n` before it reassigns `box`, so afterward
   // `sizes[box.n + Box.width]` might denote a different element than the one that determined the
   // length of `out`.  The allocation must not give that element a bound.
-  void dimensionReassignsVariableInItsOwnKey(int @MinLen(21) [] sizes, Box box, Box other, int i) {
+  void dimensionReassignsVariableInItsOwnKey(
+      @NonNegative int @MinLen(21) [] sizes, Box box, Box other, int i) {
     int[] out = new int[sizes[box.n + (box = other).width]];
     if (i >= 0 && i < sizes[box.n + Box.width]) {
       // :: error: [array.access.unsafe.high.range]

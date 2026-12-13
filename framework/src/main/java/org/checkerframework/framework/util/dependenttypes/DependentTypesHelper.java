@@ -1499,8 +1499,8 @@ public class DependentTypesHelper {
    * f} is the current object (see {@link #sameObjectReferences}).
    *
    * <p>The caller must check that the two sides of the assignment perform the same conversions,
-   * because a conversion might change the value, as in {@code end = (int) end} where {@code end}
-   * is a {@code long}: a {@link JavaExpression} does not represent a conversion.
+   * because a conversion might change the value, as in {@code end = (int) end} where {@code end} is
+   * a {@code long}: a {@link JavaExpression} does not represent a conversion.
    *
    * @param targetTree the left-hand side of an assignment
    * @param valueTree the right-hand side of the assignment

@@ -1198,9 +1198,9 @@ public abstract class CFAbstractTransfer<
    * might call a {@code toString} method that is not deterministic.
    *
    * <p>Operands correspond only if the nodes that contain them are of the same class. Where
-   * corresponding nodes are of different classes, as an implicit and an explicit {@code this}
-   * are, neither may contain a conversion. This method does not otherwise compare the nodes; the
-   * caller compares them as Java expressions.
+   * corresponding nodes are of different classes, as an implicit and an explicit {@code this} are,
+   * neither may contain a conversion. This method does not otherwise compare the nodes; the caller
+   * compares them as Java expressions.
    *
    * <p>Each node of {@code left} is compared at most once: in the control flow graph, one node can
    * be an operand of several nodes, as the target of a prefix increment such as {@code ++a[0]} is
@@ -1256,6 +1256,19 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Returns true if {@code node} is a conversion.
+   *
+   * @param node a node
+   * @return true if {@code node} is a conversion
+   */
+  private static boolean isConversion(Node node) {
+    return node instanceof WideningConversionNode
+        || node instanceof NarrowingConversionNode
+        || node instanceof StringConversionNode
+        || node instanceof TypeCastNode;
+  }
+
+  /**
    * Returns true if {@code node} or one of its operands, at any depth, is a conversion.
    *
    * @param node a node
@@ -1277,10 +1290,7 @@ public abstract class CFAbstractTransfer<
     if (!visited.add(node)) {
       return false;
     }
-    if (node instanceof WideningConversionNode
-        || node instanceof NarrowingConversionNode
-        || node instanceof StringConversionNode
-        || node instanceof TypeCastNode) {
+    if (isConversion(node)) {
       return true;
     }
     for (Node operand : node.getOperands()) {
