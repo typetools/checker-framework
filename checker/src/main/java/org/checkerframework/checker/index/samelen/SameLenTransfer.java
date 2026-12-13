@@ -22,6 +22,7 @@ import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
@@ -266,11 +267,20 @@ public class SameLenTransfer extends CFTransfer {
         || !SameLenAnnotatedTypeFactory.mayAppearInSameLen(target)) {
       return false;
     }
-    JavaExpression determinant =
-        target instanceof FieldAccess fieldAccess ? fieldAccess.getReceiver() : target;
-    return atypeFactory
-        .getDependentTypesHelper()
-        .mightNameVariableAssignedIn(determinant.toString(), operand);
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    if (target instanceof FieldAccess fieldAccess) {
+      return dependentTypesHelper.mightNameVariableAssignedIn(
+          fieldAccess.getReceiver().toString(), operand);
+    } else if (target instanceof ArrayAccess arrayAccess) {
+      // Examine the array and the index, not the element:  the assignment to the element itself,
+      // within `operand`, does not change which element `target` denotes.
+      return dependentTypesHelper.mightNameVariableAssignedIn(
+              arrayAccess.getArray().toString(), operand)
+          || dependentTypesHelper.mightNameVariableAssignedIn(
+              arrayAccess.getIndex().toString(), operand);
+    } else {
+      return dependentTypesHelper.mightNameVariableAssignedIn(target.toString(), operand);
+    }
   }
 
   /**
