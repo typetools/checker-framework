@@ -199,6 +199,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected final TypeMirror thisType;
 
   /**
+   * True if a permitted {@code this} also permits modification of each enclosing instance, such as
+   * {@code Outer.this}, and of everything reached through it. This is false while checking a
+   * constructor: a caller of the constructor disregards the constructor's modifications of {@code
+   * this}, which is a new object, but an enclosing instance existed before the call.
+   */
+  protected final boolean thisCoversEnclosingInstances;
+
+  /**
    * A cache for {@link #canonicalize}: maps a method and the class of a call's receiver to the
    * method's {@linkplain #dispatchRepresentative representative}.
    */
@@ -291,6 +299,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param checkedCode the code being checked: the body of the method, plus the instance
    *     initializers if the method is a constructor
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param thisCoversEnclosingInstances true if a permitted {@code this} also permits modification
+   *     of each enclosing instance; false if the code being checked is a constructor
    * @param checker the checker to use
    * @param assumeSideEffectFree true if every method should be assumed to be side-effect-free
    * @param assumePureGetters true if every getter should be assumed to be side-effect-free
@@ -299,6 +309,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       List<JavaExpression> sideEffectsOnlyExpressions,
       List<? extends Tree> checkedCode,
       TypeMirror thisType,
+      boolean thisCoversEnclosingInstances,
       BaseTypeChecker checker,
       boolean assumeSideEffectFree,
       boolean assumePureGetters) {
@@ -306,6 +317,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         sideEffectsOnlyExpressions,
         checkedCode,
         thisType,
+        thisCoversEnclosingInstances,
         checker,
         assumeSideEffectFree,
         assumePureGetters,
@@ -320,6 +332,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param checkedCode the code being checked: the body of the method, plus the instance
    *     initializers if the method is a constructor
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param thisCoversEnclosingInstances true if a permitted {@code this} also permits modification
+   *     of each enclosing instance; false if the code being checked is a constructor
    * @param checker the checker to use
    * @param assumeSideEffectFree true if every method should be assumed to be side-effect-free
    * @param assumePureGetters true if every getter should be assumed to be side-effect-free
@@ -330,6 +344,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       List<JavaExpression> sideEffectsOnlyExpressions,
       List<? extends Tree> checkedCode,
       TypeMirror thisType,
+      boolean thisCoversEnclosingInstances,
       BaseTypeChecker checker,
       boolean assumeSideEffectFree,
       boolean assumePureGetters,
@@ -345,6 +360,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                     representatives),
             sideEffectsOnlyExpressions);
     this.thisType = thisType;
+    this.thisCoversEnclosingInstances = thisCoversEnclosingInstances;
     this.checker = checker;
     this.assumeSideEffectFree = assumeSideEffectFree;
     this.assumePureGetters = assumePureGetters;
@@ -484,6 +500,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             seOnlyExpressions,
             checkedCodeTrees,
             constructorElt.getEnclosingElement().asType(),
+            false,
             checker,
             assumeSideEffectFree,
             assumePureGetters,
@@ -567,6 +584,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             sideEffectsOnlyExpressions,
             Collections.singletonList(statement.getLeaf()),
             enclosingClassElt.asType(),
+            true,
             checker,
             assumeSideEffectFree,
             assumePureGetters);
@@ -1810,7 +1828,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     AnnotationProvider provider = checker.getTypeFactory();
     for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
       if (canonicalExpr.containsAsReceiver(provider, seOnlyExpression)
-          && containsAsReceiverSameInstances(canonicalExpr, seOnlyExpression, thisType)
+          && containsAsReceiverSameInstances(
+              canonicalExpr, seOnlyExpression, thisType, thisCoversEnclosingInstances)
           && !mightChangeIndexWithin(seOnlyExpression, singleExecutionSite)) {
         return true;
       }
@@ -1834,17 +1853,39 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * of the {@link ThisReference}s, including those in the receivers, indices, and arguments of the
    * matched expression.
    *
+   * <p>An enclosing instance is reached through {@code this}: the compiler stores it in a field of
+   * {@code this}, so {@code Outer.this.f} is {@code this.this$0.f}. Therefore, if {@code
+   * seOnlyExpression} is {@code this} and {@code thisCoversEnclosingInstances} is true, then this
+   * method returns true for {@code Outer.this} and for every expression reached through it. For
+   * example, {@code @SideEffectsOnly("this")} on {@code remove()} of an iterator that is an inner
+   * class of a collection permits {@code remove()} to modify the collection. The converse does not
+   * hold: {@code this} is not reached through {@code Outer.this}, and {@code Outer.this.f} is not
+   * reached through {@code this.f}.
+   *
    * @param expr an expression
    * @param seOnlyExpression an expression that {@code expr} contains as a receiver
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param thisCoversEnclosingInstances true if a permitted {@code this} also permits modification
+   *     of each enclosing instance
    * @return true if {@code expr} contains {@code seOnlyExpression} as a receiver, with every {@code
    *     this} reference denoting the same object
    */
   private static boolean containsAsReceiverSameInstances(
-      JavaExpression expr, JavaExpression seOnlyExpression, TypeMirror thisType) {
+      JavaExpression expr,
+      JavaExpression seOnlyExpression,
+      TypeMirror thisType,
+      boolean thisCoversEnclosingInstances) {
     List<ThisReference> seOnlyThisReferences = thisReferences(seOnlyExpression);
+    // True if `seOnlyExpression` is `this`.
+    boolean seOnlyIsThis =
+        seOnlyExpression instanceof ThisReference seOnlyThis
+            && !isPossiblyEnclosingInstance(seOnlyThis.getType(), thisType);
     JavaExpression e = expr;
     while (true) {
+      if (seOnlyIsThis && thisCoversEnclosingInstances && e instanceof ThisReference) {
+        // `e` is `this` or an enclosing instance, which is reached through `this`.
+        return true;
+      }
       if (e.syntacticEquals(seOnlyExpression)
           && sameInstances(thisReferences(e), seOnlyThisReferences, thisType)) {
         return true;
@@ -1858,9 +1899,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       } else if (e instanceof SuperReference) {
         // A `super` that remains is the receiver of a call such as `super.m()`.  It denotes the
         // current instance.
-        return seOnlyExpression instanceof SuperReference
-            || (seOnlyExpression instanceof ThisReference seOnlyThis
-                && !isPossiblyEnclosingInstance(seOnlyThis.getType(), thisType));
+        return seOnlyIsThis || seOnlyExpression instanceof SuperReference;
       } else {
         return false;
       }
@@ -3904,13 +3943,45 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         for (VariableElement object : reachableObjects(read, contents)) {
           // An object whose type is incompatible with the reader's cannot be the value read, as
           // the array that `a` holds is not the `Node` that `Node n = box[0][0];` reads.
-          if (TypesUtils.isCastable(types.erasure(object.asType()), readerType, env)) {
+          if (mightHoldOrContain(readerType, types.erasure(object.asType()), env)) {
             changed |= readerPointsTo.add(object);
           }
         }
       }
     }
     return pointsTo;
+  }
+
+  /**
+   * Returns true if a value of type {@code readerType} might be an object of type {@code
+   * objectType}, or might be an array that contains such an object, directly or through nested
+   * arrays.
+   *
+   * <p>{@link LocalAssignmentScanner#recordInitialContents} records no abstract object for an
+   * intermediate array of a nested array initializer, as the {@code Cell[][]} in {@code Cell[][][]
+   * box = {{a}};}. It records the array that {@code a} holds as in the contents of {@code box}'s
+   * object. So a read of that intermediate array, as in {@code Cell[][] rows = box[0];}, might hold
+   * an array that contains the array that {@code a} holds, and {@link #computePointsTo}
+   * conservatively treats {@code rows} as though it might hold the array that {@code a} holds.
+   *
+   * @param readerType the erased type of a local variable that reads a value from an object
+   * @param objectType the erased type of an abstract object
+   * @param env the processing environment
+   * @return true if a value of type {@code readerType} might be or contain an object of type {@code
+   *     objectType}
+   */
+  private static boolean mightHoldOrContain(
+      TypeMirror readerType, TypeMirror objectType, ProcessingEnvironment env) {
+    TypeMirror type = readerType;
+    while (true) {
+      if (TypesUtils.isCastable(objectType, type, env)) {
+        return true;
+      }
+      if (type.getKind() != TypeKind.ARRAY) {
+        return false;
+      }
+      type = ((ArrayType) type).getComponentType();
+    }
   }
 
   /**

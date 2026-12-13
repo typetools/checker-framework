@@ -1009,6 +1009,30 @@ public class AliasedLocalSeonly {
     modifyFirstElement(b);
   }
 
+  // `rows` is the intermediate array of the nested initializer, which contains the array that `a`
+  // and `b` hold, and `rows` escapes.
+  @SideEffectsOnly("this")
+  void projectedIntermediateArrayEscapes(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    Cell[][][] box = {{a}};
+    Cell[][] rows = box[0];
+    this.savedRows = rows;
+    this.savedRows[0][0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  // The intermediate array of the nested initializer stays local and contains only a fresh array.
+  @SideEffectsOnly("this")
+  void projectedIntermediateArrayStaysLocal() {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    Cell[][][] box = {{a}};
+    Cell[][] rows = box[0];
+    modifyFirstElement(b);
+  }
+
   interface ArrayFactory {
     @SideEffectFree
     Cell[] get();
@@ -1550,14 +1574,19 @@ public class AliasedLocalSeonly {
   class InnerWithAlias {
     int innerCounter;
 
-    // `AliasedLocalSeonly.this` is the enclosing instance, not `this`.
+    // `AliasedLocalSeonly.this` is the enclosing instance, which is reached through `this`.
     @SideEffectsOnly("this")
     void aliasOfEnclosingInstance() {
       AliasedLocalSeonly alias = AliasedLocalSeonly.this;
-      // :: error: (purity.incorrect.sideeffectsonly)
       alias.counter++;
-      // :: error: (purity.incorrect.sideeffectsonly)
       AliasedLocalSeonly.this.counter++;
+    }
+
+    // `this` is not reached through the enclosing instance.
+    @SideEffectsOnly("AliasedLocalSeonly.this")
+    void thisNotReachedThroughEnclosingInstance() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      innerCounter++;
     }
 
     @SideEffectsOnly("AliasedLocalSeonly.this")

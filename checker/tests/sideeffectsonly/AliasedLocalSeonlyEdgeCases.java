@@ -104,10 +104,16 @@ public class AliasedLocalSeonlyEdgeCases {
         a.val++;
       }
 
+      // The enclosing instance is reached through `this`.
       @SideEffectsOnly("this")
       void bumpEnclosing() {
-        // :: error: (purity.incorrect.sideeffectsonly)
         Outer.this.counter++;
+      }
+
+      @SideEffectsOnly("Outer.this")
+      void bumpThisPermittingEnclosing() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        this.counter++;
       }
     }
 
@@ -124,6 +130,8 @@ public class AliasedLocalSeonlyEdgeCases {
     }
 
     class Middle {
+      int unrelated;
+
       // The implicit enclosing instance of the new object is `Outer.this`, as for
       // `Outer.this.new Counter()`.
       @SideEffectsOnly("Outer.this")
@@ -134,7 +142,8 @@ public class AliasedLocalSeonlyEdgeCases {
         d.bump();
       }
 
-      @SideEffectsOnly("this")
+      // `this.unrelated` does not cover `Outer.this`, though `this` would.
+      @SideEffectsOnly("this.unrelated")
       void freshCounterOfUnpermittedEnclosingInstance() {
         Counter c = new Counter();
         // :: error: (purity.incorrect.sideeffectsonly)
