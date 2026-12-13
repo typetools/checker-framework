@@ -139,7 +139,8 @@ annotations (Figure~\ref{fig-called-methods-types}):
 
 \item[\refqualclasswithparams{checker/calledmethods/qual}{CalledMethodsPredicate}{String expression}]
   The boolean expression specifies the required method calls.  The string
-  is a boolean expression composed of method names, disjunction (\<||>),
+  is a boolean expression composed of
+  method names, the literals \<true> and \<false>, disjunction (\<||>),
   conjunction (\<\&\&>), not (\<!>), and parentheses.
 
   For example, the annotation \<@CalledMethodsPredicate("x \&\& y || z")> on a type represents
