@@ -40,6 +40,7 @@ import org.checkerframework.dataflow.cfg.node.NumericalAdditionNode;
 import org.checkerframework.dataflow.cfg.node.NumericalMultiplicationNode;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
 import org.checkerframework.dataflow.cfg.node.TypeCastNode;
+import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
@@ -179,15 +180,23 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
       JavaExpression arrayExpr = JavaExpression.fromNode(node.getTarget());
       Predicate<String> namesTarget = mightNameAssignedVariable(arrayExpr, node.getTarget());
-      DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
       Node[] dims = nodeList.toArray(new Node[0]);
-      if (!denotesFixedVariable(arrayExpr)
-          && dependentTypesHelper.mightNameVariableAssignedIn(arrayExpr.toString(), dims)) {
+      // True of each expression that might name a variable that a dimension assigns.  The
+      // assignments in the dimensions are collected once, rather than once per expression.
+      Predicate<String> namesAssignedInDims = mightNameVariableAssignedIn(dims);
+      if (!denotesFixedVariable(arrayExpr) && namesAssignedInDims.test(arrayExpr.toString())) {
         // The target was evaluated before the dimensions, so if a dimension reassigns a variable in
         // the target, as `k = 1` does in `arrs[k] = new int[n][k = 1]`, then afterward the target's
         // text no longer denotes the array that was assigned.  A target such as `a` always denotes
         // the same variable, which holds the new array even if a dimension reassigns it, as in
         // `a = new int[one(a = b) + n]`; the filters below remove the facts about its old value.
+        return result;
+      }
+      if (selectorMightName(arrayExpr, namesTarget)) {
+        // The target was evaluated before the assignment, so if the assignment itself changes a
+        // variable that selects the target, as the write to `f` does in
+        // `boxes[holder.f.length].f = new int[n + 1]` when `holder` is `boxes[0]`, then afterward
+        // the target's text no longer denotes the array that was assigned.
         return result;
       }
       JavaExpression dimExpr = JavaExpression.fromNode(dim);
@@ -206,9 +215,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // Also remove facts that name a variable that a dimension assigns, as `b` in
       // `a = new int[n][(b = c).length]`:  such a fact might come from the value of a node that was
       // computed before the assignment, so it would be about the old value of the variable.
-      Predicate<String> stalePrevious =
-          namesTarget.or(
-              expression -> dependentTypesHelper.mightNameVariableAssignedIn(expression, dims));
+      Predicate<String> stalePrevious = namesTarget.or(namesAssignedInDims);
       String arrayString = arrayExpr.toString();
       LessThanLengthOf newInfo =
           (LessThanLengthOf) UBQualifier.createUBQualifier(arrayString, "-1");
@@ -248,6 +255,61 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
             && (fieldAccess.getReceiver() instanceof ThisReference
                 || fieldAccess.getReceiver() instanceof SuperReference
                 || fieldAccess.getReceiver() instanceof ClassName));
+  }
+
+  /**
+   * Returns true if {@code test} is true of an expression that selects which variable {@code
+   * target} denotes: the receiver of a field access, or the array or the index of an array access.
+   *
+   * @param target the Java expression for the left-hand side of an assignment
+   * @param test a test of Java expressions
+   * @return true if {@code test} is true of an expression that selects which variable {@code
+   *     target} denotes
+   */
+  private static boolean selectorMightName(JavaExpression target, Predicate<String> test) {
+    if (target instanceof FieldAccess fieldAccess) {
+      return test.test(fieldAccess.getReceiver().toString());
+    } else if (target instanceof ArrayAccess arrayAccess) {
+      return test.test(arrayAccess.getArray().toString())
+          || test.test(arrayAccess.getIndex().toString());
+    } else {
+      return false;
+    }
+  }
+
+  /** A variable that an assignment assigns, and the location of the assignment. */
+  private record AssignedVariable(VariableElement variable, @Nullable TreePath path) {}
+
+  /**
+   * Returns a predicate that is true of each Java expression that might name a variable that one of
+   * {@code nodes} assigns. It is equivalent to {@link
+   * DependentTypesHelper#mightNameVariableAssignedIn(String, Node...)}, but it scans {@code nodes}
+   * only once, rather than once per expression.
+   *
+   * @param nodes nodes, possibly assignment nodes
+   * @return a predicate that is true of each Java expression that might name a variable that one of
+   *     {@code nodes} assigns
+   */
+  private Predicate<String> mightNameVariableAssignedIn(Node... nodes) {
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    List<AssignedVariable> assigned = new ArrayList<>();
+    dependentTypesHelper.assignsVariableThat(
+        (variable, path) -> {
+          assigned.add(new AssignedVariable(variable, path));
+          return false;
+        },
+        nodes);
+    if (assigned.isEmpty()) {
+      return expression -> false;
+    }
+    return expression -> {
+      for (AssignedVariable a : assigned) {
+        if (dependentTypesHelper.mightName(expression, a.variable(), a.path())) {
+          return true;
+        }
+      }
+      return false;
+    };
   }
 
   /**
@@ -494,9 +556,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * {@code operand} names. For example, in {@code n + (n = 1)}, a bound that is derived from the
    * sum describes the old value of {@code n}, so the bound must not be stored for {@code n}. But in
    * {@code (n = size) + n}, the right operand {@code n} is read after the assignment, so a bound
-   * that is derived from the sum describes the current value of {@code n}. Likewise, if {@code
-   * other} is evaluated before {@code operand}, this removes each fact whose offset might name a
-   * variable that {@code operand} reassigns, as in {@code box.n + (box = other).width}.
+   * that is derived from the sum describes the current value of {@code n}. Also removes each fact
+   * whose offset names a variable that {@code operand} or {@code other} assigns: the offset might
+   * have been read before the assignment.
    *
    * @param operand an operand of a binary operation
    * @param other the other operand of the binary operation
@@ -522,16 +584,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       return;
     }
     if (qualifier instanceof LessThanLengthOf ltlQualifier) {
-      // An offset that is derived from `other` describes the value of `other` when it was
-      // evaluated.  If `other` was evaluated before `operand`, which reassigns a variable that the
-      // offset names, then the offset describes the old value of the variable, as the offset
-      // `box.n` for `Box.width` does in `box.n + (box = other).width`.
-      Predicate<String> staleOffset =
-          otherIsEvaluatedLater
-              ? staleNew
-              : staleNew.or(
-                  offset -> dependentTypesHelper.mightNameVariableAssignedIn(offset, operand));
-      qualifier = ltlQualifier.removeOffsets(staleOffset);
+      // An offset that names a variable that `operand` or `other` assigns might have been read
+      // before the assignment, as `box.n` is in `box.n + (box = other).width`, where the offset
+      // `box.n` of the right operand is read before `box` is reassigned.
+      Predicate<String> namesAssignedInOperands = mightNameVariableAssignedIn(operand, other);
+      qualifier = ltlQualifier.removeOffsets(staleNew.or(namesAssignedInOperands));
     }
     insertRefinedQualifier(store, operandJe, qualifier);
   }

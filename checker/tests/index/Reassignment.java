@@ -490,35 +490,6 @@ public class Reassignment {
     }
   }
 
-  static class Box {
-    static int width;
-
-    int n;
-  }
-
-  // The dimension reassigns `box` after reading `box.n`, and the Java expression for the dimension
-  // omits the qualifier `(box = other)` of the static field `Box.width`.  So, after the assignment,
-  // the text of the dimension denotes a different element of `sizes`, and no bound is stored for
-  // it.
-  void dimensionReassignsVariableThatItNames(@NonNegative int[] sizes, Box box, Box other) {
-    // :: error: [array.access.unsafe.low]
-    // :: error: [array.access.unsafe.high]
-    int[] out = new int[sizes[box.n + (box = other).width]];
-    // :: error: [array.access.unsafe.low]
-    // :: error: [array.access.unsafe.high]
-    // :: error: [assignment]
-    @LTEqLengthOf("out") int k = sizes[box.n + Box.width];
-  }
-
-  // The dimension reassigns `box` after reading `box.n`, so no bound whose offset is `box.n` is
-  // stored for the other operand, `Box.width`.
-  void dimensionReassignsVariableInOffset(Box box, Box other) {
-    // :: error: [array.length.negative]
-    int[] out = new int[box.n + (box = other).width];
-    // :: error: [assignment]
-    @LTLengthOf(value = "out", offset = "box.n - 1") int w = Box.width;
-  }
-
   // A later dimension reassigns an array that the type of the first dimension names.
   void laterDimensionReassignsOtherArray(int[][] a, int[] b, int n) {
     if (n >= 0 && n < b.length) {
@@ -652,19 +623,12 @@ public class Reassignment {
     }
   }
 
-  // `Shadowing` declares a field `f` that hides the field `f` of the enclosing object.  Within
-  // `Shadowing`, the text of the refined type of `i` is `this.f`, which parses as `Shadowing.f`,
-  // but the refinement is about `Reassignment.this.f`, so assigning `Reassignment.this.f` discards
-  // it.
-  class Shadowing {
-    int[] f = new int[0];
-
-    void enclosingFieldWriteDiscardsRefinement(int i, int[] c) {
-      if (i >= 0 && i < Reassignment.this.f.length) {
-        Reassignment.this.f = c;
-        // :: error: [array.access.unsafe.high.range]
-        Reassignment.this.f[i] = 0;
-      }
+  // An operand of an equality test assigns an array element, but reassigns neither the array nor
+  // the index, so afterward `rows[0]` denotes the element that was assigned, and the equality gives
+  // it the same length as `saved`.
+  void equalityOperandAssignsStableArrayElement(int @MinLen(1) [][] rows, int[] saved) {
+    if ((rows[0] = new int[1]) == saved) {
+      int @SameLen("saved") [] c = rows[0];
     }
   }
 
@@ -725,21 +689,22 @@ public class Reassignment {
       }
     }
 
+    // A dimension reassigns the inherited field `super.f`, but the array creation still assigns
+    // `super.f`, which always denotes the same field, so a bound on the new array's length is
+    // established.
+    void dimensionReassignsSuperFieldTarget(int[] b, int n) {
+      if (n >= 0 && n <= 100) {
+        super.f = new int[positiveOf(super.f = b) + n];
+        @LTLengthOf("super.f") int k = n;
+      }
+    }
+
     // The implicit receiver of the inherited field `f` is the current object, so the assignment is
     // a self-assignment.
     void implicitReceiverSelfAssignmentKeepsRefinement(int i) {
       if (i >= 0 && i < this.f.length) {
         this.f = f;
         this.f[i] = 0;
-      }
-    }
-
-    // A dimension reassigns the inherited field `super.f`, but the array creation still assigns
-    // `super.f`, so a bound on the new array's length is established.
-    void dimensionReassignsSuperFieldTarget(int[] b, int n) {
-      if (n >= 0 && n <= 100) {
-        super.f = new int[positiveOf(super.f = b) + n];
-        @LTLengthOf("super.f") int k = n;
       }
     }
 
@@ -836,6 +801,29 @@ public class Reassignment {
     if (n >= 0 && n <= 100) {
       a = new int[positiveOf(a = b) + n];
       @LTLengthOf("a") int k = n;
+    }
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  SharedHolder pickLong(long key) {
+    return SharedHolder.shared;
+  }
+
+  // Both sides of the assignment widen the argument `0` to `long`, so the assignment is a
+  // self-assignment.
+  void sameConversionSelfAssignmentKeepsRefinement(int i) {
+    if (i >= 0 && i < pickLong(0).arr.length) {
+      pickLong(0).arr = pickLong(0).arr;
+      pickLong(0).arr[i] = 0;
+    }
+  }
+
+  // Only the left-hand side narrows the argument, so the assignment is not a self-assignment.
+  void differentConversionIsNotSelfAssignment(int i, int x) {
+    if (i >= 0 && i < pickLong(x).arr.length) {
+      pickLong((short) x).arr = pickLong(x).arr;
+      // :: error: [array.access.unsafe.high.range]
+      pickLong(x).arr[i] = 0;
     }
   }
 
@@ -961,19 +949,6 @@ public class Reassignment {
     a = c;
   }
 
-  @org.checkerframework.dataflow.qual.Pure
-  Holder getHolderAt(long k) {
-    return holder;
-  }
-
-  // Both sides widen the argument `0` to `long`, so the assignment is a self-assignment.
-  void sameConversionOnBothSidesKeepsRefinement(int i) {
-    if (i >= 0 && i < this.getHolderAt(0).arr.length) {
-      this.getHolderAt(0).arr = this.getHolderAt(0).arr;
-      this.getHolderAt(0).arr[i] = 0;
-    }
-  }
-
   static final int ONE = 1;
 
   // The argument `value = ONE` of an annotation in an operand of an equality test is not an
@@ -1012,6 +987,65 @@ public class Reassignment {
       h2.arr = new int[0];
       // :: error: [array.access.unsafe.high.range]
       h1.arr[i] = 0;
+    }
+  }
+
+  // If `holder` is `boxes[0]` and its array is empty, then the assignment writes `boxes[0].arr`,
+  // but afterward `boxes[holder.arr.length]` denotes `boxes[2]`, so the assignment must not give
+  // `boxes[holder.arr.length].arr` a length.
+  void fieldWriteChangesItsOwnSelector(Holder @MinLen(3) [] boxes, Holder holder, int n) {
+    if (holder.arr.length == 0 && n >= 0) {
+      boxes[holder.arr.length].arr = new int[n + 1];
+      // The assignment discards the refinement of `holder.arr.length` as well.
+      // :: error: [array.access.unsafe.high]
+      // :: error: [array.access.unsafe.high]
+      boxes[holder.arr.length].arr[n] = 0;
+    }
+  }
+
+  static class Box {
+    @IntRange(from = 0, to = 10) int n;
+
+    static @IntRange(from = 1, to = 10) int width = 1;
+  }
+
+  // The dimension reads `box.n` before it reassigns `box`, so afterward `box.n` might have a
+  // different value than the one that determined the length of `out`.  The allocation must not
+  // give `Box.width` a bound whose offset is `box.n - 1`.
+  void dimensionReassignsVariableThatOffsetNames(Box box, Box other) {
+    int[] out = new int[box.n + (box = other).width];
+    // :: error: [array.access.unsafe.high]
+    out[Box.width + box.n - 1] = 0;
+  }
+
+  // The dimension reads `box.n` before it reassigns `box`, so afterward
+  // `sizes[box.n + Box.width]` might denote a different element than the one that determined the
+  // length of `out`.  The allocation must not give that element a bound.
+  void dimensionReassignsVariableInItsOwnKey(
+      @NonNegative int @MinLen(21) [] sizes, Box box, Box other, int i) {
+    int[] out = new int[sizes[box.n + (box = other).width]];
+    if (i >= 0 && i < sizes[box.n + Box.width]) {
+      // :: error: [array.access.unsafe.high.range]
+      out[i] = 0;
+    }
+  }
+
+  static class OuterWithField {
+    int[] g;
+
+    class InnerWithSameNamedField {
+      int[] g;
+
+      // The refined type of `i` names `OuterWithField.this.g`, which is printed as "this.g".  The
+      // inner class declares its own field `g`, but the assignment must still discard the refined
+      // type.
+      void outerFieldWriteDiscardsRefinement(int i) {
+        if (i >= 0 && i < OuterWithField.this.g.length) {
+          OuterWithField.this.g = new int[0];
+          // :: error: [array.access.unsafe.high.range]
+          OuterWithField.this.g[i] = 0;
+        }
+      }
     }
   }
 
