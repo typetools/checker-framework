@@ -96,7 +96,38 @@ public class SideEffectsOnlyMethodCallResult {
     }
   }
 
+  static class Util {
+    static @Nullable String name;
+
+    @Pure
+    static Box identity(Box b) {
+      return b;
+    }
+
+    @SideEffectsOnly("Util.identity(#1)")
+    static void clearIdentity(Box b) {
+      identity(b).content = null;
+    }
+  }
+
   static class Caller {
+    // The receiver of the static method `identity` is a class name, which reaches no object, so
+    // clearing whatever `Util.identity(b)` returns cannot change `Util.name`.
+    void staticCallReceiver(Box b) {
+      if (Util.name != null) {
+        Util.clearIdentity(b);
+        Util.name.length();
+      }
+    }
+
+    // `Util.identity(b)` returns `b`.
+    void staticCallArgument(Box b) {
+      b.content = new Object();
+      Util.clearIdentity(b);
+      // :: error: (dereference.of.nullable)
+      b.content.toString();
+    }
+
     // `pick(b)` returns `b`.
     void argument(Holder h, Box b) {
       b.content = new Object();
