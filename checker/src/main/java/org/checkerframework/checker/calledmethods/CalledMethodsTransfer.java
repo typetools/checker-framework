@@ -336,6 +336,9 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
         // facts from the store, which is conservative.
         continue;
       }
+      if (postconditionExpressionMightHaveBeenReassigned(e, node.getTree())) {
+        continue;
+      }
 
       // NOTE: this code is a little inefficient; it creates a single-method annotation and
       // calls `insertOrRefine` in a loop.  Even worse, this code appears within a loop.

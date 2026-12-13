@@ -1022,8 +1022,8 @@ public class MustCallConsistencyAnalyzer {
   /**
    * Returns true if the given expression is a target of the {@code @CreatesMustCallFor} annotation
    * of the method that encloses the given invocation. Returns false if a lambda within that method
-   * encloses the invocation: the lambda body can run after the method returns, outside the
-   * method's {@code @CreatesMustCallFor} contract.
+   * encloses the invocation: the lambda body can run after the method returns, outside the method's
+   * {@code @CreatesMustCallFor} contract.
    *
    * @param expression an element of an invoked method's @CreatesMustCallFor annotation
    * @param invocationPath the path to the invocation of the method from whose @CreatesMustCallFor
@@ -2089,8 +2089,8 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Returns the class whose {@code this} the given receiver denotes, or null if the receiver is
-   * not a {@code this} or {@code super}, qualified or not. An unqualified {@code super} denotes the
+   * Returns the class whose {@code this} the given receiver denotes, or null if the receiver is not
+   * a {@code this} or {@code super}, qualified or not. An unqualified {@code super} denotes the
    * innermost enclosing object; an implicit {@code this} can denote an enclosing object, and its
    * type says which.
    *

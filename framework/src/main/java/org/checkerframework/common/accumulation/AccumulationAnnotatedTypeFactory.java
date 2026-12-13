@@ -8,6 +8,7 @@ import com.github.javaparser.ast.expr.EnclosedExpr;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.NameExpr;
 import com.github.javaparser.ast.expr.UnaryExpr;
+import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.ClassTree;
@@ -32,7 +33,6 @@ import java.util.StringJoiner;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
-import javax.lang.model.element.Modifier;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.util.Elements;
@@ -463,7 +463,8 @@ public abstract class AccumulationAnnotatedTypeFactory
    * {@code expr} denotes. Unlike {@link #mightChangeValueOf(JavaExpression, List)}, this method
    * ignores the possibility that a method or constructor invocation changes the value of a field.
    * For example, it returns true for {@code r = s}, but it returns false for {@code h.f.a()} even
-   * if {@code expr} is {@code h.f}.
+   * if {@code expr} is {@code h.f}. It also returns false for {@code r = r}, which does not change
+   * the value of {@code r}.
    *
    * @param expr an expression
    * @param trees expressions that are evaluated
@@ -537,8 +538,10 @@ public abstract class AccumulationAnnotatedTypeFactory
         return expr.containsSyntacticEqualJavaExpression(variableExpr);
       }
       if (expr.containsOfClass(MethodCall.class)) {
-        // The result of a method call might depend on any field or array element.
-        return expr.isAssignableByOtherCode();
+        // The result of a method call might depend on any field or array element, even if the
+        // method call has no receiver or arguments that are modifiable, as in a static method
+        // that returns the value of a static field.
+        return true;
       }
       if (variableExpr instanceof FieldAccess fieldAccess) {
         // The receiver of an access of the same field in expr might be an alias of the receiver of
@@ -573,12 +576,26 @@ public abstract class AccumulationAnnotatedTypeFactory
       return found[0];
     }
 
+    /**
+     * Returns true if {@code tree} assigns a local variable to itself, as in {@code r = r}. Such an
+     * assignment does not change which object the variable denotes.
+     *
+     * @param tree an assignment
+     * @return true if {@code tree} assigns a local variable to itself
+     */
+    private static boolean isSelfAssignmentOfLocal(AssignmentTree tree) {
+      JavaExpression variableExpr = JavaExpression.fromTree(tree.getVariable());
+      return variableExpr instanceof LocalVariable
+          && variableExpr.syntacticEquals(
+              JavaExpression.fromTree(TreeUtils.withoutParens(tree.getExpression())));
+    }
+
     // The left-hand side of an assignment is scanned, because a subexpression of it, such as an
     // array index, might contain an assignment.  A scan of a leaf, such as a literal, returns null.
 
     @Override
     public Boolean visitAssignment(AssignmentTree tree, Void p) {
-      return assignmentMightChange(tree.getVariable())
+      return (!isSelfAssignmentOfLocal(tree) && assignmentMightChange(tree.getVariable()))
           || reduce(scan(tree.getVariable(), p), scan(tree.getExpression(), p));
     }
 
@@ -619,17 +636,17 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (reduce(scan(tree.getEnclosingExpression(), p), scan(tree.getArguments(), p))) {
         return true;
       }
-      // The instance field initializers and instance initializer blocks of an anonymous class are
-      // evaluated during the construction.  Its methods and other members are not.
+      // The field initializers and initializer blocks of an anonymous class are evaluated during
+      // the construction:  the instance ones always, and the static ones if this is the first
+      // construction.  Its methods and other members are not.
       ClassTree body = tree.getClassBody();
       if (body != null) {
         for (Tree member : body.getMembers()) {
-          if (member instanceof VariableTree variable
-              && !variable.getModifiers().getFlags().contains(Modifier.STATIC)) {
+          if (member instanceof VariableTree variable) {
             if (Boolean.TRUE.equals(scan(variable.getInitializer(), p))) {
               return true;
             }
-          } else if (member instanceof BlockTree block && !block.isStatic()) {
+          } else if (member instanceof BlockTree block) {
             if (Boolean.TRUE.equals(scan(block, p))) {
               return true;
             }
@@ -641,6 +658,22 @@ public abstract class AccumulationAnnotatedTypeFactory
 
     @Override
     public Boolean visitLambdaExpression(LambdaExpressionTree tree, Void p) {
+      return false;
+    }
+
+    // A local class declaration, as in an initializer block of an anonymous class, does not
+    // evaluate any of its members.  (visitNewClass handles the members of an anonymous class that
+    // are evaluated during construction.)
+    @Override
+    public Boolean visitClass(ClassTree tree, Void p) {
+      return false;
+    }
+
+    // An annotation, such as one in the type of a cast, is not evaluated.  Its element-value
+    // pairs, such as "value = {"a"}", are AssignmentTrees whose left-hand side is an annotation
+    // element, not a variable.
+    @Override
+    public Boolean visitAnnotation(AnnotationTree tree, Void p) {
       return false;
     }
   }
@@ -661,9 +694,9 @@ public abstract class AccumulationAnnotatedTypeFactory
 
   /**
    * Returns the declared type of {@code expr}: the declared type of a variable or field, the
-   * declared return type of a method, or the declared component type of an array. The declared
-   * type of a field whose type is a type variable or a wildcard is adapted to the declared type of
-   * its receiver, if that is known. For example, if {@code h} has declared type {@code
+   * declared return type of a method, or the declared component type of an array. The declared type
+   * of a field whose type is a type variable or a wildcard is adapted to the declared type of its
+   * receiver, if that is known. For example, if {@code h} has declared type {@code
    * Box<@CalledMethodsPredicate("a && !b") Req>} and field {@code f} of {@code Box<T>} has type
    * {@code T}, then the declared type of {@code h.f} is {@code @CalledMethodsPredicate("a && !b")
    * Req}.
@@ -1033,9 +1066,9 @@ public abstract class AccumulationAnnotatedTypeFactory
    *       according to the rule for subtyping between two predicates defined below. If some element
    *       of the accumulator is not a name (for example, it is {@code "true"} or {@code "a || b"}),
    *       then no predicate other than {@code "false"} is a subtype of the accumulator, not even a
-   *       predicate whose text is the same as that element: a predicate cannot express that such
-   *       an element has been accumulated. For example, the predicate {@code "true"} is not a
-   *       subtype of an accumulator whose element is {@code "true"}.
+   *       predicate whose text is the same as that element: a predicate cannot express that such an
+   *       element has been accumulated. For example, the predicate {@code "true"} is not a subtype
+   *       of an accumulator whose element is {@code "true"}.
    *   <li>A predicate P is a subtype of another predicate Q iff P implies Q, as decided by the
    *       extension point {@link #isPredicateSubtype(String, String)}. The predicates {@code ""}
    *       and {@code "true"} are top, and the predicate {@code "false"} is bottom.
@@ -1106,9 +1139,14 @@ public abstract class AccumulationAnnotatedTypeFactory
      */
     @Override
     public AnnotationMirror leastUpperBoundQualifiers(AnnotationMirror a1, AnnotationMirror a2) {
-      if (AnnotationUtils.areSame(a1, bottom)) {
+      // The predicate "false" is equivalent to bottom.  Check for it before polymorphic
+      // qualifiers, so that the LUB of a polymorphic qualifier and bottom is the polymorphic
+      // qualifier.
+      if (AnnotationUtils.areSame(a1, bottom)
+          || (isPredicate(a1) && isBottomPredicate(getPredicateValue(a1)))) {
         return a2;
-      } else if (AnnotationUtils.areSame(a2, bottom)) {
+      } else if (AnnotationUtils.areSame(a2, bottom)
+          || (isPredicate(a2) && isBottomPredicate(getPredicateValue(a2)))) {
         return a1;
       }
       if (AnnotationUtils.areSame(a1, a2)) {
@@ -1289,15 +1327,15 @@ public abstract class AccumulationAnnotatedTypeFactory
   }
 
   /**
-   * Returns true if {@link #isPredicateSubtype} can decide that {@code e1} and {@code e2} each imply
-   * their disjunction: if the disjunction contains at most {@link #MAX_NAMES_FOR_IMPLICATION}
-   * distinct names. With more names, {@link #isPredicateSubtype} accepts only a conjunction of names
-   * as a supertype.
+   * Returns true if {@link #isPredicateSubtype} can decide that {@code e1} and {@code e2} each
+   * imply their disjunction: if the disjunction contains at most {@link #MAX_NAMES_FOR_IMPLICATION}
+   * distinct names. With more names, {@link #isPredicateSubtype} accepts only a conjunction of
+   * names as a supertype.
    *
    * @param e1 a JavaParser boolean expression
    * @param e2 a JavaParser boolean expression
-   * @return true if {@link #isPredicateSubtype} can decide that {@code e1} and {@code e2} each imply
-   *     their disjunction
+   * @return true if {@link #isPredicateSubtype} can decide that {@code e1} and {@code e2} each
+   *     imply their disjunction
    */
   private static boolean isUsableByImplication(Expression e1, Expression e2) {
     Set<String> nameSet = new LinkedHashSet<>();
@@ -1870,13 +1908,14 @@ public abstract class AccumulationAnnotatedTypeFactory
   }
 
   /**
-   * Returns {@code expr[name:=value]}, simplified by {@link #simplifyBooleanExpression}, and without
-   * a disjunct that the substitution made unsatisfiable. For example, for {@code "((a || b) && !b)
-   * || c"}, {@code a}, and {@code false}, the result is {@code "c"} rather than {@code "(b && !b) ||
-   * c"}: the disjunct {@code "(b && !b)"} describes no value, and {@link #isPredicateSubtype} would
-   * reject the result because of it. A disjunct that was already unsatisfiable before the
-   * substitution, such as one that does not contain {@code name}, is retained, as is any
-   * contradiction in a predicate that a user wrote. Does not side-effect {@code expr}.
+   * Returns {@code expr[name:=value]}, simplified by {@link #simplifyBooleanExpression}, and
+   * without a disjunct that the substitution made unsatisfiable. For example, for {@code "((a || b)
+   * && !b) || c"}, {@code a}, and {@code false}, the result is {@code "c"} rather than {@code "(b
+   * && !b) || c"}: the disjunct {@code "(b && !b)"} describes no value, and {@link
+   * #isPredicateSubtype} would reject the result because of it. A disjunct that was already
+   * unsatisfiable before the substitution, such as one that does not contain {@code name}, is
+   * retained, as is any contradiction in a predicate that a user wrote. Does not side-effect {@code
+   * expr}.
    *
    * @param expr a JavaParser boolean expression
    * @param name a name
@@ -1925,7 +1964,8 @@ public abstract class AccumulationAnnotatedTypeFactory
    * {@code name}, is unsatisfiable but {@code before} might be satisfiable.
    *
    * @param before a JavaParser boolean expression
-   * @param after the result of substituting a literal for {@code name} in {@code before}, simplified
+   * @param after the result of substituting a literal for {@code name} in {@code before},
+   *     simplified
    * @param name the name that was substituted
    * @return true if the substitution made {@code before} unsatisfiable
    */
