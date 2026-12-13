@@ -1357,6 +1357,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * of the {@link ThisReference}s, including those in the receivers, indices, and arguments of the
    * matched expression.
    *
+   * <p>An enclosing instance is reached through {@code this}: the compiler stores it in a field of
+   * {@code this}, so {@code Outer.this.f} is {@code this.this$0.f}. Therefore, if {@code
+   * seOnlyExpression} is {@code this}, then this method returns true for {@code Outer.this} and for
+   * every expression reached through it. For example, {@code @SideEffectsOnly("this")} on {@code
+   * remove()} of an iterator that is an inner class of a collection permits {@code remove()} to
+   * modify the collection. The converse does not hold: {@code this} is not reached through {@code
+   * Outer.this}, and {@code Outer.this.f} is not reached through {@code this.f}.
+   *
    * @param expr an expression
    * @param seOnlyExpression an expression that {@code expr} contains as a receiver
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
@@ -1366,8 +1374,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   private static boolean containsAsReceiverSameInstances(
       JavaExpression expr, JavaExpression seOnlyExpression, TypeMirror thisType) {
     List<ThisReference> seOnlyThisReferences = thisReferences(seOnlyExpression);
+    // True if `seOnlyExpression` is `this`, which covers each enclosing instance as well.
+    boolean seOnlyIsThis =
+        seOnlyExpression instanceof ThisReference seOnlyThis
+            && !isPossiblyEnclosingInstance(seOnlyThis.getType(), thisType);
     JavaExpression e = expr;
     while (true) {
+      if (seOnlyIsThis && e instanceof ThisReference) {
+        // `e` is `this` or an enclosing instance, which is reached through `this`.
+        return true;
+      }
       if (e.syntacticEquals(seOnlyExpression)
           && sameInstances(thisReferences(e), seOnlyThisReferences, thisType)) {
         return true;
@@ -1381,9 +1397,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       } else if (e instanceof SuperReference) {
         // A `super` that remains is the receiver of a call such as `super.m()`.  It denotes the
         // current instance.
-        return seOnlyExpression instanceof SuperReference
-            || (seOnlyExpression instanceof ThisReference seOnlyThis
-                && !isPossiblyEnclosingInstance(seOnlyThis.getType(), thisType));
+        return seOnlyIsThis || seOnlyExpression instanceof SuperReference;
       } else {
         return false;
       }

@@ -104,10 +104,16 @@ public class AliasedLocalSeonlyEdgeCases {
         a.val++;
       }
 
+      // The enclosing instance is reached through `this`.
       @SideEffectsOnly("this")
       void bumpEnclosing() {
-        // :: error: (purity.incorrect.sideeffectsonly)
         Outer.this.counter++;
+      }
+
+      @SideEffectsOnly("Outer.this")
+      void bumpThisPermittingEnclosing() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        this.counter++;
       }
     }
 

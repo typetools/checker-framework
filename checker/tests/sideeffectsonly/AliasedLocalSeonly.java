@@ -1503,14 +1503,19 @@ public class AliasedLocalSeonly {
   class InnerWithAlias {
     int innerCounter;
 
-    // `AliasedLocalSeonly.this` is the enclosing instance, not `this`.
+    // `AliasedLocalSeonly.this` is the enclosing instance, which is reached through `this`.
     @SideEffectsOnly("this")
     void aliasOfEnclosingInstance() {
       AliasedLocalSeonly alias = AliasedLocalSeonly.this;
-      // :: error: (purity.incorrect.sideeffectsonly)
       alias.counter++;
-      // :: error: (purity.incorrect.sideeffectsonly)
       AliasedLocalSeonly.this.counter++;
+    }
+
+    // `this` is not reached through the enclosing instance.
+    @SideEffectsOnly("AliasedLocalSeonly.this")
+    void thisNotReachedThroughEnclosingInstance() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      innerCounter++;
     }
 
     @SideEffectsOnly("AliasedLocalSeonly.this")
