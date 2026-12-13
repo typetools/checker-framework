@@ -52,4 +52,19 @@ public class UniqueConstructorThisLeakNewAndArray {
     sink = new Holder(this);
     sink = new Object[] {this};
   }
+
+  class Inner {
+    public @Unique Inner() {
+      // The enclosing instance is not the object under construction.
+      sink = new Holder(UniqueConstructorThisLeakNewAndArray.this);
+      sink = new Object[] {UniqueConstructorThisLeakNewAndArray.this};
+    }
+
+    public @Unique Inner(boolean b) {
+      // :: error: [unique.leaked]
+      sink = new Holder(Inner.this);
+      // :: error: [unique.leaked]
+      sink = new Object[] {Inner.this};
+    }
+  }
 }
