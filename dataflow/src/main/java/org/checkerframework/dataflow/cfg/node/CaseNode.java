@@ -145,8 +145,12 @@ public class CaseNode extends Node {
    * 14.11.1.1), which matches no label of any case. Examples are an enum constant or a permitted
    * subclass that was added after the switch was compiled, and a record whose component is null
    * when the corresponding nested pattern is a record pattern: {@code new Outer(null)} does not
-   * match {@code case Outer(Inner(var x))}. Such a value causes the switch to throw a
-   * MatchException, which is an exceptional successor of this node.
+   * match {@code case Outer(Inner(var x))}. Such a value causes the switch to throw an exception,
+   * which is an exceptional successor of this node. The exception is a MatchException if the source
+   * version is 21 or later. Otherwise, it is an IncompatibleClassChangeError, which the code that
+   * javac generates throws for those source versions: for example, for an exhaustive switch over an
+   * enum compiled for Java 17, given a constant that was added to the enum after the switch was
+   * compiled.
    *
    * <p>A false result means only that the CFG tests this case's labels, not that they can fail to
    * match. For example, given an enum with constants {@code A} and {@code B}, {@code case A, B}

@@ -39,4 +39,15 @@ public class GuardedLastCaseMatchException {
     s.close();
     return r;
   }
+
+  // A guard that is the constant `true` cannot be false, so the switch throws no MatchException.
+  int constantTrueGuard(String str) throws IOException {
+    FileInputStream s = new FileInputStream("x");
+    int r =
+        switch (str) {
+          case String value when true -> 1;
+        };
+    s.close();
+    return r;
+  }
 }
