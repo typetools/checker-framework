@@ -979,6 +979,30 @@ public class AliasedLocalSeonly {
     modifyFirstElement(b);
   }
 
+  // `rows` is the intermediate array of the nested initializer, which contains the array that `a`
+  // and `b` hold, and `rows` escapes.
+  @SideEffectsOnly("this")
+  void projectedIntermediateArrayEscapes(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    Cell[][][] box = {{a}};
+    Cell[][] rows = box[0];
+    this.savedRows = rows;
+    this.savedRows[0][0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  // The intermediate array of the nested initializer stays local and contains only a fresh array.
+  @SideEffectsOnly("this")
+  void projectedIntermediateArrayStaysLocal() {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    Cell[][][] box = {{a}};
+    Cell[][] rows = box[0];
+    modifyFirstElement(b);
+  }
+
   interface ArrayFactory {
     @SideEffectFree
     Cell[] get();

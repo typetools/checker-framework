@@ -2726,13 +2726,45 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         for (VariableElement object : reachableObjects(read, contents)) {
           // An object whose type is incompatible with the reader's cannot be the value read, as
           // the array that `a` holds is not the `Node` that `Node n = box[0][0];` reads.
-          if (TypesUtils.isCastable(types.erasure(object.asType()), readerType, env)) {
+          if (mightHoldOrContain(readerType, types.erasure(object.asType()), env)) {
             changed |= readerPointsTo.add(object);
           }
         }
       }
     }
     return pointsTo;
+  }
+
+  /**
+   * Returns true if a value of type {@code readerType} might be an object of type {@code
+   * objectType}, or might be an array that contains such an object, directly or through nested
+   * arrays.
+   *
+   * <p>{@link LocalAssignmentScanner#recordInitialContents} records no abstract object for an
+   * intermediate array of a nested array initializer, as the {@code Cell[][]} in {@code Cell[][][]
+   * box = {{a}};}. It records the array that {@code a} holds as in the contents of {@code box}'s
+   * object. So a read of that intermediate array, as in {@code Cell[][] rows = box[0];}, might hold
+   * an array that contains the array that {@code a} holds, and {@link #computePointsTo}
+   * conservatively treats {@code rows} as though it might hold the array that {@code a} holds.
+   *
+   * @param readerType the erased type of a local variable that reads a value from an object
+   * @param objectType the erased type of an abstract object
+   * @param env the processing environment
+   * @return true if a value of type {@code readerType} might be or contain an object of type {@code
+   *     objectType}
+   */
+  private static boolean mightHoldOrContain(
+      TypeMirror readerType, TypeMirror objectType, ProcessingEnvironment env) {
+    TypeMirror type = readerType;
+    while (true) {
+      if (TypesUtils.isCastable(objectType, type, env)) {
+        return true;
+      }
+      if (type.getKind() != TypeKind.ARRAY) {
+        return false;
+      }
+      type = ((ArrayType) type).getComponentType();
+    }
   }
 
   /**
