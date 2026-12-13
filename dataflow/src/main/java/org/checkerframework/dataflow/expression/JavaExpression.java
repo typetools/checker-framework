@@ -460,7 +460,28 @@ public abstract class JavaExpression {
    */
   public final JavaExpression atMethodInvocation(
       MethodInvocationTree methodInvocationTree, UnaryOperator<JavaExpression> normalizer) {
-    JavaExpression receiverJe = normalizer.apply(getReceiver(methodInvocationTree));
+    return atMethodInvocation(
+        methodInvocationTree, normalizer.apply(getReceiver(methodInvocationTree)), normalizer);
+  }
+
+  /**
+   * Returns the viewpoint adaptation of this expression to {@code methodInvocationTree}, using the
+   * given receiver and applying {@code normalizer} to each argument of the invocation.
+   *
+   * <p>This is useful when the caller knows the receiver more precisely than {@link #getReceiver}
+   * does. For an invocation that has no explicit receiver, {@link #getReceiver} returns a {@link
+   * ThisReference} whose type is the class that declares the method, which is not necessarily the
+   * type of {@code this} at the invocation site.
+   *
+   * @param methodInvocationTree a method invocation
+   * @param receiverJe the receiver of {@code methodInvocationTree}
+   * @param normalizer a function to apply to each argument of {@code methodInvocationTree}
+   * @return the viewpoint adaptation of this expression to {@code methodInvocationTree}
+   */
+  public final JavaExpression atMethodInvocation(
+      MethodInvocationTree methodInvocationTree,
+      JavaExpression receiverJe,
+      UnaryOperator<JavaExpression> normalizer) {
     List<JavaExpression> argumentsJe =
         CollectionsP.mapList(
             normalizer,
