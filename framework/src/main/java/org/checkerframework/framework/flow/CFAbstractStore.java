@@ -46,6 +46,7 @@ import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
+import org.checkerframework.javacutil.ElementUtils;
 import org.plumelib.util.CollectionsP;
 import org.plumelib.util.MapsP;
 import org.plumelib.util.ToStringComparator;
@@ -418,7 +419,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         if (!methodCall.isSideEffectFree(analysis.getTypeFactory())) {
           return true;
         }
-        if (mayChangeValue(expr, methodCall.getReceiver())) {
+        // The receiver of a static method is a class name, which reaches no object, so only the
+        // arguments can reach the result.
+        if (!ElementUtils.isStatic(methodCall.getElement())
+            && mayChangeValue(expr, methodCall.getReceiver())) {
           return true;
         }
         for (JavaExpression argument : methodCall.getArgumentsThatMightReachResult()) {

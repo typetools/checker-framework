@@ -41,4 +41,25 @@ public class KeyForSuperReceiver extends HashMap<String, Object> {
     // :: error: (return)
     return super.get(key);
   }
+
+  // At a call on another instance, the callee's `super` denotes that instance, not the caller's
+  // `this`.  A key for the caller's map need not be a key for the other instance's map.
+
+  Object keyForSuperOnOther(KeyForSuperReceiver other, @KeyFor("super") String key) {
+    // :: error: (argument)
+    return other.keyForSuperSuperGet(key);
+  }
+
+  Object keyForThisOnOther(KeyForSuperReceiver other, @KeyFor("this") String key) {
+    // :: error: (argument)
+    return other.keyForSuperSuperGet(key);
+  }
+
+  Object keyForOtherOnOther(KeyForSuperReceiver other, @KeyFor("#1") String key) {
+    return other.keyForSuperSuperGet(key);
+  }
+
+  Object keyForSuperOnThis(@KeyFor("super") String key) {
+    return this.keyForSuperSuperGet(key);
+  }
 }
