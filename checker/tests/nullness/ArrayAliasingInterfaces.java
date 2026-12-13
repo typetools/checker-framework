@@ -30,8 +30,8 @@ public class ArrayAliasingInterfaces {
     }
   }
 
-  // No object is both a `FinalC` and an `I`, but `fs` and `is` can be the same array: see
-  // `callFinalClassAndInterface()`.
+  // No object is both a `FinalC` and an `I`, but the checker conservatively treats an array whose
+  // component type is an interface as possibly being the same array as any array of references.
   static void finalClassAndInterface(@Nullable FinalC[] fs, @Nullable I[] is) {
     if (fs[0] != null) {
       is[0] = null;
@@ -39,17 +39,5 @@ public class ArrayAliasingInterfaces {
       // :: error: [dereference.of.nullable]
       fs[0].toString();
     }
-  }
-
-  @SafeVarargs
-  static <U> U[] pack(U... values) {
-    return values;
-  }
-
-  // The call to `pack()` creates a `FinalC[]`, the erasure of `U[]`, which is both a `FinalC[]` and
-  // an `I[]`.
-  static <U extends FinalC & I> void callFinalClassAndInterface(U value) {
-    @Nullable U[] a = pack(value);
-    finalClassAndInterface(a, a);
   }
 }

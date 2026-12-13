@@ -1077,9 +1077,9 @@ public final class TypesUtils {
    * true for them, and heap pollution can make a {@code Box<String>} also a {@code Box<Integer>}.
    * Two erased types have no common object if a value of one cannot be cast to the other (JLS 5.5):
    * for example, if both erased types are classes and neither is a subclass of the other, or if one
-   * is a final class that does not implement the other. One object can have two unrelated interface
-   * types, such as {@code Runnable} and {@code Serializable}, or a class type and an unrelated
-   * interface type.
+   * is a final class that does not implement the other, or a sealed class none of whose permitted
+   * subclasses can implement the other. One object can have two unrelated interface types, such as
+   * {@code Runnable} and {@code Serializable}, or a class type and an unrelated interface type.
    *
    * <p>This method compares every erased bound of each type (see {@link #erasedBounds}), because an
    * object that has a type has every erased bound of it, whereas the erasure of a type is the
@@ -1087,25 +1087,26 @@ public final class TypesUtils {
    * is both a {@code T} and a {@code Thread}, because {@code Thread} is not a {@code Number},
    * though {@code Thread} is a {@code Runnable}. Two types that have the same erasure can alias.
    *
-   * <p>However, this method does not reject two types merely because a final class bound of one
-   * does not implement an interface bound of the other, if some other pair of their erased bounds
-   * can be cast to each other. A generic array creation, such as for a varargs parameter, can make
-   * an expression whose type is a type variable evaluate to an object of such a class. For example,
-   * if {@code T extends Number & Runnable} and {@code U extends Integer & Runnable}, a generic
-   * array creation of a {@code U[]} creates an {@code Integer[]}, which can be passed as a {@code
-   * T[]}. Storing an {@code Integer} into that array through an expression of type {@code
-   * Integer[]} makes an element of the {@code T[]} an {@code Integer}, though {@code Integer} is
-   * not a {@code Runnable}. So this method returns true for {@code T} and {@code Integer}.
+   * <p>However, this method does not reject two types merely because a class bound of one cannot be
+   * cast to an interface bound of the other (as when the class is final or sealed and cannot
+   * implement the interface), if some other pair of their erased bounds can be cast to each other.
+   * A generic array creation, such as for a varargs parameter, can make an expression whose type is
+   * a type variable evaluate to an object of such a class. For example, if {@code T extends Number
+   * & Runnable} and {@code U extends Integer & Runnable}, a generic array creation of a {@code U[]}
+   * creates an {@code Integer[]}, which can be passed as a {@code T[]}. Storing an {@code Integer}
+   * into that array through an expression of type {@code Integer[]} makes an element of the {@code
+   * T[]} an {@code Integer}, though {@code Integer} is not a {@code Runnable}. So this method
+   * returns true for {@code T} and {@code Integer}.
    *
    * <p>For two array types, this method does not compare every erased bound of the component types,
    * because a generic array creation, such as for a varargs parameter, creates an array whose
    * run-time class is the erasure of the array type. For example, if {@code U extends Integer &
    * Runnable}, a generic array creation of a {@code U[]} creates an {@code Integer[]}, which can be
-   * passed as a {@code T[]} where {@code T extends Number & Runnable}, or as a {@code Runnable[]},
-   * though {@code Integer} is not a {@code Runnable}. Instead, it compares the erasures of the
-   * array types, except that it treats a component type whose erasure is an interface as {@code
-   * Object}. For example, it returns false for {@code Integer[]} and {@code String[]}, and for
-   * {@code T[]} and {@code Thread[]}, but true for {@code T[]} and {@code Integer[]}, and for
+   * passed as a {@code T[]} where {@code T extends Number & Runnable}, though {@code Integer} is not
+   * a {@code Runnable}. Instead, it compares the erasures of the array types, except that it
+   * conservatively treats a component type whose erasure is an interface as {@code Object}. For
+   * example, it returns false for {@code Integer[]} and {@code String[]}, and for {@code T[]} and
+   * {@code Thread[]}, but true for {@code T[]} and {@code Integer[]}, and (conservatively) for
    * {@code Runnable[]} and {@code Integer[]}. For a union type that is the component type of an
    * array type, it uses the alternatives' least upper bound.
    *
@@ -1160,8 +1161,9 @@ public final class TypesUtils {
       // whose run-time class is the erasure of the array type, which need not have every bound of
       // the array type's component type.  For example, if `U extends Integer & Runnable`, a
       // generic array creation of a `U[]` creates an `Integer[]`, and that array can be passed as
-      // a `T[]` where `T extends Number & Runnable`, or as a `Runnable[]`.  So, compare only
-      // bounds that the run-time class of an array is guaranteed to have.
+      // a `T[]` where `T extends Number & Runnable`.  So, compare only bounds that the run-time
+      // class of an array is guaranteed to have, conservatively treating an interface component
+      // type as `Object`.
       return javacTypes.isCastable(
           arrayClassBound((Type) a, javacTypes), arrayClassBound((Type) b, javacTypes));
     }
@@ -1171,10 +1173,11 @@ public final class TypesUtils {
     // common object.  For example, if `T extends Runnable & Number`, no object is both a `T` and
     // a `Thread`, even though `Thread` is a `Runnable`, because `Thread` is not a `Number`.
     //
-    // Do not reject two types merely because a final class bound of one does not implement an
-    // interface bound of the other.  A generic array creation, such as for a varargs parameter of
-    // type `U...`, creates an array whose run-time class is the erasure of the array type, and the
-    // run-time class of that erasure need not implement the interface bounds of `U`.  For example,
+    // Do not reject two types merely because a class bound of one cannot be cast to an interface
+    // bound of the other, as when the class is final or sealed and cannot implement the interface.
+    // A generic array creation, such as for a varargs parameter of type `U...`, creates an array
+    // whose run-time class is the erasure of the array type, and the run-time class of that
+    // erasure need not implement the interface bounds of `U`.  For example,
     // if `T extends Number & Runnable` and `U extends Integer & Runnable`, then a `U[]` is a `T[]`
     // whose run-time class is `Integer[]`, though `Integer` is not a `Runnable`.  Storing an
     // `Integer` into that array through an expression of type `Integer[]` makes an element of the
@@ -1188,8 +1191,7 @@ public final class TypesUtils {
       for (Type boundB : boundsB) {
         if (javacTypes.isCastable(boundA, boundB)) {
           someBoundsCastable = true;
-        } else if (!isFinalClassAndInterface(boundA, boundB)
-            && !isFinalClassAndInterface(boundB, boundA)) {
+        } else if (!isClassAndInterface(boundA, boundB) && !isClassAndInterface(boundB, boundA)) {
           return false;
         }
       }
@@ -1198,17 +1200,15 @@ public final class TypesUtils {
   }
 
   /**
-   * Returns true if {@code finalClass} is a final class type and {@code iface} is an interface
-   * type.
+   * Returns true if {@code classType} is a class type and {@code iface} is an interface type.
    *
-   * @param finalClass an erased type
+   * @param classType an erased type
    * @param iface another erased type
-   * @return true if {@code finalClass} is a final class type and {@code iface} is an interface type
+   * @return true if {@code classType} is a class type and {@code iface} is an interface type
    */
-  private static boolean isFinalClassAndInterface(Type finalClass, Type iface) {
-    return finalClass.getKind() == TypeKind.DECLARED
-        && !finalClass.isInterface()
-        && finalClass.isFinal()
+  private static boolean isClassAndInterface(Type classType, Type iface) {
+    return classType.getKind() == TypeKind.DECLARED
+        && !classType.isInterface()
         && iface.getKind() == TypeKind.DECLARED
         && iface.isInterface();
   }
@@ -1223,7 +1223,8 @@ public final class TypesUtils {
    * variable's other bounds or of an interface that it extends. For example, if {@code U extends
    * Integer & Runnable}, then {@code U[]} is a subtype of {@code Runnable[]}, but a generic array
    * creation of a {@code U[]} creates an {@code Integer[]}. Therefore, if the erasure of the
-   * component type is an interface, this method uses {@code Object} as the component type. If the
+   * component type is an interface, this method conservatively uses {@code Object} as the component
+   * type. If the
    * erasure of the component type is a class, then the first bound of every type variable that is a
    * subtype of the component type is a subclass of that class, so this method uses that class.
    *
