@@ -82,7 +82,10 @@ public class JlsExample {
    * rejects {@code Mapper<@Untainted CharSequence>(var in, var out)} with "error: annotations not
    * allowed on record patterns". So a programmer can never write the qualifiers of a record
    * pattern's type arguments, and this test is a control only for the unannotated Java type of the
-   * pattern; the qualifiers of the pattern's type arguments always come from 18.5.5 inference.
+   * pattern. Because the Java type argument {@code CharSequence} is explicit, javac performs no JLS
+   * 18.5.5 inference. The Checker Framework still infers the qualifiers of the type arguments from
+   * the matched type, in the way that JLS 18.5.5 infers Java type arguments; here it infers {@code
+   * Mapper<@Untainted CharSequence>}.
    */
   void explicitTypeArguments(UnaryOperator<@Untainted CharSequence> op) {
     if (op instanceof Mapper<CharSequence>(var in, var out)) {

@@ -5671,7 +5671,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   private RecordPatternTypeInference.Result inferRecordPatternType(TreePath path) {
     Tree recordPattern = path.getLeaf();
-    AnnotatedTypeMirror matchedType = getTypeMatchedAgainstPattern(path);
+    AnnotatedTypeMirror matchedType = recordPatternMatchedType(getTypeMatchedAgainstPattern(path));
     if (shouldCache && recordPatternTypeInferenceCache != null) {
       RecordPatternTypeInference.Result cached = recordPatternTypeInferenceCache.get(recordPattern);
       if (cached != null && isSameTypeAndAnnotations(cached.matchedType(), matchedType)) {
@@ -5687,6 +5687,22 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       recordPatternTypeInferenceCache.put(recordPattern, result);
     }
     return result;
+  }
+
+  /**
+   * Returns the type of the values of {@code matchedType} that a record pattern can match. The
+   * record pattern invokes the accessors of the record class on such a value, so the result
+   * determines how the accessors' polymorphic qualifiers are resolved.
+   *
+   * <p>This implementation returns {@code matchedType} itself. A subclass overrides this method if
+   * a record pattern rejects some values whatever their Java type; for example, a record pattern
+   * does not match null (JLS 14.30.2).
+   *
+   * @param matchedType the type of the values that are matched against a record pattern
+   * @return the type of the values of {@code matchedType} that a record pattern can match
+   */
+  protected AnnotatedTypeMirror recordPatternMatchedType(AnnotatedTypeMirror matchedType) {
+    return matchedType;
   }
 
   /**
