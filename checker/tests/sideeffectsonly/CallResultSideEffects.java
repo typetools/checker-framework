@@ -95,6 +95,28 @@ public class CallResultSideEffects {
     this.lookup(key).content = null;
   }
 
+  // A type variable whose upper bound is an intersection that includes `String` is `String`, so
+  // it reaches no mutable object either.
+  @SideEffectsOnly("this")
+  <T extends String & java.io.Serializable> void modifiesLookupOfStringIntersectionTypeVariable(
+      T key) {
+    this.lookup(key).content = null;
+  }
+
+  @Pure
+  <T> Box lookupGenericIntersection(T key) {
+    return box;
+  }
+
+  // A type variable whose upper bound is an intersection of interfaces might reach a mutable
+  // object.
+  @SideEffectsOnly("this")
+  <T extends Comparable<T> & java.io.Serializable> void modifiesLookupOfInterfaceIntersection(
+      T key) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.lookupGenericIntersection(key).content = null;
+  }
+
   @Pure
   Box lookupByNumber(Integer key) {
     return box;
@@ -123,6 +145,12 @@ public class CallResultSideEffects {
   @SideEffectsOnly("this")
   void modifiesPickOfNull() {
     this.pick(null).content = null;
+  }
+
+  // A cast of the literal `null` reaches no object either.
+  @SideEffectsOnly("this")
+  void modifiesPickOfCastNull() {
+    this.pick((Box) null).content = null;
   }
 
   @Pure
