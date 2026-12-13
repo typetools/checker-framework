@@ -357,10 +357,10 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
   }
 
   /**
-   * Returns the expression whose value is matched against the record pattern {@code
-   * recordPattern}: the left operand of an instanceof or the selector of a switch. Returns null if
-   * {@code recordPattern} is nested in another record pattern, because then the matched value is
-   * the value of a record component, which no expression denotes.
+   * Returns the expression whose value is matched against the record pattern {@code recordPattern}:
+   * the left operand of an instanceof or the selector of a switch. Returns null if {@code
+   * recordPattern} is nested in another record pattern, because then the matched value is the value
+   * of a record component, which no expression denotes.
    *
    * @param recordPattern a {@code DeconstructionPatternTree}
    * @return the expression whose value is matched against {@code recordPattern}, or null
@@ -1301,10 +1301,7 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
   }
 
   private List<LockExpression> getLockExpressions(
-      boolean implicitThis,
-      AnnotationMirror gbAnno,
-      Tree tree,
-      @Nullable ExpressionTree selfTree) {
+      boolean implicitThis, AnnotationMirror gbAnno, Tree tree, @Nullable ExpressionTree selfTree) {
 
     List<String> expressions =
         AnnotationUtils.getElementValueArray(
