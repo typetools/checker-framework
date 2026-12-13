@@ -43,6 +43,35 @@ public class EnclosingInstanceSeonly {
       modificationCount++;
       elements[index] = null;
     }
+
+    // An explicit annotation, which does not depend on the annotations of the JDK.
+    @SideEffectsOnly("this")
+    void removeLast() {
+      EnclosingInstanceSeonly owner = EnclosingInstanceSeonly.this;
+      owner.size--;
+      elements[size] = null;
+      modificationCount++;
+    }
+  }
+
+  class Child {
+    // A caller of a constructor disregards the constructor's modifications of `this`, which is a
+    // new object, so `this` does not cover the enclosing instance, which existed before the call.
+    @SideEffectsOnly("this")
+    Child() {
+      EnclosingInstanceSeonly owner = EnclosingInstanceSeonly.this;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      owner.size++;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      modificationCount++;
+    }
+
+    // A constructor implicitly permits modification of `this`, but not of the enclosing instance.
+    @SideEffectsOnly("#1")
+    Child(int[] a) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      size++;
+    }
   }
 
   class Other {

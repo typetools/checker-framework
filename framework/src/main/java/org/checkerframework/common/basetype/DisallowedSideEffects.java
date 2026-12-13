@@ -117,6 +117,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected final TypeMirror thisType;
 
   /**
+   * True if a permitted {@code this} also permits modification of each enclosing instance, such as
+   * {@code Outer.this}, and of everything reached through it. This is false while checking a
+   * constructor: a caller of the constructor disregards the constructor's modifications of {@code
+   * this}, which is a new object, but an enclosing instance existed before the call.
+   */
+  protected final boolean thisCoversEnclosingInstances;
+
+  /**
    * A cache for {@link #canonicalize}: maps a method and the class of a call's receiver to the
    * method's {@linkplain #dispatchRepresentative representative}.
    */
@@ -165,6 +173,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param checkedCode the code being checked: the body of the method, plus the instance
    *     initializers if the method is a constructor
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param thisCoversEnclosingInstances true if a permitted {@code this} also permits modification
+   *     of each enclosing instance; false if the code being checked is a constructor
    * @param checker the checker to use
    * @param assumeSideEffectFree true if every method should be assumed to be side-effect-free
    * @param assumePureGetters true if every getter should be assumed to be side-effect-free
@@ -173,6 +183,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       List<JavaExpression> sideEffectsOnlyExpressions,
       List<? extends Tree> checkedCode,
       TypeMirror thisType,
+      boolean thisCoversEnclosingInstances,
       BaseTypeChecker checker,
       boolean assumeSideEffectFree,
       boolean assumePureGetters) {
@@ -186,6 +197,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                     representatives),
             sideEffectsOnlyExpressions);
     this.thisType = thisType;
+    this.thisCoversEnclosingInstances = thisCoversEnclosingInstances;
     this.checker = checker;
     this.assumeSideEffectFree = assumeSideEffectFree;
     this.assumePureGetters = assumePureGetters;
@@ -203,6 +215,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             sideEffectsOnlyExpressionsFromAnnotation,
             checker.getTypeFactory(),
             thisType,
+            thisCoversEnclosingInstances,
             representatives);
     this.localsWithNonFreshContents =
         localsWithNonFreshContents(
@@ -212,6 +225,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             sideEffectsOnlyLocals,
             checker.getTypeFactory(),
             thisType,
+            thisCoversEnclosingInstances,
             representatives);
   }
 
@@ -304,6 +318,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             seOnlyExpressions,
             checkedCodeTrees,
             constructorElt.getEnclosingElement().asType(),
+            false,
             checker,
             assumeSideEffectFree,
             assumePureGetters);
@@ -385,6 +400,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             sideEffectsOnlyExpressions,
             Collections.singletonList(statement.getLeaf()),
             enclosingClassElt.asType(),
+            true,
             checker,
             assumeSideEffectFree,
             assumePureGetters);
@@ -783,7 +799,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param value an expression tree
    * @return true if {@code value} is fresh or permitted
    * @see #isFreshOrPermittedContent(ExpressionTree, Set, Set, List, List, AnnotatedTypeFactory,
-   *     TypeMirror, Map)
+   *     TypeMirror, boolean, Map)
    */
   private boolean isFreshOrPermittedContent(ExpressionTree value) {
     return isFreshOrPermittedContent(
@@ -794,6 +810,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         sideEffectsOnlyLocals,
         checker.getTypeFactory(),
         thisType,
+        thisCoversEnclosingInstances,
         representatives);
   }
 
@@ -1307,6 +1324,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         sideEffectsOnlyLocals,
         checker.getTypeFactory(),
         thisType,
+        thisCoversEnclosingInstances,
         representatives);
   }
 
@@ -1320,6 +1338,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     {@code seOnlyExpressions} permits to be side-effected
    * @param atypeFactory the type factory, for determining which methods are side-effect-free
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param thisCoversEnclosingInstances true if a permitted {@code this} also permits modification
+   *     of each enclosing instance
    * @param representatives a cache for {@link #canonicalize}
    * @return true if the given expressions or local variables permit modification of the given
    *     expression
@@ -1330,11 +1350,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       List<LocalVariable> sideEffectsOnlyLocals,
       AnnotatedTypeFactory atypeFactory,
       TypeMirror thisType,
+      boolean thisCoversEnclosingInstances,
       Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives) {
     JavaExpression canonicalExpr = canonicalize(expr, thisType, atypeFactory, representatives);
     for (JavaExpression seOnlyExpression : seOnlyExpressions) {
       if (canonicalExpr.containsAsReceiver(atypeFactory, seOnlyExpression)
-          && containsAsReceiverSameInstances(canonicalExpr, seOnlyExpression, thisType)) {
+          && containsAsReceiverSameInstances(
+              canonicalExpr, seOnlyExpression, thisType, thisCoversEnclosingInstances)) {
         return true;
       }
     }
@@ -1359,28 +1381,34 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>An enclosing instance is reached through {@code this}: the compiler stores it in a field of
    * {@code this}, so {@code Outer.this.f} is {@code this.this$0.f}. Therefore, if {@code
-   * seOnlyExpression} is {@code this}, then this method returns true for {@code Outer.this} and for
-   * every expression reached through it. For example, {@code @SideEffectsOnly("this")} on {@code
-   * remove()} of an iterator that is an inner class of a collection permits {@code remove()} to
-   * modify the collection. The converse does not hold: {@code this} is not reached through {@code
-   * Outer.this}, and {@code Outer.this.f} is not reached through {@code this.f}.
+   * seOnlyExpression} is {@code this} and {@code thisCoversEnclosingInstances} is true, then this
+   * method returns true for {@code Outer.this} and for every expression reached through it. For
+   * example, {@code @SideEffectsOnly("this")} on {@code remove()} of an iterator that is an inner
+   * class of a collection permits {@code remove()} to modify the collection. The converse does not
+   * hold: {@code this} is not reached through {@code Outer.this}, and {@code Outer.this.f} is not
+   * reached through {@code this.f}.
    *
    * @param expr an expression
    * @param seOnlyExpression an expression that {@code expr} contains as a receiver
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param thisCoversEnclosingInstances true if a permitted {@code this} also permits modification
+   *     of each enclosing instance
    * @return true if {@code expr} contains {@code seOnlyExpression} as a receiver, with every {@code
    *     this} reference denoting the same object
    */
   private static boolean containsAsReceiverSameInstances(
-      JavaExpression expr, JavaExpression seOnlyExpression, TypeMirror thisType) {
+      JavaExpression expr,
+      JavaExpression seOnlyExpression,
+      TypeMirror thisType,
+      boolean thisCoversEnclosingInstances) {
     List<ThisReference> seOnlyThisReferences = thisReferences(seOnlyExpression);
-    // True if `seOnlyExpression` is `this`, which covers each enclosing instance as well.
+    // True if `seOnlyExpression` is `this`.
     boolean seOnlyIsThis =
         seOnlyExpression instanceof ThisReference seOnlyThis
             && !isPossiblyEnclosingInstance(seOnlyThis.getType(), thisType);
     JavaExpression e = expr;
     while (true) {
-      if (seOnlyIsThis && e instanceof ThisReference) {
+      if (seOnlyIsThis && thisCoversEnclosingInstances && e instanceof ThisReference) {
         // `e` is `this` or an enclosing instance, which is reached through `this`.
         return true;
       }
@@ -1483,6 +1511,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param seOnlyExpressions expressions from a {@link SideEffectsOnly} annotation
    * @param atypeFactory the type factory, for determining which methods are side-effect-free
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param thisCoversEnclosingInstances true if a permitted {@code this} also permits modification
+   *     of each enclosing instance
    * @param representatives a cache for {@link #canonicalize}
    * @return the local variables that always hold the value of an expression that {@code
    *     seOnlyExpressions} permits to be side-effected
@@ -1492,6 +1522,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       List<JavaExpression> seOnlyExpressions,
       AnnotatedTypeFactory atypeFactory,
       TypeMirror thisType,
+      boolean thisCoversEnclosingInstances,
       Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives) {
     // A candidate is a local variable whose every assignment is a simple assignment or
     // initializer, as opposed to a compound assignment such as `x += 1` or the variable of an
@@ -1523,7 +1554,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       while (itor.hasNext()) {
         for (JavaExpression value : itor.next()) {
           if (!permitsModification(
-              value, seOnlyExpressions, candidateLocals, atypeFactory, thisType, representatives)) {
+              value,
+              seOnlyExpressions,
+              candidateLocals,
+              atypeFactory,
+              thisType,
+              thisCoversEnclosingInstances,
+              representatives)) {
             itor.remove();
             changed = true;
             break;
@@ -2297,6 +2334,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     {@code seOnlyExpressions} permits to be side-effected
    * @param atypeFactory the type factory, for determining which methods are side-effect-free
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param thisCoversEnclosingInstances true if a permitted {@code this} also permits modification
+   *     of each enclosing instance
    * @param representatives a cache for {@link #canonicalize}
    * @return the local variables whose value might hold or reach a pre-existing object whose
    *     modification is not permitted
@@ -2308,6 +2347,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       List<LocalVariable> sideEffectsOnlyLocals,
       AnnotatedTypeFactory atypeFactory,
       TypeMirror thisType,
+      boolean thisCoversEnclosingInstances,
       Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives) {
     // A store into an object that is reached from a fresh local variable's object, as in
     // `wrapper[0].saved = a`, stays local only if that object is fresh too.  It might not be, even
@@ -2324,6 +2364,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                 Collections.emptyList(),
                 atypeFactory,
                 thisType,
+                thisCoversEnclosingInstances,
                 representatives,
                 null);
     return localsWithNonFreshContents(
@@ -2333,6 +2374,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         sideEffectsOnlyLocals,
         atypeFactory,
         thisType,
+        thisCoversEnclosingInstances,
         representatives,
         mightReachPreexisting);
   }
@@ -2341,7 +2383,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * Returns the local variables whose value might hold or reach a pre-existing object whose
    * modification is not permitted, as described for {@link
    * #localsWithNonFreshContents(LocalAssignmentScanner, Set, List, List, AnnotatedTypeFactory,
-   * TypeMirror, Map)}.
+   * TypeMirror, boolean, Map)}.
    *
    * @param localAssignments the assignments to local variables in the code being checked
    * @param freshLocals the local variables that always hold an object that the code being checked
@@ -2351,6 +2393,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     {@code seOnlyExpressions} permits to be side-effected
    * @param atypeFactory the type factory, for determining which methods are side-effect-free
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param thisCoversEnclosingInstances true if a permitted {@code this} also permits modification
+   *     of each enclosing instance
    * @param representatives a cache for {@link #canonicalize}
    * @param mightReachPreexisting the local variables whose value might hold or reach any object
    *     that existed before the call, whether or not its modification is permitted; or null if
@@ -2367,6 +2411,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       List<LocalVariable> sideEffectsOnlyLocals,
       AnnotatedTypeFactory atypeFactory,
       TypeMirror thisType,
+      boolean thisCoversEnclosingInstances,
       Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives,
       @Nullable Set<VariableElement> mightReachPreexisting) {
     NonFreshContents sets = new NonFreshContents();
@@ -2399,6 +2444,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           sideEffectsOnlyLocals,
           atypeFactory,
           thisType,
+          thisCoversEnclosingInstances,
           representatives)) {
         // The new object might hold its implicit enclosing instance, which is not permitted.
         sets.addUnpermitted(pair.first);
@@ -2450,6 +2496,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                   sideEffectsOnlyLocals,
                   atypeFactory,
                   thisType,
+                  thisCoversEnclosingInstances,
                   representatives)) {
             changed |= sets.addUnpermitted(local);
           }
@@ -2468,6 +2515,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                   sideEffectsOnlyLocals,
                   atypeFactory,
                   thisType,
+                  thisCoversEnclosingInstances,
                   representatives)) {
             changed |= sets.addDeepUnpermitted(local);
           }
@@ -2818,6 +2866,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     {@code seOnlyExpressions} permits to be side-effected
    * @param atypeFactory the type factory, for determining which methods are side-effect-free
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param thisCoversEnclosingInstances true if a permitted {@code this} also permits modification
+   *     of each enclosing instance
    * @param representatives a cache for {@link #canonicalize}
    * @return true if storing {@code value} into the contents of a fresh object keeps the object free
    *     of pre-existing objects whose modification is not permitted
@@ -2830,6 +2880,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       List<LocalVariable> sideEffectsOnlyLocals,
       AnnotatedTypeFactory atypeFactory,
       TypeMirror thisType,
+      boolean thisCoversEnclosingInstances,
       Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives) {
     ExpressionTree stripped = TreeUtils.withoutParensOrReferenceCasts(value);
     if (TypesUtils.isImmutableTypeInJdk(TreeUtils.typeOf(stripped))) {
@@ -2862,6 +2913,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                 sideEffectsOnlyLocals,
                 atypeFactory,
                 thisType,
+                thisCoversEnclosingInstances,
                 representatives)) {
           return false;
         }
@@ -2890,6 +2942,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                   sideEffectsOnlyLocals,
                   atypeFactory,
                   thisType,
+                  thisCoversEnclosingInstances,
                   representatives);
       for (JavaExpression alternative : alternatives) {
         JavaExpression array = alternative;
@@ -2912,6 +2965,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             sideEffectsOnlyLocals,
             atypeFactory,
             thisType,
+            thisCoversEnclosingInstances,
             representatives)) {
           return false;
         }
@@ -2927,6 +2981,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           sideEffectsOnlyLocals,
           atypeFactory,
           thisType,
+          thisCoversEnclosingInstances,
           representatives)) {
         return false;
       }
@@ -2938,8 +2993,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * Returns true if every array that the given array expression might evaluate to and that is
    * written inline as a {@code new} expression holds only {@linkplain
    * #isFreshOrPermittedContent(ExpressionTree, Set, Set, List, List, AnnotatedTypeFactory,
-   * TypeMirror, Map) fresh or permitted} values, at any depth. The arrays are found as {@link
-   * #addPossibleValues} finds them: through the branches of a conditional expression, the
+   * TypeMirror, boolean, Map) fresh or permitted} values, at any depth. The arrays are found as
+   * {@link #addPossibleValues} finds them: through the branches of a conditional expression, the
    * right-hand side of an assignment, the results of a {@code switch} expression, and the array of
    * an array access. Other arrays, such as {@code this.cells} in {@code (flag ? new Cell[] {c} :
    * this.cells)}, are not examined.
@@ -2954,6 +3009,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     {@code seOnlyExpressions} permits to be side-effected
    * @param atypeFactory the type factory, for determining which methods are side-effect-free
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param thisCoversEnclosingInstances true if a permitted {@code this} also permits modification
+   *     of each enclosing instance
    * @param representatives a cache for {@link #canonicalize}
    * @return true if every inline array that {@code arrayTree} might evaluate to holds only fresh or
    *     permitted values
@@ -2966,6 +3023,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       List<LocalVariable> sideEffectsOnlyLocals,
       AnnotatedTypeFactory atypeFactory,
       TypeMirror thisType,
+      boolean thisCoversEnclosingInstances,
       Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives) {
     ExpressionTree stripped = TreeUtils.withoutParensOrReferenceCasts(arrayTree);
     List<? extends ExpressionTree> parts;
@@ -2986,6 +3044,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           sideEffectsOnlyLocals,
           atypeFactory,
           thisType,
+          thisCoversEnclosingInstances,
           representatives);
     } else {
       return true;
@@ -2999,6 +3058,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           sideEffectsOnlyLocals,
           atypeFactory,
           thisType,
+          thisCoversEnclosingInstances,
           representatives)) {
         return false;
       }
