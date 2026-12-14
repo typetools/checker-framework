@@ -195,6 +195,47 @@ public class Test {
     try (CloseThrowsUnchecked r = resource) {}
   }
 
+  interface CloseThrowsExceptionAndIOException1 extends AutoCloseable {
+    @Override
+    void close() throws Exception, IOException;
+  }
+
+  interface CloseThrowsExceptionAndIOException2 extends AutoCloseable {
+    @Override
+    void close() throws Exception, IOException;
+  }
+
+  interface CloseThrowsExceptionAndIOExceptionBoth
+      extends CloseThrowsExceptionAndIOException1, CloseThrowsExceptionAndIOException2 {}
+
+  // The resource's type inherits two abstract close() methods that both throw Exception and
+  // IOException.  Each of the two types labels an exceptional edge of the implicit close() call.
+  public void closeMergedWithSubtypeLabels(CloseThrowsExceptionAndIOExceptionBoth resource)
+      throws Exception {
+    try (CloseThrowsExceptionAndIOExceptionBoth r = resource) {}
+  }
+
+  interface CloseThrowsRuntimeAndIllegalState1 extends AutoCloseable {
+    @Override
+    void close() throws RuntimeException, IllegalStateException;
+  }
+
+  interface CloseThrowsRuntimeAndIllegalState2 extends AutoCloseable {
+    @Override
+    void close() throws RuntimeException, IllegalStateException;
+  }
+
+  interface CloseThrowsRuntimeAndIllegalStateBoth
+      extends CloseThrowsRuntimeAndIllegalState1, CloseThrowsRuntimeAndIllegalState2 {}
+
+  // The resource's type inherits two abstract close() methods that both throw RuntimeException and
+  // IllegalStateException.  Each of the two types labels an exceptional edge of the implicit
+  // close() call.
+  public void closeMergedWithUncheckedSubtypeLabels(
+      CloseThrowsRuntimeAndIllegalStateBoth resource) {
+    try (CloseThrowsRuntimeAndIllegalStateBoth r = resource) {}
+  }
+
   abstract static class AbstractCloseThrowsNothing implements AutoCloseable {
     @Override
     public abstract void close();

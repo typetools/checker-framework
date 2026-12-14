@@ -1948,8 +1948,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
       // The iterator is null only if iterator() returned null, and in that case the first call to
       // hasNext() throws NullPointerException.  Later calls cannot throw NullPointerException, but
-      // treating every call as possibly throwing it loses no precision:  every call already has a
-      // RuntimeException edge, which subsumes the NullPointerException edge.
+      // the CFG has a single node for every call to hasNext(), so it treats every call as possibly
+      // throwing it.  That loses no precision in the stores that dataflow analysis computes:
+      // every call already has a RuntimeException edge, whose store is the same.  A client that
+      // examines the exception types of edges, such as the Resource Leak Checker when its
+      // -AresourceLeakIgnoredExceptions option does not ignore NullPointerException, sees the
+      // NullPointerException edge of a later call too, which over-approximates.
       extendWithArtificialCall(hasNextCall, iteratorReceiverNode, NullReceiver.THROWS);
       extendWithExtendedNode(new ConditionalJump(loopEntry, loopExit));
 
@@ -2132,11 +2136,19 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * {@code this}, the result of {@code new}, and a call to {@code Integer.valueOf} are never null.
    * An enum constant may be null, because it can be read during class initialization before it is
    * assigned. A type name, as in {@code String.valueOf(x)}, is never null because it has no value.
+   * A final or multi-catch exception parameter is never null, because it holds the caught exception
+   * and cannot be reassigned.
    *
    * @param node a node of reference type, or a type name
    * @return true if the value of the node may be null; false if it is never null
    */
   private boolean mayBeNull(Node node) {
+    if (node instanceof LocalVariableNode local) {
+      VariableElement var = local.getElement();
+      return !(var.getKind() == ElementKind.EXCEPTION_PARAMETER
+          && (var.getModifiers().contains(Modifier.FINAL)
+              || var.asType().getKind() == TypeKind.UNION));
+    }
     if (node instanceof ThisNode
         || node instanceof SuperNode
         || node instanceof ClassNameNode
