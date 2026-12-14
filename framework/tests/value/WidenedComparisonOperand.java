@@ -134,6 +134,29 @@ public class WidenedComparisonOperand {
     }
   }
 
+  void intRangeLessThanSmallFloat(@IntRange(from = 0, to = Integer.MAX_VALUE) int i) {
+    if (i < 100f) {
+      // Rounding to float might change `i`, but not whether it is less than 100.
+      @IntRange(from = 0, to = 99) int j = i;
+    } else {
+      @IntRange(from = 100, to = Integer.MAX_VALUE) int k = i;
+    }
+  }
+
+  void intRangeLessThanLargestExactFloat(@IntRange(from = 0, to = Integer.MAX_VALUE) int i) {
+    if (i < 16777215f) {
+      // Every int less than 16777215 converts to float exactly.
+      @IntRange(from = 0, to = 16777214) int j = i;
+    }
+  }
+
+  void longRangeLessThanSmallDouble(@IntRange(from = 0, to = Long.MAX_VALUE) long l) {
+    if (l < 1e9) {
+      // Rounding to double might change `l`, but not whether it is less than 1e9.
+      @IntRange(from = 0, to = 999999999) long m = l;
+    }
+  }
+
   void floatVariableFromLargeIntVal(@IntVal(16777217) int i) {
     float f = i;
     if (f > 0d) {
