@@ -368,7 +368,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * #containsAliasedFieldAccess}. For example, after a call {@code s.m()} to a method that is
    * annotated as {@code @SideEffectsOnly("this.f")} or {@code @SideEffectsOnly("super.f")}, the
    * side-effected expression is {@code s.f}, and the refinement of {@code this.f} is discarded
-   * because {@code s} might be {@code this}.
+   * because {@code s} might be {@code this}. Likewise, {@code expr} might contain an access of a
+   * field or an array element of an object that might be the one that {@code seOnlyExpr} denotes:
+   * after a call to a method that is annotated as {@code @SideEffectsOnly("#1")} with argument
+   * {@code b}, the refinement of {@code alias.f} is discarded because {@code alias} might be {@code
+   * b}.
    *
    * <p>Finally, it is the case when the chain of receivers and arrays of {@code seOnlyExpr}
    * contains a method call {@code r.m(a1, ...)}, and modifying {@code r} or one of its arguments
@@ -466,31 +470,66 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   }
 
   /**
-   * Returns true if {@code seOnlyExpr} is a field access and {@code expr} contains, as a
-   * subexpression, an access of the same field (the same element, not merely the same name) whose
-   * receiver might be the same object as the receiver of {@code seOnlyExpr}, as {@link #canAlias}
-   * determines. Accesses of different fields never match, even if one field hides the other.
+   * Returns true if {@code expr} contains, as a subexpression, an access that might read a location
+   * that modifying {@code seOnlyExpr} might change, because the access's receiver might be the same
+   * object as one in {@code seOnlyExpr}, as {@link #canAlias} determines. That is the case for:
+   *
+   * <ul>
+   *   <li>an access of the same field (the same element, not merely the same name) as {@code
+   *       seOnlyExpr}, if {@code seOnlyExpr} is a field access, on a receiver that might be the
+   *       same object as the receiver of {@code seOnlyExpr}. Accesses of different fields never
+   *       match, even if one field hides the other.
+   *   <li>an access of any non-static field, or of an array element, on a receiver or array that
+   *       might be the same object as {@code seOnlyExpr}. Modifying {@code seOnlyExpr} might
+   *       modify the fields or elements of the object that it denotes. For example, after a call to
+   *       a method that is annotated as {@code @SideEffectsOnly("#1")} with argument {@code b}, the
+   *       refinement of {@code alias.f} is discarded because {@code alias} might be {@code b}.
+   * </ul>
+   *
+   * <p>This method does not consider objects that {@code seOnlyExpr} reaches only through a chain
+   * of fields, such as the object that {@code seOnlyExpr.g} denotes.
    *
    * @param expr an expression whose value is stored in this store
    * @param seOnlyExpr an expression that might be modified
-   * @return true if {@code expr} contains an access of the field that {@code seOnlyExpr} accesses,
-   *     on a receiver that might alias that of {@code seOnlyExpr}
+   * @return true if {@code expr} contains an access of a location that modifying {@code seOnlyExpr}
+   *     might change, on a receiver that might alias part of {@code seOnlyExpr}
    */
   private boolean containsAliasedFieldAccess(JavaExpression expr, JavaExpression seOnlyExpr) {
-    if (!(seOnlyExpr instanceof FieldAccess seOnlyFieldAccess)) {
-      return false;
+    @Nullable VariableElement seOnlyField;
+    @Nullable JavaExpression seOnlyReceiver;
+    if (seOnlyExpr instanceof FieldAccess seOnlyFieldAccess) {
+      seOnlyField = seOnlyFieldAccess.getField();
+      seOnlyReceiver = seOnlyFieldAccess.getReceiver();
+    } else {
+      seOnlyField = null;
+      seOnlyReceiver = null;
     }
-    VariableElement seOnlyField = seOnlyFieldAccess.getField();
-    JavaExpression seOnlyReceiver = seOnlyFieldAccess.getReceiver();
+    // A primitive value is not an object, so modifying it modifies no field or array element.
+    boolean seOnlyIsObject = !seOnlyExpr.getType().getKind().isPrimitive();
     boolean[] found = {false};
     new JavaExpressionScanner<Void>() {
       @Override
       protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
-        if (fieldAccess.getField().equals(seOnlyField)
-            && canAlias(fieldAccess.getReceiver(), seOnlyReceiver)) {
+        JavaExpression receiver = fieldAccess.getReceiver();
+        if (seOnlyReceiver != null
+            && fieldAccess.getField().equals(seOnlyField)
+            && canAlias(receiver, seOnlyReceiver)) {
+          found[0] = true;
+        } else if (seOnlyIsObject
+            && !fieldAccess.isStatic()
+            && !(receiver instanceof ClassName)
+            && canAlias(receiver, seOnlyExpr)) {
           found[0] = true;
         }
         return super.visitFieldAccess(fieldAccess, unused);
+      }
+
+      @Override
+      protected Void visitArrayAccess(ArrayAccess arrayAccess, Void unused) {
+        if (seOnlyIsObject && canAlias(arrayAccess.getArray(), seOnlyExpr)) {
+          found[0] = true;
+        }
+        return super.visitArrayAccess(arrayAccess, unused);
       }
     }.scan(expr, null);
     return found[0];

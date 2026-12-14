@@ -230,6 +230,15 @@ public class SideEffectsOnlySuper {
       // :: error: (dereference.of.nullable)
       b.content.toString();
     }
+
+    // `alias` and `b` are the same object, so clearing `b.content` clears `alias.content`.
+    void clearsAliasOfArgumentOnOwnReceiver(Box b) {
+      Box alias = b;
+      alias.content = new Object();
+      clearSuperPick(b);
+      // :: error: (dereference.of.nullable)
+      alias.content.toString();
+    }
   }
 
   static class PickCaller {

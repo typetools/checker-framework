@@ -350,10 +350,12 @@ public abstract class JavaExpression {
   }
 
   /**
-   * Returns the given expression with every use of {@code super} replaced by {@code this}. Unlike
-   * {@link #superToThis}, this method also replaces the receiver of a call {@code super.m()} that
-   * might invoke a different method than {@code this.m()} does. So the result does not necessarily
-   * denote what the argument does: it conflates {@code super.m()} with {@code this.m()}.
+   * Returns the given expression with every unqualified use of {@code super} replaced by {@code
+   * this}. A qualified {@code super}, such as {@code I.super} in {@code I.super.m()}, is not a
+   * {@link SuperReference}, so this method does not replace it. Unlike {@link #superToThis}, this
+   * method also replaces the receiver of a call {@code super.m()} that might invoke a different
+   * method than {@code this.m()} does. So the result does not necessarily denote what the argument
+   * does: it conflates {@code super.m()} with {@code this.m()}.
    *
    * <p>A client that over-approximates the expressions that a call might change, such as the
    * expressions that a {@code @SideEffectsOnly} annotation permits a callee to modify, can rewrite
@@ -362,7 +364,7 @@ public abstract class JavaExpression {
    * subclass overrides {@code m}, matches both.
    *
    * @param expr an expression
-   * @return the expression, with every use of {@code super} replaced by {@code this}
+   * @return the expression, with every unqualified use of {@code super} replaced by {@code this}
    */
   @SideEffectFree
   public static JavaExpression superToThisIncludingOverridableCalls(JavaExpression expr) {

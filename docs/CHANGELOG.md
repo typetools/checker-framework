@@ -41,8 +41,9 @@ New methods in `JavaExpression`:
 
 * `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
   receiver and arguments of the invocation before viewpoint-adapting.
-* `superToThisIncludingOverridableCalls()` replaces every use of `super` by
-  `this`.  `superToThis()` now retains `super` as the receiver of a call to a
+* `superToThisIncludingOverridableCalls()` replaces every unqualified use of
+  `super` by `this`; it does not replace a qualified form such as `I.super`.
+  `superToThis()` now retains `super` as the receiver of a call to a
   method that is neither final nor private.
 * `superToThisForCallSite()` rewrites an expression from a method's annotation
   so that it can be viewpoint-adapted to a call site.
