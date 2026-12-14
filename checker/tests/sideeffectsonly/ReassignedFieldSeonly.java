@@ -953,6 +953,92 @@ public class ReassignedFieldSeonly {
     h.items[h.selector.slot()] = null;
   }
 
+  static final class Table {
+    static int SLOT = 0;
+
+    @Pure
+    int slot() {
+      return SLOT;
+    }
+  }
+
+  static class TableHolder {
+    Table holder;
+    Node[] items;
+  }
+
+  // A method that returns a static field does so whatever its receiver is.
+  @SideEffectsOnly({"#1.holder", "#1.items[#1.holder.slot()]"})
+  static void reassignHolderThenAssignStaticSlot(TableHolder p, Table replacement) {
+    p.holder = replacement;
+    p.items[p.holder.slot()] = null;
+  }
+
+  @SideEffectsOnly({"Table.class", "#1.items[#1.holder.slot()]"})
+  static void assignStaticSlotThenAssignSlot(TableHolder p) {
+    Table.SLOT = 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.items[p.holder.slot()] = null;
+  }
+
+  @Pure
+  static boolean observe(Object o) {
+    return o == null;
+  }
+
+  // A store to a field of the object under construction does not change what a method of an object
+  // that existed before the call returns, unless that object might reach the object under
+  // construction.
+  static class Marked {
+    Node marker;
+    Node initialized = null;
+
+    @SideEffectsOnly("#1.getNext()")
+    Marked(Gettable p) {
+      this.marker = null;
+      p.getNext().value++;
+    }
+
+    @SideEffectsOnly("#1.getNext()")
+    Marked(Gettable p, String unused) {
+      this.marker = new Node();
+      p.getNext().value++;
+    }
+
+    @SideEffectsOnly("#1.getNext()")
+    Marked(Gettable p, boolean unused) {
+      this.marker = null;
+      observe(this);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      p.getNext().value++;
+    }
+
+    @SideEffectsOnly("#1.getNext()")
+    Marked(Gettable p, int unused) {
+      marker = null;
+      observe(Marked.this);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      p.getNext().value++;
+    }
+  }
+
+  static class MarkedBase {
+    @SideEffectFree
+    MarkedBase() {}
+  }
+
+  // The constructor of a superclass is passed the object under construction.
+  static class MarkedChild extends MarkedBase {
+    Node marker;
+
+    @SideEffectsOnly("#1.getNext()")
+    MarkedChild(Gettable p) {
+      this.marker = null;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      p.getNext().value++;
+    }
+  }
+
   // Neither write changes `h.next`.
   @SideEffectsOnly("#1")
   static void writeThenWriteThroughUnattributedGetter(ReassignedFieldSeonlyLaterHolder h) {

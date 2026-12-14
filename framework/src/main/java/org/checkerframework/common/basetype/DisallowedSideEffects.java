@@ -12,6 +12,7 @@ import com.sun.source.tree.ForLoopTree;
 import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.LiteralTree;
+import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
@@ -41,6 +42,7 @@ import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
+import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
@@ -195,6 +197,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   protected final Set<VariableElement> freshLocals;
 
+  /**
+   * True if the code being checked is a constructor whose object under construction does not
+   * escape: no expression that is reached through an object that existed before the call can
+   * denote it. See {@link LocalAssignmentScanner#thisMightEscape}. A constructor of a class whose
+   * superclass is not {@code Object} is treated as letting {@code this} escape, because the
+   * superclass constructor, which might be implicit, is passed {@code this}.
+   */
+  private final boolean isConstructorOfUnescapedObject;
+
   /** The checker to use. */
   protected final BaseTypeChecker checker;
 
@@ -271,6 +282,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       localAssignments.scan(tree, null);
     }
     this.freshLocals = freshLocals(localAssignments);
+    @Nullable TypeElement constructorClass =
+        constructorBeingChecked == null
+            ? null
+            : ElementUtils.enclosingTypeElement(constructorBeingChecked);
+    @Nullable TypeElement constructorSuperclass =
+        constructorClass == null ? null : ElementUtils.getSuperClass(constructorClass);
+    this.isConstructorOfUnescapedObject =
+        constructorSuperclass != null
+            && constructorSuperclass.getQualifiedName().contentEquals("java.lang.Object")
+            && !localAssignments.thisMightEscape;
     Set<VariableElement> nullOnlyLocals = nullOnlyLocals(localAssignments);
 
     // The targets are classified only after `freshLocals` is computed, because a value that is a
@@ -1426,8 +1447,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * same object, assigning to {@code q.next} does too. Therefore, {@code target} might be any field
    * access of the same field, or any array access, within {@code objectExpr}. The exception is a
    * {@code target} that is part of an object that the code being checked created, in the sense of
-   * {@link #isPartOfFreshlyAllocated}: that object is not reached through {@code objectExpr} on
-   * entry.
+   * {@link #isUnreachableFrom}: that object is not reached through {@code objectExpr} on entry.
    *
    * <p>If {@code objectExpr} is or contains a method call as a receiver, any {@code target} might
    * change which object it denotes, because the method might read the state that {@code target}
@@ -1468,7 +1488,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // A field or element of an object that the code being checked created is not reached through
     // `objectExpr` on entry, so assigning to it does not redirect a field or array access within
     // `objectExpr`.  But a method call might read it.
-    boolean isFreshTarget = isPartOfFreshlyAllocated(target);
+    boolean isFreshTarget = isUnreachableFrom(target, objectExpr);
     // True while `e` is `resolved` itself, rather than a receiver within it.
     boolean atObjectExpr = true;
     for (JavaExpression e = resolved; e != null; e = receiverOf(e), atObjectExpr = false) {
@@ -1511,7 +1531,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * Returns true if {@code target}, which the code being checked assigns to, might change the
    * result of a method call within {@code objectExpr}: that is, if {@code objectExpr} is or
    * contains as a receiver a method call that {@link #fieldsReturnedByCall} does not handle, and
-   * {@code target} is not part of an object that the code being checked created.
+   * {@code target} is not part of an object that the code being checked created, in the sense of
+   * {@link #isUnreachableFrom}.
    *
    * <p>This is used for an assignment of {@code null} and for an update of a value, which do not
    * redirect a field or array access but can change what a method returns. A method call that
@@ -1528,7 +1549,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     objectExpr}
    */
   private boolean mightChangeCallResultWithin(JavaExpression target, JavaExpression objectExpr) {
-    boolean isFreshTarget = isPartOfFreshlyAllocated(target);
+    boolean isFreshTarget = isUnreachableFrom(target, objectExpr);
     for (JavaExpression e = objectExpr; e != null; e = receiverOf(e)) {
       while (e instanceof MethodCall methodCall) {
         JavaExpression fields = fieldsReturnedByCall(methodCall);
@@ -1543,6 +1564,45 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if {@code target}, which the code being checked assigns to, is part of an object
+   * that the code being checked created and that is not reached through {@code objectExpr} on
+   * entry. That is, either:
+   *
+   * <ul>
+   *   <li>{@code target} is {@linkplain #isPartOfFreshlyAllocated part of an object that the code
+   *       being checked created}, or
+   *   <li>the code being checked is a constructor whose object under construction does not escape
+   *       (see {@link #isConstructorOfUnescapedObject}), {@code target} is a field of that object,
+   *       as in {@code this.marker}, and {@code objectExpr} contains no {@code this}.
+   * </ul>
+   *
+   * A method call within {@code objectExpr} might still read {@code target} if the call might be
+   * passed the object; see {@link #mightPassFreshObject}.
+   *
+   * @param target an expression that the code being checked assigns to
+   * @param objectExpr an expression for an object or a value
+   * @return true if {@code target} is part of an object that the code being checked created and
+   *     that {@code objectExpr} does not reach on entry
+   */
+  private boolean isUnreachableFrom(JavaExpression target, JavaExpression objectExpr) {
+    if (isPartOfFreshlyAllocated(target)) {
+      return true;
+    }
+    if (!isConstructorOfUnescapedObject
+        || !(target instanceof FieldAccess fieldAccess)
+        || fieldAccess.isStatic()
+        || !(fieldAccess.getReceiver() instanceof ThisReference thisReference)
+        || objectExpr.containsOfClass(ThisReference.class)) {
+      return false;
+    }
+    // `thisReference` denotes the object under construction, rather than an enclosing instance.
+    Types types = checker.getTypeUtils();
+    TypeMirror receiverType = thisReference.getType();
+    return types.isSubtype(types.erasure(thisType), types.erasure(receiverType))
+        && !isPossiblyEnclosingInstance(receiverType, thisType);
   }
 
   /**
@@ -1948,11 +2008,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
           @Override
           protected Void visitMethodCall(MethodCall methodCallExpr, Boolean inIndex) {
+            JavaExpression returned = fieldsReturnedByCall(methodCallExpr);
+            if (returned != null) {
+              // The call denotes the same value as `returned`, in every state, so it depends only
+              // on what `returned` depends on.  For example, a call that returns a literal or a
+              // static field does so whatever its receiver denotes, but a call that returns
+              // `this.slot` depends on its receiver.
+              visit(returned, inIndex);
+              return null;
+            }
             if (inIndex) {
-              if (fieldsReturnedByCall(methodCallExpr) instanceof ValueLiteral) {
-                // The call returns the same value in every state, whatever its receiver denotes.
-                return null;
-              }
               indexParts.add(methodCallExpr);
             }
             return super.visitMethodCall(methodCallExpr, inIndex);
@@ -2579,6 +2644,22 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      */
     private final ArrayDeque<TypeElement> nestedClasses = new ArrayDeque<>(1);
 
+    /**
+     * True if the code being checked might make its {@code this} reachable from other code, or
+     * from an object other than {@code this} itself. False only if every use of {@code this} in the
+     * code being checked, explicit or implicit, is as the receiver of a field access. A use of
+     * {@code this} in any other way escapes it, as do a method call whose implicit receiver is an
+     * instance, a constructor call other than to the constructor of {@code Object}, an object of a
+     * class that has an enclosing instance, a lambda expression, and a method reference. This is
+     * conservative: for example, it treats a qualified {@code this}, which might denote an
+     * enclosing instance, and a {@code this} within a class declared in the code being checked as
+     * escaping.
+     *
+     * <p>Within a constructor, if {@code this} does not escape, then no expression that is reached
+     * through an object that existed before the call can denote the object under construction.
+     */
+    boolean thisMightEscape = false;
+
     /** Creates a LocalAssignmentScanner. */
     LocalAssignmentScanner() {}
 
@@ -2586,6 +2667,103 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     public Void visitAnnotation(AnnotationTree node, Void aVoid) {
       // An annotation assigns nothing; see `DisallowedSideEffects.visitAnnotation`.
       return null;
+    }
+
+    @Override
+    public Void visitIdentifier(IdentifierTree node, Void aVoid) {
+      Name name = node.getName();
+      if (name.contentEquals("this") || name.contentEquals("super")) {
+        // A use of `this` other than as the receiver of a field access; see `visitMemberSelect`.
+        // This includes a constructor call `this(...)` or `super(...)`.
+        thisMightEscape = true;
+      }
+      return super.visitIdentifier(node, aVoid);
+    }
+
+    @Override
+    public Void visitMemberSelect(MemberSelectTree node, Void aVoid) {
+      ExpressionTree receiver = TreeUtils.withoutParensOrReferenceCasts(node.getExpression());
+      if (isThisOrSuper(receiver)) {
+        Element element = TreeUtils.elementFromTree(node);
+        if (element != null && element.getKind() == ElementKind.FIELD) {
+          // A field access does not pass `this` to any code.
+          return null;
+        }
+      }
+      if (isThisOrSuper(node)) {
+        // `C.this` or `C.super`, other than as the receiver of a field access.
+        thisMightEscape = true;
+        return null;
+      }
+      return super.visitMemberSelect(node, aVoid);
+    }
+
+    /**
+     * Returns true if the given expression is {@code this}, {@code super}, {@code C.this}, or
+     * {@code C.super}.
+     *
+     * @param tree an expression tree
+     * @return true if {@code tree} is a possibly-qualified {@code this} or {@code super}
+     */
+    private static boolean isThisOrSuper(ExpressionTree tree) {
+      if (tree instanceof IdentifierTree identifier) {
+        Name name = identifier.getName();
+        return name.contentEquals("this") || name.contentEquals("super");
+      }
+      return tree instanceof MemberSelectTree memberSelect
+          && (TreeUtils.isExplicitThisDereference(memberSelect)
+              || memberSelect.getIdentifier().contentEquals("super"));
+    }
+
+    @Override
+    public Void visitMethodInvocation(MethodInvocationTree node, Void aVoid) {
+      if (TreeUtils.isSuperConstructorCall(node)) {
+        ExecutableElement constructor = TreeUtils.elementFromUse(node);
+        TypeElement constructorClass = ElementUtils.enclosingTypeElement(constructor);
+        if (constructorClass != null
+            && constructorClass.getQualifiedName().contentEquals("java.lang.Object")) {
+          // The constructor of `Object` does nothing with `this`.
+          return null;
+        }
+      }
+      if (TreeUtils.withoutParens(node.getMethodSelect()) instanceof IdentifierTree) {
+        // A call with an implicit receiver passes `this` (or an enclosing instance) to an instance
+        // method.  A constructor call `this(...)` or `super(...)` is handled by `visitIdentifier`.
+        ExecutableElement method = TreeUtils.elementFromUse(node);
+        if (!ElementUtils.isStatic(method)) {
+          thisMightEscape = true;
+        }
+      }
+      return super.visitMethodInvocation(node, aVoid);
+    }
+
+    @Override
+    public Void visitNewClass(NewClassTree node, Void aVoid) {
+      TypeElement classElt = TypesUtils.getTypeElement(TreeUtils.typeOf(node));
+      if (node.getClassBody() != null
+          || node.getEnclosingExpression() != null
+          || classElt == null
+          || (classElt.getNestingKind() != NestingKind.TOP_LEVEL
+              && !ElementUtils.isStatic(classElt))) {
+        // The new object might have an enclosing instance, which is `this` or is reached from it.
+        thisMightEscape = true;
+      }
+      return super.visitNewClass(node, aVoid);
+    }
+
+    @Override
+    public Void visitLambdaExpression(LambdaExpressionTree node, Void aVoid) {
+      // The lambda might capture `this`, for example by reading a field.
+      thisMightEscape = true;
+      return super.visitLambdaExpression(node, aVoid);
+    }
+
+    @Override
+    public Void visitMemberReference(MemberReferenceTree node, Void aVoid) {
+      // The method reference might capture `this`, for example as the enclosing instance of an
+      // object that `Inner::new` creates.
+      thisMightEscape = true;
+      return super.visitMemberReference(node, aVoid);
     }
 
     @Override
