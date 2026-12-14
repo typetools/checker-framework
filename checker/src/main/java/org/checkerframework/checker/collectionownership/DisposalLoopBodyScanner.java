@@ -114,6 +114,12 @@ class DisposalLoopBodyScanner extends TreeScanner<Void, Void> {
   }
 
   @Override
+  public Void scan(@Nullable Tree tree, Void p) {
+    // Stop scanning once the body breaks a rule: the rest of the body cannot change the result.
+    return rejected ? null : super.scan(tree, p);
+  }
+
+  @Override
   public Void visitAssignment(AssignmentTree tree, Void p) {
     Element variable = CollectionOwnershipUtils.getElementFromExpressionTree(tree.getVariable());
     if (collectionVariable != null && Objects.equals(collectionVariable, variable)) {
@@ -142,7 +148,8 @@ class DisposalLoopBodyScanner extends TreeScanner<Void, Void> {
    * @return true if {@code tree} might mutate the collection
    */
   private boolean mayMutateCollection(MethodInvocationTree tree) {
-    if (CollectionOwnershipUtils.anyNodeForTree(cfg, tree) instanceof MethodInvocationNode node) {
+    MethodInvocationNode node = CollectionOwnershipUtils.methodInvocationNodeForTree(cfg, tree);
+    if (node != null) {
       if (coAtf.getCreatesMustCallForTargets(node).contains(collectionExpression)) {
         return true;
       }
@@ -162,13 +169,15 @@ class DisposalLoopBodyScanner extends TreeScanner<Void, Void> {
       }
     }
     ExpressionTree receiver = TreeUtils.getReceiverTree(tree);
-    boolean takesCollection = receiver != null && mightBeCollection(receiver);
+    boolean takesCollection = receiver != null && canAliasCollection(receiver);
     for (ExpressionTree argument : tree.getArguments()) {
-      if (mightBeCollection(argument)) {
+      if (canAliasCollection(argument)) {
         takesCollection = true;
       }
     }
-    if (!takesCollection || coAtf.insertsNull(tree)) {
+    if (!takesCollection
+        || (coAtf.isCreatesCollectionObligationMethod(TreeUtils.elementFromUse(tree))
+            && coAtf.insertsNull(tree))) {
       return false;
     }
     return !PurityUtils.isSideEffectFree(coAtf, TreeUtils.elementFromUse(tree));
@@ -186,7 +195,7 @@ class DisposalLoopBodyScanner extends TreeScanner<Void, Void> {
    * @param expr an expression
    * @return true if {@code expr} might evaluate to the collection
    */
-  private boolean mightBeCollection(ExpressionTree expr) {
+  private boolean canAliasCollection(ExpressionTree expr) {
     if (namesCollection(expr)) {
       return true;
     }

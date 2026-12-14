@@ -19,6 +19,10 @@ class TypeVariableIteratorAndIntersectionBounds {
   // :: error: unfulfilled.collection.obligations
   static <C extends List<Resource> & RandomAccess> void intersection(@OwningCollection C list) {}
 
+  static <C extends List<Resource> & Iterator<String>> void iterableAndIterator(
+      // :: error: unfulfilled.collection.obligations
+      @OwningCollection C list) {}
+
   // A class with no must-call method of its own.
   static class Token {
     void close() {}

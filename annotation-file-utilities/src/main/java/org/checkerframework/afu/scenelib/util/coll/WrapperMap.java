@@ -11,8 +11,6 @@ import org.checkerframework.checker.modifiability.qual.PolyShrinkable;
 import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.modifiability.qual.Ungrowable;
-import org.checkerframework.checker.mustcall.qual.NotOwning;
-import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 /**
@@ -65,7 +63,7 @@ public class WrapperMap<K, V> implements Map<K, V> {
   }
 
   @Override
-  public @NotOwning @Nullable V get(Object key) {
+  public V get(Object key) {
     return back.get(key);
   }
 
@@ -92,7 +90,7 @@ public class WrapperMap<K, V> implements Map<K, V> {
     "nullness:return" // generics lower bound problem
   })
   @SideEffectsOnly("this")
-  public @NotOwning V put(@Growable @Replaceable WrapperMap<K, V> this, K key, V value) {
+  public V put(@Growable @Replaceable WrapperMap<K, V> this, K key, V value) {
     return back.put(key, value);
   }
 

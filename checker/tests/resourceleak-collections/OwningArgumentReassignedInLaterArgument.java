@@ -2,6 +2,7 @@
 // the owning parameter receives the collection that `x` referred to before the reassignment.  The
 // call must not take ownership of `replacement`'s collection, which still has an obligation.
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import org.checkerframework.checker.collectionownership.qual.*;
@@ -29,6 +30,17 @@ class OwningArgumentReassignedInLaterArgument {
     // :: error: unfulfilled.collection.obligations
     replacement.add(new Resource());
     take(x, (x = replacement).size());
+  }
+
+  static void takeOrThrow(@OwningCollection List<Resource> list, int unused) throws IOException {
+    take(list, unused);
+  }
+
+  // A callee that throws leaves the elements of the collection it received with the caller.
+  void reassignedInLaterArgumentAndThrows() throws IOException {
+    List<Resource> x = new ArrayList<>();
+    // :: error: unfulfilled.collection.obligations
+    takeOrThrow(x, (x = new ArrayList<>()).size());
   }
 
   // `take` disposes of the resource in the collection that `x` referred to before the

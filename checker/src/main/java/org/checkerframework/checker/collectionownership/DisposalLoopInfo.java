@@ -27,7 +27,8 @@ import org.checkerframework.dataflow.cfg.node.Node;
  * iterated element's {@code @MustCall} obligations, the loop is treated as a certified disposal
  * loop.
  *
- * @param expressionTree The {@code ExpressionTree} for collection that this loop iterates over.
+ * @param collectionExpression The {@code ExpressionTree} for the collection that this loop iterates
+ *     over.
  * @param iteratedElementTree The {@code Tree} for the iterated collection element by this loop.
  * @param iteratedElementNode The CFG {@code Node} for the iterated collection element by this loop.
  * @param loopConditionTree The condition {@code Tree} for this loop.
@@ -35,11 +36,11 @@ import org.checkerframework.dataflow.cfg.node.Node;
  *     It contains no nodes; its only predecessor ends with the condition's value. Its
  *     then-successor enters the loop body, and its else-successor exits the loop.
  * @param loopBodyEntryBlock The {@code Block} that contains the start of this loop's body.
- * @param loopUpdateBlock The block that the end of the loop body flows into: the update block of an
- *     indexed for loop, or the block that evaluates the loop condition again.
+ * @param loopUpdateBlock The block that the end of the loop body flows into, which starts
+ *     evaluating the loop condition again.
  */
 public record DisposalLoopInfo(
-    ExpressionTree expressionTree,
+    ExpressionTree collectionExpression,
     Tree iteratedElementTree,
     Node iteratedElementNode,
     Tree loopConditionTree,

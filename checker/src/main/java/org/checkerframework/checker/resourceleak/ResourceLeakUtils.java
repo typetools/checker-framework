@@ -19,8 +19,6 @@ import java.util.Map;
 import java.util.Set;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
-import javax.lang.model.element.AnnotationValue;
-import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.IntersectionType;
@@ -47,7 +45,6 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclared
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersectionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.javacutil.AnnotationUtils;
-import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeSystemError;
 import org.checkerframework.javacutil.TypesUtils;
@@ -220,7 +217,7 @@ public final class ResourceLeakUtils {
   }
 
   /**
-   * Given a checker part of the resource leak ecosystem, returns the {@link
+   * Given a checker that is part of the resource leak checker hierarchy, returns the {@link
    * MustCallAnnotatedTypeFactory} in the checker hierarchy.
    *
    * @param referenceChecker the checker to retrieve the {@link MustCallAnnotatedTypeFactory} from
@@ -321,7 +318,7 @@ public final class ResourceLeakUtils {
   }
 
   /**
-   * Given a checker part of the resource leak ecosystem, returns the {@link
+   * Given a checker that is part of the resource leak checker hierarchy, returns the {@link
    * CollectionOwnershipAnnotatedTypeFactory} in the checker hierarchy.
    *
    * @param referenceChecker the checker to retrieve the {@link
@@ -348,7 +345,7 @@ public final class ResourceLeakUtils {
   }
 
   /**
-   * Given a type factory part of the resource leak ecosystem, returns the {@link
+   * Given a type factory that is part of the resource leak checker hierarchy, returns the {@link
    * CollectionOwnershipAnnotatedTypeFactory} in the checker hierarchy.
    *
    * @param referenceAtf the type factory to retrieve the {@link
@@ -385,20 +382,20 @@ public final class ResourceLeakUtils {
   }
 
   /**
-   * Returns true if the given {@link TypeMirror} is a java.util.Iterator subtype, or a type
-   * variable or intersection type that is bounded by one, such as {@code I} in {@code <I extends
-   * Iterator<Socket>>}.
+   * Returns true if the given {@link TypeMirror} is a java.lang.Iterable subtype, or a type
+   * variable or intersection type that is bounded by one, such as {@code C} in {@code <C extends
+   * List<Socket>>}.
    *
    * @param type the TypeMirror
    * @param env the processing environment
-   * @return true if type is a java.util.Iterator
+   * @return true if type is a java.lang.Iterable
    */
-  public static boolean isIterator(@Nullable TypeMirror type, ProcessingEnvironment env) {
+  public static boolean isIterable(@Nullable TypeMirror type, ProcessingEnvironment env) {
     if (type == null) {
       return false;
     }
     for (TypeMirror bound : upperBounds(type)) {
-      if (isSubtypeOf(bound, Iterator.class, env)) {
+      if (isSubtypeOf(bound, Iterable.class, env)) {
         return true;
       }
     }
@@ -566,50 +563,27 @@ public final class ResourceLeakUtils {
   }
 
   /**
-   * Safely extract the values of a given element in an {@link AnnotationMirror}. Returns the list
-   * of such values and the empty list if the element is not present.
-   *
-   * @param anno the annotation to extract values from
-   * @param element the element to access from the annotation
-   * @return the list of values of the given element in the given annotation and the empty list if
-   *     it is not present
-   */
-  public static List<String> getValuesInAnno(AnnotationMirror anno, ExecutableElement element) {
-    if (anno == null) {
-      throw new BugInCF("Annotation " + anno + " must not be null.");
-    } else {
-      AnnotationValue av = anno.getElementValues().get(element);
-      if (av == null) {
-        return new ArrayList<String>();
-      } else {
-        return AnnotationUtils.annotationValueToList(av, String.class);
-      }
-    }
-  }
-
-  /**
-   * Returns the list of mustcall obligations for the given {@code TypeMirror} upper bound (either
-   * the type variable itself if it is concrete or the upper bound if its a wildcard or generic).
-   * The upper bound of a type variable or wildcard may itself be a type variable, as for {@code T}
-   * in {@code <R extends Closeable, T extends R>}; this method uses its upper bound in turn. For a
-   * wildcard {@code ? super X}, this method uses {@code X}, as the Must Call Checker does for
-   * {@code ? super T}. For the wildcard {@code ?}, which has no bound, it returns null. The
-   * obligations of an intersection type, such as the upper bound of {@code T} in {@code <T extends
-   * Socket & Comparable<T>>}, are those of all its bounds.
+   * Returns the must-call methods of the given type, or of its bound if it is an unannotated type
+   * variable or wildcard. The upper bound of a type variable or wildcard may itself be a type
+   * variable, as for {@code T} in {@code <R extends Closeable, T extends R>}; this method uses its
+   * upper bound in turn. For a wildcard {@code ? super X}, this method uses {@code X}, as the Must
+   * Call Checker does for {@code ? super T}. For the wildcard {@code ?}, which has no bound, it
+   * returns null. The must-call methods of an intersection type, such as the upper bound of {@code
+   * T} in {@code <T extends Socket & Comparable<T>>}, are those of all its bounds.
    *
    * @param type the {@code TypeMirror}
    * @param mcAtf the {@code MustCallAnnotatedTypeFactory} to get the {@code MustCall} type
-   * @return the list of mustcall obligations for the upper bound of {@code type} or null if the
-   *     upper bound is null
+   * @return the must-call methods of {@code type}, or null if it is a wildcard with no bound
    */
-  public static @Nullable List<String> getMcValues(
+  public static @Nullable List<String> getMustCallValues(
       TypeMirror type, MustCallAnnotatedTypeFactory mcAtf) {
-    // Replace a type variable or wildcard with its upper bound, until the type is neither or is
+    // Replace a type variable or wildcard with its bound, until the type is neither or is
     // annotated, as the use `@MustCall("close") T` and the bound in `T extends @MustCall("close")
     // R` are.
     while ((type instanceof TypeVariable || type instanceof WildcardType)
         && !AnnotationUtils.containsSameByClass(type.getAnnotationMirrors(), MustCall.class)
-        && !hasManualMustCallUnknownAnno(type)) {
+        && !AnnotationUtils.containsSameByClass(
+            type.getAnnotationMirrors(), MustCallUnknown.class)) {
       if (type instanceof TypeVariable typeVariable) {
         type = typeVariable.getUpperBound();
       } else {
@@ -628,7 +602,7 @@ public final class ResourceLeakUtils {
     if (type instanceof IntersectionType intersectionType) {
       Set<String> result = new LinkedHashSet<>();
       for (TypeMirror bound : intersectionType.getBounds()) {
-        List<String> boundValues = getMcValues(bound, mcAtf);
+        List<String> boundValues = getMustCallValues(bound, mcAtf);
         if (boundValues != null) {
           result.addAll(boundValues);
         }
@@ -636,14 +610,15 @@ public final class ResourceLeakUtils {
       return new ArrayList<>(result);
     }
 
-    AnnotationMirror manualAnno =
+    AnnotationMirror explicitMustCall =
         AnnotationUtils.getAnnotationByClass(type.getAnnotationMirrors(), MustCall.class);
-    AnnotationMirror manualMcUnknownAnno =
+    AnnotationMirror explicitMustCallUnknown =
         AnnotationUtils.getAnnotationByClass(type.getAnnotationMirrors(), MustCallUnknown.class);
-    if (manualAnno != null) {
-      return getValuesInAnno(manualAnno, mcAtf.getMustCallValueElement());
+    if (explicitMustCall != null) {
+      return AnnotationUtils.getElementValueArray(
+          explicitMustCall, mcAtf.getMustCallValueElement(), String.class, Collections.emptyList());
     }
-    if (manualMcUnknownAnno != null) {
+    if (explicitMustCallUnknown != null) {
       return Collections.singletonList(CollectionOwnershipAnnotatedTypeFactory.UNKNOWN_METHOD_NAME);
     }
 
@@ -657,10 +632,15 @@ public final class ResourceLeakUtils {
     AnnotationMirror mcUnknownAnnotation =
         mcAtf.getDeclAnnotation(typeElement, MustCallUnknown.class);
     if (mcAnnotation != null) {
-      return getValuesInAnno(mcAnnotation, mcAtf.getMustCallValueElement());
+      return AnnotationUtils.getElementValueArray(
+          mcAnnotation, mcAtf.getMustCallValueElement(), String.class, Collections.emptyList());
     }
     if (imcAnnotation != null) {
-      return getValuesInAnno(imcAnnotation, mcAtf.getInheritableMustCallValueElement());
+      return AnnotationUtils.getElementValueArray(
+          imcAnnotation,
+          mcAtf.getInheritableMustCallValueElement(),
+          String.class,
+          Collections.emptyList());
     }
     if (mcUnknownAnnotation != null) {
       return Collections.singletonList(CollectionOwnershipAnnotatedTypeFactory.UNKNOWN_METHOD_NAME);
@@ -669,21 +649,20 @@ public final class ResourceLeakUtils {
   }
 
   /**
-   * Returns the list of mustcall obligations for the given {@code AnnotatedTypeMirror} upper bound
-   * (either the type variable itself if it is concrete or the upper bound if it's a wildcard or
-   * generic). The obligations of an intersection type, such as the upper bound of {@code T} in
-   * {@code <T extends Socket & Comparable<T>>}, are those of all its bounds.
+   * Returns the must-call methods of the given type, or of its upper bound if it is an unannotated
+   * type variable or wildcard. The must-call methods of an intersection type, such as the upper
+   * bound of {@code T} in {@code <T extends Socket & Comparable<T>>}, are those of all its bounds.
    *
    * @param type the {@code AnnotatedTypeMirror}
    * @param mcAtf the {@code MustCallAnnotatedTypeFactory} to get the {@code MustCall} type
-   * @return the list of mustcall obligations for the upper bound of {@code type}
+   * @return the must-call methods of {@code type}
    */
-  public static List<String> getMcValues(
+  public static List<String> getMustCallValues(
       AnnotatedTypeMirror type, MustCallAnnotatedTypeFactory mcAtf) {
     if (type instanceof AnnotatedIntersectionType) {
       // The bounds of an annotated intersection type all have the qualifier of the intersection,
       // which can omit the obligations of some bounds, so use the unannotated bounds.
-      List<String> result = getMcValues(type.getUnderlyingType(), mcAtf);
+      List<String> result = getMustCallValues(type.getUnderlyingType(), mcAtf);
       return result == null ? Collections.emptyList() : result;
     }
     List<String> result;
@@ -694,7 +673,9 @@ public final class ResourceLeakUtils {
       result =
           Collections.singletonList(CollectionOwnershipAnnotatedTypeFactory.UNKNOWN_METHOD_NAME);
     } else {
-      result = getValuesInAnno(anno, mcAtf.getMustCallValueElement());
+      result =
+          AnnotationUtils.getElementValueArray(
+              anno, mcAtf.getMustCallValueElement(), String.class, Collections.emptyList());
     }
     if (type instanceof AnnotatedTypeVariable typeVariable
         && typeVariable.getPrimaryAnnotationInHierarchy(mcAtf.TOP) == null) {
@@ -708,28 +689,10 @@ public final class ResourceLeakUtils {
       }
       if (upperBound instanceof AnnotatedIntersectionType) {
         Set<String> withBounds = new LinkedHashSet<>(result);
-        withBounds.addAll(getMcValues(upperBound, mcAtf));
+        withBounds.addAll(getMustCallValues(upperBound, mcAtf));
         result = new ArrayList<>(withBounds);
       }
     }
     return result;
-  }
-
-  /**
-   * Returns true if the passed {@code TypeMirror} has a manual {@code MustCallUnknown} annotation.
-   *
-   * @param typeMirror the {@code TypeMirror}
-   * @return true if the passed {@code TypeMirror} has a manual {@code MustCallUnknown} annotation
-   */
-  public static boolean hasManualMustCallUnknownAnno(TypeMirror typeMirror) {
-    if (typeMirror == null) {
-      return false;
-    }
-    for (AnnotationMirror paramAnno : typeMirror.getAnnotationMirrors()) {
-      if (AnnotationUtils.areSameByName(paramAnno, MustCallUnknown.class.getCanonicalName())) {
-        return true;
-      }
-    }
-    return false;
   }
 }

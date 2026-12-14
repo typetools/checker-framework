@@ -210,8 +210,8 @@ public class MustCallInference {
 
   /**
    * Creates a MustCallInference instance and runs the inference algorithm. This method is called by
-   * the {@link RLCCalledMethodsAnnotatedTypeFactory#postAnalyze} method if Whole Program Inference
-   * is enabled.
+   * the {@link CollectionOwnershipAnnotatedTypeFactory#postAnalyze} method if Whole Program
+   * Inference is enabled.
    *
    * @param resourceLeakAtf the type factory
    * @param cfg the control flow graph of the method to check
@@ -260,7 +260,7 @@ public class MustCallInference {
         // before the checking phase. However, calling
         // updateObligationsWithInvocationResult() will not have any side effects on the
         // outcome of the Resource Leak Checker. This is because the inference occurs within
-        // the postAnalyze method of the RLCCalledMethodsAnnotatedTypeFactory, once the
+        // the postAnalyze method of the CollectionOwnershipAnnotatedTypeFactory, once the
         // consistency analyzer has completed its process.  The last argument, false, prevents
         // -AcountMustCall from counting the obligations that inference tracks.
         if (node instanceof MethodInvocationNode || node instanceof ObjectCreationNode) {

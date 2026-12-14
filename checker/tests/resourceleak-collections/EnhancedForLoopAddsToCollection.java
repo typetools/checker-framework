@@ -110,6 +110,42 @@ class EnhancedForLoopAddsToCollection {
       resources = new ArrayList<>();
     }
 
+    @CreatesMustCallFor("this")
+    int addOneAndCount() {
+      resources.add(new Resource());
+      return 1;
+    }
+
+    @CreatesMustCallFor("this")
+    Integer addOneAndCountBoxed() {
+      resources.add(new Resource());
+      return 1;
+    }
+
+    // The same as disposeAndRefill, but the CFG boxes the result of the helper call.
+    @CreatesMustCallFor("this")
+    void disposeAndRefillWithBoxing() {
+      for (Resource r : resources) {
+        r.close();
+        r.flush();
+        Integer ignored = addOneAndCount();
+      }
+      // :: error: unfulfilled.collection.obligations
+      resources = new ArrayList<>();
+    }
+
+    // The same as disposeAndRefill, but the CFG unboxes the result of the helper call.
+    @CreatesMustCallFor("this")
+    void disposeAndRefillWithUnboxing() {
+      for (Resource r : resources) {
+        r.close();
+        r.flush();
+        int ignored = addOneAndCountBoxed();
+      }
+      // :: error: unfulfilled.collection.obligations
+      resources = new ArrayList<>();
+    }
+
     @CollectionFieldDestructor("resources")
     void close() {
       for (Resource r : resources) {

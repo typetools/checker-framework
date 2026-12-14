@@ -103,12 +103,12 @@ public class CollectionOwnershipVisitor
   @Override
   public Void visitMethodInvocation(MethodInvocationTree tree, Void p) {
     // Enforce source-level mutator restrictions before base type-checking.
-    enforceCreatesCollectionObligationPolicy(tree);
+    checkCreatesCollectionObligationInvocation(tree);
     return super.visitMethodInvocation(tree, p);
   }
 
   /**
-   * Enforces the mutator policy for methods annotated {@code @CreatesCollectionObligation}.
+   * Checks a call to a method annotated {@code @CreatesCollectionObligation}.
    *
    * <p>A {@code @NotOwningCollection} receiver may only accept an inserted argument that is
    * definitely non-owning at the call site. Owning receivers are allowed; RLC models any collection
@@ -116,7 +116,7 @@ public class CollectionOwnershipVisitor
    *
    * @param tree the method invocation tree
    */
-  private void enforceCreatesCollectionObligationPolicy(MethodInvocationTree tree) {
+  private void checkCreatesCollectionObligationInvocation(MethodInvocationTree tree) {
     ExecutableElement methodElement = TreeUtils.elementFromUse(tree);
     if (!atypeFactory.isCreatesCollectionObligationMethod(methodElement)) {
       return;
@@ -125,7 +125,7 @@ public class CollectionOwnershipVisitor
       return;
     }
     ExpressionTree receiverTree = TreeUtils.getReceiverTree(tree);
-    boolean receiverIsBorrowed;
+    boolean receiverIsNotOwningCollection;
     if (receiverTree == null) {
       // An implicit receiver, such as in `add(r)` within a subclass of a collection.
       AnnotatedTypeMirror receiverType = atypeFactory.getReceiverType(tree);
@@ -133,7 +133,7 @@ public class CollectionOwnershipVisitor
           || !atypeFactory.isResourceCollection(receiverType.getUnderlyingType())) {
         return;
       }
-      receiverIsBorrowed =
+      receiverIsNotOwningCollection =
           atypeFactory.getCoType(receiverType.getPrimaryAnnotations())
               == CollectionOwnershipAnnotatedTypeFactory.CollectionOwnershipType
                   .NotOwningCollection;
@@ -142,9 +142,9 @@ public class CollectionOwnershipVisitor
         return;
       }
       // Java evaluates the receiver before the arguments, so the store after the receiver
-      // determines whether it is borrowed, even if an argument reassigns the receiver variable, as
-      // in `x.add((x = y).size(), r)`.
-      receiverIsBorrowed =
+      // determines whether it is @NotOwningCollection, even if an argument reassigns the receiver
+      // variable, as in `x.add((x = y).size(), r)`.
+      receiverIsNotOwningCollection =
           getCoTypeAtTree(receiverTree, atypeFactory.getStoreAfter(receiverTree))
               == CollectionOwnershipAnnotatedTypeFactory.CollectionOwnershipType
                   .NotOwningCollection;
@@ -153,7 +153,7 @@ public class CollectionOwnershipVisitor
     // collection that the receiver variable refers to after the arguments are evaluated, so it
     // cannot handle an argument that reassigns the receiver variable, as in
     // `x.add(make((x = y).size()))`.
-    if (!receiverIsBorrowed) {
+    if (!receiverIsNotOwningCollection) {
       if (receiverTree != null && ResourceLeakUtils.isReceiverReassignedByArgument(tree)) {
         checker.reportError(
             receiverTree,
@@ -496,8 +496,7 @@ public class CollectionOwnershipVisitor
     if (fieldElement == null) {
       return;
     }
-    List<String> mustCallValues =
-        atypeFactory.getMustCallValuesOfResourceCollectionComponent(fieldTree);
+    List<String> mustCallValues = atypeFactory.getMustCallValuesOfElements(fieldTree);
 
     if (mustCallValues == null || mustCallValues.isEmpty()) {
       return;
@@ -552,7 +551,7 @@ public class CollectionOwnershipVisitor
         if (member.getKind() == ElementKind.METHOD
             && member.getSimpleName().contentEquals(mustCallMethodName)) {
           hasOverload = true;
-          if (!atypeFactory.destructsField((ExecutableElement) member, field)) {
+          if (!atypeFactory.isCollectionFieldDestructorFor((ExecutableElement) member, field)) {
             failingOverload = (ExecutableElement) member;
             break;
           }
@@ -594,7 +593,7 @@ public class CollectionOwnershipVisitor
     for (Element member : members) {
       if (member.getKind() == ElementKind.METHOD
           && member.getSimpleName().contentEquals(methodName)
-          && atypeFactory.destructsField((ExecutableElement) member, field)) {
+          && atypeFactory.isCollectionFieldDestructorFor((ExecutableElement) member, field)) {
         return true;
       }
     }
@@ -620,8 +619,7 @@ public class CollectionOwnershipVisitor
             || !atypeFactory.isOwningCollectionField(field)) {
           continue;
         }
-        List<String> mustCallValues =
-            atypeFactory.getMustCallValuesOfResourceCollectionComponent(field);
+        List<String> mustCallValues = atypeFactory.getMustCallValuesOfElements(field);
         if (mustCallValues == null || mustCallValues.isEmpty()) {
           continue;
         }
