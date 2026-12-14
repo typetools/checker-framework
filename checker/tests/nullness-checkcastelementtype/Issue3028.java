@@ -445,6 +445,15 @@ public class Issue3028 {
     ArrayList<@Nullable String>[] l2 = (ArrayList<@Nullable String>[]) a;
   }
 
+  // The elements of the array may be null, although the bounds of T are non-null.
+  @SuppressWarnings("unchecked")
+  <T extends Runnable & @NonNull Collection<@NonNull String>>
+      void intersectionUnrelatedErasureNullableTypeVariableArrayDowncast(@Nullable T[] a) {
+    // :: warning: [cast.unsafe]
+    @NonNull ArrayList<@NonNull String>[] l = (@NonNull ArrayList<@NonNull String>[]) a;
+    @Nullable ArrayList<@NonNull String>[] l2 = (@Nullable ArrayList<@NonNull String>[]) a;
+  }
+
   // An upcast.  The second bound of T, a generic interface, must be compared with the cast type.
   <T extends Serializable & Collection<@Nullable String>>
       void intersectionSecondBoundTypeVariableArrayUpcast(T[] a) {
@@ -751,6 +760,25 @@ public class Issue3028 {
       View<List<Outer<@Nullable String>.Inner>> v) {
     // :: warning: [cast.unsafe]
     ListEnclosing<@NonNull String> l = (ListEnclosing<@NonNull String>) v;
+  }
+
+  @Covariant({0, 1})
+  static class CovariantOuter2<A, B> {
+    class Inner {}
+  }
+
+  interface FixedFirstEnclosing<T> extends View<CovariantOuter2<@NonNull String, T>.Inner> {}
+
+  // The declaration fixes the first type argument of CovariantOuter2, so a value of type
+  // `View<CovariantOuter2<@Nullable String, @NonNull String>.Inner>` that is a FixedFirstEnclosing
+  // is a `FixedFirstEnclosing<@NonNull String>`.  The second type argument of CovariantOuter2 still
+  // constrains T.
+  void covariantEnclosingDowncastFixedByDeclaration(
+      View<CovariantOuter2<@Nullable String, @NonNull String>.Inner> v,
+      View<CovariantOuter2<@NonNull String, @Nullable String>.Inner> v2) {
+    Object o = (FixedFirstEnclosing<@NonNull String>) v;
+    // :: warning: [cast.unsafe]
+    Object o2 = (FixedFirstEnclosing<@NonNull String>) v2;
   }
 
   // The invariant second type argument of View2 determines T, so every Both that is a

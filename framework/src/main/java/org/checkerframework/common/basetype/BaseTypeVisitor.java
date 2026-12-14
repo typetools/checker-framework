@@ -4179,7 +4179,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Returns the annotated analogue of {@link #uncheckedCastSources}: this method replaces a type
    * variable by its upper bound, an intersection by its bounds, and an array by arrays of the
-   * results for its component type, which keep the primary qualifiers of the array. For example, if
+   * results for its component type, which keep the primary qualifiers of the array. The bounds that
+   * replace a type variable or an intersection get its primary qualifiers. For example, if
    * {@code type} is {@code T[]} where {@code T extends Runnable & Collection<@Nullable String>},
    * the result is {@code Runnable[]} and {@code Collection<@Nullable String>[]}.
    *
@@ -4191,14 +4192,18 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     switch (type.getKind()) {
       case TYPEVAR -> {
         // Java forbids cyclic type variable bounds, so this recursion terminates.
-        return annotatedArrayCastSources(((AnnotatedTypeVariable) type).getUpperBound());
+        return withPrimaryAnnotations(
+            annotatedArrayCastSources(((AnnotatedTypeVariable) type).getUpperBound()),
+            type.getPrimaryAnnotations());
       }
       case INTERSECTION -> {
         List<AnnotatedTypeMirror> result = new ArrayList<>();
         for (AnnotatedTypeMirror bound : ((AnnotatedIntersectionType) type).getBounds()) {
           result.addAll(annotatedArrayCastSources(bound));
         }
-        return result;
+        // The qualifiers of the intersection, such as the use-site qualifiers of a type variable
+        // whose upper bound it is, apply to each bound.
+        return withPrimaryAnnotations(result, type.getPrimaryAnnotations());
       }
       case ARRAY -> {
         AnnotatedArrayType arrayType = (AnnotatedArrayType) type;
@@ -4219,6 +4224,31 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         return Collections.singletonList(type);
       }
     }
+  }
+
+  /**
+   * Returns copies of {@code types} whose primary annotations are replaced by {@code annos}, in
+   * each hierarchy that {@code annos} has an annotation in. For example, if {@code T extends
+   * Runnable & @NonNull Collection<@NonNull String>}, the sources of {@code @Nullable T} are
+   * {@code @Nullable Runnable} and {@code @Nullable Collection<@NonNull String>}.
+   *
+   * @param types the types to copy; none is a type variable or an intersection
+   * @param annos the annotations to apply to each of {@code types}
+   * @return copies of {@code types} with the primary annotations {@code annos}, or {@code types}
+   *     itself if {@code annos} is empty
+   */
+  private static List<AnnotatedTypeMirror> withPrimaryAnnotations(
+      List<AnnotatedTypeMirror> types, AnnotationMirrorSet annos) {
+    if (annos.isEmpty()) {
+      return types;
+    }
+    List<AnnotatedTypeMirror> result = new ArrayList<>(types.size());
+    for (AnnotatedTypeMirror type : types) {
+      AnnotatedTypeMirror copy = type.shallowCopy();
+      copy.replaceAnnotations(annos);
+      result.add(copy);
+    }
+    return result;
   }
 
   /**
@@ -5276,8 +5306,19 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
                     || (covariantComparison == CovariantTypeArgumentComparison.UPPER_BOUND
                         && isWidenedByCovariantCastTypeParameters(
                             genericLevel, i, covariantCastTypeParameters)));
+        AnnotatedTypeMirror exprArg = exprArgs.get(i);
+        if (covariantComparison == CovariantTypeArgumentComparison.UPPER_BOUND
+            && covariantArgIndexes.contains(i)
+            && genericArgs != null
+            && i < genericArgs.size()) {
+          // Every value of the class of the cast has the parts of this type argument that the
+          // declaration fixes, as O.A is in `interface Child<T> extends V<O<@NonNull String,
+          // T>.I>`, so compare only the other parts, such as O.B.  The expression's covariant type
+          // argument is only an upper bound on the value's.
+          exprArg = withDeclarationFixedParts(exprArg, castArgs.get(i), genericArgs.get(i));
+        }
         if (!areNestedEnclosingTypeArgumentsCompatible(
-            exprArgs.get(i), castArgs.get(i), isSubtypeTest, history)) {
+            exprArg, castArgs.get(i), isSubtypeTest, history)) {
           return false;
         }
       }
@@ -5310,6 +5351,105 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
     }
     return true;
+  }
+
+  /**
+   * Returns {@code exprPart}, with each part that {@code genericPart} fixes replaced by the
+   * corresponding part of {@code castPart}. A part of {@code genericPart} that mentions no type
+   * variable is fixed by the declaration of the class of the cast: every value of the class has
+   * that part. For example, if {@code exprPart} is {@code O<@Nullable String, @NonNull String>.I},
+   * {@code castPart} is {@code O<@NonNull String, @NonNull String>.I}, and {@code genericPart} is
+   * {@code O<@NonNull String, T>.I}, then the result is {@code O<@NonNull String, @NonNull
+   * String>.I}. This method examines the type arguments of declared types, including those of
+   * their enclosing types, and the component types of arrays. It does not modify its arguments.
+   *
+   * @param exprPart a covariant type argument of the type of the casted expression, or a part of
+   *     one
+   * @param castPart the corresponding type argument, or part of one, of the type of the cast
+   * @param genericPart the corresponding type argument, or part of one, of the result of {@link
+   *     #genericCastTypeAsSuper}
+   * @return {@code exprPart}, with each part that {@code genericPart} fixes replaced by the
+   *     corresponding part of {@code castPart}
+   */
+  private AnnotatedTypeMirror withDeclarationFixedParts(
+      AnnotatedTypeMirror exprPart, AnnotatedTypeMirror castPart, TypeMirror genericPart) {
+    if (exprPart.getKind() != castPart.getKind()
+        || !types.isSameType(
+            types.erasure(exprPart.getUnderlyingType()),
+            types.erasure(castPart.getUnderlyingType()))) {
+      return exprPart;
+    }
+    if (!containsTypeVariable(genericPart)) {
+      return castPart;
+    }
+    switch (exprPart.getKind()) {
+      case ARRAY -> {
+        if (genericPart.getKind() != TypeKind.ARRAY) {
+          return exprPart;
+        }
+        AnnotatedArrayType exprArray = (AnnotatedArrayType) exprPart;
+        AnnotatedTypeMirror exprComponent = exprArray.getComponentType();
+        AnnotatedTypeMirror newComponent =
+            withDeclarationFixedParts(
+                exprComponent,
+                ((AnnotatedArrayType) castPart).getComponentType(),
+                ((ArrayType) genericPart).getComponentType());
+        if (newComponent == exprComponent) {
+          return exprPart;
+        }
+        AnnotatedArrayType result = exprArray.shallowCopy();
+        result.setComponentType(newComponent);
+        return result;
+      }
+      case DECLARED -> {
+        if (genericPart.getKind() != TypeKind.DECLARED) {
+          return exprPart;
+        }
+        AnnotatedDeclaredType exprDeclared = (AnnotatedDeclaredType) exprPart;
+        AnnotatedDeclaredType castDeclared = (AnnotatedDeclaredType) castPart;
+        DeclaredType genericDeclared = (DeclaredType) genericPart;
+        if (exprDeclared.isUnderlyingTypeRaw() || castDeclared.isUnderlyingTypeRaw()) {
+          return exprPart;
+        }
+        boolean changed = false;
+        List<AnnotatedTypeMirror> exprArgs = exprDeclared.getTypeArguments();
+        List<AnnotatedTypeMirror> castArgs = castDeclared.getTypeArguments();
+        List<? extends TypeMirror> genericArgs = genericDeclared.getTypeArguments();
+        List<AnnotatedTypeMirror> newArgs = new ArrayList<>(exprArgs);
+        if (exprArgs.size() == castArgs.size() && exprArgs.size() == genericArgs.size()) {
+          for (int i = 0; i < exprArgs.size(); i++) {
+            AnnotatedTypeMirror newArg =
+                withDeclarationFixedParts(exprArgs.get(i), castArgs.get(i), genericArgs.get(i));
+            if (newArg != exprArgs.get(i)) {
+              newArgs.set(i, newArg);
+              changed = true;
+            }
+          }
+        }
+        AnnotatedDeclaredType exprEnclosing = exprDeclared.getEnclosingType();
+        AnnotatedDeclaredType castEnclosing = castDeclared.getEnclosingType();
+        AnnotatedDeclaredType newEnclosing = exprEnclosing;
+        if (exprEnclosing != null
+            && castEnclosing != null
+            && genericDeclared.getEnclosingType().getKind() == TypeKind.DECLARED) {
+          newEnclosing =
+              (AnnotatedDeclaredType)
+                  withDeclarationFixedParts(
+                      exprEnclosing, castEnclosing, genericDeclared.getEnclosingType());
+          changed |= newEnclosing != exprEnclosing;
+        }
+        if (!changed) {
+          return exprPart;
+        }
+        AnnotatedDeclaredType result = exprDeclared.shallowCopy();
+        result.setTypeArguments(newArgs);
+        result.setEnclosingType(newEnclosing);
+        return result;
+      }
+      default -> {
+        return exprPart;
+      }
+    }
   }
 
   /**
