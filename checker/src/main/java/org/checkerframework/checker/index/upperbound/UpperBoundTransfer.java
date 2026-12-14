@@ -1,5 +1,6 @@
 package org.checkerframework.checker.index.upperbound;
 
+import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
@@ -494,15 +495,17 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // In a `double` comparison, an expression whose value was rounded to a `float` to compute
       // the value of `smaller`, such as `i` in `limit > (f = i)`, does not have the compared value,
       // but `larger` was not rounded to a `float`.  If `limit` is 16777216.5, then `limit > (f =
-      // i)` is true for `i` equal to 16777217, because `f` is 16777216.0f.  A `float` expression
-      // has
-      // the compared value, because converting a `float` to a `double` is exact.
+      // i)` is true for `i` equal to 16777217, because `f` is 16777216.0f.  A floating-point
+      // expression has the compared value:  converting a `float` to a `double` is exact, and a
+      // `double` expression that `nodesWithValueOf(smaller)` returns, such as `d` in `a.length >
+      // (d = (f = n))`, holds the value after the rounding.  Java converts a `double` to a `float`
+      // implicitly only in a compound assignment such as `f += d`, and nodesWithValueOf omits its
+      // right-hand side `f + d`, which reads `f`.
       boolean smallerMightBeRoundedToFloat =
           isDoubleComparison(larger, smaller) && mightBeRoundedToFloat(smaller);
       for (Node internal : nodesWithValueOf(smaller)) {
         JavaExpression expr = JavaExpression.fromNode(internal);
-        if (smallerMightBeRoundedToFloat
-            && TypeKindUtils.primitiveOrBoxedToTypeKind(expr.getType()) != TypeKind.FLOAT) {
+        if (smallerMightBeRoundedToFloat && !TypesUtils.isFloatingPoint(expr.getType())) {
           continue;
         }
         UBQualifier bound =
@@ -662,7 +665,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * a.length} for {@code (i = a.length - reset())}, and returns {@code flag} for {@code (flag ? x :
    * y)}. A conditional expression's condition does not contribute to the conditional expression's
    * qualifier, but the condition is evaluated before either branch, so the writes after the
-   * condition include the writes after each branch.
+   * condition include the writes after each branch. Does not look through a comparison, such as
+   * {@code p == q} in {@code (p == q ? x : y)}: the writes that matter after an operand of a
+   * comparison end when that comparison completes, so they would omit the writes after the
+   * conditional expression.
    *
    * <p>Also looks through a call to a method whose return type has a polymorphic qualifier to the
    * call's receiver, or to its first argument if the receiver is implicit (as for {@code this} or
@@ -702,6 +708,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         node = narrowing.getOperand();
       } else if (node instanceof UnaryOperationNode unary) {
         node = unary.getOperand();
+      } else if (node instanceof BinaryOperationNode
+          && node.getTree() instanceof BinaryTree binaryTree
+          && TreeUtils.isBinaryComparison(binaryTree)) {
+        // A comparison is the boundary of the writes that mayChangeBeforeComparisonCompletes
+        // considers, so the writes after an operand of `p == q` would omit the writes of the
+        // enclosing expressions, such as `clear()` in `(p == q ? a.length : 0) > (i = clear())`.
+        // A comparison's value is boolean, so no qualifier is computed from its operands.
+        return node;
       } else if (node instanceof BinaryOperationNode binary) {
         node = binary.getLeftOperand();
       } else if (node instanceof TernaryExpressionNode ternary) {

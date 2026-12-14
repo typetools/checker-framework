@@ -20,7 +20,7 @@ import org.checkerframework.framework.flow.CFAnalysis;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
-import org.checkerframework.javacutil.TypeKindUtils;
+import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
 
 /**
@@ -151,16 +151,19 @@ public class LessThanTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Inserts the given annotation for each expression of type {@code float} (or {@code Float}) that
-   * has the value of {@code node} when the comparison that contains {@code node} completes. {@code
-   * node} is an operand of a {@code double} comparison whose value might have been rounded to a
-   * {@code float} (see {@link #mightBeRoundedToFloat}). The comparison does not imply the fact for
-   * an expression whose value was rounded to a {@code float} to compute the value of {@code node}:
-   * the other operand is not rounded to a {@code float}. If the {@code double} {@code limit} is
-   * 33554432.5 and the {@code int} {@code n} is 33554433, then {@code limit > (f = n)} is true,
-   * because {@code f} is 33554432.0f, but {@code n} is not less than {@code limit}. A {@code float}
-   * expression has the compared value, because converting a {@code float} to a {@code double} is
-   * exact.
+   * Inserts the given annotation for each floating-point expression that has the value of {@code
+   * node} when the comparison that contains {@code node} completes. {@code node} is an operand of a
+   * {@code double} comparison whose value might have been rounded to a {@code float} (see {@link
+   * #mightBeRoundedToFloat}). The comparison does not imply the fact for an expression whose value
+   * was rounded to a {@code float} to compute the value of {@code node}: the other operand is not
+   * rounded to a {@code float}. If the {@code double} {@code limit} is 33554432.5 and the {@code
+   * int} {@code n} is 33554433, then {@code limit > (f = n)} is true, because {@code f} is
+   * 33554432.0f, but {@code n} is not less than {@code limit}. A floating-point expression has the
+   * compared value: converting a {@code float} to a {@code double} is exact, and a {@code double}
+   * expression that {@link #nodesWithValueOf} returns, such as {@code d} in {@code limit > (d =
+   * f)}, holds the value after the rounding. Java converts a {@code double} to a {@code float}
+   * implicitly only in a compound assignment such as {@code f += d}, and {@link #nodesWithValueOf}
+   * omits its right-hand side {@code f + d}, which reads {@code f}.
    *
    * @param store the store to modify
    * @param node an operand of a {@code double} comparison whose value might have been rounded to a
@@ -170,7 +173,7 @@ public class LessThanTransfer extends IndexAbstractTransfer {
   private void insertValueForUnroundedNodes(CFStore store, Node node, AnnotationMirror anno) {
     for (Node internal : nodesWithValueOf(node)) {
       JavaExpression expr = JavaExpression.fromNode(internal);
-      if (TypeKindUtils.primitiveOrBoxedToTypeKind(expr.getType()) == TypeKind.FLOAT) {
+      if (TypesUtils.isFloatingPoint(expr.getType())) {
         store.insertValue(expr, anno);
       }
     }

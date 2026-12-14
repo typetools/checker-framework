@@ -105,6 +105,31 @@ public class AssignmentInComparison {
     }
   }
 
+  // The condition of the conditional expression is a comparison, but the right operand of the outer
+  // comparison still reassigns `arr` after the left operand reads `arr.length`.
+  void otherOperandReassignsComparedSequenceNestedComparison(Object p, Object q) {
+    int i;
+    if ((p == q ? arr.length : arr.length) > (i = clearArr())) {
+      // :: error: [array.access.unsafe.high.range]
+      int value = arr[i];
+    }
+  }
+
+  void otherOperandReassignsComparedSequenceSimpleCondition(boolean flag) {
+    int i;
+    if ((flag ? arr.length : arr.length) > (i = clearArr())) {
+      // :: error: [array.access.unsafe.high.range]
+      int value = arr[i];
+    }
+  }
+
+  void nestedComparisonUnchangedSequence(Object p, Object q, @NonNegative int j) {
+    int i;
+    if ((p == q ? arr.length : arr.length) > (i = j)) {
+      int value = arr[i];
+    }
+  }
+
   // The right operand reassigns `limit`.  The compared value of `limit` is `a.length`, and the
   // right operand does not reassign `a`, so `i < a.length` does hold.
   static void otherOperandReassignsLargerOperand(int[] a, @NonNegative int i) {
@@ -254,6 +279,17 @@ public class AssignmentInComparison {
     if (limit > (f = n)) {
       // :: error: [assignment]
       @LessThan("limit") int x = n;
+    }
+  }
+
+  // `d` holds the value after rounding `n` to a float, which is the compared value.  `n` does not.
+  static void doubleTargetOfRoundedIntUpperBound(int[] a, int n) {
+    double d;
+    float f;
+    if (a.length > (d = (f = n))) {
+      @LTEqLengthOf("a") int x = (int) d;
+      // :: error: [assignment]
+      @LTLengthOf("a") int y = n;
     }
   }
 
