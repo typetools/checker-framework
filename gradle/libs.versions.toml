@@ -8,7 +8,7 @@ errorprone-version = "2.53.0"
 
 junit-junit = "4.13.2"
 
-jgit-version = "7.8.1.202611041320-r"
+jgit-version = "8.0.0.202612020050-r"
 
 [libraries]
 
