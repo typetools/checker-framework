@@ -53,6 +53,65 @@ public class StartsEndsWith {
     }
   }
 
+  // Each call to next() might return a different string, so startsWith() does not refine.
+  String nondeterministicReceiver(java.util.Iterator<String> itor) {
+    if (itor.next().startsWith(prefix)) {
+      // :: error: [argument]
+      return itor.next().substring(prefix.length());
+    } else {
+      return "";
+    }
+  }
+
+  // Each call to next() might return a different string, so endsWith() does not refine.
+  String nondeterministicReceiverEndsWith(java.util.Iterator<String> itor) {
+    if (itor.next().endsWith(prefix)) {
+      // :: error: [argument]
+      return itor.next().substring(prefix.length());
+    } else {
+      return "";
+    }
+  }
+
+  // toString() is deterministic, but its receiver is not.
+  String nondeterministicNestedReceiver(java.util.Iterator<String> itor) {
+    if (itor.next().toString().startsWith(prefix)) {
+      // :: error: [argument]
+      return itor.next().toString().substring(prefix.length());
+    } else {
+      return "";
+    }
+  }
+
+  // intern() is deterministic, but its receiver is not.
+  String nondeterministicNestedReceiverEndsWith(java.util.Iterator<String> itor) {
+    if (itor.next().intern().endsWith(prefix)) {
+      // :: error: [argument]
+      return itor.next().intern().substring(prefix.length());
+    } else {
+      return "";
+    }
+  }
+
+  // Each call to trim() might return a different string, but all such strings are equal.
+  String staticallyExecutableReceiver(String s) {
+    if (s.trim().startsWith(prefix)) {
+      return s.trim().substring(prefix.length());
+    } else {
+      return "";
+    }
+  }
+
+  // Each call to next() might return a different string, so the argument's length is not refined.
+  String nondeterministicArgument(String s, java.util.Iterator<String> itor) {
+    if (s.startsWith(itor.next())) {
+      // :: error: [argument]
+      return s.substring(itor.next().length());
+    } else {
+      return "";
+    }
+  }
+
   // This particular test is here rather than in the framework tests because it depends on purity
   // annotations for these particular JDK methods.
   static void refineStartsConditional(String str, String prefix) {
