@@ -213,6 +213,18 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  // `copy < limit` does not imply `copy + 1 <= limit` if `limit` is fractional.  If `limit` is 9.5,
+  // `i` is 9, and `a.length` is 10, then `limit > (copy = i)` is true, but `copy + 1` is not less
+  // than `a.length`.
+  void greaterThanFractionalParameter(int[] a, @LTLengthOf("#1") double limit, int i) {
+    int copy;
+    if (limit > (copy = i)) {
+      @LTLengthOf("a") int j = copy;
+      // :: error: (assignment)
+      @LTLengthOf(value = "a", offset = "1") int k = copy;
+    }
+  }
+
   void greaterThanInt(int[] a, @LTLengthOf("#1") int limit, int i) {
     if (limit > i) {
       @LTLengthOf(value = "a", offset = "1") int k = i;

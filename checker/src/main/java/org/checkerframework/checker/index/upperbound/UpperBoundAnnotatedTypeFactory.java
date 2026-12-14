@@ -21,6 +21,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.index.BaseAnnotatedTypeFactoryForIndexChecker;
 import org.checkerframework.checker.index.IndexChecker;
@@ -1289,31 +1290,63 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
     return ltlQualifier.convertToAnnotation(processingEnv);
   }
 
+  /**
+   * Returns the upper bound qualifier that the {@code @LessThan} type of the given tree implies,
+   * using the fact that the value of the tree is less than each expression in that type. If both
+   * the tree and an expression are integral, then the tree's value plus 1 is at most the
+   * expression's value.
+   *
+   * @param tree an expression
+   * @param treePath the path to {@code tree}
+   * @return the upper bound qualifier that the {@code @LessThan} type of {@code tree} implies, or
+   *     null if there is none
+   */
   @Nullable UBQualifier fromLessThan(ExpressionTree tree, TreePath treePath) {
     List<String> lessThanExpressions =
         getLessThanAnnotatedTypeFactory().getLessThanExpressions(tree);
     if (lessThanExpressions == null) {
       return null;
     }
-    UBQualifier ubQualifier = fromLessThanOrEqual(tree, treePath, lessThanExpressions);
-    if (ubQualifier != null) {
-      return ubQualifier.plusOffset(1);
-    }
-    return null;
+    return fromLessThanOrEqual(tree, treePath, lessThanExpressions, true);
   }
 
+  /**
+   * Returns the upper bound qualifier that the {@code @LessThan} type of the given tree implies,
+   * using only the fact that the value of the tree is at most each expression in that type.
+   *
+   * @param tree an expression
+   * @param treePath the path to {@code tree}
+   * @return the upper bound qualifier that the {@code @LessThan} type of {@code tree} implies, or
+   *     null if there is none
+   */
   @Nullable UBQualifier fromLessThanOrEqual(ExpressionTree tree, TreePath treePath) {
     List<String> lessThanExpressions =
         getLessThanAnnotatedTypeFactory().getLessThanExpressions(tree);
     if (lessThanExpressions == null) {
       return null;
     }
-    UBQualifier ubQualifier = fromLessThanOrEqual(tree, treePath, lessThanExpressions);
-    return ubQualifier;
+    return fromLessThanOrEqual(tree, treePath, lessThanExpressions, false);
   }
 
+  /**
+   * Returns the upper bound qualifier that the given expressions, each of which the value of the
+   * given tree is less than, imply for the tree.
+   *
+   * @param tree an expression
+   * @param treePath the path to {@code tree}
+   * @param lessThanExpressions expressions that the value of {@code tree} is less than
+   * @param strict if true, use the fact that the value of {@code tree} plus 1 is at most the value
+   *     of each integral expression, if {@code tree} is integral; if false, use only the fact that
+   *     the value of {@code tree} is at most the value of each expression
+   * @return the upper bound qualifier that {@code lessThanExpressions} imply for {@code tree}, or
+   *     null if there is none
+   */
   private @Nullable UBQualifier fromLessThanOrEqual(
-      Tree tree, TreePath treePath, List<String> lessThanExpressions) {
+      Tree tree, TreePath treePath, List<String> lessThanExpressions, boolean strict) {
+    // `x < y` implies `x + 1 <= y` only if both are integral.  If `limit` is a `double` whose value
+    // is 9.5 and whose type is @LTLengthOf("a"), `j` is 9, and `a.length` is 10, then `j < limit`,
+    // but `j + 1` is not less than `a.length`.
+    boolean stepTreeValue = strict && isIntegralType(TreeUtils.typeOf(tree));
     UBQualifier ubQualifier = null;
     for (String expression : lessThanExpressions) {
       JavaExpressionAndOffset exprAndOffset;
@@ -1356,10 +1389,14 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
         }
         UBQualifier newUBQ =
             UBQualifier.createUBQualifier(anno, negateConstant(offset), (IndexChecker) checker);
-        if (newUBQ.isLiteral()) {
+        if (!newUBQ.isLessThanLengthQualifier()) {
           // A literal qualifier denotes the exact value of je, not an upper bound on the value of
-          // tree. For example, y <= five does not imply that y is 5.
+          // tree. For example, y <= five does not imply that y is 5.  Likewise, a polymorphic
+          // qualifier might be instantiated with a literal qualifier.
           continue;
+        }
+        if (stepTreeValue && isIntegralType(je.getType())) {
+          newUBQ = newUBQ.plusOffset(1);
         }
         if (ubQualifier == null) {
           ubQualifier = newUBQ;
@@ -1369,5 +1406,24 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
       }
     }
     return ubQualifier;
+  }
+
+  /**
+   * Returns true if every value of the given type is integral: if the type is an integral primitive
+   * type, its boxed type, or a type variable whose upper bound is such a type.
+   *
+   * @param type a type
+   * @return true if every value of {@code type} is integral
+   */
+  private static boolean isIntegralType(@Nullable TypeMirror type) {
+    if (type == null) {
+      return false;
+    } else if (TypesUtils.isIntegralPrimitiveOrBoxed(type)) {
+      return true;
+    } else if (type instanceof TypeVariable typeVariable) {
+      return isIntegralType(typeVariable.getUpperBound());
+    } else {
+      return false;
+    }
   }
 }
