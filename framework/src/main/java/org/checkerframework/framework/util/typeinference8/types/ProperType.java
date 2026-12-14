@@ -83,8 +83,28 @@ public class ProperType extends AbstractType {
    * {@link #originVariables} has changed since this type was found to be up to date, so {@link
    * #type} may hold an instantiation that is no longer current. {@link #applyInstantiations} then
    * applies the current instantiations to {@link #origin} again.
+   *
+   * <p>It is {@link #NOT_UP_TO_DATE} if this type was made from a stale instantiation; see {@link
+   * #refresh}.
    */
   private long upToDateVersion;
+
+  /**
+   * A value of {@link #upToDateVersion} that no value of {@link #instantiationVersion} equals, for
+   * a type that is not known to be up to date for any version.
+   */
+  private static final long NOT_UP_TO_DATE = -1;
+
+  /**
+   * The types whose {@link #applyInstantiations} returned the type itself, without bringing it up
+   * to date, because it was already bringing that type up to date, during the calls of {@link
+   * #refresh} in progress. Each call of {@link #refresh} examines the elements added during it.
+   * Cleared when no call of {@link #refresh} is in progress.
+   */
+  private static final List<ProperType> staleReentrantReads = new ArrayList<>();
+
+  /** The number of calls of {@link #refresh} in progress. */
+  private static int refreshDepth = 0;
 
   /**
    * A <em>part</em> of a type is a type nested in it one level down: for example, {@code B<C>} is a
@@ -994,16 +1014,29 @@ public class ProperType extends AbstractType {
   @Override
   public ProperType applyInstantiations() {
     InferenceType origin = this.origin;
-    if (origin == null || refreshing || instantiationVersion(originVariables) == upToDateVersion) {
+    if (origin == null) {
       return this;
     }
-    // An F-bounded variable's instantiation can contain the variable itself, so applying
-    // instantiations to `origin` can call this method on this type again.
+    if (refreshing) {
+      // An F-bounded variable's instantiation can contain the variable itself, so applying
+      // instantiations to `origin` can call this method on this type again.  This type has not
+      // yet been brought up to date, so record that a stale type was read.
+      staleReentrantReads.add(this);
+      return this;
+    }
+    if (instantiationVersion(originVariables) == upToDateVersion) {
+      return this;
+    }
     refreshing = true;
+    refreshDepth++;
     try {
       return refresh(origin);
     } finally {
       refreshing = false;
+      refreshDepth--;
+      if (refreshDepth == 0) {
+        staleReentrantReads.clear();
+      }
     }
   }
 
@@ -1012,11 +1045,28 @@ public class ProperType extends AbstractType {
    * annotations, or this type if that result is the same as this type. See {@link
    * #applyInstantiations}.
    *
+   * <p>Applying instantiations to {@code origin} can read a type that is itself being brought up to
+   * date, which supplies its stale annotations (see {@link #staleReentrantReads}). If it read a
+   * type other than this one, then the result is not recorded as up to date, so that a later call
+   * of {@link #applyInstantiations} brings it up to date again; otherwise, a type made from the
+   * stale annotations would be recorded as reflecting the current instantiations.
+   *
    * @param origin the origin of this type
    * @return {@code origin} with the current instantiations applied, or this type
    */
+  @SuppressWarnings("interning:not.interned") // Checking for exact object.
   private ProperType refresh(InferenceType origin) {
+    int firstRead = staleReentrantReads.size();
     AbstractType result = origin.applyInstantiations();
+    boolean readThisStale = false;
+    boolean readOtherStale = false;
+    for (int i = firstRead; i < staleReentrantReads.size(); i++) {
+      if (staleReentrantReads.get(i) == this) {
+        readThisStale = true;
+      } else {
+        readOtherStale = true;
+      }
+    }
     if (!result.isProper()) {
       return this;
     }
@@ -1043,16 +1093,28 @@ public class ProperType extends AbstractType {
       // returned this type there, unchanged.  The result equals this type, so this type is a fixed
       // point: applying the instantiations again, with this type in place of itself, gives this
       // type again.  So the result is up to date even then.
-      upToDateVersion = instantiationVersion(originVariables);
+      //
+      // If it reached another type that was being brought up to date, though, then the result was
+      // made from that type's stale annotations, so it is not recorded as up to date.
+      if (!readOtherStale) {
+        upToDateVersion = instantiationVersion(originVariables);
+      }
       return this;
     }
-    return new ProperType(
-        resultATM,
-        qualifierVars,
-        context,
-        ignoreAnnotations,
-        properResult.origin,
-        properResult.originVariables);
+    ProperType refreshed =
+        new ProperType(
+            resultATM,
+            qualifierVars,
+            context,
+            ignoreAnnotations,
+            properResult.origin,
+            properResult.originVariables);
+    if (readThisStale || readOtherStale) {
+      // The result was made from stale annotations; it differs from this type, so even this
+      // type's own stale annotations need not be a fixed point.
+      refreshed.upToDateVersion = NOT_UP_TO_DATE;
+    }
+    return refreshed;
   }
 
   /**

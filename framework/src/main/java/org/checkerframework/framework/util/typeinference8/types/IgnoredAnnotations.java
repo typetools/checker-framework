@@ -819,6 +819,12 @@ final class IgnoredAnnotations {
    * <p>Unlike a comparison by the type hierarchy, this compares the positions in enclosing types,
    * such as the type argument {@code A} of {@code Outer<A>.Inner<B>}.
    *
+   * <p>A bound of an intersection type corresponds only to the bound of the other intersection type
+   * that has the same erasure (see {@link SameErasureBoundsTest}): the two types have the same Java
+   * type, so those two bounds are the same position. For example, in two copies of {@code
+   * Child<@NonNull String> & Parent<@Nullable String>}, where {@code Child<X> extends Parent<X>},
+   * the {@code Child} bound of one copy is not compared with the {@code Parent} bound of the other.
+   *
    * @param atm1 a type
    * @param atm2 a type with the same Java type as {@code atm1}
    * @param qh the qualifier hierarchy
@@ -828,9 +834,7 @@ final class IgnoredAnnotations {
    */
   static boolean samePrimaryAnnotationsAtEveryPosition(
       AnnotatedTypeMirror atm1, AnnotatedTypeMirror atm2, QualifierHierarchy qh, Types types) {
-    return allCorrespondingPositionsMatch(
-        atm1,
-        atm2,
+    SameErasureBoundsTest samePrimaryAnnotations =
         (a1, a2, unwrapped1, unwrapped2) -> {
           AnnotationMirrorSet annos1 = a1.getPrimaryAnnotations();
           AnnotationMirrorSet annos2 = a2.getPrimaryAnnotations();
@@ -850,9 +854,18 @@ final class IgnoredAnnotations {
             }
           }
           return true;
-        },
-        types);
+        };
+    return allCorrespondingPositionsMatch(atm1, atm2, samePrimaryAnnotations, types);
   }
+
+  /**
+   * A {@link PositionTest} for which, where both types are intersection types, a bound of one
+   * corresponds only to the bound of the other with the same erasure, rather than to each bound of
+   * the other whose positions can correspond to it (see {@link #allCorrespondingPositionsMatch}).
+   * Use it to compare two types with the same Java type position by position.
+   */
+  @FunctionalInterface
+  private interface SameErasureBoundsTest extends PositionTest {}
 
   /**
    * Returns the supertype of {@code type} whose class is that of {@code superType} (see {@link
@@ -2026,7 +2039,8 @@ final class IgnoredAnnotations {
    *       Parent<List<@B String>>}, {@code @A String} corresponds to {@code @B String}.
    *   <li>Where both types are intersection types, each bound of one corresponds to each bound of
    *       the other whose positions can correspond to it (see {@link #positionsCanCorrespond}),
-   *       wherever the two appear in the lists of bounds. For example, in {@code Child<@A String> &
+   *       wherever the two appear in the lists of bounds; or, if the test is a {@link
+   *       SameErasureBoundsTest}, only to each bound of the other with the same erasure. For example, in {@code Child<@A String> &
    *       I} and {@code I & J & Parent<@B String>}, where {@code Child<X> extends Parent<X>}, the
    *       two bounds {@code I} correspond, and {@code @A String} corresponds to {@code @B String}.
    * </ul>
@@ -2185,8 +2199,14 @@ final class IgnoredAnnotations {
       case INTERSECTION -> {
         for (AnnotatedTypeMirror bound1 : ((AnnotatedIntersectionType) atm1).getBounds()) {
           for (AnnotatedTypeMirror bound2 : ((AnnotatedIntersectionType) atm2).getBounds()) {
-            if (positionsCanCorrespond(
-                    bound1.getUnderlyingType(), bound2.getUnderlyingType(), types)
+            boolean boundsCorrespond =
+                test instanceof SameErasureBoundsTest
+                    ? types.isSameType(
+                        types.erasure(bound1.getUnderlyingType()),
+                        types.erasure(bound2.getUnderlyingType()))
+                    : positionsCanCorrespond(
+                        bound1.getUnderlyingType(), bound2.getUnderlyingType(), types);
+            if (boundsCorrespond
                 && !allCorrespondingPositionsMatch(bound1, bound2, test, visitedWildcards, types)) {
               return false;
             }

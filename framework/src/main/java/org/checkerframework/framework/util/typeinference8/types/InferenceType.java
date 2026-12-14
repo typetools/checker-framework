@@ -1,7 +1,9 @@
 package org.checkerframework.framework.util.typeinference8.types;
 
 import com.sun.tools.javac.code.Type;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -275,6 +277,40 @@ public final class InferenceType extends AbstractType {
   }
 
   /**
+   * Returns the variables whose instantiations {@link #applyInstantiations} uses: the variables
+   * that this type contains (see {@link #getInferenceVariables}) and, transitively, the variables
+   * that the bounds of the uninstantiated ones contain. For example, given {@code <U, T extends
+   * List<U>>}, if this type is {@code Box<T>} and {@code T} has no instantiation, then the result
+   * contains {@code U}: the substitution leaves {@code T} in place but substitutes into its bound
+   * {@code List<U>}. The bounds of an instantiated variable are not followed, because the
+   * substitution replaces the variable by its instantiation.
+   *
+   * @return the variables whose instantiations {@link #applyInstantiations} uses
+   */
+  private Collection<Variable> variablesToInstantiate() {
+    Set<Variable> result = new LinkedHashSet<>(getInferenceVariables());
+    ArrayDeque<Variable> worklist = new ArrayDeque<>(result);
+    while (!worklist.isEmpty()) {
+      Variable variable = worklist.pop();
+      if (variable.getInstantiation() != null) {
+        continue;
+      }
+      TypeVariable typeVariable = variable.getJavaType();
+      for (TypeMirror bound :
+          Arrays.asList(typeVariable.getUpperBound(), typeVariable.getLowerBound())) {
+        for (TypeVariable typeVar :
+            ContainsInferenceVariable.getContainedTypeVariables(map.getTypeVariables(), bound)) {
+          Variable boundVariable = map.get(typeVar);
+          if (boundVariable != null && result.add(boundVariable)) {
+            worklist.add(boundVariable);
+          }
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
    * Returns true if any of {@code instantiations} has ignored annotations: either its primary
    * annotations are ignored (see {@link AbstractType#ignoreAnnotations}), or it has ignored
    * positions nested within it (see {@link ProperType#getOrigin}).
@@ -307,11 +343,12 @@ public final class InferenceType extends AbstractType {
     // The up-to-date instantiations of `instantiated`; a parallel list.
     List<ProperType> instantiations = new ArrayList<>();
 
-    // Only the variables that this type contains affect the result, so only their instantiations
-    // are refreshed: refreshing an instantiation can apply instantiations to its origin, which can
-    // refresh further instantiations.  The function type is derived from this type, so it contains
-    // no other variables.
-    for (Variable alpha : getInferenceVariables()) {
+    // Only the variables that this type contains, and those in the bounds of the uninstantiated
+    // ones, affect the result, so only their instantiations are refreshed: refreshing an
+    // instantiation can apply instantiations to its origin, which can refresh further
+    // instantiations.  The function type is derived from this type, so it contains no other
+    // variables.
+    for (Variable alpha : variablesToInstantiate()) {
       ProperType storedInstantiation = alpha.getInstantiation();
       if (storedInstantiation != null) {
         // The stored instantiation may be out of date, if its origin depends on an instantiation
