@@ -1586,10 +1586,10 @@ public abstract class CFAbstractTransfer<
    * situations:
    *
    * <ul>
-   *   <li>A record accessor that a record pattern of {@code n}, or of a guard of {@code n},
-   *       invokes might change the selector expression. The CFG does not represent the accessor
-   *       calls, so their effect on the selector expression is applied here. The caller passes
-   *       true for {@code clearModifiable}.
+   *   <li>A record accessor that a record pattern of {@code n}, or of a guard of {@code n}, invokes
+   *       might change the selector expression. The CFG does not represent the accessor calls, so
+   *       their effect on the selector expression is applied here. The caller passes true for
+   *       {@code clearModifiable}.
    *   <li>The store does not unrefine a method call whose receiver and arguments are unmodifiable
    *       at a side effect, such as one in a guard, even though the method might read mutable state
    *       that the side effect changes.
@@ -1616,10 +1616,8 @@ public abstract class CFAbstractTransfer<
     // rather than by searching it again at each of its ancestors.
     JavaExpressionScanner<Void> methodCallClearer =
         new JavaExpressionScanner<>() {
-          /**
-           * True if a method call is in the expression that was most recently visited, or in one of
-           * its earlier siblings that has been visited since their parent's visit began.
-           */
+          // True if a method call is in the expression that was most recently visited, or in one of
+          // its earlier siblings that has been visited since their parent's visit began.
           private boolean containsMethodCall = false;
 
           @Override
@@ -1657,8 +1655,10 @@ public abstract class CFAbstractTransfer<
    * @param sideEffectNodes the nodes of the guard of {@code n} that might have a side effect
    */
   private void registerGuardSideEffectNodes(CaseNode n, Set<Node> sideEffectNodes) {
-    CompilationUnitTree root = analysis.atypeFactory.getRoot();
-    if (root != guardSideEffectNodesRoot) {
+    CompilationUnitTree root = analysis.checker.getPathToCompilationUnit().getCompilationUnit();
+    @SuppressWarnings("interning:not.interned") // checking for identity, for caching
+    boolean differentRoot = root != guardSideEffectNodesRoot;
+    if (differentRoot) {
       // The nodes of another compilation unit's CFGs are not analyzed again.
       guardSideEffectNodeCases.clear();
       guardSideEffectNodesRoot = root;
@@ -1674,11 +1674,11 @@ public abstract class CFAbstractTransfer<
    * Returns {@code input}, without the values of (the parts of) the switch selector expression that
    * {@code node} might make stale, if {@code node} is a node of a guard that might have a side
    * effect. The store does not unrefine a method call whose receiver and arguments are unmodifiable
-   * at a side effect, even though the method might read mutable state that the side effect
-   * changes; see {@link #clearStaleSelectorValues}. If {@code node} is a record pattern, whose
-   * accessor calls the CFG does not represent, then this method also clears the value of each part
-   * that the accessors might change, such as a field. The analysis calls this method before it calls
-   * the transfer function for {@code node}, so that the values are cleared exactly where the side
+   * at a side effect, even though the method might read mutable state that the side effect changes;
+   * see {@link #clearStaleSelectorValues}. If {@code node} is a record pattern, whose accessor
+   * calls the CFG does not represent, then this method also clears the value of each part that the
+   * accessors might change, such as a field. The analysis calls this method before it calls the
+   * transfer function for {@code node}, so that the values are cleared exactly where the side
    * effect occurs: a fact that holds before {@code node} is available to the earlier nodes of the
    * guard, and a fact that {@code node} or a later node establishes, such as a postcondition of a
    * method that the guard calls, is kept.
@@ -1829,9 +1829,9 @@ public abstract class CFAbstractTransfer<
    * <p>If the selector expression is an assignment, such as {@code switch (field = saved)}, then
    * this method uses the current values of its parts that still evaluate to the object that the
    * switch tests, such as the local variable {@code saved}, even though a guard might have
-   * reassigned {@code field}. If a side effect invalidated the refinement of one part but not of the
-   * switch temporary variable, then the refinements of the other parts might be stale too, and this
-   * method uses the least upper bound of the parts' values.
+   * reassigned {@code field}. If a side effect invalidated the refinement of one part but not of
+   * the switch temporary variable, then the refinements of the other parts might be stale too, and
+   * this method uses the least upper bound of the parts' values.
    *
    * <p>The result is null if code that the CFG does not represent might have had a side effect,
    * because the store reflects the effect on neither the switch temporary variable nor the selector

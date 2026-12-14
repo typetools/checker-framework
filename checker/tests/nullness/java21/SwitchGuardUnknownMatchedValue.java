@@ -8,7 +8,8 @@
 
 import org.checkerframework.dataflow.qual.TerminatesExecution;
 
-// Test that a type pattern's binding variable is non-null after a guard with a side effect, when the
+// Test that a type pattern's binding variable is non-null after a guard with a side effect, when
+// the
 // selector expression, such as a binary operation or a literal, has no current value in the store
 // to reconcile with the switch temporary variable.
 //
