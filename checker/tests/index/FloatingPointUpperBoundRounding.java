@@ -225,6 +225,19 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  // The `float` overload of Math.min rounds `n`, which might make it greater than its bound.  If `n`
+  // is 67108870 and `a.length` is 67108871, then `Math.min(n, 67108872.0f)` is 67108872.0f.
+  void mathMinFloatOverload(int[] a, @LTLengthOf("#1") int n) {
+    double d = Math.min(n, 67108872.0f);
+    // :: error: (assignment)
+    @LTLengthOf("a") double e = d;
+  }
+
+  // The `double` overload of Math.min does not round an `int`.
+  void mathMinDoubleOverload(int[] a, @LTLengthOf("#1") int n, double x) {
+    @LTLengthOf("a") double e = Math.min(n, x);
+  }
+
   void greaterThanInt(int[] a, @LTLengthOf("#1") int limit, int i) {
     if (limit > i) {
       @LTLengthOf(value = "a", offset = "1") int k = i;
