@@ -472,6 +472,13 @@ public class ReassignedFieldSeonly {
     p.children[p.index] = null;
   }
 
+  // A slot that holds a `Node` is never a slot that holds an `int`, so assigning to `a[...]` does
+  // not change the index `positions[0]`.
+  @SideEffectsOnly("#1[#2[0]]")
+  static void assignElementIndexedByPrimitiveElement(Node[] a, int[] positions) {
+    a[positions[0]] = null;
+  }
+
   static class IntHolder {
     int[] data;
   }
