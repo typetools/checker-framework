@@ -1925,7 +1925,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (classpathClassCache.containsKey(declaration)) {
       return classpathClassCache.get(declaration);
     }
-    Class<?> clazz = loadClass(qualifiedStubBinaryName(declaration));
+    Class<?> clazz;
+    try {
+      clazz = loadClass(qualifiedStubBinaryName(declaration));
+    } catch (ClassFormatError e) {
+      // The class file cannot be read, such as because its version is too new for this JVM, so
+      // `declaration` has no usable counterpart on the classpath.
+      clazz = null;
+    }
     if (clazz != null && !isDeclaredAs(clazz, declaration)) {
       clazz = null;
     }
@@ -2656,9 +2663,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param className a class name
    * @return the {@link Class} object corresponding to {@code className}, or null if none is found,
-   *     its class file cannot be read (such as because its version is too new for this JVM), a
-   *     class that it depends on is not found or is incompatible with it, or the class loader
+   *     a class that it depends on is not found or is incompatible with it, or the class loader
    *     refuses to load it
+   * @throws ClassFormatError if the class file of {@code className} cannot be read, such as because
+   *     its version is too new for this JVM. Such a class exists but its contents are unknown, so a
+   *     caller must not treat it as absent.
    */
   private static @Nullable Class<?> loadClass(@ClassGetName String className) {
     assert className != null;
@@ -2667,7 +2676,6 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     } catch (ClassNotFoundException
         | NoClassDefFoundError
         | IncompatibleClassChangeError
-        | ClassFormatError
         | SecurityException e) {
       return null;
     }
