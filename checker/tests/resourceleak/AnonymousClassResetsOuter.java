@@ -28,6 +28,31 @@ class AnonymousClassResetsOuter {
     };
   }
 
+  AnonymousClassResetsOuter(int i) {
+    new Object() {
+      {
+        // Both the anonymous object and the enclosing object are under construction.
+        resetBoth();
+      }
+
+      @CreatesMustCallFor({"this", "AnonymousClassResetsOuter.this"})
+      void resetBoth() {}
+    };
+  }
+
+  void resetBothInAnonymousClassInitializer() {
+    new Object() {
+      {
+        // The anonymous object is under construction, but the enclosing object is not.
+        // :: error: [reset.not.owning]
+        resetBoth();
+      }
+
+      @CreatesMustCallFor({"this", "AnonymousClassResetsOuter.this"})
+      void resetBoth() {}
+    };
+  }
+
   void resetOuterInAnonymousClassInitializer() {
     new Object() {
       {

@@ -1292,10 +1292,12 @@ public abstract class AccumulationAnnotatedTypeFactory
    * unless that would contain more than {@link #MAX_NAME_OCCURRENCES_FOR_ACCUMULATION} occurrences
    * of names or more than {@link #MAX_NAMES_FOR_IMPLICATION} distinct names. In those cases, the
    * result is the conjunction of the names that both predicates require, which is sound but
-   * imprecise. Without the first bound, a sequence of joins, such as after a sequence of {@code if}
-   * statements, could double the size of a predicate at each join. Without the second, {@link
-   * #isPredicateSubtype} could not decide that either predicate implies the disjunction, so neither
-   * would be a subtype of the result.
+   * imprecise; or, if {@link #isPredicateSubtype} does not decide that each predicate implies that
+   * conjunction (for example, because a predicate contains a negation and too many names), the
+   * result is {@code "true"}. Without the first bound, a sequence of joins, such as after a
+   * sequence of {@code if} statements, could double the size of a predicate at each join. Without
+   * the second, {@link #isPredicateSubtype} could not decide that either predicate implies the
+   * disjunction, so neither would be a subtype of the result.
    *
    * @param p1 a non-empty predicate
    * @param p2 a non-empty predicate
@@ -1318,12 +1320,17 @@ public abstract class AccumulationAnnotatedTypeFactory
     }
     Set<String> required = new LinkedHashSet<>(requiredNames(e1));
     required.retainAll(requiredNames(e2));
-    if (required.isEmpty()) {
-      // Not top:  an accumulator is treated as saying that no other value has been accumulated, so
-      // the empty accumulator would satisfy a predicate such as "!a".
-      return createPredicateAnnotation("true");
+    if (!required.isEmpty()) {
+      // isPredicateSubtype might not decide that an operand implies the conjunction, as when the
+      // operand contains a negation and many names.  In that case, the result is "true".
+      String conjunction = String.join(" && ", required);
+      if (isPredicateSubtype(p1, conjunction) && isPredicateSubtype(p2, conjunction)) {
+        return createPredicateAnnotation(conjunction);
+      }
     }
-    return createPredicateAnnotation(String.join(" && ", required));
+    // Not top:  an accumulator is treated as saying that no other value has been accumulated, so
+    // the empty accumulator would satisfy a predicate such as "!a".
+    return createPredicateAnnotation("true");
   }
 
   /**

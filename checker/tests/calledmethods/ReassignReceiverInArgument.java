@@ -325,6 +325,18 @@ public class ReassignReceiverInArgument {
     requiresA(r);
   }
 
+  @EnsuresCalledMethods(value = "#2", methods = "a")
+  static void ensureA2(Object x, Ensurer y) {
+    y.a();
+  }
+
+  void reassignBeforeArgumentWithPostcondition(Ensurer r, Ensurer s) {
+    // The second argument is evaluated after the assignment, so the postcondition describes the
+    // object that r denotes after the call.
+    ensureA2(r = s, r);
+    requiresA(r);
+  }
+
   static class Holder {
     Ensurer f;
 
@@ -332,6 +344,18 @@ public class ReassignReceiverInArgument {
     void b(Object o) {
       f.a();
     }
+
+    @EnsuresCalledMethods(value = "this.f", methods = "a")
+    void b(Object o1, Object o2, Object o3) {
+      f.a();
+    }
+  }
+
+  void reassignUnrelatedArgumentWithFieldPostcondition(Holder h, Ensurer s, Object r, Object t) {
+    // The postcondition is about h.f, and it does not refer to the second argument, r, which the
+    // third argument reassigns.
+    h.b(h.f = s, r, r = t);
+    requiresA(h.f);
   }
 
   void assignReceiverFieldWithFieldPostcondition(Holder h, Ensurer s) {

@@ -826,10 +826,19 @@ public class MustCallConsistencyAnalyzer {
     }
 
     // Special case for invocations of CreatesMustCallFor("this") methods on the object under
-    // construction, in a constructor, a field initializer, or an initializer block.
-    if (missing.size() == 1
-        && missing.get(0) instanceof ThisReference thisReference
-        && isUnderConstruction(TypesUtils.getTypeElement(thisReference.getType()), currentPath)) {
+    // construction, in a constructor, a field initializer, or an initializer block.  There can be
+    // more than one such object, as for "this" and "Outer.this" in an initializer of an anonymous
+    // class that a constructor of Outer instantiates.
+    boolean allMissingAreUnderConstruction = true;
+    for (JavaExpression m : missing) {
+      if (!(m instanceof ThisReference thisReference
+          && isUnderConstruction(
+              TypesUtils.getTypeElement(thisReference.getType()), currentPath))) {
+        allMissingAreUnderConstruction = false;
+        break;
+      }
+    }
+    if (allMissingAreUnderConstruction) {
       return;
     }
 
