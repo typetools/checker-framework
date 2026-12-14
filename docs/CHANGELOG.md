@@ -33,8 +33,9 @@ constructor has been removed.
 
 New method `CFAbstractStore.updateForUnknownSideEffect()` removes the
 information that code with arbitrary side effects might invalidate, for code
-that no CFG node represents.  `CFAbstractTransfer.visitCase()` calls it for a
-case whose record pattern invokes a record accessor that is not
+that no CFG node represents.  `CFAbstractTransfer.visitCase()` and
+`CFAbstractTransfer.visitInstanceOf()` call it for a case label or an
+`instanceof` whose record pattern invokes a record accessor that is not
 side-effect-free.  A subclass of `CFAbstractStore` that overrides
 `updateForMethodCall()` to remove or keep additional information should
 override `updateForUnknownSideEffect()` in the same way, as

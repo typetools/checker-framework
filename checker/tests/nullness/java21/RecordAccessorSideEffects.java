@@ -6,8 +6,8 @@
 // @infer-ajava-skip-test
 // @infer-stubs-skip-test
 
-// Test that matching a record pattern applies all side effects of an impure record accessor, not
-// only its effect on the switch selector expression.
+// Test that matching a record pattern, in a case label or in an instanceof, applies all side effects
+// of an impure record accessor, not only its effect on the switch selector expression.
 
 import org.checkerframework.checker.nullness.qual.EnsuresNonNull;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
@@ -60,6 +60,15 @@ public class RecordAccessorSideEffects {
         // :: error: [dereference.of.nullable]
         f.hashCode();
       }
+    }
+  }
+
+  // A record pattern in an instanceof also invokes the accessor.
+  void accessorClearsFieldInInstanceof(Object o) {
+    f = "";
+    if (o instanceof Clearing(int x)) {
+      // :: error: [dereference.of.nullable]
+      f.hashCode();
     }
   }
 

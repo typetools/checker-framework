@@ -71,9 +71,8 @@ public class SwitchGuardEmptiesSelector {
   }
 
   // A record whose accessor empties the list.  A record pattern calls the accessor, but the CFG
-  // does not represent the call.  The tests that use this record do not check the selector
-  // expression `xs` in a later case, because the analysis does not unrefine `xs` at the accessor
-  // call.
+  // does not represent the call, so the analysis applies the accessor's side effects at the
+  // instanceof that contains the record pattern.
   record Clearing(List<?> items) {
     public List<?> items() {
       items.clear();
@@ -97,6 +96,8 @@ public class SwitchGuardEmptiesSelector {
       case List<String> first when r instanceof Clearing(var items) && items == null -> {}
       case List<String> last -> {
         // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
         requireNonEmpty(last);
       }
     }
@@ -110,10 +111,48 @@ public class SwitchGuardEmptiesSelector {
       case List<String> first when r instanceof Clearing(var items) && items == null -> {}
       case List<String> l2 when b -> {
         // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
         requireNonEmpty(l2);
       }
       case List<String> last -> {}
     }
+  }
+
+  // A record pattern in an instanceof outside a switch also applies the accessor's side effects.
+  void recordPatternInInstanceof(List<String> xs, Object o) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    if (o instanceof Clearing(var items)) {
+      // :: error: (argument)
+      requireNonEmpty(xs);
+    }
+    // :: error: (argument)
+    requireNonEmpty(xs);
+  }
+
+  // A record pattern nested in another record pattern invokes the nested record's accessors.
+  record Wrapper(Object inner) {}
+
+  void nestedRecordPatternInInstanceof(List<String> xs, Object o) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    if (o instanceof Wrapper(Clearing(var items))) {
+      // :: error: (argument)
+      requireNonEmpty(xs);
+    }
+  }
+
+  void sideEffectFreeRecordPatternInInstanceof(List<String> xs, Object o) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    if (o instanceof Pure(var items)) {
+      requireNonEmpty(xs);
+    }
+    requireNonEmpty(xs);
   }
 
   void sideEffectFreeRecordPatternInGuard(List<String> xs, Pure r) {

@@ -24,6 +24,7 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeMirror;
@@ -102,6 +103,7 @@ import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * The default analysis transfer function for the Checker Framework. It propagates information
@@ -1159,6 +1161,12 @@ public abstract class CFAbstractTransfer<
     // with a conditional postcondition, not this instanceof, so this method merges them.  In that
     // case, each call to `in.getRegularStore()` returns a new store, so call it just once.
     S store = in.getRegularStore();
+    if (recordPatternMightHaveSideEffects(node.getPatternNode())) {
+      // Matching a record pattern invokes record accessors, which the CFG does not represent.  The
+      // accessors run only if the operand has the record type, but the else store also reflects
+      // their effect, because a nested pattern can fail to match after they run.
+      store.updateForUnknownSideEffect();
+    }
     // This method refines only the variable of a top-level binding pattern by the expression's
     // type.  The binding variables of a deconstruction (record) pattern hold record components, not
     // the value that `node` tests, so their types can be unrelated to the expression's type.
@@ -1203,6 +1211,38 @@ public abstract class CFAbstractTransfer<
       }
     }
     return new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
+  }
+
+  /**
+   * Returns true if matching {@code pattern} might invoke a record accessor that is not
+   * side-effect-free. A record pattern, such as {@code R(var x)}, invokes the accessor of each
+   * component of the record, and a nested record pattern invokes the accessors of its record.
+   *
+   * @param pattern a pattern, or null
+   * @return true if matching {@code pattern} might invoke a record accessor that is not
+   *     side-effect-free
+   */
+  private boolean recordPatternMightHaveSideEffects(@Nullable Node pattern) {
+    if (!(pattern instanceof DeconstructorPatternNode recordPattern)) {
+      return false;
+    }
+    TypeElement recordElt = TypesUtils.getTypeElement(recordPattern.getType());
+    if (recordElt == null) {
+      // Conservatively assume that an accessor of an unknown record might have side effects.
+      return true;
+    }
+    for (RecordComponentElement component : recordElt.getRecordComponents()) {
+      ExecutableElement accessor = component.getAccessor();
+      if (accessor == null || !analysis.atypeFactory.isSideEffectFree(accessor)) {
+        return true;
+      }
+    }
+    for (Node nested : recordPattern.getNestedPatterns()) {
+      if (recordPatternMightHaveSideEffects(nested)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
