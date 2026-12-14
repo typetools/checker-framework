@@ -1,9 +1,9 @@
-import org.checkerframework.common.value.qual.IntVal;
+import org.checkerframework.checker.interning.qual.Interned;
 
 // When an assignment narrows a constant and then boxes it, the "found" type in an error message is
-// the narrowed, boxed type.
+// the narrowed, boxed type.  A boxed short need not be interned.
 public class BoxingNarrowingFoundType {
   void assign() {
-    @IntVal(2) Byte b = 1;
+    @Interned Short s = 1000;
   }
 }
