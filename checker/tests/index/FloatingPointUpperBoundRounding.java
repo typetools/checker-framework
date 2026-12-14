@@ -189,4 +189,18 @@ public class FloatingPointUpperBoundRounding {
       @LTEqLengthOf("a") int j = i;
     }
   }
+
+  static class FloatHolder {
+    float f;
+  }
+
+  // If `p` and `q` are the same object, then the assignment to `p.f` also changes `q.f`, and
+  // rounding might make the stored value greater than `n`.
+  void aliasedFloatField(
+      int[] a, @LTLengthOf("#1") float g, @LTLengthOf("#1") int n, FloatHolder p, FloatHolder q) {
+    q.f = g;
+    p.f = n;
+    // :: error: (assignment)
+    @LTLengthOf("a") float use = q.f;
+  }
 }

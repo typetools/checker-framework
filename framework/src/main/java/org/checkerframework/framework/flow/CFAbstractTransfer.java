@@ -2803,6 +2803,13 @@ public abstract class CFAbstractTransfer<
     if (lhs instanceof LocalVariableNode) {
       return false;
     }
+    if (JavaExpression.fromNode(lhs) instanceof FieldAccess fa
+        && (fa.getReceiver() instanceof ThisReference || fa.getReceiver() instanceof ClassName)) {
+      // No code can change the receiver `this` or a class name, so the target always denotes the
+      // assigned field.  Returning early avoids scanning the right-hand side, which would take
+      // quadratic time for a chain such as `this.f = this.f = ... = value`.
+      return false;
+    }
     WrittenLocations written = new WrittenLocations();
     Tree rhsTree = sourceRhsTree(assignment);
     if (rhsTree != null) {

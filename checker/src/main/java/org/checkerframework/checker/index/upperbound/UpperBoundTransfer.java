@@ -162,14 +162,15 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * the type of expr is @LTEqLengthOf("array").
    *
    * <p>Also discards the bound of a value that is stored into a {@code float} (see {@link
-   * #discardBoundOfFloat}).
+   * #discardBoundOfFloat}), if the value might have been rounded (see {@link
+   * #mayRoundAssignedValue}).
    */
   @Override
   public TransferResult<CFValue, CFStore> visitAssignment(
       AssignmentNode node, TransferInput<CFValue, CFStore> in) {
     TransferResult<CFValue, CFStore> result = super.visitAssignment(node, in);
 
-    if (TypeKindUtils.primitiveOrBoxedToTypeKind(node.getTarget().getType()) == TypeKind.FLOAT) {
+    if (mayRoundAssignedValue(node)) {
       return discardBoundOfFloat(node, result);
     }
 
@@ -245,6 +246,59 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       }
     }
     return recreateTransferResult(atypeFactory.UNKNOWN, result);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>If the assignment stores into a {@code float} a value whose bound might not hold for the
+   * stored value (see {@link #mayRoundAssignedValue}), this method updates the store with a value
+   * that has no such bound. The store uses the value not only for the target, but also to update
+   * each location that might alias the target, such as {@code q.f} for {@code p.f = n} where {@code
+   * q} might be {@code p}. {@link #discardBoundOfFloat} cannot reach those locations.
+   */
+  @Override
+  protected void processCommonAssignment(
+      TransferInput<CFValue, CFStore> in,
+      AssignmentNode assignment,
+      Node lhs,
+      Node rhs,
+      CFStore store,
+      @Nullable CFValue rhsValue) {
+    CFValue storedValue =
+        rhsValue != null && mayRoundAssignedValue(assignment)
+            ? withoutBoundOfFloat(rhsValue)
+            : rhsValue;
+    super.processCommonAssignment(in, assignment, lhs, rhs, store, storedValue);
+  }
+
+  /**
+   * Returns the given value, without a {@link LessThanLengthOf} or polymorphic qualifier (see
+   * {@link #discardBoundOfFloat}).
+   *
+   * @param value the value of the right-hand side of an assignment to a {@code float}
+   * @return {@code value}, or an unknown value if {@code value} has a {@link LessThanLengthOf} or
+   *     polymorphic qualifier
+   */
+  private CFValue withoutBoundOfFloat(CFValue value) {
+    QualifierHierarchy hierarchy = analysis.getTypeFactory().getQualifierHierarchy();
+    UBQualifier qualifier = getUBQualifier(hierarchy, value);
+    if (!qualifier.isLessThanLengthQualifier() && !qualifier.isPoly()) {
+      return value;
+    }
+    return analysis.createSingleAnnotationValue(atypeFactory.UNKNOWN, value.getUnderlyingType());
+  }
+
+  /**
+   * Returns true if the given assignment stores into a {@code float} (or {@code Float}) a value
+   * whose bound might not hold for the stored value, because a conversion to {@code float} might
+   * have rounded it (see {@link #discardBoundOfFloat}).
+   *
+   * @param node an assignment
+   * @return true if {@code node} stores into a {@code float} a value that might have been rounded
+   */
+  private static boolean mayRoundAssignedValue(AssignmentNode node) {
+    return TypeKindUtils.primitiveOrBoxedToTypeKind(node.getTarget().getType()) == TypeKind.FLOAT;
   }
 
   /**
