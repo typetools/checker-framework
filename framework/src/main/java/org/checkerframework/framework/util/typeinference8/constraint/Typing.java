@@ -497,26 +497,36 @@ public class Typing extends TypeConstraint {
   /**
    * Adds constraints and qualifier bounds that require the qualifiers of {@code sup} to be subtypes
    * of those of {@code sub} at each corresponding position: at the types themselves and,
-   * recursively, at corresponding array component types, type arguments, and wildcard bounds. At a
-   * lower bound of a wildcard, the direction is reversed. Together with the subtype constraint
-   * {@code sub <: sup}, which relates the qualifiers in the other direction, this requires the
-   * qualifiers at each position to be equal.
+   * recursively, at corresponding array component types, type arguments, and wildcard upper bounds.
+   * Together with the subtype constraint {@code sub <: sup}, which relates the qualifiers in the
+   * other direction, this requires the qualifiers at each position to be equal. This method does
+   * not relate the lower bounds of wildcards, because the type hierarchy does not compare them when
+   * it compares two types for equality. Nor does it relate the type arguments within the upper
+   * bounds of wildcards, because the type hierarchy compares the erasures of those bounds.
    *
    * <p>At each position where neither type is a use of a variable, this method adds to {@code set}
    * a {@link Kind#QUALIFIER_SUBTYPE} constraint from each qualifier of {@code sup} to each
-   * qualifier of {@code sub} in the same hierarchy. If {@code sub} is a use of a variable without a
-   * primary annotation, this method adds the qualifiers of {@code sup} to its variable as a lower
-   * qualifier bound; if {@code sup} is one, this method adds the qualifiers of {@code sub} to its
-   * variable as an upper qualifier bound. This method ignores the primary annotation of a use of a
-   * variable, as the subtype constraint {@code sub <: sup} does (see {@link
-   * UseOfVariable#addBound}). This method adds nothing at a position whose annotations inference
-   * ignores (see {@link AbstractType#ignoreAnnotations} and {@link #mightHaveIgnoredPositions}),
-   * nor within such a position.
+   * qualifier of {@code sub} in the same hierarchy. If {@code sub} is a use of a variable, this
+   * method adds the qualifiers of {@code sup} to its variable as a lower qualifier bound; if {@code
+   * sup} is one, this method adds the qualifiers of {@code sub} to its variable as an upper
+   * qualifier bound. Each such bound is added only in the hierarchies in which the use has no
+   * primary annotation (see {@link UseOfVariable#addQualifierBound}). This method otherwise ignores
+   * the primary annotation of a use of a variable, as the subtype constraint {@code sub <: sup}
+   * does (see {@link UseOfVariable#addBound}). This method adds nothing at a position whose
+   * annotations inference ignores (see {@link AbstractType#ignoreAnnotations} and {@link
+   * #mightHaveIgnoredPositions}), nor within such a position.
    *
    * <p>Relating qualifiers does not relate Java types, so this method never makes inference fail on
    * Java types that javac accepts. A constraint between Java types, by contrast, would: a
    * constraint {@code sup <: sub} reduces to false when the Java type of {@code sup} is a strict
    * supertype of that of {@code sub}, as {@code Number} is of {@code Integer}.
+   *
+   * <p>Within a type argument that is not a wildcard, the subtype constraint {@code sub <: sup}
+   * does not relate the qualifiers at a position where neither type is a use of a variable: it
+   * reduces to a {@link Kind#TYPE_EQUALITY} constraint between the type arguments, which does not
+   * compare qualifiers (see {@link #qualifiersMustMatch}). At such a position, this method adds a
+   * {@link Kind#QUALIFIER_EQUALITY} constraint rather than a {@link Kind#QUALIFIER_SUBTYPE} one,
+   * so that inference relates the qualifiers in both directions.
    *
    * <p>TODO: A use of a variable without a primary annotation, and a type variable without a
    * primary annotation, have no qualifiers. If one of the two types at a position is such a use and
@@ -532,6 +542,29 @@ public class Typing extends TypeConstraint {
    */
   private static void addInvariantQualifierConstraints(
       ConstraintSet set, AbstractType sub, AbstractType sup) {
+    addInvariantQualifierConstraints(set, sub, sup, false, false);
+  }
+
+  /**
+   * Adds constraints and qualifier bounds that require the qualifiers of {@code sup} to be subtypes
+   * of those of {@code sub}; see {@link #addInvariantQualifierConstraints(ConstraintSet,
+   * AbstractType, AbstractType)}.
+   *
+   * @param set the constraint set to add to
+   * @param sub a type whose Java type is a subtype of that of {@code sup}
+   * @param sup a type whose Java type is a supertype of that of {@code sub}
+   * @param erased true if the type hierarchy compares the erasures of {@code sub} and {@code sup},
+   *     so that only their primary qualifiers and those of their array component types matter
+   * @param inTypeArgument true if {@code sub} and {@code sup} are within a type argument that is
+   *     not a wildcard, so that the subtype constraint {@code sub <: sup} does not relate their
+   *     qualifiers in either direction
+   */
+  private static void addInvariantQualifierConstraints(
+      ConstraintSet set,
+      AbstractType sub,
+      AbstractType sup,
+      boolean erased,
+      boolean inTypeArgument) {
     if (sub.ignoreAnnotations
         || sup.ignoreAnnotations
         || mightHaveIgnoredPositions(sub)
@@ -552,15 +585,20 @@ public class Typing extends TypeConstraint {
       return;
     }
     QualifierTyping.addQualifierConstraints(
-        set, supQualifiers, subQualifiers, Kind.QUALIFIER_SUBTYPE);
+        set,
+        supQualifiers,
+        subQualifiers,
+        inTypeArgument ? Kind.QUALIFIER_EQUALITY : Kind.QUALIFIER_SUBTYPE);
 
     AbstractType subComponentType = sub.getComponentType();
     AbstractType supComponentType = sup.getComponentType();
     if (subComponentType != null && supComponentType != null) {
-      addInvariantQualifierConstraints(set, subComponentType, supComponentType);
+      addInvariantQualifierConstraints(
+          set, subComponentType, supComponentType, erased, inTypeArgument);
       return;
     }
-    if (sup.getTypeKind() != TypeKind.DECLARED
+    if (erased
+        || sup.getTypeKind() != TypeKind.DECLARED
         || sub.getTypeKind() != TypeKind.DECLARED
         || !sup.isParameterizedType()
         || sup.isRaw()) {
@@ -581,16 +619,22 @@ public class Typing extends TypeConstraint {
       boolean subIsWildcard = subArg.getTypeKind() == TypeKind.WILDCARD;
       boolean supIsWildcard = supArg.getTypeKind() == TypeKind.WILDCARD;
       if (!subIsWildcard && !supIsWildcard) {
-        addInvariantQualifierConstraints(set, subArg, supArg);
-      } else if (subIsWildcard && supIsWildcard) {
-        if (subArg.isLowerBoundedWildcard() && supArg.isLowerBoundedWildcard()) {
-          // A lower bound is contravariant: the bound of `sup` is a subtype of that of `sub`.
-          addInvariantQualifierConstraints(
-              set, supArg.getWildcardLowerBound(), subArg.getWildcardLowerBound());
-        } else if (!subArg.isLowerBoundedWildcard() && !supArg.isLowerBoundedWildcard()) {
-          addInvariantQualifierConstraints(
-              set, subArg.getWildcardUpperBound(), supArg.getWildcardUpperBound());
-        }
+        addInvariantQualifierConstraints(set, subArg, supArg, false, true);
+      } else if (subIsWildcard
+          && supIsWildcard
+          && !subArg.isLowerBoundedWildcard()
+          && !supArg.isLowerBoundedWildcard()) {
+        // The type hierarchy compares two wildcards for equality by the erasures of their captured
+        // upper bounds (see StructuralEqualityComparer#visitDeclared_Declared).  The captured upper
+        // bound of a lower-bounded wildcard is the bound of its type parameter, so the hierarchy
+        // ignores the lower bounds of wildcards, and so does this method.  Erasure removes the type
+        // arguments of the upper bounds, so this method does not relate them.
+        addInvariantQualifierConstraints(
+            set,
+            subArg.getWildcardUpperBound(),
+            supArg.getWildcardUpperBound(),
+            true,
+            inTypeArgument);
       }
     }
   }
