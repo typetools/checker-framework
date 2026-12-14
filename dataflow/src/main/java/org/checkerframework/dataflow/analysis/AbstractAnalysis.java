@@ -437,11 +437,11 @@ public abstract class AbstractAnalysis<
   /**
    * Returns the set of {@link Node}s for a given {@link Tree}, including the nodes before any
    * implicit conversion of the tree's value. For example, if the value of a method invocation is
-   * widened from {@code int} to {@code long}, the result contains the {@code
-   * MethodInvocationNode}, whereas {@link #getNodesForTree} returns only the {@code
-   * WideningConversionNode}. The result may also contain conversion nodes, such as that {@code
-   * WideningConversionNode}, so a client should select the nodes of the kind that it needs. Returns
-   * null for trees that don't produce a value.
+   * widened from {@code int} to {@code long}, the result contains the {@code MethodInvocationNode},
+   * whereas {@link #getNodesForTree} returns only the {@code WideningConversionNode}. The result
+   * may also contain conversion nodes, such as that {@code WideningConversionNode}, so a client
+   * should select the nodes of the kind that it needs. Returns null for trees that don't produce a
+   * value.
    *
    * @param t the given tree
    * @return the set of nodes corresponding to the given tree, including those before implicit

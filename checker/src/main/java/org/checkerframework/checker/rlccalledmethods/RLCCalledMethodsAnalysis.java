@@ -48,10 +48,10 @@ public class RLCCalledMethodsAnalysis extends CalledMethodsAnalysis {
    * {@inheritDoc}
    *
    * <p>If the ignored exceptions include the default ones (the user did not supply a value for the
-   * {@link org.checkerframework.checker.mustcall.MustCallChecker#IGNORED_EXCEPTIONS} option, or
-   * the value contains {@code default}), this implementation also ignores the exceptional edges of
-   * an {@link AddSuppressedMarkerNode}. Execution takes the {@code IllegalArgumentException} edge
-   * only if {@code close()} throws the very exception that a try-with-resources statement is
+   * {@link org.checkerframework.checker.mustcall.MustCallChecker#IGNORED_EXCEPTIONS} option, or the
+   * value contains {@code default}), this implementation also ignores the exceptional edges of an
+   * {@link AddSuppressedMarkerNode}. Execution takes the {@code IllegalArgumentException} edge only
+   * if {@code close()} throws the very exception that a try-with-resources statement is
    * propagating, which this analysis treats as infeasible, like run-time misbehavior. The {@code
    * Error} edge represents run-time misbehavior. Otherwise, these edges are ignored according to
    * their exception types, like any other edge.

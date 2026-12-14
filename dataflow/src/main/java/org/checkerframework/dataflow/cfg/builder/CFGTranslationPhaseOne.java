@@ -3399,9 +3399,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * exception. The node throws {@code IllegalArgumentException} only if some possible type of the
    * primary exception overlaps some type of the exceptions that {@code close} might throw at run
    * time (see {@link #runtimeThrownTypesBoundOfClose}, and the unchecked exception types); the
-   * extra types that
-   * label edges of the call do not count. Like any method call, the node might also throw {@code
-   * Error}.
+   * extra types that label edges of the call do not count. Like any method call, the node might
+   * also throw {@code Error}.
    *
    * <p>If {@code close} terminates execution, the possible types of the primary exception label
    * exceptional edges of the call, which lead to the rethrow, in addition to the types of the
@@ -3710,30 +3709,31 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    */
   private static boolean containsTypeVariable(TypeMirror type) {
     switch (type.getKind()) {
-      case TYPEVAR:
+      case TYPEVAR -> {
         return true;
-      case ARRAY:
+      }
+      case ARRAY -> {
         return containsTypeVariable(((ArrayType) type).getComponentType());
-      case WILDCARD:
-        {
-          WildcardType wildcardType = (WildcardType) type;
-          TypeMirror extendsBound = wildcardType.getExtendsBound();
-          TypeMirror superBound = wildcardType.getSuperBound();
-          return (extendsBound != null && containsTypeVariable(extendsBound))
-              || (superBound != null && containsTypeVariable(superBound));
-        }
-      case DECLARED:
-        {
-          DeclaredType declaredType = (DeclaredType) type;
-          for (TypeMirror typeArgument : declaredType.getTypeArguments()) {
-            if (containsTypeVariable(typeArgument)) {
-              return true;
-            }
+      }
+      case WILDCARD -> {
+        WildcardType wildcardType = (WildcardType) type;
+        TypeMirror extendsBound = wildcardType.getExtendsBound();
+        TypeMirror superBound = wildcardType.getSuperBound();
+        return (extendsBound != null && containsTypeVariable(extendsBound))
+            || (superBound != null && containsTypeVariable(superBound));
+      }
+      case DECLARED -> {
+        DeclaredType declaredType = (DeclaredType) type;
+        for (TypeMirror typeArgument : declaredType.getTypeArguments()) {
+          if (containsTypeVariable(typeArgument)) {
+            return true;
           }
-          return containsTypeVariable(declaredType.getEnclosingType());
         }
-      default:
+        return containsTypeVariable(declaredType.getEnclosingType());
+      }
+      default -> {
         return false;
+      }
     }
   }
 
