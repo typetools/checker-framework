@@ -22,6 +22,7 @@ import org.checkerframework.common.value.ValueCheckerUtils;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.UnderlyingAST;
+import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.BinaryOperationNode;
 import org.checkerframework.dataflow.cfg.node.BitwiseAndNode;
 import org.checkerframework.dataflow.cfg.node.IntegerDivisionNode;
@@ -32,6 +33,7 @@ import org.checkerframework.dataflow.cfg.node.NumericalAdditionNode;
 import org.checkerframework.dataflow.cfg.node.NumericalMultiplicationNode;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
 import org.checkerframework.dataflow.cfg.node.SignedRightShiftNode;
+import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.cfg.node.UnsignedRightShiftNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
@@ -245,6 +247,14 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
    * such as {@code f} in {@code (f = i) > 0}, where {@code f} is a {@code float} and {@code i} is
    * an {@code int}.
    *
+   * <p>This method also inserts {@code integralAnno} for each expression that has the integral
+   * value that a conversion in {@code node} rounds to a floating-point type, such as {@code i} in
+   * {@code (f = i) > 0} (see {@link #integralValueRoundedToFloatingPoint}). {@link
+   * #nodesWithValueOf} omits that value, because the conversion might change it. But rounding is
+   * monotonic and does not change -1, 0, or 1, so a lower bound of -1, 0, or 1 that the rounded value
+   * satisfies holds for the integral value too. For example, if {@code (float) i > 0}, then {@code i
+   * > 0}, because if {@code i <= 0}, then {@code (float) i <= (float) 0}, which is 0.
+   *
    * @param store the store to modify
    * @param node a node in an operand of a comparison
    * @param integralAnno the annotation to insert for an expression of integral type
@@ -252,6 +262,69 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
    *     null to insert nothing for it
    */
   private void insertLowerBound(
+      CFStore store,
+      Node node,
+      AnnotationMirror integralAnno,
+      @Nullable AnnotationMirror floatingPointAnno) {
+    insertLowerBoundForNodesWithValueOf(store, node, integralAnno, floatingPointAnno);
+    Node rounded = integralValueRoundedToFloatingPoint(node);
+    if (rounded != null) {
+      insertLowerBoundForNodesWithValueOf(store, rounded, integralAnno, floatingPointAnno);
+    }
+  }
+
+  /**
+   * Returns the integral value that a conversion in {@code operand} rounds to a floating-point
+   * type, or null if there is none. Looks through assignments, value-preserving casts (see {@link
+   * #isValuePreservingCast}), and conversions between floating-point types. For example, returns
+   * {@code i} for {@code f = i} and for {@code d = (f = i)}, if {@code d} is a {@code double}, {@code
+   * f} is a {@code float}, and {@code i} is an {@code int}.
+   *
+   * @param operand a node in an operand of a comparison
+   * @return the integral operand of a conversion to a floating-point type whose result {@code
+   *     operand} has, or null if there is none
+   */
+  private static @Nullable Node integralValueRoundedToFloatingPoint(Node operand) {
+    Node node = operand;
+    while (true) {
+      if (node instanceof AssignmentNode assignment) {
+        node = assignment.getExpression();
+        continue;
+      }
+      Node converted;
+      if (node instanceof WideningConversionNode widening) {
+        converted = widening.getOperand();
+      } else if (node instanceof TypeCastNode cast) {
+        converted = cast.getOperand();
+      } else {
+        return null;
+      }
+      if (TypesUtils.isFloatingPoint(node.getType())
+          && TypesUtils.isIntegralPrimitive(converted.getType())) {
+        return converted;
+      }
+      if (!(node instanceof TypeCastNode castNode && isValuePreservingCast(castNode))
+          && !(TypesUtils.isFloatingPoint(node.getType())
+              && TypesUtils.isFloatingPoint(converted.getType()))) {
+        // A narrowing conversion, which might change the sign, as `(byte)` does.
+        return null;
+      }
+      node = converted;
+    }
+  }
+
+  /**
+   * Inserts an annotation into the store for each expression that has the value of {@code node}
+   * when the comparison that contains {@code node} completes, as described in {@link
+   * #insertLowerBound}, but not for an integral value that a conversion in {@code node} rounds.
+   *
+   * @param store the store to modify
+   * @param node a node in an operand of a comparison
+   * @param integralAnno the annotation to insert for an expression of integral type
+   * @param floatingPointAnno the annotation to insert for an expression of floating-point type, or
+   *     null to insert nothing for it
+   */
+  private void insertLowerBoundForNodesWithValueOf(
       CFStore store,
       Node node,
       AnnotationMirror integralAnno,
