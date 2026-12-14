@@ -108,6 +108,29 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
+  class OuterClearingResource implements AutoCloseable {
+    @Override
+    @SideEffectsOnly("ReceiverReassignedByImplicitCall.this.f")
+    public void close() {
+      f = null;
+    }
+  }
+
+  // close() modifies the enclosing instance's f, not resource.f.
+  void resourceCloseSideEffectsOnlyEnclosingInstance(int tag) {
+    OuterClearingResource resource = new OuterClearingResource();
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {}
+            yield 0;
+          }
+        });
+    // :: error: (dereference.of.nullable)
+    f.toString();
+  }
+
   static @Nullable ReceiverReassignedByImplicitCall global;
 
   class GlobalClearingResource implements AutoCloseable {
@@ -545,6 +568,39 @@ public class ReceiverReassignedByImplicitCall {
           }
         });
     f.toString();
+  }
+
+  interface PureItemsInterface extends Iterable<Object> {
+    @Override
+    @SideEffectFree
+    PureIterator iterator();
+  }
+
+  @SuppressWarnings("serial")
+  abstract static class PureItemsException1 extends Exception implements PureItemsInterface {}
+
+  @SuppressWarnings("serial")
+  abstract static class PureItemsException2 extends Exception implements PureItemsInterface {}
+
+  void throwsPureItems() throws PureItemsException1, PureItemsException2 {}
+
+  // The iterable is a multi-catch parameter, whose type is a union type.  Its members are those of
+  // the least upper bound of the alternatives, Exception & PureItemsInterface, so the loop uses a
+  // PureIterator.
+  void multiCatchIteratorIsPure(int tag) {
+    try {
+      throwsPureItems();
+    } catch (PureItemsException1 | PureItemsException2 items) {
+      // :: error: (dereference.of.nullable)
+      f.take(
+          switch (tag) {
+            default -> {
+              for (Object ignored : items) {}
+              yield 0;
+            }
+          });
+      f.toString();
+    }
   }
 
   void arrayLoop(int tag, Object[] array) {

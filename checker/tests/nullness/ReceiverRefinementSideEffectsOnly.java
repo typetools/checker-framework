@@ -226,6 +226,20 @@ public class ReceiverRefinementSideEffectsOnly {
     a[1].toString();
   }
 
+  @SideEffectsOnly("#1[0]")
+  static int clearRow0Element1(@Nullable Counter[][] a) {
+    a[0][1] = null;
+    return 0;
+  }
+
+  // `a[0]` and `a[1]` might be the same row, so a write through `a[0]` might change `a[1][1]`.
+  void sideEffectsOnlyArgumentAliasedRow(@Nullable Counter[][] a) {
+    // :: error: (dereference.of.nullable)
+    a[1][1].sefAccept(clearRow0Element1(a));
+    // :: error: (dereference.of.nullable)
+    a[1][1].toString();
+  }
+
   void arbitrarySideEffectsArgument() {
     // :: error: (dereference.of.nullable)
     f.sefAccept(unannotatedInt());

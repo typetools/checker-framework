@@ -11,6 +11,11 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+`CFAbstractStore.canAlias()` is now final.  It calls the new method
+`CFAbstractAnalysis.canAlias()`, which calls the new method
+`TypesUtils.canAlias()`.  To change the aliasing judgment, override
+`CFAbstractAnalysis.canAlias()`.
+
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
 unboxing conversion.  A type system that adapts qualifiers at boxing or
@@ -79,8 +84,8 @@ parentheses and casts between reference types, but not casts that involve a
 primitive type.
 
 New method `AbstractAnalysis.getUnconvertedNodesForTree()` is like
-`getNodesForTree()`, but returns the nodes before any implicit conversion of
-the tree's value.
+`getNodesForTree()`, but its result includes the nodes before any implicit
+conversion of the tree's value.  Its result may also include conversion nodes.
 
 ### Closed issues
 

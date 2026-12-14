@@ -42,6 +42,32 @@ public class ReceiverRefinementInCatch {
     }
   }
 
+  // A failed assertion is thrown by the invoked method, so the receiver is non-null in a handler
+  // for AssertionError, which does not catch the NullPointerException for a null receiver.
+  void assertMethodFailureHandler(@Nullable ReceiverRefinementInCatch r, boolean ok) {
+    try {
+      // :: error: (dereference.of.nullable)
+      r.check(ok);
+    } catch (AssertionError e) {
+      r.toString();
+    }
+  }
+
+  static boolean isOk(@Nullable Object o) {
+    return true;
+  }
+
+  // An argument that reassigns the receiver prevents the refinement.
+  void assertMethodFailureHandlerReassigned(@Nullable ReceiverRefinementInCatch r) {
+    try {
+      // :: error: (dereference.of.nullable)
+      r.check(isOk(r = null));
+    } catch (AssertionError e) {
+      // :: error: (dereference.of.nullable)
+      r.toString();
+    }
+  }
+
   void read() throws java.io.IOException {}
 
   // A null receiver causes a NullPointerException, which a handler for IOException does not catch.
