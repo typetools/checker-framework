@@ -1552,9 +1552,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * A member type that a class on the classpath, such as the classpath class with the same binary
-   * name as a type declaration of the stub file, declares, but that cannot be loaded because a class
-   * that it depends on, such as its superclass, is not on the classpath. Like every declared member
-   * type, it shadows the types of the same name in enclosing scopes (JLS 6.4.1).
+   * name as a type declaration of the stub file, declares, but that cannot be loaded because a
+   * class that it depends on, such as its superclass, is not on the classpath. Like every declared
+   * member type, it shadows the types of the same name in enclosing scopes (JLS 6.4.1).
    *
    * <p>An unloadable member type that a type declaration of the stub file would inherit from a
    * supertype is not represented by this record. Without loading the member type, {@link
@@ -1749,6 +1749,27 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return resolveUncachedOrThrow(className, cu);
     } catch (UndeterminedNameException e) {
       return null;
+    }
+  }
+
+  /**
+   * Returns true if which type the given name denotes, or whether it denotes one, cannot be
+   * determined, as when {@link #resolveUncachedOrThrow} throws an {@link
+   * UndeterminedNameException}. {@link #resolve} yields null both for such a name and for a name
+   * that denotes no type.
+   *
+   * @param className a type name as written in Java source, as for {@link #resolve}
+   * @param cu the stub file's compilation unit in which {@code className} is written, as for {@link
+   *     #resolve}
+   * @return true if which type {@code className} denotes cannot be determined
+   */
+  private boolean isUndeterminedName(
+      @FullyQualifiedName String className, @Nullable CompilationUnit cu) {
+    try {
+      resolveUncachedOrThrow(className, cu);
+      return false;
+    } catch (UndeterminedNameException e) {
+      return true;
     }
   }
 
@@ -2477,11 +2498,74 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         clazz = loaded;
         i = prefix.end() - 1;
       } else {
-        // Whether `identifiers[i]` names a member type of `clazz` cannot be determined.
-        throw new UndeterminedNameException();
+        Object successor = unloadableMemberTypeSuccessor(clazz, identifiers, i);
+        if (successor instanceof Class<?> successorClass) {
+          clazz = successorClass;
+          i++;
+        } else if (successor != null) {
+          // `successor` is the binary name of the type that `identifiers` names.
+          return (@BinaryName String) successor;
+        } else {
+          // Whether `identifiers[i]` names a member type of `clazz` cannot be determined.
+          throw new UndeterminedNameException();
+        }
       }
     }
     return clazz.getName();
+  }
+
+  /**
+   * Continues a search for the type that {@code identifiers} names past a member type that a class
+   * on the classpath declares but that cannot be loaded, such as because a class that it depends on
+   * is not on the classpath. Like any declared member type, it hides the member types of the same
+   * name in the supertypes of the class that declares it. A member type of it can be loaded even if
+   * it cannot.
+   *
+   * <p>The member type is the one that {@code identifiers[i]} names if the class file of {@code
+   * clazz} lists a member type of that name and no class with that member type's binary name can be
+   * loaded. If {@code identifiers[i]} is the last identifier, then the result is that member type's
+   * binary name. Otherwise, the result is the member type, named by {@code identifiers[i + 1]}, of
+   * that member type, if the class with its binary name can be loaded and is in the nest of {@code
+   * clazz} (JVMS 5.4.4). A top-level class whose name contains {@code $} is not in that nest. A
+   * member type that the unloadable member type inherits cannot be found, because its supertypes
+   * cannot be read.
+   *
+   * @param clazz a class on the classpath
+   * @param identifiers a type name that has been split at its {@code .} separators
+   * @param i the index of the element of {@code identifiers} that names a member type of {@code
+   *     clazz}, whose search found no member type nor established that there is none
+   * @return the binary name of the type that {@code identifiers} names if {@code identifiers[i]} is
+   *     the last identifier, the class that {@code identifiers[i + 1]} names otherwise, or null if
+   *     it cannot be determined
+   */
+  @SuppressWarnings("signature") // a binary name, `$`, and an identifier
+  private static @Nullable Object unloadableMemberTypeSuccessor(
+      Class<?> clazz, @Identifier String[] identifiers, int i) {
+    try {
+      if (!declaresMemberTypeNamed(clazz, identifiers[i])) {
+        return null;
+      }
+      @BinaryName String memberName = clazz.getName() + "$" + identifiers[i];
+      if (loadClass(memberName) != null) {
+        // The class with the member type's binary name can be loaded, but the search did not
+        // confirm that it is the member type.
+        return null;
+      }
+      if (i + 1 == identifiers.length) {
+        return memberName;
+      }
+      Class<?> successor = loadClass(memberName + "$" + identifiers[i + 1]);
+      if (successor == null) {
+        return null;
+      }
+      // Validating the nest host of `successor` loads the nest host, but not the class that
+      // declares `successor`.  If `successor` names no valid nest host, then it is its own nest
+      // host.
+      Class<?> nestHost = successor.getNestHost();
+      return nestHost != successor && nestHost == clazz.getNestHost() ? successor : null;
+    } catch (LinkageError | SecurityException e) {
+      return null;
+    }
   }
 
   /**
@@ -2540,7 +2624,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         clazz = loaded;
         i = prefix.end() - 1;
       } else {
-        throw new UndeterminedNameException();
+        Object successor = unloadableMemberTypeSuccessor(clazz, identifiers, i);
+        if (successor instanceof Class<?> successorClass) {
+          clazz = successorClass;
+          i++;
+        } else if (successor != null) {
+          return (@BinaryName String) successor;
+        } else {
+          throw new UndeterminedNameException();
+        }
       }
     }
     return clazz.getName();
@@ -2604,8 +2696,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * A prefix of a type name whose last identifier names a member type that a class on the
-   * classpath declares; the result of {@link #unloadableMemberChainPrefix}.
+   * A prefix of a type name whose last identifier names a member type that a class on the classpath
+   * declares; the result of {@link #unloadableMemberChainPrefix}.
    *
    * @param binaryName the binary name of the type that the prefix names
    * @param loaded the class whose binary name is {@code binaryName}, or null if it cannot be loaded
@@ -2680,11 +2772,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     try {
       return clazz.getDeclaringClass() == null && clazz.getEnclosingClass() == null;
     } catch (LinkageError | SecurityException e) {
-      // The class that declares or encloses `clazz` is not on the classpath, the class files of
-      // `clazz` and of that class disagree about whether `clazz` is nested, the class file of that
-      // class cannot be read (such as because its version is too new for this JVM), or the class
-      // loader refuses to load that class.  `clazz` is apparently nested, so do not treat it as a
-      // top-level class.
+      // The class that declares or encloses `clazz` is not on the classpath or cannot be loaded,
+      // such as because its class file is malformed or its version is too new for this JVM; the
+      // class files of `clazz` and of that class disagree about whether `clazz` is nested; or the
+      // class loader refuses to load that class.  `clazz` is apparently nested, so do not treat it
+      // as a top-level class.
       return false;
     }
   }
@@ -3949,8 +4041,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     String binaryName = classBinaryName(supertype, declaration, typeName, identifiers);
     if (binaryName == null) {
       // If `declaration` is a type, then `classBinaryName` returns null only if whether an
-      // identifier names a member type cannot be determined.
-      return declaration == null ? null : UndeterminedMemberType.INSTANCE;
+      // identifier names a member type cannot be determined.  Otherwise, `classBinaryName`
+      // resolved the name by imports and packages, as `resolve` does, which also yields null if
+      // which type the name denotes cannot be determined, such as because a qualifying class
+      // cannot be read.  Such a supertype might declare or inherit any member type.
+      if (declaration != null
+          || isUndeterminedName(typeName, supertype.findCompilationUnit().orElse(null))) {
+        return UndeterminedMemberType.INSTANCE;
+      }
+      return null;
     }
     TypeDeclaration<?> stubDecl = stubDeclarationOfBinaryName(supertype, binaryName);
     if (stubDecl != null) {
