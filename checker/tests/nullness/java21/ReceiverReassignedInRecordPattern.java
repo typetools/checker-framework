@@ -9,6 +9,7 @@
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
+import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 // Matching a record pattern in an argument implicitly invokes the record's component accessors,
 // which might reassign the receiver of the call.
@@ -34,6 +35,26 @@ public class ReceiverReassignedInRecordPattern {
     }
   }
 
+  static int ticks;
+
+  record Counting(int n) {
+    // An accessor whose side effects cannot reassign the receiver.
+    @SideEffectsOnly("ReceiverReassignedInRecordPattern.ticks")
+    public int n() {
+      ticks++;
+      return n;
+    }
+  }
+
+  record ClearingRestricted(int n) {
+    // An accessor whose restricted side effects can reassign the receiver.
+    @SideEffectsOnly("ReceiverReassignedInRecordPattern.f")
+    public int n() {
+      f = null;
+      return n;
+    }
+  }
+
   void accessorReassignsReceiver(Object rec) {
     // :: error: (dereference.of.nullable)
     f.sefAccept(rec instanceof Clearing(int n));
@@ -44,6 +65,19 @@ public class ReceiverReassignedInRecordPattern {
   void pureAccessor(Object rec) {
     // :: error: (dereference.of.nullable)
     f.sefAccept(rec instanceof Plain(int n));
+    f.toString();
+  }
+
+  void accessorWritesUnrelatedState(Object rec) {
+    // :: error: (dereference.of.nullable)
+    f.sefAccept(rec instanceof Counting(int n));
+    f.toString();
+  }
+
+  void accessorWritesReceiver(Object rec) {
+    // :: error: (dereference.of.nullable)
+    f.sefAccept(rec instanceof ClearingRestricted(int n));
+    // :: error: (dereference.of.nullable)
     f.toString();
   }
 }

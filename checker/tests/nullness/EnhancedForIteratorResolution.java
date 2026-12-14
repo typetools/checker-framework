@@ -241,8 +241,10 @@ public class EnhancedForIteratorResolution {
   }
 
   // A type can inherit a generic `iterator()` method.  Its return type is the same as that of
-  // `Iterable<String>.iterator()`, so javac might choose either method.  `AGenericIterable` sorts
-  // before `PlainIterable`, so the generic method might come first.
+  // `PlainIterable.iterator()`, but these loops test the subsignature rule:  the non-generic
+  // `PlainIterable.iterator()` is a subsignature of the generic method, but the generic method is
+  // not a subsignature of the non-generic one.  So `PlainIterable.iterator()` wins regardless of
+  // the order of the superinterfaces.
   interface AGenericIterable {
     <T> Iterator<String> iterator();
   }
