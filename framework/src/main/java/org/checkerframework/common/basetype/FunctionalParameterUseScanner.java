@@ -6,6 +6,7 @@ import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.InstanceOfTree;
+import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
@@ -69,8 +70,8 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
    * {@link #parameter} itself. Such a context, such as the expression of a return statement, does
    * not call the functional method of {@link #parameter}.
    *
-   * <p>If {@code tree} is a conditional expression, possibly in parentheses, then its condition is
-   * scanned, and each of its result expressions is treated in the same way as {@code tree}: the
+   * <p>If {@code tree} is a conditional expression, possibly in parentheses or reference casts,
+   * then its condition is scanned, and each of its result expressions is treated in the same way as {@code tree}: the
    * value of the conditional expression is one of them, so the context uses it only as a reference
    * too. For example, {@code return enabled ? f : null;} does not call {@code f}.
    *
@@ -86,7 +87,9 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
     if (tree == null) {
       return;
     }
-    if (TreeUtils.withoutParens(tree) instanceof ConditionalExpressionTree conditional) {
+    // A cast of a conditional expression, as in `return (Object) (enabled ? f : null);`, is a
+    // reference cast of whichever result is chosen, which does not call the functional method.
+    if (TreeUtils.withoutParensOrCasts(tree) instanceof ConditionalExpressionTree conditional) {
       scan(conditional.getCondition(), null);
       scanUnlessParameter(conditional.getTrueExpression());
       scanUnlessParameter(conditional.getFalseExpression());
@@ -171,6 +174,24 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
   @Override
   public Void visitReturn(ReturnTree tree, Void p) {
     scanUnlessParameter(tree.getExpression());
+    return null;
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>The body of an expression lambda, as in {@code () -> f}, is the lambda's result, so it is
+   * treated like the expression of a return statement in a block lambda, as in {@code () -> {
+   * return f; }}.
+   */
+  @Override
+  public Void visitLambdaExpression(LambdaExpressionTree tree, Void p) {
+    scan(tree.getParameters(), p);
+    if (tree.getBodyKind() == LambdaExpressionTree.BodyKind.EXPRESSION) {
+      scanUnlessParameter((ExpressionTree) tree.getBody());
+    } else {
+      scan(tree.getBody(), p);
+    }
     return null;
   }
 

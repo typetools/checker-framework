@@ -133,7 +133,13 @@ it is not deterministic (unless a command-line option assumes so), because
 each call returns a new array.  A reference \<f::apply> to the functional
 method of an effectively final functional-interface parameter \<f> of the
 enclosing method also has the purity that the enclosing method promises for
-\<f> (Section~\ref{purity-functional-interface-parameters}).  Likewise, if a lambda or a method reference is
+\<f> (Section~\ref{purity-functional-interface-parameters}), even if \<apply>
+has no purity annotation and no command-line option applies.  For example,
+in a \<@SideEffectFree> method, \<f::apply> can implement a
+\<@SideEffectFree> functional method.  A reference \<g::apply> through a
+local variable \<g> that aliases \<f>, or through a parameter that is
+reassigned, has only the purity given by \<apply>'s annotations and the
+command-line options.  Likewise, if a lambda or a method reference is
 cast to an intersection type, as in \<(A \& B) Util::m>, then a call through
 any bound's declaration of the functional method can run it.  (A call to some
 other method of a bound, such as an unrelated default method, does not
@@ -317,11 +323,12 @@ possibly with a cast around \<new Base()>, even if \<Base> is not final; then
 every call runs the referenced method's own body if \<Base> (or the anonymous
 class that the expression creates) does not override \<m>.  The body does not
 rely on the assumption if it uses the parameter only to store it, overwrite
-it, return it, compare it with \<==> or \<!=>, concatenate it to a string,
+it, return it (including as the body of an expression lambda, as in
+\<() -> f>), compare it with \<==> or \<!=>, concatenate it to a string,
 test its type with a plain \<instanceof> such as \<f instanceof Serializable>,
 cast it, or call a method other than the functional method on it.  Each of
-these uses can be a result of a conditional expression, as in
-\<return enabled ? f : null;>.  A type
+these uses can be a result of a conditional expression, possibly cast, as in
+\<return enabled ? f : null;> or \<return (Object) (enabled ? f : null);>.  A type
 test with a pattern, such as \<f instanceof Serializable s>, is a use that
 relies on the assumption, because the pattern gives the parameter another
 name through which the functional method can be called.  The
