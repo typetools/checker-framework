@@ -12,8 +12,12 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 ### Changes for type system implementers
 
 New method `BaseTypeVisitor.reportPurityErrors(PurityResult, EnumSet, Map)`
-reports purity errors.  For a lambda body, its `Map` argument holds the methods
-whose annotations require the missing purity, and the errors name them.  For a
+reports purity errors.  For a lambda body, its `Map` argument maps each method
+through which a call can run the lambda, and each callee that requires purity
+of the lambda, to the purity kinds that it requires.  A method's set can lack
+the missing kind, or be empty, as for an unannotated functional method; so an
+override that names the methods that require a missing kind must select the
+entries whose set contains that kind, as the default errors do.  For a
 method body, the map is empty, and the errors name no requiring method.  The
 existing two-argument `reportPurityErrors`, which reports the purity errors of
 both method bodies and lambda bodies, calls it.  A visitor that customizes

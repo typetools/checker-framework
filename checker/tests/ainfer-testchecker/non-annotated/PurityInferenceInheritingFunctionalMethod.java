@@ -32,8 +32,14 @@ public class PurityInferenceInheritingFunctionalMethod {
   // `Impl.run` overrides `Parent2.run`, but no lambda can run `Impl.run`, so it is not among the
   // methods through which a call can run the lambda below.  A purity annotation inferred for
   // `Parent2.run` from that lambda would apply to `Impl.run` too, and the call that passes an
-  // impure
-  // lambda to `Impl.run` would then be an error.
+  // impure lambda to `Impl.run` would then be an error.
+  //
+  // This case does not by itself test the guard against such unseen overriders
+  // (`mightHaveFunctionalParameterInOverrider`).  Inference also visits `Impl.run`, whose inferred
+  // purity is empty because it would newly constrain the `Callback` argument, and propagates that
+  // empty purity to `Parent2.run`, which makes `Parent2.run` impure anyway.  Testing the guard
+  // would require an overrider that only the validation run sees, which the ainfer tests do not
+  // support.
 
   interface Parent2<T> {
     int run(T f);
