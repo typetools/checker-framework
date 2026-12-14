@@ -6,7 +6,8 @@
 // @infer-ajava-skip-test
 // @infer-stubs-skip-test
 
-// Test that matching a record pattern, in a case label or in an instanceof, applies all side effects
+// Test that matching a record pattern, in a case label or in an instanceof, applies all side
+// effects
 // of an impure record accessor, not only its effect on the switch selector expression.
 
 import org.checkerframework.checker.nullness.qual.EnsuresNonNull;
