@@ -865,13 +865,28 @@ public class Issue3028 {
     T get();
   }
 
-  // The declaration fixes the qualifier of the first type argument of View2, and the subtype check
-  // does not compare the type argument of the enclosing type Outer<T>, so nothing checks T.  The
-  // value of `v` can be a `FixedFirstEnclosingOnly<@Nullable String>`.
+  // The declaration fixes the qualifier of the first type argument of View2, so only the type
+  // argument of the enclosing type Outer<T> checks T.  It shows that the value of `v` is a
+  // `FixedFirstEnclosingOnly<@Nullable String>`.
   void unsafeFixedQualifierDowncastDeterminedOnlyByEnclosingType(
       View2<@Nullable String, Outer<@Nullable String>.Inner> v) {
     // :: warning: [cast.unsafe]
     FixedFirstEnclosingOnly<@NonNull String> f = (FixedFirstEnclosingOnly<@NonNull String>) v;
+  }
+
+  interface EnclosingOnlyInvariant<T> extends View2<String, Outer<T>.Inner> {
+    T get();
+  }
+
+  // TypeHierarchy#isSubtype does not compare the type argument of the enclosing type Outer<T>, but
+  // the cast check does, so it checks T.
+  void downcastCheckedOnlyByNestedEnclosingType(
+      View2<String, Outer<@NonNull String>.Inner> v,
+      View2<String, Outer<@Nullable String>.Inner> v2) {
+    EnclosingOnlyInvariant<@NonNull String> e = (EnclosingOnlyInvariant<@NonNull String>) v;
+    EnclosingOnlyInvariant<@NonNull String> e2 =
+        // :: warning: [cast.unsafe]
+        (EnclosingOnlyInvariant<@NonNull String>) v2;
   }
 
   interface FixedFirstInvariantSecond<T> extends View2<@NonNull T, T> {
