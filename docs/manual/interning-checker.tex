@@ -397,7 +397,12 @@ can be cast to the given class.  Such a type is a subclass or superclass of
 the given class, an interface that the given class or a subclass of it
 might implement (for example, \code{CharSequence}, which \code{String}
 implements), or a
-type variable whose erasure is such a type.  The test is conservative:  it
+type variable whose erasure is such a type.  (A type variable's erasure is
+the erasure of its first bound, and its other bounds are ignored.)  For an
+intersection type, such as the type of a cast to \code{Number \&
+  Runnable}, the erasure of every bound must be castable to the given
+class.  For a union type, such as the type of a multi-catch exception
+parameter, the least upper bound of its alternatives is used.  The test is conservative:  it
 ignores type arguments, so it checks an operand of type
 \code{Comparable<Integer>} even though no \code{String} is a
 \code{Comparable<Integer>}.
