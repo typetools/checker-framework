@@ -268,7 +268,7 @@ final class IgnoredAnnotations {
           boundATM,
           subIgnored,
           ignoredPositions(bound, boundATM, qh),
-          covariantTypeArguments(boundATM, typeHierarchy),
+          covariantTypeArguments(boundATM, typeHierarchy, replacements.covariantArrays),
           types);
     }
     replacements.apply(qh);
@@ -301,12 +301,13 @@ final class IgnoredAnnotations {
    *
    * @param type a declared type
    * @param typeHierarchy the type hierarchy
+   * @param covariantArrays true if the type hierarchy compares array component types covariantly
    * @return the covariant type arguments of {@code type}, and those nested in them
    */
   private static Set<AnnotatedTypeMirror> covariantTypeArguments(
-      AnnotatedDeclaredType type, TypeHierarchy typeHierarchy) {
+      AnnotatedDeclaredType type, TypeHierarchy typeHierarchy, boolean covariantArrays) {
     Set<AnnotatedTypeMirror> result = Collections.newSetFromMap(new IdentityHashMap<>());
-    addCovariantTypeArguments(type, typeHierarchy, result);
+    addCovariantTypeArguments(type, typeHierarchy, covariantArrays, result);
     return result;
   }
 
@@ -317,12 +318,22 @@ final class IgnoredAnnotations {
    * covariant type argument by subtyping, which compares the covariant type arguments nested in it
    * by subtyping too; it compares the other type arguments nested in it for equality.
    *
+   * <p>If array component types are covariant (the {@code -AinvariantArrays} command-line option
+   * is not given), then the type hierarchy compares the component type of a covariant array type
+   * argument by subtyping too. So this method also adds the component types of such an array,
+   * nested to any depth, and recursively the covariant type arguments of the innermost component
+   * type if it is a declared type.
+   *
    * @param type a declared type
    * @param typeHierarchy the type hierarchy
+   * @param covariantArrays true if the type hierarchy compares array component types covariantly
    * @param result the set to add to, compared by identity
    */
   private static void addCovariantTypeArguments(
-      AnnotatedDeclaredType type, TypeHierarchy typeHierarchy, Set<AnnotatedTypeMirror> result) {
+      AnnotatedDeclaredType type,
+      TypeHierarchy typeHierarchy,
+      boolean covariantArrays,
+      Set<AnnotatedTypeMirror> result) {
     List<Integer> indexes = typeHierarchy.getCovariantArgIndexes(type);
     if (indexes.isEmpty()) {
       return;
@@ -333,8 +344,16 @@ final class IgnoredAnnotations {
     for (int i = 0; i < args.size(); i++) {
       if (indexes.contains(i)) {
         AnnotatedTypeMirror arg = args.get(i);
-        if (result.add(arg) && arg instanceof AnnotatedDeclaredType declaredArg) {
-          addCovariantTypeArguments(declaredArg, typeHierarchy, result);
+        if (!result.add(arg)) {
+          continue;
+        }
+        AnnotatedTypeMirror inner = arg;
+        while (covariantArrays && inner instanceof AnnotatedArrayType array) {
+          inner = array.getComponentType();
+          result.add(inner);
+        }
+        if (inner instanceof AnnotatedDeclaredType declaredInner) {
+          addCovariantTypeArguments(declaredInner, typeHierarchy, covariantArrays, result);
         }
       }
     }

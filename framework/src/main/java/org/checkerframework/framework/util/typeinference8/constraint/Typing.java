@@ -469,8 +469,9 @@ public class Typing extends TypeConstraint {
   /**
    * Adds constraints and qualifier bounds that require the qualifiers of {@code sup} to be subtypes
    * of those of {@code sub} at each corresponding position: at the types themselves and,
-   * recursively, at corresponding array component types, type arguments, and wildcard bounds. At a
-   * lower bound of a wildcard, the direction is reversed. Together with the subtype constraint
+   * recursively, at corresponding array component types, type arguments, and wildcard upper bounds.
+   * It relates no wildcard lower bounds, which the type hierarchy's equality check ignores.
+   * Together with the subtype constraint
    * {@code sub <: sup}, which relates the qualifiers in the other direction, this requires the
    * qualifiers at each position to be equal.
    *
@@ -552,15 +553,16 @@ public class Typing extends TypeConstraint {
       boolean supIsWildcard = supArg.getTypeKind() == TypeKind.WILDCARD;
       if (!subIsWildcard && !supIsWildcard) {
         addInvariantQualifierConstraints(set, subArg, supArg);
-      } else if (subIsWildcard && supIsWildcard) {
-        if (subArg.isLowerBoundedWildcard() && supArg.isLowerBoundedWildcard()) {
-          // A lower bound is contravariant: the bound of `sup` is a subtype of that of `sub`.
-          addInvariantQualifierConstraints(
-              set, supArg.getWildcardLowerBound(), subArg.getWildcardLowerBound());
-        } else if (!subArg.isLowerBoundedWildcard() && !supArg.isLowerBoundedWildcard()) {
-          addInvariantQualifierConstraints(
-              set, subArg.getWildcardUpperBound(), supArg.getWildcardUpperBound());
-        }
+      } else if (subIsWildcard
+          && supIsWildcard
+          && !subArg.isLowerBoundedWildcard()
+          && !supArg.isLowerBoundedWildcard()) {
+        // Relate only upper bounds.  The type hierarchy's equality check compares two wildcard
+        // type arguments through their captured upper bounds (see
+        // StructuralEqualityComparer#visitDeclared_Declared), so it ignores a difference between
+        // their lower bounds.
+        addInvariantQualifierConstraints(
+            set, subArg.getWildcardUpperBound(), supArg.getWildcardUpperBound());
       }
     }
   }
