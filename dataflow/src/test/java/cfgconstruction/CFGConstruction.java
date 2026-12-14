@@ -141,6 +141,23 @@ public class CFGConstruction {
     checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwTagged", "E", false);
     checkAddSuppressedThrowsIllegalArgumentException(
         cfg, "throwTagged", "java.lang.RuntimeException", true);
+    // Likewise, close() can throw an IntegerTaggedException, a final class that implements
+    // Tag<Integer>, but not the primary exception of type `E extends IOException & Tag<String>`
+    // (in selfSuppressionParameterizedPrimary).  The type arguments of Tag matter.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionParameterizedPrimary", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwStringTagged", "E", false);
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, "throwStringTagged", "java.lang.RuntimeException", true);
+    // close() can throw a StringTaggedException, a final class that implements Tag<String>, which
+    // might be the primary exception (in selfSuppressionParameterizedPrimaryMatching).
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionParameterizedPrimaryMatching", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwStringTagged", "E", true);
     // The throws clause of close() is `E extends IOException & Tagged` (in
     // selfSuppressionIntersectionBound), but an override that javac accepts with an unchecked
     // warning might throw any IOException, such as the UntaggedException that the try block throws.
@@ -653,8 +670,8 @@ public class CFGConstruction {
   }
 
   /**
-   * Runs a live-variable analysis of the given method, which ignores exceptional edges with the
-   * given labels, and returns the store before the call of {@code mightThrow()}.
+   * Runs a live-variable analysis of the given method, which ignores the exceptional edges from the
+   * call of {@code mightThrow()} with the given labels, and returns the store before that call.
    *
    * @param inputFile the file that contains class {@code clazz}
    * @param clazz the name of the class that declares the method
@@ -668,7 +685,11 @@ public class CFGConstruction {
         new BackwardAnalysisImpl<>(new LiveVarTransfer()) {
           @Override
           protected boolean isIgnoredExceptionalEdge(Node node, TypeMirror exceptionType) {
-            return ignoredLabels.contains(exceptionType.toString());
+            // Also require the node to be the call of mightThrow(), so that the check that ignores
+            // every label fails if this method receives a node other than the throwing one.
+            return node instanceof MethodInvocationNode call
+                && call.getTarget().getMethod().getSimpleName().contentEquals("mightThrow")
+                && ignoredLabels.contains(exceptionType.toString());
           }
         };
     ControlFlowGraph cfg =

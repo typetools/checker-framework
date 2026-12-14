@@ -318,6 +318,46 @@ public class Test {
     }
   }
 
+  interface Tag<T> {}
+
+  // A final class that implements Tag<Integer>, so no instance of it is a Tag<String>.
+  static final class IntegerTaggedException extends IOException implements Tag<Integer> {}
+
+  // A final class that implements Tag<String>.
+  static final class StringTaggedException extends IOException implements Tag<String> {}
+
+  interface CloseThrowsIntegerTagged extends AutoCloseable {
+    @Override
+    void close() throws IntegerTaggedException;
+  }
+
+  interface CloseThrowsStringTagged extends AutoCloseable {
+    @Override
+    void close() throws StringTaggedException;
+  }
+
+  public <E extends IOException & Tag<String>> void throwStringTagged() throws E {}
+
+  // close() cannot throw the primary exception of type E that the try block throws, because an
+  // IntegerTaggedException is not a Tag<String>, although it is a Tag.  So the addSuppressed()
+  // call for that primary exception cannot throw IllegalArgumentException.
+  public <E extends IOException & Tag<String>> void selfSuppressionParameterizedPrimary(
+      CloseThrowsIntegerTagged resource) throws IOException {
+    try (CloseThrowsIntegerTagged r = resource) {
+      this.<E>throwStringTagged();
+    }
+  }
+
+  // close() might throw the primary exception of type E that the try block throws, because a
+  // StringTaggedException is a Tag<String>.  So the addSuppressed() call for that primary
+  // exception might throw IllegalArgumentException.
+  public <E extends IOException & Tag<String>> void selfSuppressionParameterizedPrimaryMatching(
+      CloseThrowsStringTagged resource) throws IOException {
+    try (CloseThrowsStringTagged r = resource) {
+      this.<E>throwStringTagged();
+    }
+  }
+
   static class ExceptionA extends Exception {}
 
   static class ExceptionB extends Exception {}

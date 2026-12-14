@@ -95,6 +95,7 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.UnionType;
+import javax.lang.model.type.WildcardType;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.interning.qual.FindDistinct;
@@ -3277,7 +3278,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * thrownType}. A type variable, such as one in a {@code throws} clause, is treated as its upper
    * bound, and an intersection type as its bounds, each of which must have a common subclass with
    * the other type. For example, no class is a subtype of both {@code E extends IOException & Tag}
-   * and a final class that extends {@code IOException} but does not implement {@code Tag}.
+   * and a final class that extends {@code IOException} but does not implement {@code Tag}. Nor is
+   * any class a subtype of both {@code Tag<String>} and a final class that implements {@code
+   * Tag<Integer>}.
    *
    * @param exceptionType the type of an exception, or a bound of one
    * @param thrownType a type in a {@code throws} clause, or a bound of one
@@ -3309,14 +3312,25 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     }
     TypeMirror exceptionErased = types.erasure(exceptionType);
     TypeMirror thrownErased = types.erasure(thrownType);
+    Element thrownElement = types.asElement(thrownErased);
+    Element exceptionElement = types.asElement(exceptionErased);
+    // A final class that has no type parameters has no subclass other than itself, so the two types
+    // have a common subclass only if that class is a subtype of the other type.  Erasure would
+    // discard the type arguments of the other type:  a final class that implements Tag<Integer> is
+    // not a subtype of Tag<String>.  If those type arguments contain a type variable, which might
+    // denote any type, compare the erased types instead.
+    if (isFinalClassWithoutTypeParameters(thrownElement) && !containsTypeVariable(exceptionType)) {
+      return types.isSubtype(thrownErased, exceptionType);
+    }
+    if (isFinalClassWithoutTypeParameters(exceptionElement) && !containsTypeVariable(thrownType)) {
+      return types.isSubtype(exceptionErased, thrownType);
+    }
     if (types.isSubtype(exceptionErased, thrownErased)
         || types.isSubtype(thrownErased, exceptionErased)) {
       return true;
     }
     // A class has a single superclass, but a subclass of one type might implement the other type
     // if that is an interface, unless the first type is a final class.
-    Element thrownElement = types.asElement(thrownErased);
-    Element exceptionElement = types.asElement(exceptionErased);
     if (thrownElement == null || exceptionElement == null) {
       return true;
     }
@@ -3324,6 +3338,55 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     boolean exceptionIsInterface = exceptionElement.getKind().isInterface();
     return (thrownIsInterface && !exceptionElement.getModifiers().contains(Modifier.FINAL))
         || (exceptionIsInterface && !thrownElement.getModifiers().contains(Modifier.FINAL));
+  }
+
+  /**
+   * Returns true if {@code element} is a final class that has no type parameters.
+   *
+   * @param element an element, or null
+   * @return true if {@code element} is a final class that has no type parameters
+   */
+  private static boolean isFinalClassWithoutTypeParameters(@Nullable Element element) {
+    return element instanceof TypeElement typeElement
+        && typeElement.getKind().isClass()
+        && typeElement.getModifiers().contains(Modifier.FINAL)
+        && typeElement.getTypeParameters().isEmpty();
+  }
+
+  /**
+   * Returns true if {@code type} contains a type variable, possibly as a type argument, a bound of
+   * a wildcard, or a type argument of an enclosing type.
+   *
+   * @param type a type
+   * @return true if {@code type} contains a type variable
+   */
+  private static boolean containsTypeVariable(TypeMirror type) {
+    switch (type.getKind()) {
+      case TYPEVAR:
+        return true;
+      case ARRAY:
+        return containsTypeVariable(((ArrayType) type).getComponentType());
+      case WILDCARD:
+        {
+          WildcardType wildcardType = (WildcardType) type;
+          TypeMirror extendsBound = wildcardType.getExtendsBound();
+          TypeMirror superBound = wildcardType.getSuperBound();
+          return (extendsBound != null && containsTypeVariable(extendsBound))
+              || (superBound != null && containsTypeVariable(superBound));
+        }
+      case DECLARED:
+        {
+          DeclaredType declaredType = (DeclaredType) type;
+          for (TypeMirror typeArgument : declaredType.getTypeArguments()) {
+            if (containsTypeVariable(typeArgument)) {
+              return true;
+            }
+          }
+          return containsTypeVariable(declaredType.getEnclosingType());
+        }
+      default:
+        return false;
+    }
   }
 
   /**

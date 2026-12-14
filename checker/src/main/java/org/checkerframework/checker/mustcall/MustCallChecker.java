@@ -143,16 +143,29 @@ public class MustCallChecker extends BaseTypeChecker {
   }
 
   /**
-   * Returns true if the user supplied a value for the {@link #IGNORED_EXCEPTIONS} option, as in
-   * {@code -AresourceLeakIgnoredExceptions=java.lang.Error}. Then {@link #getIgnoredExceptions}
-   * returns the exceptions that the value names. The option without a value, as in {@code
-   * -AresourceLeakIgnoredExceptions}, makes {@link #getIgnoredExceptions} return {@link
-   * #DEFAULT_IGNORED_EXCEPTIONS}, so this method returns false for it.
+   * Returns true if {@link #getIgnoredExceptions} includes {@link #DEFAULT_IGNORED_EXCEPTIONS}:
+   * either the user did not supply a value for the {@link #IGNORED_EXCEPTIONS} option, or the value
+   * contains the {@code default} specifier, as in {@code
+   * -AresourceLeakIgnoredExceptions=default,java.lang.IllegalStateException}. The option without a
+   * value, as in {@code -AresourceLeakIgnoredExceptions}, makes {@link #getIgnoredExceptions}
+   * return {@link #DEFAULT_IGNORED_EXCEPTIONS}, so this method returns true for it. For a value
+   * that only names exceptions, as in {@code -AresourceLeakIgnoredExceptions=java.lang.Error}, this
+   * method returns false.
    *
-   * @return true if the user supplied a value for the {@link #IGNORED_EXCEPTIONS} option
+   * @return true if the ignored exceptions include the default ones
    */
-  public boolean hasIgnoredExceptionsOption() {
-    return getOption(IGNORED_EXCEPTIONS) != null;
+  public boolean ignoresDefaultExceptions() {
+    String ignoredExceptionsOptionValue = getOption(IGNORED_EXCEPTIONS);
+    if (ignoredExceptionsOptionValue == null) {
+      return true;
+    }
+    for (String e : COMMAS.split(ignoredExceptionsOptionValue)) {
+      Matcher m = EXCEPTION_SPECIFIER.matcher(e);
+      if (m.matches() && "default".equalsIgnoreCase(m.group(2))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
