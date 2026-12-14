@@ -184,6 +184,47 @@ public class DesugaredCalls {
     for (Object o : r) {}
   }
 
+  // `next()` of an `InheritsNext` resolves to the concrete `NextBase.next()`, which runs.  It has
+  // no side-effect annotation, and no override check relates it to `Iterator.next()`, so its
+  // contract is unknown.
+  abstract static class NextBase {
+    public Object next() {
+      return new Object();
+    }
+  }
+
+  abstract static class InheritsNext extends NextBase implements Iterator<Object> {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverInheritedUnannotatedNext(Source<InheritsNext> r) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // The same, but the bound of the iterator's type parameter declares a `next()` whose contract is
+  // more specific than `Iterator.next()`'s.  The method that runs overrides `LoggingObjectNext`'s,
+  // so the check uses that contract rather than `Iterator.next()`'s.
+  interface LoggingObjectNext extends Iterator<Object> {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.log")
+    // :: error: (purity.sideeffectsonly.overriding)
+    Object next();
+  }
+
+  interface LoggingBoth extends LoggingObjectNext, StringNext {}
+
+  abstract static class LoggingSource<I extends LoggingObjectNext> implements Iterable<Object> {
+    @Override
+    @SideEffectFree
+    public abstract I iterator();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverUnannotatedMoreSpecificLoggingNext(LoggingSource<LoggingBoth> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
   // The iterator of a raw `IntersectionIterable` has the erased type `Iterator`, but it is still an
   // `I`, so the check uses `LoggingNext.next()`, which `I` inherits, not `Iterator.next()`.
   interface LoggingNext extends Iterator<String> {
@@ -262,6 +303,36 @@ public class DesugaredCalls {
   void enhancedForOverAbstractAndDefault(AbstractAndDefault r) {
     // :: error: (purity.incorrect.sideeffectsonly)
     for (String s : r) {}
+  }
+
+  // `next()` of a `QuietAndLoggingBoth` resolves to `LoggingStringNext.next()`, whose return type
+  // is
+  // more specific than that of `QuietNext.next()`.  The method that runs overrides both, so it
+  // obeys `QuietNext.next()`'s contract and modifies nothing.
+  interface QuietNext {
+    @SideEffectFree
+    Object next();
+  }
+
+  interface LoggingStringNext {
+    @SideEffectsOnly("DesugaredCalls.log")
+    String next();
+  }
+
+  interface QuietAndLoggingBoth extends Iterator<Object>, QuietNext, LoggingStringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverQuietSiblingNext(Source<QuietAndLoggingBoth> r) {
+    for (Object o : r) {}
+  }
+
+  // The same, without `QuietNext`:  the method that runs might modify `DesugaredCalls.log`.
+  interface LoggingOnlyBoth extends Iterator<Object>, LoggingStringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverLoggingSiblingNext(Source<LoggingOnlyBoth> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
   }
 
   static class Resource implements AutoCloseable {

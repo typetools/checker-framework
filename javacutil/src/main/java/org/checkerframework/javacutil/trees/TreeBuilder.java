@@ -93,13 +93,10 @@ public class TreeBuilder {
    * @return a MemberSelectTree that accesses the iterator() method of the expression
    */
   public MemberSelectTree buildIteratorMethodAccess(ExpressionTree iterableExpr) {
-    TypeMirror exprUpperBound = TypesUtils.upperBound(TreeUtils.typeOf(iterableExpr));
-    if (exprUpperBound.getKind() == TypeKind.UNION) {
-      // A multi-catch parameter, such as `e` in `catch (A | B e)`, has a union type.  Its members
-      // are those of the least upper bound of the alternatives (JLS 14.20).  The synthetic call's
-      // receiver is still the original expression.
-      exprUpperBound = ((Type.UnionClassType) exprUpperBound).getLub();
-    }
+    // For a multi-catch parameter, whose type is a union type, this is the least upper bound of the
+    // alternatives.  The synthetic call's receiver is still the original expression.
+    TypeMirror exprUpperBound =
+        TypesUtils.upperBoundForMemberLookup(TreeUtils.typeOf(iterableExpr));
     DeclaredType exprType = (DeclaredType) exprUpperBound;
     assert exprType != null : "expression must be of declared type Iterable<>";
 

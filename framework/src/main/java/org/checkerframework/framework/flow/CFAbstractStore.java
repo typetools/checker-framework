@@ -17,7 +17,6 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeMirror;
-import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.EnsuresNonNullIf;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store;
@@ -507,8 +506,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * Returns true if a method call might change the receiver of {@code fieldAccess}, so that {@code
    * fieldAccess} might denote a different field after the call. For example, a call might change
    * {@code this.f} in {@code this.f.monotonicField} where {@code f} is not final. The value of a
-   * method call, such as {@code getF()} in {@code getF().monotonicField}, might depend on state that
-   * the method call changes.
+   * method call, such as {@code getF()} in {@code getF().monotonicField}, might depend on state
+   * that the method call changes.
    *
    * <p>When {@code sideEffectsOnlyExpressions} is non-null (the method has a
    * {@code @SideEffectsOnly} annotation) and the receiver contains no method call, the receiver
@@ -1440,16 +1439,17 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   }
 
   /**
-   * Returns true if the objects {@code a} and {@code b} can be aliases. Returns a conservative
-   * answer (i.e., returns {@code true} if not enough information is available to determine
-   * aliasing).
+   * Returns true if the objects {@code a} and {@code b} can be aliases, judging by their types.
+   * This method returns the result of {@link CFAbstractAnalysis#canAlias}, which does not depend on
+   * the contents of the store. It is final so that every client gets the same answer; a checker
+   * that changes the aliasing judgment overrides {@link CFAbstractAnalysis#canAlias}.
+   *
+   * <p>Contrary to the specification of {@link Store#canAlias}, the answer is not conservative when
+   * an interface type is involved. See https://github.com/typetools/checker-framework/issues/8558.
    */
   @Override
-  public boolean canAlias(JavaExpression a, JavaExpression b) {
-    TypeMirror tb = b.getType();
-    TypeMirror ta = a.getType();
-    Types types = analysis.getTypes();
-    return types.isSubtype(ta, tb) || types.isSubtype(tb, ta);
+  public final boolean canAlias(JavaExpression a, JavaExpression b) {
+    return analysis.canAlias(a, b);
   }
 
   /* --------------------------------------------------------- */

@@ -87,10 +87,11 @@ public class TryWithResourcesSelfSuppression {
     }
   }
 
-  // For a GenericResource<OtherException>, close() throws OtherException, not every Exception, so
-  // it cannot throw the primary exception, a MyException.
-  void noSelfSuppressionForGenericResource(GenericResource<OtherException> r, MyException ex)
-      throws MyException, OtherException {
+  // For a GenericResource<OtherException>, the throws clause of close() is OtherException.  But
+  // javac accepts, with an unchecked warning, an override of close() that throws any Exception, as
+  // UncheckedOverride does.  So close() might throw the primary exception, a MyException.
+  void selfSuppressionForGenericResourceOfOtherException(
+      GenericResource<OtherException> r, MyException ex) throws MyException, OtherException {
     @Nullable Object o = "";
     try {
       try (r) {
@@ -103,6 +104,52 @@ public class TryWithResourcesSelfSuppression {
         }
       }
     } catch (IllegalArgumentException e) {
+      // :: error: (dereference.of.nullable)
+      o.toString();
+    }
+  }
+
+  @SuppressWarnings("unchecked") // The override throws an exception that E might not permit.
+  static class UncheckedOverride<E extends Exception> implements GenericResource<E> {
+    MyException toThrow = new MyException();
+
+    @Override
+    public void close() throws MyException {
+      throw toThrow;
+    }
+  }
+
+  // The type variables of the captured type GenericResource2<?, ?> might denote the same exception
+  // class, so close() might throw the primary exception, even though javac gives the call the
+  // empty throws clause.
+  interface GenericResourceE<E extends Exception> extends AutoCloseable {
+    @Override
+    void close() throws E;
+  }
+
+  interface GenericResourceF<F extends Exception> extends AutoCloseable {
+    @Override
+    void close() throws F;
+  }
+
+  interface GenericResource2<E extends Exception, F extends Exception>
+      extends GenericResourceE<E>, GenericResourceF<F> {}
+
+  void selfSuppressionForCapturedTypeVariables(GenericResource2<?, ?> r, MyException ex)
+      throws MyException {
+    @Nullable Object o = "";
+    try {
+      try (r) {
+        try {
+          o = null;
+          throw ex;
+        } catch (RuntimeException | Error e) {
+          o = "";
+          return;
+        }
+      }
+    } catch (IllegalArgumentException e) {
+      // :: error: (dereference.of.nullable)
       o.toString();
     }
   }
