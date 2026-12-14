@@ -266,15 +266,15 @@ public class AnnotationFileElementTypes {
   }
 
   /**
-   * Parses the ajava file {@code ajavaFile} assuming {@code root} represents the compilation unit
-   * of that file. Uses {@code root} to get information from javac on specific elements of {@code
+   * Parses the ajava file {@code ajavaFile} assuming {@code cuTree} represents the compilation unit
+   * of that file. Uses {@code cuTree} to get information from javac on specific elements of {@code
    * ajavaFile}, enabling storage of more detailed annotation information than with just the ajava
    * file.
    *
    * @param ajavaFile an ajava file, which may be in the file system or an entry in an archive
-   * @param root javac tree for the compilation unit stored in {@code ajavaFile}
+   * @param cuTree javac tree for the compilation unit stored in {@code ajavaFile}
    */
-  public void parseAjavaFileWithTree(AnnotationFileResource ajavaFile, CompilationUnitTree root) {
+  public void parseAjavaFileWithTree(AnnotationFileResource ajavaFile, CompilationUnitTree cuTree) {
     String ajavaPath = ajavaFile.getDescription();
     parsing = true;
     SourceChecker checker = factory.getChecker();
@@ -285,12 +285,12 @@ public class AnnotationFileElementTypes {
             processingEnv,
             "parseAjavaFileWithTree(%s, %s): checker = %s, in = %s%n",
             ajavaPath,
-            System.identityHashCode(root),
+            System.identityHashCode(cuTree),
             checker.getClass().getSimpleName(),
             in);
       }
       AnnotationFileParser.parseAjavaFile(
-          ajavaPath, in, root, factory, processingEnv, annotationFileAnnos);
+          ajavaPath, in, cuTree, factory, processingEnv, annotationFileAnnos);
     } catch (IOException e) {
       checker.messageOnce(
           Diagnostic.Kind.WARNING, "Could not read ajava file: " + ajavaPath + ": " + e);
