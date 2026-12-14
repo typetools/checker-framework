@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
@@ -65,6 +66,7 @@ import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
+import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.dataflow.expression.ValueLiteral;
 import org.checkerframework.dataflow.expression.ViewpointAdaptJavaExpression;
 import org.checkerframework.framework.flow.CFAbstractStore;
@@ -743,9 +745,15 @@ public class NullnessTransfer
 
   /**
    * Returns true if an array access in {@code expr} and an array access in {@code seOnlyExpr} might
-   * denote the same array element. Two array accesses whose indices are different constants, such
-   * as {@code a[1]} and {@code a[0]}, never denote the same element, even if their arrays are the
-   * same. Every other pair of array accesses might.
+   * denote the same array element, or might be changed by a write through such an element. Two array
+   * accesses whose indices are different constants, such as {@code a[1]} and {@code a[0]}, never
+   * denote the same element, even if their arrays are the same. Every other pair of array accesses
+   * might.
+   *
+   * <p>The different-constants shortcut applies only if the array access in {@code expr} is {@code
+   * expr} itself. A method that may modify {@code a[0]} may also modify what is reachable through
+   * it, and {@code a[0]} and {@code a[1]} might be the same object. So such a method might change
+   * {@code a[1][1]} or {@code a[1].f}, though not {@code a[1]}.
    *
    * @param expr an expression
    * @param seOnlyExpr an expression that a method might modify
@@ -761,7 +769,10 @@ public class NullnessTransfer
       Long seOnlyIndex = constantIndex(seOnlyAccess);
       for (ArrayAccess exprAccess : exprAccesses) {
         Long exprIndex = constantIndex(exprAccess);
-        if (seOnlyIndex == null || exprIndex == null || seOnlyIndex.equals(exprIndex)) {
+        if (seOnlyIndex == null
+            || exprIndex == null
+            || seOnlyIndex.equals(exprIndex)
+            || !exprAccess.equals(expr)) {
           return true;
         }
       }
@@ -1116,7 +1127,7 @@ public class NullnessTransfer
             // method.
             if (iterableType.getKind() != TypeKind.ARRAY && mayHaveUnknownSideEffect()) {
               List<ExecutableElement> iteratorMethods = noArgMethods(iterableType, "iterator");
-              if (iteratorMethods.isEmpty()) {
+              if (iteratorMethods == null || iteratorMethods.isEmpty()) {
                 return true;
               }
               JavaExpression iterableExpr = JavaExpression.fromTree(tree.getExpression());
@@ -1188,12 +1199,17 @@ public class NullnessTransfer
            * @return true if matching {@code recordPattern} might reassign the receiver
            */
           private boolean recordPatternMayHaveSideEffect(Tree recordPattern) {
-            TypeElement recordElement = TypesUtils.getTypeElement(TreeUtils.typeOf(recordPattern));
+            TypeMirror recordType = TreeUtils.typeOf(recordPattern);
+            TypeElement recordElement = TypesUtils.getTypeElement(recordType);
             if (recordElement == null) {
               return mayHaveUnknownSideEffect();
             }
+            // No expression denotes the matched record, which might be a component of an
+            // enclosing record.  A {@code @SideEffectsOnly} annotation on an accessor is used only
+            // if none of its expressions refers to the record, as {@code Counter.ticks} does not.
+            JavaExpression matchedRecord = new Unknown(recordType);
             for (RecordComponentElement component : recordElement.getRecordComponents()) {
-              if (mayHaveSideEffect(component.getAccessor())) {
+              if (implicitCallMayHaveSideEffect(component.getAccessor(), matchedRecord)) {
                 return true;
               }
             }
@@ -1243,6 +1259,9 @@ public class NullnessTransfer
               return false;
             }
             List<ExecutableElement> methods = noArgMethods(type, name);
+            if (methods == null) {
+              return mayHaveUnknownSideEffect();
+            }
             if (methods.isEmpty()) {
               return fallback == null
                   ? mayHaveUnknownSideEffect()
@@ -1304,7 +1323,8 @@ public class NullnessTransfer
            * (The checker requires an overriding method to be at least as pure as the method it
            * overrides.)  Returns more than one method if the type inherits several of them, which
            * is conservative.  Returns an empty list if the erasure has no type element, as for an
-           * array type.
+           * array type.  Returns null if the methods cannot be determined, as when a supertype is
+           * missing from the classpath.
            *
            * <p>For a type variable, uses its upper bound.  For a union type, such as the type of a
            * multi-catch parameter, uses the least upper bound of its alternatives, whose members
@@ -1316,9 +1336,10 @@ public class NullnessTransfer
            *
            * @param type a type
            * @param name a method name
-           * @return the most specific no-argument methods named {@code name} in {@code type}
+           * @return the most specific no-argument methods named {@code name} in {@code type}, or
+           *     null if they cannot be determined
            */
-          private List<ExecutableElement> noArgMethods(TypeMirror type, String name) {
+          private @Nullable List<ExecutableElement> noArgMethods(TypeMirror type, String name) {
             if (type.getKind() == TypeKind.TYPEVAR) {
               return noArgMethods(((TypeVariable) type).getUpperBound(), name);
             }
@@ -1337,7 +1358,11 @@ public class NullnessTransfer
                   // noArgMethods(bound, name) is empty.
                   continue;
                 }
-                for (ExecutableElement m : noArgMethods(bound, name)) {
+                List<ExecutableElement> boundMethods = noArgMethods(bound, name);
+                if (boundMethods == null) {
+                  return null;
+                }
+                for (ExecutableElement m : boundMethods) {
                   // A private method that a component declares is not a member of the
                   // intersection type.
                   if (!m.getModifiers().contains(Modifier.PRIVATE)) {
@@ -1353,8 +1378,16 @@ public class NullnessTransfer
               }
               // getAllMembers omits a method that the type does not inherit, such as a private
               // method of a supertype.
-              for (ExecutableElement m :
-                  ElementFilter.methodsIn(elements.getAllMembers(typeElement))) {
+              List<? extends Element> members;
+              try {
+                members = elements.getAllMembers(typeElement);
+              } catch (com.sun.tools.javac.code.Symbol.CompletionFailure cf) {
+                // In rare cases, as when a supertype is missing from the classpath,
+                // getAllMembers crashes.  See
+                // https://github.com/typetools/checker-framework/issues/6396.
+                return null;
+              }
+              for (ExecutableElement m : ElementFilter.methodsIn(members)) {
                 if (m.getSimpleName().contentEquals(name)
                     && m.getParameters().isEmpty()
                     && !ElementUtils.isStatic(m)) {
