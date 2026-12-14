@@ -1037,8 +1037,47 @@ public final class ElementUtils {
    * @param env the processing environment
    * @return the method that the call invokes, or null if {@code receiverType} has no such method or
    *     the call invokes a private or variable-arity method
+   * @see #resolveNoArgumentCallDeclarations
    */
   public static @Nullable ExecutableElement resolveNoArgumentCall(
+      TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
+    List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env);
+    return methods == null ? null : methods.get(0);
+  }
+
+  /**
+   * Resolves a call {@code receiver.methodName()} as {@link #resolveNoArgumentCall} does, but
+   * returns every declaration that the invoked method might be. The first element is the result of
+   * {@link #resolveNoArgumentCall}. If {@code receiverType} inherits several abstract or default
+   * methods with the same signature, none of which overrides another, then javac chooses one of
+   * them, and the other elements are the rest of them. Every method that the call dispatches to at
+   * run time overrides each of them, so it obeys the specification of each of them. Otherwise, the
+   * result has one element.
+   *
+   * @param receiverType the type of the receiver expression
+   * @param methodName the name of the method
+   * @param env the processing environment
+   * @return the declarations that the call invokes, with javac's choice first, or the empty list if
+   *     {@link #resolveNoArgumentCall} returns null
+   */
+  public static List<ExecutableElement> resolveNoArgumentCallDeclarations(
+      TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
+    List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env);
+    return methods == null ? Collections.emptyList() : Collections.unmodifiableList(methods);
+  }
+
+  /**
+   * Resolves a call {@code receiver.methodName()}, as {@link #resolveNoArgumentCall} does.
+   *
+   * @param receiverType the type of the receiver expression
+   * @param methodName the name of the method
+   * @param env the processing environment
+   * @return null if {@link #resolveNoArgumentCall} returns null. Otherwise, a list whose first
+   *     element is the method that the call invokes. If javac merged several abstract methods to
+   *     choose that one, the other elements are the other merged methods; otherwise, there are no
+   *     other elements.
+   */
+  private static @Nullable List<MethodSymbol> resolveNoArgumentCallMethods(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
     TypeMirror upperBound = TypesUtils.upperBoundForMemberLookup(receiverType);
     if (upperBound.getKind() != TypeKind.DECLARED
@@ -1143,10 +1182,24 @@ public final class ElementUtils {
         }
       }
     }
-    if (result == null && !ambiguous.isEmpty()) {
-      result = mergeAbstracts(ambiguous, (Type) upperBound, javacTypes);
+    if (result != null) {
+      return Collections.singletonList(result);
     }
-    return result;
+    if (ambiguous.isEmpty()) {
+      return null;
+    }
+    MethodSymbol merged = mergeAbstracts(ambiguous, (Type) upperBound, javacTypes);
+    if (merged == null) {
+      return null;
+    }
+    List<MethodSymbol> methods = new ArrayList<>(ambiguous.size());
+    methods.add(merged);
+    for (MethodSymbol method : ambiguous) {
+      if (method != merged) {
+        methods.add(method);
+      }
+    }
+    return methods;
   }
 
   /**
