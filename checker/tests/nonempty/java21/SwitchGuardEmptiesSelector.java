@@ -219,6 +219,21 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // A side effect on only a different list does not unrefine a local selector, which still denotes
+  // the value that the switch tests, so its refinement refines the binding variable.
+  void sideEffectsOnlyOtherListLastCase(List<String> xs, List<String> other) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when clearOnly(other) -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
   // A non-void lambda makes the checker analyze the enclosing method again.  The second analysis
   // must not use the selector's value from before the guard.
   void sideEffectsOnlyLastCaseWithLambda(List<String> xs) {
