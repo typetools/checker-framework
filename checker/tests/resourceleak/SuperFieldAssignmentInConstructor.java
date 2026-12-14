@@ -1,6 +1,11 @@
 // Test case for assigning an owning field through "super" in a constructor.  As for "this", the
 // assignment transfers ownership only on normal return:  if the constructor throws an exception,
 // then the object under construction is inaccessible, and the resource is leaked.
+//
+// Each constructor that throws does so in the branch that assigns the field, not after the two
+// branches join.  At a join, the checker merges the called-methods facts of the branches, so it
+// would forget that the other branch closed `tmp` and would report a leak whether or not the
+// assignment transfers ownership.
 
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -26,10 +31,10 @@ class SuperFieldAssignmentInConstructor {
       InputStream tmp = new FileInputStream("foo.txt");
       if (this.is == null) {
         this.is = tmp;
+        throw new IOException();
       } else {
         tmp.close();
       }
-      throw new IOException();
     }
 
     Sub(int i) throws IOException {
@@ -37,10 +42,10 @@ class SuperFieldAssignmentInConstructor {
       InputStream tmp = new FileInputStream("foo.txt");
       if (super.is == null) {
         super.is = tmp;
+        throw new IOException();
       } else {
         tmp.close();
       }
-      throw new IOException();
     }
 
     Sub(long l) throws IOException {
@@ -49,6 +54,52 @@ class SuperFieldAssignmentInConstructor {
         super.is = tmp;
       } else {
         tmp.close();
+      }
+    }
+
+    Sub(char c) throws IOException {
+      // :: error: [required.method.not.called]
+      InputStream tmp = new FileInputStream("foo.txt");
+      if (Sub.super.is == null) {
+        Sub.super.is = tmp;
+        throw new IOException();
+      } else {
+        tmp.close();
+      }
+    }
+
+    Sub(short s) throws IOException {
+      // :: error: [required.method.not.called]
+      InputStream tmp = new FileInputStream("foo.txt");
+      if (Sub.this.is == null) {
+        Sub.this.is = tmp;
+        throw new IOException();
+      } else {
+        tmp.close();
+      }
+    }
+
+    Sub(float f) throws IOException {
+      InputStream tmp = new FileInputStream("foo.txt");
+      if (Sub.super.is == null) {
+        Sub.super.is = tmp;
+      } else {
+        tmp.close();
+      }
+    }
+
+    class Inner {
+      // The field belongs to the enclosing Sub object, which remains accessible if this
+      // constructor throws an exception, so the assignment transfers ownership on all exits.
+      // :: error: [missing.creates.mustcall.for]
+      Inner() throws IOException {
+        InputStream tmp = new FileInputStream("foo.txt");
+        if (Sub.super.is == null) {
+          Sub.super.is = tmp;
+          throw new IOException();
+        } else {
+          tmp.close();
+        }
       }
     }
   }
