@@ -3159,7 +3159,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   private List<? extends TypeMirror> throwsClauseOfClose(Tree resourceDeclarationTree) {
     return thrownTypesOfClose(
         resourceDeclarationTree,
-        type -> ElementUtils.getThrownTypesOfNoArgumentCall(type, "close", env));
+        type -> ElementUtils.getThrownTypesOfNoArgumentCall(type, "close", env),
+        /* intersect= */ false);
   }
 
   /**
@@ -3174,6 +3175,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * but the result is {@code [Exception]}. The result is used to decide whether {@code close} might
    * throw the primary exception itself.
    *
+   * <p>If the type of the resource is an intersection type, as for {@code var r = (I & J) o}, then
+   * the {@code close} method that runs overrides the {@code close} method of each bound, so it can
+   * throw only the checked exceptions that all of them permit. So, unlike {@link
+   * #throwsClauseOfClose}, the result is the intersection of the bounds' results: if {@code I} and
+   * {@code J} declare {@code void close() throws FileNotFoundException} and {@code void close()
+   * throws SQLException}, the result is empty.
+   *
    * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
    * @return a bound on the checked exceptions that {@code close} might throw at run time
@@ -3181,24 +3189,30 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   private List<? extends TypeMirror> runtimeThrownTypesBoundOfClose(Tree resourceDeclarationTree) {
     return thrownTypesOfClose(
         resourceDeclarationTree,
-        type -> ElementUtils.getRuntimeThrownTypesBoundOfNoArgumentCall(type, "close", env));
+        type -> ElementUtils.getRuntimeThrownTypesBoundOfNoArgumentCall(type, "close", env),
+        /* intersect= */ true);
   }
 
   /**
    * Returns the thrown types of the {@code close} method of the resource that {@code
    * resourceDeclarationTree} declares or names, as {@code thrownTypesOfMember} computes them for
    * the type of the resource, or for each bound of an intersection type that is a subtype of {@code
-   * AutoCloseable} (see {@link #throwsClauseOfClose}).
+   * AutoCloseable} (see {@link #throwsClauseOfClose}). For an intersection type, the result is the
+   * union of the thrown types of the bounds if {@code intersect} is false, and their intersection
+   * (as in JLS 15.12.2.5) if {@code intersect} is true.
    *
    * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
    * @param thrownTypesOfMember computes the thrown types of {@code close} as a member of a given
    *     type, or returns null if the type has no {@code close} method
+   * @param intersect if true, intersect the thrown types of the bounds of an intersection type
+   *     rather than taking their union
    * @return the thrown types of {@code close}
    */
   private List<? extends TypeMirror> thrownTypesOfClose(
       Tree resourceDeclarationTree,
-      Function<TypeMirror, @Nullable List<TypeMirror>> thrownTypesOfMember) {
+      Function<TypeMirror, @Nullable List<TypeMirror>> thrownTypesOfMember,
+      boolean intersect) {
     TypeMirror resourceType = TreeUtils.typeOf(resourceDeclarationTree);
     if (resourceType.getKind() != TypeKind.INTERSECTION) {
       List<TypeMirror> result = thrownTypesOfMember.apply(resourceType);
@@ -3209,8 +3223,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       return result;
     }
     TypeMirror autoCloseable = types.erasure(getTypeMirror(AutoCloseable.class));
-    List<TypeMirror> result = new ArrayList<>();
-    boolean anyCloseable = false;
+    List<TypeMirror> result = null;
     for (TypeMirror bound : ((IntersectionType) resourceType).getBounds()) {
       if (!types.isSubtype(types.erasure(bound), autoCloseable)) {
         continue;
@@ -3219,17 +3232,61 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       if (thrownTypes == null) {
         continue;
       }
-      anyCloseable = true;
-      for (TypeMirror thrownType : thrownTypes) {
-        if (result.stream().noneMatch(other -> types.isSameType(other, thrownType))) {
-          result.add(thrownType);
+      if (result == null) {
+        result = new ArrayList<>();
+        addAllIfAbsent(thrownTypes, result);
+      } else if (intersect) {
+        List<TypeMirror> intersection = new ArrayList<>();
+        for (TypeMirror thrownType : result) {
+          if (isSubtypeOfAny(thrownType, thrownTypes)) {
+            addAllIfAbsent(Collections.singletonList(thrownType), intersection);
+          }
         }
+        for (TypeMirror thrownType : thrownTypes) {
+          if (isSubtypeOfAny(thrownType, result)) {
+            addAllIfAbsent(Collections.singletonList(thrownType), intersection);
+          }
+        }
+        result = intersection;
+      } else {
+        addAllIfAbsent(thrownTypes, result);
       }
     }
-    if (!anyCloseable) {
+    if (result == null) {
       throw new BugInCF("no close method for %s of type %s", resourceDeclarationTree, resourceType);
     }
     return result;
+  }
+
+  /**
+   * Adds to {@code result} each type in {@code toAdd} that is not the same type as a type in {@code
+   * result}.
+   *
+   * @param toAdd the types to add
+   * @param result a list of types; side-effected by this method
+   */
+  private void addAllIfAbsent(List<? extends TypeMirror> toAdd, List<TypeMirror> result) {
+    for (TypeMirror t : toAdd) {
+      if (result.stream().noneMatch(other -> types.isSameType(other, t))) {
+        result.add(t);
+      }
+    }
+  }
+
+  /**
+   * Returns true if {@code t} is a subtype of some type in {@code others}.
+   *
+   * @param t a type
+   * @param others types
+   * @return true if {@code t} is a subtype of some type in {@code others}
+   */
+  private boolean isSubtypeOfAny(TypeMirror t, List<? extends TypeMirror> others) {
+    for (TypeMirror other : others) {
+      if (types.isSubtype(t, other)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

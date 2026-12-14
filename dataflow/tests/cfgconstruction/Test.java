@@ -1,4 +1,6 @@
+import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.sql.SQLException;
 import java.util.Iterator;
 import java.util.List;
 
@@ -416,6 +418,34 @@ public class Test {
       CloseThrowsStringTagged resource) throws IOException {
     try (CloseThrowsStringTagged r = resource) {
       this.<E>throwStringTagged();
+    }
+  }
+
+  interface CloseThrowsFileNotFound extends AutoCloseable {
+    @Override
+    void close() throws FileNotFoundException;
+  }
+
+  interface CloseThrowsSQLException extends AutoCloseable {
+    @Override
+    void close() throws SQLException;
+  }
+
+  public void throwFileNotFound() throws FileNotFoundException {}
+
+  // The close() method that runs overrides the close() method of both bounds, so it cannot throw a
+  // FileNotFoundException, which SQLException does not permit.  So the addSuppressed() call for
+  // that primary exception cannot throw IllegalArgumentException.
+  public void selfSuppressionIntersectionResource(Object resource) throws Exception {
+    try (var r = (CloseThrowsFileNotFound & CloseThrowsSQLException) resource) {
+      throwFileNotFound();
+    }
+  }
+
+  // The close() method that runs might throw a FileNotFoundException, which both bounds permit.
+  public void selfSuppressionIntersectionResourceMatching(Object resource) throws Exception {
+    try (var r = (CloseThrowsFileNotFound & CloseThrowsIOException) resource) {
+      throwFileNotFound();
     }
   }
 
