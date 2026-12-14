@@ -1490,7 +1490,9 @@ public abstract class CFAbstractTransfer<
    * <p>If {@code assignment} is non-null, then the result contains the locations that are written
    * after the node is evaluated and before {@code assignment} completes, instead: the writes of the
    * code in the right-hand side of {@code assignment} that is evaluated after the node, and the
-   * write of {@code assignment} itself. An enclosing comparison does not matter then.
+   * write of {@code assignment} itself. An enclosing comparison does not matter then. If a lambda
+   * or switch expression in the right-hand side encloses the node, then the code after it is not
+   * scanned, so the result contains every location.
    *
    * <p>If the node has no source tree, the result contains every non-final field and every array
    * element, but no local variable. If the node's source tree is not in the compilation unit that
@@ -1548,7 +1550,7 @@ public abstract class CFAbstractTransfer<
         // Nothing in `assignment` is evaluated after its right-hand side, which contains `node`.
         // The string conversion of a `+=` happens after it, though.
         result.addOwnWrites(parent);
-        break;
+        return result;
       }
       // The body of a lambda expression is not evaluated with the enclosing expression, and the
       // cases of a switch expression are compared to its selector one at a time.
@@ -1566,6 +1568,14 @@ public abstract class CFAbstractTransfer<
       result.addOwnWrites(parent);
       path = parentPath;
       parentPath = path.getParentPath();
+    }
+    if (assignment != null) {
+      // The walk stopped before it reached `assignment`, as at a switch expression in its
+      // right-hand side, such as in `out = (switch (key) { default -> n; }) + (n = 0)`.  The code
+      // in the right-hand side that is evaluated after the stopping point is not known, so it might
+      // write any location.
+      result.anyHeapLocation = true;
+      result.anyLocalVariable = true;
     }
     return result;
   }
