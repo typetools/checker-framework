@@ -1,4 +1,5 @@
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 // A call that side-effects an object might write any field or element of an object that might be
@@ -7,6 +8,9 @@ public class SideEffectsOnlyWholeObjectAlias {
 
   static class Box {
     @Nullable Object item;
+
+    @SideEffectFree
+    Box() {}
   }
 
   static class Other {
@@ -145,6 +149,28 @@ public class SideEffectsOnlyWholeObjectAlias {
   void elementOfAlias(@Nullable Object[] a, @Nullable Object[] b) {
     if (a[0] != null) {
       clearElement(b);
+      // :: error: (dereference.of.nullable)
+      a[0].toString();
+    }
+  }
+
+  // A fresh array is not `a`.
+  void elementOfFreshArray(@Nullable Object[] a) {
+    if (a[0] != null) {
+      clearElement(new Object[1]);
+      a[0].toString();
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void clearElementOfRow(@Nullable Object[][] rows) {
+    rows[0][0] = null;
+  }
+
+  // The fresh array holds `a`, so the call might change `a[0]`.
+  void elementOfInitializerOfFreshArray(@Nullable Object[] a) {
+    if (a[0] != null) {
+      clearElementOfRow(new @Nullable Object[][] {a});
       // :: error: (dereference.of.nullable)
       a[0].toString();
     }
