@@ -367,4 +367,23 @@ public class Issue8170 {
   void inheritedInner(Container.Child<@Nullable String>.Inner i) {
     Container.Child<@Nullable String>.Inner local = i;
   }
+
+  static class StrictChild<B extends @NonNull Object> extends Parent<String> {}
+
+  // The prefix `StrictChild<@Nullable String>` is not the enclosing type of `Inner`, but it is a
+  // written type, so it is validated separately.
+  // :: error: [type.argument]
+  StrictChild<@Nullable String>.@Nullable Inner badStrictChildField;
+
+  // :: error: [type.argument]
+  StrictChild<@Nullable String>.@Nullable Inner[] badStrictChildArrayField;
+
+  StrictChild<@NonNull String>.@Nullable Inner[] okStrictChildArrayField;
+
+  @SuppressWarnings("unchecked")
+  void strictChildCast(Object o) {
+    // :: error: [type.argument]
+    Object bad = (StrictChild<@Nullable String>.Inner[]) o;
+    Object ok = (StrictChild<@NonNull String>.Inner[]) o;
+  }
 }
