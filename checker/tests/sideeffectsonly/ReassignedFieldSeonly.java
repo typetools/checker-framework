@@ -720,6 +720,7 @@ public class ReassignedFieldSeonly {
   static final class GetterHolder {
     final Node node = new Node();
     Node next;
+    Node other;
 
     @Pure
     Node getNode() {
@@ -800,6 +801,13 @@ public class ReassignedFieldSeonly {
   static void reassignThenWriteThroughFieldGetter(GetterHolder h) {
     h.next = SHARED;
     // :: error: (purity.incorrect.sideeffectsonly)
+    h.getNext().value++;
+  }
+
+  // A store to a field that a getter does not return does not change the getter's result.
+  @SideEffectsOnly({"#1.other", "#1.getNext()"})
+  static void reassignOtherThenWriteThroughFieldGetter(GetterHolder h) {
+    h.other = SHARED;
     h.getNext().value++;
   }
 
