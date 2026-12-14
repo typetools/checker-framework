@@ -501,6 +501,31 @@ public class ReassignedFieldSeonly {
     increment(s.items[s.slot()]);
   }
 
+  static class SelfSlotted {
+    Node[] items;
+
+    @Pure
+    int slot() {
+      return items[0] == null ? 1 : 0;
+    }
+  }
+
+  // A store is performed after the index of its target is evaluated, so the store does not change
+  // which element its own target denotes.
+  @SideEffectsOnly("#1.items[#1.slot()]")
+  static void assignSelectedElement(SelfSlotted s) {
+    s.items[s.slot()] = null;
+  }
+
+  // But a store in a loop might change the index that the next iteration evaluates.
+  @SideEffectsOnly("#1.items[#1.slot()]")
+  static void assignSelectedElementInLoop(SelfSlotted s, int n) {
+    for (int i = 0; i < n; i++) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      s.items[s.slot()] = null;
+    }
+  }
+
   static class FixedSlotted {
     Node marker;
     Node[] items;
@@ -543,6 +568,74 @@ public class ReassignedFieldSeonly {
   @SideEffectsOnly("#1.getNext()")
   static void writeThroughGetter(Gettable p) {
     p.getNext().value++;
+  }
+
+  // A store is performed after its receiver is evaluated, so the store does not change what its own
+  // receiver denotes.
+  @SideEffectsOnly("#1.getNext()")
+  static void assignThroughGetter(Gettable p) {
+    p.getNext().value = 1;
+  }
+
+  static class SelfPicker {
+    SelfPicker next;
+
+    @Pure
+    SelfPicker pick() {
+      return next == null ? SHARED_PICKER : this;
+    }
+  }
+
+  static final SelfPicker SHARED_PICKER = new SelfPicker();
+
+  @SideEffectsOnly("#1.pick()")
+  static void assignThroughPick(SelfPicker p) {
+    p.pick().next = null;
+  }
+
+  // The first store might clear `p.next`, so that the second store clears `SHARED_PICKER.next`.
+  // The check is flow-insensitive, so each store is reported.
+  @SideEffectsOnly("#1.pick()")
+  static void assignThroughPickTwice(SelfPicker p) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.pick().next = null;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.pick().next = null;
+  }
+
+  // Likewise, a previous iteration might change what `p.pick()` returns.
+  @SideEffectsOnly("#1.pick()")
+  static void assignThroughPickInLoop(SelfPicker p, int n) {
+    for (int i = 0; i < n; i++) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      p.pick().next = null;
+    }
+  }
+
+  // The expression that an enhanced `for` loop iterates over is evaluated once.
+  @SideEffectsOnly("#1.pick()")
+  static void assignThroughPickInIterable(SelfPicker p) {
+    for (Object unused : new Object[] {p.pick().next = null}) {}
+  }
+
+  // The initializer of a classic `for` loop is evaluated once.
+  @SideEffectsOnly("#1.pick()")
+  static void assignThroughPickInForInitializer(SelfPicker p) {
+    for (Object unused = (p.pick().next = null); unused != null; ) {}
+  }
+
+  @SideEffectsOnly("#1.pick()")
+  static void assignThroughPickInForUpdate(SelfPicker p, int n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (int i = 0; i < n; i++, p.pick().next = null) {}
+  }
+
+  @SideEffectsOnly("#1.pick()")
+  static void assignThroughPickInEnhancedForBody(SelfPicker p, Object[] array) {
+    for (Object unused : array) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      p.pick().next = null;
+    }
   }
 
   // A method that returns `this` denotes its receiver, including a new object.
