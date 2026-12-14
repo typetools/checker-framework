@@ -664,13 +664,35 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * qualifier, but the condition is evaluated before either branch, so the writes after the
    * condition include the writes after each branch.
    *
+   * <p>Also looks through a call to a method whose return type has a polymorphic qualifier to the
+   * call's receiver, or to its first argument if the receiver is implicit (as for {@code this} or
+   * for a class name that is not written). The qualifier of such a call is computed from the
+   * qualifiers of the receiver and arguments, and a later argument, or the call itself, might
+   * change an expression that such a qualifier contains. For example, returns {@code a.length} for
+   * {@code id(a.length, reset())}, where {@code id} returns its first argument and {@code reset()}
+   * reassigns {@code a}. The declared qualifier of any other method's return type holds when the
+   * call completes.
+   *
    * @param node a node
    * @return a node that is evaluated, when {@code node} is evaluated, no later than any node whose
    *     qualifier the qualifier of {@code node} is computed from
    */
-  private static Node firstEvaluatedOperand(Node node) {
+  private Node firstEvaluatedOperand(Node node) {
     while (true) {
-      if (node instanceof AssignmentNode assignment) {
+      if (node instanceof MethodInvocationNode invocation
+          && atypeFactory
+              .getAnnotatedType(invocation.getTarget().getMethod())
+              .getReturnType()
+              .hasPrimaryAnnotation(atypeFactory.POLY)) {
+        Node receiver = invocation.getTarget().getReceiver();
+        if (sourcePath(receiver) != null) {
+          node = receiver;
+        } else if (!invocation.getArguments().isEmpty()) {
+          node = invocation.getArguments().get(0);
+        } else {
+          return node;
+        }
+      } else if (node instanceof AssignmentNode assignment) {
         node = assignment.getExpression();
       } else if (node instanceof TypeCastNode cast) {
         node = cast.getOperand();

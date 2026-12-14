@@ -1,6 +1,7 @@
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.NonNegative;
+import org.checkerframework.checker.index.qual.PolyUpperBound;
 import org.checkerframework.common.value.qual.IntRange;
 import org.checkerframework.common.value.qual.IntVal;
 
@@ -181,6 +182,33 @@ public class UpperBoundComparisonChangesSequence {
     int j;
     if (i++ == (j = keepSecond(this.a = new int[0], 0))) {
       // :: error: (array.access.unsafe.high)
+      int x = this.a[j];
+    }
+  }
+
+  static @PolyUpperBound int id(@PolyUpperBound int x, Object ignored) {
+    return x;
+  }
+
+  // Not side-effect-free.
+  Object reset() {
+    a = new int[0];
+    return "";
+  }
+
+  // The type of the call is the type of `this.a.length`, which the second argument makes stale.
+  // If this.a has length 2 and i is 0, then the comparison is true, but this.a is empty after it.
+  void polyCallArgumentChanged(@NonNegative int i) {
+    int j;
+    if (id(this.a.length, reset()) > (j = i)) {
+      // :: error: (array.access.unsafe.high)
+      int x = this.a[j];
+    }
+  }
+
+  void polyCallArgumentUnchanged(@NonNegative int i) {
+    int j;
+    if (id(this.a.length, "") > (j = i)) {
       int x = this.a[j];
     }
   }
