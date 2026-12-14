@@ -543,8 +543,8 @@ viewpoint-adapted to the value that the record pattern matches:  given
 \code{record KeyedMap(Map<String, Integer> m, @KeyFor("m") String k)}, in
 \<km instanceof KeyedMap(var mm, var k)> the pattern variable \<k> is
 \<@KeyFor("km.m")>.  If the matched expression might refer to a different
-record later, such as a non-final field or a method call other than a record
-accessor, then expressions that refer to the record are dropped from the
+record later, such as a non-final field or a method call other than a
+compiler-generated record accessor, then expressions that refer to the record are dropped from the
 annotation.
 
 
