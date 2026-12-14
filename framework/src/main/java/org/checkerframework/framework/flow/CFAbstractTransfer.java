@@ -1498,9 +1498,10 @@ public abstract class CFAbstractTransfer<
    * situations:
    *
    * <ul>
-   *   <li>A record accessor that a record pattern of {@code n} invokes might change the selector
-   *       expression. The CFG does not represent the accessor calls, so their effect on the
-   *       selector expression is applied here. The caller passes true for {@code clearModifiable}.
+   *   <li>A record accessor that a record pattern of {@code n}, or of a guard of {@code n},
+   *       invokes might change the selector expression. The CFG does not represent the accessor
+   *       calls, so their effect on the selector expression is applied here. The caller passes
+   *       true for {@code clearModifiable}.
    *   <li>The store does not unrefine a method call whose receiver and arguments are unmodifiable
    *       at a side effect, such as one in a guard, even though the method might read mutable state
    *       that the side effect changes.
@@ -1522,15 +1523,30 @@ public abstract class CFAbstractTransfer<
    */
   private S clearStaleSelectorValues(S store, CaseNode n, boolean clearModifiable) {
     S result = store.copy();
-    // Clears the value of each visited subexpression that contains a method call.
+    // Clears the value of each visited subexpression that contains a method call.  Whether a
+    // subexpression contains a method call is computed once, in postorder, from its children,
+    // rather than by searching it again at each of its ancestors.
     JavaExpressionScanner<Void> methodCallClearer =
         new JavaExpressionScanner<>() {
+          /**
+           * True if a method call is in the expression that was most recently visited, or in one of
+           * its earlier siblings that has been visited since their parent's visit began.
+           */
+          private boolean containsMethodCall = false;
+
           @Override
           public Void visit(JavaExpression expr, Void p) {
+            boolean earlierSiblingsContainMethodCall = containsMethodCall;
+            containsMethodCall = false;
             super.visit(expr, p);
-            if (expr.containsOfClass(MethodCall.class)) {
+            // Now containsMethodCall is true if a child of `expr` contains a method call.
+            if (expr instanceof MethodCall) {
+              containsMethodCall = true;
+            }
+            if (containsMethodCall) {
               result.clearValue(expr);
             }
+            containsMethodCall = earlierSiblingsContainMethodCall || containsMethodCall;
             return null;
           }
         };
@@ -1571,7 +1587,9 @@ public abstract class CFAbstractTransfer<
    * {@code node} might make stale, if {@code node} is a node of a guard that might have a side
    * effect. The store does not unrefine a method call whose receiver and arguments are unmodifiable
    * at a side effect, even though the method might read mutable state that the side effect
-   * changes; see {@link #clearStaleSelectorValues}. The analysis calls this method before it calls
+   * changes; see {@link #clearStaleSelectorValues}. If {@code node} is a record pattern, whose
+   * accessor calls the CFG does not represent, then this method also clears the value of each part
+   * that the accessors might change, such as a field. The analysis calls this method before it calls
    * the transfer function for {@code node}, so that the values are cleared exactly where the side
    * effect occurs: a fact that holds before {@code node} is available to the earlier nodes of the
    * guard, and a fact that {@code node} or a later node establishes, such as a postcondition of a
@@ -1591,18 +1609,22 @@ public abstract class CFAbstractTransfer<
     if (cases == null) {
       return input;
     }
+    // A record pattern in the guard, as in `r instanceof R(var c)`, invokes record accessors that
+    // the CFG does not represent, so the store does not unrefine the selector expression at them.
+    // Such an accessor might change a selector part that is not a method call, such as a field.
+    boolean clearModifiable = node instanceof DeconstructorPatternNode;
     if (input.containsTwoStores()) {
       S thenStore = input.getThenStore();
       S elseStore = input.getElseStore();
       for (CaseNode n : cases) {
-        thenStore = clearStaleSelectorValues(thenStore, n, false);
-        elseStore = clearStaleSelectorValues(elseStore, n, false);
+        thenStore = clearStaleSelectorValues(thenStore, n, clearModifiable);
+        elseStore = clearStaleSelectorValues(elseStore, n, clearModifiable);
       }
       return new TransferInput<>(node, analysis, thenStore, elseStore);
     } else {
       S store = input.getRegularStore();
       for (CaseNode n : cases) {
-        store = clearStaleSelectorValues(store, n, false);
+        store = clearStaleSelectorValues(store, n, clearModifiable);
       }
       return new TransferInput<>(node, analysis, store);
     }
@@ -1719,7 +1741,9 @@ public abstract class CFAbstractTransfer<
    * <p>If the selector expression is an assignment, such as {@code switch (field = saved)}, then
    * this method uses the current values of its parts that still evaluate to the object that the
    * switch tests, such as the local variable {@code saved}, even though a guard might have
-   * reassigned {@code field}.
+   * reassigned {@code field}. If a side effect invalidated the refinement of one part but not of the
+   * switch temporary variable, then the refinements of the other parts might be stale too, and this
+   * method uses the least upper bound of the parts' values.
    *
    * <p>The result is null if code that the CFG does not represent might have had a side effect,
    * because the store reflects the effect on neither the switch temporary variable nor the selector
@@ -1749,7 +1773,19 @@ public abstract class CFAbstractTransfer<
     // that still evaluate to the object that the switch tests.  Each such part evaluates to the
     // same object, so each part's current value describes it.  In the example, a guard might
     // reassign `field`, but it cannot reassign the local variable `saved`.
+    //
+    // But if a side effect invalidated one part and not another, as `clearOnly(saved)` does for
+    // `switch (saved = xs)` when `clearOnly` is annotated as `@SideEffectsOnly("#1")`, then the
+    // refinement of the other part, `xs`, is stale, though it is a distinct expression.  Such a
+    // side effect leaves the switch temporary variable in the store, and the invalidated part's
+    // value is less specific than the temporary variable's.  (At the switch, every part is at least
+    // as specific as the temporary variable.)  In that case, use the least upper bound of the
+    // parts' values.  A side effect that removes the temporary variable from the store, such as a
+    // call to an impure method, also removes the value of every part, so a part that is refined
+    // afterward, such as by a postcondition, is not stale.
     V selectorValue = null;
+    V lubOfParts = null;
+    boolean somePartInvalidated = false;
     for (Node selectorPart : splitAssignments(n.getSwitchOperand().getExpression())) {
       JavaExpression selector = JavaExpression.fromNode(selectorPart);
       // The selector part might no longer evaluate to the object that the switch tests.  A method
@@ -1763,7 +1799,14 @@ public abstract class CFAbstractTransfer<
       if (partValue != null) {
         selectorValue =
             selectorValue == null ? partValue : moreSpecificValue(selectorValue, partValue);
+        lubOfParts = lubOfParts == null ? partValue : lubOfParts.leastUpperBound(partValue);
+        if (switchValue != null && !isAtLeastAsSpecific(partValue, switchValue)) {
+          somePartInvalidated = true;
+        }
       }
+    }
+    if (somePartInvalidated) {
+      selectorValue = lubOfParts;
     }
     if (selectorValue == null) {
       // There is no current value of the selector expression to reconcile with, as for a binary
@@ -1774,6 +1817,21 @@ public abstract class CFAbstractTransfer<
     // Do not join with `switchValue`:  its refinement might be stale, and the join would discard a
     // postcondition that the intervening code established for the selector expression.
     return selectorValue;
+  }
+
+  /**
+   * Returns true if {@code value1} is at least as specific as {@code value2} in every hierarchy:
+   * that is, if the more specific of the two is {@code value1}. Returns false if they are
+   * incomparable in some hierarchy.
+   *
+   * @param value1 an abstract value
+   * @param value2 another abstract value
+   * @return true if {@code value1} is at least as specific as {@code value2}
+   */
+  private boolean isAtLeastAsSpecific(V value1, V value2) {
+    V mostSpecific = value1.mostSpecific(value2, value2);
+    return mostSpecific != null
+        && AnnotationUtils.areSame(mostSpecific.getAnnotations(), value1.getAnnotations());
   }
 
   /**
