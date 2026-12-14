@@ -234,6 +234,20 @@ public class ComparisonCallEffects {
     }
   }
 
+  // Each evaluation of `new int[1][1]` creates a different subarray.
+  void freshSubarrayIdentity() {
+    if (lookupArray((new int[1][1])[0]) != null) {
+      // :: error: [dereference.of.nullable]
+      lookupArray((new int[1][1])[0]).toString();
+    }
+    @Nullable Object o;
+    if ((o = lookupArray((new int[1][1])[0])) != null) {
+      o.toString();
+      // :: error: [dereference.of.nullable]
+      lookupArray((new int[1][1])[0]).toString();
+    }
+  }
+
   // An element of a fresh array depends only on the initializers and the index.
   void freshArrayElement() {
     if (lookup(new int[] {1}[0]) != null) {

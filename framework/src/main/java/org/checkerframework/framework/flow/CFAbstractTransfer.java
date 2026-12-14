@@ -2300,8 +2300,15 @@ public abstract class CFAbstractTransfer<
         return (!ignoreOwnLocation && mayWriteField(fa)) || valueMayChange(fa.getReceiver(), false);
       } else if (expr instanceof ArrayAccess aa) {
         if (aa.getArray() instanceof ArrayCreation ac) {
+          if (ac.getDimensions().size() > 1) {
+            // The element is a subarray that the creation allocates implicitly, as in
+            // `(new int[1][1])[0]`.  Each evaluation allocates a different subarray.
+            return true;
+          }
           // No code but the creation itself can write an element of a fresh array, so the element
-          // is determined by the creation's dimensions and initializers and by the index.
+          // is determined by the creation's dimensions and initializers and by the index.  An
+          // initializer that is itself an array creation changes (see the `ArrayCreation` case
+          // below).
           return freshArrayContentsMayChange(ac) || valueMayChange(aa.getIndex(), false);
         }
         return (!ignoreOwnLocation && mayWriteArrayElement(aa))
