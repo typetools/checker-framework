@@ -320,10 +320,10 @@ public class Java8InferenceContext {
    * wildcards by their extends bounds, so {@link #areMutualSubtypes} alone does not notice that
    * {@code ? super @NonNull String} and {@code ? super @Nullable String} differ. Nor does it notice
    * that {@code Box<? super @NonNull String>[]} and {@code Box<? super @Nullable String>[]} differ,
-   * or that {@code Box<? extends List<@NonNull String>>[]} and {@code Box<? extends
-   * List<@Nullable String>>[]} do, when the {@code -AinvariantArrays} command-line option is given:
-   * it then compares the component types for equality, which compares wildcard type arguments by
-   * the erasures of their captured upper bounds.
+   * or that {@code Box<? extends List<@NonNull String>>[]} and {@code Box<? extends List<@Nullable
+   * String>>[]} do, when the {@code -AinvariantArrays} command-line option is given: it then
+   * compares the component types for equality, which compares wildcard type arguments by the
+   * erasures of their captured upper bounds.
    *
    * <p>Use this method to decide whether two types that should be interchangeable have the same
    * annotations everywhere, rather than to check a constraint.
@@ -455,10 +455,7 @@ public class Java8InferenceContext {
                 compareWildcardBounds,
                 visitedWildcards)
             && enclosingTypesAreMutualSubtypes(
-                wt1.getSuperBound(),
-                wt2.getSuperBound(),
-                compareWildcardBounds,
-                visitedWildcards);
+                wt1.getSuperBound(), wt2.getSuperBound(), compareWildcardBounds, visitedWildcards);
       }
       case INTERSECTION -> {
         List<AnnotatedTypeMirror> bounds1 = ((AnnotatedIntersectionType) type1).getBounds();
