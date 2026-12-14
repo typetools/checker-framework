@@ -372,4 +372,37 @@ public class SwitchGuardEmptiesSelector {
       }
     }
   }
+
+  // A guard whose only side effect is to change an int field cannot reassign a local variable or
+  // empty its list.  So a local selector, or a local variable in an assignment selector, still
+  // denotes the value that the switch tests, and its refinement refines the binding variable.
+
+  int count;
+
+  void unrelatedSideEffectLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when ++count == 0 -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  void unrelatedSideEffectAssignmentSelectorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> out;
+    switch (out = xs) {
+      case List<String> first when ++count == 0 -> {}
+      case List<String> last -> {
+        requireNonEmpty(out);
+        requireNonEmpty(last);
+      }
+    }
+  }
 }
