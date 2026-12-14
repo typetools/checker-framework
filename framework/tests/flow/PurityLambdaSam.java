@@ -262,6 +262,29 @@ public class PurityLambdaSam {
     Object f2 = (StringRun<String> & java.io.Serializable) x -> {};
   }
 
+  /** Like {@link #inheritedDefaultMethodOfGroundBound}, but the target is not an intersection. */
+  void inheritedDefaultMethodOfParameterizedTarget() {
+    StringRun<String> f1 =
+        x -> {
+          // :: error: [purity.assign.field]
+          count++;
+        };
+    StringRun<String> f2 = x -> {};
+    // :: error: [purity.methodref]
+    StringRun<String> f3 = this::impureConsume;
+    // As a member of StringRun<Integer>, DefaultRun.run is run(Integer), which does not run the
+    // lambda.
+    StringRun<Integer> f4 =
+        x -> {
+          count++;
+        };
+    StringRun<Integer> f5 = this::impureConsume;
+  }
+
+  void impureConsume(String x) {
+    count++;
+  }
+
   // Lambdas that are accepted.
 
   void accepted(String s) {
