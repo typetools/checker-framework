@@ -134,4 +134,22 @@ public class DeclaredBounds {
       @Tainted Object tt = t;
     }
   }
+
+  record UntaintedBoxSupplier<T extends @Untainted Object>(Box<T> box) implements Supplier<T> {
+    public T get() {
+      return box.t();
+    }
+  }
+
+  /**
+   * Inference fails for the outer record pattern, as in {@link #matchedTypeViolatesBound}. The
+   * inner record pattern is not checked, because its type would be derived from the defaulted type
+   * of the component {@code box}.
+   */
+  static void nestedInFailedInference(Supplier<@Tainted String> s) {
+    // :: error: [type.arguments.not.inferred]
+    if (s instanceof UntaintedBoxSupplier(Box(@Untainted String t))) {
+      @Untainted String tt = t;
+    }
+  }
 }
