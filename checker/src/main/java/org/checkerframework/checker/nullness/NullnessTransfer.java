@@ -495,8 +495,8 @@ public class NullnessTransfer
    * <p>For a method annotated {@link org.checkerframework.dataflow.qual.AssertMethod}, the CFG
    * models the path on which the assertion fails by an {@code AssertionErrorNode} for the
    * invocation, followed by a synthetic {@code ThrowNode}; that path bypasses the invocation's
-   * {@code MethodInvocationNode}. On that path, the method was invoked, so its receiver is non-null.
-   * This method refines the receiver as {@link #visitMethodInvocation} does after normal
+   * {@code MethodInvocationNode}. On that path, the method was invoked, so its receiver is
+   * non-null. This method refines the receiver as {@link #visitMethodInvocation} does after normal
    * completion. A {@code NullPointerException} for a null receiver is thrown by the {@code
    * AssertionErrorNode} itself, so its exceptional successor gets the unrefined store.
    */
@@ -802,10 +802,10 @@ public class NullnessTransfer
 
   /**
    * Returns true if an array access in {@code expr} and an array access in {@code seOnlyExpr} might
-   * denote the same array element, or might be changed by a write through such an element. Two array
-   * accesses whose indices are different constants, such as {@code a[1]} and {@code a[0]}, never
-   * denote the same element, even if their arrays are the same. Every other pair of array accesses
-   * might.
+   * denote the same array element, or might be changed by a write through such an element. Two
+   * array accesses whose indices are different constants, such as {@code a[1]} and {@code a[0]},
+   * never denote the same element, even if their arrays are the same. Every other pair of array
+   * accesses might.
    *
    * <p>The different-constants shortcut applies only if the array access in {@code expr} is {@code
    * expr} itself. A method that may modify {@code a[0]} may also modify what is reachable through
@@ -910,8 +910,8 @@ public class NullnessTransfer
    * side-effect-free. An explicit invocation of a method annotated {@link
    * org.checkerframework.dataflow.qual.SideEffectsOnly} is handled as the store handles it: it
    * might reassign the receiver only if modifying one of the expressions that the annotation lists
-   * might change the receiver. An assignment to a non-local variable is handled likewise, as if
-   * the annotation listed the variable.
+   * might change the receiver. An assignment to a non-local variable is handled likewise, as if the
+   * annotation listed the variable.
    *
    * <p>Matching a record pattern, as in {@code o instanceof R(int i)}, implicitly invokes the
    * record's component accessors. Likewise, string conversion (including that of the detail message
@@ -1515,9 +1515,9 @@ public class NullnessTransfer
   }
 
   /**
-   * Returns the non-static no-argument methods named {@code name} that are members of the type
-   * that {@code typeElement} declares, including inherited ones. The result omits a method that the
-   * type does not inherit, such as a private method of a supertype. The result is cached.
+   * Returns the non-static no-argument methods named {@code name} that are members of the type that
+   * {@code typeElement} declares, including inherited ones. The result omits a method that the type
+   * does not inherit, such as a private method of a supertype. The result is cached.
    *
    * @param typeElement a type element
    * @param name a method name
