@@ -1123,7 +1123,7 @@ public abstract class CFAbstractTransfer<
     V resValue = moreSpecificValue(factoryValue, storeValue);
 
     store.updateForMethodCall(n, resValue);
-    unrefineSwitchSelectorAliases(n, store);
+    List<List<JavaExpression>> clearedSelectorAliases = unrefineSwitchSelectorAliases(n, store);
 
     // add new information based on postcondition
     processPostconditions(n, store, method, invocationTree);
@@ -1133,6 +1133,11 @@ public abstract class CFAbstractTransfer<
 
     // add new information based on conditional postcondition
     processConditionalPostconditions(n, method, invocationTree, thenStore, elseStore);
+
+    if (!clearedSelectorAliases.isEmpty()) {
+      shareFreshRefinementsAmongAliases(clearedSelectorAliases, thenStore);
+      shareFreshRefinementsAmongAliases(clearedSelectorAliases, elseStore);
+    }
 
     return new ConditionalTransferResult<>(
         finishValue(resValue, thenStore, elseStore), thenStore, elseStore);
@@ -1151,32 +1156,37 @@ public abstract class CFAbstractTransfer<
    * <p>This method does nothing unless side effects unrefine aliases (see {@link
    * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}). It must be called after {@link
    * CFAbstractStore#updateForMethodCall} and before the postconditions of {@code n} refine the
-   * store, so that a postcondition of {@code n} still refines a part.
+   * store, so that a postcondition of {@code n} still refines a part. Afterward, {@link
+   * #shareFreshRefinementsAmongAliases} gives each part the refinements that the postconditions
+   * gave another part.
    *
    * @param n a method call
    * @param store the store after {@code n}, which this method side-effects
+   * @return for each switch whose selector parts this method unrefined, the list of those parts
    */
-  private void unrefineSwitchSelectorAliases(MethodInvocationNode n, S store) {
+  private List<List<JavaExpression>> unrefineSwitchSelectorAliases(
+      MethodInvocationNode n, S store) {
+    List<List<JavaExpression>> result = new ArrayList<>();
     if (!analysis.atypeFactory.sideEffectsUnrefineAliases) {
-      return;
+      return result;
     }
     MethodInvocationTree invocationTree = n.getTree();
     if (invocationTree == null) {
-      return;
+      return result;
     }
     ExecutableElement method = n.getTarget().getMethod();
     if (analysis.atypeFactory.isSideEffectFree(method)) {
-      return;
+      return result;
     }
     if (analysis.getSideEffectsOnlyExpressions(n) == null) {
       // The call unrefines every local variable whose value it might change, so it leaves no stale
       // refinement of a part.  A method that is annotated as @DoesNotUnrefineReceiver keeps the
       // refinement of its receiver, but that refinement remains valid.
-      return;
+      return result;
     }
     TreePath path = analysis.atypeFactory.getPath(invocationTree);
     if (path == null) {
-      return;
+      return result;
     }
     Tree child = invocationTree;
     for (TreePath parentPath = path.getParentPath();
@@ -1187,7 +1197,7 @@ public abstract class CFAbstractTransfer<
           || parent instanceof MethodTree
           || parent instanceof ClassTree) {
         // A call within a lambda or a class does not run where the enclosing code runs.
-        return;
+        return result;
       }
       if (!(parent instanceof CaseTree caseTree)) {
         continue;
@@ -1202,7 +1212,7 @@ public abstract class CFAbstractTransfer<
       }
       TreePath switchPath = parentPath.getParentPath();
       if (switchPath == null) {
-        return;
+        return result;
       }
       List<JavaExpression> parts = new ArrayList<>();
       ExpressionTree selector = TreeUtils.switchSelector(switchPath.getLeaf());
@@ -1219,6 +1229,56 @@ public abstract class CFAbstractTransfer<
       if (parts.stream().anyMatch(part -> store.isSideEffectedByMethodCall(n, part))) {
         for (JavaExpression part : parts) {
           store.clearValue(part);
+        }
+        result.add(parts);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Gives each part of a switch selector expression the refinements that a method call's
+   * postconditions gave another part, after {@link #unrefineSwitchSelectorAliases} unrefined all
+   * the parts. That method cleared every part, so a part's value in {@code store} comes from a
+   * postcondition of the call and describes the current state of the value that the parts alias.
+   * For example, in {@code switch (saved = xs)}, a guard {@code ensureOnly(xs)}, where {@code
+   * ensureOnly} is annotated as {@code @SideEffectsOnly("#1")} and {@code @EnsuresNonEmpty("#1")},
+   * refines {@code xs}, so this method refines {@code saved} as well. Otherwise, {@link
+   * #computeMatchedValue} would combine the refinement of {@code xs} with the unrefined value of
+   * {@code saved} by least upper bound and lose it. This method inserts the annotations of each
+   * part's value, not the value itself, because the parts might have different types.
+   *
+   * <p>This method uses and refines only parts that the call cannot reassign, such as local
+   * variables, because only they still alias one another after the call.
+   *
+   * @param clearedParts for each switch, the parts of its selector expression that {@link
+   *     #unrefineSwitchSelectorAliases} unrefined
+   * @param store the store after the call and its postconditions, which this method side-effects
+   */
+  private void shareFreshRefinementsAmongAliases(List<List<JavaExpression>> clearedParts, S store) {
+    for (List<JavaExpression> parts : clearedParts) {
+      List<JavaExpression> stableParts = new ArrayList<>();
+      for (JavaExpression part : parts) {
+        if (!part.isAssignableByOtherCode() && CFAbstractStore.canInsertJavaExpression(part)) {
+          stableParts.add(part);
+        }
+      }
+      if (stableParts.size() < 2) {
+        continue;
+      }
+      List<AnnotationMirrorSet> freshAnnos = new ArrayList<>(stableParts.size());
+      for (JavaExpression part : stableParts) {
+        V partValue = store.getValue(part);
+        freshAnnos.add(
+            partValue == null ? AnnotationMirrorSet.emptySet() : partValue.getAnnotations());
+      }
+      for (int i = 0; i < stableParts.size(); i++) {
+        for (int j = 0; j < stableParts.size(); j++) {
+          if (i != j) {
+            for (AnnotationMirror anno : freshAnnos.get(j)) {
+              store.insertValue(stableParts.get(i), anno);
+            }
+          }
         }
       }
     }
@@ -1681,7 +1741,9 @@ public abstract class CFAbstractTransfer<
     // Otherwise, the side effect unrefined every alias, so each part's current refinement, such as
     // from a guard's postcondition, is fresh, and the most specific one describes the value.  A
     // later side effect that changes one part unrefines all the parts (see
-    // unrefineSwitchSelectorAliases), so it does not leave a stale refinement on another part.
+    // unrefineSwitchSelectorAliases), so it does not leave a stale refinement on another part, and
+    // its postconditions refine all the parts that it cannot reassign (see
+    // shareFreshRefinementsAmongAliases), so the least upper bound keeps those fresh refinements.
     boolean partsMightBeStale = switchValue != null;
     V selectorValue = null;
     for (Node selectorPart : splitAssignments(n.getSwitchOperand().getExpression())) {

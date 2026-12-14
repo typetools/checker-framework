@@ -255,6 +255,31 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  @SideEffectsOnly("#1")
+  @EnsuresNonEmpty("#1")
+  static boolean ensureOnly(List<String> l) {
+    l.add("");
+    return false;
+  }
+
+  // The guard changes only `xs`, so it does not unrefine the switch temporary variable.  It
+  // unrefines both parts of the selector, and its postcondition refines `xs`.  That fresh
+  // refinement also applies to the alias `saved`, so it refines the binding variable.
+  void sideEffectsOnlyPostconditionAssignmentSelectorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when ensureOnly(xs) -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(saved);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
   // The guard might reassign `field`, so the postcondition about `field` does not refine the
   // binding variable.
   void postconditionFieldAssignmentSelectorLastCase(List<String> xs) {
