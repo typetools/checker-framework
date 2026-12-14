@@ -168,6 +168,12 @@ public class Issue8170 {
     class Middle {
       class Deeper {}
     }
+
+    void newInner() {
+      // :: error: [type.argument]
+      Object i = new Strict<@Nullable String>.Inner();
+      Object ok = new Strict<@NonNull String>.Inner();
+    }
   }
 
   // :: error: [type.argument]

@@ -493,9 +493,11 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    * Returns the parameterized type tree or member select tree that {@code tree} contains as its
    * declared type, or null if there is none. This method looks through a variable declaration to
    * its type, a method declaration to its return type, a type cast to its type, an annotated type
-   * to its underlying type, and an array type to its component type. For example, for the variable
-   * declaration {@code List<String> @Nullable [] a}, this method returns {@code List<String>}; for
-   * the type cast {@code (Outer<String>.Inner) o}, it returns {@code Outer<String>.Inner}.
+   * to its underlying type, an array type to its component type, and an unqualified class instance
+   * creation to the type that it instantiates. For example, for the variable declaration {@code
+   * List<String> @Nullable [] a}, this method returns {@code List<String>}; for the type cast
+   * {@code (Outer<String>.Inner) o} and for {@code new Outer<String>.Inner()}, it returns {@code
+   * Outer<String>.Inner}.
    *
    * @param tree a tree
    * @return the parameterized type tree or member select tree within {@code tree}, or null if there
@@ -516,6 +518,10 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
         typeTree = annotatedTypeTree.getUnderlyingType();
       } else if (typeTree instanceof ArrayTypeTree arrayTypeTree) {
         typeTree = arrayTypeTree.getType();
+      } else if (typeTree instanceof NewClassTree newClassTree
+          // In `outer.new Inner()`, the receiver `outer` is an expression, not a written type.
+          && newClassTree.getEnclosingExpression() == null) {
+        typeTree = newClassTree.getIdentifier();
       } else {
         // `typeTree` is null, as for the return type of a constructor, or some other tree.
         return null;
