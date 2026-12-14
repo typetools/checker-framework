@@ -400,24 +400,25 @@ public class AnnotationFileUtil {
 
   /**
    * Returns the entries in an archive whose names end with the given string, keyed by their
-   * normalized names (see {@link #normalizeEntryName}). As in a search of an archive for annotation
-   * files, an entry is omitted if any component of its name is hidden (starts with "."). An entry
-   * whose name refers to a location outside the archive's root, such as {@code ../p/Foo.ajava}, is
-   * also omitted.
+   * normalized names (see {@link #normalizeEntryName}), which use "/" as the separator. As in a
+   * search of an archive for annotation files, an entry is omitted if any component of its name is
+   * hidden (starts with "."). An entry whose name refers to a location outside the archive's root,
+   * such as {@code ../p/Foo.ajava}, is also omitted.
    *
    * <p>Several entries may have the same normalized name, such as {@code p/Foo.ajava} and {@code
    * ./p/Foo.ajava}. All of them are in the list for that name, so that the client can report the
    * ambiguity rather than silently choosing one of them. Each entry's resource retains the entry's
    * original name, for reading and for diagnostics.
    *
+   * <p>An entry whose contents cannot be read is not omitted: its resource's {@link
+   * AnnotationFileResource#getInputStream} throws the exception that reading the entry threw, so
+   * that the client reports the error when it reads the resource.
+   *
    * @param archive a JAR or ZIP archive
    * @param nameEnding the end of the name of each entry to return
    * @return a map from each normalized name to the entries in {@code archive} that have that
    *     normalized name and whose names end with {@code nameEnding}, in the order they appear in
-   *     the archive. Normalized names use "/" as the separator. An entry whose contents cannot be
-   *     read is not omitted: its resource's {@link AnnotationFileResource#getInputStream} throws
-   *     the exception that reading the entry threw, so that the client reports the error when it
-   *     reads the resource.
+   *     the archive
    * @throws IOException if {@code archive} cannot be opened
    */
   public static Map<String, List<AnnotationFileResource>> archiveEntries(
