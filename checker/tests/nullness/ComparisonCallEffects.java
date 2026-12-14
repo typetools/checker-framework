@@ -151,6 +151,26 @@ public class ComparisonCallEffects {
     }
   }
 
+  @Pure
+  static @Nullable Object staticGet() {
+    return staticItem;
+  }
+
+  // The qualifier of a static method call is evaluated before the method reads anything.
+  void staticCallWithImpureQualifier() {
+    if (qualify().staticGet() != null) {
+      ComparisonCallEffects.staticGet().toString();
+    }
+  }
+
+  void assignedStaticCallWithImpureQualifier() {
+    Object y;
+    if ((y = qualify().staticGet()) != null) {
+      ComparisonCallEffects.staticGet().toString();
+      y.toString();
+    }
+  }
+
   // The right operand is evaluated after the static field is read.
   void staticFieldWithImpureRightOperand() {
     if (staticItem == qualify()) {
@@ -235,11 +255,29 @@ public class ComparisonCallEffects {
     }
   }
 
-  // Each evaluation of `new int[1][1]` creates a different row.
+  // Each evaluation of `new int[1][1]` creates a different subarray.
   void freshSubarrayIdentity() {
     if (lookupArray((new int[1][1])[0]) != null) {
       // :: error: [dereference.of.nullable]
       lookupArray((new int[1][1])[0]).toString();
+    }
+    @Nullable Object o;
+    if ((o = lookupArray((new int[1][1])[0])) != null) {
+      o.toString();
+      // :: error: [dereference.of.nullable]
+      lookupArray((new int[1][1])[0]).toString();
+    }
+  }
+
+  @Pure
+  static @Nullable Object lookupNullableArray(int @Nullable [] a) {
+    return (System.identityHashCode(a) & 1) == 0 ? "" : null;
+  }
+
+  // `new int[1][]` creates no row:  each element is null on each evaluation.
+  void freshUnallocatedSubarray() {
+    if (lookupNullableArray((new int[1][])[0]) != null) {
+      lookupNullableArray((new int[1][])[0]).toString();
     }
   }
 
@@ -266,7 +304,7 @@ public class ComparisonCallEffects {
     }
   }
 
-  // The length of a fresh array does not depend on its initializers.
+  // The length of a fresh array does not depend on the values of its initializers.
   void freshArrayGetLengthChangedInitializer(int n) {
     if (lookup(Array.getLength(new int[] {n})) == nonNull(n = 1)) {
       lookup(Array.getLength(new int[] {n})).toString();

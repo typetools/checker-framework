@@ -1,5 +1,6 @@
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
+import org.checkerframework.checker.index.qual.PolyUpperBound;
 
 // A non-strict or equality floating-point comparison might hold only because it rounds an integral
 // operand. If `i` is 16777217 and `a.length` is 16777216, then `(f = i) <= a.length` and
@@ -40,6 +41,29 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  // An equality comparison of two `double`s converts neither operand, so it does not round.
+  void equalDoubles(int[] a, @LTLengthOf("#1") double limit, double d) {
+    if (limit == d) {
+      @LTLengthOf("a") double e = d;
+    }
+  }
+
+  // An equality comparison of two `Double`s compares their identities.
+  void equalBoxedDoubles(int[] a, @LTLengthOf("#1") Double limit, Double d) {
+    if (limit == d) {
+      @LTLengthOf("a") Double e = d;
+    }
+  }
+
+  // Converting `l` to `double` might round it.
+  void equalDoubleAndConvertedLong(int[] a, @LTLengthOf("#1") double limit, long l) {
+    double d;
+    if (limit == (d = l)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") long m = l;
+    }
+  }
+
   void equalInt(int[] a, int i) {
     int k;
     if ((k = i) == a.length) {
@@ -52,6 +76,25 @@ public class FloatingPointUpperBoundRounding {
     if ((k = i) <= a.length) {
       @LTEqLengthOf("a") int j = i;
     }
+  }
+
+  // Copying a `float` does not round it, so the copy keeps its bound.
+  void copyFloat(int[] a, @LTLengthOf("#1") float bounded) {
+    float copy = bounded;
+    @LTLengthOf("a") float use = copy;
+  }
+
+  // Converting `n` to `float` might round it up, so `f` does not keep its bound.
+  void convertIntToFloat(int[] a, @LTLengthOf("#1") int n) {
+    float f = n;
+    // :: error: (assignment)
+    @LTLengthOf("a") float use = f;
+  }
+
+  // Converting `s` to `float` is exact, so `f` keeps its bound.
+  void convertShortToFloat(int[] a, @LTLengthOf("#1") short s) {
+    float f = s;
+    @LTLengthOf("a") float use = f;
   }
 
   // A strict comparison holds for the unrounded operands too, because rounding is monotonic.
@@ -122,6 +165,17 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  // Converting `n` to `float` and then to `double` is exact, so `d` has the value and the bound of
+  // `n`.
+  void greaterThanExactFloatInDoubleVariable(int[] a, @LTLengthOf("#1") short n, int i) {
+    float f = n;
+    double d = f;
+    double e;
+    if (d > (e = i)) {
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
   void greaterThanRoundedFloatCastToDouble(int[] a, @LTLengthOf("#1") int n, int i) {
     float f;
     double e;
@@ -183,10 +237,42 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  // Copying a `float` does not round it, so the copy keeps its bound.
+  @PolyUpperBound float copyFloat(@PolyUpperBound float f) {
+    float g = f;
+    return g;
+  }
+
+  @PolyUpperBound float copyBoxedFloat(@PolyUpperBound Float f) {
+    float g = f;
+    return g;
+  }
+
+  // A conditional expression of type `float` might round its integral operand.
+  void conditionalRoundsInt(int[] a, @LTLengthOf("#1") int n, boolean b) {
+    float g = b ? n : 0f;
+    // :: error: (assignment)
+    @LTLengthOf("a") float h = g;
+  }
+
   void lessThanIntSubtraction(int[] a, int i) {
     int k;
     if ((k = i) - 1 < a.length) {
       @LTEqLengthOf("a") int j = i;
     }
+  }
+
+  static class FloatHolder {
+    float f;
+  }
+
+  // If `p` and `q` are the same object, then the assignment to `p.f` also changes `q.f`, and
+  // rounding might make the stored value greater than `n`.
+  void aliasedFloatField(
+      int[] a, @LTLengthOf("#1") float g, @LTLengthOf("#1") int n, FloatHolder p, FloatHolder q) {
+    q.f = g;
+    p.f = n;
+    // :: error: (assignment)
+    @LTLengthOf("a") float use = q.f;
   }
 }

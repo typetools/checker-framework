@@ -14,7 +14,12 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 `CFAbstractTransfer.processCommonAssignment` takes a new parameter: the
 assignment node.  If you override it, update your override to the new
 signature.  The old signature is deprecated and final, so an override of it
-does not compile; `visitAssignment` does not call it.  New method
+does not compile; `visitAssignment` does not call it.  An override that calls
+`super.processCommonAssignment` keeps the default store update, which accounts
+for an assignment that changes the location that its target denotes.  An
+override that updates the store itself, such as by calling
+`store.updateForAssignment` or by discarding the assigned value, must account
+for that too (see `rhsMayRelocateTarget()`).  New method
 `CFAbstractTransfer.rhsMayRelocateTarget()` returns true if evaluating an
 assignment's right-hand side, or the write that the assignment performs, might
 change the location that its target denotes, as in `n.next = (n = o)`.
@@ -36,7 +41,10 @@ that overrides it to change comparison refinement must override
 purpose must define its own method.  New method
 `CFAbstractTransfer.nodesWithValueOfWhenAssignmentCompletes()` is like
 `nodesWithValueOf()`, but for a fact that holds when an enclosing assignment
-completes rather than when an enclosing comparison completes.
+completes rather than when an enclosing comparison completes.  New method
+`CFAbstractTransfer.targetMayDenoteDifferentLocation()` returns true if the
+right-hand side of an assignment might change which location the expression
+for its target denotes, as `h = other` does in `h.a = new int[(h = other).n]`.
 
 New method `CFAbstractTransfer.mayChangeBeforeComparisonCompletes()` returns a
 test for whether an expression that an operand's type depends on might change
