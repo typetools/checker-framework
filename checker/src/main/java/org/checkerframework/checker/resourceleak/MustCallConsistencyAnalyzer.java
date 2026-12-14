@@ -1572,11 +1572,10 @@ public class MustCallConsistencyAnalyzer {
    * set), etc.
    *
    * @param obligations the set of Obligations to update
-   * @param cfg the control flow graph that contains {@code assignmentNode}
    * @param assignmentNode the assignment
    */
   private void updateObligationsForAssignment(
-      Set<Obligation> obligations, ControlFlowGraph cfg, AssignmentNode assignmentNode) {
+      Set<Obligation> obligations, AssignmentNode assignmentNode) {
     Node lhs = assignmentNode.getTarget();
     Element lhsElement = TreeUtils.elementFromTree(lhs.getTree());
     if (lhsElement == null) {
@@ -1601,25 +1600,18 @@ public class MustCallConsistencyAnalyzer {
           && rhs instanceof LocalVariableNode rhsVar
           && (cmAtf.canCreateObligations() || ElementUtils.isFinal(lhsElement))) {
 
-        MethodTree enclosingMethod = cfg.getEnclosingMethod(assignmentNode.getTree());
-        // The class whose constructor contains the assignment, or null if none does.
-        @SuppressWarnings("nullness:dereference.of.nullable") // a constructor is in a class
-        Element constructedClass =
-            enclosingMethod != null && TreeUtils.isConstructor(enclosingMethod)
-                ? TreeUtils.elementFromDeclaration(enclosingMethod).getEnclosingElement()
-                : null;
-
-        // Determine which obligations this field assignment can clear.  In a constructor, an
-        // assignment to a field of the object under construction, as in `this.field`,
-        // `super.field`, `C.this.field`, or `C.super.field` where C is the constructor's class,
-        // only clears obligations on normal return, since on exception `this` becomes
-        // inaccessible.  An assignment to a field of an enclosing object clears them on all exits.
+        // Determine which obligations this field assignment can clear.  An assignment to a field
+        // of an object under construction (see isUnderConstruction), as in `this.field`,
+        // `super.field`, `C.this.field`, or `C.super.field`, only clears obligations on normal
+        // return, since on exception the object becomes inaccessible.  This includes an
+        // assignment in an initializer of an anonymous class that a constructor instantiates, to
+        // a field of the object that the constructor constructs.  An assignment to a field of an
+        // already-constructed object clears them on all exits.
+        TreePath assignmentPath = pathToAssignment(assignmentNode);
         Set<MethodExitKind> toClear;
-        if (constructedClass != null
-            && lhs instanceof FieldAccessNode lhsFan
-            && (lhsFan.getReceiver() instanceof SuperNode
-                || Objects.equals(
-                    constructedClass, thisOrQualifiedThisClass(lhsFan.getReceiver())))) {
+        if (lhs instanceof FieldAccessNode lhsFan
+            && isUnderConstruction(
+                thisClassOfReceiver(lhsFan.getReceiver(), assignmentPath), assignmentPath)) {
           toClear = Collections.singleton(MethodExitKind.NORMAL_RETURN);
         } else {
           toClear = MethodExitKind.ALL;
@@ -1934,16 +1926,7 @@ public class MustCallConsistencyAnalyzer {
     // It might be possible to exploit the CFG structure to find the enclosing
     // method (rather than using the path, as below), because if a method is being
     // analyzed then it should be the root of the CFG (I think).
-    TreePath currentPath = cmAtf.getPath(node.getTree());
-    if (currentPath == null) {
-      // The assignment is an artificial tree, as for a postfix increment such as `f++`.  Use the
-      // path to the increment, which is the parent of the left-hand side.
-      TreePath lhsPath = cmAtf.getPath(lhs.getTree());
-      if (lhsPath == null) {
-        throw new BugInCF("no path to the left-hand side of " + node);
-      }
-      currentPath = lhsPath.getParentPath();
-    }
+    TreePath currentPath = pathToAssignment(node);
     MethodTree enclosingMethodTree = TreePathUtil.enclosingMethod(currentPath);
 
     if (enclosingMethodTree == null) {
@@ -2250,6 +2233,26 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
+   * Returns the path to the given assignment. For an artificial assignment, as for a postfix
+   * increment such as {@code f++}, returns the path to the source code construct, such as the
+   * increment, which is the parent of the left-hand side.
+   *
+   * @param node an assignment
+   * @return the path to the assignment, or to the source code construct that it implements
+   */
+  private TreePath pathToAssignment(AssignmentNode node) {
+    TreePath path = cmAtf.getPath(node.getTree());
+    if (path != null) {
+      return path;
+    }
+    TreePath lhsPath = cmAtf.getPath(node.getTarget().getTree());
+    if (lhsPath == null) {
+      throw new BugInCF("no path to the left-hand side of " + node);
+    }
+    return lhsPath.getParentPath();
+  }
+
+  /**
    * Returns the class whose {@code this} the given receiver denotes, or null if the receiver is not
    * a {@code this} or {@code super}, qualified or not. An unqualified {@code super} denotes the
    * innermost enclosing object; an implicit {@code this} can denote an enclosing object, and its
@@ -2533,7 +2536,7 @@ public class MustCallConsistencyAnalyzer {
    * successor. The edge can either be normal control flow or an exception. See
    *
    * <ul>
-   *   <li>{@link #updateObligationsForAssignment(Set, ControlFlowGraph, AssignmentNode)}
+   *   <li>{@link #updateObligationsForAssignment(Set, AssignmentNode)}
    *   <li>{@link #updateObligationsForOwningReturn(Set, ControlFlowGraph, ReturnNode)}
    *   <li>{@link #updateObligationsForInvocation(Set, Node, TypeMirror)}
    * </ul>
@@ -2577,7 +2580,7 @@ public class MustCallConsistencyAnalyzer {
       // be some opportunities for optimization in this mostly-redundant work.
       for (Node node : currentBlock.getNodes()) {
         if (node instanceof AssignmentNode an) {
-          updateObligationsForAssignment(obligations, cfg, an);
+          updateObligationsForAssignment(obligations, an);
         } else if (node instanceof ReturnNode rn) {
           updateObligationsForOwningReturn(obligations, cfg, rn);
         } else if (node instanceof MethodInvocationNode || node instanceof ObjectCreationNode) {
