@@ -1,7 +1,9 @@
 package org.checkerframework.common.accumulation;
 
+import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
@@ -58,6 +60,13 @@ public class AccumulationTransfer
    * values are incomparable and either contains a predicate, this implementation returns the value
    * from the store.
    *
+   * <p>Likewise, if the value from the type factory is a predicate and the value from the store has
+   * an annotation, then this implementation returns the value from the store, even if the predicate
+   * is stronger. The store might have weakened the predicate because values might have been
+   * accumulated that the predicate does not account for; see {@link #forgetNegativeFactsInStore}.
+   * For example, if the declared type is {@code "m && !a"} and the store holds {@code "m"} after an
+   * invocation that might have accumulated {@code a}, then the declared type no longer holds.
+   *
    * <p>Likewise, if the two values are equivalent (each is a subtype of the other) and only the
    * value from the store is a predicate, then this implementation returns the value from the store.
    * An accumulator such as {@code CalledMethods("c")} is treated as saying that no other value has
@@ -77,10 +86,10 @@ public class AccumulationTransfer
     }
     AnnotationMirror anno1 = annotationInHierarchy(value1);
     AnnotationMirror anno2 = annotationInHierarchy(value2);
-    if (anno1 != null
-        && anno2 != null
-        && !atypeFactory.isPredicate(anno1)
-        && atypeFactory.isPredicate(anno2)) {
+    if (anno1 != null && anno2 != null && atypeFactory.isPredicate(anno1)) {
+      return value2;
+    }
+    if (anno1 != null && anno2 != null && atypeFactory.isPredicate(anno2)) {
       QualifierHierarchy qualHierarchy = atypeFactory.getQualifierHierarchy();
       if (qualHierarchy.isSubtypeQualifiersOnly(anno1, anno2)
           && qualHierarchy.isSubtypeQualifiersOnly(anno2, anno1)) {
@@ -231,6 +240,10 @@ public class AccumulationTransfer
    * retains only what the receiver's estimate says about values having been accumulated, and then
    * accumulates the values that the predicate requires.
    *
+   * <p>This method does not accumulate values into a receiver whose value an argument might change,
+   * for example by invoking a method that assigns a field (see {@link #mightBeReplacedByArgument}):
+   * the declared return type describes the original receiver.
+   *
    * <p>This method does not modify the exceptional stores of {@code result}, because the declared
    * return type does not hold when the invocation throws an exception.
    *
@@ -290,14 +303,41 @@ public class AccumulationTransfer
     if (receiver == null || tree == null || !atypeFactory.returnsThis(tree)) {
       return;
     }
-    if (values != null) {
-      accumulateIntoTarget(receiver, result, values, invocationIndex);
-    } else {
+    if (values == null) {
       forgetNegativeFactsOfTarget(receiver, result, invocationIndex);
+    } else if (!mightBeReplacedByArgument(receiver, invocationIndex)) {
+      accumulateIntoTarget(receiver, result, values, invocationIndex);
     }
     if (receiver instanceof MethodInvocationNode receiverInvocation) {
       accumulateIntoReceivers(receiverInvocation, result, values, invocationIndex + 1);
     }
+  }
+
+  /**
+   * Returns true if evaluating an argument of an invocation whose receiver is {@code node} might
+   * change the value of {@code node}, including by invoking a method that assigns a field. For
+   * example, in {@code h.f.b(h.swap())}, {@code swap()} might assign {@code h.f}, and then the
+   * declared return type of {@code b} does not describe the new value of {@code h.f}. A method
+   * cannot assign a local variable of its caller. Unlike {@link #mightHaveBeenReassigned}, which
+   * {@link #accumulate} uses, this method considers method invocations in arguments.
+   *
+   * @param node a node into which values are being accumulated
+   * @param invocationIndex the index of the invocation being transferred; see {@link
+   *     #accumulate(Node, TransferResult, int, String...)}
+   * @return true if evaluating an argument might change the value of {@code node}
+   */
+  private boolean mightBeReplacedByArgument(Node node, int invocationIndex) {
+    JavaExpression target = JavaExpression.fromNode(node);
+    List<MethodInvocationTree> invocations = evaluatedInvocations(node, invocationIndex);
+    if (invocations == null) {
+      return target.isAssignableByOtherCode();
+    }
+    for (MethodInvocationTree invocation : invocations) {
+      if (atypeFactory.mightChangeValueOf(target, invocation.getArguments())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -333,9 +373,9 @@ public class AccumulationTransfer
   /**
    * Replaces the estimate of {@code target} in {@code store} by one that retains only what the
    * estimate says about values having been accumulated. A predicate estimate is replaced by one
-   * that has no negative facts. A non-empty accumulator estimate, which is treated as saying that
-   * no other value has been accumulated, is replaced by a predicate that says only that its values
-   * have been accumulated.
+   * that has no negative facts. If the checker supports predicates, a non-empty accumulator
+   * estimate, which is treated as saying that no other value has been accumulated, is replaced by a
+   * predicate that says only that its values have been accumulated.
    *
    * @param store a store
    * @param target an insertable JavaExpression
@@ -356,6 +396,10 @@ public class AccumulationTransfer
     }
     if (containsPredicate(value)) {
       store.replaceValue(target, forgetNegativeFacts(value));
+      return;
+    }
+    if (!atypeFactory.supportsPredicates()) {
+      // Without predicates, an accumulator is never checked against a negative fact.
       return;
     }
     for (AnnotationMirror anno : value.getAnnotations()) {
@@ -529,6 +573,50 @@ public class AccumulationTransfer
       }
     }
     return value;
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>A postcondition is about the values of the receiver and arguments when the method was
+   * invoked, but every other part of it, such as a field access, is evaluated when the method
+   * returns, after the arguments have been evaluated. Therefore, this implementation returns true
+   * if an argument of the invocation contains an assignment that might change the value of the
+   * receiver or of an argument, and that might change the value of {@code expr}. For example, in
+   * {@code r.b(r = s)}, a postcondition about {@code this} describes the original value of {@code
+   * r}; and in {@code ensureB(r, r = s)}, a postcondition about {@code #1} describes the original
+   * value of {@code r}. By contrast, in {@code h.b(h.f = s)}, a postcondition about {@code this.f}
+   * describes the value of {@code h.f} when {@code b} returns, which is the value of {@code s}.
+   * Like {@link #mightHaveBeenReassigned}, this method does not consider whether a method
+   * invocation in an argument might change the value of a field.
+   */
+  @Override
+  protected boolean postconditionExpressionMightHaveBeenReassigned(
+      JavaExpression expr, @Nullable ExpressionTree invocationTree) {
+    List<? extends ExpressionTree> arguments;
+    // The expressions whose values, at the time of the invocation, the postcondition can refer to.
+    List<ExpressionTree> captured = new ArrayList<>();
+    if (invocationTree instanceof MethodInvocationTree invocation) {
+      arguments = invocation.getArguments();
+      ExpressionTree receiver = TreeUtils.getReceiverTree(invocation.getMethodSelect());
+      if (receiver != null) {
+        captured.add(receiver);
+      }
+    } else if (invocationTree instanceof NewClassTree newClass) {
+      arguments = newClass.getArguments();
+    } else {
+      return false;
+    }
+    if (!atypeFactory.mightAssignTo(expr, arguments)) {
+      return false;
+    }
+    captured.addAll(arguments);
+    for (ExpressionTree capturedTree : captured) {
+      if (atypeFactory.mightAssignTo(JavaExpression.fromTree(capturedTree), arguments)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

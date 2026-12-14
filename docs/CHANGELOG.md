@@ -11,6 +11,17 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+`CalledMethodsTransfer` calls a new four-argument overload of
+`accumulateInExceptionalStores()`, which takes the value of the target before
+the invocation.  The three-argument overload is deprecated.  A subclass that
+overrides the three-argument overload should override the four-argument one
+instead.
+
+`CFAbstractStore.canAlias()` is now final.  It calls the new method
+`CFAbstractAnalysis.canAlias()`, which calls the new method
+`TypesUtils.canAlias()`.  To change the aliasing judgment, override
+`CFAbstractAnalysis.canAlias()`.
+
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
 unboxing conversion.  A type system that adapts qualifiers at boxing or

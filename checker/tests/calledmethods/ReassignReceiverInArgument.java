@@ -28,6 +28,28 @@ public class ReassignReceiverInArgument {
     }
   }
 
+  static class Ensurer {
+    void a() {}
+
+    @EnsuresCalledMethods(value = "this", methods = "a")
+    void b(Object o) {
+      a();
+    }
+
+    @EnsuresCalledMethodsOnException(value = "this", methods = "a")
+    void c(Object o) throws IOException {
+      a();
+      throw new IOException();
+    }
+  }
+
+  @EnsuresCalledMethods(value = "#1", methods = "a")
+  static void ensureA(Ensurer x, Object y) {
+    x.a();
+  }
+
+  static Req staticReq;
+
   static class Box {
     Req f;
     Req g;
@@ -47,6 +69,8 @@ public class ReassignReceiverInArgument {
   }
 
   static void requiresB(@CalledMethods("b") Fluent f) {}
+
+  static void requiresA(@CalledMethods("a") Ensurer e) {}
 
   void reassignReceiverInArgument(Req r, Req s) {
     // b() is called on the original r, not on s, which r refers to after the call.
@@ -76,18 +100,48 @@ public class ReassignReceiverInArgument {
   // "r.a(r = s)", a() has not definitely been called on the object that r denotes, even though
   // that object might be the original r.
 
-  void reassignAccumulatorReceiverThenThrow(@CalledMethods("c") Thrower r) {
+  void reassignAccumulatorReceiverThenThrow(
+      @CalledMethods("c") Thrower r, @CalledMethods("c") Thrower s) {
     try {
-      r.a(r = r);
+      r.a(r = s);
     } catch (IOException e) {
       requiresC(r);
       requiresNotA(r);
     }
   }
 
-  void reassignAccumulatorReceiverThenReturn(@CalledMethods("c") Thrower r) throws IOException {
+  void reassignAccumulatorReceiverThenReturn(
+      @CalledMethods("c") Thrower r, @CalledMethods("c") Thrower s) throws IOException {
+    r.a(r = s);
+    requiresC(r);
+    requiresNotA(r);
+  }
+
+  // Assigning a local variable to itself does not change which object it denotes.
+
+  void selfAssignReceiverThenThrow(@CalledMethods("c") Thrower r) {
+    try {
+      r.a(r = r);
+    } catch (IOException e) {
+      requiresC(r);
+      requiresA(r);
+      // :: error: [argument]
+      requiresNotA(r);
+    }
+  }
+
+  void selfAssignReceiverThenReturn(@CalledMethods("c") Thrower r) throws IOException {
     r.a(r = r);
     requiresC(r);
+    requiresA(r);
+    // :: error: [argument]
+    requiresNotA(r);
+  }
+
+  void selfAssignUnannotatedReceiver(Thrower r) throws IOException {
+    r.a((r = (r)));
+    requiresA(r);
+    // :: error: [argument]
     requiresNotA(r);
   }
 
@@ -120,13 +174,13 @@ public class ReassignReceiverInArgument {
     requiresB(r);
   }
 
-  void assignUnrelatedLocalInArgument(Req r) {
+  void assignUnrelatedLocalInArgument(Req r, Req s) {
     Object x;
     r.b(x = 5);
     requiresB(r);
     int n = 0;
-    r.b(n += 1);
-    requiresB(r);
+    s.b(n += 1);
+    requiresB(s);
   }
 
   void reassignReceiverInArrayIndex(Req r, Req s, Object[] arr) {
@@ -180,5 +234,133 @@ public class ReassignReceiverInArgument {
           int x = 1;
         });
     requiresB(h.f);
+  }
+
+  void reassignStaticFieldInStaticInitializer() {
+    // b() is called on the original staticReq.  The anonymous class's static initializer, which
+    // runs when the class is first instantiated, assigns staticReq.
+    staticReq.b(
+        new Object() {
+          static {
+            staticReq = new Req();
+          }
+        });
+    // :: error: [argument]
+    requiresB(staticReq);
+  }
+
+  void localClassInAnonymousInitializer(Box h, Req s) {
+    // The method of the local class is not invoked, so h.f is not reassigned.
+    h.f.b(
+        new Object() {
+          {
+            class C {
+              void unused() {
+                h.f = s;
+              }
+            }
+          }
+        });
+    requiresB(h.f);
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  static Req getStaticReq() {
+    return staticReq;
+  }
+
+  void reassignFieldReadByStaticMethod(Req s) {
+    // b() is called on the original value of getStaticReq(), which the assignment changes.
+    getStaticReq().b(staticReq = s);
+    // :: error: [argument]
+    requiresB(getStaticReq());
+  }
+
+  void assignLocalWithStaticMethodReceiver() {
+    // Assigning a local variable does not change the value of getStaticReq().
+    Object x;
+    getStaticReq().b(x = 5);
+    requiresB(getStaticReq());
+  }
+
+  // A postcondition of the invoked method describes the original object, not the one that an
+  // argument assigns to the receiver or to another argument.
+
+  void reassignReceiverWithPostcondition(Ensurer r, Ensurer s) {
+    r.b(r = s);
+    // :: error: [argument]
+    requiresA(r);
+  }
+
+  void receiverWithPostcondition(Ensurer r, Ensurer s) {
+    r.b(s);
+    requiresA(r);
+  }
+
+  void reassignReceiverWithExceptionalPostcondition(Ensurer r, Ensurer s) {
+    try {
+      r.c(r = s);
+    } catch (IOException e) {
+      // :: error: [argument]
+      requiresA(r);
+    }
+  }
+
+  void receiverWithExceptionalPostcondition(Ensurer r, Ensurer s) {
+    try {
+      r.c(s);
+    } catch (IOException e) {
+      requiresA(r);
+    }
+  }
+
+  void reassignArgumentWithPostcondition(Ensurer r, Ensurer s) {
+    ensureA(r, r = s);
+    // :: error: [argument]
+    requiresA(r);
+  }
+
+  void argumentWithPostcondition(Ensurer r, Object x) {
+    ensureA(r, x);
+    requiresA(r);
+  }
+
+  static class Holder {
+    Ensurer f;
+
+    @EnsuresCalledMethods(value = "this.f", methods = "a")
+    void b(Object o) {
+      f.a();
+    }
+  }
+
+  void assignReceiverFieldWithFieldPostcondition(Holder h, Ensurer s) {
+    // The postcondition describes h.f when b() returns, after the assignment to h.f.
+    h.b(h.f = s);
+    requiresA(h.f);
+  }
+
+  void reassignReceiverWithFieldPostcondition(Holder h, Holder k, Ensurer s) {
+    // The postcondition describes the f field of the original h, not of k.
+    h.b(h = k);
+    // :: error: [argument]
+    requiresA(h.f);
+  }
+
+  void reassignFieldReceiverWithPostcondition(Box2 h, Ensurer s) {
+    // The postcondition describes the original h.f, not s.
+    h.f.b(h.f = s);
+    // :: error: [argument]
+    requiresA(h.f);
+  }
+
+  static class Box2 {
+    Ensurer f;
+  }
+
+  void annotatedCastInArgument(Req r, Object o) {
+    // The annotation in the cast is not evaluated; its element-value pair is not an assignment.
+    r.b((@CalledMethods({}) Object) o);
+    requiresB(r);
   }
 }

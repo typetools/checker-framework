@@ -61,4 +61,13 @@ public class PredicateLiterals {
     @TestAccumulationPredicate("true") Object t = x;
     @PolyTestAccumulation Object p = predFalse;
   }
+
+  // The least upper bound of "false" and a polymorphic qualifier is the polymorphic qualifier.
+  static void polyLub(
+      @PolyTestAccumulation Object x,
+      @TestAccumulationPredicate("false") Object predFalse,
+      boolean b) {
+    @PolyTestAccumulation Object p1 = b ? predFalse : x;
+    @PolyTestAccumulation Object p2 = b ? x : predFalse;
+  }
 }
