@@ -79,9 +79,10 @@ public class BoxedComparison {
     }
   }
 
+  // `+ 0` makes the comparison numeric rather than a reference comparison of two Integers.
   void incrementedInRightOperand() {
     Integer i = 1;
-    if (i == i++) {
+    if (i == i++ + 0) {
       // :: error: [assignment]
       @IntVal(1) Integer one = i;
     }
