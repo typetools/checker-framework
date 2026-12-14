@@ -2711,9 +2711,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * The simple names of the member types that each class on the classpath declares, mapped to
-   * their access flags, as {@link #readDeclaredMemberTypeNames} returns them, or an empty Optional
-   * if the class's class file cannot be read.
+   * The simple names of the member types that each class on the classpath declares, mapped to their
+   * access flags, as {@link #readDeclaredMemberTypeNames} returns them, or an empty Optional if the
+   * class's class file cannot be read.
    */
   private static final ClassValue<Optional<Map<String, Integer>>> declaredMemberTypeNames =
       new ClassValue<Optional<Map<String, Integer>>>() {
@@ -2852,8 +2852,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param c a class on the classpath
    * @param modifiers the access modifiers or access flags of a member type that {@code c} declares;
-   *     the access flags of the JVM and the modifiers of {@link java.lang.reflect.Modifier} agree for
-   *     {@code public}, {@code private}, and {@code protected}
+   *     the access flags of the JVM and the modifiers of {@link java.lang.reflect.Modifier} agree
+   *     for {@code public}, {@code private}, and {@code protected}
    * @param packagePrivateInherited whether a package-private member type of {@code c} is inherited
    *     along the inheritance path
    * @return true if the member type is inherited along the inheritance path

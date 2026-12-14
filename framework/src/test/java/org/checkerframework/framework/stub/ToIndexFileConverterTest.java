@@ -1916,8 +1916,8 @@ public class ToIndexFileConverterTest {
    * @param packageDir the directory for {@code pkg} on the classpath, as {@link
    *     #testClassesDirectory} returns it
    * @param pkg a package name, such as {@code "p.q"}
-   * @param classDeclarations the declarations of top-level classes, at most one of them public, such
-   *     as {@code "class A {} class B extends A {}"}
+   * @param classDeclarations the declarations of top-level classes, at most one of them public,
+   *     such as {@code "class A {} class B extends A {}"}
    * @param classNames the binary names, without the package, of the class files to copy, such as
    *     {@code "C$N"}
    */
@@ -2725,9 +2725,9 @@ public class ToIndexFileConverterTest {
   /**
    * A member type that a classpath class declares, according to its class file, but that cannot be
    * loaded is still the member type that a name denotes via an import on demand. The stub file
-   * declares {@code Owner} without its member type {@code N}, and the class file of {@code
-   * Owner$N} is missing. So a later import on demand, whose {@code Owner} declares {@code N}, does
-   * not supply {@code Owner.N}.
+   * declares {@code Owner} without its member type {@code N}, and the class file of {@code Owner$N}
+   * is missing. So a later import on demand, whose {@code Owner} declares {@code N}, does not
+   * supply {@code Owner.N}.
    */
   @Test
   public void testOnDemandImportOfUnloadableMemberTypeOfStubType() throws Exception {
@@ -2760,9 +2760,9 @@ public class ToIndexFileConverterTest {
   /**
    * A member type that a classpath class declares, but that cannot be loaded, does not stop a
    * search for an inherited member type if the class file of the classpath class shows that the
-   * member type is private. The stub file declares {@code A} without its private member type
-   * {@code N}, whose class file is missing. So {@code C}, which extends {@code A} and implements
-   * {@code I}, inherits {@code I.N}.
+   * member type is private. The stub file declares {@code A} without its private member type {@code
+   * N}, whose class file is missing. So {@code C}, which extends {@code A} and implements {@code
+   * I}, inherits {@code I.N}.
    */
   @Test
   public void testPrivateUnloadableMemberTypeIsNotInherited() throws Exception {
@@ -3510,8 +3510,7 @@ public class ToIndexFileConverterTest {
             "    private static class Deep {}",
             "  }",
             "}");
-    assertNoMethod(
-        jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Outer$Inner$Deep;)V");
+    assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Outer$Inner$Deep;)V");
     assertMethod(jaif, "C", "m(LDeep;)V");
   }
 
