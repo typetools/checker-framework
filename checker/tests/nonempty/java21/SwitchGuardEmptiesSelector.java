@@ -212,6 +212,22 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // The guard empties `saved` and unrefines it, but not its aliases `xs` and the switch temporary
+  // variable.  Their stale refinements must not restore the refinement of `saved`.
+  void sideEffectsOnlyAssignmentSelectorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when clearOnly(saved) -> {}
+      case Object last -> {
+        // :: error: (argument)
+        requireNonEmpty(saved);
+      }
+    }
+  }
+
   // The guard might reassign `field`, so the postcondition about `field` does not refine the
   // binding variable.
   void postconditionFieldAssignmentSelectorLastCase(List<String> xs) {

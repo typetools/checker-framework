@@ -1549,7 +1549,10 @@ public abstract class CFAbstractTransfer<
    *
    * <p>If the selector expression is an assignment, such as {@code switch (field = saved)}, then
    * this method reconciles with the current values of its parts that still denote the value that
-   * the switch tests, such as the local variable {@code saved}.
+   * the switch tests, such as the local variable {@code saved}. If the store still holds a value for
+   * the switch temporary variable, this method combines those parts by least upper bound, because a
+   * side effect might have unrefined one of them but not another; otherwise, it uses the most
+   * specific of their values, which reflects a guard's postcondition.
    *
    * <p>If the selector expression might no longer denote the value that the switch tests, such as a
    * field that a guard might have reassigned, then its current value cannot be used to reconcile.
@@ -1576,17 +1579,30 @@ public abstract class CFAbstractTransfer<
       return switchValue;
     }
     // The current value of the selector expression, or, if the selector expression is an
-    // assignment such as `switch (field = saved)`, the most specific current value of its parts
-    // that still denote the value that the switch tests.  Each such part denotes the same value, so
-    // each part's current value describes it.  In the example, a guard might reassign `field`, but
-    // it cannot reassign the local variable `saved`.
+    // assignment such as `switch (field = saved)`, a combination of the current values of its parts
+    // that still denote the value that the switch tests.  In the example, a guard might reassign
+    // `field`, but it cannot reassign the local variable `saved`.
+    //
+    // Each such part is an alias of the switch temporary variable.  If the store still holds a
+    // value for the temporary variable, then a side effect, such as a call to a method annotated
+    // as `@SideEffectsOnly("#1")`, might have unrefined one part but not the others, whose
+    // refinements are then stale.  In that case, combine the parts by least upper bound, so that a
+    // stale refinement of one part does not restore a qualifier that a side effect invalidated.
+    // Otherwise, the side effect unrefined every alias, so each part's current refinement, such as
+    // from a guard's postcondition, is fresh, and the most specific one describes the value.
+    boolean partsMightBeStale = switchValue != null;
     V selectorValue = null;
     for (Node selectorPart : splitAssignments(n.getSwitchOperand().getExpression())) {
       if (selectorDenotesSwitchValue || selectorPartDenotesSwitchValue(n, selectorPart)) {
         V partValue = getCurrentSelectorPartValue(store, selectorPart);
         if (partValue != null) {
-          selectorValue =
-              selectorValue == null ? partValue : moreSpecificValue(selectorValue, partValue);
+          if (selectorValue == null) {
+            selectorValue = partValue;
+          } else if (partsMightBeStale) {
+            selectorValue = selectorValue.leastUpperBound(partValue);
+          } else {
+            selectorValue = moreSpecificValue(selectorValue, partValue);
+          }
         }
       }
     }
