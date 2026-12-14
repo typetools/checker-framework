@@ -76,6 +76,35 @@ public class GuardRefinesMethodCallSelector {
     }
   }
 
+  // A conditional expression in the guard assigns a compiler-generated variable, which cannot
+  // change current(), so the case label's fact that current() is non-null holds after it.
+  void factAfterConditionalExpression(boolean b) {
+    switch (current()) {
+      case null -> {}
+      case Circle c when (b ? 1 : 2) > 0 && current().hashCode() > 0 && sideEffect() -> {}
+      default -> {}
+    }
+  }
+
+  static class ClearingMarker {
+    @Override
+    public String toString() {
+      selector = null;
+      return "";
+    }
+  }
+
+  // String concatenation calls marker.toString() before it evaluates its right operand, so the
+  // case label's fact that current() is non-null does not hold in the right operand.
+  void factAfterStringConversion(ClearingMarker marker) {
+    switch (current()) {
+      case null -> {}
+      // :: error: (dereference.of.nullable)
+      case Circle c when (marker + current().toString()).isEmpty() -> {}
+      default -> {}
+    }
+  }
+
   // The case label's fact that current() is non-null does not hold in the guard after the guard's
   // side effect.
   void factAfterSideEffect() {
