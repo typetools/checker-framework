@@ -4919,8 +4919,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Returns the type of a value of type {@code valueType} after it is assigned to a variable of
-   * type {@code varType}, if the assignment boxes it; otherwise returns {@code valueType}. For
-   * example, for {@code @Interned int} and {@code @Interned Integer}, returns
+   * type {@code varType}, if the assignment boxes it; otherwise returns {@code valueType}.
+   *
+   * <p>For example, for {@code @Interned int} and {@code @Interned Integer}, returns
    * {@code @UnknownInterned Integer}, because the Interning Checker's {@link
    * org.checkerframework.framework.type.AnnotatedTypeFactory#getBoxedAnnotations} makes a boxed
    * {@code int} {@code @UnknownInterned}. A constant is narrowed before it is boxed if {@code
