@@ -12,8 +12,11 @@ field is discarded when the variable is reassigned.  Assigning an array element,
 as in `maps[0] = other`, does not discard a refined type that names the element,
 such as `@KeyFor("maps[0]")`.  For example, within the `then` branch of
 `if (i < a.length)`, the type of `i` is refined to `@LTLengthOf("a")`; after
-`a = c`, that refinement is discarded, but a fact that does not name `a`, such
-as `@LTLengthOf("b")`, is kept.  A self-assignment such as `a = a` does not
+`a = c`, that refinement is discarded.  Whether a fact that does not name `a`
+is kept depends on the checker:  the Upper Bound Checker keeps
+`@LTLengthOf("b")`, but the Search Index Checker discards the whole refined
+type `@SearchIndexFor({"a", "b"})`, including its fact about `b`.  A
+self-assignment such as `a = a` does not
 discard the refined type.  This affects every type system
 with expressions in its annotations, such as the Index Checker and `@KeyFor`.
 Because a method call might read any field, assigning a field also discards a
@@ -41,8 +44,10 @@ When a local variable or a field is assigned,
 that might name the assigned variable, via the new methods
 `CFAbstractStore.removeValuesThatMightName()`, `CFAbstractValue.mightName()`,
 and `DependentTypesHelper.mightName()`.  If the result of the new method
-`CFAbstractTransfer.valueNotNaming()` for such a value has an annotation other
-than top, that result replaces the value instead.  If the assigned value itself
+`CFAbstractTransfer.valueNotNaming()` for such a value is informative, as the
+new method `CFAbstractTransfer.isInformative()` determines, that result
+replaces the value instead.  By default, a value is informative if it has an annotation
+other than top.  If the assigned value itself
 names the assigned variable, the variable gets the value that
 `CFAbstractTransfer.valueNotNaming()` returns.  A self-assignment to a
 deterministic target, such as `m = m`, is an exception:  it neither removes nor
@@ -63,7 +68,9 @@ assigned variable.
 
 A subclass of `CFAbstractValue` that holds facts outside its annotations that
 name variables, as `KeyForValue` does, should override
-`CFAbstractValue.mightName()`.
+`CFAbstractValue.mightName()`, and its transfer function should override
+`CFAbstractTransfer.isInformative()` so that a value whose only facts are
+outside its annotations is kept, as `KeyForTransfer` does.
 
 `CFAbstractStore.updateForLocalVariableAssignment(lv, null)` removes the value
 of `lv` from the store, instead of keeping its old value.

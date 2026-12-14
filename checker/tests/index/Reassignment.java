@@ -705,6 +705,23 @@ public class Reassignment {
     }
   }
 
+  // A pure method that might choose a holder based on the identity of its argument.
+  @org.checkerframework.dataflow.qual.Pure
+  SharedHolder pickBoxed(Integer key) {
+    return SharedHolder.shared;
+  }
+
+  // Each call boxes `1000`, which might yield a different `Integer` each time, so the two calls to
+  // `pickBoxed` might return different holders, and the assignment is not a self-assignment.
+  void boxedArgumentInReceiverIsNotSelfAssignment(int i, int j) {
+    if (i >= 0 && i < pickBoxed(1000).arr.length) {
+      if (i == (j = first(i, pickBoxed(1000).arr = pickBoxed(1000).arr))) {
+        // :: error: [array.access.unsafe.high.range]
+        pickBoxed(1000).arr[j] = 0;
+      }
+    }
+  }
+
   // Reassigning `n` does not discard a refined type that names `né`.
   void nonAsciiNameKeepsRefinement(int[] né, int i, int n) {
     if (i >= 0 && i < né.length) {
@@ -848,8 +865,9 @@ public class Reassignment {
       boxes[holder.arr.length].arr = new int[n + 1];
       // The assignment discards the refinement of `holder.arr.length` as well.
       // :: error: [array.access.unsafe.high]
-      // :: error: [array.access.unsafe.high]
-      boxes[holder.arr.length].arr[n] = 0;
+      Holder selected = boxes[holder.arr.length];
+      // :: error: [assignment]
+      @LTLengthOf("boxes[holder.arr.length].arr") int k = n;
     }
   }
 

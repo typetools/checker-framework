@@ -103,6 +103,17 @@ public class KeyForReassignedMap {
     }
   }
 
+  // The assignment to `m` removes the fact that `rhs` is a key for `m` from the value of the
+  // assignment expression, so `saved` is not known to be a key for the new `m`.  This complements
+  // `assignmentKeepsOtherMap` below, which checks that the fact for another map is kept.
+  <T extends Map<Object, Object>> void assignmentDropsOldMapFact(T rhs, T m) {
+    if (m.containsKey(rhs)) {
+      T saved = (m = rhs);
+      // :: error: [dereference.of.nullable]
+      m.get(saved).toString();
+    }
+  }
+
   //
   // Reassignments that must be accepted
   //

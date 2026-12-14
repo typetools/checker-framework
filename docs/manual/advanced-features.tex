@@ -1472,7 +1472,11 @@ is also refined to \<@LTLengthOf("b")>, then after \<a = c;> it is still
 example, after \<a = c;>, the Search Index Checker discards the refined
 type \<@SearchIndexFor(\{"a", "b"\})>, including its fact about \<b>.  A
 self-assignment such as \<a = a;> does not change the value of \<a>, so it
-does not discard a refined type that names \<a>.
+does not discard a refined type merely because the type names \<a>.  The
+self-assignment still discards whatever any assignment to \<a> discards: for
+example, after \<h = h;>, the refined type of the field access \<h.key> is
+discarded, because assigning \<h> discards the refined types of field
+accesses whose receiver is \<h>.
 Because a method call might read any field, assigning a field also
 discards a refined type that contains a method call, such as
 \<@LTLengthOf("this.getArray()")>.  An exception is \<String.length()>,

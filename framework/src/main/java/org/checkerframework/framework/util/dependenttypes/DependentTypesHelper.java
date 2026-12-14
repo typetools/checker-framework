@@ -1503,7 +1503,9 @@ public class DependentTypesHelper {
    * f} is the current object (see {@link #sameObjectReferences}). Finally, evaluating {@code
    * target} must not create a fresh object or initialize a class: {@code pick().arr = pick().arr},
    * where {@code pick} takes a variable number of arguments, passes a different array to each call
-   * (see {@link #createsVarargsArray}), and reading a static field might run a class initializer
+   * (see {@link #createsVarargsArray}), {@code pick(1000).arr = pick(1000).arr}, where {@code pick}
+   * takes an {@code Integer}, might pass a different object to each call (see {@link
+   * #boxesArgument}), and reading a static field might run a class initializer
    * that reassigns a variable that was read earlier (see {@link #mightInitializeClass}).
    *
    * <p>The caller must check that the two sides of the assignment perform the same conversions,
@@ -1562,7 +1564,61 @@ public class DependentTypesHelper {
         && !discardsQualifier(valueTree)
         && !createsVarargsArray(targetTree)
         && !createsVarargsArray(valueTree)
+        && !boxesArgument(targetTree)
+        && !boxesArgument(valueTree)
         && !(concurrentSemantics && selectorIsAssignableByOtherCode(target));
+  }
+
+  /**
+   * Returns true if {@code tree} contains a call that boxes a primitive argument, as a call {@code
+   * pick(1000)} of a method {@code pick(Integer)} does. A {@link JavaExpression} does not represent
+   * a boxing conversion, but like an array creation (see {@link #isPureThroughout}), a boxing
+   * conversion might yield a different object each time it is evaluated: {@code
+   * Integer.valueOf(1000)} might. So, in {@code pick(1000).arr = pick(1000).arr}, a pure method
+   * {@code pick} might choose a different object for each of the two boxed values, such as by their
+   * identity hash codes. A call that passes an existing object, as {@code pick(boxed)} does, boxes
+   * nothing.
+   *
+   * @param tree a tree
+   * @return true if {@code tree} contains a call that boxes a primitive argument
+   */
+  private static boolean boxesArgument(Tree tree) {
+    /* Sets {@code found} if the scanned tree contains a call that boxes an argument. */
+    class BoxedArgumentFinder extends TreeScanner<Void, Void> {
+      /* True if the scanned tree contains a call that boxes an argument. */
+      boolean found = false;
+
+      /*
+       * Sets {@code found} if a call of {@code method} with {@code arguments} boxes an argument.
+       *
+       * @param method the invoked method or constructor
+       * @param arguments the arguments of the call
+       */
+      void checkArguments(ExecutableElement method, List<? extends ExpressionTree> arguments) {
+        List<? extends VariableElement> parameters = method.getParameters();
+        for (int i = 0; i < arguments.size() && i < parameters.size(); i++) {
+          if (TreeUtils.typeOf(arguments.get(i)).getKind().isPrimitive()
+              && !parameters.get(i).asType().getKind().isPrimitive()) {
+            found = true;
+          }
+        }
+      }
+
+      @Override
+      public Void visitMethodInvocation(MethodInvocationTree invocationTree, Void p) {
+        checkArguments(TreeUtils.elementFromUse(invocationTree), invocationTree.getArguments());
+        return super.visitMethodInvocation(invocationTree, p);
+      }
+
+      @Override
+      public Void visitNewClass(NewClassTree newClassTree, Void p) {
+        checkArguments(TreeUtils.elementFromUse(newClassTree), newClassTree.getArguments());
+        return super.visitNewClass(newClassTree, p);
+      }
+    }
+    BoxedArgumentFinder finder = new BoxedArgumentFinder();
+    finder.scan(tree, null);
+    return finder.found;
   }
 
   /**
