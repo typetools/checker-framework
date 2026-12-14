@@ -4361,24 +4361,30 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns the type parameters of the class of {@code castType} that are declared {@link
-   * org.checkerframework.framework.qual.Covariant}.
+   * Returns the type parameters of the class of {@code castType}, and of the classes of its
+   * enclosing types, that are declared {@link org.checkerframework.framework.qual.Covariant}. For
+   * example, if {@code castType} is {@code Outer<@Nullable String>.Child} for {@code @Covariant(0)
+   * class Outer<T>}, the result contains {@code T}: a value of type {@code Outer<@NonNull
+   * String>.Child} is also an {@code Outer<@Nullable String>.Child}.
    *
    * @param castType the innermost component type of the type of a cast
-   * @return the covariant type parameters of the class of {@code castType}, or an empty list if
-   *     {@code castType} is not a declared type
+   * @return the covariant type parameters of the class of {@code castType} and of the classes of
+   *     its enclosing types, or an empty list if {@code castType} is not a declared type
    */
   private List<TypeParameterElement> covariantTypeParameters(AnnotatedTypeMirror castType) {
     if (castType.getKind() != TypeKind.DECLARED) {
       return Collections.emptyList();
     }
-    AnnotatedDeclaredType castDeclaredType = (AnnotatedDeclaredType) castType;
-    List<? extends TypeParameterElement> typeParameters =
-        ((TypeElement) castDeclaredType.getUnderlyingType().asElement()).getTypeParameters();
     List<TypeParameterElement> result = new ArrayList<>();
-    for (int i : typeHierarchy.getCovariantArgIndexes(castDeclaredType)) {
-      if (0 <= i && i < typeParameters.size()) {
-        result.add(typeParameters.get(i));
+    for (AnnotatedDeclaredType level = (AnnotatedDeclaredType) castType;
+        level != null;
+        level = level.getEnclosingType()) {
+      List<? extends TypeParameterElement> typeParameters =
+          ((TypeElement) level.getUnderlyingType().asElement()).getTypeParameters();
+      for (int i : typeHierarchy.getCovariantArgIndexes(level)) {
+        if (0 <= i && i < typeParameters.size()) {
+          result.add(typeParameters.get(i));
+        }
       }
     }
     return result;
@@ -6063,7 +6069,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Returns true if no type argument within {@code type}, including a type argument of an enclosing
    * type, varies, as defined by {@link #hasNoProperSubtype(AnnotatedTypeMirror)}. The primary
-   * qualifiers of {@code type} are not examined.
+   * qualifiers of {@code type} are not examined. The type arguments of {@code Class} are not
+   * examined, because {@link TypeHierarchy#isSubtype} ignores them.
    *
    * @param type a declared type
    * @param inProgress the elements of the type variables and the wildcards that are being examined;
@@ -6075,6 +6082,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     // Examine the type arguments of the type and of each of its enclosing types, such as the
     // type argument of Outer<T> in Outer<T>.Inner.
     for (AnnotatedDeclaredType level = type; level != null; level = level.getEnclosingType()) {
+      if (TypesUtils.isClass(level.getUnderlyingType())) {
+        // TypeHierarchy#isSubtype ignores the type arguments of Class, so they do not vary.
+        continue;
+      }
       // The type arguments of a raw type are unknown.  Also, the synthetic wildcard type
       // argument of a raw type can be recursive, as for `class Node<T extends Node> {}`.
       if (level.isUnderlyingTypeRaw()) {
