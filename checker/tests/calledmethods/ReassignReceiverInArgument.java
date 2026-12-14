@@ -364,6 +364,14 @@ public class ReassignReceiverInArgument {
     requiresA(h.f);
   }
 
+  void reassignFieldArgumentWithFieldPostcondition(Holder h, Ensurer s) {
+    // The postcondition is about this.f, which describes h.f when b() returns, after the
+    // assignment to h.f.  It does not refer to the first argument, whose value is the original h.f,
+    // even though that argument is the same expression.
+    h.b(h.f, h.f = s, null);
+    requiresA(h.f);
+  }
+
   void reassignReceiverWithFieldPostcondition(Holder h, Holder k, Ensurer s) {
     // The postcondition describes the f field of the original h, not of k.
     h.b(h = k);

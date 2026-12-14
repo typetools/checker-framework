@@ -62,12 +62,28 @@ public class PredicateLiterals {
     @PolyTestAccumulation Object p = predFalse;
   }
 
-  // The least upper bound of "false" and a polymorphic qualifier is the polymorphic qualifier.
+  // The least upper bound of "false" and a polymorphic qualifier is the polymorphic qualifier.  The
+  // operands flow into an unannotated local variable on separate branches, so that each check
+  // after the join depends on the least upper bound rather than on each operand.  (A conditional
+  // expression would not suffice:  the checker checks each of its operands against the
+  // assignment context.)
   static void polyLub(
       @PolyTestAccumulation Object x,
       @TestAccumulationPredicate("false") Object predFalse,
       boolean b) {
-    @PolyTestAccumulation Object p1 = b ? predFalse : x;
-    @PolyTestAccumulation Object p2 = b ? x : predFalse;
+    Object o1;
+    if (b) {
+      o1 = predFalse;
+    } else {
+      o1 = x;
+    }
+    @PolyTestAccumulation Object p1 = o1;
+    Object o2;
+    if (b) {
+      o2 = x;
+    } else {
+      o2 = predFalse;
+    }
+    @PolyTestAccumulation Object p2 = o2;
   }
 }
