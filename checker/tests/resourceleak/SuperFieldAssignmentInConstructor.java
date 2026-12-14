@@ -88,6 +88,36 @@ class SuperFieldAssignmentInConstructor {
       }
     }
 
+    // The initializer of the anonymous class runs while this constructor constructs the Sub
+    // object, so if the initializer throws an exception, then the Sub object is inaccessible.
+    Sub(double d) throws IOException {
+      new Object() {
+        {
+          // :: error: [required.method.not.called]
+          InputStream tmp = new FileInputStream("foo.txt");
+          if (Sub.this.is == null) {
+            Sub.this.is = tmp;
+            throw new IOException();
+          } else {
+            tmp.close();
+          }
+        }
+      };
+    }
+
+    Sub(byte b) throws IOException {
+      new Object() {
+        {
+          InputStream tmp = new FileInputStream("foo.txt");
+          if (Sub.this.is == null) {
+            Sub.this.is = tmp;
+          } else {
+            tmp.close();
+          }
+        }
+      };
+    }
+
     class Inner {
       // The field belongs to the enclosing Sub object, which remains accessible if this
       // constructor throws an exception, so the assignment transfers ownership on all exits.
