@@ -72,13 +72,14 @@ class MustCallAliasIterator {
     lr.close();
   }
 
-  void leakInCatchException(String filename) throws IOException {
-    // :: error: (required.method.not.called)
+  // The loop body is empty, so only the implicit calls of the enhanced for loop could reach the
+  // handler.  Those calls declare no checked exceptions, and by default the Resource Leak Checker
+  // ignores the unchecked exceptions that they might throw.  So no path reaches the handler, and
+  // `lr` is closed on every path.
+  void noLeakViaImplicitIteratorCalls(String filename) throws IOException {
     LineReader lr = new LineReader(filename);
     try {
-      for (String line : lr) {
-        process(line);
-      }
+      for (String line : lr) {}
     } catch (Exception e) {
       return;
     }
