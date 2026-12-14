@@ -2517,6 +2517,47 @@ final class IgnoredAnnotations {
       PositionTest test,
       Map<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards,
       Types types) {
+    Direction intoPart =
+        superPart instanceof AnnotatedWildcardType wildcard
+            ? Direction.toBoundOf(wildcard, Direction.EQUAL)
+            : Direction.EQUAL;
+    return occurrencesMatch(pattern, superPart, intoPart, sub, test, visitedWildcards, types);
+  }
+
+  /**
+   * Returns true if {@link #allCorrespondingPositionsMatch} holds for each type argument of the
+   * subclass and each position of {@code superPart} at which {@code pattern} uses the subclass's
+   * type parameter for that argument; see {@link #occurrencesMatch(TypeMirror, AnnotatedTypeMirror,
+   * SubclassArguments, PositionTest, Map, Types)}. If {@code superPart} is a wildcard, then the
+   * type hierarchy compares the type that {@code pattern} describes with its bound (see {@link
+   * #boundOf}) in direction {@code intoPart}, which need not be the wildcard's own direction: a
+   * lower bound nested in a lower bound reverses the comparison twice. For example, given {@code
+   * class Wrap<X> implements Parent<List<? super List<? super X>>>}, in {@code Wrap<@A String>} and
+   * {@code Parent<? extends List<? super List<? super @B String>>>}, the type hierarchy requires
+   * only that {@code @A} be below {@code @B}.
+   *
+   * @param pattern part of the subclass's declaration of its supertype
+   * @param superPart the corresponding part of the supertype being compared
+   * @param intoPart how the type that {@code pattern} describes must relate to the bound of {@code
+   *     superPart}, if {@code superPart} is a wildcard; {@link Direction#EQUAL} if {@code superPart}
+   *     is not a wildcard
+   * @param sub the type arguments of the subclass
+   * @param test the test to apply to each pair of corresponding positions; it might side-effect
+   *     them
+   * @param visitedWildcards the pairs of positions, at least one of which is a wildcard, that have
+   *     been tested (see {@link #addPair})
+   * @param types the type utilities
+   * @return true if {@link #allCorrespondingPositionsMatch} holds for each pair of corresponding
+   *     positions
+   */
+  private static boolean occurrencesMatch(
+      TypeMirror pattern,
+      AnnotatedTypeMirror superPart,
+      Direction intoPart,
+      SubclassArguments sub,
+      PositionTest test,
+      Map<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards,
+      Types types) {
     switch (pattern.getKind()) {
       case TYPEVAR -> {
         AnnotatedTypeMirror subArg = argumentFor(pattern, sub, types);
@@ -2525,9 +2566,7 @@ final class IgnoredAnnotations {
           // enclosing class whose type argument is known, such as one of an enclosing method.
           return true;
         }
-        return sub.isFirst()
-            ? allCorrespondingPositionsMatch(subArg, superPart, test, visitedWildcards, types)
-            : allCorrespondingPositionsMatch(superPart, subArg, test, visitedWildcards, types);
+        return argumentMatches(subArg, superPart, intoPart, sub, test, visitedWildcards, types);
       }
       case DECLARED -> {
         AnnotatedTypeMirror part = boundOf(superPart);
@@ -2538,28 +2577,30 @@ final class IgnoredAnnotations {
         AnnotatedDeclaredType partDT = (AnnotatedDeclaredType) part;
         if (!types.isSameType(
             types.erasure(patternDT), types.erasure(partDT.getUnderlyingType()))) {
-          if (!(superPart instanceof AnnotatedWildcardType wildcard)) {
+          if (!(superPart instanceof AnnotatedWildcardType wildcard)
+              || intoPart == Direction.EQUAL) {
             // The type hierarchy requires a type argument that is not a wildcard to have the class
             // of the other type argument.
             return true;
           }
           TypeElement partElement = (TypeElement) partDT.getUnderlyingType().asElement();
-          if (wildcard.getSuperBound().getKind() == TypeKind.NULL) {
+          if (intoPart == Direction.BELOW) {
             DeclaredType patternAsPart = supertypeOfClass(patternDT, partElement, types);
             // Pass the wildcard rather than its bound, so that the type arguments of
             // `patternAsPart` are known to be compared for containment.
             return patternAsPart == null
-                || occurrencesMatch(patternAsPart, wildcard, sub, test, visitedWildcards, types);
+                || occurrencesMatch(
+                    patternAsPart, wildcard, intoPart, sub, test, visitedWildcards, types);
           }
           return lowerBoundOccurrencesMatch(patternDT, partDT, sub, test, visitedWildcards, types);
         }
-        // The type hierarchy compares the type arguments for containment if `part` is the upper
-        // bound of a wildcard, and for equality if `part` is not a wildcard's bound.  (If `part` is
-        // a lower bound, then containment is in the other direction, which a wildcard of
-        // `superPart` cannot express, so the type arguments are matched as for equality.)
-        boolean keepDirection =
-            superPart instanceof AnnotatedWildcardType partWildcard
-                && partWildcard.getSuperBound().getKind() == TypeKind.NULL;
+        // The type hierarchy compares the type arguments for containment if `part` is the bound of
+        // a wildcard, and for equality if `part` is not a wildcard's bound.  If the type that
+        // `pattern` describes must be below `part`, then each wildcard type argument of `pattern` is
+        // contained in that of `part`; if it must be above `part`, then each contains that of
+        // `part`.
+        Direction containment =
+            superPart instanceof AnnotatedWildcardType ? intoPart : Direction.EQUAL;
         List<? extends TypeMirror> patternArgs = patternDT.getTypeArguments();
         List<? extends AnnotatedTypeMirror> partArgs = partDT.getTypeArguments();
         if (patternArgs.size() == partArgs.size()) {
@@ -2571,7 +2612,7 @@ final class IgnoredAnnotations {
                     ? wildcardOccurrencesMatch(
                         (WildcardType) patternArg,
                         partArg,
-                        keepDirection,
+                        containment,
                         sub,
                         test,
                         visitedWildcards,
@@ -2596,12 +2637,13 @@ final class IgnoredAnnotations {
         }
         TypeMirror patternComponent = ((ArrayType) pattern).getComponentType();
         AnnotatedTypeMirror partComponent = ((AnnotatedArrayType) part).getComponentType();
-        if (superPart instanceof AnnotatedWildcardType wildcard
+        if (superPart instanceof AnnotatedWildcardType
+            && intoPart != Direction.EQUAL
             && test.arrayComponentsAreCovariant()) {
           return covariantComponentOccurrencesMatch(
               patternComponent,
               partComponent,
-              Direction.toBoundOf(wildcard, Direction.EQUAL),
+              intoPart,
               sub,
               test,
               visitedWildcards,
@@ -2612,7 +2654,7 @@ final class IgnoredAnnotations {
       }
       case WILDCARD -> {
         return wildcardOccurrencesMatch(
-            (WildcardType) pattern, superPart, false, sub, test, visitedWildcards, types);
+            (WildcardType) pattern, superPart, Direction.EQUAL, sub, test, visitedWildcards, types);
       }
       default -> {
         return true;
@@ -2684,21 +2726,25 @@ final class IgnoredAnnotations {
    * that both have a lower bound or both have none are matched. If it is not, see {@link
    * #nonWildcardInWildcardOccurrencesMatch}.
    *
-   * <p>If {@code keepDirection} is true and the bound of {@code pattern} is a use of the subclass's
-   * type parameter whose type argument is not a wildcard, then that type argument is matched
-   * against the wildcard {@code superPart} itself, which {@link #allCorrespondingPositionsMatch}
-   * replaces by its bound and passes to the test. The test then knows that the bound constrains the
-   * type argument in only one direction. For example, given {@code class Wrap<X> implements
-   * Parent<List<? extends X>>}, in {@code Wrap<@A String>} and {@code Parent<? extends List<?
-   * extends @B String>>}, the type hierarchy requires only that {@code @A} be below {@code @B}.
-   * Positions nested in the bound, such as {@code @A String} in {@code List<? extends List<X>>},
-   * are invariant, so they are matched as usual.
+   * <p>If {@code containment} is not {@link Direction#EQUAL} and the bound of {@code pattern} is a
+   * use of the subclass's type parameter whose type argument is not a wildcard, then that type
+   * argument is matched against the bound of {@code superPart} in the direction in which the type
+   * hierarchy compares the bounds (see {@link #argumentMatches}). The test then knows that the
+   * bound constrains the type argument in only one direction. For example, given {@code class
+   * Wrap<X> implements Parent<List<? extends X>>}, in {@code Wrap<@A String>} and {@code Parent<?
+   * extends List<? extends @B String>>}, the type hierarchy requires only that {@code @A} be below
+   * {@code @B}; and in {@code Parent<? super List<? extends @B String>>}, only that {@code @A} be
+   * above {@code @B}. Positions nested in the bound, such as {@code @A String} in {@code List<?
+   * extends List<X>>}, are invariant, so they are matched as usual.
    *
    * @param pattern a wildcard in the subclass's declaration of its supertype
    * @param superPart the corresponding part of the supertype being compared
-   * @param keepDirection true if the type hierarchy compares the containment of the wildcards
-   *     rather than their equality: that is, the declared type of which {@code pattern} is a type
-   *     argument corresponds to the upper bound of a wildcard
+   * @param containment how the type hierarchy compares the declared type of which {@code pattern}
+   *     is a type argument with the corresponding part of the supertype: {@link Direction#BELOW} if
+   *     it must be below the bound of a wildcard, so that {@code pattern} must be contained in
+   *     {@code superPart}; {@link Direction#ABOVE} if it must be above the bound of a wildcard, so
+   *     that {@code pattern} must contain {@code superPart}; or {@link Direction#EQUAL} if that part
+   *     is not the bound of a wildcard
    * @param sub the type arguments of the subclass
    * @param test the test to apply to each pair of corresponding positions; it might side-effect
    *     them
@@ -2711,7 +2757,7 @@ final class IgnoredAnnotations {
   private static boolean wildcardOccurrencesMatch(
       WildcardType pattern,
       AnnotatedTypeMirror superPart,
-      boolean keepDirection,
+      Direction containment,
       SubclassArguments sub,
       PositionTest test,
       Map<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards,
@@ -2732,11 +2778,14 @@ final class IgnoredAnnotations {
     if (patternBound == null) {
       return true;
     }
-    AnnotatedTypeMirror subArg = keepDirection ? argumentFor(patternBound, sub, types) : null;
+    // How `patternBound` must relate to the bound of `partWT`.  A wildcard `? extends A` is
+    // contained in `? extends B` if `A` is below `B`, and `? super A` is contained in `? super B`
+    // if `A` is above `B`.
+    Direction boundDirection = patternSuper != null ? containment.converse() : containment;
+    AnnotatedTypeMirror subArg =
+        boundDirection != Direction.EQUAL ? argumentFor(patternBound, sub, types) : null;
     if (subArg != null && subArg.getKind() != TypeKind.WILDCARD) {
-      return sub.isFirst()
-          ? allCorrespondingPositionsMatch(subArg, partWT, test, visitedWildcards, types)
-          : allCorrespondingPositionsMatch(partWT, subArg, test, visitedWildcards, types);
+      return argumentMatches(subArg, partWT, boundDirection, sub, test, visitedWildcards, types);
     }
     AnnotatedTypeMirror partBound = boundOf(partWT);
     if (patternBound.getKind() == TypeKind.DECLARED
@@ -2747,9 +2796,14 @@ final class IgnoredAnnotations {
       // Pass the wildcard rather than its bound, so that #occurrencesMatch views `patternBound` as
       // the class of the bound, or the bound as the class of `patternBound`, as the type hierarchy
       // does when it checks the containment of the two wildcards.
-      return occurrencesMatch(patternBound, partWT, sub, test, visitedWildcards, types);
+      Direction intoPartBound =
+          boundDirection != Direction.EQUAL
+              ? boundDirection
+              : Direction.toBoundOf(partWT, Direction.EQUAL);
+      return occurrencesMatch(
+          patternBound, partWT, intoPartBound, sub, test, visitedWildcards, types);
     }
-    if (keepDirection
+    if (boundDirection != Direction.EQUAL
         && ((patternBound.getKind() == TypeKind.DECLARED
                 && partBound.getKind() == TypeKind.DECLARED)
             || (patternBound.getKind() == TypeKind.ARRAY
@@ -2761,10 +2815,60 @@ final class IgnoredAnnotations {
       // covariant.  Pass the wildcard rather than its bound, so that #occurrencesMatch does the
       // same.  For example, given `class Wrap<X> implements Parent<List<? extends List<? extends
       // X>>>`, in `Wrap<@A String>` and `Parent<? extends List<? extends List<? extends @B
-      // String>>>`, the type hierarchy requires only that `@A` be below `@B`.
-      return occurrencesMatch(patternBound, partWT, sub, test, visitedWildcards, types);
+      // String>>>`, the type hierarchy requires only that `@A` be below `@B`.  Each lower bound
+      // reverses the direction, so given `class Wrap<X> implements Parent<List<? super List<?
+      // super X>>>`, in `Wrap<@A String>` and `Parent<? extends List<? super List<? super @B
+      // String>>>`, the type hierarchy also requires only that `@A` be below `@B`.
+      return occurrencesMatch(
+          patternBound, partWT, boundDirection, sub, test, visitedWildcards, types);
     }
     return occurrencesMatch(patternBound, partBound, sub, test, visitedWildcards, types);
+  }
+
+  /**
+   * Returns true if {@link #allCorrespondingPositionsMatch} holds for {@code subArg}, a type
+   * argument of the subclass, and {@code superPart}, the part of the supertype being compared at a
+   * position at which the subclass's declaration of its supertype uses the type parameter for
+   * {@code subArg}.
+   *
+   * <p>If {@code superPart} is a wildcard, then {@link #allCorrespondingPositionsMatch} replaces it
+   * by its bound and tells the test the wildcard's direction. If the type hierarchy compares {@code
+   * subArg} with the bound in the other direction, such as for a lower bound nested in a lower
+   * bound, then {@code subArg} is instead matched against the bound in direction {@code intoPart}.
+   *
+   * @param subArg a type argument of the subclass
+   * @param superPart the corresponding part of the supertype being compared
+   * @param intoPart how {@code subArg} must relate to the bound of {@code superPart}, if {@code
+   *     superPart} is a wildcard
+   * @param sub the type arguments of the subclass
+   * @param test the test to apply to each pair of corresponding positions; it might side-effect
+   *     them
+   * @param visitedWildcards the pairs of positions, at least one of which is a wildcard, that have
+   *     been tested (see {@link #addPair})
+   * @param types the type utilities
+   * @return true if {@link #allCorrespondingPositionsMatch} holds for each pair of corresponding
+   *     positions
+   */
+  private static boolean argumentMatches(
+      AnnotatedTypeMirror subArg,
+      AnnotatedTypeMirror superPart,
+      Direction intoPart,
+      SubclassArguments sub,
+      PositionTest test,
+      Map<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards,
+      Types types) {
+    if (superPart instanceof AnnotatedWildcardType wildcard
+        && intoPart != Direction.EQUAL
+        && intoPart != Direction.toBoundOf(wildcard, Direction.EQUAL)) {
+      AnnotatedTypeMirror bound = boundOf(wildcard);
+      return sub.isFirst()
+          ? allCorrespondingPositionsMatch(subArg, bound, intoPart, test, visitedWildcards, types)
+          : allCorrespondingPositionsMatch(
+              bound, subArg, intoPart.converse(), test, visitedWildcards, types);
+    }
+    return sub.isFirst()
+        ? allCorrespondingPositionsMatch(subArg, superPart, test, visitedWildcards, types)
+        : allCorrespondingPositionsMatch(superPart, subArg, test, visitedWildcards, types);
   }
 
   /**
