@@ -58,10 +58,16 @@ comparison's operands still have their values when the comparison completes:
   operand has no source path, the test cannot parse the expressions in an
   annotation, so it treats every annotation that contains an expression as
   changed.
-* `sourcePath()` returns the path to the source tree that a node represents,
-  or null if there is none, as for a node that the control flow graph
-  introduces.  A caller must check for null; a null result does not mean that
-  the node's value or the expressions in its annotations are unchanged.
+* `sourcePath()` returns the path to the source tree that a node represents.
+  If the node has no tree in the compilation unit, as for a node that the
+  control flow graph introduces, it returns the path to the postfix increment
+  or decrement whose value the node holds, or else the path for the node's
+  first operand that has one; so the path might be that of an operand rather
+  than of the node.  It returns null if there is no such path, as for an
+  artificial variable that has no operands.  A caller must check for null
+  before using the path, for example to parse an expression; a null result does
+  not mean that the node's value or the expressions in its annotations are
+  unchanged.
 
 `CFAbstractStore.canAlias()` is now final.  It calls the new method
 `CFAbstractAnalysis.canAlias()`, which calls the new method

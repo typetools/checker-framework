@@ -191,6 +191,22 @@ public class SameLenComparisonChangesOperand {
     }
   }
 
+  int count = 0;
+
+  // Not deterministic:  each call returns an array of a different length.
+  int[] next() {
+    return new int[count++];
+  }
+
+  // A later call to `next()` might return an array of a different length than the one that was
+  // compared, so the comparison does not make `t` the same length as `next()`.
+  void nondeterministicOperand(int[] t) {
+    if (next().length == t.length) {
+      // :: error: [assignment]
+      int @SameLen("next()") [] u = t;
+    }
+  }
+
   void unchangedByToString(Box box, String s, String t) {
     if (("p" + box).length() == (s = t).length()) {
       String u = "p" + box;

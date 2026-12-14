@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.AnnotationValue;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
@@ -121,6 +122,7 @@ import org.checkerframework.framework.util.Contract.Postcondition;
 import org.checkerframework.framework.util.Contract.Precondition;
 import org.checkerframework.framework.util.ContractsFromMethod;
 import org.checkerframework.framework.util.StringToJavaExpression;
+import org.checkerframework.framework.util.dependenttypes.DependentTypesError;
 import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
@@ -1690,6 +1692,10 @@ public abstract class CFAbstractTransfer<
    * client that tests many annotations of the same node, such as one annotation for each expression
    * in a type, can call this method once and apply the result to each annotation.
    *
+   * <p>The test returns true for an annotation that contains an expression that cannot be parsed,
+   * or a string that represents such an error (see {@link DependentTypesError}): such an
+   * expression is not known to be unchanged.
+   *
    * @param node a node in an operand of a comparison
    * @return a test for whether an annotation of {@code node} contains a Java expression whose value
    *     might change after {@code node} is evaluated and before the comparison completes, or null
@@ -1710,6 +1716,9 @@ public abstract class CFAbstractTransfer<
       // The expressions in an annotation cannot be parsed without a path, so treat each annotation
       // that contains an expression as changed.
       return anno -> {
+        if (containsExpressionError(anno)) {
+          return true;
+        }
         boolean[] result = {false};
         dependentTypesHelper.convertAnnotationMirror(
             expression -> {
@@ -1721,10 +1730,22 @@ public abstract class CFAbstractTransfer<
       };
     }
     return anno -> {
+      // An expression that is an error string, or that cannot be parsed, is not known to be
+      // unchanged.  `convertAnnotationMirror` does not pass an error string to the function below,
+      // and it catches a parse exception that the function throws.
+      if (containsExpressionError(anno)) {
+        return true;
+      }
       boolean[] result = {false};
       dependentTypesHelper.convertAnnotationMirror(
           expression -> {
-            JavaExpression expr = analysis.atypeFactory.parseJavaExpressionString(expression, path);
+            JavaExpression expr;
+            try {
+              expr = analysis.atypeFactory.parseJavaExpressionString(expression, path);
+            } catch (JavaExpressionParseException e) {
+              result[0] = true;
+              throw e;
+            }
             if (mayChange.test(expr)) {
               result[0] = true;
             }
@@ -1733,6 +1754,34 @@ public abstract class CFAbstractTransfer<
           anno);
       return result[0];
     };
+  }
+
+  /**
+   * Returns true if an element of the given annotation is, or contains, a string that represents an
+   * error in a Java expression (see {@link DependentTypesError#isExpressionError}). {@link
+   * DependentTypesHelper#convertAnnotationMirror} passes such a string through without parsing it.
+   *
+   * @param anno an annotation
+   * @return true if an element of {@code anno} is or contains an expression error string
+   */
+  private static boolean containsExpressionError(AnnotationMirror anno) {
+    for (AnnotationValue value : anno.getElementValues().values()) {
+      Object v = value.getValue();
+      if (v instanceof String s) {
+        if (DependentTypesError.isExpressionError(s)) {
+          return true;
+        }
+      } else if (v instanceof List<?> list) {
+        for (Object element : list) {
+          if (element instanceof AnnotationValue av
+              && av.getValue() instanceof String s
+              && DependentTypesError.isExpressionError(s)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
   }
 
   /**
