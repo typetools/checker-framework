@@ -351,8 +351,13 @@ public class Issue8170 {
   // `Inner` is a member of `Parent`, a superclass of `Child`.  The prefix
   // `Container.Child<@Nullable String>` is not the enclosing type of `Inner`, whose enclosing type
   // is `Parent<@Nullable String>`, and whose enclosing types do not include `Container`.
-  Container.Child<@Nullable String>.Inner inheritedInnerField;
+  Container.Child<@Nullable String>.@Nullable Inner inheritedInnerField;
 
+  // The type path that javac records for `@Nullable` leads to the type argument of `Child` in the
+  // type as written, `Container.Child<@Nullable String>.Inner`.  The Checker Framework applies the
+  // path to the type of the parameter element, `Parent<String>.Inner`, in which the path leads
+  // nowhere.
+  // :: warning: [invalid.annotation.location.bytecode]
   void inheritedInner(Container.Child<@Nullable String>.Inner i) {
     Container.Child<@Nullable String>.Inner local = i;
   }
