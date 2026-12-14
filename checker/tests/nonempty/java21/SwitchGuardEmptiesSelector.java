@@ -219,6 +219,21 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // A side effect on only a different list does not unrefine a local selector, which still denotes
+  // the value that the switch tests, so its refinement refines the binding variable.
+  void sideEffectsOnlyOtherListLastCase(List<String> xs, List<String> other) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when clearOnly(other) -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
   // A non-void lambda makes the checker analyze the enclosing method again.  The second analysis
   // must not use the selector's value from before the guard.
   void sideEffectsOnlyLastCaseWithLambda(List<String> xs) {
@@ -357,6 +372,25 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // In an assignment selector, `saved` and `xs` are aliases.  The guard empties the list through
+  // `saved`, so the refinement of `xs`, which the store keeps, is stale and does not refine the
+  // binding variable.
+  void sideEffectsOnlyAssignmentSelectorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when clearOnly(saved) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(saved);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
   // The guard might reassign `field`, so the postcondition about `field` does not refine the
   // binding variable.
   void postconditionFieldAssignmentSelectorLastCase(List<String> xs) {
@@ -368,6 +402,39 @@ public class SwitchGuardEmptiesSelector {
       case List<String> first when ensure(field) -> {}
       case List<String> last -> {
         // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // A guard whose only side effect is to change an int field cannot reassign a local variable or
+  // empty its list.  So a local selector, or a local variable in an assignment selector, still
+  // denotes the value that the switch tests, and its refinement refines the binding variable.
+
+  int count;
+
+  void unrelatedSideEffectLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when ++count == 0 -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  void unrelatedSideEffectAssignmentSelectorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> out;
+    switch (out = xs) {
+      case List<String> first when ++count == 0 -> {}
+      case List<String> last -> {
+        requireNonEmpty(out);
         requireNonEmpty(last);
       }
     }
