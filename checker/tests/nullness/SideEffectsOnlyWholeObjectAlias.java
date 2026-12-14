@@ -1,4 +1,5 @@
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 // A call that side-effects an object might write any field or element of an object that might be
@@ -78,6 +79,19 @@ public class SideEffectsOnlyWholeObjectAlias {
     }
   }
 
+  @Pure
+  @Nullable Object readBoxItem() {
+    return box.item;
+  }
+
+  // A call that side-effects only null writes nothing, so it does not change the result of a pure
+  // method.
+  void methodResultUnchangedByNullArgument(Object witness) {
+    if (readBoxItem() == clearNullableAndGet(null, witness)) {
+      readBoxItem().toString();
+    }
+  }
+
   // A nullable argument might be `a`.
   void fieldOfNullableAlias(Box a, @Nullable Box b) {
     if (a.item != null) {
@@ -118,6 +132,15 @@ public class SideEffectsOnlyWholeObjectAlias {
       NullableBoxHolder p, NullableBoxHolder q, Object witness) {
     if (p.box == clearNullableAndGet(q.box, witness)) {
       p.box.toString();
+    }
+  }
+
+  // The call might modify the object that `q[0]` refers to, but it does not reassign `q[0]` or
+  // `p[0]`, even if `p` is `q`.  No object is both a Box[] and a Box.
+  void elementHoldingSideEffectedObjectInComparison(
+      @Nullable Box[] p, @Nullable Box[] q, Object witness) {
+    if (p[0] == clearNullableAndGet(q[0], witness)) {
+      p[0].toString();
     }
   }
 

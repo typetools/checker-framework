@@ -510,6 +510,35 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   }
 
   /**
+   * Returns true if a call that side-effects the object that {@code seOnlyExpr} designates might
+   * reassign the array element that {@code aa} denotes. That is the case if the element is an
+   * element of an array that might be the same object as {@code seOnlyExpr}, or that might be
+   * reached from such an object through final instance fields (see {@link
+   * #mayBeReachedFromAlias}). Like {@link #sideEffectedObjectMayContainField}, this method does not
+   * treat {@code seOnlyExpr} as a location even if it is an array access, as {@code boxes[0]} is for
+   * {@code #1} at a call {@code m(boxes[0])}: the call does not reassign {@code boxes[0]}, nor an
+   * element of an array that might be {@code boxes}.
+   *
+   * <p>This method does not consider the array or the index of {@code aa}, whose values the call
+   * might change even if it does not reassign the element.
+   *
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param aa an array access
+   * @param seOnlyExpr an expression that designates an object that a call might side-effect (see
+   *     {@link CFAbstractAnalysis#designatesSideEffectedObject})
+   * @return true if a call that side-effects the object that {@code seOnlyExpr} designates might
+   *     reassign the array element that {@code aa} denotes
+   */
+  static boolean sideEffectedObjectMayContainElement(
+      CFAbstractAnalysis<?, ?, ?> analysis, ArrayAccess aa, JavaExpression seOnlyExpr) {
+    TypeKind seOnlyKind = seOnlyExpr.getType().getKind();
+    if (seOnlyKind.isPrimitive() || seOnlyKind == TypeKind.NULL) {
+      return false;
+    }
+    return mayBeReachedFromAlias(analysis, aa.getArray(), seOnlyExpr);
+  }
+
+  /**
    * Returns true if the object that {@code receiver} denotes might be the same object as {@code
    * seOnlyExpr}, or might be reached from such an object through final instance fields. For
    * example, if {@code inner} is a final field, then {@code b.inner} might be reached from {@code
