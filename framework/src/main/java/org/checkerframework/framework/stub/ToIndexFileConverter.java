@@ -2883,6 +2883,16 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       throws UnloadableMemberTypeException {
     Class<?> clazz = classpathClass(declaration);
     if (clazz == null) {
+      @BinaryName String binaryName = qualifiedStubBinaryName(declaration);
+      if (loadClass(binaryName) == null && classFileExists(binaryName)) {
+        // A class file has the binary name of `declaration`, but the class cannot be loaded, such
+        // as because its version is too new for this JVM or a class that it depends on is not on
+        // the classpath.  It might be the classpath counterpart of `declaration` and declare a
+        // member type named `identifier`, which would hide every type of the same name that a
+        // search would otherwise find, such as a member type of a supertype of `declaration`.
+        return UndeterminedMemberType.INSTANCE;
+      }
+      // There is no classpath counterpart of `declaration`.
       return null;
     }
     try {
@@ -3503,6 +3513,28 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // classpath counterpart of every type that encloses a name, so a class compiled for a newer
       // JDK must not abort the conversion.
       return null;
+    }
+  }
+
+  /**
+   * Returns true if the class loader that {@link #loadClass} uses finds a class file for the given
+   * binary name, whether or not the class can be loaded.
+   *
+   * @param binaryName the binary name of a class
+   * @return true if there is a class file for {@code binaryName}, or if the class loader refuses to
+   *     look for one
+   */
+  private static boolean classFileExists(@BinaryName String binaryName) {
+    String resourceName = binaryName.replace('.', '/') + ".class";
+    ClassLoader loader = ToIndexFileConverter.class.getClassLoader();
+    try {
+      return (loader == null
+              ? ClassLoader.getSystemResource(resourceName)
+              : loader.getResource(resourceName))
+          != null;
+    } catch (SecurityException e) {
+      // Whether there is a class file cannot be determined, so do not treat it as absent.
+      return true;
     }
   }
 }

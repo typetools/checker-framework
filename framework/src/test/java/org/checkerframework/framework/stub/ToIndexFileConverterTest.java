@@ -17,6 +17,8 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import javax.tools.JavaCompiler;
 import javax.tools.StandardJavaFileManager;
@@ -1874,8 +1876,8 @@ public class ToIndexFileConverterTest {
    * @param packageDir the directory for {@code pkg} on the classpath, as {@link
    *     #testClassesDirectory} returns it
    * @param pkg a package name, such as {@code "p.q"}
-   * @param classDeclarations the declarations of package-private top-level classes, such as {@code
-   *     "class A {} class B extends A {}"}
+   * @param classDeclarations the declarations of top-level classes, at most one of them public, such
+   *     as {@code "class A {} class B extends A {}"}
    * @param classNames the binary names, without the package, of the class files to copy, such as
    *     {@code "C$N"}
    */
@@ -1884,7 +1886,7 @@ public class ToIndexFileConverterTest {
       throws Exception {
     Path workDir = Files.createTempDirectory("ToIndexFileConverterTest");
     try {
-      Path sourceFile = workDir.resolve("Source.java");
+      Path sourceFile = workDir.resolve(sourceFileName(classDeclarations));
       Files.writeString(sourceFile, "package " + pkg + "; " + classDeclarations);
       JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
       Assert.assertNotNull("No Java compiler is available; run these tests on a JDK.", compiler);
@@ -1913,6 +1915,40 @@ public class ToIndexFileConverterTest {
     } finally {
       deleteRecursively(workDir);
     }
+  }
+
+  /** Matches the start of the declaration of a public class, and captures its name. */
+  private static final Pattern PUBLIC_CLASS_DECLARATION =
+      Pattern.compile(
+          "\\bpublic\\s+(?:(?:abstract|final)\\s+)*(?:class|interface|enum|record)\\s+([\\w$]+)");
+
+  /**
+   * Returns the name of a source file in which javac accepts the given top-level class
+   * declarations: the name of the public top-level class, if there is one, followed by {@code
+   * .java}. javac requires a public top-level class to be declared in a file of that name.
+   *
+   * @param classDeclarations the declarations of top-level classes, at most one of them public
+   * @return the name of a source file for {@code classDeclarations}
+   */
+  private static String sourceFileName(String classDeclarations) {
+    Matcher matcher = PUBLIC_CLASS_DECLARATION.matcher(classDeclarations);
+    // The nesting depth of braces at index `scanned` of `classDeclarations`.
+    int depth = 0;
+    int scanned = 0;
+    while (matcher.find()) {
+      for (; scanned < matcher.start(); scanned++) {
+        char c = classDeclarations.charAt(scanned);
+        if (c == '{') {
+          depth++;
+        } else if (c == '}') {
+          depth--;
+        }
+      }
+      if (depth == 0) {
+        return matcher.group(1) + ".java";
+      }
+    }
+    return "Source.java";
   }
 
   /**
@@ -2346,8 +2382,8 @@ public class ToIndexFileConverterTest {
    * {@code Sub} extends {@code Base}, and each declares a member type {@code N}, but the class file
    * of {@code Sub.N} is missing. The converter reads from the class file of {@code Sub} that {@code
    * Sub} declares {@code N}, so it must not resolve {@code N}, written in the body of a subclass of
-   * {@code Sub}, to {@code Base.N}. As a control, which shows that the converter can load {@code
-   * Base.N}, the converter resolves {@code Base.N}.
+   * {@code Sub}, to {@code Base.N}. As controls, which show that the converter can load {@code Sub}
+   * and {@code Base.N}, the converter resolves {@code Sub} and {@code Base.N}.
    */
   @Test
   public void testMissingMemberTypeClassFileHidesInheritedMemberType() throws Exception {
@@ -2369,11 +2405,13 @@ public class ToIndexFileConverterTest {
               "class C extends Sub {",
               "  void m(N x) {}",
               "  void n(Base.N y) {}",
+              "  void o(Sub z) {}",
               "}");
       assertNoMethod(
           jaif, "C", "m(Lorg/checkerframework/framework/stub/missingmemberfile/Base$N;)V");
       assertMethod(jaif, "C", "m(LN;)V");
       assertMethod(jaif, "C", "n(Lorg/checkerframework/framework/stub/missingmemberfile/Base$N;)V");
+      assertMethod(jaif, "C", "o(Lorg/checkerframework/framework/stub/missingmemberfile/Sub;)V");
     } finally {
       deleteRecursively(packageDir);
     }
@@ -2509,9 +2547,9 @@ public class ToIndexFileConverterTest {
    * {@code Q}, and the class file of {@code Q} lists no member types. Therefore, reading the simple
    * name of {@code Q$A$X} throws an {@link IncompatibleClassChangeError}. The converter cannot tell
    * whether {@code Q$A} declares a member type {@code X}, so it must not resolve {@code D.X} to
-   * {@code I.X}, and the name is unresolvable. As a control, which shows that the converter can
-   * load the classes of this test, the converter resolves {@code E.X}, where {@code E} implements
-   * only {@code I}, to {@code I.X}.
+   * {@code I.X}, and the name is unresolvable. As controls, which show that the converter can load
+   * the classes of this test, the converter resolves {@code D}, and it resolves {@code E.X}, where
+   * {@code E} implements only {@code I}, to {@code I.X}.
    */
   @Test
   public void testMemberTypeSearchStopsAtIncompatibleClass() throws Exception {
@@ -2541,10 +2579,12 @@ public class ToIndexFileConverterTest {
               "class C {",
               "  void m(D.X x) {}",
               "  void n(E.X x) {}",
+              "  void o(D x) {}",
               "}");
       assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/incompatible/I$X;)V");
       assertMethod(jaif, "C", "m(LD/X;)V");
       assertMethod(jaif, "C", "n(Lorg/checkerframework/framework/stub/incompatible/I$X;)V");
+      assertMethod(jaif, "C", "o(Lorg/checkerframework/framework/stub/incompatible/D;)V");
     } finally {
       deleteRecursively(packageDir);
     }
@@ -2735,6 +2775,51 @@ public class ToIndexFileConverterTest {
       String pkgPath = pkg.replace('.', '/');
       assertNoMethod(jaif, "C", "m(L" + pkgPath + "/N;)V");
       assertNoMethod(jaif, "C", "m(L" + pkgPath + "/A$N;)V");
+      // The converter emits `C.m`, with the unresolved name.
+      assertMethod(jaif, "C", "m(LN;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A classpath counterpart of a stub declaration that exists but cannot be loaded might declare a
+   * member type that the stub declaration omits. The classpath classes {@code Sub} and {@code Base}
+   * each declare a member type {@code N}, and the class file of {@code Sub} has a version that is
+   * too new for any JVM. The stub file declares {@code Sub extends Base} and omits {@code Sub.N}.
+   * The converter cannot tell whether {@code Sub} declares {@code N}, so it must not resolve {@code
+   * Sub.N} to {@code Base.N}.
+   */
+  @Test
+  public void testUnloadableCounterpartDoesNotProveMemberTypeAbsent() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadablecounterpart";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Base { public static class N {} }"
+              + " class Sub extends Base { public static class N {} }",
+          "Base",
+          "Base$N",
+          "Sub",
+          "Sub$N");
+      // Set the major version of the class file of `Sub` to 0xFFFF.
+      Path subClassFile = packageDir.resolve("Sub.class");
+      byte[] bytes = Files.readAllBytes(subClassFile);
+      bytes[6] = (byte) 0xFF;
+      bytes[7] = (byte) 0xFF;
+      Files.write(subClassFile, bytes);
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class Sub extends Base {}",
+              "class C {",
+              "  void m(Sub.N x) {}",
+              "}");
+      String pkgPath = pkg.replace('.', '/');
+      assertNoMethod(jaif, "C", "m(L" + pkgPath + "/Base$N;)V");
+      assertMethod(jaif, "C", "m(LSub/N;)V");
     } finally {
       deleteRecursively(packageDir);
     }
