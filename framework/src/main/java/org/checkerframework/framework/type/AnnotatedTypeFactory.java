@@ -569,13 +569,23 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Compares two types by their primary annotations and the primary annotations of the types nested
-   * in them (type arguments, array component types, and bounds), but not by their underlying types.
+   * in them (type arguments, enclosing types, array component types, and bounds), but not by their
+   * underlying types.
    */
   private static final EqualityAtmComparer ANNOTATION_EQUALITY_COMPARER =
       new EqualityAtmComparer() {
         @Override
         protected boolean compare(AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
           return arePrimaryAnnosEqual(type1, type2);
+        }
+
+        @Override
+        public Boolean visitDeclared_Declared(
+            AnnotatedDeclaredType type1, AnnotatedDeclaredType type2, Void v) {
+          // `EquivalentAtmComboScanner` does not scan enclosing types.
+          return reduce(
+              super.visitDeclared_Declared(type1, type2, v),
+              scan(type1.getEnclosingType(), type2.getEnclosingType(), v));
         }
       };
 
@@ -5640,9 +5650,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       ExecutableElement accessor = component.getAccessor();
       AnnotatedExecutableType accessorType =
           applyRecordTypesToAccessors(accessor, getAnnotatedType(accessor));
+      // As `methodFromUse` does, resolve polymorphic qualifiers before substituting the type
+      // arguments of `receiverType`, so that resolution does not change qualifiers in those type
+      // arguments.
+      resolvePolymorphicQualifiersWithReceiver(receiverType, accessorType);
       AnnotatedExecutableType memberType =
           AnnotatedTypes.asMemberOf(types, this, receiverType, accessor, accessorType);
-      resolvePolymorphicQualifiersWithReceiver(receiverType, memberType);
       componentTypes.add(memberType.getReturnType());
     }
     return componentTypes;

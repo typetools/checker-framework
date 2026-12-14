@@ -8,6 +8,7 @@
 // returns when invoked on the matched value, including when the accessor has polymorphic
 // qualifiers.
 
+import java.util.List;
 import org.checkerframework.checker.tainting.qual.PolyTainted;
 import org.checkerframework.checker.tainting.qual.Tainted;
 import org.checkerframework.checker.tainting.qual.Untainted;
@@ -78,6 +79,22 @@ public class PolymorphicAccessor {
     if (h instanceof Holder(var x)) {
       // :: error: [assignment]
       @Untainted String fromVar = x;
+    }
+  }
+
+  record ListHolder<T>(List<T> items) {
+    @SuppressWarnings("tainting") // the field's type is not @PolyTainted
+    public List<T> items(@PolyTainted ListHolder<T> this) {
+      return items;
+    }
+  }
+
+  // Resolving the accessor's polymorphic receiver qualifier does not change a @PolyTainted type
+  // argument of the matched type.
+  void polyTypeArgument(@Untainted ListHolder<@PolyTainted String> h) {
+    List<@PolyTainted String> fromAccessor = h.items();
+    if (h instanceof ListHolder(var x)) {
+      List<@PolyTainted String> fromVar = x;
     }
   }
 }
