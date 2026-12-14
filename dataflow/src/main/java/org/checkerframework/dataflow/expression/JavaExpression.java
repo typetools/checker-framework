@@ -745,8 +745,39 @@ public abstract class JavaExpression {
    */
   public final JavaExpression atMethodInvocation(
       MethodInvocationTree methodInvocationTree, UnaryOperator<JavaExpression> normalizer) {
+    return atMethodInvocation(methodInvocationTree, normalizer, null);
+  }
+
+  /**
+   * Returns the viewpoint adaptation of this expression to {@code methodInvocationTree}, after
+   * applying {@code normalizer} to the receiver and to each argument of the invocation, as {@link
+   * #atMethodInvocation(MethodInvocationTree, UnaryOperator)} does.
+   *
+   * <p>If {@code callersThisType} is non-null, then the receiver of {@code methodInvocationTree} is
+   * the caller's own {@code this} or {@code super} (see {@link #isCallersOwnReceiver}), and the
+   * callee's {@code this} becomes a {@link ThisReference} whose type is {@code callersThisType}. A
+   * {@link ThisReference} records only a type, so this lets a client distinguish the caller's
+   * {@code this} from an enclosing instance whose type is a supertype of the caller's class. For
+   * example, suppose that a non-static class {@code Inner} is nested in {@code Outer} and extends
+   * it. Within {@code Inner}, the implicit receiver of a call of a method that {@code Inner}
+   * inherits from {@code Outer} is a {@link ThisReference} whose type is {@code Outer}, just as
+   * {@code Outer.this} is.
+   *
+   * @param methodInvocationTree a method invocation
+   * @param normalizer a function to apply to the receiver and to each argument of {@code
+   *     methodInvocationTree}
+   * @param callersThisType the class of the caller's {@code this}, if the receiver of {@code
+   *     methodInvocationTree} is the caller's own {@code this} or {@code super}; otherwise null
+   * @return the viewpoint adaptation of this expression to {@code methodInvocationTree}
+   */
+  public final JavaExpression atMethodInvocation(
+      MethodInvocationTree methodInvocationTree,
+      UnaryOperator<JavaExpression> normalizer,
+      @Nullable TypeMirror callersThisType) {
     JavaExpression receiverJe =
-        calleeThisAtCall(normalizer.apply(getReceiver(methodInvocationTree)));
+        callersThisType != null
+            ? new ThisReference(callersThisType)
+            : calleeThisAtCall(normalizer.apply(getReceiver(methodInvocationTree)));
     List<JavaExpression> argumentsJe =
         CollectionsP.mapList(
             normalizer,

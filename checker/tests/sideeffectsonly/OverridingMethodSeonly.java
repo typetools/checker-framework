@@ -286,6 +286,11 @@ public class OverridingMethodSeonly {
       return outerBox;
     }
 
+    @SideEffectsOnly("this.box()")
+    void clear() {
+      box().content = null;
+    }
+
     class Inner extends Outer {
       Box b = new Box();
 
@@ -309,6 +314,36 @@ public class OverridingMethodSeonly {
       @SideEffectsOnly("this.box()")
       void clearsThisBox() {
         this.box().content = null;
+      }
+
+      // The implicit receiver of `clear()`, which `Inner` inherits from `Outer`, is `this`, not
+      // `Outer.this`.
+      @SideEffectsOnly("this.box()")
+      void callsInheritedClear() {
+        clear();
+      }
+
+      @SideEffectsOnly("this.box()")
+      void callsInheritedClearExplicitly() {
+        this.clear();
+      }
+    }
+
+    // In the annotation of `Outer.clear`, `this` is `this`, not an enclosing instance, so the
+    // annotation of the overriding method may name the same expression.
+    class InnerOverride extends Outer {
+      Box b = new Box();
+
+      @Override
+      @Pure
+      Box box() {
+        return b;
+      }
+
+      @Override
+      @SideEffectsOnly("this.box()")
+      void clear() {
+        box().content = null;
       }
     }
   }

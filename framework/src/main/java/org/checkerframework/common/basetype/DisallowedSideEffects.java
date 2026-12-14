@@ -547,8 +547,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if ((receiverTree != null && isNewObjectTree(receiverTree)) || isFreshlyAllocated(receiver)) {
       receiver = null;
     }
+    TypeMirror callerClass = callerClass();
     boolean receiverIsCallersOwn =
-        JavaExpression.isCallersOwnReceiver(node, callerClass(), checker.getTypeUtils());
+        JavaExpression.isCallersOwnReceiver(node, callerClass, checker.getTypeUtils());
     if (!receiverIsCallersOwn
         && (receiver instanceof ThisReference || receiver instanceof SuperReference)) {
       // The receiver is the `this` of an enclosing class, such as `Outer.this`.  A `ThisReference`
@@ -598,8 +599,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // such as `super.pick()` that the caller writes in an argument keeps its `super`, because
         // it dispatches directly.  A `super` that the callee's annotation itself contains remains
         // only if the receiver is the caller's own `this` or `super`, in which case the callee's
-        // `super` is the caller's `super`; see `JavaExpression.superToThisForCallSite`.
-        result.add(atDeclaration.atMethodInvocation(node, JavaExpression::superToThis));
+        // `super` is the caller's `super`; see `JavaExpression.superToThisForCallSite`.  If the
+        // receiver is the caller's own `this` or `super`, the callee's `this` becomes a
+        // `ThisReference` whose type is the caller's class, so that `canonicalize` does not mistake
+        // it for an enclosing instance.
+        result.add(
+            atDeclaration.atMethodInvocation(
+                node, JavaExpression::superToThis, receiverIsCallersOwn ? callerClass : null));
       }
     }
     return result;
@@ -1274,6 +1280,40 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                       .getReturnType();
             }
             return new MethodCall(returnType, representative, receiver, converted.getArguments());
+          }
+        };
+    return converter.convert(expr);
+  }
+
+  /**
+   * Returns {@code expr}, with each {@link ThisReference} whose type is {@code declaringClass}
+   * replaced by a {@link ThisReference} whose type is {@code thisType}.
+   *
+   * <p>In an expression written in {@code declaringClass}, a {@link ThisReference} whose type is
+   * {@code declaringClass} denotes {@code this}, never an enclosing instance. When {@code this} is
+   * known to be an instance of {@code thisType}, this rewriting lets {@link #canonicalize} use
+   * {@code thisType} for it, even if {@code declaringClass} encloses {@code thisType}.
+   *
+   * @param expr an expression written in {@code declaringClass}
+   * @param declaringClass the class in which {@code expr} is written
+   * @param thisType the type of the object that {@code this} denotes in {@code expr}; a subtype of
+   *     {@code declaringClass}
+   * @return {@code expr}, with each {@link ThisReference} that denotes {@code this} given type
+   *     {@code thisType}
+   */
+  /*package-private*/ static JavaExpression thisAsInstanceOf(
+      JavaExpression expr, TypeElement declaringClass, TypeMirror thisType) {
+    if (!expr.containsOfClass(ThisReference.class)) {
+      return expr;
+    }
+    JavaExpressionConverter converter =
+        new JavaExpressionConverter() {
+          @Override
+          protected JavaExpression visitThisReference(ThisReference thisExpr, Void unused) {
+            if (declaringClass.equals(TypesUtils.getTypeElement(thisExpr.getType()))) {
+              return new ThisReference(thisType);
+            }
+            return thisExpr;
           }
         };
     return converter.convert(expr);
