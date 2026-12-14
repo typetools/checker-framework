@@ -682,7 +682,7 @@ public class ReassignedFieldSeonly {
   }
 
   // A formal parameter that is not reassigned holds an object that existed before the call.
-  @SideEffectsOnly("#1")
+  @SideEffectsOnly("#1.pick(#2)")
   static void assignFieldOfFreshThenWriteThroughCallOnParameter(Node p, Node q) {
     Node scratch = new Node();
     scratch.next = SHARED;
@@ -951,5 +951,38 @@ public class ReassignedFieldSeonly {
   static void reassignSelectorThenAssignConstantSlot(SelectorHolder h, Selector s) {
     h.selector = s;
     h.items[h.selector.slot()] = null;
+  }
+
+  // Neither write changes `h.next`.
+  @SideEffectsOnly("#1")
+  static void writeThenWriteThroughUnattributedGetter(ReassignedFieldSeonlyLaterHolder h) {
+    h.value++;
+    h.getNext().value++;
+    h.getThisNext().value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void reassignThenWriteThroughUnattributedGetter(
+      ReassignedFieldSeonlyLaterHolder h, ReassignedFieldSeonlyLaterHolder other) {
+    h.next = other;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.getNext().value++;
+  }
+}
+
+// javac attributes this class after it attributes `ReassignedFieldSeonly`, so the checker reads the
+// bodies of these getters before they have been attributed.
+final class ReassignedFieldSeonlyLaterHolder {
+  int value;
+  ReassignedFieldSeonlyLaterHolder next;
+
+  @Pure
+  ReassignedFieldSeonlyLaterHolder getNext() {
+    return next;
+  }
+
+  @Pure
+  ReassignedFieldSeonlyLaterHolder getThisNext() {
+    return this.next;
   }
 }

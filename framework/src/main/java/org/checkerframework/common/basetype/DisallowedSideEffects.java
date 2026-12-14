@@ -1664,7 +1664,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // The method returns the same value in every state.
       return literalExpression(literal);
     }
-    JavaExpression chain = fieldChain(returned, call.getReceiver(), declaringClass);
+    JavaExpression chain = fieldChain(returned, call.getReceiver(), declaringClass, methodTree);
     return chain == null
         ? null
         : canonicalize(chain, thisType, checker.getTypeFactory(), representatives);
@@ -1754,10 +1754,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param tree an expression in the body of a method
    * @param receiver the receiver of a call to the method
    * @param declaringClass the class that declares the method
+   * @param method the declaration of the method
    * @return {@code tree}, with {@code this} replaced by {@code receiver}, or null
    */
   private static @Nullable JavaExpression fieldChain(
-      ExpressionTree tree, JavaExpression receiver, TypeElement declaringClass) {
+      ExpressionTree tree,
+      JavaExpression receiver,
+      TypeElement declaringClass,
+      MethodTree method) {
     ExpressionTree t = TreeUtils.withoutParens(tree);
     JavaExpression fieldReceiver;
     VariableElement field;
@@ -1767,7 +1771,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // A field access through `super`, as in `super.next`, is a field of `this`.
         return receiver;
       }
-      if (!(TreeUtils.elementFromTree(identifier) instanceof VariableElement variable)
+      Element element = TreeUtils.elementFromTree(identifier);
+      if (element == null && !isParameterName(name, method)) {
+        // The method's class has not been attributed.
+        element = unattributedField(name, declaringClass);
+      }
+      if (!(element instanceof VariableElement variable)
           || variable.getKind() != ElementKind.FIELD) {
         return null;
       }
@@ -1785,9 +1794,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // exception, if the tree has no symbol because the method's class has not been attributed.
       if (TreeUtils.isExplicitThisDereference(memberSelect)
           // A class literal such as `C.class` has a symbol of kind FIELD, but it is not a field.
-          || TreeUtils.isClassLiteral(memberSelect)
-          || !(TreeUtils.elementFromTree((ExpressionTree) memberSelect)
-              instanceof VariableElement variable)
+          || TreeUtils.isClassLiteral(memberSelect)) {
+        return null;
+      }
+      Element element = TreeUtils.elementFromTree((ExpressionTree) memberSelect);
+      if (element == null
+          && TreeUtils.withoutParens(memberSelect.getExpression()) instanceof IdentifierTree id
+          && id.getName().contentEquals("this")) {
+        // The method's class has not been attributed.  `this.f` denotes the field that `f`
+        // would denote if no formal parameter were named `f`.
+        element = unattributedField(memberSelect.getIdentifier(), declaringClass);
+      }
+      if (!(element instanceof VariableElement variable)
           || variable.getKind() != ElementKind.FIELD) {
         return null;
       }
@@ -1795,7 +1813,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (ElementUtils.isStatic(field)) {
         fieldReceiver = null;
       } else {
-        fieldReceiver = fieldChain(memberSelect.getExpression(), receiver, declaringClass);
+        fieldReceiver = fieldChain(memberSelect.getExpression(), receiver, declaringClass, method);
         if (fieldReceiver == null) {
           return null;
         }
@@ -1812,6 +1830,78 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       fieldReceiver = new ClassName(fieldClass.asType());
     }
     return new FieldAccess(fieldReceiver, field);
+  }
+
+  /**
+   * Returns true if a formal parameter of the given method has the given name.
+   *
+   * @param name a simple name
+   * @param method a method declaration
+   * @return true if a formal parameter of {@code method} is named {@code name}
+   */
+  private static boolean isParameterName(Name name, MethodTree method) {
+    for (VariableTree parameter : method.getParameters()) {
+      if (parameter.getName().contentEquals(name)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the field that the given simple name denotes within the body of a method of the given
+   * class, where no local variable or formal parameter has that name. This does not require the
+   * body to have been attributed: javac enters the fields of every class before it attributes any
+   * method body.
+   *
+   * <p>This returns a field that the class declares or inherits from a superclass. It returns null
+   * if the name might denote a field that an interface declares, which might make the name
+   * ambiguous, or a field of an enclosing class.
+   *
+   * @param name a simple name
+   * @param classElt the class whose method body contains {@code name}
+   * @return the field that {@code name} denotes, or null if it is not known
+   */
+  private static @Nullable VariableElement unattributedField(Name name, TypeElement classElt) {
+    for (TypeElement c = classElt; c != null; c = ElementUtils.getSuperClass(c)) {
+      for (Element member : c.getEnclosedElements()) {
+        if (member.getKind() == ElementKind.FIELD && member.getSimpleName().contentEquals(name)) {
+          VariableElement field = (VariableElement) member;
+          return LocalAssignmentScanner.isMemberField(field, classElt) ? field : null;
+        }
+      }
+      for (TypeMirror iface : c.getInterfaces()) {
+        TypeElement ifaceElt = TypesUtils.getTypeElement(iface);
+        if (ifaceElt == null || mightDeclareField(name, ifaceElt)) {
+          return null;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns true if the given interface or one of its superinterfaces might declare a field with
+   * the given name.
+   *
+   * @param name a simple name
+   * @param iface an interface
+   * @return true if {@code iface} or one of its superinterfaces might declare a field named {@code
+   *     name}
+   */
+  private static boolean mightDeclareField(Name name, TypeElement iface) {
+    for (Element member : iface.getEnclosedElements()) {
+      if (member.getKind() == ElementKind.FIELD && member.getSimpleName().contentEquals(name)) {
+        return true;
+      }
+    }
+    for (TypeMirror superinterface : iface.getInterfaces()) {
+      TypeElement superElt = TypesUtils.getTypeElement(superinterface);
+      if (superElt == null || mightDeclareField(name, superElt)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
