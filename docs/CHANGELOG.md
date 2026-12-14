@@ -29,7 +29,8 @@ case expressions and before the `Types` argument:
 * `guardMightHaveSideEffects`: the case's guard might have a side effect.
 
 Each has a getter method of the same name.  The former four-argument
-constructor has been removed.
+constructor has been removed.  New method `CaseNode.getGuardSideEffectNodes()`
+returns the nodes of the case's guard that might have a side effect.
 
 `CFAbstractStore.canAlias()` is now final.  It calls the new method
 `CFAbstractAnalysis.canAlias()`, which calls the new method

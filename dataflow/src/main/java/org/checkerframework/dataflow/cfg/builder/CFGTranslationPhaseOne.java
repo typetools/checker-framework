@@ -2497,6 +2497,28 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     }
 
     /**
+     * Returns the nodes of a guard that might have a side effect (see {@link
+     * SideEffectScanner#nodeMightHaveSideEffects}), or null if there are none. The caller has just
+     * built the nodes of a guard that might have a side effect. If no node of the guard has a side
+     * effect, then the side effect occurs at no node, and the result is null.
+     *
+     * @param guardStart the index in {@link #nodeList} of the first extended node of the guard
+     * @return the nodes of the guard that might have a side effect, or null if there are none
+     */
+    private @Nullable Set<Node> guardSideEffectNodes(int guardStart) {
+      Set<Node> result = Collections.newSetFromMap(new IdentityHashMap<>());
+      for (ExtendedNode extendedNode : nodeList.subList(guardStart, nodeList.size())) {
+        if (extendedNode instanceof NodeHolder || extendedNode instanceof NodeWithExceptionsHolder) {
+          Node node = extendedNode.getNode();
+          if (SideEffectScanner.nodeMightHaveSideEffects(node, annotationProvider)) {
+            result.add(node);
+          }
+        }
+      }
+      return result.isEmpty() ? null : result;
+    }
+
+    /**
      * Builds the CFG for the given case tree.
      *
      * @param caseTree a case tree whose CFG to build
@@ -2537,7 +2559,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
                 : SideEffectScanner.sideEffects(guardTree, annotationProvider);
         boolean guardMightHaveSideEffects = guardSideEffects.mightHaveSideEffects();
 
-        extendWithNode(
+        CaseNode caseNode =
             new CaseNode(
                 caseTree,
                 selectorExprAssignment,
@@ -2547,7 +2569,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
                 unrepresentedSideEffectSinceSelector,
                 labelsMightHaveSideEffects,
                 guardMightHaveSideEffects,
-                env.getTypeUtils()));
+                env.getTypeUtils());
+        extendWithNode(caseNode);
         if (!isLastCaseOfExhaustive) {
           Label labelsMatchLabel = new Label();
           extendWithExtendedNode(new ConditionalJump(labelsMatchLabel, nextCaseLabel));
@@ -2556,8 +2579,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
         // The guard is evaluated only if the labels match.
         if (guardTree != null) {
+          int guardStart = nodeList.size();
           unbox(scan(guardTree, null));
           noteSideEffects(guardSideEffects);
+          if (guardMightHaveSideEffects) {
+            caseNode.setGuardSideEffectNodes(guardSideEffectNodes(guardStart));
+          }
           if (!isLastCaseOfExhaustive) {
             extendWithExtendedNode(new ConditionalJump(thisBodyLabel, nextCaseLabel));
           } else {

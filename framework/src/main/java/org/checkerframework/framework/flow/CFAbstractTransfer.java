@@ -2,6 +2,7 @@ package org.checkerframework.framework.flow;
 
 import com.sun.source.tree.AnnotatedTypeTree;
 import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.LiteralTree;
@@ -16,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -131,6 +133,23 @@ public abstract class CFAbstractTransfer<
 
   /** True if whole-program inference is on. */
   private final boolean infer;
+
+  /**
+   * Maps each node of a guard that might have a side effect to the case nodes whose guards contain
+   * it. (A guard can contain a switch whose guards contain the node.) Before the analysis analyzes
+   * such a node, {@link #clearStaleSelectorValuesBefore} clears the values of the selector
+   * expressions of those case nodes. {@link #visitCase} adds the entries; the analysis of a CFG
+   * analyzes a case node before the nodes of its guard. The entries persist after the analysis, for
+   * when the analysis reanalyzes a block of the CFG to compute the store at a tree.
+   *
+   * <p>The keys and the elements of the values are compared by identity, because distinct nodes can
+   * be equal. The entries are for the compilation unit {@link #guardSideEffectNodesRoot}.
+   */
+  private final IdentityHashMap<Node, Set<CaseNode>> guardSideEffectNodeCases =
+      new IdentityHashMap<>();
+
+  /** The compilation unit for which {@link #guardSideEffectNodeCases} holds, or null. */
+  private @Nullable CompilationUnitTree guardSideEffectNodesRoot;
 
   /**
    * Creates a CFAbstractTransfer.
@@ -1445,12 +1464,18 @@ public abstract class CFAbstractTransfer<
     }
     assert lubResult != null
         : "@AssumeAssertion(nullness): a CaseNode has at least one case operand";
-    if (n.guardMightHaveSideEffects()) {
+    Set<Node> guardSideEffectNodes = n.getGuardSideEffectNodes();
+    if (n.guardMightHaveSideEffects() && guardSideEffectNodes != null) {
       // The guard runs only if one of this case's labels matches, and it might change the result
       // of a method call in the selector expression.  The store does not unrefine such a method
-      // call at the guard's side effects, so clear its value from the store that flows into the
-      // guard.  A fact that the guard establishes about the method call after its side effects
-      // still reaches the body and the later cases.
+      // call at the guard's side effects, so clear its value immediately before each node of the
+      // guard that might have a side effect.  A fact about the method call that holds before the
+      // first such node can be used up to it, and a fact that the guard establishes after the last
+      // one still reaches the body and the later cases.
+      registerGuardSideEffectNodes(n, guardSideEffectNodes);
+    } else if (n.guardMightHaveSideEffects()) {
+      // The side effects of the guard occur at no known node, so clear the values from the store
+      // that flows into the guard.
       S guardStore = clearStaleSelectorValues(lubResult.getThenStore(), n, false);
       lubResult =
           new ConditionalTransferResult<>(
@@ -1517,6 +1542,70 @@ public abstract class CFAbstractTransfer<
       }
     }
     return result;
+  }
+
+  /**
+   * Records that each node in {@code sideEffectNodes}, which are the nodes of the guard of {@code
+   * n} that might have a side effect, might change the result of a method call in the switch
+   * selector expression of {@code n}. See {@link #clearStaleSelectorValuesBefore}.
+   *
+   * @param n a case node whose guard might have a side effect
+   * @param sideEffectNodes the nodes of the guard of {@code n} that might have a side effect
+   */
+  private void registerGuardSideEffectNodes(CaseNode n, Set<Node> sideEffectNodes) {
+    CompilationUnitTree root = analysis.atypeFactory.getRoot();
+    if (root != guardSideEffectNodesRoot) {
+      // The nodes of another compilation unit's CFGs are not analyzed again.
+      guardSideEffectNodeCases.clear();
+      guardSideEffectNodesRoot = root;
+    }
+    for (Node sideEffectNode : sideEffectNodes) {
+      guardSideEffectNodeCases
+          .computeIfAbsent(sideEffectNode, k -> Collections.newSetFromMap(new IdentityHashMap<>()))
+          .add(n);
+    }
+  }
+
+  /**
+   * Returns {@code input}, without the values of (the parts of) the switch selector expression that
+   * {@code node} might make stale, if {@code node} is a node of a guard that might have a side
+   * effect. The store does not unrefine a method call whose receiver and arguments are unmodifiable
+   * at a side effect, even though the method might read mutable state that the side effect
+   * changes; see {@link #clearStaleSelectorValues}. The analysis calls this method before it calls
+   * the transfer function for {@code node}, so that the values are cleared exactly where the side
+   * effect occurs: a fact that holds before {@code node} is available to the earlier nodes of the
+   * guard, and a fact that {@code node} or a later node establishes, such as a postcondition of a
+   * method that the guard calls, is kept.
+   *
+   * @param node a node that the analysis is about to analyze
+   * @param input the input to the transfer function for {@code node}; not modified
+   * @return {@code input}, or a new transfer input without the values of the selector expression
+   *     that {@code node} might make stale
+   */
+  /*package-private*/ TransferInput<V, S> clearStaleSelectorValuesBefore(
+      Node node, TransferInput<V, S> input) {
+    if (guardSideEffectNodeCases.isEmpty()) {
+      return input;
+    }
+    Set<CaseNode> cases = guardSideEffectNodeCases.get(node);
+    if (cases == null) {
+      return input;
+    }
+    if (input.containsTwoStores()) {
+      S thenStore = input.getThenStore();
+      S elseStore = input.getElseStore();
+      for (CaseNode n : cases) {
+        thenStore = clearStaleSelectorValues(thenStore, n, false);
+        elseStore = clearStaleSelectorValues(elseStore, n, false);
+      }
+      return new TransferInput<>(node, analysis, thenStore, elseStore);
+    } else {
+      S store = input.getRegularStore();
+      for (CaseNode n : cases) {
+        store = clearStaleSelectorValues(store, n, false);
+      }
+      return new TransferInput<>(node, analysis, store);
+    }
   }
 
   /**
