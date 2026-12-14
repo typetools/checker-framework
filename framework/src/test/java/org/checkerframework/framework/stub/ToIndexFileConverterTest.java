@@ -182,6 +182,29 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * Asserts that {@code jaif} declares, in {@code className}, a method named {@code methodName},
+   * whatever its descriptor.
+   *
+   * @param jaif a JAIF
+   * @param className the name of a class, without its package; a {@code $} separates a nested class
+   *     from its enclosing class
+   * @param methodName the name of a method, such as {@code "myMethod"}
+   */
+  private static void assertMethodNamed(String jaif, String className, String methodName) {
+    String methodPrefix = "method " + methodName + "(";
+    String currentClass = null;
+    for (String line : jaif.split("\\R")) {
+      if (line.startsWith("class ") && line.contains(":")) {
+        currentClass = line.substring("class ".length(), line.indexOf(':'));
+      } else if (className.equals(currentClass) && line.strip().startsWith(methodPrefix)) {
+        return;
+      }
+    }
+    Assert.fail(
+        "no method named " + methodName + " in class " + className + System.lineSeparator() + jaif);
+  }
+
+  /**
    * Returns true if {@code jaif} declares {@code method} in {@code className}.
    *
    * @param jaif a JAIF
@@ -5063,6 +5086,28 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A binary name that only the input JAIF file defines, such as {@code x.q$A}, does not establish
+   * that an import on demand {@code import x.*;} makes available a type {@code q}, so it does not
+   * take precedence over a type that the stub file declares and whose fully qualified name is the
+   * name as written, such as {@code q.A}.
+   */
+  @Test
+  public void testJaifBinaryNameViaImportOnDemandDoesNotOverrideStubDeclaredFullyQualifiedName()
+      throws Exception {
+    String jaif =
+        convertWithDefs(
+            new String[] {"package x:", "annotation @q$A:"},
+            "package p;",
+            "import x.*;",
+            "class C {",
+            "  void m(q.A a) {}",
+            "}",
+            "package q;",
+            "public class A {}");
+    assertMethod(jaif, "C", "m(Lq/A;)V");
+  }
+
+  /**
    * A binary name that only the input JAIF file defines, such as {@code p.java$util$List}, does not
    * take precedence over a class on the classpath whose fully qualified name is the name as
    * written, such as {@code java.util.List}.
@@ -5103,6 +5148,7 @@ public class ToIndexFileConverterTest {
               "  void m(X x) {}",
               "  void n(String s) {}",
               "}");
+      assertMethodNamed(jaif, "C", "m");
       assertMethod(jaif, "C", "n(Ljava/lang/String;)V");
     } finally {
       deleteRecursively(packageDir);
@@ -5132,6 +5178,7 @@ public class ToIndexFileConverterTest {
               "class C {",
               "  void m(String s) {}",
               "}");
+      assertMethodNamed(jaif, "C", "m");
       assertNoMethod(jaif, "C", "m(Ljava/lang/String;)V");
     } finally {
       deleteRecursively(packageDir);

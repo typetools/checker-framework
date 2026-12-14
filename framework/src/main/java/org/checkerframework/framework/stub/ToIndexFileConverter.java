@@ -2037,6 +2037,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // `className` is not the fully qualified name of a type that the stub file or the classpath
     // declares.
     String jaifGuess = jaifSpellingGuess(cuPkgName, context.onDemandImports(), className);
+    if (jaifGuess == null) {
+      jaifGuess = jaifOnDemandMemberGuess(context.onDemandImports(), identifiers);
+    }
     if (jaifGuess != null) {
       String confirmed =
           confirmedFullyQualifiedBinaryName(context.onDemandImports(), className, cu);
@@ -2138,6 +2141,45 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       @BinaryName String binaryName = prefix + "." + className.replace('.', '$');
       if (isJaifDefined(binaryName) && loadClass(binaryName) == null) {
         return binaryName;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns the binary name of a member annotation interface that the input JAIF file defines and
+   * that {@code identifiers} might name via an import on demand (including the implicit {@code
+   * import java.lang.*;}) whose enclosing type cannot be loaded. For example, for {@code Outer.A}
+   * via {@code import q.*;}, the result is {@code q.Outer$A} if the input JAIF file defines it and
+   * {@code q.Outer} cannot be loaded. Nothing is known about the enclosing type, so it is treated as
+   * accessible, as an explicit import {@code q.Outer.A} does.
+   *
+   * <p>As with {@link #jaifSpellingGuess}, the spelling of the binary name does not establish that
+   * the enclosing type exists, so the caller uses the result only if no other lookup resolves the
+   * name.
+   *
+   * @param onDemandImports the prefixes of the imports on demand, such as {@code java.util} for
+   *     {@code import java.util.*;}, not including {@code java.lang}
+   * @param identifiers a class name that has been split at its {@code .} separators
+   * @return a binary name that the input JAIF file defines and that {@code identifiers} might
+   *     denote, or null if there is none
+   */
+  private @Nullable @BinaryName String jaifOnDemandMemberGuess(
+      List<@FullyQualifiedName String> onDemandImports, @Identifier String[] identifiers) {
+    if (identifiers.length == 1) {
+      return null;
+    }
+    List<@FullyQualifiedName String> prefixes = new ArrayList<>(onDemandImports.size() + 1);
+    prefixes.addAll(onDemandImports);
+    prefixes.add("java.lang");
+    for (String prefix : prefixes) {
+      @SuppressWarnings("signature") // a package or type name, `.`, and an identifier
+      @FullyQualifiedName String owner = prefix + "." + identifiers[0];
+      if (loadClassBinaryName(owner) == null) {
+        String binaryName = jaifMemberAnnotationBinaryName(owner, identifiers, 1);
+        if (binaryName != null) {
+          return binaryName;
+        }
       }
     }
     return null;
@@ -2287,12 +2329,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     String firstBinaryName = loadClassBinaryName(prefix + "." + identifiers[0]);
     if (firstBinaryName == null) {
       // The input JAIF file might define a member annotation interface, such as `q.Outer$A`, whose
-      // enclosing type `q.Outer` can neither be loaded nor is defined by the JAIF file.  Nothing
-      // is known about the enclosing type, so treat it as accessible, as an explicit import
-      // `q.Outer.A` does.
-      return identifiers.length == 1
-          ? null
-          : jaifMemberAnnotationBinaryName(prefix + "." + identifiers[0], identifiers, 1);
+      // enclosing type `q.Outer` can neither be loaded nor is defined by the JAIF file.  Its
+      // spelling does not establish that `q.Outer` exists, so it does not establish that the
+      // import makes `Outer` available.  `jaifOnDemandMemberGuess` might still yield it.
+      return null;
     }
     Class<?> first = loadClass(firstBinaryName);
     if (first == null) {
