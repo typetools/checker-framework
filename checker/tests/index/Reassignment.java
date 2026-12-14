@@ -803,4 +803,80 @@ public class Reassignment {
       }
     }
   }
+
+  // The operand `sizes[box.n + (box = other).width]` of the dimension reads `box.n` before it
+  // reassigns `box`, so afterward `sizes[box.n + Box.width]` might denote a different element than
+  // the one that determined the length of `out`.  The allocation must not give that element a
+  // bound.
+  void dimensionOperandReassignsVariableInItsOwnKey(
+      @NonNegative int @MinLen(21) [] sizes, Box box, Box other) {
+    int[] out = new int[sizes[box.n + (box = other).width] + 1];
+    // :: error: [assignment]
+    @LTLengthOf("out") int k = sizes[box.n + Box.width];
+  }
+
+  // The second dimension reassigns `n` after the first dimension reads it, so the first dimension
+  // no longer denotes the length of `a`.  But the second dimension does not change `m`, and `n` was
+  // positive when the first dimension read it, so `m` is less than the length of `a`.
+  void laterDimensionReassignsSiblingOperand(
+      @IntRange(from = 0, to = 100) int m, @IntRange(from = 1, to = 100) int n) {
+    int[][] a = new int[m + n][n = 1];
+    @LTLengthOf("a") int index = m;
+  }
+
+  // A pure method that might choose a holder based on the value of its argument.
+  @org.checkerframework.dataflow.qual.Pure
+  SharedHolder pickByName(String key) {
+    return SharedHolder.shared;
+  }
+
+  // Each `"" + token` calls `token.toString()`, which might return a different string each time,
+  // so the two calls to `pickByName` might return different holders, and the assignment is not a
+  // self-assignment.
+  void stringConversionInReceiverIsNotSelfAssignment(Object token, int i, int j) {
+    if (i >= 0 && i < pickByName("" + token).arr.length) {
+      if (i == (j = first(i, pickByName("" + token).arr = pickByName("" + token).arr))) {
+        // :: error: [array.access.unsafe.high.range]
+        pickByName("" + token).arr[j] = 0;
+      }
+    }
+  }
+
+  // A string concatenation of strings always yields the same string, so the assignment is a
+  // self-assignment.
+  void stringConcatenationSelfAssignmentKeepsRefinement(String name, int i, int j) {
+    if (i >= 0 && i < pickByName("" + name).arr.length) {
+      if (i == (j = first(i, pickByName("" + name).arr = pickByName("" + name).arr))) {
+        pickByName("" + name).arr[j] = 0;
+      }
+    }
+  }
+
+  static class HolderA {
+    int[] f = new int[0];
+  }
+
+  static class HolderB {
+    int[] f = new int[0];
+  }
+
+  static class OuterWithHolder {
+    HolderA h = new HolderA();
+
+    class InnerWithHidingHolder {
+      HolderB h = new HolderB();
+
+      // The refined type of `i` names `OuterWithHolder.this.h.f`, which is printed as "this.h.f".
+      // The inner class declares its own field `h`, of a different class, so "this.h.f" parses as
+      // an access of the field `f` of `HolderB`.  But the assignment must still discard the
+      // refined type.
+      void outerChainWriteDiscardsRefinement(int i) {
+        if (i >= 0 && i < OuterWithHolder.this.h.f.length) {
+          OuterWithHolder.this.h.f = new int[0];
+          // :: error: [array.access.unsafe.high.range]
+          OuterWithHolder.this.h.f[i] = 0;
+        }
+      }
+    }
+  }
 }

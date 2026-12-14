@@ -2,6 +2,7 @@ package org.checkerframework.framework.util.dependenttypes;
 
 import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompoundAssignmentTree;
@@ -47,6 +48,7 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.ArrayCreation;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.FormalParameter;
@@ -1975,9 +1977,13 @@ public class DependentTypesHelper {
         // `end = (int) end`, might change the value, and it is neither an identifier nor a member
         // select.  JavaExpression.fromTree represents a cast within a receiver or an index, as in
         // `holders[(short) x].arr`, by an Unknown, which is syntactically equal to nothing else.
+        // But it ignores an implicit string conversion, as in `pick("" + token).arr`, which might
+        // yield a different string on each evaluation (see containsStringConversion).
         ExpressionTree rhs = TreeUtils.withoutParens(assignmentTree.getExpression());
         boolean selfAssignment =
             (rhs instanceof IdentifierTree || rhs instanceof MemberSelectTree)
+                && !containsStringConversion(assignmentTree.getVariable())
+                && !containsStringConversion(rhs)
                 && isSelfAssignment(
                     assignmentTree.getVariable(),
                     rhs,
@@ -2063,6 +2069,54 @@ public class DependentTypesHelper {
       }
     }
     AssignmentFinder finder = new AssignmentFinder();
+    finder.scan(tree, null);
+    return finder.found;
+  }
+
+  /**
+   * Returns true if {@code tree} contains a string concatenation that converts an operand whose
+   * type is neither primitive nor {@code String} to a string, as {@code "" + token} does where
+   * {@code token} is an {@code Object}. The conversion calls the operand's {@code toString} method,
+   * which might not be deterministic, so two evaluations of the same text might yield different
+   * strings: for example, the two sides of {@code pick("" + token).arr = pick("" + token).arr}
+   * might select different objects. A {@link JavaExpression} does not represent the conversion. A
+   * concatenation of strings and primitive values, as in {@code "" + s} where {@code s} is a {@code
+   * String}, always yields the same string for the same operands.
+   *
+   * @param tree a tree
+   * @return true if {@code tree} contains a string concatenation that converts an operand that is
+   *     neither primitive nor a string
+   */
+  private static boolean containsStringConversion(Tree tree) {
+    /* Sets {@code found} if the scanned tree contains such a string conversion. */
+    class StringConversionFinder extends TreeScanner<Void, Void> {
+      /* True if the scanned tree contains such a string conversion. */
+      boolean found = false;
+
+      @Override
+      public Void visitBinary(BinaryTree binaryTree, Void p) {
+        if (binaryTree.getKind() == Tree.Kind.PLUS
+            && TypesUtils.isString(TreeUtils.typeOf(binaryTree))
+            && (convertsObject(binaryTree.getLeftOperand())
+                || convertsObject(binaryTree.getRightOperand()))) {
+          found = true;
+        }
+        return super.visitBinary(binaryTree, p);
+      }
+
+      /*
+       * Returns true if {@code operand}, as an operand of a string concatenation, is converted to a
+       * string by calling a method that might not be deterministic.
+       *
+       * @param operand an operand of a string concatenation
+       * @return true if the type of {@code operand} is neither primitive nor {@code String}
+       */
+      boolean convertsObject(ExpressionTree operand) {
+        TypeMirror type = TreeUtils.typeOf(operand);
+        return !type.getKind().isPrimitive() && !TypesUtils.isString(type);
+      }
+    }
+    StringConversionFinder finder = new StringConversionFinder();
     finder.scan(tree, null);
     return finder.found;
   }
@@ -2185,9 +2239,11 @@ public class DependentTypesHelper {
    * field} with any receiver: that is, if it contains such an access or a method call other than
    * {@code String.length()} (which might read {@code field}), or if it cannot be parsed at {@code
    * path}. An access of a field with the same name as {@code field} whose receiver is {@code this}
-   * or {@code super} counts as an access of {@code field}: a standardized expression prints {@code
-   * Outer.this.f} as "this.f", which in a class that declares its own field {@code f} parses as an
-   * access of that field.
+   * or {@code super}, or is rooted at one of them (see {@link #isRootedAtThisOrSuper}), counts as
+   * an access of {@code field}: a standardized expression prints {@code Outer.this.f} as "this.f",
+   * which in a class that declares its own field {@code f} parses as an access of that field, and
+   * it prints {@code Outer.this.h.f} as "this.h.f", which in a class that declares its own field
+   * {@code h} parses as an access of the field {@code f} of a different class.
    *
    * @param expression a standardized Java expression, such as "a.length" or "this.f"
    * @param field a field
@@ -2215,10 +2271,11 @@ public class DependentTypesHelper {
         // A standardized expression prints both `this` and `Outer.this` as "this", so "this.f"
         // might have been `Outer.this.f`, even if it parses as an access of a field `f` that the
         // current class declares.  Treat it as an access of each field named `f`.  Likewise for
-        // `super` and `Outer.super`.
-        JavaExpression receiver = fieldAccessExpr.getReceiver();
+        // `super` and `Outer.super`, and for a receiver that is rooted at one of them, as in
+        // "this.h.f":  if `h` is a field of `Outer` that a field `h` of the current class hides,
+        // then "this.h.f" parses as an access of a different field `f`.
         if (accessed.equals(field)
-            || ((receiver instanceof ThisReference || receiver instanceof SuperReference)
+            || (isRootedAtThisOrSuper(fieldAccessExpr.getReceiver())
                 && accessed.getSimpleName().contentEquals(field.getSimpleName()))) {
           found = true;
         }
@@ -2238,6 +2295,32 @@ public class DependentTypesHelper {
     FieldAccessFinder finder = new FieldAccessFinder();
     finder.scan(javaExpr, null);
     return finder.found;
+  }
+
+  /**
+   * Returns true if {@code expression} is {@code this} or {@code super}, or is a chain of field
+   * accesses and array accesses whose innermost receiver or array is {@code this} or {@code super},
+   * such as {@code this.h} or {@code this.hs[0]}. Each field in such a chain might differ from the
+   * one in the code where the expression was written: a standardized expression prints {@code
+   * Outer.this} as "this", so reparsing it in an inner class that hides a field of {@code Outer}
+   * resolves the field to the inner class's field.
+   *
+   * @param expression a Java expression
+   * @return true if {@code expression} is {@code this} or {@code super}, or a chain of field and
+   *     array accesses rooted at one of them
+   */
+  private static boolean isRootedAtThisOrSuper(JavaExpression expression) {
+    while (true) {
+      if (expression instanceof ThisReference || expression instanceof SuperReference) {
+        return true;
+      } else if (expression instanceof FieldAccess fieldAccess) {
+        expression = fieldAccess.getReceiver();
+      } else if (expression instanceof ArrayAccess arrayAccess) {
+        expression = arrayAccess.getArray();
+      } else {
+        return false;
+      }
+    }
   }
 
   /**

@@ -202,15 +202,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         return result;
       }
       JavaExpression dimExpr = JavaExpression.fromNode(dim);
-      List<Node> laterDims = nodeList.subList(1, nodeList.size());
-      if (!laterDims.isEmpty()
-          && atypeFactory
-              .getDependentTypesHelper()
-              .mightNameVariableAssignedIn(dimExpr.toString(), laterDims.toArray(new Node[0]))) {
-        // A later dimension might reassign a variable in the first dimension, as `n = m` does in
-        // `a = new int[n][n = m]`.  Then the first dimension no longer denotes the length of `a`.
-        return result;
-      }
+      // A later dimension might reassign a variable in the first dimension, as `n = m` does in
+      // `a = new int[n][n = m]` and in `a = new int[m + n][n = 1]`.  Then the first dimension no
+      // longer denotes the length of `a`, so no fact is stored for it (see the test of
+      // `stalePrevious` below), for an operand that names the variable, such as `n`, or with an
+      // offset that names the variable.  A fact is still stored for an operand that the later
+      // dimension does not change, such as `m`, if it does not depend on the reassigned variable.
+      Predicate<String> namesAssignedInLaterDims =
+          mightNameVariableAssignedIn(nodeList.subList(1, nodeList.size()).toArray(new Node[0]));
       // The qualifiers in `in` describe the state before the assignment, so their facts that name
       // the target are about the old array.  Remove those facts before combining the qualifiers
       // with the new bound, so that no fact about the old array is restored for the new array.
@@ -237,7 +236,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         UBQualifier combined = previousQualifier.combineFacts(newInfo);
         insertRefinedQualifier(result.getRegularStore(), dimExpr, combined);
       }
-      propagateToOperands(newInfo, dim, in, result.getRegularStore(), stalePrevious, namesTarget);
+      propagateToOperands(
+          newInfo,
+          dim,
+          in,
+          result.getRegularStore(),
+          stalePrevious,
+          namesTarget.or(namesAssignedInLaterDims));
     }
     return result;
   }
@@ -559,9 +564,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Inserts {@code qualifier}, without its facts whose offset satisfies {@code staleNew}, into
    * {@code store} as the value of {@code operand}, unless {@code operand} satisfies {@code
-   * staleNew} or evaluating {@code other} after {@code operand} might reassign a variable that
-   * {@code operand} names. For example, in {@code n + (n = 1)}, a bound that is derived from the
-   * sum describes the old value of {@code n}, so the bound must not be stored for {@code n}. But in
+   * staleNew}, evaluating {@code operand} itself might reassign a variable that {@code operand}
+   * names, or evaluating {@code other} after {@code operand} might reassign a variable that {@code
+   * operand} names. For example, in {@code n + (n = 1)}, a bound that is derived from the sum
+   * describes the old value of {@code n}, so the bound must not be stored for {@code n}. But in
    * {@code (n = size) + n}, the right operand {@code n} is read after the assignment, so a bound
    * that is derived from the sum describes the current value of {@code n}. Also removes each fact
    * whose offset names a variable that {@code operand} or {@code other} assigns: the offset might
@@ -586,6 +592,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     String operandString = operandJe.toString();
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
     if (staleNew.test(operandString)
+        // `operand` itself might reassign a variable that it names after reading the variable, as
+        // `sizes[box.n + (box = other).width]` reads `box.n` before it reassigns `box`.  Its Java
+        // expression `sizes[box.n + Box.width]` omits the qualifier `(box = other)` of the static
+        // field `Box.width`, and afterward it would name a different element.
+        || dependentTypesHelper.mightNameVariableAssignedIn(operandString, operand)
         || (otherIsEvaluatedLater
             && dependentTypesHelper.mightNameVariableAssignedIn(operandString, other))) {
       return;
