@@ -1094,26 +1094,14 @@ public final class TypesUtils {
    * false for {@code Runnable} and {@code Serializable}, but an object of a class that implements
    * both interfaces has both types. The same holds for arrays whose component types are such types:
    * it returns false for {@code Number[]} and {@code Comparable[]}, but one {@code Integer[]} is
-   * both. See https://github.com/typetools/checker-framework/issues/8558.
+   * both. See <a href="https://github.com/typetools/checker-framework/issues/8558">issue 8558</a>.
    *
    * <p>This method compares the bounds of the type parameter that a wildcard is a type argument
    * for, because a value of the wildcard has those types too. For example, if {@code Box} is
-   * declared as {@code class Box<T extends Number & Runnable>} and {@code TaskNumber} is declared
-   * as {@code abstract class TaskNumber extends Number implements Runnable}, then the {@code ?} in
-   * {@code Box<?>} or in {@code Box<? super TaskNumber>} can be the same object as a {@code
-   * Runnable}. It determines that type parameter as {@link #wildcardToTypeParam(Type.WildcardType)}
-   * does, so if javac has substituted the wildcard for a type parameter {@code U} of another class,
-   * this method uses the bounds of {@code U} instead. When javac performs that substitution while
-   * type-checking well-formed code, the result can be false for types that can denote the same
-   * object, but only because of an interface type, as described above. The reason is that the type
-   * parameter that the wildcard is a type argument for is then a subtype of every bound of {@code
-   * U}. If a bound of {@code U} is a class, then the type parameter's class bound is a subclass of
-   * that bound, so any class that is related to the type parameter's class bound is also related to
-   * that bound of {@code U}. An unrestricted substitution, such as by {@link #substitute}, can
-   * substitute a wildcard for a type parameter {@code U} whose bounds the wildcard's type parameter
-   * does not satisfy, as when it substitutes the {@code ?} of {@code Box<?>}, where {@code Box}'s
-   * type parameter is bounded by {@code Object}, for {@code U extends Number}. Then the result can
-   * be false for types that can denote the same object even if no interface type is involved.
+   * declared as {@code class Box<T extends Number & Runnable>}, then the {@code ?} in {@code
+   * Box<?>} can be the same object as a {@code Runnable}. The answer can also fail to be
+   * conservative when javac has substituted a wildcard for a type parameter of a class other than
+   * the one that the wildcard is a type argument of; see the comments in {@link #erasedBounds}.
    *
    * @param a the type of an expression
    * @param b the type of another expression
@@ -1122,13 +1110,6 @@ public final class TypesUtils {
    *     evaluate to the same object
    */
   public static boolean canAlias(TypeMirror a, TypeMirror b, Types types) {
-    if (hasOneErasedBound(a) && hasOneErasedBound(b)) {
-      // This is the common case. It is equivalent to the general case below, but faster.
-      TypeMirror erasureA = types.erasure(a);
-      TypeMirror erasureB = types.erasure(b);
-      return types.isSubtype(erasureA, erasureB) || types.isSubtype(erasureB, erasureA);
-    }
-
     // Use `erasedBounds()` rather than `erasure()`, because the `erasure()` of a type is the
     // erasure of only its first bound (for a type variable, wildcard, or intersection type, or an
     // array of such a type), or of the alternatives' least upper bound (for a union type).
@@ -1148,7 +1129,7 @@ public final class TypesUtils {
     // of type `Integer | Long` is a `Comparable`.
     //
     // A value of a union type has the erased bounds of at least one alternative, whereas a value of
-    // any other type has every erased bound of the type.  So consider each alternative separately.
+    // any other type has every erased bound of the type. So consider each alternative separately.
     if (a.getKind() == TypeKind.UNION) {
       for (TypeMirror alternative : ((UnionType) a).getAlternatives()) {
         if (canAlias(alternative, b, types)) {
@@ -1162,39 +1143,32 @@ public final class TypesUtils {
     }
     List<TypeMirror> boundsA = erasedBounds(a, types);
     List<TypeMirror> boundsB = erasedBounds(b, types);
-    // An object that has both types has every erased bound of each.  The run-time class of the
+    // An object that has both types has every erased bound of each. The run-time class of the
     // object is a subtype of each class bound (see `isClassBound()`), and the supertypes of a class
-    // that are classes are related by subtyping.  So if two class bounds are unrelated, no object
-    // has both types, even if an interface bound of one is related to a bound of the other.  For
+    // that are classes are related by subtyping. So if two class bounds are unrelated, no object
+    // has both types, even if an interface bound of one is related to a bound of the other. For
     // example, if `T extends Number & Runnable`, no object is both a `T[]` and a `Thread[]`, even
     // though `Thread[]` is a subtype of `Runnable[]`.
-    for (TypeMirror boundA : boundsA) {
-      if (isClassBound(boundA)) {
-        for (TypeMirror boundB : boundsB) {
-          if (isClassBound(boundB)
-              && !types.isSubtype(boundA, boundB)
-              && !types.isSubtype(boundB, boundA)) {
-            return false;
-          }
-        }
-      }
-    }
+    //
     // Do not reject two types merely because a final class bound of one does not satisfy an
-    // interface bound of the other.  A generic array creation, such as for a varargs parameter of
+    // interface bound of the other. A generic array creation, such as for a varargs parameter of
     // type `U...`, creates an array whose run-time class is the erasure of the array type, and the
-    // run-time class of that erasure need not implement the interface bounds of `U`.  For example,
+    // run-time class of that erasure need not implement the interface bounds of `U`. For example,
     // if `T extends Number & Runnable` and `U extends Integer & Runnable`, then a `U[]` is a `T[]`
-    // whose run-time class is `Integer[]`, though `Integer` is not a `Runnable`.  Storing an
+    // whose run-time class is `Integer[]`, though `Integer` is not a `Runnable`. Storing an
     // `Integer` into that array through an expression of type `Integer[]` makes an element of the
     // `T[]` an `Integer`, so even an expression of type `T` can evaluate to an `Integer`.
+    boolean anyRelated = false;
     for (TypeMirror boundA : boundsA) {
       for (TypeMirror boundB : boundsB) {
-        if (types.isSubtype(boundA, boundB) || types.isSubtype(boundB, boundA)) {
-          return true;
+        boolean related = types.isSubtype(boundA, boundB) || types.isSubtype(boundB, boundA);
+        if (!related && isClassBound(boundA) && isClassBound(boundB)) {
+          return false;
         }
+        anyRelated |= related;
       }
     }
-    return false;
+    return anyRelated;
   }
 
   /**
@@ -1234,7 +1208,9 @@ public final class TypesUtils {
    * <p>{@link #canAlias} uses the erased bounds to judge whether two expressions might evaluate to
    * the same object.
    *
-   * <p>Every value of the type has each of the returned types.
+   * <p>Every value of the type has each of the returned types, except possibly for a type that
+   * comes from a wildcard whose type parameter is a type parameter of a class other than the one
+   * that the wildcard is a type argument of (see the comments in the code).
    *
    * @param type a type
    * @param types the type utilities
@@ -1255,12 +1231,24 @@ public final class TypesUtils {
         if (extendsBound != null) {
           result.addAll(erasedBounds(extendsBound, types));
         }
-        // The type parameter is null if the wildcard is from bytecode. It may be a type parameter
+        // The type parameter is null if the wildcard is from bytecode. It can be a type parameter
         // of a class other than the one that the wildcard is a type argument of; see
         // `wildcardToTypeParam()`. A wildcard has no reference to the declared type that it is a
         // type argument of, so this method cannot do better. The expression types that clients
         // pass to `canAlias()` are not wildcards (javac captures them), so this rarely matters.
-        // When it does, `canAlias()` can miss an alias; see its Javadoc for when that happens.
+        //
+        // When it does matter, `canAlias()` can miss an alias. Suppose that javac has substituted
+        // the wildcard for a type parameter `U` of another class. If javac performed that
+        // substitution while type-checking well-formed code, then the wildcard's own type
+        // parameter is a subtype of every bound of `U`. So if a bound of `U` is a class, the
+        // wildcard's own class bound is a subclass of it, and any class that is related to the
+        // wildcard's own class bound is also related to that bound of `U`. Then `canAlias()` misses
+        // an alias only because of an interface type, as its Javadoc describes. An unrestricted
+        // substitution, such as by `substitute()`, can substitute a wildcard for a type parameter
+        // `U` whose bounds the wildcard's own type parameter does not satisfy, as when it
+        // substitutes the `?` of `Box<?>`, where `Box`'s type parameter is bounded by `Object`,
+        // for `U extends Number`. Then `canAlias()` can miss an alias even if no interface type is
+        // involved.
         TypeVariable typeParameter = ((Type.WildcardType) type).bound;
         if (typeParameter != null) {
           result.addAll(erasedBounds(typeParameter, types));
@@ -1280,9 +1268,9 @@ public final class TypesUtils {
       case UNION -> {
         // A value of a union type has the erased bounds of at least one alternative, but not
         // necessarily of every alternative, so the alternatives' erased bounds are not erased
-        // bounds of the union type.  (`canAlias()` considers each alternative of a top-level union
+        // bounds of the union type. (`canAlias()` considers each alternative of a top-level union
         // type separately, but a union type can also be nested, as in an array whose component
-        // type javac inferred from a multi-catch exception parameter.)  Use the erased bounds of
+        // type javac inferred from a multi-catch exception parameter.) Use the erased bounds of
         // the alternatives' least upper bound, which every value of the union type has.
         if (type instanceof Type.UnionClassType unionType) {
           return erasedBounds(unionType.getLub(), types);
@@ -1300,34 +1288,6 @@ public final class TypesUtils {
       }
       default -> {
         return List.of(types.erasure(type));
-      }
-    }
-  }
-
-  /**
-   * Returns true if {@link #erasedBounds} returns a singleton list containing only the erasure of
-   * the given type. A false result means that it might return something else.
-   *
-   * @param type a type
-   * @return true if {@link #erasedBounds} returns only the erasure of {@code type}
-   */
-  private static boolean hasOneErasedBound(TypeMirror type) {
-    while (true) {
-      switch (type.getKind()) {
-        case TYPEVAR -> {
-          TypeMirror upperBound = ((TypeVariable) type).getUpperBound();
-          if (upperBound == null) {
-            return true;
-          }
-          type = upperBound;
-        }
-        case ARRAY -> type = ((ArrayType) type).getComponentType();
-        case WILDCARD, INTERSECTION, UNION -> {
-          return false;
-        }
-        default -> {
-          return true;
-        }
       }
     }
   }
