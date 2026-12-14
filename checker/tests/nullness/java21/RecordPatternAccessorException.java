@@ -11,6 +11,7 @@
 // MatchException (JLS 14.30.2).
 
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.qual.SideEffectFree;
 
 public class RecordPatternAccessorException {
 
@@ -32,6 +33,30 @@ public class RecordPatternAccessorException {
       switch (s) {
         case Circle(int r) -> {}
         case Shape t -> {}
+      }
+      x = "";
+    } catch (MatchException e) {
+      // :: error: [dereference.of.nullable]
+      x.hashCode();
+    }
+  }
+
+  // An accessor can throw an exception even if it is side-effect-free, and even if the record
+  // pattern matches every value of the selector expression.
+  record Dividing(int x) {
+    @SideEffectFree
+    @Override
+    public int x() {
+      return 1 / x;
+    }
+  }
+
+  void sideEffectFreeAccessorThrowsAlwaysMatches(Dividing d) {
+    @Nullable Object x = "";
+    try {
+      x = null;
+      switch (d) {
+        case Dividing(int quotient) -> {}
       }
       x = "";
     } catch (MatchException e) {
