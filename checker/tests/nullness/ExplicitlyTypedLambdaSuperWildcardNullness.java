@@ -252,12 +252,15 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     Pair<? super View<? super View<? super String[]>>> p2 =
         (View<? super View<? super @Nullable String[]>> a,
             View<? super View<? super String[]>> b) -> {};
-    Pair<? super View<? super View<? super String>[][]>> p3 =
-        (View<? super View<? super String>[][]> a,
-            View<? super View<? super @Nullable String>[][]> b) -> {};
-    Pair<? super View<? super View<? super String>[][]>> p4 =
-        (View<? super View<? super @Nullable String>[][]> a,
-            View<? super View<? super String>[][]> b) -> {};
+    // The least upper bound of the two `View<...>[][]` super bounds combines the innermost
+    // component types, `View<? super String[]>` and `View<? super @Nullable String[]>`, by the
+    // greatest lower bound of their super bounds, `String[]`.
+    Pair<? super View<? super View<? super String[]>[][]>> p3 =
+        (View<? super View<? super String[]>[][]> a,
+            View<? super View<? super @Nullable String[]>[][]> b) -> {};
+    Pair<? super View<? super View<? super String[]>[][]>> p4 =
+        (View<? super View<? super @Nullable String[]>[][]> a,
+            View<? super View<? super String[]>[][]> b) -> {};
   }
 
   // The type variable occurs in the enclosing type of an inner type.
