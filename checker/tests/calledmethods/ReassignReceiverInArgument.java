@@ -390,6 +390,25 @@ public class ReassignReceiverInArgument {
     Ensurer f;
   }
 
+  static class StaticHolder {
+    static Ensurer f;
+  }
+
+  @SuppressWarnings("static") // static field accessed through an instance
+  void reassignStaticFieldArgumentWithPostcondition(StaticHolder h, Ensurer s) {
+    // The postcondition describes the original h.f, which is StaticHolder.f, not s.
+    ensureA(h.f, h.f = s);
+    // :: error: [argument]
+    requiresA(h.f);
+  }
+
+  void reassignStaticFieldArgumentWithPostconditionQualified(Ensurer s) {
+    // The postcondition describes the original StaticHolder.f, not s.
+    ensureA(StaticHolder.f, StaticHolder.f = s);
+    // :: error: [argument]
+    requiresA(StaticHolder.f);
+  }
+
   void annotatedCastInArgument(Req r, Object o) {
     // The annotation in the cast is not evaluated; its element-value pair is not an assignment.
     r.b((@CalledMethods({}) Object) o);
