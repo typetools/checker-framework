@@ -125,6 +125,48 @@ public class WidenedComparisonOperand {
     }
   }
 
+  void intRangeComparedToFloatZero(@IntRange(from = -20000000, to = 20000000) int i) {
+    if (i > 0f) {
+      // Rounding to float might change `i`, but not its sign.
+      @IntRange(from = 1, to = 20000000) int j = i;
+    } else {
+      @IntRange(from = -20000000, to = 0) int k = i;
+    }
+  }
+
+  void intRangeLessThanSmallFloat(@IntRange(from = 0, to = Integer.MAX_VALUE) int i) {
+    if (i < 100f) {
+      // Rounding to float might change `i`, but not whether it is less than 100.
+      @IntRange(from = 0, to = 99) int j = i;
+    } else {
+      @IntRange(from = 100, to = Integer.MAX_VALUE) int k = i;
+    }
+  }
+
+  void intRangeLessThanLargestExactFloat(@IntRange(from = 0, to = Integer.MAX_VALUE) int i) {
+    if (i < 16777215f) {
+      // Every int less than 16777215 converts to float exactly.
+      @IntRange(from = 0, to = 16777214) int j = i;
+    }
+  }
+
+  void longRangeLessThanSmallDouble(@IntRange(from = 0, to = Long.MAX_VALUE) long l) {
+    if (l < 1e9) {
+      // Rounding to double might change `l`, but not whether it is less than 1e9.
+      @IntRange(from = 0, to = 999999999) long m = l;
+    }
+  }
+
+  void floatVariableFromLargeIntVal(@IntVal(16777217) int i) {
+    float f = i;
+    if (f > 0d) {
+      // `f` is 16777216f, so this branch is reachable.
+      @DoubleVal(16777216) float ok = f;
+      // :: error: (assignment)
+      @DoubleVal(0) float wrong = f;
+    }
+  }
+
   void floatVariableFromSmallInt(
       @IntRange(from = 0, to = 100) int i, @IntRange(from = 0, to = 1000) int j) {
     float f = i;
