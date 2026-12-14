@@ -9,9 +9,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BiPredicate;
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
@@ -296,7 +298,11 @@ final class IgnoredAnnotations {
    * <ol>
    *   <li>If neither type has an origin (see {@link ProperType#getOrigin}), then neither has
    *       ignored positions, so return the types' own annotated types.
-   *   <li>Find the supertype whose class is that of {@code resultType} (see {@link #asSuper}) of
+   *   <li>If both types and {@code resultType} are arrays, then replace within their component
+   *       types, viewed as the component type of {@code resultType}, as in these steps, and replace
+   *       the primary annotations of the arrays and of their component types as in the last step
+   *       (see {@link #replaceIgnoredInArraysForLubOrGlb}).
+   *   <li>Otherwise, find the supertype whose class is that of {@code resultType} (see {@link #asSuper}) of
    *       each type, or of its upper bound if it is a type variable. If the two supertypes are of
    *       different classes, then their positions do not correspond, so return the types' own
    *       annotated types.
@@ -352,6 +358,22 @@ final class IgnoredAnnotations {
     // bound, so the positions of a type variable are those of its upper bound.
     AbstractType bound1 = upperBoundIfTypeVariable(upToDate1);
     AbstractType bound2 = upperBoundIfTypeVariable(upToDate2);
+    // The upper bound of a type variable is never an array type, so these are not type variables.
+    if (upToDate1.getTypeKind() == TypeKind.ARRAY
+        && upToDate2.getTypeKind() == TypeKind.ARRAY
+        && resultType.getKind() == TypeKind.ARRAY) {
+      ReplacedTypes arrays =
+          replaceIgnoredInArraysForLubOrGlb(
+              upToDate1,
+              upToDate2,
+              ((ArrayType) resultType).getComponentType(),
+              forGlb,
+              qh,
+              types);
+      if (arrays != null) {
+        return arrays;
+      }
+    }
     AbstractType asSuper1 = asSuper(bound1, resultType, types);
     AbstractType asSuper2 = asSuper(bound2, resultType, types);
     if (!types.isSameType(
@@ -372,6 +394,103 @@ final class IgnoredAnnotations {
     return new ReplacedTypes(
         isTypeVariable(upToDate1) ? upToDate1.getAnnotatedType() : atm1,
         isTypeVariable(upToDate2) ? upToDate2.getAnnotatedType() : atm2);
+  }
+
+  /**
+   * Returns the annotated types of the arrays {@code array1} and {@code array2}, with the
+   * annotations at their ignored positions replaced as {@link #replaceIgnoredForLubOrGlb} does, but
+   * with the positions within the component types aligned: the component types are first viewed as
+   * {@code resultComponentType} by {@link #replaceIgnoredForLubOrGlb}, recursively, which {@link
+   * #asSuper} does not do for array types. For example, for {@code Child<A>[]} and {@code
+   * Parent<@NonNull String>[]}, where {@code Child<T> extends Parent<T>}, the type argument of
+   * {@code Child} corresponds to that of {@code Parent}.
+   *
+   * <p>The primary annotations of the arrays and of their component types are ignored in the
+   * hierarchies in which they are ignored positions of the arrays, as in {@link
+   * #replaceIgnoredForSubtype}.
+   *
+   * @param array1 an array type
+   * @param array2 an array type
+   * @param resultComponentType the component type of the least upper bound or greatest lower bound
+   *     of {@code array1} and {@code array2}
+   * @param forGlb true if the caller computes a greatest lower bound, false if it computes a least
+   *     upper bound
+   * @param qh the qualifier hierarchy
+   * @param types the type utilities
+   * @return the annotated types of {@code array1} and {@code array2} with ignored positions
+   *     replaced, or null if a component type is not a proper type
+   */
+  private static @Nullable ReplacedTypes replaceIgnoredInArraysForLubOrGlb(
+      AbstractType array1,
+      AbstractType array2,
+      TypeMirror resultComponentType,
+      boolean forGlb,
+      QualifierHierarchy qh,
+      Types types) {
+    AbstractType component1 = array1.getComponentType();
+    AbstractType component2 = array2.getComponentType();
+    if (component1 == null
+        || component2 == null
+        || !component1.isProper()
+        || !component2.isProper()) {
+      return null;
+    }
+    AnnotatedArrayType atm1 = (AnnotatedArrayType) array1.getAnnotatedType().deepCopy();
+    AnnotatedArrayType atm2 = (AnnotatedArrayType) array2.getAnnotatedType().deepCopy();
+    Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored1 = ignoredPositions(array1, atm1, qh);
+    Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored2 = ignoredPositions(array2, atm2, qh);
+    // Replace within the component types, viewed as the class of the result's component type.
+    ReplacedTypes components =
+        replaceIgnoredForLubOrGlb(
+            withoutIgnoreAnnotations(component1),
+            withoutIgnoreAnnotations(component2),
+            resultComponentType,
+            forGlb,
+            qh,
+            types);
+    AnnotatedTypeMirror componentATM1 = components.type1().deepCopy();
+    AnnotatedTypeMirror componentATM2 = components.type2().deepCopy();
+    // A component type that is a use of a variable with an explicit annotation in some but not all
+    // hierarchies ignores its primary annotations in every hierarchy (see
+    // ProperType#withPrimaryAnnotationsReplaced).  The ignored positions of the arrays record the
+    // hierarchies precisely, so use them for the primary annotations of the arrays and of their
+    // component types.  The positions within the component types have been replaced above.
+    Map<AnnotatedTypeMirror, AnnotationMirrorSet> primaryIgnored1 =
+        ignoredArrayPrimaries(ignored1, atm1, componentATM1);
+    Map<AnnotatedTypeMirror, AnnotationMirrorSet> primaryIgnored2 =
+        ignoredArrayPrimaries(ignored2, atm2, componentATM2);
+    atm1.setComponentType(componentATM1);
+    atm2.setComponentType(componentATM2);
+    replaceIgnoredWithCorresponding(atm1, atm2, primaryIgnored1, primaryIgnored2, true);
+    if (forGlb) {
+      replaceBothIgnoredWithGlb(atm1, atm2, primaryIgnored1, primaryIgnored2, qh);
+    }
+    return new ReplacedTypes(atm1, atm2);
+  }
+
+  /**
+   * Returns the ignored positions of {@code array} that are {@code array} itself or its component
+   * type, with the component type mapped to {@code newComponent}.
+   *
+   * @param ignored the ignored positions of {@code array}, as returned by {@link #ignoredPositions}
+   * @param array an array type
+   * @param newComponent the type that will replace the component type of {@code array}
+   * @return the ignored positions among {@code array} and {@code newComponent}
+   */
+  private static Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignoredArrayPrimaries(
+      Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored,
+      AnnotatedArrayType array,
+      AnnotatedTypeMirror newComponent) {
+    IdentityHashMap<AnnotatedTypeMirror, AnnotationMirrorSet> result = new IdentityHashMap<>();
+    AnnotationMirrorSet arrayIgnored = ignoredHierarchies(ignored, array);
+    if (!arrayIgnored.isEmpty()) {
+      result.put(array, arrayIgnored);
+    }
+    AnnotationMirrorSet componentIgnored = ignoredHierarchies(ignored, array.getComponentType());
+    if (!componentIgnored.isEmpty()) {
+      result.put(newComponent, componentIgnored);
+    }
+    return result;
   }
 
   /**
@@ -996,24 +1115,12 @@ final class IgnoredAnnotations {
       AnnotatedTypeMirror source,
       AnnotatedTypeMirror target,
       Set<? extends AnnotationMirror> hierarchies) {
-    if (source instanceof AnnotatedTypeVariable && target instanceof AnnotatedTypeVariable) {
-      for (AnnotationMirror top : hierarchies) {
-        copyPrimaryAnnotationInHierarchy(source, target, top);
-      }
-      return;
-    }
-    if (hierarchies.isEmpty()) {
-      return;
-    }
-    // The effective annotations of `source` are the primary annotations of its erasure (see
-    // AnnotatedTypeMirror#getAnnotations).  getAnnotationInHierarchy computes that erasure on each
-    // call, and erasing an array type copies its component types, so compute it once.
-    AnnotatedTypeMirror erasedSource = source.getErased();
+    // Do not look up the annotations on `source.getErased()` to avoid erasing `source` once per
+    // hierarchy:  getAnnotationInHierarchy passes the receiver's Java type to
+    // AnnotatedTypeFactory#canonicalAnnotation(AnnotationMirror, TypeMirror), which a checker can
+    // override, so the lookup must use the Java type of `source`, not its erasure.
     for (AnnotationMirror top : hierarchies) {
-      AnnotationMirror anno = erasedSource.getPrimaryAnnotationInHierarchy(top);
-      if (anno != null) {
-        target.replaceAnnotation(anno);
-      }
+      copyPrimaryAnnotationInHierarchy(source, target, top);
     }
   }
 

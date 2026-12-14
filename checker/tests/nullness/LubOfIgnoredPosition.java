@@ -65,6 +65,22 @@ public class LubOfIgnoredPosition {
     pick2(arrOf(nonNullU, nble), arrOf(nonNullU, nn))[0].toString();
   }
 
+  static class Parent<T extends @Nullable Object> {}
+
+  static class Child<T extends @Nullable Object> extends Parent<T> {}
+
+  static <B extends @Nullable Object> Child<B>[] childArrOf(Box<@NonNull B> b, B other) {
+    throw new RuntimeException();
+  }
+
+  // The component types of the arrays are of different classes, so the type argument of Child, an
+  // ignored position, corresponds to that of Parent only when Child is viewed as Parent.
+  static <U extends @Nullable Object> void testArrayComponentSupertype(
+      Box<@NonNull U> nonNullU, @Nullable U nble, Parent<@NonNull U>[] nonNullParentArr) {
+    Parent<@NonNull U>[] r1 = pick2(childArrOf(nonNullU, nble), nonNullParentArr);
+    Parent<@NonNull U>[] r2 = pick2(nonNullParentArr, childArrOf(nonNullU, nble));
+  }
+
   // The least upper bound of three types does not depend on their order.
   static <U extends @Nullable Object> void testOrder(
       Box<@Nullable U> nullableU,

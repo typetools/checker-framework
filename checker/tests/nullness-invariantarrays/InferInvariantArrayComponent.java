@@ -77,6 +77,24 @@ public class InferInvariantArrayComponent {
     List<? extends @NonNull String>[] a3 = wildcardArrOf(ns);
   }
 
+  static <L extends @Nullable Object> List<? super L>[] lowerWildcardArrOf(L l) {
+    throw new RuntimeException();
+  }
+
+  static class Pair<A extends @Nullable Object, B extends @Nullable Object> {}
+
+  static <Q extends @Nullable Object> List<? extends Pair<@NonNull String, Q>>[] pairArrOf(Q q) {
+    throw new RuntimeException();
+  }
+
+  // The type hierarchy compares two wildcard type arguments of array component types by the
+  // erasures of their captures, which ignore lower bounds and qualifiers within upper bounds, so
+  // inference does not require those to match.
+  static void erasedWildcardBound(@Nullable String ns) {
+    List<? super @NonNull String>[] a1 = lowerWildcardArrOf(ns);
+    List<? extends Pair<@Nullable String, String>>[] a2 = pairArrOf("x");
+  }
+
   // The argument's component type is a type variable without a primary annotation.  No U is valid:
   // U = E rejects `e`, and U = @Nullable E rejects `es`.
   static <E extends @Nullable Object> void typeVariable(E[] es, E e, @Nullable E ne) {
