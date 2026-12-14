@@ -184,6 +184,23 @@ public class DesugaredCalls {
     for (Object o : r) {}
   }
 
+  // `next()` of an `InheritsNext` resolves to the concrete `NextBase.next()`, which runs.  It has
+  // no side-effect annotation, and no override check relates it to `Iterator.next()`, so its
+  // contract is unknown.
+  abstract static class NextBase {
+    public Object next() {
+      return new Object();
+    }
+  }
+
+  abstract static class InheritsNext extends NextBase implements Iterator<Object> {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverInheritedUnannotatedNext(Source<InheritsNext> r) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
   // The same, but the bound of the iterator's type parameter declares a `next()` whose contract is
   // more specific than `Iterator.next()`'s.  The method that runs overrides `LoggingObjectNext`'s,
   // so the check uses that contract rather than `Iterator.next()`'s.

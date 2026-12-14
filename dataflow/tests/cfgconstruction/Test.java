@@ -290,8 +290,10 @@ public class Test {
 
   public void throwUntagged() throws UntaggedException {}
 
-  // close() cannot throw the UntaggedException that the try block throws, because E is a Tagged.
-  // So the addSuppressed() call for that primary exception cannot throw IllegalArgumentException.
+  // The throws clause of close() permits only a Tagged, not the UntaggedException that the try
+  // block throws.  But an override that javac accepts with an unchecked warning might throw any
+  // IOException.  So the addSuppressed() call for that primary exception might throw
+  // IllegalArgumentException.
   public <E extends IOException & Tagged> void selfSuppressionIntersectionBound(
       TaggedResource<E> resource) throws IOException {
     try (TaggedResource<E> r = resource) {
