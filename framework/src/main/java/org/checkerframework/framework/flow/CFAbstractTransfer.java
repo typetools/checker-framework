@@ -2348,9 +2348,10 @@ public abstract class CFAbstractTransfer<
         if (aa.getArray() instanceof ArrayCreation ac) {
           // No code but the creation itself can write an element of a fresh array, so the element
           // is determined by the creation's dimensions and initializers and by the index.
-          if (ac.getInitializers().isEmpty() && aa.getType().getKind() == TypeKind.ARRAY) {
-            // A creation with dimensions, such as `new int[1][1]`, may create a fresh subarray as
-            // each element on each evaluation.
+          if (ac.getDimensions().size() >= 2 && ac.getDimensions().get(1) != null) {
+            // A creation with a second dimension, such as `new int[1][1]`, creates a fresh
+            // subarray as each element on each evaluation.  A creation without one, such as `new
+            // int[1][]`, creates no subarray:  each element is null.
             return true;
           }
           return freshArrayContentsMayChange(ac) || valueMayChange(aa.getIndex(), false);
@@ -2489,14 +2490,46 @@ public abstract class CFAbstractTransfer<
       }
       if (!fa.isFinal()) {
         for (JavaExpression seOnlyExpr : sideEffectsOnlyWrites) {
-          if ((seOnlyExpr instanceof FieldAccess seOnlyField && mayBeSameField(seOnlyField, fa))
-              || CFAbstractStore.sideEffectsOnlyMayChangeValue(
-                  analysis, fa, Collections.singletonList(seOnlyExpr))) {
+          if (sideEffectsOnlyMayWrite(fa, seOnlyExpr)) {
             return true;
           }
         }
       }
       return false;
+    }
+
+    /**
+     * Returns true if a call that side-effects only the given expression might write the field or
+     * array element that {@code location} denotes.
+     *
+     * <p>If {@code seOnlyExpr} designates a location (see {@link
+     * CFAbstractAnalysis#designatesSideEffectedObject}), the call might reassign that location, and
+     * might write any location that might change the value of an expression that it side-effects
+     * (see {@link CFAbstractStore#sideEffectsOnlyMayChangeValue}). If {@code seOnlyExpr} designates
+     * an object, as {@code h.box} does for {@code #1} at a call {@code touch(h.box)}, the call might
+     * write the fields and elements of that object and of objects reached through it, but not the
+     * location that holds it (see {@link CFAbstractStore#sideEffectedObjectMayHoldLocation}).
+     *
+     * @param location a field access or an array access
+     * @param seOnlyExpr an expression that a call side-effects
+     * @return true if the call might write the location that {@code location} denotes
+     */
+    private boolean sideEffectsOnlyMayWrite(JavaExpression location, JavaExpression seOnlyExpr) {
+      if (analysis.designatesSideEffectedObject(seOnlyExpr)) {
+        return CFAbstractStore.sideEffectedObjectMayHoldLocation(analysis, location, seOnlyExpr);
+      }
+      if (location instanceof FieldAccess fa
+          && seOnlyExpr instanceof FieldAccess seOnlyField
+          && mayBeSameField(seOnlyField, fa)) {
+        return true;
+      }
+      if (location instanceof ArrayAccess aa
+          && seOnlyExpr instanceof ArrayAccess seOnlyElement
+          && mayBeSameElement(seOnlyElement, aa)) {
+        return true;
+      }
+      return CFAbstractStore.sideEffectsOnlyMayChangeValue(
+          analysis, location, Collections.singletonList(seOnlyExpr));
     }
 
     /**
@@ -2532,9 +2565,7 @@ public abstract class CFAbstractTransfer<
       for (JavaExpression seOnlyExpr : sideEffectsOnlyWrites) {
         // Unlike `CFAbstractStore`, which does not discard the refinement of `a[i]` after a call
         // that side-effects only `a[0]`, treat an array access like a written array element.
-        if ((seOnlyExpr instanceof ArrayAccess seOnlyElement && mayBeSameElement(seOnlyElement, aa))
-            || CFAbstractStore.sideEffectsOnlyMayChangeValue(
-                analysis, aa, Collections.singletonList(seOnlyExpr))) {
+        if (sideEffectsOnlyMayWrite(aa, seOnlyExpr)) {
           return true;
         }
       }
