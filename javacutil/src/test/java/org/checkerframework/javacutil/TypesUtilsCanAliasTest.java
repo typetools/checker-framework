@@ -117,9 +117,9 @@ public class TypesUtilsCanAliasTest {
   }
 
   /**
-   * A union type can alias a type that is related to one of its alternatives, but not a type that
-   * is unrelated to every alternative, even if that type is related to the alternatives' least
-   * upper bound.
+   * A union type can alias a type that can be cast to every erased bound of the alternatives' least
+   * upper bound, even if that type is unrelated to every alternative, because an element of an
+   * array of the union type can be an object of a sibling class of the alternatives.
    */
   @Test
   public void unionType() {
@@ -130,9 +130,12 @@ public class TypesUtilsCanAliasTest {
     // The erasure of the union type is Number, which is unrelated to Comparable, but Integer and
     // Long are both Comparable.
     assertCanAlias(true, integerOrLong, type("java.lang.Comparable"));
-    // The least upper bound of Integer and Long is Number & Comparable<...> & ..., whose erasure
-    // is Number, which is a supertype of Double.
-    assertCanAlias(false, integerOrLong, type("java.lang.Double"));
+    // The least upper bound of Integer and Long is Number & Comparable<...> & ..., and Double can
+    // be cast to each of its erased bounds.  A `(Integer | Long)[]` whose run-time class is
+    // `Number[]` can contain a Double.
+    assertCanAlias(true, integerOrLong, type("java.lang.Double"));
+    // No String is a Number.
+    assertCanAlias(false, integerOrLong, type("java.lang.String"));
   }
 
   /**

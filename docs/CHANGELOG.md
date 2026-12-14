@@ -35,8 +35,8 @@ array element.
 `canAlias(a, b)` returns true unless the types of `a` and `b` show that no
 object has both of them.  Roughly, it returns true if a cast between the
 erasures of the types is legal, but it also checks every bound of a type
-variable or intersection type, it checks a union type alternative by
-alternative, and it treats arrays specially; see the Javadoc of
+variable or intersection type, it checks a union type by the least upper
+bound of its alternatives, and it treats arrays specially; see the Javadoc of
 `TypesUtils.canAlias()`.  For example, if `T extends Number & Runnable`, it
 returns false for `T` and `Thread`, because `Thread` is not a `Number`.  It
 returns true for `T` and `Integer`, and for `T[]` and `Integer[]`, even though
