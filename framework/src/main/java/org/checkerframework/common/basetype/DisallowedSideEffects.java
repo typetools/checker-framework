@@ -54,6 +54,7 @@ import org.checkerframework.dataflow.expression.FormalParameter;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionConverter;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.SuperReference;
@@ -115,6 +116,23 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected final List<JavaExpression> newAssignmentTargets;
 
   /**
+   * The expressions, such as fields and array elements, that the code being checked assigns but
+   * that are in neither {@link #nonFreshAssignmentTargets} nor {@link #newAssignmentTargets}: those
+   * that it assigns a value that is {@linkplain #isNullOnly always {@code null}}, and those that it
+   * updates by an increment, a decrement, or a compound assignment such as {@code +=}. Each has
+   * {@code super} replaced by {@code this}, as in {@link #expressionFromTree}, and is {@link
+   * #canonicalize canonicalized}.
+   *
+   * <p>Such an assignment does not make an expression denote another object through a field or
+   * array access: {@code null} has no fields or elements, and an updated value is a primitive or a
+   * String. But it can change the value of an array index, such as {@code this.index} in {@code
+   * #1[this.index]}; see {@link #mightChangeIndexWithin}.
+   *
+   * <p>This list contains no local variable and no formal parameter.
+   */
+  protected final List<JavaExpression> otherAssignmentTargets;
+
+  /**
    * The targets in {@link #nonFreshAssignmentTargets} that are field accesses, indexed by field;
    * see {@link #candidateTargets}.
    */
@@ -125,6 +143,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * {@link #candidateTargets}.
    */
   private final Map<VariableElement, List<JavaExpression>> newTargetsByField;
+
+  /**
+   * The targets in {@link #otherAssignmentTargets} that are field accesses, indexed by field; see
+   * {@link #candidateTargets}.
+   */
+  private final Map<VariableElement, List<JavaExpression>> otherTargetsByField;
 
   /**
    * The type of {@code this} in the code being checked: the class that contains it. {@link
@@ -227,6 +251,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // fresh local variable is an object that the code being checked created.
     this.nonFreshAssignmentTargets = new ArrayList<>(2);
     this.newAssignmentTargets = new ArrayList<>(2);
+    this.otherAssignmentTargets = new ArrayList<>(2);
     for (LocalAssignmentScanner.NonLocalAssignment assignment :
         localAssignments.nonLocalAssignments) {
       JavaExpression target =
@@ -239,12 +264,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         nonFreshAssignmentTargets.add(target);
       } else if (!isNullOnly(value, nullOnlyLocals)) {
         newAssignmentTargets.add(target);
+      } else {
+        otherAssignmentTargets.add(target);
       }
-      // Assigning `null` does not make an expression denote another object:  `null` has no
-      // fields or elements.
+    }
+    for (JavaExpression updated : localAssignments.nonLocalUpdates) {
+      otherAssignmentTargets.add(
+          canonicalize(updated, thisType, checker.getTypeFactory(), representatives));
     }
     this.nonFreshTargetsByField = targetsByField(nonFreshAssignmentTargets);
     this.newTargetsByField = targetsByField(newAssignmentTargets);
+    this.otherTargetsByField = targetsByField(otherAssignmentTargets);
     this.assumeSideEffectFree = assumeSideEffectFree;
     this.assumePureGetters = assumePureGetters;
   }
@@ -1134,6 +1164,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * {@code @SideEffectsOnly({"#1.next", "#2"})}, because {@code p} and {@code q} might be the same
    * object.
    *
+   * <p>A listed expression that contains an array access, such as {@code #1.children[#1.index]},
+   * neither is a listed target nor covers the expressions reached through it if the code being
+   * checked might change the value of an index within it, because then it might denote a different
+   * array element than on entry.
+   *
    * <p>A static field is not reached through any expression other than its declaring class, even if
    * it is written as {@code p.staticField}: it is not part of any object.
    *
@@ -1149,7 +1184,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     boolean isListedTarget = false;
     if (isAssignmentTarget) {
       for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
-        if (canonicalExpr.syntacticEquals(seOnlyExpression)) {
+        if (canonicalExpr.syntacticEquals(seOnlyExpression)
+            && !mightChangeIndexWithin(seOnlyExpression)) {
           isListedTarget = true;
           break;
         }
@@ -1172,7 +1208,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (!isListedTarget) {
       boolean reachedThroughListed = false;
       for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
-        if (modified.containsAsReceiver(provider, seOnlyExpression)) {
+        if (modified.containsAsReceiver(provider, seOnlyExpression)
+            && !mightChangeIndexWithin(seOnlyExpression)) {
           reachedThroughListed = true;
           break;
         }
@@ -1341,6 +1378,72 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
       } else if (e instanceof ArrayAccess && target instanceof ArrayAccess) {
         return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if the code being checked might change the value of an array index within the
+   * given expression. If so, the expression might denote a different array element than it denoted
+   * when the method was called. For example, under {@code @SideEffectsOnly({"#1.index",
+   * "#1.children[#1.index]"})}, after {@code p.index = 1;}, the expression {@code
+   * p.children[p.index]} might denote an element that the annotation does not list.
+   *
+   * @param expr an expression listed in the {@link SideEffectsOnly} annotation
+   * @return true if the code being checked might change the value of an array index within {@code
+   *     expr}
+   */
+  private boolean mightChangeIndexWithin(JavaExpression expr) {
+    if (!expr.containsOfClass(ArrayAccess.class)) {
+      return false;
+    }
+    // The subexpressions of `expr` that are within an index and whose value a store might change.
+    List<JavaExpression> indexParts = new ArrayList<>(1);
+    JavaExpressionScanner<Boolean> scanner =
+        new JavaExpressionScanner<Boolean>() {
+          @Override
+          protected Void visitArrayAccess(ArrayAccess arrayAccessExpr, Boolean inIndex) {
+            if (inIndex) {
+              indexParts.add(arrayAccessExpr);
+            }
+            visit(arrayAccessExpr.getArray(), inIndex);
+            visit(arrayAccessExpr.getIndex(), true);
+            return null;
+          }
+
+          @Override
+          protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Boolean inIndex) {
+            if (inIndex) {
+              indexParts.add(fieldAccessExpr);
+            }
+            return super.visitFieldAccess(fieldAccessExpr, inIndex);
+          }
+
+          @Override
+          protected Void visitMethodCall(MethodCall methodCallExpr, Boolean inIndex) {
+            if (inIndex) {
+              indexParts.add(methodCallExpr);
+            }
+            return super.visitMethodCall(methodCallExpr, inIndex);
+          }
+        };
+    scanner.scan(expr, false);
+    for (JavaExpression indexPart : indexParts) {
+      // Assigning `null`, as in `this.marker = null`, or updating a value, as in `this.index++`,
+      // can change the value of an index too.
+      // A plain field chain, such as `this.index`, is changed only by a store to one of its fields,
+      // not by an array-element store; see `candidateTargets`.
+      for (List<JavaExpression> targets :
+          List.of(
+              candidateTargets(nonFreshAssignmentTargets, nonFreshTargetsByField, indexPart),
+              candidateTargets(newAssignmentTargets, newTargetsByField, indexPart),
+              candidateTargets(otherAssignmentTargets, otherTargetsByField, indexPart))) {
+        for (JavaExpression target : targets) {
+          if (mightDenoteReceiverWithin(target, indexPart, false)) {
+            return true;
+          }
+        }
       }
     }
     return false;
@@ -1878,6 +1981,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     final List<NonLocalAssignment> nonLocalAssignments = new ArrayList<>(2);
 
     /**
+     * The updates of expressions other than local variables, such as fields and array elements, by
+     * an increment, a decrement, or a compound assignment, as in {@code this.index++} or {@code
+     * this.index += 1}. Each target has {@code super} replaced by {@code this}, as in {@link
+     * DisallowedSideEffects#expressionFromTree}, but is not yet canonicalized. Like {@link
+     * #nonLocalAssignments}, this omits a field of an object of a class that is declared within the
+     * code being checked.
+     */
+    final List<JavaExpression> nonLocalUpdates = new ArrayList<>(2);
+
+    /**
      * The classes, declared within the code being checked, whose bodies are being scanned. The
      * innermost is first.
      */
@@ -2097,6 +2210,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (local != null) {
         otherwiseAssigned.add(local);
       }
+      recordNonLocalUpdate(node.getVariable());
       return super.visitCompoundAssignment(node, aVoid);
     }
 
@@ -2115,6 +2229,33 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         return TreeUtils.elementFromTree(stripped);
       }
       return null;
+    }
+
+    @Override
+    public Void visitUnary(UnaryTree node, Void aVoid) {
+      switch (node.getKind()) {
+        case POSTFIX_INCREMENT, POSTFIX_DECREMENT, PREFIX_INCREMENT, PREFIX_DECREMENT ->
+            recordNonLocalUpdate(node.getExpression());
+        default -> {}
+      }
+      return super.visitUnary(node, aVoid);
+    }
+
+    /**
+     * Records, in {@link #nonLocalUpdates}, the target of an increment, a decrement, or a compound
+     * assignment. Does nothing if the target is a local variable or a field of an object of a class
+     * that is declared within the code being checked.
+     *
+     * @param target the variable of an increment, a decrement, or a compound assignment
+     */
+    private void recordNonLocalUpdate(ExpressionTree target) {
+      if (isFieldOfNestedObject(target)) {
+        return;
+      }
+      JavaExpression updated = expressionFromTree(target);
+      if (!(updated instanceof LocalVariable)) {
+        nonLocalUpdates.add(updated);
+      }
     }
 
     /**

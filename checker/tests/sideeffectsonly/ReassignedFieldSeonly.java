@@ -427,6 +427,51 @@ public class ReassignedFieldSeonly {
     }
   }
 
+  static class Indexed {
+    int index;
+    Node[] children;
+  }
+
+  // Assigning to an index within a listed expression changes which element it denotes.
+  @SideEffectsOnly({"#1.index", "#1.children[#1.index]"})
+  static void reassignIndexThenWrite(Indexed p) {
+    p.index = 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.children[p.index].value++;
+  }
+
+  @SideEffectsOnly({"#1.index", "#1.children[#1.index]"})
+  static void reassignIndexThenAssignElement(Indexed p) {
+    p.index = 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.children[p.index] = null;
+  }
+
+  @SideEffectsOnly("#1.children[#1.index]")
+  static void writeThroughIndexedElement(Indexed p) {
+    p.children[p.index].value++;
+  }
+
+  @SideEffectsOnly("#1.children[#1.index]")
+  static void assignIndexedElement(Indexed p) {
+    p.children[p.index] = null;
+  }
+
+  // An increment or a compound assignment changes the value of an index, too.
+  @SideEffectsOnly({"#1.index", "#1.children[#1.index]"})
+  static void incrementIndexThenWrite(Indexed p) {
+    p.index++;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.children[p.index].value++;
+  }
+
+  @SideEffectsOnly({"#1.index", "#1.children[#1.index]"})
+  static void compoundAssignIndexThenAssignElement(Indexed p) {
+    p.index += 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.children[p.index] = null;
+  }
+
   static class IntHolder {
     int[] data;
   }
