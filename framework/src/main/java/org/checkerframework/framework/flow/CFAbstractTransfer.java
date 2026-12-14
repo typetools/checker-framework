@@ -2206,14 +2206,13 @@ public abstract class CFAbstractTransfer<
      * but the length of a fresh array changes only if its first dimension changes (see {@link
      * #freshArrayLengthMayChange}), and an element of a fresh array changes only if a dimension, an
      * initializer, or the index changes (see {@link #freshArrayContentsMayChange}), unless the
-     * element is a subarray that the creation allocates. A string concatenation with
-     * an operand whose string conversion calls {@code toString()} on a possibly mutable object, as
-     * in {@code "p" + box}, changes like a method call. A change to the abstract value of a
-     * receiver, index, argument, or operand does not matter (see {@link #valueMayChange}). If side
-     * effects unrefine aliases (see {@link
-     * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), then a write to any field or array
-     * element also changes every expression whose abstract value other code can modify (see {@link
-     * JavaExpression#isModifiableByOtherCode}).
+     * element is a subarray that the creation allocates. A string concatenation with an operand
+     * whose string conversion calls {@code toString()} on a possibly mutable object, as in {@code
+     * "p" + box}, changes like a method call. A change to the abstract value of a receiver, index,
+     * argument, or operand does not matter (see {@link #valueMayChange}). If side effects unrefine
+     * aliases (see {@link GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), then a write to
+     * any field or array element also changes every expression whose abstract value other code can
+     * modify (see {@link JavaExpression#isModifiableByOtherCode}).
      *
      * @param expr an expression
      * @param ignoreOwnLocation true if a write to the location that {@code expr} denotes (if it is
