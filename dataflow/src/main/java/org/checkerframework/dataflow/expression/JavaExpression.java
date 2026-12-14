@@ -903,7 +903,7 @@ public abstract class JavaExpression {
     if (operand instanceof ValueLiteral literal
         && literal.getValue() == null
         && !castType.getKind().isPrimitive()) {
-      return new ValueLiteral(castType, null);
+      return new ValueLiteral(castType, (Object) null);
     }
     return null;
   }
