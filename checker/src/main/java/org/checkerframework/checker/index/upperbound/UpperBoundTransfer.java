@@ -186,12 +186,18 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // True of each expression that might name a variable that a dimension assigns.  The
       // assignments in the dimensions are collected once, rather than once per expression.
       Predicate<String> namesAssignedInDims = mightNameVariableAssignedIn(dims);
-      if (!denotesFixedVariable(arrayExpr) && namesAssignedInDims.test(arrayExpr.toString())) {
+      if (!denotesFixedVariable(arrayExpr)
+          && (namesAssignedInDims.test(arrayExpr.toString())
+              || mightNameVariableAssignedIn(node.getTarget()).test(arrayExpr.toString()))) {
         // The target was evaluated before the dimensions, so if a dimension reassigns a variable in
         // the target, as `k = 1` does in `arrs[k] = new int[n][k = 1]`, then afterward the target's
-        // text no longer denotes the array that was assigned.  A target such as `a` always denotes
-        // the same variable, which holds the new array even if a dimension reassigns it, as in
-        // `a = new int[one(a = b) + n]`; the filters below remove the facts about its old value.
+        // text no longer denotes the array that was assigned.  Likewise if the target itself
+        // reassigns a variable in its text after reading it, as `rows[box.n + (box = other).width]`
+        // reassigns `box` after reading `box.n`; its text is `rows[box.n + Box.width]`, because a
+        // Java expression omits the qualifier `(box = other)` of the static field `Box.width`.  A
+        // target such as `a` always denotes the same variable, which holds the new array even if a
+        // dimension reassigns it, as in `a = new int[one(a = b) + n]`; the filters below remove the
+        // facts about its old value.
         return result;
       }
       if (selectorMightName(arrayExpr, namesTarget)) {
