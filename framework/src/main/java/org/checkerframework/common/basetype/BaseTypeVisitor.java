@@ -4076,20 +4076,23 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * parameter with a different functional method, where {@code method} has a parameter whose type
    * depends on a type variable of {@code method}'s class. Such a parameter's type is a type
    * variable of the class, or a type variable of {@code method} whose upper bound is, directly or
-   * through other type variables, a type variable of the class. It is also true where {@code
-   * method} has a parameter whose type is a type variable of {@code method} whose upper bound is,
-   * directly or through other type variables, an intersection type whose erasure is a
-   * functional-interface type that holds code (see {@link PurityChecker#functionalMethodOfType}),
-   * as in {@code <T extends Callback & Extra> int run(T f)}: an overrider can take the erasure of
-   * the bound, as in {@code int run(Callback f)}. An intersection type whose erasure is a class, as
-   * in {@code <T extends Number & Comparable<T>> int put(T n)}, does not count, because an
-   * overrider's parameter of type {@code Number} does not hold code. An overrider's other parameter
-   * types are the same as {@code method}'s.
+   * through other type variables, a type variable of the class. A type variable of the class whose
+   * effective upper bound is a class other than {@code Object}, as {@code T} in {@code interface
+   * Sink<T extends Number>}, does not count, because no override can replace it by a type that
+   * holds code (see {@link #isBoundedByProperClass}). It is also true where {@code method} has a
+   * parameter whose type is a type variable of {@code method} whose upper bound is, directly or
+   * through other type variables, an intersection type whose erasure is a functional-interface type
+   * that holds code (see {@link PurityChecker#functionalMethodOfType}), as in {@code <T extends
+   * Callback & Extra> int run(T f)}: an overrider can take the erasure of the bound, as in {@code
+   * int run(Callback f)}. An intersection type whose erasure is a class, as in {@code <T extends
+   * Number & Comparable<T>> int put(T n)}, does not count, because an overrider's parameter of type
+   * {@code Number} does not hold code. An overrider's other parameter types are the same as {@code
+   * method}'s.
    *
    * @param method a method
    * @return true if {@code method} can be overridden and has a parameter whose type is, or is
-   *     bounded by, a type variable of its class or an intersection type whose erasure is a
-   *     functional-interface type
+   *     bounded by, a type variable of its class that is not bounded by a class other than {@code
+   *     Object}, or an intersection type whose erasure is a functional-interface type
    */
   private boolean mightHaveFunctionalParameterInOverrider(ExecutableElement method) {
     Set<Modifier> modifiers = method.getModifiers();
@@ -4103,7 +4106,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       TypeMirror type = param.asType();
       while (type instanceof TypeVariable typeVar) {
         if (!(typeVar.asElement().getEnclosingElement() instanceof ExecutableElement)) {
-          // A type variable of a class.
+          // A type variable of a class.  An override can replace it by any type within its bound,
+          // but not by one that holds code if the bound is a class other than `Object`.
+          if (isBoundedByProperClass(typeVar)) {
+            break;
+          }
           return true;
         }
         type = typeVar.getUpperBound();
@@ -4121,6 +4128,24 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if the effective upper bound of {@code typeVar} is a class other than {@code
+   * Object}, as in {@code T extends Number}, possibly through other type variables or as the first
+   * component of an intersection. Every subtype of such a bound is a class type, a type variable,
+   * or an intersection with a class component, none of which is a functional interface type. An
+   * unbounded type variable, or one bounded by an interface, does not count: an override can
+   * replace it by a functional interface type.
+   *
+   * @param typeVar a type variable
+   * @return true if the erasure of {@code typeVar} is a class other than {@code Object}
+   */
+  private boolean isBoundedByProperClass(TypeVariable typeVar) {
+    TypeMirror erasure = types.erasure(typeVar);
+    return erasure instanceof DeclaredType declaredErasure
+        && !declaredErasure.asElement().getKind().isInterface()
+        && !TypesUtils.isObject(erasure);
   }
 
   @Override

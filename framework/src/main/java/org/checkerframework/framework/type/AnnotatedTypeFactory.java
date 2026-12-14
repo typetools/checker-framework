@@ -6519,7 +6519,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * and {@code source} is {@code Map<@Nullable String, String>}, then the result is {@code Map<?
    * extends @Nullable String, ? extends String>}. The {@code extends} bound of a wildcard of {@code
    * shape} gets the qualifiers of the corresponding type argument of {@code source}, and so does
-   * its {@code super} bound if it is the same Java type. Other positions keep the qualifiers of
+   * its {@code super} bound if it is the same Java type. If the corresponding type argument of
+   * {@code source} is itself a different {@code extends} wildcard, then the {@code extends} bound
+   * of the wildcard of {@code shape} is adapted to that of {@code source}. If {@code source} is an
+   * array type and {@code shape} is a declared type, such as {@code Serializable}, then {@code
+   * shape} gets the primary qualifiers of {@code source}. Other positions keep the qualifiers of
    * {@code shape}, if any.
    *
    * @param shape an annotated type whose Java type is a supertype of that of {@code source}; is
@@ -6539,6 +6543,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       shapeArray.setComponentType(
           adaptQualifiersToShape(
               shapeArray.getComponentType(), ((AnnotatedArrayType) source).getComponentType()));
+      return shape;
+    }
+    if (shape.getKind() == TypeKind.DECLARED && source.getKind() == TypeKind.ARRAY) {
+      // A widening reference conversion from an array type to `Object`, `Cloneable`, or
+      // `Serializable` keeps the reference, so it keeps the reference's qualifiers.
+      shape.replaceAnnotations(source.getPrimaryAnnotations());
       return shape;
     }
     if (shape.getKind() != TypeKind.DECLARED || source.getKind() != TypeKind.DECLARED) {
@@ -6575,6 +6585,16 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         } else if (types.isSameType(
             shapeWildcard.getSuperBound().getUnderlyingType(), sourceArg.getUnderlyingType())) {
           shapeWildcard.setSuperBound(sourceArg.deepCopy());
+        }
+      } else if (shapeArg instanceof AnnotatedWildcardType shapeWildcard
+          && sourceArg instanceof AnnotatedWildcardType sourceWildcard
+          && !types.isSameType(shapeArg.getUnderlyingType(), sourceArg.getUnderlyingType())) {
+        if (shapeWildcard.getUnderlyingType().getSuperBound() == null
+            && sourceWildcard.getUnderlyingType().getSuperBound() == null) {
+          // `? extends X` contains `? extends Y` if X is a supertype of Y with the same qualifiers.
+          shapeWildcard.setExtendsBound(
+              adaptQualifiersToShape(
+                  shapeWildcard.getExtendsBound(), sourceWildcard.getExtendsBound()));
         }
       } else {
         shapeArgs.set(i, adaptQualifiersToShape(shapeArg, sourceArg));
