@@ -305,6 +305,35 @@ public class DesugaredCalls {
     for (String s : r) {}
   }
 
+  // `next()` of a `QuietAndLoggingBoth` resolves to `LoggingStringNext.next()`, whose return type is
+  // more specific than that of `QuietNext.next()`.  The method that runs overrides both, so it
+  // obeys `QuietNext.next()`'s contract and modifies nothing.
+  interface QuietNext {
+    @SideEffectFree
+    Object next();
+  }
+
+  interface LoggingStringNext {
+    @SideEffectsOnly("DesugaredCalls.log")
+    String next();
+  }
+
+  interface QuietAndLoggingBoth extends Iterator<Object>, QuietNext, LoggingStringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverQuietSiblingNext(Source<QuietAndLoggingBoth> r) {
+    for (Object o : r) {}
+  }
+
+  // The same, without `QuietNext`:  the method that runs might modify `DesugaredCalls.log`.
+  interface LoggingOnlyBoth extends Iterator<Object>, LoggingStringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverLoggingSiblingNext(Source<LoggingOnlyBoth> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
   static class Resource implements AutoCloseable {
     @SideEffectsOnly("this")
     Resource() {}

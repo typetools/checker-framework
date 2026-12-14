@@ -35,6 +35,7 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
@@ -640,6 +641,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         ExecutableElement iteratorElem =
             ElementUtils.resolveNoArgumentCall(
                 iteratorType, iteratorMethodName, checker.getProcessingEnvironment());
+        if (iteratorElem != null
+            && iteratorElem.getModifiers().contains(Modifier.ABSTRACT)
+            && someSupertypeMethodModifiesNothing(iteratorType, iteratorMethodName)) {
+          // The method that runs is declared in a subtype of the iterator's type, so it overrides
+          // every public or protected method with the same signature in a supertype, and it obeys
+          // all their contracts.  If one of them modifies nothing, so does the method that runs,
+          // even if resolution chose another one, such as one with a more specific return type.
+          continue;
+        }
         if (iteratorElem == null
             || (!hasSideEffectContract(iteratorElem)
                 && iteratorElem.getModifiers().contains(Modifier.ABSTRACT))) {
@@ -685,6 +695,47 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected boolean hasSideEffectContract(ExecutableElement elt) {
     return modifiesNothing(elt)
         || checker.getTypeFactory().getSideEffectsOnlyExpressionMap(elt) != null;
+  }
+
+  /**
+   * Returns true if some supertype of {@code type} (including {@code type} itself) declares a
+   * public or protected instance method that is named {@code methodName}, takes no arguments, and
+   * modifies nothing. A method declared in a subtype of {@code type} that takes no arguments and is
+   * named {@code methodName} overrides every such method.
+   *
+   * @param type a type
+   * @param methodName the name of a method
+   * @return true if some supertype of {@code type} declares a public or protected instance method
+   *     that is named {@code methodName}, takes no arguments, and modifies nothing
+   */
+  protected boolean someSupertypeMethodModifiesNothing(TypeMirror type, String methodName) {
+    ProcessingEnvironment env = checker.getProcessingEnvironment();
+    TypeMirror upperBound = TypesUtils.upperBoundForMemberLookup(type);
+    List<TypeMirror> bounds = new ArrayList<>();
+    if (upperBound.getKind() == TypeKind.INTERSECTION) {
+      bounds.addAll(((IntersectionType) upperBound).getBounds());
+    } else {
+      bounds.add(upperBound);
+    }
+    for (TypeMirror bound : bounds) {
+      if (bound.getKind() != TypeKind.DECLARED) {
+        continue;
+      }
+      TypeElement boundElt = (TypeElement) ((DeclaredType) bound).asElement();
+      for (TypeElement supertype : ElementUtils.getAllSupertypes(boundElt, env)) {
+        for (ExecutableElement m : ElementFilter.methodsIn(supertype.getEnclosedElements())) {
+          Set<Modifier> modifiers = m.getModifiers();
+          if (m.getSimpleName().contentEquals(methodName)
+              && m.getParameters().isEmpty()
+              && !modifiers.contains(Modifier.STATIC)
+              && (modifiers.contains(Modifier.PUBLIC) || modifiers.contains(Modifier.PROTECTED))
+              && modifiesNothing(m)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
   }
 
   /**

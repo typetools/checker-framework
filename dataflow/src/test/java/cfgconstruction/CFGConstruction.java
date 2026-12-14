@@ -105,6 +105,20 @@ public class CFGConstruction {
         checkEveryCloseThrows(cfg, "java.lang.IllegalStateException");
       }
     }
+    // If the resource's type inherits several close() methods, then each type that every one of
+    // them throws labels its own edge, even if another such type is a supertype of it.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "closeMergedWithSubtypeLabels", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkEveryCloseThrows(cfg, "java.lang.Exception");
+    checkEveryCloseThrows(cfg, "java.io.IOException");
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "closeMergedWithUncheckedSubtypeLabels", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkEveryCloseThrows(cfg, "java.lang.RuntimeException");
+    checkEveryCloseThrows(cfg, "java.lang.IllegalStateException");
     // If the resource's type is an intersection type, then the implicit close() call throws the
     // checked exceptions of the close() method of each bound, each to its own catch block.
     cfg =
