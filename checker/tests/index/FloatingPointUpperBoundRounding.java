@@ -40,6 +40,29 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  // An equality comparison of two `double`s converts neither operand, so it does not round.
+  void equalDoubles(int[] a, @LTLengthOf("#1") double limit, double d) {
+    if (limit == d) {
+      @LTLengthOf("a") double e = d;
+    }
+  }
+
+  // An equality comparison of two `Double`s compares their identities.
+  void equalBoxedDoubles(int[] a, @LTLengthOf("#1") Double limit, Double d) {
+    if (limit == d) {
+      @LTLengthOf("a") Double e = d;
+    }
+  }
+
+  // Converting `l` to `double` might round it.
+  void equalDoubleAndConvertedLong(int[] a, @LTLengthOf("#1") double limit, long l) {
+    double d;
+    if (limit == (d = l)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") long m = l;
+    }
+  }
+
   void equalInt(int[] a, int i) {
     int k;
     if ((k = i) == a.length) {

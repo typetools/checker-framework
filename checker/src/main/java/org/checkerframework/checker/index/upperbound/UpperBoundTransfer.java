@@ -601,9 +601,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Implements case 11.
    *
-   * <p>For a floating-point comparison (see {@link #isFloatingPointComparison}), does not call the
-   * superclass method, which copies the type of one operand to the other. Like {@link #refineEq},
-   * that is unsound for a comparison that might hold only because it rounds an integral operand.
+   * <p>For a comparison that might hold only because it rounds an operand (see {@link
+   * #equalityMightRound}), does not call the superclass method, which copies the type of one
+   * operand to the other. Like {@link #refineEq}, that is unsound for such a comparison.
    */
   @Override
   protected TransferResult<CFValue, CFStore> strengthenAnnotationOfEqualTo(
@@ -614,7 +614,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       CFValue secondValue,
       boolean notEqualTo) {
     TransferResult<CFValue, CFStore> result =
-        isFloatingPointComparison(firstNode, secondNode)
+        equalityMightRound(firstNode, secondNode)
             ? res
             : super.strengthenAnnotationOfEqualTo(
                 res, firstNode, secondNode, firstValue, secondValue, notEqualTo);
@@ -637,10 +637,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * Refines the types of the left and right nodes to the combination of the left and right
    * annotations that {@link UBQualifier#combineFacts} computes.
    *
-   * <p>Does nothing for a floating-point comparison (see {@link #isFloatingPointComparison}), which
-   * might hold only because it rounds an integral operand. If {@code f} is a {@code float}, {@code
-   * i} is 16777217, and {@code a.length} is 16777216, then {@code (f = i) == a.length} is true,
-   * because both operands round to 16777216.0f, but {@code i} is greater than {@code a.length}.
+   * <p>Does nothing for a comparison that might hold only because it rounds an operand (see {@link
+   * #equalityMightRound}). If {@code f} is a {@code float}, {@code i} is 16777217, and {@code
+   * a.length} is 16777216, then {@code (f = i) == a.length} is true, because both operands round to
+   * 16777216.0f, but {@code i} is greater than {@code a.length}.
    *
    * @param left the left operand of an equality comparison
    * @param leftAnno the annotation on the type of {@code left}
@@ -650,7 +650,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    */
   private void refineEq(
       Node left, AnnotationMirror leftAnno, Node right, AnnotationMirror rightAnno, CFStore store) {
-    if (isFloatingPointComparison(left, right)) {
+    if (equalityMightRound(left, right)) {
       return;
     }
     UBQualifier leftQualifier =
@@ -661,6 +661,51 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
     insertRefinedQualifierForComparedNode(store, right, refined);
     insertRefinedQualifierForComparedNode(store, left, refined);
+  }
+
+  /**
+   * Returns true if an equality comparison of the given operands might hold only because a
+   * conversion rounds an operand. That is the case for a floating-point comparison (see {@link
+   * #isFloatingPointComparison}), unless both operands are references, which the comparison
+   * compares by identity, or both operands have the same primitive type and neither converts a
+   * value (see {@link #convertsValue}). For example, this method returns false for {@code limit ==
+   * d} where {@code limit} and {@code d} are {@code double}s, and for {@code x == y} where {@code x}
+   * and {@code y} are {@code Double}s, but returns true for {@code (f = i) == a.length} and for
+   * {@code d == (double) l}.
+   *
+   * @param left the left operand of an equality comparison
+   * @param right the right operand of the comparison
+   * @return true if the comparison might hold only because a conversion rounds an operand
+   */
+  private static boolean equalityMightRound(Node left, Node right) {
+    if (!isFloatingPointComparison(left, right)) {
+      return false;
+    }
+    TypeKind leftKind = left.getType().getKind();
+    TypeKind rightKind = right.getType().getKind();
+    if (!leftKind.isPrimitive() && !rightKind.isPrimitive()) {
+      return false;
+    }
+    return leftKind != rightKind || convertsValue(left) || convertsValue(right);
+  }
+
+  /**
+   * Returns true if the value of {@code operand}, an operand of a comparison, is the result of a
+   * primitive conversion or cast, possibly through assignments, as for {@code (double) l} or {@code
+   * d = l} where {@code d} is a {@code double} and {@code l} is a {@code long}. Such a conversion
+   * might round the value.
+   *
+   * @param operand an operand of a comparison
+   * @return true if the value of {@code operand} is the result of a conversion or cast
+   */
+  private static boolean convertsValue(Node operand) {
+    Node node = operand;
+    while (node instanceof AssignmentNode assignment) {
+      node = assignment.getExpression();
+    }
+    return node instanceof WideningConversionNode
+        || node instanceof NarrowingConversionNode
+        || node instanceof TypeCastNode;
   }
 
   /**
