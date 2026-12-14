@@ -1209,7 +1209,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param thisType the type of {@code this} in the code that contains the {@link ThisReference}
    * @return true if the {@link ThisReference} might denote an enclosing instance
    */
-  private static boolean isPossiblyEnclosingInstance(
+  /*package-private*/ static boolean isPossiblyEnclosingInstance(
       TypeMirror thisReferenceType, TypeMirror thisType) {
     TypeElement thisReferenceClass = TypesUtils.getTypeElement(thisReferenceType);
     TypeElement thisClass = TypesUtils.getTypeElement(thisType);

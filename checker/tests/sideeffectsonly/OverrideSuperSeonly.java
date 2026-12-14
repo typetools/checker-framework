@@ -74,4 +74,26 @@ public class OverrideSuperSeonly {
       super.get().content = null;
     }
   }
+
+  static class Outer {
+    Object f;
+
+    class P extends Outer {
+      // `Outer.this` is the enclosing instance, not the receiver.
+      @SideEffectsOnly("Outer.this.f")
+      void m() {
+        Outer.this.f = null;
+      }
+    }
+
+    class Q extends P {
+      // `super.f` is the receiver's own field, which `P.m` does not permit.
+      @Override
+      @SideEffectsOnly("super.f")
+      // :: error: (purity.sideeffectsonly.overriding)
+      void m() {
+        super.f = null;
+      }
+    }
+  }
 }
