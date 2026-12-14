@@ -86,6 +86,7 @@ import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
+import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAbstractValue;
@@ -809,9 +810,7 @@ public class MustCallConsistencyAnalyzer {
     // For an artificial invocation, such as the invocation of iterator() that an enhanced for loop
     // desugars to, this is the path to the source code construct that the invocation implements.
     TreePath currentPath = node.getTreePath();
-    List<JavaExpression> cmcfExpressions =
-        CreatesMustCallForToJavaExpression.getCreatesMustCallForExpressionsAtInvocation(
-            node, cmAtf, cmAtf);
+    List<JavaExpression> cmcfExpressions = createsMustCallForTargetsAtInvocation(node);
     List<JavaExpression> missing = new ArrayList<>(0);
     for (JavaExpression cmcfExpression : cmcfExpressions) {
       JavaExpression expression = superToThisOfEnclosingClass(cmcfExpression, currentPath);
@@ -848,6 +847,72 @@ public class MustCallConsistencyAnalyzer {
         "reset.not.owning",
         node.getTarget().getMethod().getSimpleName().toString(),
         missingStrs.toString());
+  }
+
+  /**
+   * Returns the targets of the {@code @CreatesMustCallFor} annotations of the method that {@code
+   * node} invokes, viewpoint-adapted to the invocation.
+   *
+   * <p>Viewpoint adaptation replaces every {@code this} reference in a target with the receiver of
+   * the invocation, even a qualified {@code Outer.this} that denotes an enclosing object of the
+   * receiver rather than the receiver itself. When the receiver is a (possibly implicit or
+   * qualified) {@code this} or {@code super}, the receiver is the object that the code around the
+   * invocation runs on or one of its enclosing objects, so a qualified {@code Outer.this} target
+   * denotes the same object at the invocation as at the declaration of the invoked method. This
+   * method retains such a target unadapted, so that it is not mistaken for the receiver. For
+   * example, an initializer of an anonymous class does not construct the {@code Outer.this} that a
+   * method of the anonymous class resets, unless the anonymous class is instantiated during the
+   * construction of that object.
+   *
+   * @param node a method invocation
+   * @return the targets of the {@code @CreatesMustCallFor} annotations of the method that {@code
+   *     node} invokes, viewpoint-adapted to the invocation
+   */
+  private List<JavaExpression> createsMustCallForTargetsAtInvocation(MethodInvocationNode node) {
+    List<JavaExpression> adaptedTargets =
+        CreatesMustCallForToJavaExpression.getCreatesMustCallForExpressionsAtInvocation(
+            node, cmAtf, cmAtf);
+    JavaExpression receiver = JavaExpression.fromNode(node.getTarget().getReceiver());
+    if (!(receiver instanceof ThisReference || receiver instanceof SuperReference)) {
+      return adaptedTargets;
+    }
+    ExecutableElement method = node.getTarget().getMethod();
+    @Nullable TypeElement declaringClass = ElementUtils.enclosingTypeElement(method);
+    MustCallAnnotatedTypeFactory mcAtf = cmAtf.getTypeFactoryOfSubchecker(MustCallChecker.class);
+    List<JavaExpression> result = new ArrayList<>(adaptedTargets.size());
+    for (String targetString :
+        RLCCalledMethodsVisitor.getCreatesMustCallForValues(method, mcAtf, cmAtf)) {
+      JavaExpression target;
+      try {
+        target = StringToJavaExpression.atMethodDecl(targetString, method, checker);
+      } catch (JavaExpressionParseException e) {
+        // Do not issue an error here, because it would be a duplicate.  The call to
+        // getCreatesMustCallForExpressionsAtInvocation above issues it.
+        continue;
+      }
+      if (target instanceof Unknown) {
+        // The call to getCreatesMustCallForExpressionsAtInvocation above issues an error.
+        continue;
+      }
+      boolean isQualifiedOuterThis =
+          target instanceof ThisReference
+              && !Objects.equals(TypesUtils.getTypeElement(target.getType()), declaringClass);
+      if (!isQualifiedOuterThis) {
+        target = target.atMethodInvocation(node);
+      }
+      // ThisReference#equals ignores the type, so compare with areSame.
+      boolean isDuplicate = false;
+      for (JavaExpression previous : result) {
+        if (areSame(target, previous)) {
+          isDuplicate = true;
+          break;
+        }
+      }
+      if (!isDuplicate) {
+        result.add(target);
+      }
+    }
+    return result;
   }
 
   /** The kinds of trees that {@link #classUnderConstruction} searches for. */
