@@ -105,6 +105,23 @@ public class CovariantCast {
         (ViewB<@Untainted Box<? extends @Untainted String>>) v;
   }
 
+  @Covariant(0)
+  interface TaintedBox<@Tainted E extends @Tainted Object> {}
+
+  // The declared lower bound of the type parameter of TaintedBox excludes @Untainted String, so the
+  // covariant type argument of TaintedBox cannot vary.
+  void covariantBoxWithLowerBound(View<@Untainted TaintedBox<@Tainted String>> v) {
+    ViewB<@Untainted TaintedBox<@Tainted String>> b =
+        (ViewB<@Untainted TaintedBox<@Tainted String>>) v;
+  }
+
+  // The value of `v` can be a `ViewB<@Untainted Box<@Untainted String>>`.
+  void unsafeCovariantBox(View<@Untainted Box<@Tainted String>> v) {
+    ViewB<@Untainted Box<@Tainted String>> b =
+        // :: warning: [cast.unsafe]
+        (ViewB<@Untainted Box<@Tainted String>>) v;
+  }
+
   @SuppressWarnings("rawtypes")
   static class Node<T extends Node> {}
 
