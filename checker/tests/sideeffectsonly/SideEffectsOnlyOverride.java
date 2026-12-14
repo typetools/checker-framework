@@ -10,9 +10,15 @@ import org.checkerframework.framework.qual.EnsuresQualifier;
 
 public class SideEffectsOnlyOverride {
 
+  // `inner` is an Inner, which cannot be a Cell.  If it were a Cell, then a call that side-effects
+  // `c.inner` might modify the object that it holds, which might be `c`, and so might change `c.g`.
   static class Cell {
     @Tainted Object g;
-    @Tainted Cell inner;
+    @Tainted Inner inner;
+  }
+
+  static class Inner {
+    @Tainted Object g;
   }
 
   static class Super {

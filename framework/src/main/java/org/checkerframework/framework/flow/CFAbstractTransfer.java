@@ -1043,8 +1043,8 @@ public abstract class CFAbstractTransfer<
    * to a field or an array element of that object, as in {@code a == (b = ((a.count = 0) == 0 ? c :
    * c))}. A write that reassigns a variable, field, or array element does not matter if the object
    * that holds it cannot be the object that the operand evaluated to, because it does not change
-   * that object; nor does a call that side-effects only such locations (see {@link
-   * WrittenLocations#mayModifyObject}).
+   * that object; nor does a call that side-effects only such locations, of primitive or immutable
+   * type (see {@link WrittenLocations#mayModifyObject}).
    *
    * @param node an operand of a comparison, possibly an assignment
    * @return true if the abstract value of {@code node} might not hold for its value when the
@@ -1101,12 +1101,12 @@ public abstract class CFAbstractTransfer<
    * such as the right operand of the comparison if {@code node} is in its left operand; and, if
    * {@code node} is not an assignment, the code in the subexpressions of {@code node}, such as the
    * call to {@code f()} in {@code i + f()} or {@code a[f()]}, except the qualifier of a static
-   * field access, which is evaluated before the field is read. The writes that a candidate performs
-   * itself, such as those of the call in {@code x.g()}, precede its value. So the result omits a
-   * candidate that is {@code node} or the rhs of the innermost assignment because of them only if
-   * they might write a variable, field, or array element that an operand of the candidate reads, as
-   * when the call in {@code x.g()} writes {@code x}: a later evaluation of {@code x.g()} reads
-   * {@code x} again. For example:
+   * field access or static method call, which is evaluated before the field or method reads
+   * anything. The writes that a candidate performs itself, such as those of the call in {@code
+   * x.g()}, precede its value. So the result omits a candidate that is {@code node} or the rhs of
+   * the innermost assignment because of them only if they might write a variable, field, or array
+   * element that an operand of the candidate reads, as when the call in {@code x.g()} writes {@code
+   * x}: a later evaluation of {@code x.g()} reads {@code x} again. For example:
    *
    * <ul>
    *   <li>The result for {@code n = n.next} is just {@code n}, because after the assignment {@code
@@ -1205,14 +1205,22 @@ public abstract class CFAbstractTransfer<
           // If `node` is not an assignment, it is the only candidate, and its subexpressions might
           // write a location after it is read, as in `i + f()` or `a[f()]` where `f()` writes `i`
           // or `a`. Scanning all the subexpressions also includes writes that precede the reads,
-          // which is conservative. A static field access is an exception: its only subexpression
-          // is its qualifier, such as `qualify()` in `qualify().f`, which is evaluated before the
-          // field is read and which `expr` (`C.f`) does not contain, so its writes do not matter.
+          // which is conservative. A static field access or static method call is an exception:
+          // its qualifier, such as `qualify()` in `qualify().f` or `qualify().get()`, is evaluated
+          // before the field or method reads anything, and `expr` (`C.f` or `C.get()`) does not
+          // contain it, so its writes do not matter. The arguments of a static method call do.
           Tree tree = node.getTree();
           if (!(node instanceof AssignmentNode)
               && tree != null
               && !(expr instanceof FieldAccess fa && fa.isStatic())) {
-            tree.accept(locationsWrittenUntilComparison, null);
+            MethodInvocationTree staticCall = staticMethodInvocation(expr, tree);
+            if (staticCall != null) {
+              for (ExpressionTree argument : staticCall.getArguments()) {
+                locationsWrittenUntilComparison.scan(argument, null);
+              }
+            } else {
+              tree.accept(locationsWrittenUntilComparison, null);
+            }
             ownWrites.addOwnWrites(tree);
           }
         }
@@ -1276,6 +1284,30 @@ public abstract class CFAbstractTransfer<
       }
     }
     return expr;
+  }
+
+  /**
+   * Returns the given tree if it is an invocation of a static method and {@code expr}, its
+   * expression, is a call to that method; otherwise returns null. The qualifier of such an
+   * invocation, such as {@code qualify()} in {@code qualify().get()}, is evaluated before the
+   * method reads anything, and {@code expr} ({@code C.get()}) does not contain it.
+   *
+   * @param expr the expression for {@code tree}
+   * @param tree a tree
+   * @return {@code tree} if it is an invocation of a static method that {@code expr} represents, or
+   *     null
+   */
+  private static @Nullable MethodInvocationTree staticMethodInvocation(
+      JavaExpression expr, Tree tree) {
+    if (expr instanceof MethodCall mc
+        && ElementUtils.isStatic(mc.getElement())
+        && tree instanceof MethodInvocationTree methodInvocationTree
+        // `expr` might instead be an implicit conversion of `tree`, such as a call to a boxing
+        // method.
+        && mc.getElement().equals(TreeUtils.elementFromUse(methodInvocationTree))) {
+      return methodInvocationTree;
+    }
+    return null;
   }
 
   /**
@@ -1357,17 +1389,29 @@ public abstract class CFAbstractTransfer<
       rhsTree = TreeUtils.withoutParens(rhsTree);
     }
     // The writes that `rhs` itself performs, such as those of the call in `y = echo(x)`, and, if
-    // `rhs` is a static field access, the writes of its qualifier, such as `qualify()` in `y =
-    // qualify().f`. As in `computeNodesWithValueOf()`, they precede the value of `rhs`, so they
-    // matter for `rhs` only if they change an operand of `rhs` (see
-    // `WrittenLocations.operandMayChange()`). But they follow the evaluation of the receivers and
-    // indices of the targets, so they are added to `written` before the targets are checked.
+    // `rhs` is a static field access or static method call, the writes of its qualifier, such as
+    // `qualify()` in `y = qualify().f` or `y = qualify().get()`. As in `computeNodesWithValueOf()`,
+    // they precede the value of `rhs`, so they matter for `rhs` only if they change an operand of
+    // `rhs` (see `WrittenLocations.operandMayChange()`). But they follow the evaluation of the
+    // receivers and indices of the targets, so they are added to `written` before the targets are
+    // checked.
     WrittenLocations rhsOwnWrites = new WrittenLocations();
-    boolean rhsIsStaticFieldAccess =
-        JavaExpression.fromNode(rhs) instanceof FieldAccess fa && fa.isStatic();
+    JavaExpression rhsExpr = JavaExpression.fromNode(rhs);
+    boolean rhsIsStaticFieldAccess = rhsExpr instanceof FieldAccess fa && fa.isStatic();
+    MethodInvocationTree rhsStaticCall =
+        rhsTree == null ? null : staticMethodInvocation(rhsExpr, rhsTree);
     if (rhsTree != null) {
       // Adds the writes of the subexpressions of `rhsTree`, but not its own writes.
-      rhsTree.accept(rhsIsStaticFieldAccess ? rhsOwnWrites : written, null);
+      if (rhsStaticCall != null) {
+        // The qualifier is evaluated before the arguments, so its writes might change an argument
+        // only as `rhsOwnWrites` accounts for.
+        rhsOwnWrites.scan(rhsStaticCall.getMethodSelect(), null);
+        for (ExpressionTree argument : rhsStaticCall.getArguments()) {
+          written.scan(argument, null);
+        }
+      } else {
+        rhsTree.accept(rhsIsStaticFieldAccess ? rhsOwnWrites : written, null);
+      }
       rhsOwnWrites.addOwnWrites(rhsTree);
     }
     // The string conversion of a `+=` in `chain` (which calls `toString()`) happens after `rhs` is
@@ -1389,7 +1433,7 @@ public abstract class CFAbstractTransfer<
       resultSize++;
     }
     if (rhsTree != null) {
-      if (rhsIsStaticFieldAccess) {
+      if (rhsIsStaticFieldAccess || rhsStaticCall != null) {
         written.scan(rhsTree, null);
       } else {
         written.addOwnWrites(rhsTree);
@@ -1812,20 +1856,19 @@ public abstract class CFAbstractTransfer<
     /**
      * Returns true if a call that side-effects {@code seOnlyExpr} (an expression that a
      * {@code @SideEffectsOnly} annotation lists, viewpoint-adapted to the call) might modify the
-     * object that {@code operand} denotes.
-     *
-     * <p>If {@code seOnlyExpr} designates an object (see {@link
-     * CFAbstractAnalysis#designatesSideEffectedObject}), such as {@code b} for {@code #1} at a call
-     * {@code m(b)}, then the call might modify that object and every object reached through it, so
-     * this method returns true, unless {@code seOnlyExpr} is the null literal (as when the call
-     * passes {@code null}), which denotes no object.
-     *
-     * <p>If {@code seOnlyExpr} is a field or array element that the annotation lists as a location,
-     * or if it has a primitive type, then the call reassigns that location, which modifies only the
-     * object that holds it (see {@link #holderMayBe}), not the object that the location held. As
-     * {@link CFAbstractStore} does, this method also accounts for a write through the location
-     * itself, as to {@code this.box.v} for {@code @SideEffectsOnly("this.box")}, if {@code operand}
-     * reads the location.
+     * object that {@code operand} denotes. Such a call might modify the object that {@code
+     * seOnlyExpr} denotes, and every object reached through it, whether {@code seOnlyExpr}
+     * designates an object or a location (see {@link
+     * CFAbstractAnalysis#designatesSideEffectedObject}), so this method returns true unless {@code
+     * seOnlyExpr} is an access of a field or array element of primitive type or of an immutable
+     * type such as {@code Integer} or {@code String} (see {@link #mayBeMutable}), or is the null
+     * literal (as when the annotation lists a formal parameter and the call passes {@code null}),
+     * which denotes no object. Writing a location of primitive type modifies only the object that
+     * holds it (see {@link #holderMayBe}): no object for a static field, the receiver for an
+     * instance field, and the array for an array element. So does writing a location of immutable
+     * type, because the call cannot modify the object that the location holds. The values of a type
+     * variable such as {@code T extends Integer} are boxed primitives, which are immutable (see
+     * {@link TypesUtils#isUnboxable}).
      *
      * @param seOnlyExpr an expression that a call might side-effect
      * @param operand an expression whose value is an object
@@ -1833,13 +1876,14 @@ public abstract class CFAbstractTransfer<
      *     {@code operand} denotes
      */
     private boolean sideEffectsOnlyMayModify(JavaExpression seOnlyExpr, JavaExpression operand) {
-      TypeKind kind = seOnlyExpr.getType().getKind();
-      if (kind == TypeKind.NULL) {
+      TypeMirror seOnlyType = seOnlyExpr.getType();
+      if (seOnlyType.getKind() == TypeKind.NULL) {
         return false;
-      } else if ((seOnlyExpr instanceof FieldAccess || seOnlyExpr instanceof ArrayAccess)
-          && (kind.isPrimitive() || !analysis.designatesSideEffectedObject(seOnlyExpr))) {
-        return holderMayBe(seOnlyExpr, operand)
-            || (!kind.isPrimitive() && operand.containsSyntacticEqualJavaExpression(seOnlyExpr));
+      } else if (mayBeMutable(seOnlyType)
+          && !TypesUtils.isUnboxable(seOnlyType, analysis.getTypes())) {
+        return true;
+      } else if (seOnlyExpr instanceof FieldAccess || seOnlyExpr instanceof ArrayAccess) {
+        return holderMayBe(seOnlyExpr, operand);
       } else {
         return true;
       }
@@ -2288,14 +2332,14 @@ public abstract class CFAbstractTransfer<
      * changes. An array creation always changes, because each evaluation creates a different array,
      * but the length of a fresh array changes only if its first dimension changes (see {@link
      * #freshArrayLengthMayChange}), and an element of a fresh array changes only if a dimension, an
-     * initializer, or the index changes (see {@link #freshArrayContentsMayChange}). A string
-     * concatenation with an operand whose string conversion calls {@code toString()} on a possibly
-     * mutable object, as in {@code "p" + box}, changes like a method call. A change to the abstract
-     * value of a receiver, index, argument, or operand does not matter (see {@link
-     * #valueMayChange}). If side effects unrefine aliases (see {@link
-     * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), then a write to any field or array
-     * element also changes every expression whose abstract value other code can modify (see {@link
-     * JavaExpression#isModifiableByOtherCode}).
+     * initializer, or the index changes (see {@link #freshArrayContentsMayChange}), unless the
+     * element is a subarray that the creation allocates. A string concatenation with an operand
+     * whose string conversion calls {@code toString()} on a possibly mutable object, as in {@code
+     * "p" + box}, changes like a method call. A change to the abstract value of a receiver, index,
+     * argument, or operand does not matter (see {@link #valueMayChange}). If side effects unrefine
+     * aliases (see {@link GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), then a write to
+     * any field or array element also changes every expression whose abstract value other code can
+     * modify (see {@link JavaExpression#isModifiableByOtherCode}).
      *
      * @param expr an expression
      * @param ignoreOwnLocation true if a write to the location that {@code expr} denotes (if it is
@@ -2377,15 +2421,16 @@ public abstract class CFAbstractTransfer<
         return (!ignoreOwnLocation && mayWriteField(fa)) || valueMayChange(fa.getReceiver(), false);
       } else if (expr instanceof ArrayAccess aa) {
         if (aa.getArray() instanceof ArrayCreation ac) {
-          if (ac.getDimensions().size() > 1) {
-            // The element is a subarray that the creation allocates implicitly, as in
-            // `(new int[1][1])[0]`.  Each evaluation allocates a different subarray.
-            return true;
-          }
           // No code but the creation itself can write an element of a fresh array, so the element
           // is determined by the creation's dimensions and initializers and by the index.  An
           // initializer that is itself an array creation changes (see the `ArrayCreation` case
           // below).
+          if (ac.getDimensions().size() >= 2 && ac.getDimensions().get(1) != null) {
+            // A creation with a second dimension, such as `new int[1][1]`, creates a fresh
+            // subarray as each element on each evaluation.  A creation without one, such as `new
+            // int[1][]`, creates no subarray:  each element is null.
+            return true;
+          }
           return freshArrayContentsMayChange(ac) || valueMayChange(aa.getIndex(), false);
         }
         return (!ignoreOwnLocation && mayWriteArrayElement(aa))
@@ -2439,15 +2484,17 @@ public abstract class CFAbstractTransfer<
 
     /**
      * Returns true if writing these locations might change the length of the array that the given
-     * array creation yields. The length of a fresh array is its first dimension, or the number of
-     * its initializers if it has no dimension. It does not depend on which array the creation
-     * yields, nor on the values of its initializers.
+     * array creation yields. Unlike {@link #valueMayChange}, this method does not consider which
+     * array the creation yields, which differs at each evaluation.
      *
      * @param ac an array creation
      * @return true if writing these locations might change the length of the array that {@code ac}
      *     yields
      */
     private boolean freshArrayLengthMayChange(ArrayCreation ac) {
+      // The length of a fresh array is its first dimension, or the number of its initializers if it
+      // has no dimension.  It does not depend on which array the creation yields, nor on the values
+      // of the initializers.
       JavaExpression dimension = ac.getDimensions().isEmpty() ? null : ac.getDimensions().get(0);
       return dimension != null && valueMayChange(dimension, false);
     }
@@ -2520,25 +2567,46 @@ public abstract class CFAbstractTransfer<
       }
       if (!fa.isFinal()) {
         for (JavaExpression seOnlyExpr : sideEffectsOnlyWrites) {
-          if ((seOnlyExpr instanceof FieldAccess || seOnlyExpr instanceof ArrayAccess)
-              && analysis.designatesSideEffectedObject(seOnlyExpr)) {
-            // The annotation lists an object that the call passes as a field or an array element,
-            // as `holder.box` is for `#1` at a call `m(holder.box)`.  The call might write a field
-            // of that object, but it does not reassign `holder.box`.  (Whether the call changes
-            // the abstract value of the object that `fa` denotes is a separate question; see
-            // `mayChange`.)
-            if (CFAbstractStore.sideEffectedObjectMayContainField(analysis, fa, seOnlyExpr)) {
-              return true;
-            }
-          } else if ((seOnlyExpr instanceof FieldAccess seOnlyField
-                  && mayBeSameField(seOnlyField, fa))
-              || CFAbstractStore.sideEffectsOnlyMayChangeValue(
-                  analysis, fa, Collections.singletonList(seOnlyExpr))) {
+          if (sideEffectsOnlyMayWrite(fa, seOnlyExpr)) {
             return true;
           }
         }
       }
       return false;
+    }
+
+    /**
+     * Returns true if a call that side-effects only the given expression might write the field or
+     * array element that {@code location} denotes.
+     *
+     * <p>If {@code seOnlyExpr} designates a location (see {@link
+     * CFAbstractAnalysis#designatesSideEffectedObject}), the call might reassign that location, and
+     * might write any location that might change the value of an expression that it side-effects
+     * (see {@link CFAbstractStore#sideEffectsOnlyMayChangeValue}). If {@code seOnlyExpr} designates
+     * an object, as {@code h.box} does for {@code #1} at a call {@code touch(h.box)}, the call
+     * might write the fields and elements of that object and of objects reached through it, but not
+     * the location that holds it (see {@link CFAbstractStore#sideEffectedObjectMayHoldLocation}).
+     *
+     * @param location a field access or an array access
+     * @param seOnlyExpr an expression that a call side-effects
+     * @return true if the call might write the location that {@code location} denotes
+     */
+    private boolean sideEffectsOnlyMayWrite(JavaExpression location, JavaExpression seOnlyExpr) {
+      if (analysis.designatesSideEffectedObject(seOnlyExpr)) {
+        return CFAbstractStore.sideEffectedObjectMayHoldLocation(analysis, location, seOnlyExpr);
+      }
+      if (location instanceof FieldAccess fa
+          && seOnlyExpr instanceof FieldAccess seOnlyField
+          && mayBeSameField(seOnlyField, fa)) {
+        return true;
+      }
+      if (location instanceof ArrayAccess aa
+          && seOnlyExpr instanceof ArrayAccess seOnlyElement
+          && mayBeSameElement(seOnlyElement, aa)) {
+        return true;
+      }
+      return CFAbstractStore.sideEffectsOnlyMayChangeValue(
+          analysis, location, Collections.singletonList(seOnlyExpr));
     }
 
     /**
@@ -2572,21 +2640,9 @@ public abstract class CFAbstractTransfer<
         }
       }
       for (JavaExpression seOnlyExpr : sideEffectsOnlyWrites) {
-        if ((seOnlyExpr instanceof FieldAccess || seOnlyExpr instanceof ArrayAccess)
-            && analysis.designatesSideEffectedObject(seOnlyExpr)) {
-          // As in `mayWriteField`, the annotation lists an object that the call passes as a field
-          // or an array element, as `boxes[0]` is for `#1` at a call `m(boxes[0])`.  The call might
-          // write an element of that object, but it does not reassign `boxes[0]`.
-          if (CFAbstractStore.sideEffectedObjectMayContainElement(analysis, aa, seOnlyExpr)) {
-            return true;
-          }
-        } else if ((seOnlyExpr instanceof ArrayAccess seOnlyElement
-                && mayBeSameElement(seOnlyElement, aa))
-            // Unlike `CFAbstractStore`, which does not discard the refinement of `a[i]` after a
-            // call that side-effects only `a[0]`, treat an array access like a written array
-            // element.
-            || CFAbstractStore.sideEffectsOnlyMayChangeValue(
-                analysis, aa, Collections.singletonList(seOnlyExpr))) {
+        // Unlike `CFAbstractStore`, which does not discard the refinement of `a[i]` after a call
+        // that side-effects only `a[0]`, treat an array access like a written array element.
+        if (sideEffectsOnlyMayWrite(aa, seOnlyExpr)) {
           return true;
         }
       }

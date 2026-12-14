@@ -164,12 +164,66 @@ public class SideEffectsOnlyWholeObjectAlias {
     box = new Box();
   }
 
-  // A call that side-effects the field `this.box` reassigns it, but does not modify the object
-  // that it held, which `a` might be.
+  @SideEffectsOnly("this.box")
+  void clearBoxItem() {
+    box.item = null;
+  }
+
+  // A call that side-effects the field `this.box` might reassign it, but it might also modify the
+  // object that it holds, which `a` might be.
   void fieldOfObjectInReassignedField(Box a) {
     if (a.item != null) {
       reassignBox();
+      // :: error: (dereference.of.nullable)
       a.item.toString();
+    }
+    if (a.item != null) {
+      clearBoxItem();
+      // :: error: (dereference.of.nullable)
+      a.item.toString();
+    }
+  }
+
+  // No object is both a Box and an Other.
+  void fieldOfUnrelatedObjectInReassignedField(Other o) {
+    if (o.item != null) {
+      clearBoxItem();
+      o.item.toString();
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static Box touch(@Nullable Box b) {
+    if (b != null) {
+      b.item = null;
+    }
+    return new Box();
+  }
+
+  static class NullableHolder {
+    @Nullable Box box;
+  }
+
+  // A call that side-effects the object that `holder.box` holds does not reassign `holder.box`, so
+  // `holder.box` is the non-null result of the call.
+  void slotOfSideEffectedObject(NullableHolder holder) {
+    if (holder.box == touch(holder.box)) {
+      holder.box.toString();
+    }
+  }
+
+  // The call might modify `holder.box.item`.
+  void fieldOfSideEffectedObject(Holder holder) {
+    if (holder.box.item == touch(holder.box)) {
+      // :: error: (dereference.of.nullable)
+      holder.box.item.toString();
+    }
+  }
+
+  // Likewise for an array element.
+  void elementOfSideEffectedObject(@Nullable Box[] boxes) {
+    if (boxes[0] == touch(boxes[0])) {
+      boxes[0].toString();
     }
   }
 
@@ -202,6 +256,20 @@ public class SideEffectsOnlyWholeObjectAlias {
   void elementOfArrayInFreshArray(@Nullable Object[] a, @Nullable Object[] b) {
     if (a[0] != null) {
       clearElement(new Object[][] {b});
+      // :: error: (dereference.of.nullable)
+      a[0].toString();
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void clearElementOfRow(@Nullable Object[][] rows) {
+    rows[0][0] = null;
+  }
+
+  // The fresh array holds `a`, so the call might change `a[0]`.
+  void elementOfInitializerOfFreshArray(@Nullable Object[] a) {
+    if (a[0] != null) {
+      clearElementOfRow(new @Nullable Object[][] {a});
       // :: error: (dereference.of.nullable)
       a[0].toString();
     }
