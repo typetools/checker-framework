@@ -289,6 +289,66 @@ public abstract class AbstractType {
   }
 
   /**
+   * Returns the supertype of this type that is the class of the parameterized type {@code
+   * superType}, viewed through a bound of this type's intersection upper bound whose view agrees
+   * with the proper type arguments of {@code superType}. Returns null if this type is not a proper
+   * type whose upper bound (see {@link IgnoredAnnotations#upperBoundIfTypeVariable}) is an
+   * intersection type, or if no such bound exists.
+   *
+   * <p>A bound's view agrees with {@code superType} if the type hierarchy accepts the view as a
+   * subtype of {@code superType} with each type argument that is not a proper type replaced by the
+   * view's corresponding type argument. For example, if this type is {@code H extends
+   * NonNullIHolder2<U> & NullableIHolder2<U>}, where {@code NonNullIHolder2<U>} extends {@code
+   * IHolder2<@NonNull U, @NonNull String>} and {@code NullableIHolder2<U>} extends {@code
+   * IHolder2<@Nullable U, @Nullable String>}, and {@code superType} is {@code IHolder2<B, @Nullable
+   * String>} for an inference variable B, then the result is {@code IHolder2<@Nullable U, @Nullable
+   * String>}, from the second bound.
+   *
+   * <p>{@link #asSuper(TypeMirror)} views an intersection type through its first bound of a
+   * subclass of the class of {@code superType}, as javac does. Every such bound gives the same Java
+   * type, but the bounds can differ in their annotations, and the type hierarchy accepts the
+   * intersection type as a subtype of {@code superType} if some bound is one.
+   *
+   * @param superType a parameterized declared type, which need not be a proper type
+   * @return the supertype of this type that is the class of {@code superType}, viewed through a
+   *     bound whose view agrees with the proper type arguments of {@code superType}, or null
+   */
+  public @Nullable AbstractType asSuperThroughAgreeingBound(AbstractType superType) {
+    if (!isProper()) {
+      return null;
+    }
+    AbstractType upperBound = IgnoredAnnotations.upperBoundIfTypeVariable(this);
+    List<AbstractType> superTypeArgs = superType.getTypeArguments();
+    if (upperBound.getTypeKind() != TypeKind.INTERSECTION || superTypeArgs == null) {
+      return null;
+    }
+    AnnotatedDeclaredType superATM = (AnnotatedDeclaredType) superType.getAnnotatedType();
+    TypeHierarchy typeHierarchy = typeFactory.getTypeHierarchy();
+    for (AbstractType bound : upperBound.getIntersectionBounds()) {
+      AbstractType view = bound.asSuper(superType.getJavaType());
+      List<AbstractType> viewTypeArgs = view == null ? null : view.getTypeArguments();
+      if (view == null
+          || view.isRaw()
+          || viewTypeArgs == null
+          || viewTypeArgs.size() != superTypeArgs.size()) {
+        continue;
+      }
+      AnnotatedDeclaredType properSuperATM = superATM.deepCopy();
+      List<AnnotatedTypeMirror> args = new ArrayList<>(properSuperATM.getTypeArguments());
+      for (int i = 0; i < args.size(); i++) {
+        if (!superTypeArgs.get(i).isProper()) {
+          args.set(i, viewTypeArgs.get(i).getAnnotatedType());
+        }
+      }
+      properSuperATM.setTypeArguments(args);
+      if (typeHierarchy.isSubtype(view.getAnnotatedType(), properSuperATM)) {
+        return view;
+      }
+    }
+    return null;
+  }
+
+  /**
    * If this {@link AbstractType} is a functional interface type, then {@code functionType} is its
    * function type. Otherwise, {@code functionType} is null. Initialized by {@link
    * #getFunctionType()}.
