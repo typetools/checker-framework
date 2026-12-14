@@ -329,8 +329,8 @@ final class IgnoredAnnotations {
    * covariant type argument by subtyping, which compares the covariant type arguments nested in it
    * by subtyping too; it compares the other type arguments nested in it for equality.
    *
-   * <p>If array component types are covariant (the {@code -AinvariantArrays} command-line option
-   * is not given), then the type hierarchy compares the component type of a covariant array type
+   * <p>If array component types are covariant (the {@code -AinvariantArrays} command-line option is
+   * not given), then the type hierarchy compares the component type of a covariant array type
    * argument by subtyping too. So this method also adds the component types of such an array,
    * nested to any depth, and recursively the covariant type arguments of the innermost component
    * type if it is a declared type.
@@ -1613,8 +1613,9 @@ final class IgnoredAnnotations {
    * annotations of its bounds, but a wildcard is never an ignored position: an ignored position
    * holds the instantiation of an inference variable, and an instantiation is never a wildcard. (In
    * case one is, {@link #apply} replaces the annotations of wildcards before those of other
-   * positions, so a bound that gets a replacement of its own ends with it.) Replacing an annotation of a type variable also replaces the annotations of its bounds, but
-   * {@link #allCorrespondingPositionsMatch} never visits the bounds of a type variable.
+   * positions, so a bound that gets a replacement of its own ends with it.) Replacing an annotation
+   * of a type variable also replaces the annotations of its bounds, but {@link
+   * #allCorrespondingPositionsMatch} never visits the bounds of a type variable.
    *
    * <p>There are two kinds of replacement:
    *

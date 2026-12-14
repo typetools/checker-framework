@@ -391,8 +391,7 @@ public class Typing extends TypeConstraint {
    *
    * <p>For multidimensional arrays, it does the same at each pair of corresponding component types
    * that are themselves arrays: for example, if the origin of {@code S} is {@code B[][]}, then it
-   * adds the qualifiers of the innermost component type of {@code T} as a lower bound of {@code
-   * B}.
+   * adds the qualifiers of the innermost component type of {@code T} as a lower bound of {@code B}.
    *
    * <p>An instantiation that ignores annotations, such as the one that the use {@code Box<@NonNull
    * B>} gives a variable B, can make an array type such as {@code B[]} proper before this
@@ -494,9 +493,8 @@ public class Typing extends TypeConstraint {
    * of those of {@code sub} at each corresponding position: at the types themselves and,
    * recursively, at corresponding array component types, type arguments, and wildcard upper bounds.
    * It relates no wildcard lower bounds, which the type hierarchy's equality check ignores.
-   * Together with the subtype constraint
-   * {@code sub <: sup}, which relates the qualifiers in the other direction, this requires the
-   * qualifiers at each position to be equal.
+   * Together with the subtype constraint {@code sub <: sup}, which relates the qualifiers in the
+   * other direction, this requires the qualifiers at each position to be equal.
    *
    * <p>At each position, this method adds to {@code set} a {@link Kind#QUALIFIER_SUBTYPE}
    * constraint from each qualifier of {@code sup} to each qualifier of {@code sub} in the same
