@@ -105,6 +105,31 @@ public class AssignmentInComparison {
     }
   }
 
+  // The condition of the conditional expression is a comparison, but the right operand of the outer
+  // comparison still reassigns `arr` after the left operand reads `arr.length`.
+  void otherOperandReassignsComparedSequenceNestedComparison(Object p, Object q) {
+    int i;
+    if ((p == q ? arr.length : arr.length) > (i = clearArr())) {
+      // :: error: [array.access.unsafe.high.range]
+      int value = arr[i];
+    }
+  }
+
+  void otherOperandReassignsComparedSequenceSimpleCondition(boolean flag) {
+    int i;
+    if ((flag ? arr.length : arr.length) > (i = clearArr())) {
+      // :: error: [array.access.unsafe.high.range]
+      int value = arr[i];
+    }
+  }
+
+  void nestedComparisonUnchangedSequence(Object p, Object q, @NonNegative int j) {
+    int i;
+    if ((p == q ? arr.length : arr.length) > (i = j)) {
+      int value = arr[i];
+    }
+  }
+
   // The right operand reassigns `limit`.  The compared value of `limit` is `a.length`, and the
   // right operand does not reassign `a`, so `i < a.length` does hold.
   static void otherOperandReassignsLargerOperand(int[] a, @NonNegative int i) {
@@ -263,6 +288,17 @@ public class AssignmentInComparison {
     int copy;
     if (limit > (copy = (int) f)) {
       @LessThan("limit") int x = copy;
+    }
+  }
+
+  // `d` holds the value after rounding `n` to a float, which is the compared value.  `n` does not.
+  static void doubleTargetOfRoundedIntUpperBound(int[] a, int n) {
+    double d;
+    float f;
+    if (a.length > (d = (f = n))) {
+      @LTEqLengthOf("a") int x = (int) d;
+      // :: error: [assignment]
+      @LTLengthOf("a") int y = n;
     }
   }
 
@@ -473,6 +509,31 @@ public class AssignmentInComparison {
     sink(a = new int[i + 1], a[i], i = 0);
   }
 
+  static class Holder {
+    int[][] a = new int[0][0];
+    @NonNegative int zero = 0;
+  }
+
+  // The assignment stores the new array into the old `h.a`, but the second dimension reassigns
+  // `h`, so afterward `h.a` is `other.a`, which might be shorter.
+  static int arrayDimensionTargetReceiverReassigned(
+      Holder h, Holder other, @NonNegative int i, int j) {
+    h.a = new int[(j = i) + 1][(h = other).zero];
+    // :: error: [array.access.unsafe.high]
+    int[] x = h.a[j];
+    // :: error: [array.access.unsafe.high]
+    int[] y = h.a[i];
+    return 0;
+  }
+
+  // Nothing in the right-hand side reassigns `h`.
+  static int arrayDimensionTargetReceiverNotReassigned(Holder h, @NonNegative int i, int j) {
+    h.a = new int[(j = i) + 1][h.zero];
+    int[] x = h.a[j];
+    int[] y = h.a[i];
+    return 0;
+  }
+
   @IntVal(1) int incrementF() {
     f++;
     return 1;
@@ -484,5 +545,14 @@ public class AssignmentInComparison {
     int[] a = new int[this.f + incrementF()];
     // :: error: [array.access.unsafe.high]
     int x = a[this.f];
+  }
+
+  // `incrementF()`, in the second dimension, changes `this.f` after it is read for the first
+  // dimension.  If `this.f` is 0 before the statement, then afterward `this.f` is 1 and `a.length`
+  // is 0.
+  void arrayDimensionChangedByLaterDimension() {
+    int[][] a = new int[this.f][incrementF()];
+    // :: error: [assignment]
+    @LTEqLengthOf("a") int x = this.f;
   }
 }

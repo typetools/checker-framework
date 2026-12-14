@@ -251,9 +251,9 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
    * value that a conversion in {@code node} rounds to a floating-point type, such as {@code i} in
    * {@code (f = i) > 0} (see {@link #integralValueRoundedToFloatingPoint}). {@link
    * #nodesWithValueOf} omits that value, because the conversion might change it. But rounding is
-   * monotonic and does not change -1, 0, or 1, so a lower bound of -1, 0, or 1 that the rounded value
-   * satisfies holds for the integral value too. For example, if {@code (float) i > 0}, then {@code i
-   * > 0}, because if {@code i <= 0}, then {@code (float) i <= (float) 0}, which is 0.
+   * monotonic and does not change -1, 0, or 1, so a lower bound of -1, 0, or 1 that the rounded
+   * value satisfies holds for the integral value too. For example, if {@code (float) i > 0}, then
+   * {@code i > 0}, because if {@code i <= 0}, then {@code (float) i <= (float) 0}, which is 0.
    *
    * @param store the store to modify
    * @param node a node in an operand of a comparison
@@ -277,8 +277,8 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
    * Returns the integral value that a conversion in {@code operand} rounds to a floating-point
    * type, or null if there is none. Looks through assignments, value-preserving casts (see {@link
    * #isValuePreservingCast}), and conversions between floating-point types. For example, returns
-   * {@code i} for {@code f = i} and for {@code d = (f = i)}, if {@code d} is a {@code double}, {@code
-   * f} is a {@code float}, and {@code i} is an {@code int}.
+   * {@code i} for {@code f = i} and for {@code d = (f = i)}, if {@code d} is a {@code double},
+   * {@code f} is a {@code float}, and {@code i} is an {@code int}.
    *
    * @param operand a node in an operand of a comparison
    * @return the integral operand of a conversion to a floating-point type whose result {@code

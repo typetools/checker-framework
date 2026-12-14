@@ -6,6 +6,7 @@ import org.checkerframework.checker.nullness.qual.KeyFor;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Pure;
+import org.checkerframework.dataflow.qual.SideEffectFree;
 
 // A comparison of an assignment refines only the sides that have the assigned value afterward.
 public class AssignmentInComparison {
@@ -228,6 +229,39 @@ public class AssignmentInComparison {
     // After the assignment, `global.next` is a field of a different object.
     // :: error: [dereference.of.nullable]
     global.next.toString();
+  }
+
+  static class Cell {
+    @Nullable Cell next;
+
+    // Not side-effect-free.
+    Cell() {}
+
+    @SideEffectFree
+    Cell(int unused) {}
+  }
+
+  static @Nullable Cell cell;
+
+  // A constructor that is not side-effect-free might reassign `cell`, as through a static field or
+  // an alias, so after the assignment `cell.next` might be a field of a different object.  This is
+  // conservative:  this constructor writes nothing, but its declaration does not say so.
+  static void objectCreationMightRelocateTarget() {
+    if (cell == null) {
+      return;
+    }
+    cell.next = new Cell();
+    // :: error: [dereference.of.nullable]
+    cell.next.toString();
+  }
+
+  // A side-effect-free constructor does not reassign `cell`.
+  static void sideEffectFreeObjectCreationKeepsTarget() {
+    if (cell == null) {
+      return;
+    }
+    cell.next = new Cell(0);
+    cell.next.toString();
   }
 
   // If `p.next` is `p`, then the assignment stores `v` into `p.next`, after which `p.next.next`
@@ -533,6 +567,14 @@ public class AssignmentInComparison {
       @Nullable Object[] a, @Nullable Object[] b) {
     if (a[0] == nonNull(b[(byte) 1] = null)) {
       a[0].toString();
+    }
+  }
+
+  // The read index `0 + 0` is a constant expression whose value is 0.
+  void arrayAssignmentAtDifferentCastIndexReadAtConstantExpression(
+      @Nullable Object[] a, @Nullable Object[] b) {
+    if (a[0 + 0] == nonNull(b[(byte) 1] = null)) {
+      a[0 + 0].toString();
     }
   }
 
