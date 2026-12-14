@@ -1925,7 +1925,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (classpathClassCache.containsKey(declaration)) {
       return classpathClassCache.get(declaration);
     }
-    Class<?> clazz = loadClass(qualifiedStubBinaryName(declaration));
+    Class<?> clazz;
+    try {
+      clazz = loadClass(qualifiedStubBinaryName(declaration));
+    } catch (ClassFormatError e) {
+      // The class file cannot be read, such as because its version is too new for this JVM, so
+      // the stub declaration has no usable counterpart.
+      clazz = null;
+    }
     if (clazz != null && !isDeclaredAs(clazz, declaration)) {
       clazz = null;
     }
@@ -2654,11 +2661,16 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * Finds the {@link Class} corresponding to a name.
    *
+   * <p>A class whose class file cannot be read is not treated as absent: this method throws, so
+   * that, for example, an unreadable superclass is not mistaken for an absent one, which would let
+   * a member type search skip it.
+   *
    * @param className a class name
    * @return the {@link Class} object corresponding to {@code className}, or null if none is found,
-   *     its class file cannot be read (such as because its version is too new for this JVM), a
-   *     class that it depends on is not found or is incompatible with it, or the class loader
+   *     a class that it depends on is not found or is incompatible with it, or the class loader
    *     refuses to load it
+   * @throws ClassFormatError if the class file of {@code className} cannot be read, such as because
+   *     its version is too new for this JVM
    */
   private static @Nullable Class<?> loadClass(@ClassGetName String className) {
     assert className != null;
@@ -2667,7 +2679,6 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     } catch (ClassNotFoundException
         | NoClassDefFoundError
         | IncompatibleClassChangeError
-        | ClassFormatError
         | SecurityException e) {
       return null;
     }
