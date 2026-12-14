@@ -242,42 +242,71 @@ public class AccumulationTransfer
    * <p>A postcondition is about the values of the receiver and arguments when the method was
    * invoked, but every other part of it, such as a field access, is evaluated when the method
    * returns, after the arguments have been evaluated. Therefore, this implementation returns true
-   * if an argument of the invocation contains an assignment that might change the value of the
-   * receiver or of an argument, and that might change the value of {@code expr}. For example, in
+   * if {@code expr} contains the receiver or an argument, and an argument that is evaluated after
+   * that receiver or argument contains an assignment that might change its value. For example, in
    * {@code r.b(r = s)}, a postcondition about {@code this} describes the original value of {@code
    * r}; and in {@code ensureB(r, r = s)}, a postcondition about {@code #1} describes the original
-   * value of {@code r}. By contrast, in {@code h.b(h.f = s)}, a postcondition about {@code this.f}
-   * describes the value of {@code h.f} when {@code b} returns, which is the value of {@code s}.
-   * Like {@link #mightHaveBeenReassigned}, this method does not consider whether a method
-   * invocation in an argument might change the value of a field.
+   * value of {@code r}. By contrast, in {@code ensureB(r = s, r)}, a postcondition about {@code #2}
+   * describes the value of {@code r} after the assignment, which {@code r} still denotes; and in
+   * {@code h.b(h.f = s)}, a postcondition about {@code this.f} describes the value of {@code h.f}
+   * when {@code b} returns, which is the value of {@code s}. An assignment to a receiver or
+   * argument that {@code expr} does not contain is irrelevant, as {@code r = t} is to a
+   * postcondition about {@code this.f} in {@code h.b(r, r = t)}. Like {@link
+   * #mightHaveBeenReassigned}, this method does not consider whether a method invocation in an
+   * argument might change the value of a field.
    */
   @Override
   protected boolean postconditionExpressionMightHaveBeenReassigned(
       JavaExpression expr, @Nullable ExpressionTree invocationTree) {
     List<? extends ExpressionTree> arguments;
-    // The expressions whose values, at the time of the invocation, the postcondition can refer to.
-    List<ExpressionTree> captured = new ArrayList<>();
+    ExpressionTree receiver;
     if (invocationTree instanceof MethodInvocationTree invocation) {
       arguments = invocation.getArguments();
-      ExpressionTree receiver = TreeUtils.getReceiverTree(invocation.getMethodSelect());
-      if (receiver != null) {
-        captured.add(receiver);
-      }
+      receiver = TreeUtils.getReceiverTree(invocation.getMethodSelect());
     } else if (invocationTree instanceof NewClassTree newClass) {
       arguments = newClass.getArguments();
+      receiver = null;
     } else {
       return false;
     }
     if (!atypeFactory.mightAssignTo(expr, arguments)) {
       return false;
     }
-    captured.addAll(arguments);
-    for (ExpressionTree capturedTree : captured) {
-      if (atypeFactory.mightAssignTo(JavaExpression.fromTree(capturedTree), arguments)) {
+    // The receiver is evaluated before every argument.
+    if (receiver != null && capturedValueMightChange(expr, receiver, arguments)) {
+      return true;
+    }
+    // The value of an argument is captured when its evaluation completes, before the later
+    // arguments are evaluated.
+    for (int i = 0; i < arguments.size(); i++) {
+      if (capturedValueMightChange(
+          expr, arguments.get(i), arguments.subList(i + 1, arguments.size()))) {
         return true;
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if {@code expr} contains the expression {@code capturedTree} and evaluating {@code
+   * laterTrees} might change the value of {@code capturedTree}.
+   *
+   * @param expr a postcondition's expression, viewpoint-adapted to the call site
+   * @param capturedTree the receiver or an argument of an invocation
+   * @param laterTrees the arguments of the invocation that are evaluated after {@code capturedTree}
+   * @return true if {@code expr} contains {@code capturedTree} and evaluating {@code laterTrees}
+   *     might change its value
+   */
+  private boolean capturedValueMightChange(
+      JavaExpression expr,
+      ExpressionTree capturedTree,
+      List<? extends ExpressionTree> laterTrees) {
+    if (laterTrees.isEmpty()) {
+      return false;
+    }
+    JavaExpression captured = JavaExpression.fromTree(capturedTree);
+    return expr.containsSyntacticEqualJavaExpression(captured)
+        && atypeFactory.mightAssignTo(captured, laterTrees);
   }
 
   /**
