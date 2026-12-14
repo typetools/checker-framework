@@ -720,7 +720,18 @@ public class AccumulationTransfer
           if (accumulatedValues != null) {
             valuesAsList = CollectionsP.concatenate(valuesAsList, accumulatedValues);
           }
-          store.replaceValue(target, atypeFactory.accumulateIntoPredicate(anno, valuesAsList));
+          AnnotationMirror newPredicate = atypeFactory.accumulateIntoPredicate(anno, valuesAsList);
+          if (target.isDeterministic(atypeFactory)) {
+            store.replaceValue(target, newPredicate);
+          } else {
+            // replaceValue would clear the estimate but then decline to insert the new one, for a
+            // nondeterministic expression such as an invocation of a method that is not
+            // deterministic.  The store has an estimate for it only because a postcondition,
+            // which describes the same evaluation of the expression, permitted nondeterminism.
+            // Replacing that estimate does not extend it to other evaluations.
+            store.clearValue(target);
+            store.insertValuePermitNondeterministic(target, newPredicate);
+          }
           return;
         }
       }

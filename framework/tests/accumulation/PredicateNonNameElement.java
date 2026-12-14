@@ -1,6 +1,7 @@
 // Test case for subtyping between a predicate and an accumulator whose elements are not names.
 // Such an element is an atom, not predicate syntax.
 
+import org.checkerframework.common.returnsreceiver.qual.*;
 import org.checkerframework.framework.testchecker.testaccumulation.qual.*;
 
 public class PredicateNonNameElement {
@@ -57,5 +58,18 @@ public class PredicateNonNameElement {
     // y does not establish that the atom "a && b" has been accumulated.
     // :: error: argument
     requiresAAndB(z);
+  }
+
+  interface FluentWithPredicateReturn {
+    @This @TestAccumulationPredicate("c") FluentWithPredicateReturn id();
+  }
+
+  static void requiresAOrBPredicate(@TestAccumulationPredicate("a || b") Object x) {}
+
+  void fluentResultOmitsAtom(@TestAccumulation("a || b") FluentWithPredicateReturn r) {
+    // The type of r.id() combines the declared return type "c" with the type of r, which has
+    // accumulated the atom "a || b" but neither a nor b.  The atom is not predicate syntax.
+    // :: error: argument
+    requiresAOrBPredicate(r.id());
   }
 }
