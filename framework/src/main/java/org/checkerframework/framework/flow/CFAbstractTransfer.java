@@ -82,6 +82,7 @@ import org.checkerframework.dataflow.cfg.node.StringConversionNode;
 import org.checkerframework.dataflow.cfg.node.SwitchExpressionNode;
 import org.checkerframework.dataflow.cfg.node.TernaryExpressionNode;
 import org.checkerframework.dataflow.cfg.node.ThisNode;
+import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.cfg.node.VariableDeclarationNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.ArrayAccess;
@@ -1057,10 +1058,23 @@ public abstract class CFAbstractTransfer<
     analysis.clearRootDependentCachesIfRootChanged();
     Boolean result = analysis.abstractValueMayChangeBeforeComparisonCache.get(node);
     if (result == null) {
+      // The value of an assignment or a cast is the object that its operand evaluated to.  The
+      // writes after that evaluation include the write of the assignment itself, as in `(p.marker =
+      // a) == b`, which might modify the object that `a` denotes if `p` might be that object.
+      Node source = node;
+      while (true) {
+        if (source instanceof AssignmentNode assignment) {
+          source = assignment.getExpression();
+        } else if (source instanceof TypeCastNode cast) {
+          source = cast.getOperand();
+        } else {
+          break;
+        }
+      }
       result =
           mayBeMutable(node.getType())
-              && locationsWrittenUntilComparison(node)
-                  .mayModifyObject(JavaExpression.fromNode(node));
+              && locationsWrittenUntilComparison(source)
+                  .mayModifyObject(JavaExpression.fromNode(source));
       analysis.abstractValueMayChangeBeforeComparisonCache.put(node, result);
     }
     return result;

@@ -138,6 +138,20 @@ class AssignmentInComparison {
     }
   }
 
+  static class MarkedList extends ArrayList<String> {
+    Object marker = "";
+  }
+
+  // The assignment in the left operand writes a field of `p` after it reads `a`, and `p` might be
+  // the list that `a` denotes.
+  void fieldWriteByAssignmentInLeftOperand(
+      @NonEmpty List<String> a, MarkedList p, List<String> b) {
+    if ((p.marker = a) == b) {
+      // :: error: [assignment]
+      @NonEmpty List<String> m = b;
+    }
+  }
+
   static String note = "";
 
   @SideEffectsOnly("AssignmentInComparison.note")
