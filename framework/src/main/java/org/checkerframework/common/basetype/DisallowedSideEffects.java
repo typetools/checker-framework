@@ -665,11 +665,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // method that runs, such as an unannotated `next()` that the iterator's class inherits
           // from a superclass that does not implement `Iterator`.  No override check relates it to
           // `Iterator.next()`, so its own (unknown) contract is used.
+          // First, prefer a contract other than `Iterator`'s that a supertype of the substituted
+          // iterator type declares.  The declared return type of `iterator()` might be a type
+          // variable whose bound does not reveal that contract, as for `I` in `Source<I extends
+          // Iterator<Object>>` when the iterator's type is `Source<Both>`.
+          ExecutableElement substitutedElem =
+              supertypeMethodWithSideEffectsOnly(iteratorType, iteratorMethodName);
           ExecutableElement declaredElem =
-              ElementUtils.resolveNoArgumentCall(
-                  iteratorMethod.getReturnType(),
-                  iteratorMethodName,
-                  checker.getProcessingEnvironment());
+              substitutedElem != null
+                  ? substitutedElem
+                  : ElementUtils.resolveNoArgumentCall(
+                      iteratorMethod.getReturnType(),
+                      iteratorMethodName,
+                      checker.getProcessingEnvironment());
           iteratorElem =
               declaredElem != null && hasSideEffectContract(declaredElem)
                   ? declaredElem
@@ -709,6 +717,27 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     that is named {@code methodName}, takes no arguments, and modifies nothing
    */
   protected boolean someSupertypeMethodModifiesNothing(TypeMirror type, String methodName) {
+    for (ExecutableElement m : supertypeMethods(type, methodName)) {
+      if (modifiesNothing(m)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the public or protected instance methods that some supertype of {@code type} (including
+   * {@code type} itself) declares, that are named {@code methodName}, and that take no arguments. A
+   * method declared in a subtype of {@code type} that takes no arguments and is named {@code
+   * methodName} overrides every such method.
+   *
+   * @param type a type
+   * @param methodName the name of a method
+   * @return the public or protected instance methods of the supertypes of {@code type} that are
+   *     named {@code methodName} and take no arguments, starting with those of the most specific
+   *     types
+   */
+  protected List<ExecutableElement> supertypeMethods(TypeMirror type, String methodName) {
     ProcessingEnvironment env = checker.getProcessingEnvironment();
     TypeMirror upperBound = TypesUtils.upperBoundForMemberLookup(type);
     List<TypeMirror> bounds = new ArrayList<>();
@@ -717,6 +746,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     } else {
       bounds.add(upperBound);
     }
+    List<ExecutableElement> result = new ArrayList<>();
     for (TypeMirror bound : bounds) {
       if (bound.getKind() != TypeKind.DECLARED) {
         continue;
@@ -729,13 +759,42 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               && m.getParameters().isEmpty()
               && !modifiers.contains(Modifier.STATIC)
               && (modifiers.contains(Modifier.PUBLIC) || modifiers.contains(Modifier.PROTECTED))
-              && modifiesNothing(m)) {
-            return true;
+              && !result.contains(m)) {
+            result.add(m);
           }
         }
       }
     }
-    return false;
+    return result;
+  }
+
+  /**
+   * Returns a method that some supertype of {@code type} declares, as {@link #supertypeMethods}
+   * finds it, to which a {@link SideEffectsOnly} annotation of a method other than a method of
+   * {@code java.util.Iterator} applies. Returns null if there is none.
+   *
+   * @param type a type
+   * @param methodName the name of a method
+   * @return a method of a supertype of {@code type} to which a {@code SideEffectsOnly} annotation
+   *     of a method other than a method of {@code java.util.Iterator} applies, or null
+   */
+  protected @Nullable ExecutableElement supertypeMethodWithSideEffectsOnly(
+      TypeMirror type, String methodName) {
+    for (ExecutableElement m : supertypeMethods(type, methodName)) {
+      Map<ExecutableElement, List<String>> seOnlyMap =
+          checker.getTypeFactory().getSideEffectsOnlyExpressionMap(m);
+      if (seOnlyMap == null) {
+        continue;
+      }
+      for (ExecutableElement annotated : seOnlyMap.keySet()) {
+        TypeElement declaringType = ElementUtils.enclosingTypeElement(annotated);
+        if (declaringType != null
+            && !declaringType.getQualifiedName().contentEquals("java.util.Iterator")) {
+          return m;
+        }
+      }
+    }
+    return null;
   }
 
   /**
