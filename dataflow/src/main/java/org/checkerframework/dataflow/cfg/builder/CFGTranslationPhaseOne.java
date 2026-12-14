@@ -1945,13 +1945,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       handleArtificialTree(hasNextCall);
 
       // The iterator is null only if iterator() returned null, and in that case the first call to
-      // hasNext() throws NullPointerException.  Later calls cannot throw NullPointerException, but
-      // the CFG has a single node for every call to hasNext(), so it treats every call as possibly
-      // throwing it.  That loses no precision in the stores that dataflow analysis computes:
-      // every call already has a RuntimeException edge, whose store is the same.  A client that
-      // examines the exception types of edges, such as the Resource Leak Checker when its
-      // -AresourceLeakIgnoredExceptions option does not ignore NullPointerException, sees the
-      // NullPointerException edge of a later call too, which over-approximates.
+      // hasNext() throws NullPointerException.  The edge is kept because the CFG builder does not
+      // know whether iterator() can return null:  it treats the result of iterator() like the
+      // result of any other method invocation in source code, such as `getList().size()`, whose
+      // dereference also has a NullPointerException edge.  Later calls cannot throw
+      // NullPointerException, but the CFG has a single node for every call to hasNext(), so it
+      // treats every call as possibly throwing it.  A client that examines the exception types of
+      // edges sees this edge.  For example, the Resource Leak Checker, when its
+      // -AresourceLeakIgnoredExceptions option does not ignore NullPointerException, may report
+      // a resource that is open across the loop as leaked along this edge, even if iterator()
+      // never returns null.  That is the same over-approximation that it makes for a source-code
+      // dereference of a method's result.
       extendWithArtificialCall(hasNextCall, iteratorReceiverNode, NullReceiver.THROWS);
       extendWithExtendedNode(new ConditionalJump(loopEntry, loopExit));
 
