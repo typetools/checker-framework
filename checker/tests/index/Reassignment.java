@@ -777,6 +777,17 @@ public class Reassignment {
     }
   }
 
+  // An operand of an equality test reassigns `a`, which the SameLen type of the other operand `c`
+  // names.  That name is about the old `a`, but the equality still proves that `c` and `b`, the new
+  // value of `a`, are the same array.
+  void equalityKeepsSameLenProvedByComparison(int[] a, int[] b, int[] c) {
+    if (a == c) {
+      if (c == (a = b)) {
+        int @SameLen("c") [] x = b;
+      }
+    }
+  }
+
   static final int ONE = 1;
 
   // The argument `value = ONE` of an annotation in an operand of an equality test is not an
