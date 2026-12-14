@@ -25,6 +25,7 @@ import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
 import com.sun.source.util.TreeScanner;
 import com.sun.tools.javac.code.Symbol;
+import com.sun.tools.javac.code.Type;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -40,6 +41,7 @@ import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
+import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
@@ -189,6 +191,24 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected final boolean assumePureGetters;
 
   /**
+   * The constructor being checked, or null if the code being checked is not a constructor. Within a
+   * constructor, {@code this} is an object that did not exist when the constructor's arguments were
+   * evaluated.
+   */
+  private final @Nullable ExecutableElement constructorBeingChecked;
+
+  /**
+   * The class of the object that {@code this} denotes in the code being checked, or null if it is
+   * not known. It is null if the code is static, or if the class has an enclosing instance, whose
+   * {@code this} might be written as a {@link ThisReference} too.
+   *
+   * <p>The type of a {@link ThisReference} need not be this class. For example, for an unqualified
+   * use {@code next} of a field that a superclass {@code Base} declares, the {@link ThisReference}
+   * has type {@code Base}; see {@link #receiverType}.
+   */
+  private @Nullable TypeElement thisClass = null;
+
+  /**
    * Creates a new DisallowedSideEffects.
    *
    * @param sideEffectsOnlyExpressions the arguments/values of the {@link SideEffectsOnly}
@@ -239,6 +259,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       boolean assumeSideEffectFree,
       boolean assumePureGetters,
       @Nullable ExecutableElement constructorBeingChecked) {
+    this.constructorBeingChecked = constructorBeingChecked;
     this.sideEffectsOnlyExpressionsFromAnnotation =
         CollectionsP.mapList(
             seOnlyExpression ->
@@ -382,6 +403,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             assumeSideEffectFree,
             assumePureGetters,
             constructorElt);
+    scanner.thisClass = thisClassOf(statement);
     if (explicitCall == null) {
       scanner.checkImplicitSuperCall(methodTree, constructorElt);
     }
@@ -463,8 +485,37 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             checker,
             assumeSideEffectFree,
             assumePureGetters);
+    scanner.thisClass = thisClassOf(statement);
     scanner.scan(statement, null);
     scanner.report(methodName);
+  }
+
+  /**
+   * Returns the class of the object that {@code this} denotes in the given code, if it is known, in
+   * the sense of {@link #thisClass}.
+   *
+   * @param statement a method body or the body of a lambda
+   * @return the class of {@code this} in {@code statement}, or null if it is not known
+   */
+  private static @Nullable TypeElement thisClassOf(TreePath statement) {
+    MethodTree method = TreePathUtil.enclosingMethod(statement);
+    if (method == null || method.getModifiers().getFlags().contains(Modifier.STATIC)) {
+      return null;
+    }
+    ClassTree classTree = TreePathUtil.enclosingClass(statement);
+    if (classTree == null) {
+      return null;
+    }
+    TypeElement classElt = TreeUtils.elementFromDeclaration(classTree);
+    if (classElt == null) {
+      return null;
+    }
+    NestingKind nesting = classElt.getNestingKind();
+    if (!(nesting == NestingKind.TOP_LEVEL || nesting == NestingKind.MEMBER)
+        || TypesUtils.hasEnclosingType(classElt.asType())) {
+      return null;
+    }
+    return classElt;
   }
 
   /**
@@ -1381,10 +1432,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * object. For example, after {@code Node alias = p;}, assigning to {@code alias.next} changes
    * which object {@code p.next} denotes; and if formal parameters {@code p} and {@code q} are the
    * same object, assigning to {@code q.next} does too. Therefore, {@code target} might be any field
-   * access of the same field, or any array access, within {@code objectExpr}. The exception is a
-   * {@code target} that is part of an object that the code being checked created, in the sense of
-   * {@link #isPartOfFreshlyAllocated}: that object is not reached through {@code objectExpr} on
-   * entry.
+   * access of the same field, or any array access, within {@code objectExpr}, unless the receivers
+   * or arrays have types that no object can have both of, such as {@code String[]} and {@code
+   * Node[]}, or unless the receivers are the object that the constructor being checked creates and
+   * a formal parameter of that constructor that it does not reassign. Likewise, {@code target} is
+   * not an array access whose index is a literal that differs from the index of an array access
+   * within {@code objectExpr}, as {@code a[0]} differs from {@code a[1]}. The exception is a {@code
+   * target} that is part of an object that the code being checked created, in the sense of {@link
+   * #isPartOfFreshlyAllocated}: that object is not reached through {@code objectExpr} on entry.
    *
    * <p>If {@code objectExpr} is or contains a method call as a receiver, any {@code target} might
    * change which object it denotes, because the method might read the state that {@code target}
@@ -1419,7 +1474,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       resolved = fields;
     }
     if (resolved.containsAsReceiver(checker.getTypeFactory(), target)
-        && !(strictlyWithin && resolved.syntacticEquals(target))) {
+        && !(strictlyWithin && resolved.syntacticEquals(target))
+        // `ThisReference.syntacticEquals` ignores types, so `Outer.this.next` is syntactically
+        // equal to `this.next`.  If the two `this` cannot be the same object, the field-by-field
+        // comparison below decides.
+        && !haveIncompatibleThisRoots(resolved, target)) {
       return true;
     }
     // A field or element of an object that the code being checked created is not reached through
@@ -1454,10 +1513,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         continue;
       }
       if (e instanceof FieldAccess fieldAccess && target instanceof FieldAccess targetAccess) {
-        if (fieldAccess.getField().equals(targetAccess.getField())) {
+        if (fieldAccess.getField().equals(targetAccess.getField())
+            && (fieldAccess.isStatic()
+                || targetAccess.isStatic()
+                || mightBeSameReceiver(fieldAccess.getReceiver(), targetAccess.getReceiver()))) {
           return true;
         }
-      } else if (e instanceof ArrayAccess && target instanceof ArrayAccess) {
+      } else if (e instanceof ArrayAccess arrayAccess
+          && target instanceof ArrayAccess targetAccess
+          // This also excludes a target that is an element of a primitive array, when `e` is a
+          // receiver and therefore not of primitive type.
+          && mightBeSameObject(arrayAccess.getArray().getType(), targetAccess.getArray().getType())
+          && !haveDifferentLiteralIndexes(arrayAccess, targetAccess)) {
         return true;
       }
     }
@@ -1772,6 +1839,165 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
+   * Returns true if the given receivers of two accesses of the same instance field might denote the
+   * same object. Returns false if their types have no common instance, in the sense of {@link
+   * #mightBeSameObject}, or if one is the object that the constructor being checked creates and the
+   * other is a formal parameter of that constructor that it does not reassign: the argument existed
+   * before the object did.
+   *
+   * @param receiver1 the receiver of a field access
+   * @param receiver2 the receiver of an access of the same field
+   * @return false if {@code receiver1} and {@code receiver2} cannot denote the same object
+   */
+  private boolean mightBeSameReceiver(JavaExpression receiver1, JavaExpression receiver2) {
+    if ((isObjectUnderConstruction(receiver1) && isUnchangedConstructorParameter(receiver2))
+        || (isObjectUnderConstruction(receiver2) && isUnchangedConstructorParameter(receiver1))) {
+      return false;
+    }
+    return mightBeSameObject(receiverType(receiver1), receiverType(receiver2));
+  }
+
+  /**
+   * Returns the type of the given receiver of a field access. This is the receiver's own type,
+   * except for a {@code this} whose class is {@link #thisClass}: then it is that class, even if the
+   * {@link ThisReference} has a supertype, as it does for an unqualified use of an inherited field.
+   *
+   * <p>Within the code being checked, such a {@link ThisReference} denotes the object that {@link
+   * #thisClass} describes: that class has no enclosing instance, and the {@code this} of a class
+   * declared within the code being checked is not the receiver of an assignment target; see {@link
+   * LocalAssignmentScanner#isFieldOfNestedObject}.
+   *
+   * @param receiver the receiver of a field access
+   * @return the type of the object that {@code receiver} denotes
+   */
+  private TypeMirror receiverType(JavaExpression receiver) {
+    TypeMirror type = receiver.getType();
+    TypeElement classElt = thisClass;
+    if (classElt != null && receiver instanceof ThisReference) {
+      Types types = checker.getTypeUtils();
+      TypeMirror classType = types.erasure(classElt.asType());
+      if (types.isSubtype(classType, types.erasure(type))) {
+        return classType;
+      }
+    }
+    return type;
+  }
+
+  /**
+   * Returns true if the given expression is {@code this}, and it denotes the object that the
+   * constructor being checked creates. Returns false if the code being checked is not a
+   * constructor, or if the class has an enclosing instance, whose {@code this} might be written in
+   * the same way.
+   *
+   * @param expr an expression
+   * @return true if {@code expr} denotes the object that the constructor being checked creates
+   */
+  private boolean isObjectUnderConstruction(JavaExpression expr) {
+    ExecutableElement constructor = constructorBeingChecked;
+    if (constructor == null || !(expr instanceof ThisReference)) {
+      return false;
+    }
+    TypeElement classElt = (TypeElement) constructor.getEnclosingElement();
+    NestingKind nesting = classElt.getNestingKind();
+    if (!(nesting == NestingKind.TOP_LEVEL || nesting == NestingKind.MEMBER)
+        || TypesUtils.hasEnclosingType(classElt.asType())) {
+      return false;
+    }
+    Types types = checker.getTypeUtils();
+    return types.isSubtype(types.erasure(classElt.asType()), types.erasure(expr.getType()));
+  }
+
+  /**
+   * Returns true if the given expression is a formal parameter of the constructor being checked,
+   * and the constructor does not reassign it.
+   *
+   * @param expr an expression
+   * @return true if {@code expr} is a formal parameter of the constructor being checked, which it
+   *     does not reassign
+   */
+  private boolean isUnchangedConstructorParameter(JavaExpression expr) {
+    ExecutableElement constructor = constructorBeingChecked;
+    if (constructor == null || !(expr instanceof LocalVariable local)) {
+      return false;
+    }
+    VariableElement element = local.getElement();
+    return constructor.getParameters().contains(element)
+        && ElementUtils.isEffectivelyFinal(element);
+  }
+
+  /**
+   * Returns true if the indexes of the given array accesses are literals with different values, so
+   * the accesses denote different elements even if their arrays are the same.
+   *
+   * @param access1 an array access
+   * @param access2 an array access
+   * @return true if the indexes of the given array accesses are different literals
+   */
+  private static boolean haveDifferentLiteralIndexes(ArrayAccess access1, ArrayAccess access2) {
+    Long index1 = literalIndex(access1.getIndex());
+    Long index2 = literalIndex(access2.getIndex());
+    return index1 != null && index2 != null && !index1.equals(index2);
+  }
+
+  /**
+   * Returns the value of the given array index, if it is an integral or character literal.
+   *
+   * @param index an array index
+   * @return the value of {@code index}, or null if it is not an integral or character literal
+   */
+  private static @Nullable Long literalIndex(JavaExpression index) {
+    if (!(index instanceof ValueLiteral literal)) {
+      return null;
+    }
+    Object value = literal.getValue();
+    if (value instanceof Integer || value instanceof Short || value instanceof Byte) {
+      return ((Number) value).longValue();
+    } else if (value instanceof Character c) {
+      return (long) c.charValue();
+    } else {
+      return null;
+    }
+  }
+
+  /**
+   * Returns true if an expression of type {@code type1} and an expression of type {@code type2}
+   * might denote the same object. Returns false only if no object is an instance of both types,
+   * such as {@code String[]} and {@code Node[]}, or two classes neither of which is a subclass of
+   * the other.
+   *
+   * @param type1 a type
+   * @param type2 a type
+   * @return false if no object is an instance of both types
+   */
+  private boolean mightBeSameObject(TypeMirror type1, TypeMirror type2) {
+    Types types = checker.getTypeUtils();
+    TypeMirror erased1 = types.erasure(type1);
+    TypeMirror erased2 = types.erasure(type2);
+    if (!isClassOrArrayType(erased1) || !isClassOrArrayType(erased2)) {
+      // Be conservative about a type that this method does not reason about.
+      return true;
+    }
+    com.sun.tools.javac.code.Types javacTypes =
+        com.sun.tools.javac.code.Types.instance(
+            InternalUtils.getJavacContext(checker.getProcessingEnvironment()));
+    Type javacErased1 = (Type) erased1;
+    Type javacErased2 = (Type) erased2;
+    return javacTypes.isCastable(javacErased1, javacErased2)
+        || javacTypes.isCastable(javacErased2, javacErased1);
+  }
+
+  /**
+   * Returns true if the given type is a declared type or an array type.
+   *
+   * @param type a type
+   * @return true if the given type is a declared type or an array type
+   */
+  private static boolean isClassOrArrayType(TypeMirror type) {
+    TypeKind kind = type.getKind();
+    return kind == TypeKind.DECLARED || kind == TypeKind.ARRAY;
+  }
+
+  /**
    * Returns true if the code being checked might change the value of an array index within the
    * given expression. If so, the expression might denote a different array element than it denoted
    * when the method was called. For example, under {@code @SideEffectsOnly({"#1.index",
@@ -1862,6 +2088,43 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     } else {
       return null;
     }
+  }
+
+  /**
+   * Returns true if both given expressions are reached, in the sense of {@link #receiverOf},
+   * through a {@code this} that is not reached through anything else, and those two {@code this}
+   * cannot denote the same object, in the sense of {@link #mightBeSameReceiver}. An example is
+   * {@code Outer.this.next} and {@code this.next} within a class {@code Inner} that is not a
+   * subclass of {@code Outer}, nor {@code Outer} of it. {@link ThisReference#syntacticEquals} does
+   * not distinguish them.
+   *
+   * @param expr1 an expression
+   * @param expr2 an expression
+   * @return true if {@code expr1} and {@code expr2} are reached through {@code this} references
+   *     that cannot denote the same object
+   */
+  private boolean haveIncompatibleThisRoots(JavaExpression expr1, JavaExpression expr2) {
+    JavaExpression root1 = rootOf(expr1);
+    JavaExpression root2 = rootOf(expr2);
+    return root1 instanceof ThisReference
+        && root2 instanceof ThisReference
+        && !mightBeSameReceiver(root1, root2);
+  }
+
+  /**
+   * Returns the innermost expression that the given expression is reached through, in the sense of
+   * {@link #receiverOf}; that is, the last expression in the chain of {@link #receiverOf} that
+   * starts at {@code expr}.
+   *
+   * @param expr an expression
+   * @return the innermost expression that {@code expr} is reached through, or {@code expr} itself
+   */
+  private static JavaExpression rootOf(JavaExpression expr) {
+    JavaExpression result = expr;
+    for (JavaExpression r = receiverOf(result); r != null; r = receiverOf(result)) {
+      result = r;
+    }
+    return result;
   }
 
   /**

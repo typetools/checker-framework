@@ -518,6 +518,63 @@ public class ReassignedFieldSeonly {
     s.items[s.fixedSlot()] = null;
   }
 
+  // An array of `String` cannot be an array of `Node`.
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignStringElementThenWriteThroughNodeElement(Node[] nodes, String[] labels) {
+    labels[0] = "x";
+    nodes[0].value++;
+  }
+
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignObjectElementThenWriteThroughNodeElement(Node[] nodes, Object[] objects) {
+    objects[0] = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    nodes[0].value++;
+  }
+
+  static class Base {
+    Node next;
+  }
+
+  static final class Left extends Base {
+    // The receiver of an unqualified inherited field is a `Left`, which cannot be a `Right`.
+    @SideEffectsOnly({"this", "#1"})
+    void assignInheritedThenWriteThroughRight(Right right) {
+      next = SHARED;
+      right.next.value++;
+    }
+
+    @SideEffectsOnly({"this", "#1"})
+    void assignThisInheritedThenWriteThroughRight(Right right) {
+      this.next = SHARED;
+      right.next.value++;
+    }
+
+    @SideEffectsOnly({"this", "#1"})
+    void assignInheritedThenWriteThroughBase(Base other) {
+      next = SHARED;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      other.next.value++;
+    }
+  }
+
+  static final class Right extends Base {}
+
+  // A `Left` cannot be a `Right`, so assigning to `left.next` does not change what `right.next`
+  // denotes.
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignLeftThenWriteThroughRight(Left left, Right right) {
+    left.next = SHARED;
+    right.next.value++;
+  }
+
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignBaseThenWriteThroughBase(Base b1, Base b2) {
+    b1.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    b2.next.value++;
+  }
+
   static class Gettable {
     Node next;
 
@@ -734,6 +791,20 @@ public class ReassignedFieldSeonly {
     p.next.value++;
   }
 
+  // Assigning to one element does not change another element.
+  @SideEffectsOnly("#1")
+  static void assignElementThenWriteThroughOtherElement(Node[] nodes) {
+    nodes[0] = SHARED;
+    nodes[1].value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignElementThenWriteThroughVariableElement(Node[] nodes, int k) {
+    nodes[0] = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    nodes[k].value++;
+  }
+
   // Assigning to an element of an array does not change which array a variable denotes.
   @SideEffectsOnly("#1")
   static void assignElementOfFreshArray(Node p, boolean b) {
@@ -764,6 +835,13 @@ public class ReassignedFieldSeonly {
   static class Link {
     int value;
     Link next;
+
+    // The object under construction is not an argument of the constructor.
+    @SideEffectsOnly("#1")
+    Link(Link p) {
+      this.next = p;
+      p.next.value++;
+    }
 
     @SideEffectsOnly("#1")
     Link(Link p, int unused) {
@@ -850,5 +928,23 @@ public class ReassignedFieldSeonly {
   static void reassignSelectorThenAssignConstantSlot(SelectorHolder h, Selector s) {
     h.selector = s;
     h.items[h.selector.slot()] = null;
+  }
+
+  static class OuterBase extends Base {
+    // An `InnerBase` cannot be an `OuterBase`, so its `this` is not `OuterBase.this`.
+    class InnerBase extends Base {
+      @SideEffectsOnly({"this", "OuterBase.this.next"})
+      void assignOuterThenWriteThroughThis(Node shared) {
+        OuterBase.this.next = shared;
+        this.next.value++;
+      }
+
+      @SideEffectsOnly({"this", "OuterBase.this.next"})
+      void assignThisThenWriteThroughThis(Node shared) {
+        this.next = shared;
+        // :: error: (purity.incorrect.sideeffectsonly)
+        this.next.value++;
+      }
+    }
   }
 }
