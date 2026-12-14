@@ -47,12 +47,16 @@ and `DependentTypesHelper.mightName()`.  If the result of the new method
 `CFAbstractTransfer.valueNotNaming()` for such a value is informative, as the
 new method `CFAbstractTransfer.isInformative()` determines, that result
 replaces the value instead.  By default, a value is informative if it has an annotation
-other than top.  If the assigned value itself
+other than top.  A result that still names the assigned variable does not
+replace the value.  If the assigned value itself
 names the assigned variable, the variable gets the value that
-`CFAbstractTransfer.valueNotNaming()` returns.  A self-assignment to a
-deterministic target, such as `m = m`, is an exception:  it neither removes nor
-replaces the values that name the variable, and the variable gets the assigned
-value even if that value names the variable.  The store is otherwise updated as
+`CFAbstractTransfer.valueNotNaming()` returns.  A self-assignment, such as
+`m = m`, is an exception:  it neither removes nor replaces the values that name
+the variable, and the variable gets the assigned value even if that value names
+the variable.  An assignment is a self-assignment only if both sides are the
+same expression, every part of the target is deterministic and side-effect-free,
+and the two sides perform the same conversions; see
+`DependentTypesHelper.isSelfAssignment()`.  The store is otherwise updated as
 for any assignment; for example, assigning a field removes the values of method
 calls.  `CFAbstractTransfer.processCommonAssignment()` returns the
 value of the assignment expression, instead of `void`, and its `rhsValue`

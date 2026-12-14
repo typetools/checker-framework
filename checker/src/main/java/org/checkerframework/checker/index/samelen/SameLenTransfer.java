@@ -189,21 +189,27 @@ public class SameLenTransfer extends CFTransfer {
    * Handles refinement of equality comparisons. Assumes "a == b" or "a.length == b.length"
    * evaluates to true. The method gives a and b SameLen of each other in the store.
    *
-   * <p>Does nothing if an annotation of {@code left} or {@code right} might name a variable that
-   * {@code firstOperand} or {@code secondOperand} reassigns, as {@code @SameLen("a")} does in
-   * {@code b == choose(a = c, b)}: the annotation might have been computed before the reassignment,
-   * so it would describe the old value of the variable.
+   * <p>Ignores each expression in an annotation of {@code left} or {@code right} that might name a
+   * variable that {@code firstOperand} or {@code secondOperand} reassigns, as {@code "a"} in the
+   * annotation {@code @SameLen("a")} of {@code b} does in {@code b == choose(a = c, b)}: the
+   * annotation might have been computed before the reassignment, so the expression would describe
+   * the old value of the variable. The other expressions of the annotation are still used (see
+   * {@link #withoutExpressionsAssignedIn}).
    *
-   * <p>Also does nothing if an expression of {@code left} might name a variable that {@code
+   * <p>Does nothing if an expression of {@code left} might name a variable that {@code
    * secondOperand} reassigns, or vice versa, as {@code rows[k]} does in {@code rows[k] == (b =
    * rows[k = m])}: if the expression was evaluated before the reassignment, then afterward it
    * denotes a different sequence than the one that was compared. This check is conservative: it
    * also rejects an expression that was evaluated after the reassignment, because the order of
    * {@code firstOperand} and {@code secondOperand} is not known. Likewise, it does nothing if an
-   * operand might reassign a variable that determines which element its own assignment target
-   * denotes, as {@code k} does in {@code (rows[k] = ((k = 1) == 1 ? saved : saved)) == saved} (see
-   * {@link #mightChangeAssignedTarget}). Expressions that cannot appear in a {@code @SameLen}
-   * annotation, such as array creations, are not checked.
+   * expression that is not an assignment target might name a variable that its own operand
+   * reassigns, as {@code holder.rows[Holder.zero()]} does in {@code holder.rows[(holder =
+   * other).zero()].length == b.length}, where {@code zero} is static: the operand reads {@code
+   * holder} before reassigning it. Finally, it does nothing if an operand might reassign a variable
+   * that determines which element its own assignment target denotes, as {@code k} does in {@code
+   * (rows[k] = ((k = 1) == 1 ? saved : saved)) == saved} (see {@link #mightChangeAssignedTarget}).
+   * Expressions that cannot appear in a {@code @SameLen} annotation, such as array creations, are
+   * not checked.
    *
    * @param left the first argument to the equality operator, or its sequence
    * @param right the second argument to the equality operator, or its sequence
@@ -218,23 +224,21 @@ public class SameLenTransfer extends CFTransfer {
     List<AnnotationMirror> annos = new ArrayList<>(2);
     for (Node internal : splitAssignments(left)) {
       JavaExpression expr = JavaExpression.fromNode(internal);
-      if (internal.isLValue() && mightChangeAssignedTarget(expr, firstOperand)) {
+      if (changedByOwnOperand(internal, expr, firstOperand)) {
         return;
       }
       leftExprs.add(expr);
-      annos.add(getAnno(internal));
+      annos.add(withoutExpressionsAssignedIn(getAnno(internal), firstOperand, secondOperand));
     }
     for (Node internal : splitAssignments(right)) {
       JavaExpression expr = JavaExpression.fromNode(internal);
-      if (internal.isLValue() && mightChangeAssignedTarget(expr, secondOperand)) {
+      if (changedByOwnOperand(internal, expr, secondOperand)) {
         return;
       }
       rightExprs.add(expr);
-      annos.add(getAnno(internal));
+      annos.add(withoutExpressionsAssignedIn(getAnno(internal), firstOperand, secondOperand));
     }
-    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
-    if (dependentTypesHelper.mightNameVariableAssignedIn(annos, firstOperand, secondOperand)
-        || mightNameVariableAssignedIn(leftExprs, secondOperand)
+    if (mightNameVariableAssignedIn(leftExprs, secondOperand)
         || mightNameVariableAssignedIn(rightExprs, firstOperand)) {
       return;
     }
@@ -244,6 +248,62 @@ public class SameLenTransfer extends CFTransfer {
     AnnotationMirror combinedSameLen = atypeFactory.createCombinedSameLen(exprs, annos);
 
     propagateCombinedSameLen(combinedSameLen, left, store);
+  }
+
+  /**
+   * Returns true if evaluating {@code operand} might change what {@code expr}, the Java expression
+   * for {@code internal}, denotes after {@code internal} was evaluated. If {@code internal} is the
+   * target of an assignment, that is the case if {@code operand} might reassign a variable that
+   * determines which variable the target denotes (see {@link #mightChangeAssignedTarget}). The
+   * target itself holds the assigned value afterward. Otherwise, it is the case if {@code operand}
+   * might reassign any variable that {@code expr} names.
+   *
+   * @param internal a node that {@link #splitAssignments} returned for a part of {@code operand}
+   * @param expr the Java expression for {@code internal}
+   * @param operand the operand of the equality operator that contains {@code internal}
+   * @return true if {@code operand} might change what {@code expr} denotes
+   */
+  private boolean changedByOwnOperand(Node internal, JavaExpression expr, Node operand) {
+    if (internal.isLValue()) {
+      return mightChangeAssignedTarget(expr, operand);
+    }
+    return mightNameVariableAssignedIn(Collections.singletonList(expr), operand);
+  }
+
+  /**
+   * Returns {@code anno} without each expression that might name a variable that {@code
+   * firstOperand} or {@code secondOperand} assigns. For example, if an operand assigns {@code a}
+   * and {@code anno} is {@code @SameLen({"a", "d"})}, then the result is {@code @SameLen("d")}:
+   * the fact about {@code a} might describe its old value, but the fact about {@code d} remains
+   * true. Returns top if no expression remains, or if {@code anno} is not a {@code @SameLen}
+   * annotation but might name an assigned variable.
+   *
+   * @param anno an annotation in the SameLen hierarchy
+   * @param firstOperand the first operand of an equality operator
+   * @param secondOperand the second operand of the equality operator
+   * @return {@code anno} without each expression that might name a variable that an operand
+   *     assigns
+   */
+  private AnnotationMirror withoutExpressionsAssignedIn(
+      AnnotationMirror anno, Node firstOperand, Node secondOperand) {
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    if (!dependentTypesHelper.mightNameVariableAssignedIn(
+        Collections.singletonList(anno), firstOperand, secondOperand)) {
+      return anno;
+    }
+    if (!atypeFactory.areSameByClass(anno, SameLen.class)) {
+      return UNKNOWN;
+    }
+    List<String> kept = new ArrayList<>();
+    for (String expression :
+        AnnotationUtils.getElementValueArray(
+            anno, atypeFactory.sameLenValueElement, String.class)) {
+      if (!dependentTypesHelper.mightNameVariableAssignedIn(
+          expression, firstOperand, secondOperand)) {
+        kept.add(expression);
+      }
+    }
+    return kept.isEmpty() ? UNKNOWN : atypeFactory.createSameLen(kept);
   }
 
   /**

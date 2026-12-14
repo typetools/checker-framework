@@ -2361,8 +2361,9 @@ public class DependentTypesHelper {
    * Returns true if {@code code} contains text that might name {@code variable}. For a field, that
    * is a period followed by the field's name. For a local variable, that is its name, not preceded
    * by an identifier character or a period (which would make it a field or a part of a qualified
-   * name). In either case, the name must not be followed by an identifier character or "(" (a
-   * method call).
+   * name), and not the first identifier of a qualified type name (which would make it a package
+   * name, as "pkg" is in "pkg.SomeClass.MAP"). In either case, the name must not be followed by an
+   * identifier character or "(" (a method call).
    *
    * @param code a standardized Java expression, without the contents of its literals (see {@link
    *     #withoutLiteralContents})
@@ -2376,16 +2377,54 @@ public class DependentTypesHelper {
     }
     while (matcher.find()) {
       int start = matcher.start();
-      if (start == 0) {
-        return true;
+      if (start != 0) {
+        // Examine the whole code point, which might be a surrogate pair, rather than a char.
+        int previous = code.codePointBefore(start);
+        if (previous == '.' || Character.isJavaIdentifierPart(previous)) {
+          continue;
+        }
       }
-      // Examine the whole code point, which might be a surrogate pair, rather than a char.
-      int previous = code.codePointBefore(start);
-      if (previous != '.' && !Character.isJavaIdentifierPart(previous)) {
+      if (!startsQualifiedTypeName(code, start)) {
         return true;
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if the dotted name that starts at index {@code start} of {@code code} begins with
+   * a qualified name of a type, such as "pkg.SomeClass" in "pkg.SomeClass.MAP". A standardized
+   * expression prints a class name in full, so its first identifier might be the name of a package
+   * rather than of a variable.
+   *
+   * @param code a standardized Java expression
+   * @param start the index of the start of an identifier in {@code code}
+   * @return true if the dotted name that starts at {@code start} begins with a qualified name of a
+   *     type
+   */
+  private boolean startsQualifiedTypeName(String code, int start) {
+    StringBuilder name = new StringBuilder();
+    int i = start;
+    while (true) {
+      int identifierStart = i;
+      while (i < code.length() && Character.isJavaIdentifierPart(code.codePointAt(i))) {
+        i += Character.charCount(code.codePointAt(i));
+      }
+      if (i == identifierStart) {
+        return false;
+      }
+      if (name.length() != 0) {
+        name.append('.');
+      }
+      name.append(code, identifierStart, i);
+      if (identifierStart != start && factory.getElementUtils().getTypeElement(name) != null) {
+        return true;
+      }
+      if (i >= code.length() || code.charAt(i) != '.') {
+        return false;
+      }
+      i++;
+    }
   }
 
   /**
@@ -2448,12 +2487,11 @@ public class DependentTypesHelper {
    * Returns true if {@code expression}, parsed at {@code path}, might contain an access of {@code
    * field} with any receiver: that is, if it contains such an access or a method call other than
    * {@code String.length()} (which might read {@code field}), or if it cannot be parsed at {@code
-   * path}. An access of a field with the same name as {@code field} whose receiver is {@code this}
-   * or {@code super} counts as an access of {@code field}: a standardized expression prints {@code
-   * Outer.this.f} as "this.f", which in a class that declares its own field {@code f} parses as an
-   * access of that field. Within an inner class, likewise, an access of a field with the same name
-   * whose receiver is a chain of field and array accesses from {@code this} or {@code super}, as in
-   * "this.h.arr", counts as an access of {@code field}.
+   * path}. If the current object at {@code path} might have an enclosing instance, then an access
+   * of a field with the same name as {@code field} whose receiver is {@code this} or {@code super},
+   * or a chain of field and array accesses from one of them, as in "this.h.arr", counts as an
+   * access of {@code field}: a standardized expression prints {@code Outer.this.f} as "this.f",
+   * which in a class that declares its own field {@code f} parses as an access of that field.
    *
    * @param expression a standardized Java expression, such as "a.length" or "this.f"
    * @param field a field
@@ -2478,18 +2516,20 @@ public class DependentTypesHelper {
       @Override
       protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Void p) {
         VariableElement accessed = fieldAccessExpr.getField();
-        // A standardized expression prints both `this` and `Outer.this` as "this", so "this.f"
-        // might have been `Outer.this.f`, even if it parses as an access of a field `f` that the
-        // current class declares.  Treat it as an access of each field named `f`.  Likewise for
-        // `super` and `Outer.super`.  If the current class is an inner class, the same is true of
-        // a longer chain of field accesses from "this":  "this.h.arr" might have been
+        // A standardized expression prints both `this` and `Outer.this` as "this", so if the
+        // current class has an enclosing instance, then "this.f" might have been `Outer.this.f`,
+        // even if it parses as an access of a field `f` that the current class declares.  Treat it
+        // as an access of each field named `f`.  Likewise for `super` and `Outer.super`, and for a
+        // longer chain of field accesses from "this":  "this.h.arr" might have been
         // `Outer.this.h.arr`, where `Outer.h` has a different type than the `h` that "this.h"
-        // parses as, so the parsed `arr` is not the field that was accessed.
+        // parses as, so the parsed `arr` is not the field that was accessed.  If the current class
+        // has no enclosing instance, then "this" denotes the current object, so the parsed field is
+        // the field that was accessed.
         JavaExpression receiver = fieldAccessExpr.getReceiver();
         if (accessed.equals(field)
             || (accessed.getSimpleName().equals(field.getSimpleName())
-                && (isThisOrSuper(receiver)
-                    || (isRootedInThis(receiver) && mightHaveEnclosingInstance(path))))) {
+                && isRootedInThis(receiver)
+                && mightHaveEnclosingInstance(path))) {
           found = true;
         }
         return super.visitFieldAccess(fieldAccessExpr, p);

@@ -69,6 +69,7 @@ import org.checkerframework.dataflow.cfg.node.ThisNode;
 import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.cfg.node.VariableDeclarationNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
+import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
@@ -939,14 +940,19 @@ public abstract class CFAbstractTransfer<
       // the annotations and other facts of the value, such as those of a KeyForValue.
       DependentTypesHelper dependentTypesHelper =
           analysis.getTypeFactory().getDependentTypesHelper();
+      boolean checkAssignments = dependentTypesHelper.hasDependentAnnotations();
       if (!firstValue.equals(secondValue)
-          && !(dependentTypesHelper.hasDependentAnnotations()
+          && !(checkAssignments
               && dependentTypesHelper.assignsVariableThat(
                   firstValue::mightName, firstNode, secondNode))) {
         List<Node> secondParts = splitAssignments(secondNode);
         for (Node secondPart : secondParts) {
           JavaExpression secondInternal = JavaExpression.fromNode(secondPart);
           if (!secondInternal.isDeterministic(analysis.atypeFactory)) {
+            continue;
+          }
+          if (checkAssignments
+              && mightDenoteDifferentValue(secondPart, secondInternal, firstNode, secondNode)) {
             continue;
           }
           if (CFAbstractStore.canInsertJavaExpression(secondInternal)) {
@@ -965,6 +971,46 @@ public abstract class CFAbstractTransfer<
       }
     }
     return res;
+  }
+
+  /**
+   * Returns true if, after an equality comparison of {@code firstNode} and {@code secondNode}, the
+   * Java expression {@code part} might denote a different value than {@code partNode} had when the
+   * comparison read it. {@code partNode} is {@code secondNode} or, if that is an assignment, one of
+   * its parts (see {@link #splitAssignments}). That is the case if {@code firstNode} might reassign
+   * a variable that {@code part} names, as {@code x = "missing"} does in {@code x == pick(m, key, x
+   * = "missing")}: the comparison might have read {@code x} before the assignment. It is also the
+   * case if {@code secondNode} might reassign such a variable after reading it, except for an
+   * assignment target, which holds the compared value afterward: for an assignment target, it is
+   * the case only if {@code secondNode} might reassign a variable that selects which variable the
+   * target denotes, such as {@code k} in {@code (rows[k] = ((k = 1) == 1 ? x : x)) == y}.
+   *
+   * @param partNode {@code secondNode} or a part of it
+   * @param part the Java expression for {@code partNode}
+   * @param firstNode the operand of the comparison whose value refines {@code partNode}
+   * @param secondNode the operand of the comparison that contains {@code partNode}
+   * @return true if {@code part} might denote a different value than {@code partNode} had when the
+   *     comparison read it
+   */
+  private boolean mightDenoteDifferentValue(
+      Node partNode, JavaExpression part, Node firstNode, Node secondNode) {
+    DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
+    if (dependentTypesHelper.mightNameVariableAssignedIn(part.toString(), firstNode)) {
+      return true;
+    }
+    if (!partNode.isLValue()) {
+      return dependentTypesHelper.mightNameVariableAssignedIn(part.toString(), secondNode);
+    } else if (part instanceof FieldAccess fieldAccess) {
+      return dependentTypesHelper.mightNameVariableAssignedIn(
+          fieldAccess.getReceiver().toString(), secondNode);
+    } else if (part instanceof ArrayAccess arrayAccess) {
+      return dependentTypesHelper.mightNameVariableAssignedIn(
+              arrayAccess.getArray().toString(), secondNode)
+          || dependentTypesHelper.mightNameVariableAssignedIn(
+              arrayAccess.getIndex().toString(), secondNode);
+    } else {
+      return false;
+    }
   }
 
   /**

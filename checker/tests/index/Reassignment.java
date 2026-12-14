@@ -3,6 +3,7 @@
 // such a type would describe the new value of the variable, not the value for which the type was
 // established.  A refined type that names the reassigned variable is discarded.
 
+import java.io.File;
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.LessThan;
@@ -244,14 +245,36 @@ public class Reassignment {
 
   // An operand of an equality test reassigns `k`, which the other operand `rows[k]` names.  The
   // equality compares the row that `rows[k]` denoted before the reassignment, so it must not give
-  // `rows[k]`, which afterward denotes a different row, the same length as `b`.
+  // `rows[k]`, which afterward denotes a different row, the same length as `b`.  For example, if
+  // `rows[0]` is `b`, `b.length` is 1, `rows[1].length` is 0, and `k` is 0, then the equality holds
+  // but `rows[k][0]` is out of bounds.
   void equalityReassignsSelectorOfSequence(
       int @MinLen(2) [][] rows, @IntRange(from = 0, to = 1) int k, int[] b, int i) {
-    if (rows[k] == (b = rows[k = 1 - k])) {
+    if (rows[k] == (b = pickSecond(k = 1 - k, b))) {
       if (i >= 0 && i < b.length) {
         // :: error: [array.access.unsafe.high]
         rows[k][i] = 0;
       }
+    }
+  }
+
+  static class RowHolder {
+    int @MinLen(1) [][] rows = new int[1][];
+
+    @org.checkerframework.dataflow.qual.Pure
+    static @IntRange(from = 0, to = 0) int zero() {
+      return 0;
+    }
+  }
+
+  // The left operand reads `holder` before it reassigns `holder`, so afterward
+  // `holder.rows[Reassignment.RowHolder.zero()]` might denote a different sequence than the one
+  // that was compared.  The equality must not give it the same length as `b`.
+  @SuppressWarnings("static") // the static method `zero` is called on an expression
+  void equalityOperandReassignsVariableItNames(RowHolder holder, RowHolder other, int[] b) {
+    if (holder.rows[(holder = other).zero()].length == b.length) {
+      // :: error: [assignment]
+      int @SameLen("holder.rows[Reassignment.RowHolder.zero()]") [] out = b;
     }
   }
 
@@ -682,6 +705,63 @@ public class Reassignment {
     }
   }
 
+  // A dimension reassigns the field `h.arr`, but not `h`, so the array creation still assigns
+  // `h.arr`, and a bound on the new array's length is established.
+  void dimensionReassignsFieldOfStableReceiver(Holder h, int[] b, int n) {
+    if (n >= 0 && n <= 100) {
+      h.arr = new int[positiveOf(h.arr = b) + n];
+      @LTLengthOf("h.arr") int k = n;
+    }
+  }
+
+  static class Parent {
+    Holder child = new Holder();
+  }
+
+  @org.checkerframework.checker.index.qual.Positive int positiveOfObject(Object x) {
+    return 1;
+  }
+
+  // A dimension reassigns `p.child`, the receiver of the target, after the target was evaluated.
+  // Afterward, `p.child.arr` denotes the field of a different object than the one that was
+  // assigned, so no bound on its length is established.
+  void dimensionReassignsReceiverOfFieldTarget(Parent p, Holder other, int n) {
+    if (n >= 0 && n <= 100) {
+      p.child.arr = new int[positiveOfObject(p.child = other) + n];
+      // :: error: [assignment]
+      @LTLengthOf("p.child.arr") int k = n;
+    }
+  }
+
+  // An operand of an equality test reassigns `a`, which the refined type of `b` names.  That fact
+  // is ignored, but the equality still gives `c`, which `a` now refers to, the same length as `b`.
+  void equalityKeepsRelationshipNotNamingReassignedVariable(int[] a, int[] b, int[] c) {
+    if (b.length == a.length) {
+      if (b == (a = c)) {
+        int @SameLen("b") [] d = c;
+      }
+    }
+  }
+
+  // The refined type of `b` names both `a`, which an operand of the equality test reassigns, and
+  // `d`.  The equality ignores the fact about `a`, but keeps the fact about `d`.
+  void equalityKeepsOtherFactOfStaleAnnotation(int[] a, int[] b, int[] c, int[] d) {
+    if (b.length == a.length && b.length == d.length) {
+      if (b == (a = c)) {
+        int @SameLen("d") [] e = c;
+      }
+    }
+  }
+
+  // Reassigning the local variable `java` does not discard a refined type that names the class
+  // `java.io.File`, whose package name starts with the same identifier.
+  void packageNameKeepsRefinement(int i, int java) {
+    if (i >= 0 && i < File.separator.length()) {
+      java = 1;
+      File.separator.charAt(i);
+    }
+  }
+
   @org.checkerframework.dataflow.qual.Pure
   SharedHolder pickLong(long key) {
     return SharedHolder.shared;
@@ -871,6 +951,17 @@ public class Reassignment {
     }
   }
 
+  // The same, with a constant length and a constant index.  The Value Checker must not keep the
+  // length of `boxes[holder.arr.length].arr`, which afterward might denote `boxes[2].arr`.
+  void fieldWriteChangesItsOwnSelectorConstantLength(Holder @MinLen(3) [] boxes, Holder holder) {
+    if (holder.arr.length == 0) {
+      boxes[holder.arr.length].arr = new int[2];
+      // :: error: [array.access.unsafe.high]
+      // :: error: [array.access.unsafe.high.constant]
+      boxes[holder.arr.length].arr[1] = 0;
+    }
+  }
+
   static class Box {
     @IntRange(from = 0, to = 10) int n;
 
@@ -961,6 +1052,20 @@ public class Reassignment {
           // :: error: [array.access.unsafe.high.range]
           OuterWithHolder.this.h.arr[i] = 0;
         }
+      }
+    }
+  }
+
+  static class HidingSubclass extends Reassignment {
+    int[] f;
+
+    // The field `f` that this class declares hides the inherited field `super.f`.  This class has
+    // no enclosing instance, so "super.f" denotes the inherited field, and assigning `this.f` does
+    // not discard a refined type that names `super.f`.
+    void hidingFieldWriteKeepsInheritedFieldRefinement(int i, int[] c) {
+      if (i >= 0 && i < super.f.length) {
+        this.f = c;
+        super.f[i] = 0;
       }
     }
   }

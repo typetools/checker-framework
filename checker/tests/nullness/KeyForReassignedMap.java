@@ -3,6 +3,7 @@
 
 import java.util.HashMap;
 import java.util.Map;
+import org.checkerframework.checker.nullness.qual.KeyFor;
 
 public class KeyForReassignedMap {
 
@@ -65,6 +66,35 @@ public class KeyForReassignedMap {
         // :: error: [dereference.of.nullable]
         m.get(alias).toString();
       }
+    }
+  }
+
+  <T> T firstOf(T t, Object o) {
+    return t;
+  }
+
+  // The key's type is a type variable, so the fact that `k` is a key for `m` is not an annotation.
+  // The equality must not give `alias` that fact, which names the old `m`.
+  <T extends Object> void typeVariableKeyEqualityWithReassignment(
+      T k, T alias, Map<T, Object> m, Map<T, Object> other) {
+    if (m.containsKey(k)) {
+      if (k == (alias = firstOf(k, m = other))) {
+        // :: error: [dereference.of.nullable]
+        m.get(alias).toString();
+      }
+    }
+  }
+
+  @KeyFor("#1") String pick(Map<String, Object> map, @KeyFor("#1") String key, Object o) {
+    return key;
+  }
+
+  // The comparison might read `x` before the right operand reassigns it, so the equality must not
+  // give the new value of `x` the type of the right operand.
+  void equalityReassignsDestination(Map<String, Object> m, @KeyFor("#1") String key, String x) {
+    if (x == pick(m, key, x = "missing")) {
+      // :: error: [dereference.of.nullable]
+      m.get(x).toString();
     }
   }
 

@@ -41,13 +41,10 @@ import org.checkerframework.dataflow.cfg.node.NumericalMultiplicationNode;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
 import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.expression.ArrayAccess;
-import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
-import org.checkerframework.dataflow.expression.SuperReference;
-import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAnalysis;
@@ -184,16 +181,16 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // True of each expression that might name a variable that a dimension assigns.  The
       // assignments in the dimensions are collected once, rather than once per expression.
       Predicate<String> namesAssignedInDims = mightNameVariableAssignedIn(dims);
-      if (!denotesFixedVariable(arrayExpr) && namesAssignedInDims.test(arrayExpr.toString())) {
-        // The target was evaluated before the dimensions, so if a dimension reassigns a variable in
-        // the target, as `k = 1` does in `arrs[k] = new int[n][k = 1]`, then afterward the target's
-        // text no longer denotes the array that was assigned.  A target such as `a` always denotes
-        // the same variable, which holds the new array even if a dimension reassigns it, as in
-        // `a = new int[one(a = b) + n]`; the filters below remove the facts about its old value.
+      if (selectorMightName(arrayExpr, namesAssignedInDims)) {
+        // The target was evaluated before the dimensions, so if a dimension reassigns a variable
+        // that selects the target, as `k = 1` does in `arrs[k] = new int[n][k = 1]`, then afterward
+        // the target's text no longer denotes the array that was assigned.  The variable that the
+        // target denotes holds the new array even if a dimension reassigns it, as in
+        // `a = new int[one(a = b) + n]` or `h.arr = new int[one(h.arr = b) + n]`; the filters below
+        // remove the facts about its old value.
         return result;
       }
-      if (!denotesFixedVariable(arrayExpr)
-          && mightNameVariableAssignedIn(node.getTarget()).test(arrayExpr.toString())) {
+      if (selectorMightName(arrayExpr, mightNameVariableAssignedIn(node.getTarget()))) {
         // Likewise, the target itself might reassign a variable that its text names, after reading
         // it.  In `rows[box.n + (box = other).width] = new int[n]`, where `width` is static, the
         // index reads the old `box.n`, but the Java expression `rows[box.n + Box.width]` omits the
@@ -252,23 +249,6 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
           namesTarget.or(namesAssignedInLaterDims));
     }
     return result;
-  }
-
-  /**
-   * Returns true if {@code target} denotes the same variable regardless of the values of variables:
-   * it is a local variable, or a field whose receiver is {@code this}, {@code super}, or a class
-   * name. Evaluating such an assignment target reads no variable, so reassigning a variable cannot
-   * change which variable the target denotes.
-   *
-   * @param target the Java expression for the left-hand side of an assignment
-   * @return true if {@code target} denotes the same variable regardless of the values of variables
-   */
-  private static boolean denotesFixedVariable(JavaExpression target) {
-    return target instanceof LocalVariable
-        || (target instanceof FieldAccess fieldAccess
-            && (fieldAccess.getReceiver() instanceof ThisReference
-                || fieldAccess.getReceiver() instanceof SuperReference
-                || fieldAccess.getReceiver() instanceof ClassName));
   }
 
   /**
