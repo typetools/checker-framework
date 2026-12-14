@@ -212,9 +212,8 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
-  // In an assignment selector, a guard that empties one part does not unrefine the other part or the
-  // switch temporary variable, which are aliases of it.  Their stale refinements must neither refine
-  // a binding variable nor restore the refinement of the emptied part.
+  // The guard empties `saved` and unrefines it, but not its aliases `xs` and the switch temporary
+  // variable.  Their stale refinements must not restore the refinement of `saved`.
   void sideEffectsOnlyAssignmentSelectorLastCase(List<String> xs) {
     if (xs.isEmpty()) {
       return;
@@ -222,8 +221,10 @@ public class SwitchGuardEmptiesSelector {
     List<String> saved;
     switch (saved = xs) {
       case List<String> first when clearOnly(saved) -> {}
-      // :: error: (argument)
-      case Object last -> requireNonEmpty(saved);
+      case Object last -> {
+        // :: error: (argument)
+        requireNonEmpty(saved);
+      }
     }
   }
 
@@ -243,14 +244,15 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
-  // The impure `ensure(xs)` unrefines every alias, including the switch temporary variable, and
-  // its postcondition refines `xs`.  Then `clearOnly(saved)` empties the list but unrefines only
-  // `saved`, so the refinement of `xs` is stale and must not refine the binding variable.
-  void ensureThenSideEffectsOnlyAssignmentSelectorLastCase(List<String> xs) {
+  // `ensure(xs)` refines `xs`, and then `clearOnly(saved)` empties the list and unrefines `saved`
+  // but not its alias `xs`.  The stale refinement of `xs` must not refine the binding variable.
+  void sideEffectsOnlyAliasAfterPostconditionLastCase(List<String> xs) {
     List<String> saved;
     switch (saved = xs) {
       case List<String> first when ensure(xs) || clearOnly(saved) -> {}
       case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
         // :: error: (argument)
         requireNonEmpty(last);
       }
@@ -265,6 +267,43 @@ public class SwitchGuardEmptiesSelector {
       case List<String> second when clearOnly(saved) -> {}
       case List<String> last -> {
         // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // `clearOnly(saved)` empties the list, and then `ensure(xs)` makes it non-empty again.
+  void postconditionAfterSideEffectsOnlyAliasLastCase(List<String> xs) {
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when clearOnly(saved) || ensure(xs) -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  @EnsuresNonEmpty("#1")
+  static boolean ensureOnly(List<String> l) {
+    l.add("");
+    return false;
+  }
+
+  // The guard changes only `xs`, so it does not unrefine the switch temporary variable.  It
+  // unrefines both parts of the selector, and its postcondition refines `xs`.  That fresh
+  // refinement also applies to the alias `saved`, so it refines the binding variable.
+  void sideEffectsOnlyPostconditionAssignmentSelectorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when ensureOnly(xs) -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(saved);
         requireNonEmpty(last);
       }
     }

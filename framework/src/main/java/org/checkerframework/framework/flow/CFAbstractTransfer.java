@@ -1,6 +1,7 @@
 package org.checkerframework.framework.flow;
 
 import com.sun.source.tree.AnnotatedTypeTree;
+import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.ExpressionTree;
@@ -10,11 +11,9 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
-import com.sun.source.tree.SwitchExpressionTree;
-import com.sun.source.tree.SwitchTree;
+import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
-import com.sun.source.util.TreeScanner;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -27,10 +26,8 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
-import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
-import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
@@ -105,7 +102,6 @@ import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
-import org.checkerframework.javacutil.TreeUtilsAfterJava17.CaseUtils;
 
 /**
  * The default analysis transfer function for the Checker Framework. It propagates information
@@ -1127,6 +1123,7 @@ public abstract class CFAbstractTransfer<
     V resValue = moreSpecificValue(factoryValue, storeValue);
 
     store.updateForMethodCall(n, resValue);
+    List<List<JavaExpression>> clearedSelectorAliases = unrefineSwitchSelectorAliases(n, store);
 
     // add new information based on postcondition
     processPostconditions(n, store, method, invocationTree);
@@ -1137,8 +1134,154 @@ public abstract class CFAbstractTransfer<
     // add new information based on conditional postcondition
     processConditionalPostconditions(n, method, invocationTree, thenStore, elseStore);
 
+    if (!clearedSelectorAliases.isEmpty()) {
+      shareFreshRefinementsAmongAliases(clearedSelectorAliases, thenStore);
+      shareFreshRefinementsAmongAliases(clearedSelectorAliases, elseStore);
+    }
+
     return new ConditionalTransferResult<>(
         finishValue(resValue, thenStore, elseStore), thenStore, elseStore);
+  }
+
+  /**
+   * If the method call {@code n} is in a case label or a guard of a switch, and it might change the
+   * value of one part of the switch selector expression, then removes the refinements of all the
+   * parts from {@code store}. The parts of an assignment selector, such as {@code saved} and {@code
+   * xs} in {@code switch (saved = xs)}, are aliases (see {@link #splitAssignments}). The store does
+   * not know that, so after a call to a method that is annotated as {@code @SideEffectsOnly("#1")},
+   * such as {@code clearOnly(saved)}, it keeps the refinement of {@code xs}, which is stale. A
+   * later case's binding variable must not receive that stale refinement (see {@link
+   * #computeMatchedValue}).
+   *
+   * <p>This method does nothing unless side effects unrefine aliases (see {@link
+   * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}). It must be called after {@link
+   * CFAbstractStore#updateForMethodCall} and before the postconditions of {@code n} refine the
+   * store, so that a postcondition of {@code n} still refines a part. Afterward, {@link
+   * #shareFreshRefinementsAmongAliases} gives each part the refinements that the postconditions
+   * gave another part.
+   *
+   * @param n a method call
+   * @param store the store after {@code n}, which this method side-effects
+   * @return for each switch whose selector parts this method unrefined, the list of those parts
+   */
+  private List<List<JavaExpression>> unrefineSwitchSelectorAliases(
+      MethodInvocationNode n, S store) {
+    List<List<JavaExpression>> result = new ArrayList<>();
+    if (!analysis.atypeFactory.sideEffectsUnrefineAliases) {
+      return result;
+    }
+    MethodInvocationTree invocationTree = n.getTree();
+    if (invocationTree == null) {
+      return result;
+    }
+    ExecutableElement method = n.getTarget().getMethod();
+    if (analysis.atypeFactory.isSideEffectFree(method)) {
+      return result;
+    }
+    if (analysis.getSideEffectsOnlyExpressions(n) == null) {
+      // The call unrefines every local variable whose value it might change, so it leaves no stale
+      // refinement of a part.  A method that is annotated as @DoesNotUnrefineReceiver keeps the
+      // refinement of its receiver, but that refinement remains valid.
+      return result;
+    }
+    TreePath path = analysis.atypeFactory.getPath(invocationTree);
+    if (path == null) {
+      return result;
+    }
+    Tree child = invocationTree;
+    for (TreePath parentPath = path.getParentPath();
+        parentPath != null;
+        child = parentPath.getLeaf(), parentPath = parentPath.getParentPath()) {
+      Tree parent = parentPath.getLeaf();
+      if (parent instanceof LambdaExpressionTree
+          || parent instanceof MethodTree
+          || parent instanceof ClassTree) {
+        // A call within a lambda or a class does not run where the enclosing code runs.
+        return result;
+      }
+      if (!(parent instanceof CaseTree caseTree)) {
+        continue;
+      }
+      List<? extends StatementTree> statements = caseTree.getStatements();
+      @SuppressWarnings("interning:not.interned") // comparing trees by identity
+      boolean inBody =
+          child == caseTree.getBody() || (statements != null && statements.contains(child));
+      if (inBody) {
+        // The call is in the body of a case.  No case's labels or guard run after a case body.
+        continue;
+      }
+      TreePath switchPath = parentPath.getParentPath();
+      if (switchPath == null) {
+        return result;
+      }
+      List<JavaExpression> parts = new ArrayList<>();
+      ExpressionTree selector = TreeUtils.switchSelector(switchPath.getLeaf());
+      while (true) {
+        selector = TreeUtils.withoutParens(selector);
+        if (selector instanceof AssignmentTree assignment) {
+          parts.add(JavaExpression.fromTree(assignment.getVariable()));
+          selector = assignment.getExpression();
+        } else {
+          parts.add(JavaExpression.fromTree(selector));
+          break;
+        }
+      }
+      if (parts.stream().anyMatch(part -> store.isSideEffectedByMethodCall(n, part))) {
+        for (JavaExpression part : parts) {
+          store.clearValue(part);
+        }
+        result.add(parts);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Gives each part of a switch selector expression the refinements that a method call's
+   * postconditions gave another part, after {@link #unrefineSwitchSelectorAliases} unrefined all
+   * the parts. That method cleared every part, so a part's value in {@code store} comes from a
+   * postcondition of the call and describes the current state of the value that the parts alias.
+   * For example, in {@code switch (saved = xs)}, a guard {@code ensureOnly(xs)}, where {@code
+   * ensureOnly} is annotated as {@code @SideEffectsOnly("#1")} and {@code @EnsuresNonEmpty("#1")},
+   * refines {@code xs}, so this method refines {@code saved} as well. Otherwise, {@link
+   * #computeMatchedValue} would combine the refinement of {@code xs} with the unrefined value of
+   * {@code saved} by least upper bound and lose it. This method inserts the annotations of each
+   * part's value, not the value itself, because the parts might have different types.
+   *
+   * <p>This method uses and refines only parts that the call cannot reassign, such as local
+   * variables, because only they still alias one another after the call.
+   *
+   * @param clearedParts for each switch, the parts of its selector expression that {@link
+   *     #unrefineSwitchSelectorAliases} unrefined
+   * @param store the store after the call and its postconditions, which this method side-effects
+   */
+  private void shareFreshRefinementsAmongAliases(List<List<JavaExpression>> clearedParts, S store) {
+    for (List<JavaExpression> parts : clearedParts) {
+      List<JavaExpression> stableParts = new ArrayList<>();
+      for (JavaExpression part : parts) {
+        if (!part.isAssignableByOtherCode() && CFAbstractStore.canInsertJavaExpression(part)) {
+          stableParts.add(part);
+        }
+      }
+      if (stableParts.size() < 2) {
+        continue;
+      }
+      List<AnnotationMirrorSet> freshAnnos = new ArrayList<>(stableParts.size());
+      for (JavaExpression part : stableParts) {
+        V partValue = store.getValue(part);
+        freshAnnos.add(
+            partValue == null ? AnnotationMirrorSet.emptySet() : partValue.getAnnotations());
+      }
+      for (int i = 0; i < stableParts.size(); i++) {
+        for (int j = 0; j < stableParts.size(); j++) {
+          if (i != j) {
+            for (AnnotationMirror anno : freshAnnos.get(j)) {
+              store.insertValue(stableParts.get(i), anno);
+            }
+          }
+        }
+      }
+    }
   }
 
   @Override
@@ -1558,7 +1701,10 @@ public abstract class CFAbstractTransfer<
    * this method reconciles with the current values of its parts that still denote the value that
    * the switch tests, such as the local variable {@code saved}. A side effect might invalidate the
    * refinement of one such part but not of another, so this method does not let a stale refinement
-   * of one part restore a refinement that a side effect invalidated on another part.
+   * of one part restore a refinement that a side effect invalidated on another part. If the store
+   * still holds a value for the switch temporary variable, this method combines those parts by
+   * least upper bound, because a side effect might have unrefined one of them but not another;
+   * otherwise, it uses the most specific of their values, which reflects a guard's postcondition.
    *
    * <p>If the selector expression might no longer denote the value that the switch tests, such as a
    * field that a guard might have reassigned, then its current value cannot be used to reconcile.
@@ -1589,21 +1735,19 @@ public abstract class CFAbstractTransfer<
     // that still denote the value that the switch tests.  In the example, a guard might reassign
     // `field`, but it cannot reassign the local variable `saved`.
     //
-    // Each such part denotes the same value, but a side effect might invalidate the refinement of
-    // one part and leave a stale refinement of another.  For example, in `switch (saved = xs)`,
-    // after a call `clearOnly(saved)` to a method that is annotated as `@SideEffectsOnly("#1")`,
-    // the store keeps the refinement of `xs` but not of `saved`.  If the store still holds the
-    // switch temporary variable, then no side effect has unrefined every alias, so a part's
-    // refinement might be stale, and this method uses the least upper bound of the parts' values.
-    // Otherwise, a side effect unrefined every part.  If no earlier case might call a method that
-    // is annotated as `@SideEffectsOnly`, then the refinement of a part comes from a later
-    // postcondition, such as that of a guard `ensureNonEmpty(saved)`, and this method uses the
-    // most specific of the parts' values.  But a call to such a method after the side effect that
-    // unrefined every part might leave a stale refinement, as in a guard
-    // `ensureNonEmpty(xs) || clearOnly(saved)`, so then this method uses the least upper bound.
-    boolean useLeastUpperBound =
-        store.getValue(JavaExpression.fromNode(n.getSwitchOperand().getTarget())) != null
-            || earlierCaseMightCallSideEffectsOnlyMethod(n);
+    // Each such part is an alias of the switch temporary variable.  If the store still holds a
+    // value for the temporary variable, then a side effect, such as a call to a method annotated
+    // as `@SideEffectsOnly("#1")`, might have unrefined one part but not the others, whose
+    // refinements are then stale.  In that case, combine the parts by least upper bound, so that a
+    // stale refinement of one part does not restore a qualifier that a side effect invalidated.
+    // Otherwise, the side effect unrefined every alias, so each part's current refinement, such as
+    // from a guard's postcondition, is fresh, and the most specific one describes the value.  A
+    // later side effect that changes one part, as in a guard `ensureNonEmpty(xs) ||
+    // clearOnly(saved)`, unrefines all the parts (see unrefineSwitchSelectorAliases), so it does
+    // not leave a stale refinement on another part, and its postconditions refine all the parts
+    // that it cannot reassign (see shareFreshRefinementsAmongAliases), so the least upper bound
+    // keeps those fresh refinements.
+    boolean partsMightBeStale = switchValue != null;
     V selectorValue = null;
     for (Node selectorPart : splitAssignments(n.getSwitchOperand().getExpression())) {
       if (selectorDenotesSwitchValue || selectorPartDenotesSwitchValue(n, selectorPart)) {
@@ -1611,7 +1755,7 @@ public abstract class CFAbstractTransfer<
         if (partValue != null) {
           if (selectorValue == null) {
             selectorValue = partValue;
-          } else if (useLeastUpperBound) {
+          } else if (partsMightBeStale) {
             selectorValue = selectorValue.leastUpperBound(partValue);
           } else {
             selectorValue = moreSpecificValue(selectorValue, partValue);
@@ -1629,106 +1773,6 @@ public abstract class CFAbstractTransfer<
       return selectorValue;
     }
     return switchValue.leastUpperBound(selectorValue);
-  }
-
-  /**
-   * Returns true if code that the switch evaluates before {@code n}, which is a case label or guard
-   * of an earlier case or a case label of {@code n}, might call a method that is annotated as
-   * {@code @SideEffectsOnly} and is not side-effect-free. Such a
-   * call unrefines the expressions that it might change, but not their aliases, so it might leave
-   * a stale refinement of an alias. A call that the source code does not write counts: matching a
-   * deconstruction pattern calls all of the record's accessor methods.
-   *
-   * @param n a case node
-   * @return true if code that the switch evaluates before {@code n} might call a {@code
-   *     @SideEffectsOnly} method; also true if the switch cannot be found
-   */
-  private boolean earlierCaseMightCallSideEffectsOnlyMethod(CaseNode n) {
-    CaseTree caseTree = n.getTree();
-    TreePath casePath = analysis.atypeFactory.getPath(caseTree);
-    TreePath switchPath = casePath == null ? null : casePath.getParentPath();
-    if (switchPath == null) {
-      return true;
-    }
-    Tree switchTree = switchPath.getLeaf();
-    List<? extends CaseTree> caseTrees;
-    if (switchTree instanceof SwitchTree switchStatementTree) {
-      caseTrees = switchStatementTree.getCases();
-    } else if (switchTree instanceof SwitchExpressionTree switchExpressionTree) {
-      caseTrees = switchExpressionTree.getCases();
-    } else {
-      return true;
-    }
-    AnnotatedTypeFactory atypeFactory = analysis.atypeFactory;
-    boolean[] found = {false};
-    TreeScanner<Void, Void> scanner =
-        new TreeScanner<Void, Void>() {
-          /**
-           * Records whether {@code method} is a {@code @SideEffectsOnly} method that is not
-           * side-effect-free.
-           *
-           * @param method a method that the scanned code calls
-           */
-          private void checkMethod(ExecutableElement method) {
-            if (!atypeFactory.isSideEffectFree(method)
-                && atypeFactory.getSideEffectsOnlyExpressionMap(method) != null) {
-              found[0] = true;
-            }
-          }
-
-          @Override
-          public Void scan(Tree tree, Void p) {
-            if (tree != null && TreeUtils.isDeconstructionPatternTree(tree)) {
-              // Matching a deconstruction pattern calls the record's accessor methods.
-              TypeElement recordElt =
-                  (TypeElement) ((DeclaredType) TreeUtils.typeOf(tree)).asElement();
-              for (RecordComponentElement component : recordElt.getRecordComponents()) {
-                checkMethod(component.getAccessor());
-              }
-            }
-            return super.scan(tree, p);
-          }
-
-          @Override
-          public Void visitMethodInvocation(MethodInvocationTree tree, Void p) {
-            checkMethod(TreeUtils.elementFromUse(tree));
-            return super.visitMethodInvocation(tree, p);
-          }
-
-          @Override
-          public Void visitLambdaExpression(LambdaExpressionTree tree, Void p) {
-            // Evaluating a lambda expression does not run its body.
-            return null;
-          }
-
-          @Override
-          public Void visitClass(ClassTree tree, Void p) {
-            // A class declaration runs no code.
-            return null;
-          }
-        };
-    for (CaseTree earlierCase : caseTrees) {
-      @SuppressWarnings("interning:not.interned") // comparing trees by identity
-      boolean isThisCase = earlierCase == caseTree;
-      if (isThisCase) {
-        break;
-      }
-      for (Tree label : CaseUtils.getLabels(earlierCase)) {
-        scanner.scan(label, null);
-      }
-      ExpressionTree guard = CaseUtils.getGuard(earlierCase);
-      if (guard != null) {
-        scanner.scan(guard, null);
-      }
-      if (found[0]) {
-        return true;
-      }
-    }
-    // The labels of `n` itself are evaluated before `n`, too.
-    for (Tree label : CaseUtils.getLabels(caseTree)) {
-      scanner.scan(label, null);
-    }
-    return found[0];
   }
 
   /**
