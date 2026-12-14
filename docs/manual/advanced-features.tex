@@ -1472,7 +1472,12 @@ is also refined to \<@LTLengthOf("b")>, then after \<a = c;> it is still
 example, after \<a = c;>, the Search Index Checker discards the refined
 type \<@SearchIndexFor(\{"a", "b"\})>, including its fact about \<b>.  A
 self-assignment such as \<a = a;> does not change the value of \<a>, so it
-does not discard a refined type that names \<a>.
+does not discard a refined type that names \<a>.  However, like any
+assignment to a variable, it does discard the refined types of expressions
+that contain the variable.  For example, if \<h.map.containsKey(h.key)> has
+refined the type of the expression \<h.key> to \<@KeyFor("h.map")>, then
+\<h = h;> discards that refinement, because it is the refined type of an
+expression that contains \<h>, not merely a type that names \<h>.
 Because a method call might read any field, assigning a field also
 discards a refined type that contains a method call, such as
 \<@LTLengthOf("this.getArray()")>.  An exception is \<String.length()>,
@@ -1482,6 +1487,12 @@ This rule applies to the reassignment of a local variable (including a
 formal parameter) or a field.  Assigning an array element, as in
 \code{maps[0] = new HashMap<>();}, does not discard a refined type that names
 the element, such as \<@KeyFor("maps[0]")>.
+
+A lambda expression might run after any statement of the code that creates
+it.  So, within a lambda expression (or a local or anonymous class), the
+refined type of a captured effectively final local variable is discarded if
+the code that declares the variable reassigns a variable that the type
+names, even if the reassignment follows the lambda expression.
 
 The checker does not check that a declared type that names the reassigned
 variable still holds after the reassignment, it does not account for a

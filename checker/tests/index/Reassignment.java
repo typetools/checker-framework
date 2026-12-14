@@ -304,10 +304,12 @@ public class Reassignment {
 
   // An operand of an equality test reassigns `k`, which the other operand `rows[k]` names.  The
   // equality compares the row that `rows[k]` denoted before the reassignment, so it must not give
-  // `rows[k]`, which afterward denotes a different row, the same length as `b`.
+  // `rows[k]`, which afterward denotes a different row, the same length as `b`.  For example, if
+  // `saved` is `rows[0]`, `k` is 0, and `rows[1]` is empty, then the equality is true, but
+  // afterward `rows[k]` is the empty `rows[1]`.
   void equalityReassignsSelectorOfSequence(
-      int @MinLen(2) [][] rows, @IntRange(from = 0, to = 1) int k, int[] b, int i) {
-    if (rows[k] == (b = rows[k = 1 - k])) {
+      int @MinLen(2) [][] rows, @IntRange(from = 0, to = 1) int k, int[] b, int[] saved, int i) {
+    if (rows[k] == (b = pickSecond(k = 1 - k, saved))) {
       if (i >= 0 && i < b.length) {
         // :: error: [array.access.unsafe.high]
         rows[k][i] = 0;
@@ -832,16 +834,31 @@ public class Reassignment {
     }
   }
 
+  // The method reassigns the field `f`, which the refined type of the captured variable `j` names,
+  // so the lambda body must not use that refined type:  it describes the old array.
+  void lambdaCapturesFactAboutReassignedField(int i) {
+    if (i >= 0 && i < f.length) {
+      final int j = i;
+      f = new int[0];
+      Runnable r =
+          () -> {
+            // :: error: [array.access.unsafe.high.range]
+            f[j] = 1;
+          };
+    }
+  }
+
   // If `holder` is `boxes[0]` and its array is empty, then the assignment writes `boxes[0].arr`,
   // but afterward `boxes[holder.arr.length]` denotes `boxes[2]`, so the assignment must not give
   // `boxes[holder.arr.length].arr` a length.
   void fieldWriteChangesItsOwnSelector(Holder @MinLen(3) [] boxes, Holder holder, int n) {
     if (holder.arr.length == 0 && n >= 0) {
       boxes[holder.arr.length].arr = new int[n + 1];
+      // :: error: [assignment]
+      @LTLengthOf("boxes[holder.arr.length].arr") int bound = n;
       // The assignment discards the refinement of `holder.arr.length` as well.
       // :: error: [array.access.unsafe.high]
-      // :: error: [array.access.unsafe.high]
-      boxes[holder.arr.length].arr[n] = 0;
+      Holder box = boxes[holder.arr.length];
     }
   }
 
