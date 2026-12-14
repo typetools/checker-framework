@@ -521,6 +521,13 @@ public class Typing extends TypeConstraint {
    * constraint {@code sup <: sub} reduces to false when the Java type of {@code sup} is a strict
    * supertype of that of {@code sub}, as {@code Number} is of {@code Integer}.
    *
+   * <p>Within a type argument that is not a wildcard, the subtype constraint {@code sub <: sup}
+   * does not relate the qualifiers at a position where neither type is a use of a variable: it
+   * reduces to a {@link Kind#TYPE_EQUALITY} constraint between the type arguments, which does not
+   * compare qualifiers (see {@link #qualifiersMustMatch}). At such a position, this method adds a
+   * {@link Kind#QUALIFIER_EQUALITY} constraint rather than a {@link Kind#QUALIFIER_SUBTYPE} one,
+   * so that inference relates the qualifiers in both directions.
+   *
    * <p>TODO: A use of a variable without a primary annotation, and a type variable without a
    * primary annotation, have no qualifiers. If one of the two types at a position is such a use and
    * the other is a type variable without a primary annotation or another such use, then this method
@@ -535,7 +542,7 @@ public class Typing extends TypeConstraint {
    */
   private static void addInvariantQualifierConstraints(
       ConstraintSet set, AbstractType sub, AbstractType sup) {
-    addInvariantQualifierConstraints(set, sub, sup, false);
+    addInvariantQualifierConstraints(set, sub, sup, false, false);
   }
 
   /**
@@ -548,9 +555,16 @@ public class Typing extends TypeConstraint {
    * @param sup a type whose Java type is a supertype of that of {@code sub}
    * @param erased true if the type hierarchy compares the erasures of {@code sub} and {@code sup},
    *     so that only their primary qualifiers and those of their array component types matter
+   * @param inTypeArgument true if {@code sub} and {@code sup} are within a type argument that is
+   *     not a wildcard, so that the subtype constraint {@code sub <: sup} does not relate their
+   *     qualifiers in either direction
    */
   private static void addInvariantQualifierConstraints(
-      ConstraintSet set, AbstractType sub, AbstractType sup, boolean erased) {
+      ConstraintSet set,
+      AbstractType sub,
+      AbstractType sup,
+      boolean erased,
+      boolean inTypeArgument) {
     if (sub.ignoreAnnotations
         || sup.ignoreAnnotations
         || mightHaveIgnoredPositions(sub)
@@ -571,12 +585,16 @@ public class Typing extends TypeConstraint {
       return;
     }
     QualifierTyping.addQualifierConstraints(
-        set, supQualifiers, subQualifiers, Kind.QUALIFIER_SUBTYPE);
+        set,
+        supQualifiers,
+        subQualifiers,
+        inTypeArgument ? Kind.QUALIFIER_EQUALITY : Kind.QUALIFIER_SUBTYPE);
 
     AbstractType subComponentType = sub.getComponentType();
     AbstractType supComponentType = sup.getComponentType();
     if (subComponentType != null && supComponentType != null) {
-      addInvariantQualifierConstraints(set, subComponentType, supComponentType, erased);
+      addInvariantQualifierConstraints(
+          set, subComponentType, supComponentType, erased, inTypeArgument);
       return;
     }
     if (erased
@@ -601,7 +619,7 @@ public class Typing extends TypeConstraint {
       boolean subIsWildcard = subArg.getTypeKind() == TypeKind.WILDCARD;
       boolean supIsWildcard = supArg.getTypeKind() == TypeKind.WILDCARD;
       if (!subIsWildcard && !supIsWildcard) {
-        addInvariantQualifierConstraints(set, subArg, supArg);
+        addInvariantQualifierConstraints(set, subArg, supArg, false, true);
       } else if (subIsWildcard
           && supIsWildcard
           && !subArg.isLowerBoundedWildcard()
@@ -612,7 +630,11 @@ public class Typing extends TypeConstraint {
         // ignores the lower bounds of wildcards, and so does this method.  Erasure removes the type
         // arguments of the upper bounds, so this method does not relate them.
         addInvariantQualifierConstraints(
-            set, subArg.getWildcardUpperBound(), supArg.getWildcardUpperBound(), true);
+            set,
+            subArg.getWildcardUpperBound(),
+            supArg.getWildcardUpperBound(),
+            true,
+            inTypeArgument);
       }
     }
   }
