@@ -263,6 +263,18 @@ public class ComparisonCallEffects {
     }
   }
 
+  @Pure
+  static @Nullable Object lookupNullableArray(int @Nullable [] a) {
+    return (System.identityHashCode(a) & 1) == 0 ? "" : null;
+  }
+
+  // `new int[1][]` creates no row:  each element is null on each evaluation.
+  void freshUnallocatedSubarray() {
+    if (lookupNullableArray((new int[1][])[0]) != null) {
+      lookupNullableArray((new int[1][])[0]).toString();
+    }
+  }
+
   // An element of a fresh array depends only on the initializers and the index.
   void freshArrayElement() {
     if (lookup(new int[] {1}[0]) != null) {

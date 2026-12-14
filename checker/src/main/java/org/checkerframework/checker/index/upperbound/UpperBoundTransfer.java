@@ -8,6 +8,8 @@ import java.util.Collections;
 import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.index.IndexAbstractTransfer;
@@ -27,11 +29,13 @@ import org.checkerframework.common.value.qual.StaticallyExecutable;
 import org.checkerframework.dataflow.analysis.RegularTransferResult;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
+import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
 import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
 import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.CaseNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.IntegerLiteralNode;
+import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -52,6 +56,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
+import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeKindUtils;
 import org.checkerframework.javacutil.TypesUtils;
@@ -163,14 +168,16 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * the type of expr is @LTEqLengthOf("array").
    *
    * <p>Also discards the bound of a value that is stored into a {@code float} (see {@link
-   * #discardBoundOfFloat}).
+   * #discardBoundOfFloat}), unless the value is a {@code float} that the assignment does not change
+   * (see {@link #isUnroundedFloat}).
    */
   @Override
   public TransferResult<CFValue, CFStore> visitAssignment(
       AssignmentNode node, TransferInput<CFValue, CFStore> in) {
     TransferResult<CFValue, CFStore> result = super.visitAssignment(node, in);
 
-    if (TypeKindUtils.primitiveOrBoxedToTypeKind(node.getTarget().getType()) == TypeKind.FLOAT) {
+    if (TypeKindUtils.primitiveOrBoxedToTypeKind(node.getTarget().getType()) == TypeKind.FLOAT
+        && !isUnroundedFloat(node.getExpression())) {
       return discardBoundOfFloat(node, result);
     }
 
@@ -246,6 +253,66 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       }
     }
     return recreateTransferResult(atypeFactory.UNKNOWN, result);
+  }
+
+  /**
+   * Returns true if the given node, the right-hand side of an assignment to a {@code float} or
+   * {@code Float}, is a {@code float} or {@code Float} whose type the Upper Bound Checker does not
+   * take from an unrounded value. Then the assignment does not change the value, so {@link
+   * #discardBoundOfFloat} need not discard its bound. That is the case for a read of a variable,
+   * field, or array element of type {@code float} or {@code Float}, for an assignment to one, and
+   * for an unboxing or boxing of such a value, possibly cast to {@code float} or {@code Float}.
+   * Their types are the declared or refined types of {@code float} locations. It is not the case
+   * for other {@code float} expressions, such as {@code b ? n : 0f} for an {@code int} {@code n},
+   * which rounds {@code n} but might have its type.
+   *
+   * @param rhs the right-hand side of an assignment to a {@code float} or {@code Float}
+   * @return true if the value of {@code rhs} is a {@code float} whose type does not come from an
+   *     unrounded value
+   */
+  private static boolean isUnroundedFloat(Node rhs) {
+    Node node = rhs;
+    while (true) {
+      if (TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType()) != TypeKind.FLOAT) {
+        return false;
+      }
+      if (node instanceof TypeCastNode cast) {
+        node = cast.getOperand();
+      } else if (node instanceof MethodInvocationNode invocation
+          && isFloatBoxingOrUnboxing(invocation)) {
+        List<Node> arguments = invocation.getArguments();
+        node = arguments.isEmpty() ? invocation.getTarget().getReceiver() : arguments.get(0);
+      } else {
+        return node instanceof LocalVariableNode
+            || node instanceof FieldAccessNode
+            || node instanceof ArrayAccessNode
+            || node instanceof AssignmentNode;
+      }
+    }
+  }
+
+  /**
+   * Returns true if the given method invocation is a call to {@code Float.floatValue()} or {@code
+   * Float.valueOf(float)}, which unbox or box a {@code float} without changing it.
+   *
+   * @param invocation a method invocation
+   * @return true if {@code invocation} unboxes or boxes a {@code float}
+   */
+  private static boolean isFloatBoxingOrUnboxing(MethodInvocationNode invocation) {
+    ExecutableElement method = invocation.getTarget().getMethod();
+    TypeElement enclosingType = ElementUtils.enclosingTypeElement(method);
+    if (enclosingType == null
+        || !enclosingType.getQualifiedName().contentEquals("java.lang.Float")) {
+      return false;
+    }
+    List<? extends VariableElement> parameters = method.getParameters();
+    if (method.getSimpleName().contentEquals("floatValue")) {
+      return parameters.isEmpty();
+    } else if (method.getSimpleName().contentEquals("valueOf")) {
+      return parameters.size() == 1 && parameters.get(0).asType().getKind() == TypeKind.FLOAT;
+    } else {
+      return false;
+    }
   }
 
   /**
