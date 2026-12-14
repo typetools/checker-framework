@@ -75,18 +75,26 @@ public class DereferenceAssignmentAndCast {
 
   static void sink(int i, int j, @Nullable Object o) {}
 
-  // The dereference makes `o` non-null until the third argument reassigns it.
+  // The dereference makes `o` non-null until the third argument reassigns it.  Each argument is on
+  // its own line, so that an error for the second argument would not be mistaken for the expected
+  // error for the first one.
   void laterArgumentAssignsAfterDereferenceOfCast(@Nullable Object o) {
-    // :: error: [dereference.of.nullable]
-    sink(((String) o).length(), o.hashCode(), o = null);
+    sink(
+        // :: error: [dereference.of.nullable]
+        ((String) o).length(),
+        o.hashCode(),
+        o = null);
     // :: error: [dereference.of.nullable]
     o.toString();
   }
 
   // The dereference makes `s` and `t` non-null until the third argument reassigns `t`.
   void laterArgumentAssignsAfterDereferenceOfAssignment(@Nullable String s, @Nullable String t) {
-    // :: error: [dereference.of.nullable]
-    sink((s = t).length(), t.hashCode(), t = null);
+    sink(
+        // :: error: [dereference.of.nullable]
+        (s = t).length(),
+        t.hashCode(),
+        t = null);
     s.toString();
     // :: error: [dereference.of.nullable]
     t.toString();
