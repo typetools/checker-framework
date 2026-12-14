@@ -1116,6 +1116,46 @@ public class Issue3028 {
     EnclosingTypeChild<@NonNull String> c = (EnclosingTypeChild<@NonNull String>) inner;
   }
 
+  static class InvariantOuterOfCovariant<X> {
+    @Covariant(0)
+    class CovariantInner<Y> {}
+  }
+
+  static class BothLevels<T> extends InvariantOuterOfCovariant<T>.CovariantInner<T> {
+    BothLevels(InvariantOuterOfCovariant<T> outer) {
+      outer.super();
+    }
+  }
+
+  // The invariant type argument of the enclosing type determines T, so every BothLevels that is an
+  // `InvariantOuterOfCovariant<@Nullable String>.CovariantInner<@Nullable String>` is a
+  // `BothLevels<@Nullable String>`, even though the covariant type argument of CovariantInner is
+  // only an upper bound.
+  void covariantDowncastDeterminedByEnclosingTypeArgument(
+      InvariantOuterOfCovariant<@Nullable String>.CovariantInner<@Nullable String> inner) {
+    BothLevels<@Nullable String> b = (BothLevels<@Nullable String>) inner;
+  }
+
+  @Covariant(0)
+  static class CovariantOuterOfCovariant<X> {
+    @Covariant(0)
+    class CovariantInner<Y> {}
+  }
+
+  static class BothCovariantLevels<T> extends CovariantOuterOfCovariant<T>.CovariantInner<T> {
+    BothCovariantLevels(CovariantOuterOfCovariant<T> outer) {
+      outer.super();
+    }
+  }
+
+  // The type argument of the enclosing type is covariant too, so nothing determines T, and the
+  // value of `inner` can be a `BothCovariantLevels<@NonNull String>`.
+  void covariantDowncastNotDeterminedByCovariantEnclosingTypeArgument(
+      CovariantOuterOfCovariant<@Nullable String>.CovariantInner<@Nullable String> inner) {
+    // :: warning: [cast.unsafe]
+    BothCovariantLevels<@Nullable String> b = (BothCovariantLevels<@Nullable String>) inner;
+  }
+
   @SuppressWarnings("unchecked")
   void castToDeclarationBounds(@Nullable Object o, Collection<@Nullable String> c) {
     // :: warning: [cast.unsafe]
