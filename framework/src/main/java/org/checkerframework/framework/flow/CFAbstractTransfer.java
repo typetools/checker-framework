@@ -1639,10 +1639,10 @@ public abstract class CFAbstractTransfer<
    *
    * <p>If the selector expression is an assignment, such as {@code switch (field = saved)}, then
    * this method reconciles with the current values of its parts that still denote the value that
-   * the switch tests, such as the local variable {@code saved}. If the store still holds a value for
-   * the switch temporary variable, this method combines those parts by least upper bound, because a
-   * side effect might have unrefined one of them but not another; otherwise, it uses the most
-   * specific of their values, which reflects a guard's postcondition.
+   * the switch tests, such as the local variable {@code saved}. If the store still holds a value
+   * for the switch temporary variable, this method combines those parts by least upper bound,
+   * because a side effect might have unrefined one of them but not another; otherwise, it uses the
+   * most specific of their values, which reflects a guard's postcondition.
    *
    * <p>If the selector expression might no longer denote the value that the switch tests, such as a
    * field that a guard might have reassigned, then its current value cannot be used to reconcile.
