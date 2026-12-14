@@ -2,6 +2,7 @@ package org.checkerframework.common.basetype;
 
 import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ConditionalExpressionTree;
@@ -9,10 +10,13 @@ import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.LambdaExpressionTree;
+import com.sun.source.tree.LiteralTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.ReturnTree;
+import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TryTree;
 import com.sun.source.tree.UnaryTree;
@@ -20,6 +24,7 @@ import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
 import com.sun.source.util.TreeScanner;
+import com.sun.tools.javac.code.Symbol;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -59,6 +64,8 @@ import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
+import org.checkerframework.dataflow.expression.Unknown;
+import org.checkerframework.dataflow.expression.ValueLiteral;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.dataflow.util.PurityChecker;
 import org.checkerframework.dataflow.util.PurityKind;
@@ -67,6 +74,7 @@ import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationProvider;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.InternalUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
@@ -126,7 +134,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * <p>Such an assignment does not make an expression denote another object through a field or
    * array access: {@code null} has no fields or elements, and an updated value is a primitive or a
    * String. But it can change the value of an array index, such as {@code this.index} in {@code
-   * #1[this.index]}; see {@link #mightChangeIndexWithin}.
+   * #1[this.index]} or {@code this.slot()} in {@code #1[this.slot()]}; see {@link
+   * #mightChangeIndexWithin}. And it can change what a method returns; see {@link
+   * #mightChangeCallResultWithin}.
    *
    * <p>This list contains no local variable and no formal parameter.
    */
@@ -1246,6 +1256,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         return false;
       }
     }
+    // Assigning `null` or updating a value does not redirect a field or array access, but it can
+    // change what a method call returns.  For example, a pure `pick()` might return
+    // `next == null ? SHARED : next`, so after `p.next = null;`, `p.pick()` is `SHARED`.  If
+    // `modified` is not reached through a method call, no such store can change it.
+    if (receiverChainContainsCall(modified)) {
+      for (JavaExpression target : otherAssignmentTargets) {
+        if (mightChangeCallResultWithin(target, modified)) {
+          return false;
+        }
+      }
+    }
     return true;
   }
 
@@ -1284,7 +1305,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the assignment targets among the given ones that might make {@link
-   * #mightDenoteReceiverWithin} return true for {@code objectExpr}.
+   * #mightDenoteReceiverWithin} or {@link #mightChangeCallResultWithin} return true for {@code
+   * objectExpr}.
    *
    * <p>If {@code objectExpr} is a {@linkplain #isFieldChain chain of field accesses}, then only a
    * store to one of its fields can change which object it denotes or its value: it contains no
@@ -1323,6 +1345,22 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
+   * Returns true if the given expression is, or is reached through, a method call, in the sense of
+   * {@link #receiverOf}.
+   *
+   * @param expr an expression
+   * @return true if {@code expr} or an expression that it is reached through is a method call
+   */
+  private static boolean receiverChainContainsCall(JavaExpression expr) {
+    for (JavaExpression e = expr; e != null; e = receiverOf(e)) {
+      if (e instanceof MethodCall) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Returns true if the given type is an array type whose elements are of primitive type, such as
    * {@code int[]}. No element of such an array is an object.
    *
@@ -1348,6 +1386,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * {@link #isPartOfFreshlyAllocated}: that object is not reached through {@code objectExpr} on
    * entry.
    *
+   * <p>If {@code objectExpr} is or contains a method call as a receiver, any {@code target} might
+   * change which object it denotes, because the method might read the state that {@code target}
+   * denotes. This is so even if the method is pure: a pure method returns the same value only when
+   * the state that it reads is unchanged. The exception is a method that returns a chain of fields
+   * of its receiver, in the sense of {@link #fieldsReturnedByCall}: then the method call is treated
+   * like that chain of field accesses. For example, if a final method {@code self()} returns {@code
+   * this}, then {@code p.next.self()} is treated as {@code p.next}, including when {@code
+   * strictlyWithin} is true.
+   *
+   * <p>A {@code target} that is part of an object that the code being checked created might still
+   * change the result of a method call that might be passed that object, in the sense of {@link
+   * #mightPassFreshObject}, as in {@code p.pick(fresh)}.
+   *
    * @param target an expression that the code being checked assigns to
    * @param objectExpr an expression for an object
    * @param strictlyWithin true if {@code objectExpr} itself is not considered, only the receivers
@@ -1356,20 +1407,50 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   private boolean mightDenoteReceiverWithin(
       JavaExpression target, JavaExpression objectExpr, boolean strictlyWithin) {
-    if (objectExpr.containsAsReceiver(checker.getTypeFactory(), target)
-        && !(strictlyWithin && objectExpr.syntacticEquals(target))) {
+    // `objectExpr`, with each call that returns a chain of fields replaced by that chain, which
+    // denotes the same object.  A loop, because a method that returns `this` yields its receiver,
+    // which might be a call.
+    JavaExpression resolved = objectExpr;
+    while (resolved instanceof MethodCall methodCall) {
+      JavaExpression fields = fieldsReturnedByCall(methodCall);
+      if (fields == null) {
+        break;
+      }
+      resolved = fields;
+    }
+    if (resolved.containsAsReceiver(checker.getTypeFactory(), target)
+        && !(strictlyWithin && resolved.syntacticEquals(target))) {
       return true;
     }
     // A field or element of an object that the code being checked created is not reached through
     // `objectExpr` on entry, so assigning to it does not redirect a field or array access within
-    // `objectExpr`.
-    if (isPartOfFreshlyAllocated(target)) {
-      return false;
-    }
-    // True while `e` is `objectExpr` itself, rather than a receiver within it.
+    // `objectExpr`.  But a method call might read it.
+    boolean isFreshTarget = isPartOfFreshlyAllocated(target);
+    // True while `e` is `resolved` itself, rather than a receiver within it.
     boolean atObjectExpr = true;
-    for (JavaExpression e = objectExpr; e != null; e = receiverOf(e), atObjectExpr = false) {
-      if (strictlyWithin && atObjectExpr) {
+    for (JavaExpression e = resolved; e != null; e = receiverOf(e), atObjectExpr = false) {
+      // A loop, because a method that returns `this` yields its receiver, which might be a call.
+      while (e instanceof MethodCall methodCall) {
+        JavaExpression fields = fieldsReturnedByCall(methodCall);
+        if (fields == null) {
+          // The result of a method call depends on state that the method reads, which need not be
+          // its receiver or arguments.  For example, a pure `getNext()` might return `this.next`,
+          // so after `p.next = q;`, `p.getNext()` is `q`.  Any store might change that state.  This
+          // holds even when `strictlyWithin` is true: a new object that is assigned to a field
+          // that the method reads might lead the method to an object that existed before the call.
+          // A store to an object that the code being checked created can change that state only
+          // if the method can reach the object:  through an argument, or through state into which
+          // the code being checked stored the object.  That store is itself a target.
+          if (!isFreshTarget || mightPassFreshObject(methodCall)) {
+            return true;
+          }
+          // Go on to the receiver of the call.
+          break;
+        }
+        // The call denotes the same object as `fields`, in every state.
+        e = fields;
+      }
+      if (isFreshTarget || (strictlyWithin && atObjectExpr)) {
         continue;
       }
       if (e instanceof FieldAccess fieldAccess && target instanceof FieldAccess targetAccess) {
@@ -1381,6 +1462,313 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if {@code target}, which the code being checked assigns to, might change the
+   * result of a method call within {@code objectExpr}: that is, if {@code objectExpr} is or
+   * contains as a receiver a method call that {@link #fieldsReturnedByCall} does not handle, and
+   * {@code target} is not part of an object that the code being checked created.
+   *
+   * <p>This is used for an assignment of {@code null} and for an update of a value, which do not
+   * redirect a field or array access but can change what a method returns. A method call that
+   * {@link #fieldsReturnedByCall} handles is a chain of field accesses, which such an assignment
+   * does not redirect.
+   *
+   * <p>A {@code target} that is part of an object that the code being checked created changes the
+   * result of a method call only if the call might be passed that object, in the sense of {@link
+   * #mightPassFreshObject}, as in {@code p.pick(fresh)}.
+   *
+   * @param target an expression that the code being checked assigns to
+   * @param objectExpr an expression for an object
+   * @return true if {@code target} might change the result of a method call within {@code
+   *     objectExpr}
+   */
+  private boolean mightChangeCallResultWithin(JavaExpression target, JavaExpression objectExpr) {
+    boolean isFreshTarget = isPartOfFreshlyAllocated(target);
+    for (JavaExpression e = objectExpr; e != null; e = receiverOf(e)) {
+      while (e instanceof MethodCall methodCall) {
+        JavaExpression fields = fieldsReturnedByCall(methodCall);
+        if (fields == null) {
+          if (!isFreshTarget || mightPassFreshObject(methodCall)) {
+            return true;
+          }
+          // Go on to the receiver of the call.
+          break;
+        }
+        e = fields;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if an argument of the given method call might evaluate to an object that the code
+   * being checked created, such as one that a {@linkplain #freshLocals fresh local variable} holds.
+   * The method might read the state of that object.
+   *
+   * <p>This returns false only if every local variable within the arguments is a formal parameter
+   * that the code being checked does not reassign, and the arguments contain no expression that
+   * {@link JavaExpression} does not represent. Any other local variable, such as {@code alias}
+   * after {@code Node alias = fresh;}, might hold an object that the code being checked created; so
+   * might an unrepresented expression, such as the cast {@code (Node) fresh}. A formal parameter
+   * that is not reassigned holds an object that existed before the call. A field or an array
+   * element holds an object that the code being checked created only if the code stores the object
+   * there, and that store is itself an assignment target.
+   *
+   * @param call a method call
+   * @return true if an argument of {@code call} might be an object that the code being checked
+   *     created
+   */
+  private boolean mightPassFreshObject(MethodCall call) {
+    boolean[] result = {false};
+    JavaExpressionScanner<Void> scanner =
+        new JavaExpressionScanner<Void>() {
+          @Override
+          protected Void visitLocalVariable(LocalVariable localVarExpr, Void unused) {
+            VariableElement element = localVarExpr.getElement();
+            if (element.getKind() != ElementKind.PARAMETER
+                || !ElementUtils.isEffectivelyFinal(element)) {
+              result[0] = true;
+            }
+            return null;
+          }
+
+          @Override
+          protected Void visitUnknown(Unknown unknownExpr, Void unused) {
+            result[0] = true;
+            return null;
+          }
+        };
+    scanner.scan(call.getArguments(), null);
+    return result[0];
+  }
+
+  /**
+   * If the given method call always returns the value of a chain of fields of its receiver, returns
+   * that chain, written in terms of the call's receiver. If it always returns the same literal,
+   * returns that literal. Otherwise returns null.
+   *
+   * <p>The method must take no arguments, the call must not dispatch to an overriding method (the
+   * method is static, private, or final, its class is final, the receiver's type is a final class,
+   * or the receiver is {@code super}), its source code must be available, and its body must consist
+   * of a single statement {@code return e;}, where {@code e} is a literal, {@code this}, a field,
+   * or a field access whose receiver is such an expression. For example, if a final method {@code
+   * getNode()} has the body {@code return node;}, then this method returns {@code p.node} for
+   * {@code p.getNode()}. A store that does not change {@code p.node}, such as {@code
+   * p.getNode().value = 1}, does not change what {@code p.getNode()} returns.
+   *
+   * <p>If the receiver's type is a final class, the body that is examined is that of the method
+   * that the class declares or inherits, which might override the call's method.
+   *
+   * @param call a method call
+   * @return the chain of field accesses or the literal that {@code call} returns, or null if it is
+   *     not known
+   */
+  private @Nullable JavaExpression fieldsReturnedByCall(MethodCall call) {
+    if (!call.getArguments().isEmpty()) {
+      return null;
+    }
+    ExecutableElement method = call.getElement();
+    TypeElement declaringClass = ElementUtils.enclosingTypeElement(method);
+    if (declaringClass == null) {
+      return null;
+    }
+    Set<Modifier> modifiers = method.getModifiers();
+    boolean isOverridable =
+        !modifiers.contains(Modifier.STATIC)
+            && !modifiers.contains(Modifier.PRIVATE)
+            && !modifiers.contains(Modifier.FINAL)
+            && !declaringClass.getModifiers().contains(Modifier.FINAL)
+            && !(call.getReceiver() instanceof SuperReference);
+    if (isOverridable) {
+      // If the receiver's class is final, then the call runs the implementation of the method in
+      // that class:  either an overriding method or the inherited one.  The call's method element
+      // need not be that implementation; for example, viewpoint adaptation keeps the method of the
+      // callee's annotation even when the receiver's type is a final subclass that overrides it.
+      TypeMirror receiverType = call.getReceiver().getType();
+      if (!isFinalClassType(receiverType)) {
+        return null;
+      }
+      ExecutableElement implementation =
+          implementationIn(method, TypesUtils.getTypeElement(receiverType));
+      if (implementation == null) {
+        return null;
+      }
+      method = implementation;
+      declaringClass = ElementUtils.enclosingTypeElement(method);
+      if (declaringClass == null) {
+        return null;
+      }
+    }
+    Tree declaration = checker.getTypeFactory().declarationFromElement(method);
+    if (!(declaration instanceof MethodTree methodTree)) {
+      return null;
+    }
+    BlockTree body = methodTree.getBody();
+    if (body == null) {
+      return null;
+    }
+    List<? extends StatementTree> statements = body.getStatements();
+    if (statements.size() != 1 || !(statements.get(0) instanceof ReturnTree returnTree)) {
+      return null;
+    }
+    ExpressionTree returned = returnTree.getExpression();
+    if (returned == null) {
+      return null;
+    }
+    if (TreeUtils.withoutParens(returned) instanceof LiteralTree literal) {
+      // The method returns the same value in every state.
+      return literalExpression(literal);
+    }
+    JavaExpression chain = fieldChain(returned, call.getReceiver(), declaringClass);
+    return chain == null
+        ? null
+        : canonicalize(chain, thisType, checker.getTypeFactory(), representatives);
+  }
+
+  /**
+   * Returns the implementation of the given instance method that a call on an object of the given
+   * class runs: the method that the class declares or inherits, from a superclass or as a default
+   * method of an interface, and that overrides or is {@code method}.
+   *
+   * @param method an instance method
+   * @param classElt a class, or null
+   * @return the implementation of {@code method} in {@code classElt}, or null if it is not known
+   */
+  private @Nullable ExecutableElement implementationIn(
+      ExecutableElement method, @Nullable TypeElement classElt) {
+    if (classElt == null) {
+      return null;
+    }
+    com.sun.tools.javac.code.Types javacTypes =
+        com.sun.tools.javac.code.Types.instance(
+            InternalUtils.getJavacContext(checker.getProcessingEnvironment()));
+    Symbol.MethodSymbol methodSym = (Symbol.MethodSymbol) method;
+    Symbol.ClassSymbol classSym = (Symbol.ClassSymbol) classElt;
+    // This finds a method that `classElt` or one of its superclasses declares, which overrides any
+    // default method that `classElt` inherits from an interface.
+    Symbol.MethodSymbol implementation = methodSym.implementation(classSym, javacTypes, true);
+    if (implementation != null) {
+      return implementation;
+    }
+    // No class implements the method, so a call runs the default method that `classElt` inherits
+    // from an interface, if there is exactly one most specific such method.
+    com.sun.tools.javac.util.List<Symbol.MethodSymbol> candidates =
+        javacTypes.interfaceCandidates(classSym.type, methodSym);
+    if (candidates.size() == 1 && candidates.head.isDefault()) {
+      return candidates.head;
+    }
+    return null;
+  }
+
+  /**
+   * Returns the value of the given literal as a {@link JavaExpression}. Unlike {@link
+   * JavaExpression#fromTree}, this does not require the literal to have been attributed: the body
+   * of a method in a class that javac has not yet attributed has no types.
+   *
+   * @param literal a literal
+   * @return the value of {@code literal}, or null if its type is not known
+   */
+  private @Nullable JavaExpression literalExpression(LiteralTree literal) {
+    Types types = checker.getTypeUtils();
+    TypeMirror type =
+        switch (literal.getKind()) {
+          case INT_LITERAL -> types.getPrimitiveType(TypeKind.INT);
+          case LONG_LITERAL -> types.getPrimitiveType(TypeKind.LONG);
+          case FLOAT_LITERAL -> types.getPrimitiveType(TypeKind.FLOAT);
+          case DOUBLE_LITERAL -> types.getPrimitiveType(TypeKind.DOUBLE);
+          case BOOLEAN_LITERAL -> types.getPrimitiveType(TypeKind.BOOLEAN);
+          case CHAR_LITERAL -> types.getPrimitiveType(TypeKind.CHAR);
+          case STRING_LITERAL ->
+              TypesUtils.typeFromClass(String.class, types, checker.getElementUtils());
+          case NULL_LITERAL -> types.getNullType();
+          default -> null;
+        };
+    return type == null ? null : new ValueLiteral(type, literal.getValue());
+  }
+
+  /**
+   * Returns true if the given type is a class type whose class is final, so no object of that type
+   * is an instance of a subclass.
+   *
+   * @param type a type
+   * @return true if {@code type} is the type of a final class
+   */
+  private static boolean isFinalClassType(TypeMirror type) {
+    if (type.getKind() != TypeKind.DECLARED) {
+      return false;
+    }
+    TypeElement typeElt = TypesUtils.getTypeElement(type);
+    return typeElt != null && typeElt.getModifiers().contains(Modifier.FINAL);
+  }
+
+  /**
+   * Returns the given expression from the body of a method, written in terms of the receiver of a
+   * call to the method, if the expression is {@code this}, a field, or a field access whose
+   * receiver is such an expression. Otherwise returns null.
+   *
+   * @param tree an expression in the body of a method
+   * @param receiver the receiver of a call to the method
+   * @param declaringClass the class that declares the method
+   * @return {@code tree}, with {@code this} replaced by {@code receiver}, or null
+   */
+  private static @Nullable JavaExpression fieldChain(
+      ExpressionTree tree, JavaExpression receiver, TypeElement declaringClass) {
+    ExpressionTree t = TreeUtils.withoutParens(tree);
+    JavaExpression fieldReceiver;
+    VariableElement field;
+    if (t instanceof IdentifierTree identifier) {
+      Name name = identifier.getName();
+      if (name.contentEquals("this") || name.contentEquals("super")) {
+        // A field access through `super`, as in `super.next`, is a field of `this`.
+        return receiver;
+      }
+      if (!(TreeUtils.elementFromTree(identifier) instanceof VariableElement variable)
+          || variable.getKind() != ElementKind.FIELD) {
+        return null;
+      }
+      field = variable;
+      if (ElementUtils.isStatic(field)) {
+        fieldReceiver = null;
+      } else if (LocalAssignmentScanner.isMemberField(field, declaringClass)) {
+        // The implicit receiver of the field is `this`, not the `this` of an enclosing class.
+        fieldReceiver = receiver;
+      } else {
+        return null;
+      }
+    } else if (t instanceof MemberSelectTree memberSelect) {
+      // The `ExpressionTree` overload of `elementFromTree` returns null, rather than throwing an
+      // exception, if the tree has no symbol because the method's class has not been attributed.
+      if (TreeUtils.isExplicitThisDereference(memberSelect)
+          // A class literal such as `C.class` has a symbol of kind FIELD, but it is not a field.
+          || TreeUtils.isClassLiteral(memberSelect)
+          || !(TreeUtils.elementFromTree((ExpressionTree) memberSelect)
+              instanceof VariableElement variable)
+          || variable.getKind() != ElementKind.FIELD) {
+        return null;
+      }
+      field = variable;
+      if (ElementUtils.isStatic(field)) {
+        fieldReceiver = null;
+      } else {
+        fieldReceiver = fieldChain(memberSelect.getExpression(), receiver, declaringClass);
+        if (fieldReceiver == null) {
+          return null;
+        }
+      }
+    } else {
+      return null;
+    }
+    if (fieldReceiver == null) {
+      // The receiver of a static field is the class that declares it.
+      TypeElement fieldClass = ElementUtils.enclosingTypeElement(field);
+      if (fieldClass == null) {
+        return null;
+      }
+      fieldReceiver = new ClassName(fieldClass.asType());
+    }
+    return new FieldAccess(fieldReceiver, field);
   }
 
   /**
@@ -1423,6 +1811,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           @Override
           protected Void visitMethodCall(MethodCall methodCallExpr, Boolean inIndex) {
             if (inIndex) {
+              if (fieldsReturnedByCall(methodCallExpr) instanceof ValueLiteral) {
+                // The call returns the same value in every state, whatever its receiver denotes.
+                return null;
+              }
               indexParts.add(methodCallExpr);
             }
             return super.visitMethodCall(methodCallExpr, inIndex);

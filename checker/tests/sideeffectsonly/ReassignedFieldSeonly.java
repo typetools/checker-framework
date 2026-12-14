@@ -2,6 +2,7 @@
 // denotes when the method is called.  If the method assigns to `p.next`, then a write through
 // `p.next` might modify another object, which the annotation does not permit modifying.
 
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
@@ -19,6 +20,16 @@ public class ReassignedFieldSeonly {
     @SideEffectFree
     Node(Node next) {
       this.next = next;
+    }
+
+    @Pure
+    final Node self() {
+      return this;
+    }
+
+    @Pure
+    Node pick(Node other) {
+      return other.next != null ? other.next : next;
     }
   }
 
@@ -472,6 +483,119 @@ public class ReassignedFieldSeonly {
     p.children[p.index] = null;
   }
 
+  static class Slotted {
+    Node marker;
+    Node[] items;
+
+    @Pure
+    int slot() {
+      return marker == null ? 1 : 0;
+    }
+  }
+
+  // Assigning `null` can change the value of an index, too.
+  @SideEffectsOnly({"#1.marker", "#1.items[#1.slot()]"})
+  static void assignNullThenWriteThroughSelected(Slotted s) {
+    s.marker = null;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    increment(s.items[s.slot()]);
+  }
+
+  static class FixedSlotted {
+    Node marker;
+    Node[] items;
+
+    @Pure
+    final int fixedSlot() {
+      return 0;
+    }
+  }
+
+  // A store does not change what a method returns if the method always returns the same literal.
+  @SideEffectsOnly({"#1.marker", "#1.items[#1.fixedSlot()]"})
+  static void assignNullThenAssignFixedSlot(FixedSlotted s) {
+    s.marker = null;
+    s.items[s.fixedSlot()] = null;
+  }
+
+  static class Gettable {
+    Node next;
+
+    @Pure
+    Node getNext() {
+      return next;
+    }
+  }
+
+  @Pure
+  static Node identity(Node n) {
+    return n;
+  }
+
+  // A pure method's result depends on the state that it reads, which a store might change.
+  @SideEffectsOnly({"#1.next", "#1.getNext()"})
+  static void reassignThenWriteThroughGetter(Gettable p) {
+    p.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.getNext().value++;
+  }
+
+  @SideEffectsOnly("#1.getNext()")
+  static void writeThroughGetter(Gettable p) {
+    p.getNext().value++;
+  }
+
+  // A method that returns `this` denotes its receiver, including a new object.
+  @SideEffectsOnly("#1.next")
+  static void reassignNewThenWriteThroughSelf(Node p) {
+    p.next = new Node();
+    p.next.self().value = 1;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void reassignThenWriteThroughSelf(Node p) {
+    p.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.self().value = 1;
+  }
+
+  // A method that is passed an object that the method being checked created might read a field
+  // that was assigned an object that existed before the call.
+  @SideEffectsOnly("#1")
+  static void assignFieldOfFreshThenWriteThroughCall(Node p) {
+    Node scratch = new Node();
+    scratch.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.pick(scratch).value++;
+  }
+
+  // A cast does not change which object its operand denotes.
+  @SideEffectsOnly("#1")
+  static void assignFieldOfFreshThenWriteThroughCallOnCast(Node p) {
+    Node scratch = new Node();
+    scratch.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.pick((Node) scratch).value++;
+  }
+
+  // A local variable that is not fresh might hold an object that the method created.
+  @SideEffectsOnly("#1")
+  static void assignFieldOfFreshThenWriteThroughCallOnAlias(Node p) {
+    Node scratch = new Node();
+    Node alias = scratch;
+    scratch.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.pick(alias).value++;
+  }
+
+  // A formal parameter that is not reassigned holds an object that existed before the call.
+  @SideEffectsOnly("#1")
+  static void assignFieldOfFreshThenWriteThroughCallOnParameter(Node p, Node q) {
+    Node scratch = new Node();
+    scratch.next = SHARED;
+    p.pick(q).value++;
+  }
+
   static class IntHolder {
     int[] data;
   }
@@ -486,6 +610,121 @@ public class ReassignedFieldSeonly {
   static void reassignNewPrimitiveArrayThenCall(IntHolder p) {
     p.data = new int[1];
     fill(p.data);
+  }
+
+  @SideEffectsOnly({"#1.next", "identity(#1.next)"})
+  static void reassignThenWriteThroughIdentity(Node p) {
+    p.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    identity(p.next).value++;
+  }
+
+  @SideEffectsOnly("identity(#1.next)")
+  static void writeThroughIdentity(Node p) {
+    identity(p.next).value++;
+  }
+
+  static final class GetterHolder {
+    final Node node = new Node();
+    Node next;
+
+    @Pure
+    Node getNode() {
+      return node;
+    }
+
+    @Pure
+    Node getNext() {
+      return this.next;
+    }
+  }
+
+  // A store that does not change the fields that a getter returns does not change its result.
+  @SideEffectsOnly("#1.getNode()")
+  static void assignThroughFieldGetter(GetterHolder h) {
+    h.getNode().value = 1;
+  }
+
+  static class NodeBase {
+    final Node node = new Node();
+    Node marker;
+
+    @Pure
+    Node getNode() {
+      return node;
+    }
+  }
+
+  static final class FinalNodeHolder extends NodeBase {}
+
+  // A call on a receiver of a final class runs the method that it inherits.
+  @SideEffectsOnly({"#1.marker", "#1.getNode()"})
+  static void assignNullThenAssignThroughInheritedGetter(FinalNodeHolder h) {
+    h.marker = null;
+    h.getNode().value = 1;
+  }
+
+  static class StableBase {
+    Node stable = new Node();
+    Node redirect;
+
+    @Pure
+    Node getNext() {
+      return stable;
+    }
+  }
+
+  static final class RedirectingChild extends StableBase {
+    @Pure
+    @Override
+    Node getNext() {
+      return redirect;
+    }
+  }
+
+  @SideEffectsOnly("#1.getNext()")
+  static void incrementThroughGetter(StableBase b) {
+    b.getNext().value++;
+  }
+
+  // A call on a receiver of a final class runs the method that the class declares, if it overrides
+  // the called method.
+  @SideEffectsOnly("#1")
+  static void reassignThenCallThroughOverridingGetter(RedirectingChild c) {
+    c.redirect = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementThroughGetter(c);
+  }
+
+  @SideEffectsOnly({"#1.marker", "#1.getNode()"})
+  static void assignNullThenAssignThroughOverridableGetter(NodeBase h) {
+    h.marker = null;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.getNode().value = 1;
+  }
+
+  @SideEffectsOnly({"#1.next", "#1.getNext()"})
+  static void reassignThenWriteThroughFieldGetter(GetterHolder h) {
+    h.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.getNext().value++;
+  }
+
+  static class Picker {
+    Node next;
+
+    @Pure
+    Node pick() {
+      return next == null ? SHARED : next;
+    }
+  }
+
+  // Assigning `null` can change what a method returns.
+  @SideEffectsOnly({"#1.next", "#1.pick()"})
+  static void assignNullThenWriteThroughPick(Picker p) {
+    p.next = null;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.pick().value++;
   }
 
   // Assigning `null` does not redirect a field access.
@@ -552,5 +791,64 @@ public class ReassignedFieldSeonly {
       // :: error: (purity.incorrect.sideeffectsonly)
       this.owner.count = 1;
     }
+  }
+
+  // A getter that returns a class literal is not treated as returning a field.  The checker treats
+  // a store as possibly changing its result, which is conservative.
+  static final class KindHolder {
+    Node marker;
+
+    @Pure
+    Class<?> kind() {
+      return KindHolder.class;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void touchKind(Class<?> c) {}
+
+  @SideEffectsOnly("#1")
+  static void assignThenPassClassLiteralGetter(KindHolder h, Node o) {
+    h.marker = o;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    touchKind(h.kind());
+  }
+
+  interface Slots {
+    @Pure
+    default int slot() {
+      return 0;
+    }
+  }
+
+  static final class DefaultSlotted implements Slots {
+    Node marker;
+    Node[] items;
+  }
+
+  // A call on a receiver of a final class runs the default method that the class inherits.
+  @SideEffectsOnly({"#1.marker", "#1.items[#1.slot()]"})
+  static void assignNullThenAssignDefaultSlot(DefaultSlotted h) {
+    h.marker = null;
+    h.items[h.slot()] = null;
+  }
+
+  static final class Selector {
+    @Pure
+    int slot() {
+      return 0;
+    }
+  }
+
+  static class SelectorHolder {
+    Selector selector;
+    Node[] items;
+  }
+
+  // A method that always returns the same literal does so whatever its receiver is.
+  @SideEffectsOnly({"#1.selector", "#1.items[#1.selector.slot()]"})
+  static void reassignSelectorThenAssignConstantSlot(SelectorHolder h, Selector s) {
+    h.selector = s;
+    h.items[h.selector.slot()] = null;
   }
 }
