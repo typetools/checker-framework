@@ -149,13 +149,20 @@ public class SuperMethodCallSeonly {
 
     // The receiver of a call to a method of `Sub` is `Sub.this`, not this class's own `this`.  So
     // the callee's `super.get()` is the `super.get()` of `Sub.this`, not of this class's `this`,
-    // even though both invoke `Super.get()`.
+    // even though both invoke `Super.get()`.  No expression at the call site denotes it.
     class Inner extends Super {
       @SideEffectsOnly("super.get()")
       void callsSuperGetCalleeOnEnclosingInstance() {
-        // :: error: (purity.incorrect.sideeffectsonly)
+        // :: error: (purity.unknown.sideeffectsonly)
         annotatedWithSuperGet();
-        // :: error: (purity.incorrect.sideeffectsonly)
+        // :: error: (purity.unknown.sideeffectsonly)
+        Sub.this.annotatedWithSuperGet();
+      }
+
+      // What `Sub.this` reaches is not covered by this class's own `this`.
+      @SideEffectsOnly("this")
+      void callsSuperGetCalleeOnEnclosingInstanceThisListed() {
+        // :: error: (purity.unknown.sideeffectsonly)
         Sub.this.annotatedWithSuperGet();
       }
 
@@ -174,8 +181,7 @@ public class SuperMethodCallSeonly {
   }
 
   // An inner class that extends its enclosing class: `Outer.this` has a supertype of `Inner`, but
-  // it
-  // is a different object than `Inner`'s own `this`.
+  // it is a different object than `Inner`'s own `this`.
   static class Outer extends Super {
     @SideEffectsOnly("super.get()")
     void clearsSuperGet() {
@@ -185,7 +191,14 @@ public class SuperMethodCallSeonly {
     class Inner extends Outer {
       @SideEffectsOnly("super.get()")
       void callsOnEnclosingInstance() {
-        // :: error: (purity.incorrect.sideeffectsonly)
+        // :: error: (purity.unknown.sideeffectsonly)
+        Outer.this.clearsSuperGet();
+      }
+
+      // What `Outer.this` reaches is not covered by `Inner`'s own `this`.
+      @SideEffectsOnly("this")
+      void callsOnEnclosingInstanceThisListed() {
+        // :: error: (purity.unknown.sideeffectsonly)
         Outer.this.clearsSuperGet();
       }
 

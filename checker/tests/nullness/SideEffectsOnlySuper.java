@@ -108,15 +108,17 @@ public class SideEffectsOnlySuper {
     // The receiver is this method's own `this`, so the callee's `super.get()` is this method's
     // `super.get()`.
     // The call does not discard every refinement:  it keeps that of `local.content`, which the
-    // callee cannot reach.
+    // callee cannot reach, and that of `f`, which is not reached through `super.get()`.
     void refinesSuperGetClearedBySuperGet() {
       Box local = new Box();
       local.content = new Object();
+      f = new Object();
       super.get().content = new Object();
       clearSuperGet();
       // :: error: (dereference.of.nullable)
       super.get().content.toString();
       local.content.toString();
+      f.toString();
     }
 
     // `super.get()` returns `box`, so a call that side-effects `super.get()` might side-effect

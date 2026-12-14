@@ -549,6 +549,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     boolean receiverIsCallersOwn =
         JavaExpression.isCallersOwnReceiver(node, callerClass(), checker.getTypeUtils());
+    if (!receiverIsCallersOwn
+        && (receiver instanceof ThisReference || receiver instanceof SuperReference)) {
+      // The receiver is the `this` of an enclosing class, such as `Outer.this`.  A `ThisReference`
+      // does not record which class's `this` it is, so it would be indistinguishable from the
+      // caller's own `this`, and it cannot stand for what it reaches.
+      receiver = null;
+    }
     for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
       // The method whose `@SideEffectsOnly` annotation contains the expressions.  It is the
       // invoked method, unless the invoked method inherits the annotation.
