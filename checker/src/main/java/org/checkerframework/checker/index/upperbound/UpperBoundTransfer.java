@@ -277,7 +277,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     }
   }
 
-  /** A variable that an assignment assigns, and the location of the assignment. */
+  /**
+   * A variable that an assignment assigns, and the location of the assignment.
+   *
+   * @param variable the variable that the assignment assigns
+   * @param path the path to the assignment, or null if it is not known
+   */
   private record AssignedVariable(VariableElement variable, @Nullable TreePath path) {}
 
   /**

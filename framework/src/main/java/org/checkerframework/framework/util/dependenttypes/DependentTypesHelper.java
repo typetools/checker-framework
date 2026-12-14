@@ -2219,7 +2219,7 @@ public class DependentTypesHelper {
         JavaExpression receiver = fieldAccessExpr.getReceiver();
         if (accessed.equals(field)
             || ((receiver instanceof ThisReference || receiver instanceof SuperReference)
-                && accessed.getSimpleName().equals(field.getSimpleName()))) {
+                && accessed.getSimpleName().contentEquals(field.getSimpleName()))) {
           found = true;
         }
         return super.visitFieldAccess(fieldAccessExpr, p);
