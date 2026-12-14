@@ -339,4 +339,21 @@ public class Issue8170 {
     Object d = (Strict<@Nullable String>.Middle.Deeper) o;
     Object ok = (Strict<@NonNull String>.Middle.Deeper) o;
   }
+
+  static class Parent<T extends @Nullable Object> {
+    class Inner {}
+  }
+
+  static class Container {
+    class Child<U extends @Nullable Object> extends Parent<U> {}
+  }
+
+  // `Inner` is a member of `Parent`, a superclass of `Child`.  The prefix
+  // `Container.Child<@Nullable String>` is not the enclosing type of `Inner`, whose enclosing type
+  // is `Parent<@Nullable String>`, and whose enclosing types do not include `Container`.
+  Container.Child<@Nullable String>.Inner inheritedInnerField;
+
+  void inheritedInner(Container.Child<@Nullable String>.Inner i) {
+    Container.Child<@Nullable String>.Inner local = i;
+  }
 }

@@ -495,8 +495,8 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
       boolean canBeCovariant) {
     try {
       if (canBeCovariant) {
-        // A covariant type argument `inside` can be widened to `outsideUpper`, which `outside`
-        // contains whatever its lower bound.  For example, if View is covariant, then
+        // Covariance lets this method widen `inside` to `outsideUpper`, and `outside` contains
+        // `outsideUpper` regardless of `outsideLower`.  For example, if View is covariant, then
         // View<@NonNull String> is a subtype of View<@Nullable String> and therefore of
         // View<? super @Nullable String>.
         return isSubtype(inside, outsideUpper, currentTop);
