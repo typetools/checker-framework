@@ -585,8 +585,11 @@ public abstract class CFAbstractTransfer<
 
         while (enclosingMethodOfCurrentMethod != null) {
           if (enclosingMethodOfVariableDeclaration.equals(enclosingMethodOfCurrentMethod)) {
-            LocalVariable l = new LocalVariable(elem);
-            store.insertValue(l, e.getValue());
+            @Nullable V value = withoutFactsNamingVariablesAssignedInScope(e.getValue(), elem);
+            if (value != null) {
+              LocalVariable l = new LocalVariable(elem);
+              store.insertValue(l, value);
+            }
             break;
           }
 
@@ -594,6 +597,157 @@ public abstract class CFAbstractTransfer<
         }
       }
     }
+  }
+
+  /**
+   * A variable that an assignment assigns, and the location of the assignment.
+   *
+   * @param variable the variable that the assignment assigns
+   * @param path the path to the assignment, or null if it is not known
+   */
+  private record AssignedVariable(VariableElement variable, @Nullable TreePath path) {}
+
+  /**
+   * Caches the result of {@link #variablesAssignedIn}, by the tree that was scanned. Two trees are
+   * the same only if they are the same object.
+   */
+  private final Map<Tree, List<AssignedVariable>> variablesAssignedInCache = new IdentityHashMap<>();
+
+  /**
+   * Returns {@code value}, the value of the effectively final local variable {@code variable} when
+   * it was initialized, without the facts that might name a local variable or field that the code
+   * in which {@code variable} is declared assigns (see {@link
+   * DependentTypesHelper#assignsVariableThat(java.util.function.BiPredicate, Tree)}). Returns null
+   * if no informative value remains (see {@link #valueNotNaming} and {@link #isInformative}).
+   *
+   * <p>The value is used within a lambda expression or a class that is declared in that code. When
+   * the lambda expression or a method of the class runs, the code might have reassigned a variable
+   * that the value names, either before or after the lambda expression or the class was created.
+   * For example, in
+   *
+   * <pre>{@code
+   * final int j = i;
+   * this.a = new int[0];
+   * Runnable r = () -> { this.a[j] = 1; };
+   * }</pre>
+   *
+   * where {@code i} is less than the length of the old {@code this.a}, {@code j} is not less than
+   * the length of the new one.
+   *
+   * @param value the value of {@code variable} when it was initialized
+   * @param variable an effectively final local variable
+   * @return {@code value} without the facts that might name a variable that the code in which
+   *     {@code variable} is declared assigns, or null if no informative value remains
+   */
+  private @Nullable V withoutFactsNamingVariablesAssignedInScope(V value, VariableElement variable) {
+    if (!analysis.getTypeFactory().getDependentTypesHelper().hasDependentAnnotations()) {
+      return value;
+    }
+    Tree scope = declaringScope(variable);
+    if (scope == null) {
+      return value;
+    }
+    return withoutFactsNaming(value, variablesAssignedIn(scope));
+  }
+
+  /**
+   * Returns {@code value} without the facts that might name one of {@code variables}, or null if no
+   * informative value remains (see {@link #valueNotNaming} and {@link #isInformative}).
+   *
+   * @param value an abstract value
+   * @param variables variables that are assigned, and the locations of the assignments
+   * @return {@code value} without the facts that might name one of {@code variables}, or null if no
+   *     informative value remains
+   */
+  private @Nullable V withoutFactsNaming(V value, List<AssignedVariable> variables) {
+    V result = value;
+    for (AssignedVariable assigned : variables) {
+      if (result.mightName(assigned.variable(), assigned.path())) {
+        result = informativeValueNotNaming(result, assigned.variable(), assigned.path());
+        if (result == null) {
+          return null;
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns the body of the method, lambda expression, or initializer in which the local variable
+   * {@code variable} is declared, or null if it cannot be determined.
+   *
+   * @param variable a local variable
+   * @return the body of the code in which {@code variable} is declared, or null
+   */
+  private @Nullable Tree declaringScope(VariableElement variable) {
+    GenericAnnotatedTypeFactory<V, S, T, ? extends CFAbstractAnalysis<V, S, T>> factory =
+        analysis.getTypeFactory();
+    Tree declaration = factory.declarationFromElement(variable);
+    if (declaration == null) {
+      return null;
+    }
+    TreePath path = factory.getPath(declaration);
+    while (path != null) {
+      Tree leaf = path.getLeaf();
+      TreePath parent = path.getParentPath();
+      if (leaf instanceof MethodTree methodTree) {
+        return methodTree.getBody();
+      } else if (leaf instanceof LambdaExpressionTree lambdaTree) {
+        return lambdaTree.getBody();
+      } else if (parent != null && parent.getLeaf() instanceof ClassTree) {
+        // `leaf` is a member of a class, such as an initializer block.
+        return leaf;
+      }
+      path = parent;
+    }
+    return null;
+  }
+
+  /**
+   * Returns the local variables and fields that evaluating {@code tree} assigns (see {@link
+   * DependentTypesHelper#assignsVariableThat(java.util.function.BiPredicate, Tree)}).
+   *
+   * @param tree a tree
+   * @return the local variables and fields that evaluating {@code tree} assigns
+   */
+  private List<AssignedVariable> variablesAssignedIn(Tree tree) {
+    List<AssignedVariable> cached = variablesAssignedInCache.get(tree);
+    if (cached != null) {
+      return cached;
+    }
+    List<AssignedVariable> result = new ArrayList<>();
+    analysis
+        .getTypeFactory()
+        .getDependentTypesHelper()
+        .assignsVariableThat(
+            (variable, path) -> {
+              result.add(new AssignedVariable(variable, path));
+              return false;
+            },
+            tree);
+    variablesAssignedInCache.put(tree, result);
+    return result;
+  }
+
+  /**
+   * Returns the local variables and fields that evaluating one of {@code nodes} assigns (see {@link
+   * DependentTypesHelper#assignsVariableThat(java.util.function.BiPredicate, Node...)}).
+   *
+   * @param nodes nodes, possibly assignment nodes
+   * @return the local variables and fields that evaluating one of {@code nodes} assigns
+   */
+  private List<AssignedVariable> variablesAssignedIn(Node... nodes) {
+    List<AssignedVariable> result = new ArrayList<>();
+    analysis
+        .getTypeFactory()
+        .getDependentTypesHelper()
+        .assignsVariableThat(
+            (variable, path) -> {
+              result.add(new AssignedVariable(variable, path));
+              return false;
+            },
+            nodes);
+    return result;
   }
 
   /**
@@ -933,16 +1087,17 @@ public abstract class CFAbstractTransfer<
       V secondValue,
       boolean notEqualTo) {
     if (firstValue != null) {
-      // Only need to insert if the second value is actually different.  Do not insert a value that
-      // might name a variable that an operand reassigns:  the value might have been computed
-      // before the reassignment, so it would be stale.  CFAbstractValue.mightName examines both
-      // the annotations and other facts of the value, such as those of a KeyForValue.
-      DependentTypesHelper dependentTypesHelper =
-          analysis.getTypeFactory().getDependentTypesHelper();
-      if (!firstValue.equals(secondValue)
-          && !(dependentTypesHelper.hasDependentAnnotations()
-              && dependentTypesHelper.assignsVariableThat(
-                  firstValue::mightName, firstNode, secondNode))) {
+      // Do not insert a fact that might name a variable that an operand reassigns:  the value
+      // might have been computed before the reassignment, so the fact would be stale.  Such facts
+      // are removed as when a variable is reassigned (see valueNotNaming); if no informative value
+      // remains, nothing is inserted.  CFAbstractValue.mightName examines both the annotations and
+      // other facts of the value, such as those of a KeyForValue.
+      @Nullable V valueToInsert =
+          analysis.getTypeFactory().getDependentTypesHelper().hasDependentAnnotations()
+              ? withoutFactsNaming(firstValue, variablesAssignedIn(firstNode, secondNode))
+              : firstValue;
+      // Only need to insert if the second value is actually different.
+      if (valueToInsert != null && !valueToInsert.equals(secondValue)) {
         List<Node> secondParts = splitAssignments(secondNode);
         for (Node secondPart : secondParts) {
           JavaExpression secondInternal = JavaExpression.fromNode(secondPart);
@@ -953,9 +1108,9 @@ public abstract class CFAbstractTransfer<
             S thenStore = res.getThenStore();
             S elseStore = res.getElseStore();
             if (notEqualTo) {
-              elseStore.insertValue(secondInternal, firstValue);
+              elseStore.insertValue(secondInternal, valueToInsert);
             } else {
-              thenStore.insertValue(secondInternal, firstValue);
+              thenStore.insertValue(secondInternal, valueToInsert);
             }
             // To handle `(a = b = c) == x`, repeat for all insertable receivers of
             // split assignments instead of returning.

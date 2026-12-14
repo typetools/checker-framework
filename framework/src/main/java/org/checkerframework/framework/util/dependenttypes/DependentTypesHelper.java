@@ -2129,7 +2129,7 @@ public class DependentTypesHelper {
    * @param tree a tree
    * @return true if evaluating {@code tree} assigns a variable for which {@code test} is true
    */
-  private boolean assignsVariableThat(
+  public boolean assignsVariableThat(
       BiPredicate<VariableElement, @Nullable TreePath> test, Tree tree) {
     /* Sets {@code found} if the scanned tree assigns a variable for which {@code test} is true. */
     class AssignmentFinder extends TreeScanner<Void, Void> {
