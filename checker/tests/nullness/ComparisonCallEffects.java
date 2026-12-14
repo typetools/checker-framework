@@ -151,6 +151,26 @@ public class ComparisonCallEffects {
     }
   }
 
+  @Pure
+  static @Nullable Object staticGet() {
+    return staticItem;
+  }
+
+  // The qualifier of a static method call is evaluated before the method reads anything.
+  void staticCallWithImpureQualifier() {
+    if (qualify().staticGet() != null) {
+      ComparisonCallEffects.staticGet().toString();
+    }
+  }
+
+  void assignedStaticCallWithImpureQualifier() {
+    Object y;
+    if ((y = qualify().staticGet()) != null) {
+      ComparisonCallEffects.staticGet().toString();
+      y.toString();
+    }
+  }
+
   // The right operand is evaluated after the static field is read.
   void staticFieldWithImpureRightOperand() {
     if (staticItem == qualify()) {

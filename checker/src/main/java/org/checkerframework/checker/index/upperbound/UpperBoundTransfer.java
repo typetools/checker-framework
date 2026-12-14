@@ -181,7 +181,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     // null if right-hand-side is not an array creation expression
     ArrayCreationNode acNode = (expNodeSansCast instanceof ArrayCreationNode acn2) ? acn2 : null;
 
-    if (acNode != null) {
+    // If the right-hand side might change which array the target's expression denotes, as
+    // `h = other` does in `h.a = new int[i][(h = other).n]`, then the dimension says nothing about
+    // the length of the array that the expression denotes afterward.
+    if (acNode != null && !targetMayDenoteDifferentLocation(node)) {
       // Right-hand side of assignment is an array creation expression
       List<Node> nodeList = acNode.getDimensions();
       if (nodeList.isEmpty()) {
