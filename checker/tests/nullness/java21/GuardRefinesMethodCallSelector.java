@@ -128,6 +128,28 @@ public class GuardRefinesMethodCallSelector {
     }
   }
 
+  static class Boom extends Exception {}
+
+  static boolean clearAndThrow() throws Boom {
+    selector = null;
+    throw new Boom();
+  }
+
+  // The guard's call might clear the selector before it throws, so the case label's fact that
+  // current() is non-null does not hold in the exception handler.
+  void factInHandlerAfterThrowingSideEffect() {
+    try {
+      switch (current()) {
+        case null -> {}
+        case Circle c when clearAndThrow() -> {}
+        default -> {}
+      }
+    } catch (Boom e) {
+      // :: error: (dereference.of.nullable)
+      current().hashCode();
+    }
+  }
+
   static class Holder {
     @Nullable Shape shape;
   }
