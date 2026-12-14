@@ -51,4 +51,15 @@ public class CharUnaryOperators {
     // :: error: [assignment]
     @SignedPositive int bad = ~c;
   }
+
+  // The Value Checker proves that these negations are non-negative.
+
+  @SignedPositive int minusZeroLiteral() {
+    return -(char) 0;
+  }
+
+  void minusZeroVariable() {
+    char c = 0;
+    @SignedPositive int ok = -c;
+  }
 }

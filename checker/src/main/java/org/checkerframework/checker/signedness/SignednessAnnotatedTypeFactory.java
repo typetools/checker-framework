@@ -335,7 +335,10 @@ public class SignednessAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       switch (tree.getKind()) {
         case UNARY_MINUS, BITWISE_COMPLEMENT -> {
           if (TypesUtils.unboxedTypeOrSelf(TreeUtils.typeOf(tree.getExpression()), types).getKind()
-              == TypeKind.CHAR) {
+                  == TypeKind.CHAR
+              // addSignedPositiveAnnotation() gives @SignedPositive to a result that the Value
+              // Checker proves non-negative, as for -(char) 0.  Keep that qualifier.
+              && !type.hasPrimaryAnnotation(SIGNED_POSITIVE)) {
             // Unary numeric promotion widens a char to an @SignedPositive int, but negation and
             // complement can set the sign bit:  ~(char) 1 is -2.  The test unboxes the Java type,
             // so it also handles a Character operand and a type variable bounded by Character.
