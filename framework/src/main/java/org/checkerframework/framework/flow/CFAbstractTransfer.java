@@ -1482,7 +1482,7 @@ public abstract class CFAbstractTransfer<
       }
       return result;
     }
-    UnaryTree postfixTree = postfixTreeOfTemporary(node);
+    UnaryTree postfixTree = postfixTreeOfValue(node);
     if (postfixTree != null) {
       // The temporary holds the value of the operand before the increment or decrement, which
       // writes the operand afterward.
@@ -1559,6 +1559,30 @@ public abstract class CFAbstractTransfer<
       }
     }
     return false;
+  }
+
+  /**
+   * If the given node has the value of a postfix increment or decrement such as {@code i++}, returns
+   * the postfix tree. Otherwise, returns null. The node has that value if it is the temporary
+   * variable that holds the value (see {@link #postfixTreeOfTemporary}), or if it is an unboxing
+   * conversion that the CFG inserts for that variable, as in {@code i++ >= j} where {@code i} is an
+   * {@code Integer} and {@code j} is an {@code int}: the CFG unboxes the temporary by calling {@code
+   * intValue()} on it.
+   *
+   * @param node a node
+   * @return the postfix increment or decrement whose value {@code node} has, or null
+   */
+  private @Nullable UnaryTree postfixTreeOfValue(Node node) {
+    if (node instanceof MethodInvocationNode unboxing
+        && !node.getInSource()
+        && unboxing.getArguments().isEmpty()
+        && node.getType().getKind().isPrimitive()) {
+      Node receiver = unboxing.getTarget().getReceiver();
+      if (TypesUtils.isUnboxable(receiver.getType(), analysis.getTypes())) {
+        return postfixTreeOfTemporary(receiver);
+      }
+    }
+    return postfixTreeOfTemporary(node);
   }
 
   /**
