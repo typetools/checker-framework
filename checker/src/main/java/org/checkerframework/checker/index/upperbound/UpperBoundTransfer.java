@@ -192,6 +192,15 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         // `a = new int[one(a = b) + n]`; the filters below remove the facts about its old value.
         return result;
       }
+      if (!denotesFixedVariable(arrayExpr)
+          && mightNameVariableAssignedIn(node.getTarget()).test(arrayExpr.toString())) {
+        // Likewise, the target itself might reassign a variable that its text names, after reading
+        // it.  In `rows[box.n + (box = other).width] = new int[n]`, where `width` is static, the
+        // index reads the old `box.n`, but the Java expression `rows[box.n + Box.width]` omits the
+        // qualifier `(box = other)`, so afterward it denotes an element selected by the new
+        // `box.n`.
+        return result;
+      }
       if (selectorMightName(arrayExpr, namesTarget)) {
         // The target was evaluated before the assignment, so if the assignment itself changes a
         // variable that selects the target, as the write to `f` does in

@@ -45,6 +45,7 @@ import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.ArrayAccess;
@@ -62,6 +63,7 @@ import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.UnaryOperation;
 import org.checkerframework.dataflow.expression.Unknown;
+import org.checkerframework.dataflow.expression.ValueLiteral;
 import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -1498,7 +1500,11 @@ public class DependentTypesHelper {
    * different object than the one it reads, but {@link JavaExpression#syntacticEquals} does not
    * distinguish {@code this} from {@code Outer.this}. Likewise, {@code Outer.this.f = f} assigns
    * the field of a different object than the one it reads, because the implicit receiver of {@code
-   * f} is the current object (see {@link #sameObjectReferences}).
+   * f} is the current object (see {@link #sameObjectReferences}). Finally, evaluating {@code
+   * target} must not create a fresh object or initialize a class: {@code pick().arr = pick().arr},
+   * where {@code pick} takes a variable number of arguments, passes a different array to each call
+   * (see {@link #createsVarargsArray}), and reading a static field might run a class initializer
+   * that reassigns a variable that was read earlier (see {@link #mightInitializeClass}).
    *
    * <p>The caller must check that the two sides of the assignment perform the same conversions,
    * because a conversion might change the value, as in {@code end = (int) end} where {@code end} is
@@ -1551,9 +1557,122 @@ public class DependentTypesHelper {
     return value.syntacticEquals(target)
         && sameObjectReferences(targetTree, valueTree)
         && isPureThroughout(target)
+        && !mightInitializeClass(target, targetTree)
         && !discardsQualifier(targetTree)
         && !discardsQualifier(valueTree)
+        && !createsVarargsArray(targetTree)
+        && !createsVarargsArray(valueTree)
         && !(concurrentSemantics && selectorIsAssignableByOtherCode(target));
+  }
+
+  /**
+   * Returns true if {@code tree} contains a call that packs its arguments into a fresh array, as a
+   * call {@code pick()} of a method {@code pick(Object...)} does. A {@link JavaExpression} that is
+   * created from a tree represents such a call by its explicit arguments, without the array, but
+   * each evaluation of the call creates a different array, as an array creation does (see {@link
+   * #isPureThroughout}). A call that passes an existing array, as {@code pick(existingArray)} does,
+   * creates no array.
+   *
+   * @param tree a tree
+   * @return true if {@code tree} contains a call that packs its arguments into a fresh array
+   */
+  private static boolean createsVarargsArray(Tree tree) {
+    /* Sets {@code found} if the scanned tree contains a call that creates a varargs array. */
+    class VarargsCallFinder extends TreeScanner<Void, Void> {
+      /* True if the scanned tree contains a call that creates a varargs array. */
+      boolean found = false;
+
+      @Override
+      public Void visitMethodInvocation(MethodInvocationTree invocationTree, Void p) {
+        if (TreeUtils.isVarargsCall(invocationTree)) {
+          found = true;
+        }
+        return super.visitMethodInvocation(invocationTree, p);
+      }
+
+      @Override
+      public Void visitNewClass(NewClassTree newClassTree, Void p) {
+        if (TreeUtils.isVarargsCall(newClassTree)) {
+          found = true;
+        }
+        return super.visitNewClass(newClassTree, p);
+      }
+    }
+    VarargsCallFinder finder = new VarargsCallFinder();
+    finder.scan(tree, null);
+    return finder.found;
+  }
+
+  /**
+   * Returns true if evaluating {@code target} might initialize a class: that is, if it reads a
+   * static field that is not a compile-time constant, of a class that might not yet be initialized
+   * where {@code targetTree} is evaluated. The initializer of the class might reassign a variable
+   * that {@code target} reads before the field. For example, in {@code pick(which,
+   * Init.trigger).arr = pick(which, Init.trigger).arr}, if initializing {@code Init} sets {@code
+   * which}, then the two calls might read different values of {@code which}. The class that
+   * encloses {@code targetTree} and its superclasses have been initialized by the time its code
+   * runs, so reading their static fields initializes no class. {@link #discardsQualifier} checks
+   * the qualifying expressions that {@code target} does not represent.
+   *
+   * @param target the Java expression for {@code targetTree}
+   * @param targetTree the left-hand side of an assignment
+   * @return true if evaluating {@code target} might initialize a class
+   */
+  private boolean mightInitializeClass(JavaExpression target, Tree targetTree) {
+    /* Sets {@code found} if the scanned expression reads a field that might initialize a class. */
+    class StaticFieldReadFinder extends JavaExpressionScanner<Void> {
+      /* True if the scanned expression reads a static field that might initialize a class. */
+      boolean found = false;
+
+      /*
+       * The class that encloses {@code targetTree}, or null if it is not known.  It is computed
+       * lazily, and only once.
+       */
+      @Nullable TypeElement currentClass = null;
+
+      /* True if {@link #currentClass} has been computed. */
+      boolean computedCurrentClass = false;
+
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Void p) {
+        VariableElement field = fieldAccessExpr.getField();
+        if (fieldAccessExpr.isStatic()
+            && field.getConstantValue() == null
+            && !isInitialized(ElementUtils.enclosingTypeElement(field))) {
+          found = true;
+        }
+        return super.visitFieldAccess(fieldAccessExpr, p);
+      }
+
+      /*
+       * Returns true if {@code classElement} has been initialized wherever the code of the class
+       * that encloses {@code targetTree} runs:  that is, if it is that class or a superclass of it.
+       *
+       * @param classElement a class or interface, or null
+       * @return true if {@code classElement} is known to have been initialized
+       */
+      boolean isInitialized(@Nullable TypeElement classElement) {
+        if (classElement == null || classElement.getKind().isInterface()) {
+          return false;
+        }
+        if (!computedCurrentClass) {
+          TreePath path = factory.getPath(targetTree);
+          ClassTree classTree = path == null ? null : TreePathUtil.enclosingClass(path);
+          currentClass = classTree == null ? null : TreeUtils.elementFromDeclaration(classTree);
+          computedCurrentClass = true;
+        }
+        @Nullable TypeElement current = currentClass;
+        if (current == null) {
+          return false;
+        }
+        Types types = factory.getProcessingEnv().getTypeUtils();
+        return types.isSubtype(
+            types.erasure(current.asType()), types.erasure(classElement.asType()));
+      }
+    }
+    StaticFieldReadFinder finder = new StaticFieldReadFinder();
+    finder.scan(target, null);
+    return finder.found;
   }
 
   /**
@@ -1869,15 +1988,16 @@ public class DependentTypesHelper {
    * ArrayCreation#isDeterministic} might return true: for example, in {@code pick(new
    * Object[0]).arr = pick(new Object[0]).arr}, a pure method {@code pick} might choose a different
    * object for each of the two arrays, such as by their identity hash codes. Likewise, a string
-   * concatenation that converts an object to a string, as {@code "" + token} does, calls the
-   * object's {@code toString} method, which might return a different string each time; but {@link
-   * BinaryOperation} represents no method call. A concatenation of strings and primitive values,
-   * such as {@code "" + n}, is deterministic.
+   * concatenation that is not a compile-time constant, such as {@code prefix + "x"} or {@code "" +
+   * token}, yields a fresh string each time it is evaluated, and converting an object to a string
+   * calls its {@code toString} method, which might return a different string each time. A
+   * concatenation of two literals, such as {@code "a" + "b"}, is a compile-time constant, which
+   * yields the same interned string each time.
    *
    * @param expression a Java expression
    * @return true if {@code expression} and each of its subexpressions are deterministic and
-   *     side-effect-free, and {@code expression} contains no array creation and no conversion of an
-   *     object to a string
+   *     side-effect-free, and {@code expression} contains no array creation and no string
+   *     concatenation other than of two literals
    */
   private boolean isPureThroughout(JavaExpression expression) {
     if (!expression.isDeterministic(factory)) {
@@ -1923,23 +2043,11 @@ public class DependentTypesHelper {
       protected Void visitBinaryOperation(BinaryOperation binaryOpExpr, Void p) {
         if (binaryOpExpr.getOperationKind() == Tree.Kind.PLUS
             && TypesUtils.isString(binaryOpExpr.getType())
-            && (callsToString(binaryOpExpr.getLeft()) || callsToString(binaryOpExpr.getRight()))) {
+            && !(binaryOpExpr.getLeft() instanceof ValueLiteral
+                && binaryOpExpr.getRight() instanceof ValueLiteral)) {
           impure = true;
         }
         return super.visitBinaryOperation(binaryOpExpr, p);
-      }
-
-      /*
-       * Returns true if converting {@code operand} to a string, as a string concatenation does,
-       * might call a {@code toString} method:  that is, if its type is neither primitive nor
-       * {@code String}.
-       *
-       * @param operand an operand of a string concatenation
-       * @return true if converting {@code operand} to a string might call a {@code toString} method
-       */
-      boolean callsToString(JavaExpression operand) {
-        TypeMirror type = operand.getType();
-        return !type.getKind().isPrimitive() && !TypesUtils.isString(type);
       }
     }
     ImpurityFinder finder = new ImpurityFinder();
@@ -2037,6 +2145,12 @@ public class DependentTypesHelper {
       int classDepth = 0;
 
       /*
+       * The location of the outermost {@code new} expression whose class body encloses the scanned
+       * tree, or null if there is none or its location is not known.
+       */
+      @Nullable TreePath outermostNewClassPath = null;
+
+      /*
        * Sets {@code found} if {@code test} is true of the variable that {@code target} is.
        *
        * @param target the target of an assignment, compound assignment, increment, or decrement
@@ -2048,9 +2162,10 @@ public class DependentTypesHelper {
         }
         Element element = TreeUtils.elementFromUse(variableTree);
         // Within a class body, an expression such as "this.f" has a different meaning than where
-        // the expression was written, so do not parse expressions there:  pass a null path, which
-        // examines only their text.
-        TreePath path = classDepth == 0 ? factory.getPath(variableTree) : null;
+        // the expression was written, so parse expressions at the `new` expression whose class body
+        // it is, which is where the expression was written.  If that is not known, pass a null
+        // path, which examines only their text.
+        TreePath path = classDepth == 0 ? factory.getPath(variableTree) : outermostNewClassPath;
         if (element instanceof VariableElement variable && test.test(variable, path)) {
           found = true;
         }
@@ -2115,11 +2230,17 @@ public class DependentTypesHelper {
           // The initializers of an anonymous class run when its `new` expression is evaluated:
           // the instance initializers each time, and the static initializers (permitted since
           // Java 16) the first time.  Its methods do not run.
+          if (classDepth == 0) {
+            outermostNewClassPath = factory.getPath(newClassTree);
+          }
           classDepth++;
           try {
             scanInitializers(classBody, p);
           } finally {
             classDepth--;
+            if (classDepth == 0) {
+              outermostNewClassPath = null;
+            }
           }
         }
         return null;
@@ -2274,7 +2395,9 @@ public class DependentTypesHelper {
    * path}. An access of a field with the same name as {@code field} whose receiver is {@code this}
    * or {@code super} counts as an access of {@code field}: a standardized expression prints {@code
    * Outer.this.f} as "this.f", which in a class that declares its own field {@code f} parses as an
-   * access of that field.
+   * access of that field. Within an inner class, likewise, an access of a field with the same name
+   * whose receiver is a chain of field and array accesses from {@code this} or {@code super}, as in
+   * "this.h.arr", counts as an access of {@code field}.
    *
    * @param expression a standardized Java expression, such as "a.length" or "this.f"
    * @param field a field
@@ -2302,11 +2425,15 @@ public class DependentTypesHelper {
         // A standardized expression prints both `this` and `Outer.this` as "this", so "this.f"
         // might have been `Outer.this.f`, even if it parses as an access of a field `f` that the
         // current class declares.  Treat it as an access of each field named `f`.  Likewise for
-        // `super` and `Outer.super`.
+        // `super` and `Outer.super`.  If the current class is an inner class, the same is true of
+        // a longer chain of field accesses from "this":  "this.h.arr" might have been
+        // `Outer.this.h.arr`, where `Outer.h` has a different type than the `h` that "this.h"
+        // parses as, so the parsed `arr` is not the field that was accessed.
         JavaExpression receiver = fieldAccessExpr.getReceiver();
         if (accessed.equals(field)
-            || ((receiver instanceof ThisReference || receiver instanceof SuperReference)
-                && accessed.getSimpleName().equals(field.getSimpleName()))) {
+            || (accessed.getSimpleName().equals(field.getSimpleName())
+                && (isThisOrSuper(receiver)
+                    || (isRootedInThis(receiver) && mightHaveEnclosingInstance(path))))) {
           found = true;
         }
         return super.visitFieldAccess(fieldAccessExpr, p);
@@ -2325,6 +2452,61 @@ public class DependentTypesHelper {
     FieldAccessFinder finder = new FieldAccessFinder();
     finder.scan(javaExpr, null);
     return finder.found;
+  }
+
+  /**
+   * Returns true if {@code expression} is {@code this} or {@code super}.
+   *
+   * @param expression a Java expression
+   * @return true if {@code expression} is {@code this} or {@code super}
+   */
+  private static boolean isThisOrSuper(JavaExpression expression) {
+    return expression instanceof ThisReference || expression instanceof SuperReference;
+  }
+
+  /**
+   * Returns true if {@code expression} is {@code this} or {@code super}, or a field access or an
+   * array access whose receiver or array is such an expression, as "this.h" and "this.rows[0]"
+   * are.
+   *
+   * @param expression a Java expression
+   * @return true if {@code expression} is {@code this} or {@code super}, or a chain of field and
+   *     array accesses that starts with one of them
+   */
+  private static boolean isRootedInThis(JavaExpression expression) {
+    while (true) {
+      if (expression instanceof FieldAccess fieldAccess) {
+        expression = fieldAccess.getReceiver();
+      } else if (expression instanceof ArrayAccess arrayAccess) {
+        expression = arrayAccess.getArray();
+      } else {
+        return isThisOrSuper(expression);
+      }
+    }
+  }
+
+  /**
+   * Returns true if the current object at {@code path} might have an enclosing instance, so that
+   * "this" in a standardized expression might have been {@code Outer.this}. That is the case unless
+   * the innermost class that encloses {@code path} is a top-level class or a static member class.
+   *
+   * @param path a location
+   * @return true if the current object at {@code path} might have an enclosing instance
+   */
+  private static boolean mightHaveEnclosingInstance(TreePath path) {
+    ClassTree classTree = TreePathUtil.enclosingClass(path);
+    if (classTree == null) {
+      return true;
+    }
+    TypeElement classElement = TreeUtils.elementFromDeclaration(classTree);
+    if (classElement == null) {
+      return true;
+    }
+    return switch (classElement.getNestingKind()) {
+      case TOP_LEVEL -> false;
+      case MEMBER -> !ElementUtils.isStatic(classElement);
+      default -> true;
+    };
   }
 
   /**

@@ -50,8 +50,11 @@ replaces the values that name the variable, and the variable gets the assigned
 value even if that value names the variable.  The store is otherwise updated as
 for any assignment; for example, assigning a field removes the values of method
 calls.  `CFAbstractTransfer.processCommonAssignment()` returns the
-value of the assignment expression; an override must now return a value,
-possibly null, instead of `void`.  The new method
+value of the assignment expression, instead of `void`, and its `rhsValue`
+parameter may be null.  This change is incompatible:  an override must return
+the value of the assignment expression, usually the result of
+`super.processCommonAssignment()`, or null if the expression has no value.  The
+new method
 `DependentTypesHelper.mightNameVariableAssignedIn()` returns true if an
 annotation might name a variable that an expression, such as the operand
 `a = b` of a comparison, assigns; the new method

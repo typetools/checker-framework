@@ -444,6 +444,93 @@ public class Reassignment {
     }
   }
 
+  // Each evaluation of `prefix + "x"` creates a different string, so the two calls to `pick` might
+  // return different holders, and the assignment is not a self-assignment.
+  void stringConcatenationInReceiverIsNotSelfAssignment(String prefix, int i, int j) {
+    if (i >= 0 && i < pick(prefix + "x").arr.length) {
+      if (i == (j = first(i, pick(prefix + "x").arr = pick(prefix + "x").arr))) {
+        // :: error: [array.access.unsafe.high.range]
+        pick(prefix + "x").arr[j] = 0;
+      }
+    }
+  }
+
+  // A pure method that might choose a holder based on the identity of its varargs array.
+  @org.checkerframework.dataflow.qual.Pure
+  SharedHolder pickAny(Object... keys) {
+    return SharedHolder.shared;
+  }
+
+  // Each call to `pickAny()` passes a different, freshly created varargs array, so the two calls
+  // might return different holders, and the assignment is not a self-assignment.
+  void varargsArrayInReceiverIsNotSelfAssignment(int i, int j) {
+    if (i >= 0 && i < pickAny().arr.length) {
+      if (i == (j = first(i, pickAny().arr = pickAny().arr))) {
+        // :: error: [array.access.unsafe.high.range]
+        pickAny().arr[j] = 0;
+      }
+    }
+  }
+
+  static int which = 0;
+
+  static class InitWhich {
+    static int trigger = initialize();
+
+    static int initialize() {
+      which = 1;
+      return 0;
+    }
+  }
+
+  // A pure method that might choose a holder based on its arguments.
+  @org.checkerframework.dataflow.qual.Pure
+  SharedHolder pick(int key, int other) {
+    return SharedHolder.shared;
+  }
+
+  // Reading `InitWhich.trigger` might initialize `InitWhich`, which changes `which` after the
+  // left-hand side has read it, so the two calls to `pick` might return different holders, and the
+  // assignment is not a self-assignment.
+  void classInitializationInArgumentIsNotSelfAssignment(int i, int j) {
+    if (i >= 0 && i < pick(which, InitWhich.trigger).arr.length) {
+      if (i
+          == (j =
+              first(
+                  i,
+                  pick(which, InitWhich.trigger).arr = pick(which, InitWhich.trigger).arr))) {
+        // :: error: [array.access.unsafe.high.range]
+        pick(which, InitWhich.trigger).arr[j] = 0;
+      }
+    }
+  }
+
+  // `Reassignment` is initialized wherever its code runs, so reading its static field `which`
+  // initializes no class, and the assignment is a self-assignment.
+  void currentClassStaticFieldSelfAssignmentKeepsRefinement(int i, int j) {
+    if (i >= 0 && i < pick(which, 0).arr.length) {
+      if (i == (j = first(i, pick(which, 0).arr = pick(which, 0).arr))) {
+        pick(which, 0).arr[j] = 0;
+      }
+    }
+  }
+
+  // The target's index reads `box.n` and then reassigns `box`.  The Java expression for the target
+  // omits the qualifier `(box = other)` of the static field `width`, so afterward it denotes an
+  // element selected by the new `box.n`, which might differ from the element that was assigned.
+  void targetIndexReassignsVariableItNames(
+      int @MinLen(21) [][] rows,
+      Box box,
+      Box other,
+      @NonNegative int n,
+      @IntRange(from = 0, to = 100) int i) {
+    rows[box.n + (box = other).width] = new int[n];
+    if (i < n) {
+      // :: error: [array.access.unsafe.high.range]
+      rows[box.n + Box.width][i] = 0;
+    }
+  }
+
   // An operand of an equality test reassigns `k`, the index of its own assignment target, after
   // the target was evaluated.  When `k` is 0 on entry, the assignment writes `rows[0]`, but
   // afterward `rows[k]` denotes `rows[1]`, so the equality must not give `rows[k]` the same length
@@ -713,10 +800,12 @@ public class Reassignment {
   static final int ONE = 1;
 
   // The argument `value = ONE` of an annotation in an operand of an equality test is not an
-  // assignment of a variable.
-  void annotationArgumentInEquality(int @MinLen(1) [] a, int @MinLen(1) [] b) {
-    if (a == (int @MinLen(value = ONE) []) b) {
-      a[0] = 0;
+  // assignment of a variable, so the equality gives `j` the refined type of `i`.
+  void annotationArgumentInEquality(int[] a, int @MinLen(1) [] b, int i, int j) {
+    if (i >= 0 && i < a.length) {
+      if (i == (j = first(i, (int @MinLen(value = ONE) []) b))) {
+        a[j] = 0;
+      }
     }
   }
 
@@ -838,8 +927,51 @@ public class Reassignment {
     }
   }
 
+  static class OuterWithHolder {
+    Holder h = new Holder();
+
+    class InnerWithHolder {
+      SharedHolder h = new SharedHolder();
+
+      // The refined type of `i` names `OuterWithHolder.this.h.arr`, which is printed as
+      // "this.h.arr".  In `InnerWithHolder`, that text denotes the field `arr` of a
+      // `SharedHolder`, but the assignment to the field `arr` of a `Holder` must still discard the
+      // refined type.
+      void enclosingFieldChainDiscardsRefinement(Holder alias, int i) {
+        if (i >= 0 && i < OuterWithHolder.this.h.arr.length) {
+          alias.arr = new int[0];
+          // :: error: [array.access.unsafe.high.range]
+          OuterWithHolder.this.h.arr[i] = 0;
+        }
+      }
+    }
+  }
+
   static class HasLengthField {
     int length;
+
+    // The anonymous class assigns the field `length` of `holder`, which is not the length of the
+    // array `arr`, so the equality gives `j` the refined type of `i`, which names `arr.length`.
+    void anonymousClassAssignsLengthField(
+        int[] arr, HasLengthField holder, int i, int j, int candidate) {
+      if (i < arr.length) {
+        if (i
+            == (j =
+                first(
+                    candidate,
+                    new Object() {
+                      {
+                        holder.length = 0;
+                      }
+                    }))) {
+          @LessThan("arr.length") int checked = j;
+        }
+      }
+    }
+
+    int first(int x, Object o) {
+      return x;
+    }
 
     // The `length` of an array is not the field `length`.
     void arrayLengthRefinementSurvives(int[] a, int i) {
