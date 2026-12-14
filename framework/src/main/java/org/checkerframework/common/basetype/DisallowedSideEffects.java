@@ -32,6 +32,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -119,8 +120,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * The expressions, such as fields and array elements, that the code being checked assigns an
    * object that it created: a value that is {@linkplain #isFreshOrNull fresh or {@code null}}, but
    * that is not {@linkplain #isNullOnly always {@code null}}, or, within a constructor, the object
-   * under construction, written as an unqualified {@code this}. Each has {@code super} replaced by
-   * {@code this}, as in {@link #expressionFromTree}, and is {@link #canonicalize canonicalized}.
+   * under construction, written as an unqualified {@code this} or as {@code C.this}, where {@code
+   * C} is the class under construction (see {@link #isQualifiedThisOf}). Each has {@code super}
+   * replaced by {@code this}, as in {@link #expressionFromTree}, and is {@link #canonicalize
+   * canonicalized}.
    *
    * <p>This list contains no local variable and no formal parameter.
    */
@@ -309,7 +312,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       ExpressionTree value = assignment.value();
       // Within a constructor, the object under construction did not exist before the call.
       boolean isObjectUnderConstruction =
-          constructorBeingChecked != null && assignment.valueIsOwnThis();
+          constructorBeingChecked != null
+              && (assignment.valueIsOwnThis() || isQualifiedThisOf(value, thisType));
       if (!isObjectUnderConstruction && !isFreshOrNull(value, freshLocals)) {
         nonFreshAssignmentTargets.add(store);
       } else if (!isNullOnly(value, nullOnlyLocals)) {
@@ -329,6 +333,27 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     this.otherStoresByField = storesByField(otherAssignmentTargets);
     this.assumeSideEffectFree = assumeSideEffectFree;
     this.assumePureGetters = assumePureGetters;
+  }
+
+  /**
+   * Returns true if the given tree is a qualified {@code this}, as in {@code C.this}, possibly
+   * within parentheses and reference casts, whose qualifier is the class of {@code thisType}. Such
+   * an expression denotes the innermost lexically enclosing instance of that class, which is the
+   * {@code this} of the code being checked, even within a class that is declared in that code. By
+   * contrast, {@code Outer.this} within a class {@code Inner} denotes an enclosing instance.
+   *
+   * @param tree an expression tree
+   * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @return true if {@code tree} is a qualified {@code this} that denotes the {@code this} of the
+   *     code being checked
+   */
+  private static boolean isQualifiedThisOf(ExpressionTree tree, TypeMirror thisType) {
+    if (!(TreeUtils.withoutParensOrReferenceCasts(tree) instanceof MemberSelectTree memberSelect)
+        || !TreeUtils.isExplicitThisDereference(memberSelect)) {
+      return false;
+    }
+    TypeElement qualifier = TypesUtils.getTypeElement(TreeUtils.typeOf(memberSelect));
+    return qualifier != null && qualifier.equals(TypesUtils.getTypeElement(thisType));
   }
 
   /**
@@ -1408,6 +1433,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * quadratic number of checks in a method that has many stores. For any other {@code objectExpr},
    * this returns all of {@code stores}.
    *
+   * <p>The result is a view of the lists in {@code storesByField}, not a copy, so a caller that
+   * stops at the first matching store does not pay to copy the others.
+   *
    * @param stores stores
    * @param storesByField the stores in {@code stores} whose targets are field accesses, indexed by
    *     field, as computed by {@link #storesByField}
@@ -1415,14 +1443,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @return the stores in {@code stores} that might change which object {@code objectExpr} denotes
    *     or its value
    */
-  private static List<Store> candidateStores(
+  private static Iterable<Store> candidateStores(
       List<Store> stores,
       Map<VariableElement, List<Store>> storesByField,
       JavaExpression objectExpr) {
     if (!isFieldChain(objectExpr)) {
       return stores;
     }
-    List<Store> result = new ArrayList<>(0);
+    // The lists of stores to the fields of the chain, each field once.
+    List<List<Store>> buckets = new ArrayList<>(2);
     Set<VariableElement> fields = new HashSet<>(2);
     JavaExpression e = objectExpr;
     while (e instanceof FieldAccess fieldAccess) {
@@ -1430,12 +1459,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (fields.add(field)) {
         List<Store> fieldStores = storesByField.get(field);
         if (fieldStores != null) {
-          result.addAll(fieldStores);
+          buckets.add(fieldStores);
         }
       }
       e = fieldAccess.getReceiver();
     }
-    return result;
+    if (buckets.isEmpty()) {
+      return Collections.emptyList();
+    } else if (buckets.size() == 1) {
+      return buckets.get(0);
+    } else {
+      return () -> buckets.stream().flatMap(List::stream).iterator();
+    }
   }
 
   /**
@@ -2100,7 +2135,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // can change the value of an index too.
       // A plain field chain, such as `this.index`, is changed only by a store to one of its fields,
       // not by an array-element store; see `candidateStores`.
-      for (List<Store> stores :
+      for (Iterable<Store> stores :
           List.of(
               candidateStores(nonFreshAssignmentTargets, nonFreshStoresByField, indexPart),
               candidateStores(newAssignmentTargets, newStoresByField, indexPart),
@@ -2615,20 +2650,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns true if the given expression always evaluates to {@code null}: it is the {@code null}
-   * literal, possibly within parentheses and reference casts, or it is a conditional expression
-   * each of whose branches is such an expression.
-   *
-   * @param tree an expression tree
-   * @return true if the given expression always evaluates to {@code null}
-   */
-  private static boolean isNullOnly(ExpressionTree tree) {
-    return isNullOnly(tree, Collections.emptySet());
-  }
-
-  /**
-   * Returns true if the given expression always evaluates to {@code null}. This is like {@link
-   * #isNullOnly(ExpressionTree)}, except that each branch may also be one of the given local
-   * variables.
+   * literal or one of the given local variables, possibly within parentheses and reference casts,
+   * or it is a conditional expression each of whose branches is such an expression, or an
+   * assignment expression whose right-hand side is such an expression, as {@code (nil = null)} is.
    *
    * @param tree an expression tree
    * @param nullOnlyLocals local variables that always hold {@code null}
@@ -2647,13 +2671,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         yield isNullOnly(conditional.getTrueExpression(), nullOnlyLocals)
             && isNullOnly(conditional.getFalseExpression(), nullOnlyLocals);
       }
+      case ASSIGNMENT -> isNullOnly(((AssignmentTree) t).getExpression(), nullOnlyLocals);
       default -> false;
     };
   }
 
   /**
    * Returns the local variables that always hold {@code null}: those that are assigned only values
-   * that are {@linkplain #isNullOnly(ExpressionTree) always {@code null}}.
+   * that are {@linkplain #isNullOnly always {@code null}}, such as {@code null} itself and other
+   * such local variables. For example, after {@code Node nil = null; Node copy = nil;}, both
+   * {@code nil} and {@code copy} are in the result.
    *
    * @param localAssignments the assignments to local variables in the code being checked
    * @return the local variables that always hold {@code null}
@@ -2663,18 +2690,27 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     for (Map.Entry<VariableElement, List<ExpressionTree>> entry :
         localAssignments.assignedValues.entrySet()) {
       VariableElement local = entry.getKey();
-      if (localAssignments.otherwiseAssigned.contains(local)) {
-        continue;
-      }
-      boolean allNull = true;
-      for (ExpressionTree value : entry.getValue()) {
-        if (!isNullOnly(value)) {
-          allNull = false;
-          break;
-        }
-      }
-      if (allNull) {
+      if (!localAssignments.otherwiseAssigned.contains(local)) {
         result.add(local);
+      }
+    }
+    // Compute a greatest fixed point, as `freshLocals` does.  Removing a local variable from the
+    // result can make another local variable that is assigned its value not always `null`.
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (Iterator<VariableElement> iter = result.iterator(); iter.hasNext(); ) {
+        VariableElement local = iter.next();
+        List<ExpressionTree> values = localAssignments.assignedValues.get(local);
+        assert values != null
+            : "@AssumeAssertion(nullness): result contains only keys of assignedValues";
+        for (ExpressionTree value : values) {
+          if (!isNullOnly(value, result)) {
+            iter.remove();
+            changed = true;
+            break;
+          }
+        }
       }
     }
     return result;

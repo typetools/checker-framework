@@ -884,6 +884,15 @@ public class ReassignedFieldSeonly {
     p.next.value++;
   }
 
+  // A local variable that always holds `null` is like `null`, and so is a copy of it.
+  @SideEffectsOnly("#1")
+  static void assignNullCopyThenWriteThroughField(Node p) {
+    Node nil = null;
+    Node copy = nil;
+    p.next = copy;
+    p.next.next.value++;
+  }
+
   // Assigning to one element does not change another element.
   @SideEffectsOnly("#1")
   static void assignElementThenWriteThroughOtherElement(Node[] nodes) {
@@ -948,6 +957,13 @@ public class ReassignedFieldSeonly {
     @SideEffectsOnly("this")
     Link() {
       this.next = this;
+      this.next.value = 1;
+    }
+
+    // `Link.this` is the object under construction, too.
+    @SideEffectsOnly("this")
+    Link(boolean unused) {
+      this.next = Link.this;
       this.next.value = 1;
     }
   }
