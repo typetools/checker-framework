@@ -325,6 +325,39 @@ public class ReassignReceiverInArgument {
     requiresA(r);
   }
 
+  static class Holder {
+    Ensurer f;
+
+    @EnsuresCalledMethods(value = "this.f", methods = "a")
+    void b(Object o) {
+      f.a();
+    }
+  }
+
+  void assignReceiverFieldWithFieldPostcondition(Holder h, Ensurer s) {
+    // The postcondition describes h.f when b() returns, after the assignment to h.f.
+    h.b(h.f = s);
+    requiresA(h.f);
+  }
+
+  void reassignReceiverWithFieldPostcondition(Holder h, Holder k, Ensurer s) {
+    // The postcondition describes the f field of the original h, not of k.
+    h.b(h = k);
+    // :: error: [argument]
+    requiresA(h.f);
+  }
+
+  void reassignFieldReceiverWithPostcondition(Box2 h, Ensurer s) {
+    // The postcondition describes the original h.f, not s.
+    h.f.b(h.f = s);
+    // :: error: [argument]
+    requiresA(h.f);
+  }
+
+  static class Box2 {
+    Ensurer f;
+  }
+
   void annotatedCastInArgument(Req r, Object o) {
     // The annotation in the cast is not evaluated; its element-value pair is not an assignment.
     r.b((@CalledMethods({}) Object) o);

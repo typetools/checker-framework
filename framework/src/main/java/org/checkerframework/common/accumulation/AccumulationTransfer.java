@@ -578,25 +578,45 @@ public class AccumulationTransfer
   /**
    * {@inheritDoc}
    *
-   * <p>This implementation returns true if an argument of the invocation contains an assignment
-   * that might change the value of {@code expr}. For example, in {@code r.b(r = s)}, a
-   * postcondition about {@code this} describes the original value of {@code r}; and in {@code
-   * ensureB(r, r = s)}, a postcondition about {@code #1} describes the original value of {@code r}.
+   * <p>A postcondition is about the values of the receiver and arguments when the method was
+   * invoked, but every other part of it, such as a field access, is evaluated when the method
+   * returns, after the arguments have been evaluated. Therefore, this implementation returns true
+   * if an argument of the invocation contains an assignment that might change the value of the
+   * receiver or of an argument, and that might change the value of {@code expr}. For example, in
+   * {@code r.b(r = s)}, a postcondition about {@code this} describes the original value of {@code
+   * r}; and in {@code ensureB(r, r = s)}, a postcondition about {@code #1} describes the original
+   * value of {@code r}. By contrast, in {@code h.b(h.f = s)}, a postcondition about {@code this.f}
+   * describes the value of {@code h.f} when {@code b} returns, which is the value of {@code s}.
    * Like {@link #mightHaveBeenReassigned}, this method does not consider whether a method
    * invocation in an argument might change the value of a field.
    */
   @Override
   protected boolean postconditionExpressionMightHaveBeenReassigned(
-      JavaExpression expr, ExpressionTree invocationTree) {
+      JavaExpression expr, @Nullable ExpressionTree invocationTree) {
     List<? extends ExpressionTree> arguments;
+    // The expressions whose values, at the time of the invocation, the postcondition can refer to.
+    List<ExpressionTree> captured = new ArrayList<>();
     if (invocationTree instanceof MethodInvocationTree invocation) {
       arguments = invocation.getArguments();
+      ExpressionTree receiver = TreeUtils.getReceiverTree(invocation.getMethodSelect());
+      if (receiver != null) {
+        captured.add(receiver);
+      }
     } else if (invocationTree instanceof NewClassTree newClass) {
       arguments = newClass.getArguments();
     } else {
       return false;
     }
-    return atypeFactory.mightAssignTo(expr, arguments);
+    if (!atypeFactory.mightAssignTo(expr, arguments)) {
+      return false;
+    }
+    captured.addAll(arguments);
+    for (ExpressionTree capturedTree : captured) {
+      if (atypeFactory.mightAssignTo(JavaExpression.fromTree(capturedTree), arguments)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
