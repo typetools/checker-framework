@@ -1113,23 +1113,27 @@ public class MustCallConsistencyAnalyzer {
 
   /**
    * Returns true if the given expression is a target of the {@code @CreatesMustCallFor} annotation
-   * of the method that encloses the given invocation. Returns false if a lambda within that method
-   * encloses the invocation: the lambda body can run after the method returns, outside the method's
-   * {@code @CreatesMustCallFor} contract.
+   * of the method that encloses the given invocation. Returns false if a lambda or a named class
+   * within that method encloses the invocation: the lambda body, or an initializer of the named
+   * class, can run after the method returns, outside the method's {@code @CreatesMustCallFor}
+   * contract (see {@link #runsOnlyDuringEnclosingMethod}).
    *
    * @param expression an element of an invoked method's @CreatesMustCallFor annotation
    * @param invocationPath the path to the invocation of the method from whose @CreatesMustCallFor
    *     annotation {@code expression} came
    * @return true iff {@code expression} is a target of the enclosing method's
-   *     {@code @CreatesMustCallFor} annotation, and no lambda within that method encloses the
-   *     invocation
+   *     {@code @CreatesMustCallFor} annotation, and no lambda or named class within that method
+   *     encloses the invocation
    */
   private boolean isEnclosingCreatesMustCallForTarget(
       JavaExpression expression, TreePath invocationPath) {
     // TODO: Getting this every time is inefficient if a method has many @CreatesMustCallFor
     // annotations, but that should be rare.
-    if (!(TreePathUtil.enclosingMethodOrLambda(invocationPath)
-        instanceof MethodTree callerMethodTree)) {
+    if (!runsOnlyDuringEnclosingMethod(invocationPath)) {
+      return false;
+    }
+    MethodTree callerMethodTree = TreePathUtil.enclosingMethod(invocationPath);
+    if (callerMethodTree == null) {
       return false;
     }
     ExecutableElement callerMethodElt = TreeUtils.elementFromDeclaration(callerMethodTree);
@@ -1672,6 +1676,13 @@ public class MustCallConsistencyAnalyzer {
         // assignment in an initializer of an anonymous class that a constructor instantiates, to
         // a field of the object that the constructor constructs.  An assignment to a field of an
         // already-constructed object clears them on all exits.
+        //
+        // The checker analyzes an initializer of an anonymous class separately from the
+        // constructor that instantiates the class, so it does not know the constructor's outcome.
+        // It is imprecise if the constructor catches an exception that the initializer throws
+        // (a false positive), and it is unsound if the initializer completes normally and the
+        // constructor then throws (a missed leak).  Fixing either requires tracking obligations
+        // from the initializer into the constructor.
         TreePath assignmentPath = pathToAssignment(assignmentNode);
         Set<MethodExitKind> toClear;
         if (lhs instanceof FieldAccessNode lhsFan
@@ -2188,11 +2199,13 @@ public class MustCallConsistencyAnalyzer {
    * annotation whose target is the object whose field {@code node} assigns. The error is
    * "missing.creates.mustcall.for" if {@code enclosingMethod} has no {@code @CreatesMustCallFor}
    * annotation, and "incompatible.creates.mustcall.for" if each of its {@code @CreatesMustCallFor}
-   * annotations targets some other object. If a lambda within {@code enclosingMethod} encloses
-   * {@code node}, then the error is "missing.creates.mustcall.for", because the lambda body can run
-   * after the method returns, outside the method's {@code @CreatesMustCallFor} contract. It issues
-   * no error if {@code node} assigns a field of the object under construction (see {@link
-   * #isUnderConstruction}), or if {@code checker.shouldSkipUses} is true for the field.
+   * annotations targets some other object. If a lambda or a named class within {@code
+   * enclosingMethod} encloses {@code node}, then the error is "missing.creates.mustcall.for",
+   * because the lambda body, or an initializer of the named class, can run after the method
+   * returns, outside the method's {@code @CreatesMustCallFor} contract (see {@link
+   * #runsOnlyDuringEnclosingMethod}). It issues no error if {@code node} assigns a field of the
+   * object under construction (see {@link #isUnderConstruction}), or if {@code
+   * checker.shouldSkipUses} is true for the field.
    *
    * @param node an assignment node whose lhs is a non-final, owning field
    * @param enclosingMethod the MethodTree in which the re-assignment takes place
@@ -2225,10 +2238,11 @@ public class MustCallConsistencyAnalyzer {
         TreeUtils.elementFromDeclaration(enclosingMethod);
     MustCallAnnotatedTypeFactory mcAtf = cmAtf.getTypeFactoryOfSubchecker(MustCallChecker.class);
 
-    // A lambda body can run after the method returns, outside the method's @CreatesMustCallFor
-    // contract, so the contract does not cover an assignment in a lambda within the method.
+    // A lambda body, or an initializer of a named local class, can run after the method returns,
+    // outside the method's @CreatesMustCallFor contract, so the contract does not cover an
+    // assignment in one of them.
     List<String> cmcfValues =
-        TreePathUtil.enclosingMethodOrLambda(assignmentPath) instanceof MethodTree
+        runsOnlyDuringEnclosingMethod(assignmentPath)
             ? RLCCalledMethodsVisitor.getCreatesMustCallForValues(enclosingMethodElt, mcAtf, cmAtf)
             : Collections.emptyList();
 
@@ -2295,6 +2309,38 @@ public class MustCallConsistencyAnalyzer {
           lhsFan.getFieldName(),
           String.join(", ", checked));
     }
+  }
+
+  /**
+   * Returns true if the code at the leaf of {@code path} runs only while the innermost enclosing
+   * method runs. That is the case if no lambda and no named class lies between the leaf and that
+   * method. A lambda body can run after the method returns, and so can an initializer of a local
+   * class that the method declares, since code can instantiate the local class later, as through
+   * a constructor reference {@code Local::new}. A program instantiates an anonymous class where it
+   * declares the class, so the initializers of an anonymous class run while the method runs.
+   *
+   * @param path a path
+   * @return true if the code at the leaf of {@code path} runs only while the innermost enclosing
+   *     method runs
+   */
+  private static boolean runsOnlyDuringEnclosingMethod(TreePath path) {
+    for (TreePath p = path; p != null; p = p.getParentPath()) {
+      Tree leaf = p.getLeaf();
+      if (leaf instanceof MethodTree) {
+        return true;
+      }
+      if (leaf instanceof LambdaExpressionTree) {
+        return false;
+      }
+      if (leaf instanceof ClassTree) {
+        TreePath parentPath = p.getParentPath();
+        if (parentPath == null || !(parentPath.getLeaf() instanceof NewClassTree)) {
+          // The class is not anonymous.
+          return false;
+        }
+      }
+    }
+    return false;
   }
 
   /**
