@@ -654,19 +654,15 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // In a `double` comparison, an expression whose value was rounded to a `float` to compute
       // the value of `smaller`, such as `i` in `limit > (f = i)`, does not have the compared value,
       // but `larger` was not rounded to a `float`.  If `limit` is 16777216.5, then `limit > (f =
-      // i)` is true for `i` equal to 16777217, because `f` is 16777216.0f.  A floating-point
-      // expression has the compared value:  converting a `float` to a `double` is exact, and a
-      // `double` expression that `nodesWithValueOf(smaller)` returns, such as `d` in `a.length >
-      // (d = (f = n))`, holds the value after the rounding.  Java converts a `double` to a `float`
-      // implicitly only in a compound assignment such as `f += d`, and nodesWithValueOf omits its
-      // right-hand side `f + d`, which reads `f`.
-      boolean smallerMightBeRoundedToFloat =
-          isDoubleComparison(larger, smaller) && mightBeRoundedToFloat(smaller);
+      // i)` is true for `i` equal to 16777217, because `f` is 16777216.0f.  nodesWithValueOf omits
+      // such an expression, because it omits the operand of a conversion that might change the
+      // value.  Each expression that it returns has the compared value, or a value that the
+      // comparison converts to the compared value monotonically:  `f` in that example, `d` in
+      // `a.length > (d = (f = n))`, and the `int` `copy` in `limit > (copy = (int) f)`.  Java
+      // converts a `double` to a `float` implicitly only in a compound assignment such as `f +=
+      // d`, and nodesWithValueOf omits its right-hand side `f + d`, which reads `f`.
       for (Node internal : nodesWithValueOf(smaller)) {
         JavaExpression expr = JavaExpression.fromNode(internal);
-        if (smallerMightBeRoundedToFloat && !TypesUtils.isFloatingPoint(expr.getType())) {
-          continue;
-        }
         UBQualifier bound =
             TypesUtils.isFloatingPoint(expr.getType()) ? largerBound : integralBound;
         insertRefinedQualifier(store, expr, rightQualifier.combineFacts(bound));

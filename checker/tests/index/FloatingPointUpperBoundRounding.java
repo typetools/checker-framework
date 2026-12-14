@@ -233,6 +233,18 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  // The right operand contains a `float`, but the `int` value of `copy` converts to `double`
+  // exactly, so `copy` has the compared value.  `limit` might be fractional, so the offset is not
+  // stepped.
+  void greaterThanTruncatedFloat(int[] a, @LTLengthOf("#1") double limit, float f) {
+    int copy;
+    if (limit > (copy = (int) f)) {
+      @LTLengthOf("a") int j = copy;
+      // :: error: (assignment)
+      @LTLengthOf(value = "a", offset = "1") int k = copy;
+    }
+  }
+
   void greaterThanInt(int[] a, @LTLengthOf("#1") int limit, int i) {
     if (limit > i) {
       @LTLengthOf(value = "a", offset = "1") int k = i;
