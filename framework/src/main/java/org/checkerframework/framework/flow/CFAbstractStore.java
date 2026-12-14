@@ -30,6 +30,7 @@ import org.checkerframework.dataflow.cfg.node.ThisNode;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizer;
 import org.checkerframework.dataflow.cfg.visualize.StringCFGVisualizer;
 import org.checkerframework.dataflow.expression.ArrayAccess;
+import org.checkerframework.dataflow.expression.ArrayCreation;
 import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.IteratedCollectionElement;
@@ -549,6 +550,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * #containsAccessOfAlias} checks that field access itself, as a subexpression of the access whose
    * receiver it is.
    *
+   * <p>If {@code seOnlyExpr} is an array creation, then the array that it yields is fresh, so it is
+   * not the same object as any object that {@code receiver} denotes. But the call might reach, and
+   * side-effect, an object that an initializer of the array creation supplies, so this method
+   * checks each initializer in place of the array creation.
+   *
    * @param analysis the analysis, which determines which expressions can alias
    * @param receiver the receiver of a field access or the array of an array access
    * @param seOnlyExpr an expression that might be modified
@@ -557,6 +563,17 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   private static boolean mayBeReachedFromAlias(
       CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression receiver, JavaExpression seOnlyExpr) {
+    if (seOnlyExpr instanceof ArrayCreation ac) {
+      for (JavaExpression initializer : ac.getInitializers()) {
+        TypeKind initializerKind = initializer.getType().getKind();
+        if (!initializerKind.isPrimitive()
+            && initializerKind != TypeKind.NULL
+            && mayBeReachedFromAlias(analysis, receiver, initializer)) {
+          return true;
+        }
+      }
+      return false;
+    }
     JavaExpression object = receiver;
     while (true) {
       if (analysis.canAlias(object, seOnlyExpr)) {

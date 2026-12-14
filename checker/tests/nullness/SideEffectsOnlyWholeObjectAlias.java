@@ -186,6 +186,23 @@ public class SideEffectsOnlyWholeObjectAlias {
     }
   }
 
+  // A fresh array is not `a`.
+  void elementOfFreshArray(@Nullable Object[] a) {
+    if (a[0] != null) {
+      clearElement(new Object[1]);
+      a[0].toString();
+    }
+  }
+
+  // The call might side-effect `b`, which the fresh array holds and which might be `a`.
+  void elementOfArrayInFreshArray(@Nullable Object[] a, @Nullable Object[] b) {
+    if (a[0] != null) {
+      clearElement(new Object[][] {b});
+      // :: error: (dereference.of.nullable)
+      a[0].toString();
+    }
+  }
+
   @SideEffectsOnly("#1")
   static Object clearElementAndGet(@Nullable Object[] array, Object witness) {
     array[0] = null;

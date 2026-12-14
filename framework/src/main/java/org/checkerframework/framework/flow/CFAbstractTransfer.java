@@ -2289,12 +2289,13 @@ public abstract class CFAbstractTransfer<
      * String.length()} or {@code Integer.intValue()} whose result depends only on its receiver and
      * arguments (see {@link #dependsOnlyOnOperands}) changes only if its receiver or an argument
      * changes. An array creation always changes, because each evaluation creates a different array,
-     * but the length and the elements of a fresh array change only if a dimension, an initializer,
-     * or the index changes (see {@link #freshArrayContentsMayChange}). A string concatenation with
-     * an operand whose string conversion calls {@code toString()} on a possibly mutable object, as
-     * in {@code "p" + box}, changes like a method call. A change to the abstract value of a
-     * receiver, index, argument, or operand does not matter (see {@link #valueMayChange}). If side
-     * effects unrefine aliases (see {@link
+     * but the length of a fresh array changes only if its first dimension changes (see {@link
+     * #freshArrayLengthMayChange}), and an element of a fresh array changes only if a dimension, an
+     * initializer, or the index changes (see {@link #freshArrayContentsMayChange}). A string
+     * concatenation with an operand whose string conversion calls {@code toString()} on a possibly
+     * mutable object, as in {@code "p" + box}, changes like a method call. A change to the abstract
+     * value of a receiver, index, argument, or operand does not matter (see {@link
+     * #valueMayChange}). If side effects unrefine aliases (see {@link
      * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), then a write to any field or array
      * element also changes every expression whose abstract value other code can modify (see {@link
      * JavaExpression#isModifiableByOtherCode}).
@@ -2374,11 +2375,7 @@ public abstract class CFAbstractTransfer<
       } else if (expr instanceof FieldAccess fa) {
         if (fa.getReceiver() instanceof ArrayCreation ac
             && fa.getField().getSimpleName().contentEquals("length")) {
-          // The length of a fresh array is its first dimension, or the number of its initializers
-          // if it has no dimension.  It does not depend on which array the creation yields.
-          @Nullable JavaExpression dimension =
-              ac.getDimensions().isEmpty() ? null : ac.getDimensions().get(0);
-          return dimension != null && valueMayChange(dimension, false);
+          return freshArrayLengthMayChange(ac);
         }
         return (!ignoreOwnLocation && mayWriteField(fa)) || valueMayChange(fa.getReceiver(), false);
       } else if (expr instanceof ArrayAccess aa) {
@@ -2400,8 +2397,7 @@ public abstract class CFAbstractTransfer<
       } else if (expr instanceof MethodCall mc) {
         if (mc.getElement().equals(arrayGetLength)
             && mc.getArguments().get(0) instanceof ArrayCreation ac) {
-          // The length of a fresh array does not depend on which array the creation yields.
-          return freshArrayContentsMayChange(ac);
+          return freshArrayLengthMayChange(ac);
         }
         if (!dependsOnlyOnOperands(mc) && mayWriteHeap()) {
           return true;
@@ -2442,6 +2438,22 @@ public abstract class CFAbstractTransfer<
             || expr instanceof ThisReference
             || expr instanceof ValueLiteral);
       }
+    }
+
+    /**
+     * Returns true if writing these locations might change the length of the array that the given
+     * array creation yields. The length of a fresh array is its first dimension, or the number of
+     * its initializers if it has no dimension. It does not depend on which array the creation
+     * yields, nor on the values of its initializers.
+     *
+     * @param ac an array creation
+     * @return true if writing these locations might change the length of the array that {@code ac}
+     *     yields
+     */
+    private boolean freshArrayLengthMayChange(ArrayCreation ac) {
+      @Nullable JavaExpression dimension =
+          ac.getDimensions().isEmpty() ? null : ac.getDimensions().get(0);
+      return dimension != null && valueMayChange(dimension, false);
     }
 
     /**
