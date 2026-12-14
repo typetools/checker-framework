@@ -1935,11 +1935,14 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * binding variable that is declared without an explicit type.
    *
    * @param tree an expression
+   * @param memo the results for declarations that have already been examined during the current
+   *     top-level dependency check; this method may add entries to it
    * @return true if {@code tree} is a use of a variable whose type depends on a binding variable
    *     without an explicit type
    * @see #hasTypeDependingOnBindingVariableWithoutExplicitType
    */
-  private boolean isUseOfBindingVariableWithoutExplicitType(ExpressionTree tree) {
+  private boolean isUseOfBindingVariableWithoutExplicitType(
+      ExpressionTree tree, Map<Tree, Boolean> memo) {
     if (!(tree instanceof IdentifierTree)) {
       return false;
     }
@@ -1951,7 +1954,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     return (kind == ElementKind.BINDING_VARIABLE
             || kind == ElementKind.LOCAL_VARIABLE
             || kind == ElementKind.RESOURCE_VARIABLE)
-        && hasTypeDependingOnBindingVariableWithoutExplicitType(declarationFromElement(elt));
+        && hasTypeDependingOnBindingVariableWithoutExplicitType(declarationFromElement(elt), memo);
   }
 
   /**
@@ -1967,6 +1970,22 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @see #isUseOfBindingVariableWithoutExplicitType
    */
   private boolean containsUseOfBindingVariableWithoutExplicitType(ExpressionTree tree) {
+    return containsUseOfBindingVariableWithoutExplicitType(tree, new HashMap<>());
+  }
+
+  /**
+   * Returns true if {@code tree} is or contains a use of a variable whose type depends on a binding
+   * variable that is declared without an explicit type.
+   *
+   * @param tree an expression
+   * @param memo the results for declarations that have already been examined during the current
+   *     top-level dependency check; this method may add entries to it
+   * @return true if {@code tree} is or contains a use of a variable whose type depends on a binding
+   *     variable without an explicit type
+   * @see #containsUseOfBindingVariableWithoutExplicitType(ExpressionTree)
+   */
+  private boolean containsUseOfBindingVariableWithoutExplicitType(
+      ExpressionTree tree, Map<Tree, Boolean> memo) {
     // Avoid scanning every expression in the common case that the compilation unit declares no
     // binding variable without an explicit type.
     if (root != null) {
@@ -2009,7 +2028,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
           @Override
           public Boolean visitIdentifier(IdentifierTree node, Void p) {
-            return isUseOfBindingVariableWithoutExplicitType(node);
+            return isUseOfBindingVariableWithoutExplicitType(node, memo);
           }
         }.scan(tree, null);
     return Boolean.TRUE.equals(result);
@@ -2028,14 +2047,43 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @see #isBindingVariableWithoutExplicitType
    */
   private boolean hasTypeDependingOnBindingVariableWithoutExplicitType(@Nullable Tree tree) {
-    if (isBindingVariableWithoutExplicitType(tree)) {
-      return true;
+    return hasTypeDependingOnBindingVariableWithoutExplicitType(tree, new HashMap<>());
+  }
+
+  /**
+   * Returns true if {@code tree} declares a variable whose type depends on a binding variable that
+   * is declared without an explicit type.
+   *
+   * <p>The memo ensures that each declaration is examined only once per top-level check. Without
+   * it, a chain of declarations such as {@code var a1 = a0 + a0; var a2 = a1 + a1; ...} would take
+   * time exponential in the length of the chain.
+   *
+   * @param tree a declaration, or null
+   * @param memo the results for declarations that have already been examined during the current
+   *     top-level dependency check; this method may add entries to it
+   * @return true if the type of the variable that {@code tree} declares depends on a binding
+   *     variable without an explicit type
+   * @see #hasTypeDependingOnBindingVariableWithoutExplicitType(Tree)
+   */
+  private boolean hasTypeDependingOnBindingVariableWithoutExplicitType(
+      @Nullable Tree tree, Map<Tree, Boolean> memo) {
+    if (tree == null) {
+      return false;
+    }
+    Boolean memoized = memo.get(tree);
+    if (memoized != null) {
+      return memoized;
     }
     // A `var` variable cannot refer to itself in its initializer, so this recursion terminates.
-    return tree instanceof VariableTree variableTree
-        && variableTree.getInitializer() != null
-        && TreeUtils.isVariableTreeDeclaredUsingVar(variableTree)
-        && containsUseOfBindingVariableWithoutExplicitType(variableTree.getInitializer());
+    boolean result =
+        isBindingVariableWithoutExplicitType(tree)
+            || (tree instanceof VariableTree variableTree
+                && variableTree.getInitializer() != null
+                && TreeUtils.isVariableTreeDeclaredUsingVar(variableTree)
+                && containsUseOfBindingVariableWithoutExplicitType(
+                    variableTree.getInitializer(), memo));
+    memo.put(tree, result);
+    return result;
   }
 
   /**
