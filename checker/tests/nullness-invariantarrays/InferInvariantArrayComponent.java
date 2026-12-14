@@ -122,6 +122,30 @@ public class InferInvariantArrayComponent {
     Map<String, ? extends Cov<@Nullable String>>[] a1 = covArrOf("x");
   }
 
+  interface Pair<A extends @Nullable Object, D extends @NonNull Object> {}
+
+  static <F extends @Nullable Object> Pair<F, ? extends @NonNull Object>[] pairArrOf(F f) {
+    throw new RuntimeException();
+  }
+
+  interface NullablePair<A extends @Nullable Object, D extends @Nullable Object> {}
+
+  static <G extends @Nullable Object> NullablePair<G, ? extends @NonNull Object>[] nullablePairArrOf(
+      G g) {
+    throw new RuntimeException();
+  }
+
+  // The type hierarchy compares the captured upper bounds of wildcards.  Capture conversion
+  // combines a wildcard's upper bound with the declared bound of the type parameter by greatest
+  // lower bound, so inference compares those combinations.
+  static void wildcardBoundDeclaredBound() {
+    // Both captured upper bounds are @NonNull, because D's declared bound is @NonNull.
+    Pair<String, ? extends @Nullable Object>[] a1 = pairArrOf("x");
+    // The captured upper bounds differ, because D's declared bound is @Nullable.
+    // :: error: (assignment) :: error: (type.arguments.not.inferred)
+    NullablePair<String, ? extends @Nullable Object>[] a2 = nullablePairArrOf("x");
+  }
+
   // The argument's component type is a type variable without a primary annotation.  No U is valid:
   // U = E rejects `e`, and U = @Nullable E rejects `es`.
   static <E extends @Nullable Object> void typeVariable(E[] es, E e, @Nullable E ne) {
