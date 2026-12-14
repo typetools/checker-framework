@@ -1326,7 +1326,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * object. For example, after {@code Node alias = p;}, assigning to {@code alias.next} changes
    * which object {@code p.next} denotes; and if formal parameters {@code p} and {@code q} are the
    * same object, assigning to {@code q.next} does too. Therefore, {@code target} might be any field
-   * access of the same field, or any array access, within {@code objectExpr}. The exception is a
+   * access of the same field, or any array access whose element might be the same slot, within
+   * {@code objectExpr}. The exception is a
    * {@code target} that is part of an object that the code being checked created, in the sense of
    * {@link #isPartOfFreshlyAllocated}: that object is not reached through {@code objectExpr} on
    * entry.
@@ -1359,11 +1360,32 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         if (fieldAccess.getField().equals(targetAccess.getField())) {
           return true;
         }
-      } else if (e instanceof ArrayAccess && target instanceof ArrayAccess) {
+      } else if (e instanceof ArrayAccess
+          && target instanceof ArrayAccess
+          && mightBeSameArraySlot(e.getType(), target.getType())) {
         return true;
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if an array element of type {@code type1} and an array element of type {@code
+   * type2} might be the same slot. A slot that holds a primitive value is never the same slot as
+   * one that holds a reference or a primitive value of a different kind. For example, assigning to
+   * {@code a[0][0]}, for {@code int[][] a}, does not change which array {@code a[0]} denotes.
+   *
+   * @param type1 the type of an array element
+   * @param type2 the type of an array element
+   * @return true if array elements of the two types might be the same slot
+   */
+  private static boolean mightBeSameArraySlot(TypeMirror type1, TypeMirror type2) {
+    boolean isPrimitive1 = type1.getKind().isPrimitive();
+    boolean isPrimitive2 = type2.getKind().isPrimitive();
+    if (isPrimitive1 || isPrimitive2) {
+      return type1.getKind() == type2.getKind();
+    }
+    return true;
   }
 
   /**

@@ -452,6 +452,20 @@ public class ReassignedFieldSeonly {
     fill(p.data);
   }
 
+  // A slot that holds an `int` is never a slot that holds an array, so assigning to `a[0][0]` does
+  // not change which array `a[0]` denotes.
+  @SideEffectsOnly("#1")
+  static void writeElementOfPrimitiveArrayOfArrays(int[][] a) {
+    a[0][0] = 1;
+  }
+
+  // `a[0]` might be `a` itself, so assigning to `a[0][0]` might change which array `a[0]` denotes.
+  @SideEffectsOnly("#1")
+  static void writeElementOfObjectArrayOfArrays(Object[][] a, Object[] other) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[0][0] = other;
+  }
+
   // Assigning `null` does not redirect a field access.
   @SideEffectsOnly("#1")
   static void assignNullThenWriteThroughField(Node p) {
