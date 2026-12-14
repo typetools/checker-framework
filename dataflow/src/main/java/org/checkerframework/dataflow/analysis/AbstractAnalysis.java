@@ -434,6 +434,23 @@ public abstract class AbstractAnalysis<
     return cfg.getNodesCorrespondingToTree(t);
   }
 
+  /**
+   * Returns the set of {@link Node}s for a given {@link Tree}, before any implicit conversion of
+   * the tree's value. For example, if the value of a method invocation is widened from {@code int}
+   * to {@code long}, the result contains the {@code MethodInvocationNode}, whereas {@link
+   * #getNodesForTree} returns the {@code WideningConversionNode}. Returns null for trees that don't
+   * produce a value.
+   *
+   * @param t the given tree
+   * @return the set of nodes corresponding to the given tree, before implicit conversion
+   */
+  public @Nullable Set<Node> getUnconvertedNodesForTree(Tree t) {
+    if (cfg == null) {
+      return null;
+    }
+    return cfg.getTreeLookup().get(t);
+  }
+
   @Override
   public @Nullable V getValue(Tree t) {
     // Dataflow is analyzing the tree, so no value is available.
@@ -561,6 +578,23 @@ public abstract class AbstractAnalysis<
    */
   protected boolean isIgnoredExceptionType(TypeMirror exceptionType) {
     return false;
+  }
+
+  /**
+   * Returns true if the analysis should not propagate a store along the exceptional edges of {@code
+   * node} that are labeled {@code exceptionType}.
+   *
+   * <p>The default implementation returns the result of {@link #isIgnoredExceptionType} for {@code
+   * exceptionType}. Subclasses can override the method to ignore an edge because of the node that
+   * it leaves, such as an {@link org.checkerframework.dataflow.cfg.node.AddSuppressedMarkerNode}.
+   *
+   * @param node a node that might throw an exception
+   * @param exceptionType the label of an exceptional edge of {@code node}
+   * @return true if the analysis should not propagate a store along the exceptional edges of {@code
+   *     node} that are labeled {@code exceptionType}
+   */
+  protected boolean isIgnoredExceptionalEdge(Node node, TypeMirror exceptionType) {
+    return isIgnoredExceptionType(exceptionType);
   }
 
   /**

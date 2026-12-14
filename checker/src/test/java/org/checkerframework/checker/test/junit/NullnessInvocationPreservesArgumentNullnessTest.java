@@ -5,10 +5,7 @@ import java.util.List;
 import org.checkerframework.framework.test.CheckerFrameworkPerDirectoryTest;
 import org.junit.runners.Parameterized.Parameters;
 
-/**
- * JUnit tests for the Nullness Checker with the {@code -AinvocationPreservesArgumentNullness}
- * command-line option.
- */
+/** JUnit tests for the Nullness Checker with the -AinvocationPreservesArgumentNullness option. */
 public class NullnessInvocationPreservesArgumentNullnessTest
     extends CheckerFrameworkPerDirectoryTest {
 

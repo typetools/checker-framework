@@ -10,7 +10,6 @@ public class Underflows {
 
   static void chars() {
     char min = Character.MIN_VALUE;
-    // :: warning: [cast.unsafe]
     @IntVal(65535) char maxPlus1 = (char) (min - 1);
   }
 

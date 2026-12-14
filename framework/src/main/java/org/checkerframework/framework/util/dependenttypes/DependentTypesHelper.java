@@ -1202,23 +1202,22 @@ public class DependentTypesHelper {
      * @param qh the qualifier hierarchy
      */
     private ErrorAnnoReplacer(QualifierHierarchy qh) {
-      super(
-          (AnnotatedTypeMirror type, Void aVoid) -> {
-            AnnotationMirrorSet replacementAnnos = null;
-            for (AnnotationMirror am : type.getPrimaryAnnotations()) {
-              if (isExpressionAnno(am) && !errorElements(am).isEmpty()) {
-                if (replacementAnnos == null) {
-                  replacementAnnos = new AnnotationMirrorSet();
-                }
-                replacementAnnos.add(qh.getTopAnnotation(am));
-              }
+      super((AnnotatedTypeMirror type, Void aVoid) -> {
+        AnnotationMirrorSet replacementAnnos = null;
+        for (AnnotationMirror am : type.getPrimaryAnnotations()) {
+          if (isExpressionAnno(am) && !errorElements(am).isEmpty()) {
+            if (replacementAnnos == null) {
+              replacementAnnos = new AnnotationMirrorSet();
             }
+            replacementAnnos.add(qh.getTopAnnotation(am));
+          }
+        }
 
-            if (replacementAnnos != null) {
-              type.replaceAnnotations(replacementAnnos);
-            }
-            return null;
-          });
+        if (replacementAnnos != null) {
+          type.replaceAnnotations(replacementAnnos);
+        }
+        return null;
+      });
     }
   }
 

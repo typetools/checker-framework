@@ -103,36 +103,37 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
    * @param env the processing environment
    * @param factory the factory for the current checker
    */
-  @SuppressWarnings("this-escape")
+  @SuppressWarnings({
+    "this-escape",
+    "nullness:method.invocation" // the replacer calls replace() only after construction
+  })
   protected AbstractQualifierPolymorphism(ProcessingEnvironment env, AnnotatedTypeFactory factory) {
     this.atypeFactory = factory;
     this.qualHierarchy = factory.getQualifierHierarchy();
     this.topQuals = new AnnotationMirrorSet(qualHierarchy.getTopAnnotations());
 
     this.completer =
-        new SimpleAnnotatedTypeScanner<>(
-            (type, p) -> {
-              for (Map.Entry<AnnotationMirror, AnnotationMirror> entry : polyQuals.entrySet()) {
-                AnnotationMirror poly = entry.getKey();
-                AnnotationMirror top = entry.getValue();
-                if (type.hasPrimaryAnnotation(poly)) {
-                  type.removePrimaryAnnotation(poly);
-                  if (type.getKind() != TypeKind.TYPEVAR && type.getKind() != TypeKind.WILDCARD) {
-                    // Do not add qualifiers to type variables and
-                    // wildcards
-                    type.addAnnotation(this.qualHierarchy.getBottomAnnotation(top));
-                  }
-                }
+        new SimpleAnnotatedTypeScanner<>((type, p) -> {
+          for (Map.Entry<AnnotationMirror, AnnotationMirror> entry : polyQuals.entrySet()) {
+            AnnotationMirror poly = entry.getKey();
+            AnnotationMirror top = entry.getValue();
+            if (type.hasPrimaryAnnotation(poly)) {
+              type.removePrimaryAnnotation(poly);
+              if (type.getKind() != TypeKind.TYPEVAR && type.getKind() != TypeKind.WILDCARD) {
+                // Do not add qualifiers to type variables and
+                // wildcards
+                type.addAnnotation(this.qualHierarchy.getBottomAnnotation(top));
               }
-              return null;
-            });
+            }
+          }
+          return null;
+        });
 
     this.replacer =
-        new SimpleAnnotatedTypeScanner<>(
-            (type, map) -> {
-              replace(type, map);
-              return null;
-            });
+        new SimpleAnnotatedTypeScanner<>((type, map) -> {
+          replace(type, map);
+          return null;
+        });
 
     this.hasPolyScanner =
         new SimpleAnnotatedTypeScanner<>(
@@ -252,13 +253,12 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
       return;
     }
     AnnotationMirrorMap<AnnotationMirror> matchingMapping = new AnnotationMirrorMap<>();
-    polyQuals.forEach(
-        (polyAnnotation, topAnno) -> {
-          AnnotationMirror annoOnOwner = owner.getPrimaryAnnotationInHierarchy(topAnno);
-          if (annoOnOwner != null) {
-            matchingMapping.put(polyAnnotation, annoOnOwner);
-          }
-        });
+    polyQuals.forEach((polyAnnotation, topAnno) -> {
+      AnnotationMirror annoOnOwner = owner.getPrimaryAnnotationInHierarchy(topAnno);
+      if (annoOnOwner != null) {
+        matchingMapping.put(polyAnnotation, annoOnOwner);
+      }
+    });
     if (!matchingMapping.isEmpty()) {
       replacer.visit(type, matchingMapping);
     } else {

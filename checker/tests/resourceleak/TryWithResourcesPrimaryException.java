@@ -4,6 +4,7 @@
 // does not ignore.
 
 import java.io.*;
+import org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethods;
 import org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethodsOnException;
 import org.checkerframework.checker.mustcall.qual.*;
 import org.checkerframework.dataflow.qual.TerminatesExecution;
@@ -81,6 +82,93 @@ abstract class TryWithResourcesPrimaryException {
     }
   }
 
+  // A resource whose close() calls finish(), whether close() returns normally or throws an
+  // Exception.
+  @InheritableMustCall({"close", "finish"})
+  @SuppressWarnings(
+      "declaration.inconsistent.with.implements.clause") // stronger @InheritableMustCall
+  abstract static class FinishingClose implements Closeable {
+    abstract void finish();
+
+    @Override
+    @EnsuresCalledMethods(value = "this", methods = "finish")
+    @EnsuresCalledMethodsOnException(value = "this", methods = "finish")
+    public abstract void close();
+  }
+
+  abstract @Owning FinishingClose allocFinishingClose();
+
+  // If mightThrow() throws an IOException, then the statement rethrows it after close() either
+  // returns normally or throws an exception.  close() calls finish() unless it throws an Error,
+  // which the Resource Leak Checker ignores.
+  void finishCalledWhenTryBlockThrows() throws IOException {
+    try (FinishingClose r = allocFinishingClose()) {
+      mightThrow();
+    }
+  }
+
+  // A resource whose close() calls finish() if close() returns normally.
+  @InheritableMustCall({"close", "finish"})
+  @SuppressWarnings(
+      "declaration.inconsistent.with.implements.clause") // stronger @InheritableMustCall
+  abstract static class FinishingNormallyClose implements Closeable {
+    abstract void finish();
+
+    @Override
+    @EnsuresCalledMethods(value = "this", methods = "finish")
+    public abstract void close();
+  }
+
+  abstract @Owning FinishingNormallyClose allocFinishingNormallyClose();
+
+  // If mightThrow() throws an IOException, then the statement rethrows it after close() either
+  // returns normally, having called finish(), or throws an unchecked exception, which the Resource
+  // Leak Checker ignores.
+  void finishCalledByNormalCloseWhenTryBlockThrows() throws IOException {
+    try (FinishingNormallyClose r = allocFinishingNormallyClose()) {
+      mightThrow();
+    }
+  }
+
+  // The statement calls addSuppressed() on the IOException that mightThrow() throws, if r.close()
+  // throws an exception.  That call throws an IllegalArgumentException only if r.close() throws
+  // the IOException itself, which the Resource Leak Checker treats as infeasible.
+  void closedInHandlerAroundTryWithResources() throws IOException {
+    Closeable c = allocWithoutException();
+    try {
+      try (Closeable r = allocWithoutException()) {
+        mightThrow();
+      }
+    } catch (IOException e) {
+      c.close();
+      throw e;
+    }
+    c.close();
+  }
+
+  // Like closedInHandlerAroundTryWithResources, but a handler for RuntimeException encloses the
+  // statement.  The addSuppressed() call's IllegalArgumentException edge leads to that handler,
+  // with a store in which c is not closed.  The Resource Leak Checker ignores that edge, so the
+  // store of the handler reflects only the IllegalStateException path, on which c is closed.
+  void closedBeforeRuntimeExceptionHandler(boolean b) throws IOException {
+    Closeable c = allocWithoutException();
+    try {
+      try {
+        try (Closeable r = allocWithoutException()) {
+          mightThrow();
+        }
+      } catch (IOException e) {
+        c.close();
+        throw e;
+      }
+      c.close();
+      if (b) {
+        throw new IllegalStateException();
+      }
+    } catch (RuntimeException e) {
+    }
+  }
+
   static class CloseException extends Exception {}
 
   interface ResourceWithCloseException extends AutoCloseable {
@@ -95,9 +183,7 @@ abstract class TryWithResourcesPrimaryException {
   // The try block always throws an IOException.  If close() throws a CloseException, the statement
   // suppresses it and rethrows the IOException, so the CloseException handler is unreachable.  The
   // IOException handler closes c.  If the CloseException replaced the IOException, then c would
-  // leak on the path through the CloseException handler.  The IllegalArgumentException handler
-  // closes c too:  the statement suppresses the CloseException by calling addSuppressed(), which
-  // throws an IllegalArgumentException if close() threw the primary exception itself.
+  // leak on the path through the CloseException handler.
   void primaryExceptionNotReplaced() throws IOException {
     Closeable c = allocWithoutException();
     try {
@@ -105,7 +191,7 @@ abstract class TryWithResourcesPrimaryException {
         alwaysThrows();
         throw new Error();
       }
-    } catch (IOException | IllegalArgumentException e) {
+    } catch (IOException e) {
       c.close();
     } catch (CloseException e) {
       // unreachable
