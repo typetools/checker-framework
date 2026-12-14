@@ -105,6 +105,23 @@ public class CovariantCast {
         (ViewB<@Untainted Box<? extends @Untainted String>>) v;
   }
 
+  @Covariant(0)
+  interface TaintedBox<@Tainted E extends @Tainted Object> {}
+
+  // The declared lower bound of the type parameter of TaintedBox excludes @Untainted String, so the
+  // covariant type argument of TaintedBox cannot vary.
+  void covariantBoxWithLowerBound(View<@Untainted TaintedBox<@Tainted String>> v) {
+    ViewB<@Untainted TaintedBox<@Tainted String>> b =
+        (ViewB<@Untainted TaintedBox<@Tainted String>>) v;
+  }
+
+  // The value of `v` can be a `ViewB<@Untainted Box<@Untainted String>>`.
+  void unsafeCovariantBox(View<@Untainted Box<@Tainted String>> v) {
+    ViewB<@Untainted Box<@Tainted String>> b =
+        // :: warning: [cast.unsafe]
+        (ViewB<@Untainted Box<@Tainted String>>) v;
+  }
+
   @SuppressWarnings("rawtypes")
   static class Node<T extends Node> {}
 
@@ -235,5 +252,42 @@ public class CovariantCast {
   void sidecastWithDifferentWildcardLowerBounds(BoxSuperA<@Untainted String> a) {
     // :: warning: [cast.unsafe]
     BoxSuperB<@Tainted String> b = (BoxSuperB<@Tainted String>) a;
+  }
+
+  // The subtype check ignores the type arguments of Class, so the type argument of View does not
+  // vary.
+  void classOfWildcard(View<@Untainted Class<? extends @Tainted String>> v) {
+    ViewB<@Untainted Class<? extends @Tainted String>> b =
+        (ViewB<@Untainted Class<? extends @Tainted String>>) v;
+  }
+
+  @Covariant(0)
+  static class CovOuter<T> {
+    class Parent {}
+
+    class Child extends Parent {}
+  }
+
+  // The type argument of the enclosing type is covariant, so a `CovOuter<@Untainted String>.Child`
+  // is also a `CovOuter<@Tainted String>.Child`.
+  void covariantEnclosingType(CovOuter<@Untainted String>.Parent p) {
+    CovOuter<@Tainted String>.Child c = (CovOuter<@Tainted String>.Child) p;
+  }
+
+  void unsafeCovariantEnclosingType(CovOuter<@Tainted String>.Parent p) {
+    // :: warning: [cast.unsafe]
+    CovOuter<@Untainted String>.Child c = (CovOuter<@Untainted String>.Child) p;
+  }
+
+  static class InvOuter<T> {
+    class Parent {}
+
+    class Child extends Parent {}
+  }
+
+  // The type argument of the enclosing type is invariant.
+  void invariantEnclosingType(InvOuter<@Untainted String>.Parent p) {
+    // :: warning: [cast.unsafe]
+    InvOuter<@Tainted String>.Child c = (InvOuter<@Tainted String>.Child) p;
   }
 }
