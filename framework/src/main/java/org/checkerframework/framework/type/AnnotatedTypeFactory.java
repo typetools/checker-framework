@@ -5607,8 +5607,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * and {@code View<? super @Nullable String[]>} would be {@code View<? super @Nullable String[]>}
    * rather than {@code View<? super String[]>}.
    *
-   * <p>A combined bound replaces the bound of the result only if their Java types are the same, so
-   * the result's Java type is the one that {@link AnnotatedTypes#leastUpperBound} chose.
+   * <p>The result's Java type is the one that {@link AnnotatedTypes#leastUpperBound} chose: a
+   * combined {@code super} bound replaces the bound of the result only if their Java types are the
+   * same, and every other part is refined in place.
    *
    * @param type1 a part of a lambda parameter type
    * @param type2 a part of a lambda parameter type
@@ -5618,27 +5619,35 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
     // The result is a new type, so it may be side-effected.
     AnnotatedTypeMirror lub = AnnotatedTypes.leastUpperBound(this, type1, type2);
-    if (lub.getKind() == TypeKind.ARRAY
+    refineLambdaParameterPartsLUB(lub, type1, type2);
+    return lub;
+  }
+
+  /**
+   * Side-effects {@code lub}, which is the result of {@link AnnotatedTypes#leastUpperBound} or a
+   * part of such a result, so that it is the result of {@link #lambdaParameterPartsLUB} for {@code
+   * type1} and {@code type2}.
+   *
+   * <p>{@link AnnotatedTypes#leastUpperBound} computes each array component type, each {@code
+   * extends} bound of a wildcard type argument, and each other type argument as the least upper
+   * bound of the corresponding parts of its operands. So this method refines those parts of {@code
+   * lub} in place, together with the corresponding parts of {@code type1} and {@code type2}, rather
+   * than computing their least upper bound again.
+   *
+   * @param lub the least upper bound of {@code type1} and {@code type2}, as computed by {@link
+   *     AnnotatedTypes#leastUpperBound}; side-effected by this method
+   * @param type1 a part of a lambda parameter type
+   * @param type2 a part of a lambda parameter type
+   */
+  private void refineLambdaParameterPartsLUB(
+      AnnotatedTypeMirror lub, AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
+    if (lub instanceof AnnotatedArrayType lubArray
         && type1 instanceof AnnotatedArrayType arrayType1
         && type2 instanceof AnnotatedArrayType arrayType2) {
-      // AnnotatedTypes.leastUpperBound already combined the component types at every array
-      // dimension, so only the innermost component type needs to be combined by this method.
-      // Descend to it rather than recomputing the least upper bound of each array suffix.
-      AnnotatedArrayType lubArray = (AnnotatedArrayType) lub;
-      AnnotatedTypeMirror component1 = arrayType1.getComponentType();
-      AnnotatedTypeMirror component2 = arrayType2.getComponentType();
-      while (lubArray.getComponentType() instanceof AnnotatedArrayType lubComponent
-          && component1 instanceof AnnotatedArrayType array1
-          && component2 instanceof AnnotatedArrayType array2) {
-        lubArray = lubComponent;
-        component1 = array1.getComponentType();
-        component2 = array2.getComponentType();
-      }
-      AnnotatedTypeMirror componentLub = lambdaParameterPartsLUB(component1, component2);
-      if (types.isSameType(
-          componentLub.getUnderlyingType(), lubArray.getComponentType().getUnderlyingType())) {
-        lubArray.setComponentType(componentLub);
-      }
+      refineLambdaParameterPartsLUB(
+          lubArray.getComponentType(),
+          arrayType1.getComponentType(),
+          arrayType2.getComponentType());
     } else if (lub instanceof AnnotatedDeclaredType lubDeclared
         && type1 instanceof AnnotatedDeclaredType declared1
         && type2 instanceof AnnotatedDeclaredType declared2
@@ -5655,12 +5664,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
             types.erasure(lub.getUnderlyingType()), types.erasure(declared1.getUnderlyingType()))) {
       List<AnnotatedTypeMirror> args1 = declared1.getTypeArguments();
       List<AnnotatedTypeMirror> args2 = declared2.getTypeArguments();
-      List<AnnotatedTypeMirror> lubArgs = new ArrayList<>(lubDeclared.getTypeArguments());
+      List<AnnotatedTypeMirror> lubArgs = lubDeclared.getTypeArguments();
       if (args1.size() != args2.size() || args1.size() != lubArgs.size()) {
-        return lub;
+        return;
       }
       List<Integer> covariantIndexes = getTypeHierarchy().getCovariantArgIndexes(lubDeclared);
-      boolean changedArgs = false;
       for (int i = 0; i < lubArgs.size(); i++) {
         if (lubArgs.get(i) instanceof AnnotatedWildcardType lubArg
             && args1.get(i) instanceof AnnotatedWildcardType arg1
@@ -5679,29 +5687,17 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
               lubArg.setSuperBound(superGlb);
             }
           } else if (!lubHasSuper && !arg1HasSuper && !arg2HasSuper) {
-            AnnotatedTypeMirror extendsLub =
-                lambdaParameterPartsLUB(arg1.getExtendsBound(), arg2.getExtendsBound());
-            if (types.isSameType(
-                extendsLub.getUnderlyingType(), lubArg.getExtendsBound().getUnderlyingType())) {
-              lubArg.setExtendsBound(extendsLub);
-            }
+            refineLambdaParameterPartsLUB(
+                lubArg.getExtendsBound(), arg1.getExtendsBound(), arg2.getExtendsBound());
           }
         } else if (covariantIndexes.contains(i)
             && lubArgs.get(i).getKind() != TypeKind.WILDCARD
             && args1.get(i).getKind() != TypeKind.WILDCARD
             && args2.get(i).getKind() != TypeKind.WILDCARD) {
-          AnnotatedTypeMirror argLub = lambdaParameterPartsLUB(args1.get(i), args2.get(i));
-          if (types.isSameType(argLub.getUnderlyingType(), lubArgs.get(i).getUnderlyingType())) {
-            lubArgs.set(i, argLub);
-            changedArgs = true;
-          }
+          refineLambdaParameterPartsLUB(lubArgs.get(i), args1.get(i), args2.get(i));
         }
       }
-      if (changedArgs) {
-        lubDeclared.setTypeArguments(lubArgs);
-      }
     }
-    return lub;
   }
 
   /**
