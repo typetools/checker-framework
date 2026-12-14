@@ -4467,24 +4467,34 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns the type parameters of the class of {@code castType} that are declared {@link
-   * org.checkerframework.framework.qual.Covariant}.
+   * Returns the type parameters of the class of {@code castType}, and of the classes of its
+   * enclosing types, that are declared {@link org.checkerframework.framework.qual.Covariant}.
+   *
+   * <p>{@link #areTypeArgumentsContained} compares a covariant type argument of an enclosing type
+   * covariantly, so a covariant type parameter of an enclosing class can be widened as one of the
+   * class of the cast can. For example, if {@code Outer<T>} is declared {@code @Covariant(0)} and
+   * declares {@code class Parent} and {@code class Child extends Parent}, then a value of type
+   * {@code Outer<@NonNull String>.Parent} that is a {@code Child} is an {@code Outer<@Nullable
+   * String>.Child}.
    *
    * @param castType the innermost component type of the type of a cast
-   * @return the covariant type parameters of the class of {@code castType}, or an empty list if
-   *     {@code castType} is not a declared type
+   * @return the covariant type parameters of the class of {@code castType} and of the classes of
+   *     its enclosing types, or an empty list if {@code castType} is not a declared type
    */
   private List<TypeParameterElement> covariantTypeParameters(AnnotatedTypeMirror castType) {
     if (castType.getKind() != TypeKind.DECLARED) {
       return Collections.emptyList();
     }
-    AnnotatedDeclaredType castDeclaredType = (AnnotatedDeclaredType) castType;
-    List<? extends TypeParameterElement> typeParameters =
-        ((TypeElement) castDeclaredType.getUnderlyingType().asElement()).getTypeParameters();
     List<TypeParameterElement> result = new ArrayList<>();
-    for (int i : typeHierarchy.getCovariantArgIndexes(castDeclaredType)) {
-      if (0 <= i && i < typeParameters.size()) {
-        result.add(typeParameters.get(i));
+    for (AnnotatedDeclaredType level = (AnnotatedDeclaredType) castType;
+        level != null;
+        level = level.getEnclosingType()) {
+      List<? extends TypeParameterElement> typeParameters =
+          ((TypeElement) level.getUnderlyingType().asElement()).getTypeParameters();
+      for (int i : typeHierarchy.getCovariantArgIndexes(level)) {
+        if (0 <= i && i < typeParameters.size()) {
+          result.add(typeParameters.get(i));
+        }
       }
     }
     return result;
@@ -6169,7 +6179,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Returns true if no type argument within {@code type}, including a type argument of an enclosing
    * type, varies, as defined by {@link #hasNoProperSubtype(AnnotatedTypeMirror)}. The primary
-   * qualifiers of {@code type} are not examined.
+   * qualifiers of {@code type} are not examined. As {@link TypeHierarchy#isSubtype} does, this
+   * method ignores the type arguments of {@code java.lang.Class}: for example, {@code Class<?
+   * extends @Nullable String>} and {@code Class<? extends @NonNull String>} are subtypes of each
+   * other, so a variation in them is not a proper subtype.
    *
    * @param type a declared type
    * @param inProgress the elements of the type variables and the wildcards that are being examined;
@@ -6178,6 +6191,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private boolean typeArgumentsHaveNoProperSubtype(
       AnnotatedDeclaredType type, Set<Object> inProgress) {
+    if (TypesUtils.isClass(type.getUnderlyingType())) {
+      // TypeHierarchy#isSubtype ignores the type arguments of Class, even if Class is raw.  Class
+      // is a top-level class, so it has no enclosing type.
+      return true;
+    }
     // Examine the type arguments of the type and of each of its enclosing types, such as the
     // type argument of Outer<T> in Outer<T>.Inner.
     for (AnnotatedDeclaredType level = type; level != null; level = level.getEnclosingType()) {

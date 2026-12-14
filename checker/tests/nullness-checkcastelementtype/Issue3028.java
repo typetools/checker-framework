@@ -319,6 +319,33 @@ public class Issue3028 {
     class Inner {}
   }
 
+  @Covariant(0)
+  static class CovariantHierarchyOuter<X> {
+    class Parent {}
+
+    class Child extends Parent {}
+  }
+
+  static class InvariantHierarchyOuter<X> {
+    class Parent {}
+
+    class Child extends Parent {}
+  }
+
+  // CovariantHierarchyOuter is covariant, so a value of type
+  // `CovariantHierarchyOuter<@NonNull String>.Parent` that is a Child is a
+  // `CovariantHierarchyOuter<@Nullable String>.Child`.
+  void covariantEnclosingTypeArgumentDowncast(
+      CovariantHierarchyOuter<@NonNull String>.Parent nonNullParent,
+      CovariantHierarchyOuter<@Nullable String>.Parent nullableParent,
+      InvariantHierarchyOuter<@NonNull String>.Parent invariantParent) {
+    Object o = (CovariantHierarchyOuter<@Nullable String>.Child) nonNullParent;
+    // :: warning: [cast.unsafe]
+    Object o2 = (CovariantHierarchyOuter<@NonNull String>.Child) nullableParent;
+    // :: warning: [cast.unsafe]
+    Object o3 = (InvariantHierarchyOuter<@Nullable String>.Child) invariantParent;
+  }
+
   void covariantEnclosingTypeArgumentUpcast(
       View<CovariantOuter<@NonNull String>.Inner> nonNullView,
       View<CovariantOuter<@Nullable String>.Inner> nullableView) {
@@ -583,6 +610,14 @@ public class Issue3028 {
   // @UnknownKeyFor, so ViewB<@KeyFor("m") String> is not a valid type.
   void safeCovariantDowncastToSameTypeArgument(View<@NonNull String> v) {
     ViewB<@NonNull String> b = (ViewB<@NonNull String>) v;
+  }
+
+  // TypeHierarchy#isSubtype ignores the type arguments of Class, so @NonNull Class<? extends
+  // @Nullable String> has no proper subtype, as @NonNull String has none.
+  void safeCovariantDowncastToClassTypeArgument(
+      View<@NonNull Class<? extends @Nullable String>> v) {
+    ViewB<@NonNull Class<? extends @Nullable String>> b =
+        (ViewB<@NonNull Class<? extends @Nullable String>>) v;
   }
 
   void safeCovariantDowncastToWildcard(View<@NonNull String> v) {
