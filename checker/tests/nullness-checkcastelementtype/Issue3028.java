@@ -612,6 +612,14 @@ public class Issue3028 {
     ViewB<@NonNull String> b = (ViewB<@NonNull String>) v;
   }
 
+  // TypeHierarchy#isSubtype ignores the type arguments of Class, so @NonNull Class<? extends
+  // @Nullable String> has no proper subtype, as @NonNull String has none.
+  void safeCovariantDowncastToClassTypeArgument(
+      View<@NonNull Class<? extends @Nullable String>> v) {
+    ViewB<@NonNull Class<? extends @Nullable String>> b =
+        (ViewB<@NonNull Class<? extends @Nullable String>>) v;
+  }
+
   void safeCovariantDowncastToWildcard(View<@NonNull String> v) {
     ViewB<? extends @NonNull String> b = (ViewB<? extends @NonNull String>) v;
   }
