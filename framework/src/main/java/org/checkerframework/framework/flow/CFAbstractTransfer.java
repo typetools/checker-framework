@@ -1699,10 +1699,12 @@ public abstract class CFAbstractTransfer<
    *
    * <p>If the selector expression is an assignment, such as {@code switch (field = saved)}, then
    * this method reconciles with the current values of its parts that still denote the value that
-   * the switch tests, such as the local variable {@code saved}. If the store still holds a value
-   * for the switch temporary variable, this method combines those parts by least upper bound,
-   * because a side effect might have unrefined one of them but not another; otherwise, it uses the
-   * most specific of their values, which reflects a guard's postcondition.
+   * the switch tests, such as the local variable {@code saved}. A side effect might invalidate the
+   * refinement of one such part but not of another, so this method does not let a stale refinement
+   * of one part restore a refinement that a side effect invalidated on another part. If the store
+   * still holds a value for the switch temporary variable, this method combines those parts by
+   * least upper bound, because a side effect might have unrefined one of them but not another;
+   * otherwise, it uses the most specific of their values, which reflects a guard's postcondition.
    *
    * <p>If the selector expression might no longer denote the value that the switch tests, such as a
    * field that a guard might have reassigned, then its current value cannot be used to reconcile.
@@ -1740,10 +1742,11 @@ public abstract class CFAbstractTransfer<
     // stale refinement of one part does not restore a qualifier that a side effect invalidated.
     // Otherwise, the side effect unrefined every alias, so each part's current refinement, such as
     // from a guard's postcondition, is fresh, and the most specific one describes the value.  A
-    // later side effect that changes one part unrefines all the parts (see
-    // unrefineSwitchSelectorAliases), so it does not leave a stale refinement on another part, and
-    // its postconditions refine all the parts that it cannot reassign (see
-    // shareFreshRefinementsAmongAliases), so the least upper bound keeps those fresh refinements.
+    // later side effect that changes one part, as in a guard `ensureNonEmpty(xs) ||
+    // clearOnly(saved)`, unrefines all the parts (see unrefineSwitchSelectorAliases), so it does
+    // not leave a stale refinement on another part, and its postconditions refine all the parts
+    // that it cannot reassign (see shareFreshRefinementsAmongAliases), so the least upper bound
+    // keeps those fresh refinements.
     boolean partsMightBeStale = switchValue != null;
     V selectorValue = null;
     for (Node selectorPart : splitAssignments(n.getSwitchOperand().getExpression())) {
