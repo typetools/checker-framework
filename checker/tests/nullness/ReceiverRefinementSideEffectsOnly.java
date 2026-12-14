@@ -240,6 +240,44 @@ public class ReceiverRefinementSideEffectsOnly {
     a[1][1].toString();
   }
 
+  // `row` might be `a[0]`, so a write through `a[0]` might change `row[1]`, though the indices of
+  // `row[1]` and `a[0]` differ.
+  void sideEffectsOnlyArgumentRowAlias(@Nullable Counter[][] a) {
+    @Nullable Counter[] row = a[0];
+    // :: error: (dereference.of.nullable)
+    row[1].sefAccept(clearRow0Element1(a));
+    // :: error: (dereference.of.nullable)
+    row[1].toString();
+  }
+
+  @SideEffectsOnly("this")
+  int clearThisF() {
+    f = null;
+    return 0;
+  }
+
+  // `other` might be `this`, so clearThisF() might change `other.f`.
+  void sideEffectsOnlyArgumentAliasedBase(ReceiverRefinementSideEffectsOnly other) {
+    // :: error: (dereference.of.nullable)
+    other.f.sefAccept(clearThisF());
+    // :: error: (dereference.of.nullable)
+    other.f.toString();
+  }
+
+  int n;
+
+  @SideEffectsOnly("this.n")
+  int bumpN() {
+    return n++;
+  }
+
+  // bumpN() writes only the scalar field `this.n`, so it cannot change `other.f`.
+  void sideEffectsOnlyArgumentScalarField(ReceiverRefinementSideEffectsOnly other) {
+    // :: error: (dereference.of.nullable)
+    other.f.sefAccept(bumpN());
+    other.f.toString();
+  }
+
   void arbitrarySideEffectsArgument() {
     // :: error: (dereference.of.nullable)
     f.sefAccept(unannotatedInt());

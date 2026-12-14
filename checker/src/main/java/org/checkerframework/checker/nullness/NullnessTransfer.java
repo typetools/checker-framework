@@ -60,6 +60,7 @@ import org.checkerframework.dataflow.cfg.node.SuperNode;
 import org.checkerframework.dataflow.cfg.node.ThisNode;
 import org.checkerframework.dataflow.cfg.node.ThrowNode;
 import org.checkerframework.dataflow.expression.ArrayAccess;
+import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.JavaExpressionScanner;
@@ -616,13 +617,14 @@ public class NullnessTransfer
     if (receiverMayBeRefined
         && !refineReceiver
         && storeTracksChangesTo(receiverExpr)
-        && !sideEffectsOnlyMayChangeArrayElement(n, receiverExpr)) {
+        && !sideEffectsOnlyMayChangeUnnoticed(n, receiverExpr)) {
       // The invoked method might make the receiver expression null.  Refine the receiver in the
       // store before the invocation, so that super.visitMethodInvocation discards the refinement
       // exactly if the store's side-effect analysis (for example, of a @SideEffectsOnly
       // annotation) determines that the invoked method might change the receiver expression.
-      // The store's analysis is unsound for two array accesses that might denote the same element,
-      // so the receiver is not refined in that case.
+      // The store's analysis is unsound for two array accesses that might denote the same element
+      // and for a write through an object that might be the receiver of a field access, so the
+      // receiver is not refined in those cases.
       // The exceptional successors do not see this refinement, because they get the store before
       // the invocation from the analysis or from storeBeforeInvocation rather than from `in`.
       if (in.containsTwoStores()) {
@@ -757,7 +759,7 @@ public class NullnessTransfer
     JavaExpression receiverExpr = JavaExpression.fromNode(receiver);
     if (!CFAbstractStore.canInsertJavaExpression(receiverExpr)
         || !storeTracksChangesTo(receiverExpr)
-        || sideEffectsOnlyMayChangeArrayElement(n, receiverExpr)) {
+        || sideEffectsOnlyMayChangeUnnoticed(n, receiverExpr)) {
       return false;
     }
     NullnessStore store = storeBefore.copy();
@@ -769,31 +771,31 @@ public class NullnessTransfer
 
   /**
    * Returns true if the method that {@code n} invokes is annotated {@link
-   * org.checkerframework.dataflow.qual.SideEffectsOnly} with an expression that contains an array
-   * access that {@linkplain #mayAccessSameArrayElement might denote the same element} as an array
-   * access in {@code expr}. Then the method might change the value of {@code expr}, even if the
-   * store retains its refinement: two array accesses might denote the same element, as {@code a[i]}
-   * and {@code a[0]} do when {@code i} is 0, but {@link CFAbstractStore#mayChangeValue} returns
-   * false for them.
+   * org.checkerframework.dataflow.qual.SideEffectsOnly} with an expression whose modification might
+   * change the value of {@code expr}, even if the store retains its refinement. That is the case
+   * for an expression that contains an array access that {@linkplain #mayAccessSameArrayElement
+   * might denote the same element} as an array access in {@code expr}: two array accesses might
+   * denote the same element, as {@code a[i]} and {@code a[0]} do when {@code i} is 0, but {@link
+   * CFAbstractStore#mayChangeValue} returns false for them. It is also the case for an expression
+   * that {@linkplain #mayWriteThroughAliasedBase might be the receiver of a field access} in {@code
+   * expr}, as {@code this} might be {@code other} in {@code other.f}.
    *
    * @param n a method invocation
    * @param expr an expression
-   * @return true if a {@code @SideEffectsOnly} expression of the invoked method might denote the
-   *     same array element as an array access in {@code expr}
+   * @return true if modifying a {@code @SideEffectsOnly} expression of the invoked method might
+   *     change {@code expr}, though the store does not notice
    */
-  private boolean sideEffectsOnlyMayChangeArrayElement(
-      MethodInvocationNode n, JavaExpression expr) {
-    if (!expr.containsOfClass(ArrayAccess.class)) {
-      return false;
-    }
+  private boolean sideEffectsOnlyMayChangeUnnoticed(MethodInvocationNode n, JavaExpression expr) {
     List<JavaExpression> seOnlyExprs = analysis.getSideEffectsOnlyExpressions(n);
     if (seOnlyExprs == null) {
       // The store's handling of the side effects of a method without a @SideEffectsOnly
-      // annotation is sound for array accesses.
+      // annotation is sound.
       return false;
     }
+    JavaExpression exprWithThis = JavaExpression.superToThis(expr);
     for (JavaExpression seOnlyExpr : seOnlyExprs) {
-      if (mayAccessSameArrayElement(expr, seOnlyExpr)) {
+      if (mayAccessSameArrayElement(expr, seOnlyExpr)
+          || mayWriteThroughAliasedBase(exprWithThis, seOnlyExpr)) {
         return true;
       }
     }
@@ -803,14 +805,18 @@ public class NullnessTransfer
   /**
    * Returns true if an array access in {@code expr} and an array access in {@code seOnlyExpr} might
    * denote the same array element, or might be changed by a write through such an element. Two
-   * array accesses whose indices are different constants, such as {@code a[1]} and {@code a[0]},
-   * never denote the same element, even if their arrays are the same. Every other pair of array
-   * accesses might.
+   * accesses of the same array whose indices are different constants, such as {@code a[1]} and
+   * {@code a[0]}, never denote the same element. Every other pair of array accesses might.
    *
    * <p>The different-constants shortcut applies only if the array access in {@code expr} is {@code
    * expr} itself. A method that may modify {@code a[0]} may also modify what is reachable through
    * it, and {@code a[0]} and {@code a[1]} might be the same object. So such a method might change
    * {@code a[1][1]} or {@code a[1].f}, though not {@code a[1]}.
+   *
+   * <p>The shortcut also applies only if the two array accesses are of syntactically the same
+   * array. Otherwise, the array in {@code expr} might be reachable through the element in {@code
+   * seOnlyExpr}: a method that may modify {@code a[0]} might change {@code row[1]} if {@code row}
+   * is {@code a[0]}.
    *
    * @param expr an expression
    * @param seOnlyExpr an expression that a method might modify
@@ -829,7 +835,8 @@ public class NullnessTransfer
         if (seOnlyIndex == null
             || exprIndex == null
             || seOnlyIndex.equals(exprIndex)
-            || !exprAccess.equals(expr)) {
+            || !exprAccess.equals(expr)
+            || !exprAccess.getArray().equals(seOnlyAccess.getArray())) {
           return true;
         }
       }
@@ -854,6 +861,45 @@ public class NullnessTransfer
       }
     }.scan(expr, null);
     return result;
+  }
+
+  /**
+   * Returns true if {@code expr} contains a field access or an array access whose receiver or array
+   * might be the object that {@code seOnlyExpr} denotes, as {@code CFAbstractAnalysis.canAlias}
+   * determines. Then a method that may modify {@code seOnlyExpr}, or anything reached through it,
+   * might change {@code expr}, even though {@link CFAbstractStore#mayChangeValue} returns false:
+   * for example, a method annotated {@code @SideEffectsOnly("this")} might change {@code other.f},
+   * because {@code other} might be {@code this}. Returns false if {@code seOnlyExpr} has a
+   * primitive type, because nothing is reached through it.
+   *
+   * @param expr an expression
+   * @param seOnlyExpr an expression that a method might modify
+   * @return true if a write through the object that {@code seOnlyExpr} denotes might change {@code
+   *     expr}
+   */
+  private boolean mayWriteThroughAliasedBase(JavaExpression expr, JavaExpression seOnlyExpr) {
+    if (seOnlyExpr.getType().getKind().isPrimitive()) {
+      return false;
+    }
+    boolean[] result = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+        if (!fieldAccess.isStatic() && analysis.canAlias(fieldAccess.getReceiver(), seOnlyExpr)) {
+          result[0] = true;
+        }
+        return super.visitFieldAccess(fieldAccess, unused);
+      }
+
+      @Override
+      protected Void visitArrayAccess(ArrayAccess arrayAccess, Void unused) {
+        if (analysis.canAlias(arrayAccess.getArray(), seOnlyExpr)) {
+          result[0] = true;
+        }
+        return super.visitArrayAccess(arrayAccess, unused);
+      }
+    }.scan(expr, null);
+    return result[0];
   }
 
   /**
@@ -1035,12 +1081,14 @@ public class NullnessTransfer
           /*
            * Returns true if modifying the given {@code @SideEffectsOnly} expressions, which are
            * viewpoint-adapted to a call site, cannot change the receiver.  This is the test that
-           * the store uses to decide whether a call discards a refinement, with two exceptions
+           * the store uses to decide whether a call discards a refinement, with three exceptions
            * where that test is unsound.  First, a method call within the receiver might read
            * state, such as a static field, that the test does not connect to the listed
            * expressions.  Second, two array accesses might denote the same element, as {@code
-           * a[i]} and {@code a[0]} do when {@code i} is 0.  In those cases, this method returns
-           * false.
+           * a[i]} and {@code a[0]} do when {@code i} is 0.  Third, a listed object might be the
+           * object whose field the receiver accesses, as {@code this} might be {@code other} in
+           * {@code other.f}; see {@link #mayWriteThroughAliasedBase}.  In those cases, this
+           * method returns false.
            *
            * @param seOnlyExprs the viewpoint-adapted expressions of a {@code @SideEffectsOnly}
            *     annotation, or null if the invoked method has no such annotation
@@ -1058,7 +1106,8 @@ public class NullnessTransfer
             JavaExpression receiverExprWithThis = JavaExpression.superToThis(receiverExpr);
             for (JavaExpression seOnlyExpr : seOnlyExprs) {
               if (store.mayChangeValue(receiverExprWithThis, seOnlyExpr)
-                  || mayAccessSameArrayElement(receiverExpr, seOnlyExpr)) {
+                  || mayAccessSameArrayElement(receiverExpr, seOnlyExpr)
+                  || mayWriteThroughAliasedBase(receiverExprWithThis, seOnlyExpr)) {
                 return false;
               }
             }
@@ -1098,16 +1147,19 @@ public class NullnessTransfer
                   // The error is reported at the declaration.
                   return null;
                 }
-                // Viewpoint adaptation replaces the callee's `this` but not its `super`.
-                atDeclaration = JavaExpression.superToThisExceptCallReceivers(atDeclaration);
-                if (atDeclaration.containsOfClass(SuperReference.class)) {
-                  // No expression at the call site denotes a call such as `super.m()`.
-                  return null;
-                }
+                // Test for an enclosing instance before rewriting `super`:  the rewritten `super`
+                // is a `this` whose type is the superclass, which is not an enclosing instance.
                 if (containsEnclosingInstance(
                     atDeclaration, ElementUtils.enclosingTypeElement(entry.getKey()))) {
                   // Viewpoint adaptation would replace an enclosing instance, such as
                   // `Outer.this`, by the implicit receiver, which is not that instance.
+                  return null;
+                }
+                // Viewpoint adaptation replaces the callee's `this` but not its `super`.  A field
+                // access such as `super.count` keeps its field element.
+                atDeclaration = JavaExpression.superToThisExceptCallReceivers(atDeclaration);
+                if (atDeclaration.containsOfClass(SuperReference.class)) {
+                  // No expression at the call site denotes a call such as `super.m()`.
                   return null;
                 }
                 JavaExpression atCallSite =

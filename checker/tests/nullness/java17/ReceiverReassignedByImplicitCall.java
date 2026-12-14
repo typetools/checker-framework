@@ -108,6 +108,32 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
+  class CountingBase {
+    int count;
+  }
+
+  class SuperCountingResource extends CountingBase implements AutoCloseable {
+    @Override
+    @SideEffectsOnly("super.count")
+    public void close() {
+      super.count++;
+    }
+  }
+
+  // close() modifies only resource.count, a field of the superclass, which cannot reassign f.
+  void resourceCloseSideEffectsOnlySuperField(int tag) {
+    SuperCountingResource resource = new SuperCountingResource();
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
   class OuterClearingResource implements AutoCloseable {
     @Override
     @SideEffectsOnly("ReceiverReassignedByImplicitCall.this.f")
