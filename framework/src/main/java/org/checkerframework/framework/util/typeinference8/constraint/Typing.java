@@ -389,6 +389,11 @@ public class Typing extends TypeConstraint {
    *
    * <p>This method adds no bound from a component type that ignores annotations.
    *
+   * <p>For multidimensional arrays, it does the same at each pair of corresponding component types
+   * that are themselves arrays: for example, if the origin of {@code S} is {@code B[][]}, then it
+   * adds the qualifiers of the innermost component type of {@code T} as a lower bound of {@code
+   * B}.
+   *
    * <p>An instantiation that ignores annotations, such as the one that the use {@code Box<@NonNull
    * B>} gives a variable B, can make an array type such as {@code B[]} proper before this
    * constraint is reduced, so {@link #reduceSubtypeArray} never sees the use of B. The annotations
@@ -403,30 +408,48 @@ public class Typing extends TypeConstraint {
         || !context.typeFactory.getChecker().hasOption("invariantArrays")) {
       return;
     }
-    AbstractType sComponentType = S.getComponentType();
-    AbstractType tComponentType = T.getComponentType();
-    if (sComponentType == null || tComponentType == null) {
-      return;
-    }
+    // The type hierarchy compares the component types of the arrays for equality, and so, for a
+    // multidimensional array, every pair of corresponding component types.  So walk the
+    // corresponding dimensions of S, T, and their origins, such as the use of a variable B in an
+    // origin `B[][]`.
+    AbstractType s = S;
+    AbstractType t = T;
     AbstractType sOrigin = S.getOrigin();
-    AbstractType sOriginComponent = sOrigin == null ? null : sOrigin.getComponentType();
-    if (sOriginComponent != null
-        && sOriginComponent.isUseOfVariable()
-        && !tComponentType.ignoreAnnotations) {
-      ((UseOfVariable) sOriginComponent)
-          .addQualifierBound(
-              BoundKind.LOWER,
-              AbstractQualifier.removeUnsolvedPolymorphic(tComponentType.getQualifiers()));
-    }
     AbstractType tOrigin = T.getOrigin();
-    AbstractType tOriginComponent = tOrigin == null ? null : tOrigin.getComponentType();
-    if (tOriginComponent != null
-        && tOriginComponent.isUseOfVariable()
-        && !sComponentType.ignoreAnnotations) {
-      ((UseOfVariable) tOriginComponent)
-          .addQualifierBound(
-              BoundKind.UPPER,
-              AbstractQualifier.removeUnsolvedPolymorphic(sComponentType.getQualifiers()));
+    while (s.getTypeKind() == TypeKind.ARRAY && t.getTypeKind() == TypeKind.ARRAY) {
+      AbstractType sComponentType = s.getComponentType();
+      AbstractType tComponentType = t.getComponentType();
+      if (sComponentType == null || tComponentType == null) {
+        return;
+      }
+      AbstractType sOriginComponent =
+          sOrigin == null || sOrigin.getTypeKind() != TypeKind.ARRAY
+              ? null
+              : sOrigin.getComponentType();
+      if (sOriginComponent != null
+          && sOriginComponent.isUseOfVariable()
+          && !tComponentType.ignoreAnnotations) {
+        ((UseOfVariable) sOriginComponent)
+            .addQualifierBound(
+                BoundKind.LOWER,
+                AbstractQualifier.removeUnsolvedPolymorphic(tComponentType.getQualifiers()));
+      }
+      AbstractType tOriginComponent =
+          tOrigin == null || tOrigin.getTypeKind() != TypeKind.ARRAY
+              ? null
+              : tOrigin.getComponentType();
+      if (tOriginComponent != null
+          && tOriginComponent.isUseOfVariable()
+          && !sComponentType.ignoreAnnotations) {
+        ((UseOfVariable) tOriginComponent)
+            .addQualifierBound(
+                BoundKind.UPPER,
+                AbstractQualifier.removeUnsolvedPolymorphic(sComponentType.getQualifiers()));
+      }
+      s = sComponentType;
+      t = tComponentType;
+      sOrigin = sOriginComponent;
+      tOrigin = tOriginComponent;
     }
   }
 

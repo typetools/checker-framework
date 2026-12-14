@@ -1098,6 +1098,10 @@ public class InferenceFactory {
     }
     AnnotatedTypeMirror lubATM = AnnotatedTypes.leastUpperBound(typeFactory, aAtm, bAtm, lubTM);
     boolean ignoreAnnotations = a.ignoreAnnotations && b.ignoreAnnotations;
+    if (a.getOrigin() == null && b.getOrigin() == null) {
+      // Neither input has an origin, so neither projected input has one, and the result has none.
+      return new ProperType(lubATM, context, ignoreAnnotations);
+    }
     // The candidates for the origin of the result are the inputs projected to the class of the
     // result, so that, for example, the lub `Parent<String>` of `Left<String>` and `Right<String>`
     // keeps the ignored positions that both inputs have in `Parent<String>`.

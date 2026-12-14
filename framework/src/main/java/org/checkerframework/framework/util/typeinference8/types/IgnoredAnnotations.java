@@ -27,6 +27,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclared
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersectionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
+import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.type.TypeHierarchy;
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext.ReplacedTypes;
@@ -184,8 +185,7 @@ final class IgnoredAnnotations {
           ignoredPositions(subAsSuper, subATM, qh),
           ignoredPositions(upToDateSup, supATM, qh),
           false,
-          arrayComponentsAreCovariant(atypeFactory),
-          qh,
+          atypeFactory,
           types);
     }
     replaceIgnoredPrimaryForSubtype(
@@ -231,6 +231,17 @@ final class IgnoredAnnotations {
    * Wrap} is also {@code @Covariant(0)}, the same holds for {@code Left<Wrap<@NonNull String>> &
    * Right<Wrap<@Nullable String>>}.
    *
+   * <p>TODO: An ignored position of {@code sub} and an ignored position of a bound that correspond
+   * are linked: the type hierarchy compares them for equality, so they need one annotation, but
+   * each is a source of a copy into the other. If the ignored position of the bound holds an
+   * annotation that conflicts with a concrete annotation of another bound, then the combined copy
+   * can fail where a shared assignment would succeed. For example, for {@code Repeat<T>} and {@code
+   * Left<U> & Right<@NonNull String>}, where {@code T} and {@code U} are ignored and {@code U}
+   * holds {@code @Nullable String}, {@code T} gets {@code @Nullable} and the {@code Right} bound
+   * fails, though {@code @NonNull} for both {@code T} and {@code U} satisfies both bounds. Fixing
+   * this requires assigning linked ignored positions together, constrained only by the concrete
+   * annotations that correspond to them.
+   *
    * @param sub a potential subtype
    * @param bounds bounds of the potential supertype, an intersection type
    * @param atypeFactory the type factory
@@ -271,7 +282,7 @@ final class IgnoredAnnotations {
           covariantTypeArguments(boundATM, typeHierarchy, replacements.covariantArrays),
           types);
     }
-    replacements.apply(qh);
+    replacements.apply(atypeFactory);
     // The primary annotations of `sub` need only be below those of each bound, rather than equal
     // to them, so if they are at an ignored position, they are replaced separately for each bound,
     // as by #replaceIgnoredForSubtype, rather than by the combination of those of all the bounds.
@@ -567,8 +578,7 @@ final class IgnoredAnnotations {
           ignoredPositions(upToDate1, atm1, qh),
           ignoredPositions(upToDate2, atm2, qh),
           false,
-          arrayComponentsAreCovariant(upToDate1.typeFactory),
-          qh,
+          upToDate1.typeFactory,
           types);
     }
     replaceIgnoredPrimaryForEquality(
@@ -671,7 +681,7 @@ final class IgnoredAnnotations {
     for (PartPair part : parts) {
       replacements.collect(part.part1(), part.part2(), ignored1, ignored2, types);
     }
-    replacements.apply(qh);
+    replacements.apply(upToDate1.typeFactory);
     // A type variable is returned itself, because the least upper bound or greatest lower bound
     // needs it rather than its upper bound.  TODO: Replace the ignored positions within the upper
     // bound of a type variable too.
@@ -1576,9 +1586,7 @@ final class IgnoredAnnotations {
    *     least upper bound or greatest lower bound, which should combine both annotations. If false,
    *     both positions get the annotation of {@code atm2}, which is appropriate for an equality or
    *     subtype check.
-   * @param covariantArrays true if the type hierarchy compares array component types covariantly
-   *     (see {@link PositionTest#arrayComponentsAreCovariant})
-   * @param qh the qualifier hierarchy
+   * @param atypeFactory the type factory
    * @param types the type utilities
    */
   private static void replaceIgnoredWithCorresponding(
@@ -1587,12 +1595,12 @@ final class IgnoredAnnotations {
       Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored1,
       Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored2,
       boolean keepBothIgnored,
-      boolean covariantArrays,
-      QualifierHierarchy qh,
+      AnnotatedTypeFactory atypeFactory,
       Types types) {
-    Replacements replacements = new Replacements(keepBothIgnored, false, covariantArrays);
+    Replacements replacements =
+        new Replacements(keepBothIgnored, false, arrayComponentsAreCovariant(atypeFactory));
     replacements.collect(atm1, atm2, ignored1, ignored2, types);
-    replacements.apply(qh);
+    replacements.apply(atypeFactory);
   }
 
   /**
@@ -1603,8 +1611,9 @@ final class IgnoredAnnotations {
    * are replaced, because replacing the annotations of one position changes those of no other
    * position that gets a replacement. Replacing an annotation of a wildcard would also replace the
    * annotations of its bounds, but a wildcard is never an ignored position: an ignored position
-   * holds the instantiation of an inference variable, and an instantiation is never a wildcard.
-   * Replacing an annotation of a type variable also replaces the annotations of its bounds, but
+   * holds the instantiation of an inference variable, and an instantiation is never a wildcard. (In
+   * case one is, {@link #apply} replaces the annotations of wildcards before those of other
+   * positions, so a bound that gets a replacement of its own ends with it.) Replacing an annotation of a type variable also replaces the annotations of its bounds, but
    * {@link #allCorrespondingPositionsMatch} never visits the bounds of a type variable.
    *
    * <p>There are two kinds of replacement:
@@ -1780,18 +1789,34 @@ final class IgnoredAnnotations {
     /**
      * Applies the collected replacements.
      *
-     * @param qh the qualifier hierarchy
+     * @param atypeFactory the type factory
      */
-    void apply(QualifierHierarchy qh) {
-      Set<AnnotatedTypeMirror> targets = Collections.newSetFromMap(new IdentityHashMap<>());
-      targets.addAll(copies.keySet());
-      targets.addAll(meets.keySet());
+    void apply(AnnotatedTypeFactory atypeFactory) {
+      QualifierHierarchy qh = atypeFactory.getQualifierHierarchy();
+      Set<AnnotatedTypeMirror> targetSet = Collections.newSetFromMap(new IdentityHashMap<>());
+      targetSet.addAll(copies.keySet());
+      targetSet.addAll(meets.keySet());
+      // Replacing an annotation of a wildcard also replaces the annotations of its bounds (see
+      // AnnotatedWildcardType#fixupBoundAnnotations).  So that the result does not depend on the
+      // order of the targets, replace those of wildcards first:  then a bound that is itself a
+      // target always ends with its own replacement.
+      List<AnnotatedTypeMirror> targets = new ArrayList<>(targetSet.size());
+      for (AnnotatedTypeMirror target : targetSet) {
+        if (target.getKind() == TypeKind.WILDCARD) {
+          targets.add(target);
+        }
+      }
+      for (AnnotatedTypeMirror target : targetSet) {
+        if (target.getKind() != TypeKind.WILDCARD) {
+          targets.add(target);
+        }
+      }
       for (AnnotatedTypeMirror target : targets) {
         List<Copy> targetCopies = copies.getOrDefault(target, Collections.emptyList());
         List<Meet> targetMeets = meets.getOrDefault(target, Collections.emptyList());
         for (AnnotationMirror top : qh.getTopAnnotations()) {
           if (!combineCopies(target, targetCopies, top, qh)) {
-            applyMeets(target, targetMeets, top, qh);
+            applyMeets(target, targetMeets, top, atypeFactory);
           }
         }
       }
@@ -1816,22 +1841,37 @@ final class IgnoredAnnotations {
    * other positions of {@code meets}, in the hierarchy of {@code top}. Does nothing if no meet is
    * in that hierarchy, or if a greatest lower bound cannot be computed.
    *
+   * <p>{@link QualifierHierarchy#greatestLowerBoundShallow} keeps only the qualifier on a Java type
+   * that is relevant to the checker (see {@code GenericAnnotatedTypeFactory#isRelevant}) when the
+   * other Java type is not relevant. So the greatest lower bound accumulated so far is passed with
+   * the Java type of a relevant position that contributed to it, if any; otherwise, if {@code
+   * target}'s Java type were not relevant, each relevant position would replace the accumulated
+   * qualifier rather than combine with it, and the result would depend on the order of {@code
+   * meets}.
+   *
    * @param target an ignored position; side-effected by this method
    * @param meets the meets of {@code target}
    * @param top the top annotation of the hierarchy
-   * @param qh the qualifier hierarchy
+   * @param atypeFactory the type factory
    */
   private static void applyMeets(
-      AnnotatedTypeMirror target, List<Meet> meets, AnnotationMirror top, QualifierHierarchy qh) {
+      AnnotatedTypeMirror target,
+      List<Meet> meets,
+      AnnotationMirror top,
+      AnnotatedTypeFactory atypeFactory) {
+    QualifierHierarchy qh = atypeFactory.getQualifierHierarchy();
     AnnotationMirror glb = null;
+    // The Java type that `glb` is on, for the purpose of relevance.
+    TypeMirror glbType = null;
     for (Meet meet : meets) {
       if (!meet.hierarchies().contains(top)) {
         continue;
       }
-      // `meet.own()` is the same snapshot for every meet of `target`.
-      AnnotatedTypeMirror own = meet.own();
-      if (glb == null) {
+      if (glb == null || glbType == null) {
+        // `meet.own()` is the same snapshot for every meet of `target`.
+        AnnotatedTypeMirror own = meet.own();
         glb = own.getAnnotationInHierarchy(top);
+        glbType = own.getUnderlyingType();
         if (glb == null) {
           return;
         }
@@ -1840,16 +1880,32 @@ final class IgnoredAnnotations {
       if (other == null) {
         return;
       }
-      glb =
-          qh.greatestLowerBoundShallow(
-              glb, own.getUnderlyingType(), other, meet.other().getUnderlyingType());
+      TypeMirror otherType = meet.other().getUnderlyingType();
+      glb = qh.greatestLowerBoundShallow(glb, glbType, other, otherType);
       if (glb == null) {
         return;
+      }
+      if (!isRelevant(atypeFactory, glbType) && isRelevant(atypeFactory, otherType)) {
+        glbType = otherType;
       }
     }
     if (glb != null) {
       target.replaceAnnotation(glb);
     }
+  }
+
+  /**
+   * Returns true if {@code tm} is relevant to the checker (see {@link
+   * GenericAnnotatedTypeFactory#isRelevant(TypeMirror)}). Every type is relevant to a type factory
+   * that is not a {@link GenericAnnotatedTypeFactory}.
+   *
+   * @param atypeFactory the type factory
+   * @param tm a Java type
+   * @return true if {@code tm} is relevant to the checker
+   */
+  private static boolean isRelevant(AnnotatedTypeFactory atypeFactory, TypeMirror tm) {
+    return !(atypeFactory instanceof GenericAnnotatedTypeFactory<?, ?, ?, ?> genericFactory)
+        || genericFactory.isRelevant(tm);
   }
 
   /**
@@ -2253,9 +2309,17 @@ final class IgnoredAnnotations {
                 enclosing1, enclosing2, test, visitedWildcards, types);
       }
       case ARRAY -> {
+        // If array components are covariant, then the type hierarchy compares the component types
+        // in the direction in which it compares the arrays, such as that of a wildcard whose bound
+        // is one of the arrays.  Otherwise, it compares them for equality.
+        Direction componentInto1 =
+            !test.arrayComponentsAreCovariant()
+                ? Direction.EQUAL
+                : unwrapped1 != null ? direction2.converse() : direction1;
         return allCorrespondingPositionsMatch(
             ((AnnotatedArrayType) atm1).getComponentType(),
             ((AnnotatedArrayType) atm2).getComponentType(),
+            componentInto1,
             test,
             visitedWildcards,
             types);
@@ -2684,6 +2748,21 @@ final class IgnoredAnnotations {
       // Pass the wildcard rather than its bound, so that #occurrencesMatch views `patternBound` as
       // the class of the bound, or the bound as the class of `patternBound`, as the type hierarchy
       // does when it checks the containment of the two wildcards.
+      return occurrencesMatch(patternBound, partWT, sub, test, visitedWildcards, types);
+    }
+    if (keepDirection
+        && ((patternBound.getKind() == TypeKind.DECLARED
+                && partBound.getKind() == TypeKind.DECLARED)
+            || (patternBound.getKind() == TypeKind.ARRAY
+                && partBound.getKind() == TypeKind.ARRAY
+                && test.arrayComponentsAreCovariant()))) {
+      // The type hierarchy checks the containment of the two wildcards by subtyping their bounds,
+      // which compares the wildcard type arguments of declared bounds for containment, and the
+      // component types of array bounds in the wildcard's direction if array components are
+      // covariant.  Pass the wildcard rather than its bound, so that #occurrencesMatch does the
+      // same.  For example, given `class Wrap<X> implements Parent<List<? extends List<? extends
+      // X>>>`, in `Wrap<@A String>` and `Parent<? extends List<? extends List<? extends @B
+      // String>>>`, the type hierarchy requires only that `@A` be below `@B`.
       return occurrencesMatch(patternBound, partWT, sub, test, visitedWildcards, types);
     }
     return occurrencesMatch(patternBound, partBound, sub, test, visitedWildcards, types);
