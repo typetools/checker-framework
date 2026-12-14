@@ -225,6 +225,15 @@ public class DesugaredCalls {
     for (Object o : r) {}
   }
 
+  // The same, but the bound of the iterator's type parameter is `Iterator<Object>`.  The
+  // substituted iterator type, `LoggingBoth`, still reveals the contract of
+  // `LoggingObjectNext.next()`.
+  @SideEffectsOnly("this")
+  void enhancedForOverUnannotatedMoreSpecificLoggingNextOfPlainBound(Source<LoggingBoth> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
   // The iterator of a raw `IntersectionIterable` has the erased type `Iterator`, but it is still an
   // `I`, so the check uses `LoggingNext.next()`, which `I` inherits, not `Iterator.next()`.
   interface LoggingNext extends Iterator<String> {
