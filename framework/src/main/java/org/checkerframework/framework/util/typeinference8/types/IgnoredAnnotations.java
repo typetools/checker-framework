@@ -96,6 +96,14 @@ final class IgnoredAnnotations {
    *       itself.
    * </ul>
    *
+   * <p>Several declared components of an intersection type can be subtypes of the class, and they
+   * can differ in their annotations, but this method uses only the first one. So {@link
+   * AbstractType#checkAnnotationSubtype(ProperType)} does not call this method on such an
+   * intersection type whose components are proper types, or on an array of one; it compares each
+   * such component separately (see {@code
+   * AbstractType#checkAnnotationSubtypeOfIntersectionSubtypeBounds} and {@code
+   * AbstractType#checkAnnotationSubtypeOfArrayByComponents}).
+   *
    * <p>If neither type has ignored annotations, the result holds the types' own annotated types;
    * otherwise it holds copies.
    *
