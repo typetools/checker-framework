@@ -2157,11 +2157,19 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * {@code this}, the result of {@code new}, and a call to {@code Integer.valueOf} are never null.
    * An enum constant may be null, because it can be read during class initialization before it is
    * assigned. A type name, as in {@code String.valueOf(x)}, is never null because it has no value.
+   * A final or multi-catch exception parameter is never null, because it holds the caught exception
+   * and cannot be reassigned.
    *
    * @param node a node of reference type, or a type name
    * @return true if the value of the node may be null; false if it is never null
    */
   private boolean mayBeNull(Node node) {
+    if (node instanceof LocalVariableNode local) {
+      VariableElement var = local.getElement();
+      return !(var.getKind() == ElementKind.EXCEPTION_PARAMETER
+          && (var.getModifiers().contains(Modifier.FINAL)
+              || var.asType().getKind() == TypeKind.UNION));
+    }
     if (node instanceof ThisNode
         || node instanceof SuperNode
         || node instanceof ClassNameNode
