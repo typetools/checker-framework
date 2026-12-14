@@ -495,6 +495,13 @@ public class ReassignedFieldSeonly {
       this.next = this;
       this.next.value = 1;
     }
+
+    // `Link.this` is the same object as an unqualified `this`.
+    @SideEffectsOnly("#1.next")
+    Link(Link p, boolean unused) {
+      p.next = Link.this;
+      p.next.value++;
+    }
   }
 
   // An enclosing instance existed before the call.

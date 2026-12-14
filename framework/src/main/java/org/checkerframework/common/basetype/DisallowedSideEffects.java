@@ -234,7 +234,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       ExpressionTree value = assignment.value();
       // Within a constructor, the object under construction did not exist before the call.
       boolean isObjectUnderConstruction =
-          constructorBeingChecked != null && assignment.valueIsOwnThis();
+          constructorBeingChecked != null
+              && (assignment.valueIsOwnThis()
+                  || isQualifiedThisOf(value, constructorBeingChecked.getEnclosingElement()));
       if (!isObjectUnderConstruction && !isFreshOrNull(value, freshLocals)) {
         nonFreshAssignmentTargets.add(target);
       } else if (!isNullOnly(value, nullOnlyLocals)) {
@@ -1295,6 +1297,24 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   private static boolean isPrimitiveArray(TypeMirror type) {
     return type.getKind() == TypeKind.ARRAY
         && ((ArrayType) type).getComponentType().getKind().isPrimitive();
+  }
+
+  /**
+   * Returns true if the given expression is {@code C.this}, possibly within parentheses and
+   * reference casts, where {@code C} is the given class. Within a constructor of {@code C}, such an
+   * expression denotes the object under construction, even within a class that is declared in the
+   * constructor. {@code Outer.this}, within a constructor of a class nested in {@code Outer},
+   * denotes an object that existed before the call.
+   *
+   * @param tree an expression tree
+   * @param classElt a class
+   * @return true if {@code tree} is {@code C.this}, where {@code C} is {@code classElt}
+   */
+  private static boolean isQualifiedThisOf(ExpressionTree tree, Element classElt) {
+    ExpressionTree t = TreeUtils.withoutParensOrReferenceCasts(tree);
+    return t instanceof MemberSelectTree memberSelect
+        && TreeUtils.isExplicitThisDereference(memberSelect)
+        && classElt.equals(TypesUtils.getTypeElement(TreeUtils.typeOf(memberSelect)));
   }
 
   /**
