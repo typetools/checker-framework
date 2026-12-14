@@ -111,8 +111,8 @@ parentheses and casts between reference types, but not casts that involve a
 primitive type.
 
 New method `AbstractAnalysis.getUnconvertedNodesForTree()` is like
-`getNodesForTree()`, but returns the nodes before any implicit conversion of
-the tree's value.
+`getNodesForTree()`, but its result includes the nodes before any implicit
+conversion of the tree's value.  Its result may also include conversion nodes.
 
 ### Closed issues
 

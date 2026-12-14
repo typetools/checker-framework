@@ -1,3 +1,4 @@
+import java.io.IOException;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
@@ -45,18 +46,20 @@ public class ReceiverDependsOnStaticField {
     current().toString();
   }
 
-  void clearSlotAndThrow() throws Exception {
+  void clearSlotAndThrow() throws IOException {
     slot = null;
-    throw new Exception();
+    throw new IOException();
   }
 
   // Likewise on the exceptional path:  the invoked method might write the static field before it
-  // throws.
+  // throws.  The handler catches only the checked exception that the invoked method throws, not the
+  // NullPointerException for a null receiver, so every store that reaches the handler is one in
+  // which the method ran.
   void sideEffectingCallHandler() {
     try {
       // :: error: (dereference.of.nullable)
       current().clearSlotAndThrow();
-    } catch (Exception e) {
+    } catch (IOException e) {
       // :: error: (dereference.of.nullable)
       current().toString();
     }
