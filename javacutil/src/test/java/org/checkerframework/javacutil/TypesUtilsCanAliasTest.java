@@ -327,9 +327,9 @@ public class TypesUtilsCanAliasTest {
 
   /**
    * An array of an interface can alias an array of any reference type, even a final class that does
-   * not implement the interface, because a generic array creation of a {@code U[]}, where {@code U
-   * extends Integer & Runnable}, creates an {@code Integer[]}, which is also a {@code Runnable[]}.
-   * Arrays of unrelated classes, and arrays of primitive and reference types, cannot alias.
+   * not implement the interface, because {@code canAlias} conservatively treats an interface
+   * component type as {@code Object}. Arrays of unrelated classes, and arrays of primitive and
+   * reference types, cannot alias.
    */
   @Test
   public void arrayOfInterface() {
