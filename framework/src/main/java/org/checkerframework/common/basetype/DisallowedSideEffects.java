@@ -761,8 +761,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the public or protected instance methods that some supertype of {@code type} (including
-   * {@code type} itself) declares, that are named {@code methodName}, and that take no arguments.
-   * A method declared in a subtype of {@code type} that takes no arguments and is named {@code
+   * {@code type} itself) declares, that are named {@code methodName}, and that take no arguments. A
+   * method declared in a subtype of {@code type} that takes no arguments and is named {@code
    * methodName} overrides every such method.
    *
    * @param type a type
