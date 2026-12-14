@@ -28,8 +28,10 @@ import org.checkerframework.dataflow.cfg.node.BitwiseXorNode;
 import org.checkerframework.dataflow.cfg.node.ConditionalAndNode;
 import org.checkerframework.dataflow.cfg.node.ConditionalNotNode;
 import org.checkerframework.dataflow.cfg.node.ConditionalOrNode;
+import org.checkerframework.dataflow.cfg.node.DoubleLiteralNode;
 import org.checkerframework.dataflow.cfg.node.EqualToNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
+import org.checkerframework.dataflow.cfg.node.FloatLiteralNode;
 import org.checkerframework.dataflow.cfg.node.FloatingDivisionNode;
 import org.checkerframework.dataflow.cfg.node.FloatingRemainderNode;
 import org.checkerframework.dataflow.cfg.node.GreaterThanNode;
@@ -1579,7 +1581,9 @@ public class ValueTransfer extends CFTransfer {
    * = 16777217, to = 16777219)}, {@code f} has that range but might be 16777216f, and so might
    * {@code (int) f}. The earlier conversion might have rounded to {@code float} even if the
    * expression has type {@code double}, as in {@code double d = (float) i;}, so this check uses the
-   * precision of {@code float} for both floating-point types.
+   * precision of {@code float} for both floating-point types. The check does not apply to a
+   * floating-point literal, whose annotation describes its run-time value: {@code (double)
+   * 20_000_000f} does not round.
    *
    * @param node a node
    * @param range the range of {@code node}'s value
@@ -1600,6 +1604,11 @@ public class ValueTransfer extends CFTransfer {
       } else if (node instanceof NarrowingConversionNode narrowing) {
         operand = narrowing.getOperand();
       } else {
+        if (node instanceof FloatLiteralNode || node instanceof DoubleLiteralNode) {
+          // The annotation of a floating-point literal describes its run-time value, as for
+          // `20_000_000f`, so its range contains its value.
+          return false;
+        }
         // `node` is not a conversion, but its value might have been rounded by an earlier
         // conversion whose result the store does not round, as in `float f = i;`.  If so, its
         // range might not contain its value.  That conversion might have been to `float` even if
