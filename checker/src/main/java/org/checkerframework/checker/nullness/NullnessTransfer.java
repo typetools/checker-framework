@@ -47,6 +47,7 @@ import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
+import org.checkerframework.dataflow.cfg.node.AssertionErrorNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.InstanceOfNode;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
@@ -477,6 +478,54 @@ public class NullnessTransfer
       ThrowNode n, TransferInput<NullnessValue, NullnessStore> p) {
     TransferResult<NullnessValue, NullnessStore> result = super.visitThrow(n, p);
     makeNonNull(result, n.getExpression());
+    return result;
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>For a method annotated {@link org.checkerframework.dataflow.qual.AssertMethod}, the CFG
+   * models the path on which the assertion fails by an {@code AssertionErrorNode} for the
+   * invocation, followed by a synthetic {@code ThrowNode}; that path bypasses the invocation's
+   * {@code MethodInvocationNode}. On that path, the method was invoked, so its receiver is non-null.
+   * This method refines the receiver as {@link #visitMethodInvocation} does after normal
+   * completion. A {@code NullPointerException} for a null receiver is thrown by the {@code
+   * AssertionErrorNode} itself, so its exceptional successor gets the unrefined store.
+   */
+  @Override
+  public TransferResult<NullnessValue, NullnessStore> visitAssertionError(
+      AssertionErrorNode n, TransferInput<NullnessValue, NullnessStore> in) {
+    TransferResult<NullnessValue, NullnessStore> result = super.visitAssertionError(n, in);
+    if (!(n.getTree() instanceof MethodInvocationTree tree)) {
+      return result;
+    }
+    ExecutableElement method = TreeUtils.elementFromUse(tree);
+    ExpressionTree receiverTree = TreeUtils.getReceiverTree(tree);
+    if (ElementUtils.isStatic(method) || receiverTree == null) {
+      return result;
+    }
+    JavaExpression receiverExpr = JavaExpression.fromTree(receiverTree);
+    if (receiverExpr instanceof ThisReference
+        || receiverExpr instanceof SuperReference
+        || !CFAbstractStore.canInsertJavaExpression(receiverExpr)) {
+      return result;
+    }
+    // As in visitMethodInvocation, the refinement applies to the receiver expression, so it is
+    // skipped if evaluating the arguments might reassign the receiver expression.
+    if (argumentsMayReassign(tree.getArguments(), receiverExpr, in.getRegularStore())) {
+      return result;
+    }
+    if (nonNullAssumptionAfterInvocation
+        || atypeFactory.isSideEffectFree(method)
+        || atypeFactory.hasDoesNotUnrefineReceiver(method)
+        || !mayChangeByOtherCode(receiverExpr)) {
+      if (result.containsTwoStores()) {
+        result.getThenStore().insertValue(receiverExpr, NONNULL);
+        result.getElseStore().insertValue(receiverExpr, NONNULL);
+      } else {
+        result.getRegularStore().insertValue(receiverExpr, NONNULL);
+      }
+    }
     return result;
   }
 
