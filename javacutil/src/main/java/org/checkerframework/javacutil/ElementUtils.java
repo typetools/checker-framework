@@ -1108,7 +1108,9 @@ public final class ElementUtils {
     // `void close() throws F`, then the two captured type variables are unrelated, and the result
     // contains no checked exception.  That is unsound, because an implementation of
     // `R<IOException, IOException>` can throw `IOException`, but it agrees with javac, which
-    // permits such a call where no handler for `IOException` exists.
+    // permits such a call where no handler for `IOException` exists.  A client that needs a bound
+    // on the exceptions that the call might throw at run time can use
+    // getRuntimeThrownTypesBoundOfNoArgumentCall.
     for (MethodSymbol other : methods.subList(1, methods.size())) {
       Type otherType = javacTypes.memberType(site, other);
       com.sun.tools.javac.util.List<Type> otherThrownTypes = otherType.getThrownTypes();
@@ -1143,6 +1145,47 @@ public final class ElementUtils {
       }
     }
     return new ArrayList<>(result);
+  }
+
+  /**
+   * Returns a bound on the checked exceptions that a call {@code receiver.methodName()} might throw
+   * at run time, where {@code receiver} is an expression of type {@code receiverType}. Unlike
+   * {@link #getThrownTypesOfNoArgumentCall}, which returns the throws clause that javac uses to
+   * check the call, the result does not depend on the type arguments of {@code receiverType}. Each
+   * type variable in a declared throws clause is replaced by its erasure, because the method that
+   * runs might throw any subtype of that erasure. For example, the type variables of a captured
+   * wildcard type such as {@code R<?, ?>} might denote the same exception class, and an override
+   * that javac accepts with an unchecked warning, such as {@code close() throws IOException} in
+   * {@code class Impl<E extends Exception> implements R<E>}, might throw an exception that the
+   * substituted throws clause, such as {@code Other} for a receiver of type {@code R<Other>}, does
+   * not permit. If the receiver's type inherits several abstract methods with the same signature,
+   * the result is the intersection of their erased throws clauses: if the receiver's type inherits
+   * {@code void close() throws IOException} and {@code void close() throws SQLException}, the
+   * result is empty.
+   *
+   * <p>The result might contain unchecked exception types, but it does not cover every unchecked
+   * exception type that the method might throw.
+   *
+   * @param receiverType the type of the receiver expression
+   * @param methodName the name of the method
+   * @param env the processing environment
+   * @return a bound on the checked exceptions that the call might throw at run time, or null if
+   *     {@link #resolveNoArgumentCall} returns null
+   */
+  public static @Nullable List<TypeMirror> getRuntimeThrownTypesBoundOfNoArgumentCall(
+      TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
+    List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env);
+    if (methods == null) {
+      return null;
+    }
+    Context ctx = InternalUtils.getJavacContext(env);
+    com.sun.tools.javac.code.Types javacTypes = com.sun.tools.javac.code.Types.instance(ctx);
+    com.sun.tools.javac.util.List<Type> result = null;
+    for (MethodSymbol m : methods) {
+      com.sun.tools.javac.util.List<Type> erased = javacTypes.erasure(m.getThrownTypes());
+      result = result == null ? erased : intersectThrownTypes(result, erased, javacTypes);
+    }
+    return result == null ? new ArrayList<>() : new ArrayList<>(result);
   }
 
   /**

@@ -640,15 +640,21 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         ExecutableElement iteratorElem =
             ElementUtils.resolveNoArgumentCall(
                 iteratorType, iteratorMethodName, checker.getProcessingEnvironment());
-        if (iteratorElem == null || !hasSideEffectContract(iteratorElem)) {
-          // The method that resolution chose might have no side-effect contract even though a
-          // method that it overrides does.  For example, if the iterator's type extends both
-          // `Iterator<Object>` and an unrelated interface that declares an unannotated `String
-          // next()`, then resolution chooses the latter for its more specific return type.  The
-          // method that runs overrides the method of the declared return type of `iterator()`,
-          // and `Iterator`'s method, so it obeys their contracts.  Prefer the declared return
-          // type's method, whose contract may be more specific than `Iterator`'s, which is the
-          // contract of the call that javac's translation makes.
+        if (iteratorElem == null
+            || (!hasSideEffectContract(iteratorElem)
+                && iteratorElem.getModifiers().contains(Modifier.ABSTRACT))) {
+          // The abstract method that resolution chose might have no side-effect contract even
+          // though a method that it overrides does.  For example, if the iterator's type extends
+          // both `Iterator<Object>` and an unrelated interface that declares an unannotated
+          // `String next()`, then resolution chooses the latter for its more specific return type.
+          // The method that runs overrides the method of the declared return type of
+          // `iterator()`, and `Iterator`'s method, so it obeys their contracts.  Prefer the
+          // declared return type's method, whose contract may be more specific than `Iterator`'s,
+          // which is the contract of the call that javac's translation makes.
+          // A concrete method (including a default method) that resolution chose might be the
+          // method that runs, such as an unannotated `next()` that the iterator's class inherits
+          // from a superclass that does not implement `Iterator`.  No override check relates it to
+          // `Iterator.next()`, so its own (unknown) contract is used.
           ExecutableElement declaredElem =
               ElementUtils.resolveNoArgumentCall(
                   iteratorMethod.getReturnType(),
