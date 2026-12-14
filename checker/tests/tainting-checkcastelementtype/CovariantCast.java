@@ -206,4 +206,34 @@ public class CovariantCast {
     // :: warning: [cast.unsafe]
     ViewB<X> b = (ViewB<X>) v;
   }
+
+  interface Shared<T> {}
+
+  @Covariant(0)
+  interface CovariantShared<T> extends Shared<T> {}
+
+  interface SharedB<T> extends Shared<T> {
+    void set(T value);
+  }
+
+  // Shared is invariant, but CovariantShared is covariant, so the value of `c` can be a
+  // `CovariantShared<@Untainted String>` and a `SharedB<@Untainted String>`.
+  void sidecastFromCovariantThroughInvariant(CovariantShared<@Tainted String> c) {
+    // :: warning: [cast.unsafe]
+    SharedB<@Tainted String> b = (SharedB<@Tainted String>) c;
+  }
+
+  interface BoxSuperA<T> extends View<Box<? super T>> {}
+
+  interface BoxSuperB<T> extends View<Box<? super T>> {
+    void set(T value);
+  }
+
+  // Box is covariant, so `Box<? super @Untainted String>` and `Box<? super @Tainted String>` are
+  // subtypes of each other, but they are not the same type:  the value of `a` can be a
+  // `BoxSuperB<@Untainted String>`.
+  void sidecastWithDifferentWildcardLowerBounds(BoxSuperA<@Untainted String> a) {
+    // :: warning: [cast.unsafe]
+    BoxSuperB<@Tainted String> b = (BoxSuperB<@Tainted String>) a;
+  }
 }

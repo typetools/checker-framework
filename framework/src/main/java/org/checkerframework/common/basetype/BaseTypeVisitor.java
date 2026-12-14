@@ -4342,7 +4342,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Returns true if each covariant type argument of {@code castSuper}, and of each of its enclosing
    * types, that determines a type argument of {@code castType} is contained by the corresponding
-   * type argument of {@code exprSuper}. A type argument of {@code castSuper} determines a type
+   * type argument of {@code exprSuper}, as is each invariant one that is only an upper bound (see
+   * below). A type argument of {@code castSuper} determines a type
    * argument of {@code castType} if, in the generic class of {@code castType} viewed as an instance
    * of the class of {@code castSuper}, it contains an occurrence of a type parameter that preserves
    * the qualifiers of its type argument; see {@link #containsQualifierPreservingOccurrence}.
@@ -4362,7 +4363,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * extends {@code View<T>}, then it is only an upper bound on the type argument of the value, so
    * the type argument of {@code castSuper} must contain every subtype of it (see {@link
    * #containsEverySubtype}): a value of type {@code C<@Nullable String>} can be a {@code C<@NonNull
-   * String>} and a {@code B<@NonNull String>}.
+   * String>} and a {@code B<@NonNull String>}. That holds even for an invariant type argument of
+   * {@code castSuper}, which the caller compares invariantly: if {@code C} and {@code B} extend an
+   * invariant {@code Shared<T>}, a value of type {@code C<@Nullable String>} can still be a {@code
+   * B<@NonNull String>}. As in the check of a downcast, the declared lower bound of the type
+   * parameter of the class of {@code castType} limits the subtypes.
    *
    * @param castType an annotated type that an expression is cast to
    * @param exprType the annotated type of the expression
@@ -4408,7 +4413,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         level = level.getEnclosingType()) {
       List<AnnotatedTypeMirror> levelTypeParameters = level.getTypeArguments();
       for (int i : typeHierarchy.getCovariantArgIndexes(level)) {
-        if (i < levelTypeParameters.size()) {
+        if (0 <= i && i < levelTypeParameters.size()) {
           covariantExprTypeParameters.add(levelTypeParameters.get(i).getUnderlyingType());
         }
       }
@@ -4437,10 +4442,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           genericExprLevel == null || genericExprLevel.isUnderlyingTypeRaw()
               ? null
               : genericExprLevel.getTypeArguments();
-      for (int i : typeHierarchy.getCovariantArgIndexes(castLevel)) {
-        if (i >= castArgs.size()) {
-          continue;
-        }
+      List<Integer> covariantIndexes = typeHierarchy.getCovariantArgIndexes(castLevel);
+      for (int i = 0; i < castArgs.size(); i++) {
         AnnotatedTypeMirror genericArg = genericArgs.get(i);
         if (typeParameters.stream()
             .noneMatch(tp -> containsQualifierPreservingOccurrence(genericArg, tp))) {
@@ -4448,19 +4451,28 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         }
         // If the generic class of exprType cannot be viewed as an instance of the class of
         // castSuper, conservatively treat the type argument of exprSuper as an upper bound.
+        int index = i;
         boolean isUpperBound =
             genericExprArgs == null
                 || genericExprArgs.size() != castArgs.size()
                 || covariantExprTypeParameters.stream()
                     .anyMatch(tp ->
-                        ((Type) genericExprArgs.get(i).getUnderlyingType()).contains((Type) tp));
+                        ((Type) genericExprArgs.get(index).getUnderlyingType())
+                            .contains((Type) tp));
+        if (!isUpperBound && !covariantIndexes.contains(i)) {
+          // The caller compared the invariant type argument invariantly, and the class of
+          // exprType fixes it.
+          continue;
+        }
         AnnotatedTypeMirror exprArg = exprArgs.get(i);
         AnnotatedTypeMirror castArg = castArgs.get(i);
+        // Passing genericArg applies the declared lower bound of the type parameter of the class
+        // of castType, as the check of a downcast does.
         if (isUpperBound
             ? !containsEverySubtype(
                 exprArg,
                 castArg,
-                null,
+                genericArg.getUnderlyingType(),
                 Collections.emptyList(),
                 Collections.emptySet(),
                 AnnotationMirrorSet.emptySet())

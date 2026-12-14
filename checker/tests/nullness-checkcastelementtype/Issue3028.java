@@ -659,10 +659,11 @@ public class Issue3028 {
     ViewB<? extends @Nullable String> b2 = (ViewB<? extends @Nullable String>) a;
   }
 
-  // In the KeyFor Checker, the value of `a` can be a `ViewB<@KeyFor("m") String>`, so it is not
-  // necessarily a `ViewB<@UnknownKeyFor String>`.
+  // As for safeCovariantDowncastToSameTypeArgument, the declared lower bound of the type parameter
+  // of ViewB excludes the proper subtypes of the type argument of `a`, such as `@KeyFor("m")
+  // String` in the KeyFor Checker, so every ViewB that is a CovariantViewA<@NonNull String> is a
+  // ViewB<@NonNull String>.
   void sidecastFromCovariantToSameTypeArgument(CovariantViewA<@NonNull String> a) {
-    // :: warning: [cast.unsafe]
     ViewB<@NonNull String> b = (ViewB<@NonNull String>) a;
     ViewB<? extends @NonNull String> b2 = (ViewB<? extends @NonNull String>) a;
   }
