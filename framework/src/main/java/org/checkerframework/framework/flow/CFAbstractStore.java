@@ -396,10 +396,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * through final fields, such as the object that {@code a.inner} refers to if {@code inner} is
    * final.
    *
-   * <p>This method is unsound for an object that is reached from {@code seOnlyExpr} but that
-   * {@code expr} does not access through {@code seOnlyExpr} or through an object that might be the
-   * same object as {@code seOnlyExpr}. For example, after {@code c = a.inner}, a call to a method
-   * that is annotated as {@code @SideEffectsOnly("#1")} with argument {@code a} might write {@code
+   * <p>This method is unsound for an object that is reached from {@code seOnlyExpr} but that {@code
+   * expr} does not access through {@code seOnlyExpr} or through an object that might be the same
+   * object as {@code seOnlyExpr}. For example, after {@code c = a.inner}, a call to a method that
+   * is annotated as {@code @SideEffectsOnly("#1")} with argument {@code a} might write {@code
    * a.inner.v}, but this method returns false for {@code c.v} and {@code a} when no object is both
    * of the type of {@code c} and of the type of {@code a}. Likewise, this method is unsound for the
    * object that a field or array element holds, when {@code seOnlyExpr} designates that field or
@@ -514,11 +514,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * Returns true if a call that side-effects the object that {@code seOnlyExpr} designates might
    * reassign the array element that {@code aa} denotes. That is the case if the element is an
    * element of an array that might be the same object as {@code seOnlyExpr}, or that might be
-   * reached from such an object through final instance fields (see {@link
-   * #mayBeReachedFromAlias}). Like {@link #sideEffectedObjectMayContainField}, this method does not
-   * treat {@code seOnlyExpr} as a location even if it is an array access, as {@code boxes[0]} is for
-   * {@code #1} at a call {@code m(boxes[0])}: the call does not reassign {@code boxes[0]}, nor an
-   * element of an array that might be {@code boxes}.
+   * reached from such an object through final instance fields (see {@link #mayBeReachedFromAlias}).
+   * Like {@link #sideEffectedObjectMayContainField}, this method does not treat {@code seOnlyExpr}
+   * as a location even if it is an array access, as {@code boxes[0]} is for {@code #1} at a call
+   * {@code m(boxes[0])}: the call does not reassign {@code boxes[0]}, nor an element of an array
+   * that might be {@code boxes}.
    *
    * <p>This method does not consider the array or the index of {@code aa}, whose values the call
    * might change even if it does not reassign the element.

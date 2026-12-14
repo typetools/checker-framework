@@ -1040,10 +1040,10 @@ public abstract class CFAbstractTransfer<
    * that the operand denotes, as in {@code a == (b = clear(a))}. That is so for any form of
    * operand, even a call such as {@code nonEmptyList()} whose receiver and arguments cannot change,
    * because the object that it returns might be one that the later call modifies. So might a write
-   * to a field or an array element of that object, as in {@code a == (b = ((a.count = 0) == 0 ? c
-   * : c))}. A write that reassigns a variable, field, or array element does not matter if the
-   * object that holds it cannot be the object that the operand evaluated to, because it does not
-   * change that object; nor does a call that side-effects only such locations (see {@link
+   * to a field or an array element of that object, as in {@code a == (b = ((a.count = 0) == 0 ? c :
+   * c))}. A write that reassigns a variable, field, or array element does not matter if the object
+   * that holds it cannot be the object that the operand evaluated to, because it does not change
+   * that object; nor does a call that side-effects only such locations (see {@link
    * WrittenLocations#mayModifyObject}).
    *
    * @param node an operand of a comparison, possibly an assignment
@@ -1255,8 +1255,8 @@ public abstract class CFAbstractTransfer<
    * array access whose index is a constant expression that the expression does not represent as a
    * literal, such as {@code (byte) 1} or {@code 0 + 0}. Otherwise returns the expression itself.
    * {@link WrittenLocations} recognizes distinct elements of the same array only by literal
-   * indices, so it uses this method for both the array elements that are written and those that
-   * are read.
+   * indices, so it uses this method for both the array elements that are written and those that are
+   * read.
    *
    * @param expr an expression
    * @param tree the tree for {@code expr}, or null if there is none
@@ -1593,12 +1593,12 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * If the given node has the value of a postfix increment or decrement such as {@code i++}, returns
-   * the postfix tree. Otherwise, returns null. The node has that value if it is the temporary
-   * variable that holds the value (see {@link #postfixTreeOfTemporary}), or if it is an unboxing
-   * conversion that the CFG inserts for that variable, as in {@code i++ >= j} where {@code i} is an
-   * {@code Integer} and {@code j} is an {@code int}: the CFG unboxes the temporary by calling {@code
-   * intValue()} on it.
+   * If the given node has the value of a postfix increment or decrement such as {@code i++},
+   * returns the postfix tree. Otherwise, returns null. The node has that value if it is the
+   * temporary variable that holds the value (see {@link #postfixTreeOfTemporary}), or if it is an
+   * unboxing conversion that the CFG inserts for that variable, as in {@code i++ >= j} where {@code
+   * i} is an {@code Integer} and {@code j} is an {@code int}: the CFG unboxes the temporary by
+   * calling {@code intValue()} on it.
    *
    * @param node a node
    * @return the postfix increment or decrement whose value {@code node} has, or null
@@ -1956,10 +1956,7 @@ public abstract class CFAbstractTransfer<
      *     expression
      */
     private void addResourceClose(Tree resource) {
-      TypeMirror resourceType =
-          resource instanceof VariableTree variableTree
-              ? TreeUtils.elementFromDeclaration(variableTree).asType()
-              : TreeUtils.typeOf(resource);
+      TypeMirror resourceType = TreeUtils.typeOf(resource);
       ExecutableElement close =
           resourceType == null
               ? null
@@ -2451,8 +2448,7 @@ public abstract class CFAbstractTransfer<
      *     yields
      */
     private boolean freshArrayLengthMayChange(ArrayCreation ac) {
-      @Nullable JavaExpression dimension =
-          ac.getDimensions().isEmpty() ? null : ac.getDimensions().get(0);
+      JavaExpression dimension = ac.getDimensions().isEmpty() ? null : ac.getDimensions().get(0);
       return dimension != null && valueMayChange(dimension, false);
     }
 
@@ -2468,7 +2464,7 @@ public abstract class CFAbstractTransfer<
      *     ac} yields
      */
     private boolean freshArrayContentsMayChange(ArrayCreation ac) {
-      for (@Nullable JavaExpression dimension : ac.getDimensions()) {
+      for (JavaExpression dimension : ac.getDimensions()) {
         if (dimension != null && valueMayChange(dimension, false)) {
           return true;
         }

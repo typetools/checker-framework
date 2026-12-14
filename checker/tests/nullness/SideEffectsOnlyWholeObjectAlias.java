@@ -1,5 +1,6 @@
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Pure;
+import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 // A call that side-effects an object might write any field or element of an object that might be
@@ -8,6 +9,9 @@ public class SideEffectsOnlyWholeObjectAlias {
 
   static class Box {
     @Nullable Object item;
+
+    @SideEffectFree
+    Box() {}
   }
 
   static class Other {
