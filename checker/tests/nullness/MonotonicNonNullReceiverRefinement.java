@@ -1,5 +1,6 @@
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 // After a call completes normally, a @MonotonicNonNull receiver or argument remains non-null even
 // though the called method has side effects, because no code can make the field null again.
@@ -100,6 +101,34 @@ public class MonotonicNonNullReceiverRefinement {
     if (other.mnn != null) {
       reassignNn();
       other.mnn.act();
+    }
+  }
+
+  @SideEffectsOnly("this.nn.mnn")
+  void setNnMnn() {
+    nn.mnn = new MonotonicNonNullReceiverRefinement();
+  }
+
+  @SideEffectsOnly("this.nn")
+  void setNn() {
+    nn = new MonotonicNonNullReceiverRefinement();
+  }
+
+  // The call can change only the monotonic field, not its receiver, so the explicit test still
+  // applies.
+  void sideEffectsOnlyMonotonicField() {
+    if (nn.mnn != null) {
+      setNnMnn();
+      nn.mnn.act();
+    }
+  }
+
+  // The call can reassign the receiver of the field access, so the explicit test no longer applies.
+  void sideEffectsOnlyReceiver() {
+    if (nn.mnn != null) {
+      setNn();
+      // :: error: (dereference.of.nullable)
+      nn.mnn.act();
     }
   }
 }

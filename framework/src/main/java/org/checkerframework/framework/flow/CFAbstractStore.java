@@ -480,8 +480,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <p>In this default implementation, the field's value is preserved if it is either not
    * assignable (see {@link FieldAccess#isAssignableByOtherCode()}) or has a monotonic qualifier
    * (see {@link #newMonotonicFieldValueAfterMethodCall(FieldAccess, GenericAnnotatedTypeFactory,
-   * CFAbstractValue)}) and a receiver that the method call cannot change. Otherwise, it is removed
-   * from the store.
+   * CFAbstractValue)}). Otherwise, it is removed from the store. This method is not called for an
+   * assignable field whose receiver the method call might change; such a field is removed from the
+   * store even if it has a monotonic qualifier.
    *
    * @param fieldAccess the field whose value to update
    * @param atypeFactory AnnotatedTypeFactory of the associated checker
@@ -497,15 +498,47 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     }
 
     // Handle fields with monotonic annotations.  No code can change such a field's value to one
-    // that is lower in the qualifier hierarchy.  But if the method call might change the receiver
-    // of the field access, as in `this.f.monotonicField` where `f` is not final, then the field
-    // access might denote a different field after the call.  The value of a method call, such as
-    // `getF()` in `getF().monotonicField`, might depend on state that the method call changes.
-    JavaExpression receiver = fieldAccess.getReceiver();
-    if (receiver.isAssignableByOtherCode() || receiver.containsOfClass(MethodCall.class)) {
-      return null;
-    }
+    // that is lower in the qualifier hierarchy.  The caller has already checked that the method
+    // call cannot change the receiver of the field access (see `receiverMayChange`).
     return newMonotonicFieldValueAfterMethodCall(fieldAccess, atypeFactory, value);
+  }
+
+  /**
+   * Returns true if a method call might change the receiver of {@code fieldAccess}, so that {@code
+   * fieldAccess} might denote a different field after the call. For example, a call might change
+   * {@code this.f} in {@code this.f.monotonicField} where {@code f} is not final. The value of a
+   * method call, such as {@code getF()} in {@code getF().monotonicField}, might depend on state that
+   * the method call changes.
+   *
+   * <p>When {@code sideEffectsOnlyExpressions} is non-null (the method has a
+   * {@code @SideEffectsOnly} annotation) and the receiver contains no method call, the receiver
+   * might change only if modifying one of those expressions might change its value (see {@link
+   * #mayChangeValue}). For example, a call to a {@code @SideEffectsOnly("this.head.f")} method
+   * cannot change {@code this.head}.
+   *
+   * @param fieldAccess a field access
+   * @param sideEffectsOnlyExpressions if non-null, the only expressions that the method call might
+   *     side-effect
+   * @return true if the method call might change the receiver of {@code fieldAccess}
+   */
+  private boolean receiverMayChange(
+      FieldAccess fieldAccess, @Nullable List<JavaExpression> sideEffectsOnlyExpressions) {
+    JavaExpression receiver = fieldAccess.getReceiver();
+    if (receiver.containsOfClass(MethodCall.class)) {
+      // `mayChangeValue` does not account for state, such as a static field, that a method call
+      // reads but does not reach through its receiver or arguments.
+      return true;
+    }
+    if (!receiver.isAssignableByOtherCode()) {
+      return false;
+    }
+    if (sideEffectsOnlyExpressions == null) {
+      return true;
+    }
+    // See `isSideEffected` for why `super` is replaced by `this`.
+    JavaExpression receiverWithThis = JavaExpression.superToThis(receiver);
+    return sideEffectsOnlyExpressions.stream()
+        .anyMatch(seOnly -> mayChangeValue(receiverWithThis, seOnly));
   }
 
   /**
@@ -587,7 +620,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         // For unmodifiable fields, this is safe because they are not assignable by other code.
         // For the exempt receiver, skipping recomputation is necessary to preserve its value.
         newFieldValues.put(fieldAccess, previousValue);
-      } else {
+      } else if (!fieldAccess.isAssignableByOtherCode()
+          || !receiverMayChange(fieldAccess, sideEffectsOnlyExpressions)) {
+        // If the call might change the receiver of an assignable field, then the field access might
+        // denote a different field after the call, about which the store has no information, even
+        // if the field has a monotonic annotation.  Then the field is removed from the store.
         V newValue = newFieldValueAfterMethodCall(fieldAccess, atypeFactory, previousValue);
         if (newValue != null) {
           // Keep information for all hierarchies where we had a monotonic annotation.
