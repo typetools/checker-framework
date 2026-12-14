@@ -2860,11 +2860,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * the array.
    *
    * @param expression an expression whose type is an array or implements {@link Iterable}
-   * @param iterableType the type of the expression
+   * @param iterableType the type of the expression, or one of the alternatives of its union type
    * @return the type of {@code expression.iterator().next()}, or if {@code expression} is an array,
    *     the component type of the array
    */
-  protected AnnotatedTypeMirror getIterableElementType(
+  public AnnotatedTypeMirror getIterableElementType(
       ExpressionTree expression, AnnotatedTypeMirror iterableType) {
     switch (iterableType.getKind()) {
       case ARRAY -> {
@@ -2898,7 +2898,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         // alternative is a subtype of that least upper bound, and therefore of Iterable.  The
         // element type must be a supertype of the element type of every alternative, because the
         // value might be an instance of any of them.  AnnotatedTypes.asSuper would use only the
-        // first alternative.
+        // first alternative.  The least upper bound is not a supertype of every alternative's
+        // element type if they differ in an invariant type argument, so
+        // BaseTypeVisitor.visitEnhancedForLoop also checks each alternative's element type.
         AnnotatedTypeMirror result = null;
         for (AnnotatedTypeMirror alternative :
             ((AnnotatedUnionType) iterableType).getAlternatives()) {
