@@ -6088,11 +6088,21 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         }
       }
       // The loop above handled each wildcard type argument.
+      List<? extends TypeParameterElement> typeParameters =
+          ((TypeElement) level.getUnderlyingType().asElement()).getTypeParameters();
       for (int i : typeHierarchy.getCovariantArgIndexes(level)) {
         if (0 <= i
             && i < typeArgs.size()
             && typeArgs.get(i).getKind() != TypeKind.WILDCARD
-            && !hasNoProperSubtype(typeArgs.get(i), null, inProgress)) {
+            // The declared lower bound of the type parameter can exclude the proper subtypes of
+            // the type argument, as for `@Covariant(0) interface Box<@Tainted E extends @Tainted
+            // Object>`.
+            && !hasNoProperSubtype(
+                typeArgs.get(i),
+                i < typeParameters.size()
+                    ? declaredLowerBoundAnnotations(typeParameters.get(i))
+                    : null,
+                inProgress)) {
           return false;
         }
       }
@@ -6247,7 +6257,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * annotations are those of {@code typeParameter}. An occurrence such as {@code @Nullable T}
    * overwrites the qualifier of the type argument for {@code T}, so it does not determine that
    * qualifier. Neither does an occurrence within a type argument of {@code java.lang.Class}, which
-   * {@link TypeHierarchy#isSubtype} ignores. The bounds of type variables are not searched.
+   * {@link TypeHierarchy#isSubtype} ignores. Neither does an occurrence within the enclosing type of
+   * a type that appears within a type argument, as {@code T} in the second type argument of {@code
+   * interface W<T> extends V<@NonNull T, Outer<T>.Inner>}, because {@link TypeHierarchy#isSubtype}
+   * does not compare the type arguments of such an enclosing type (see {@link
+   * #collectDeterminedTypeVariables}). The bounds of type variables are not searched.
    *
    * @param type an annotated type, such as a supertype of a generic class
    * @param typeParameter a type parameter of the generic class
@@ -6257,7 +6271,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   private boolean containsQualifierPreservingOccurrence(
       AnnotatedTypeMirror type, AnnotatedTypeVariable typeParameter) {
     return containsQualifierPreservingOccurrence(
-        type, typeParameter, Collections.newSetFromMap(new IdentityHashMap<>()));
+        type, typeParameter, true, Collections.newSetFromMap(new IdentityHashMap<>()));
   }
 
   /**
@@ -6270,6 +6284,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * @param type an annotated type, such as a supertype of a generic class
    * @param typeParameter a type parameter of the generic class
+   * @param searchEnclosingType true if {@code type} is not within a type argument, so that the
+   *     cast check compares the type arguments of its enclosing type
    * @param visited the types that have been searched or are being searched, compared by reference
    *     equality
    * @return true if {@code type} contains an occurrence of {@code typeParameter} that preserves the
@@ -6278,6 +6294,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   private boolean containsQualifierPreservingOccurrence(
       AnnotatedTypeMirror type,
       AnnotatedTypeVariable typeParameter,
+      boolean searchEnclosingType,
       Set<AnnotatedTypeMirror> visited) {
     if (!visited.add(type)) {
       return false;
@@ -6291,8 +6308,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       case DECLARED -> {
         AnnotatedDeclaredType declaredType = (AnnotatedDeclaredType) type;
         AnnotatedDeclaredType enclosingType = declaredType.getEnclosingType();
-        if (enclosingType != null
-            && containsQualifierPreservingOccurrence(enclosingType, typeParameter, visited)) {
+        // TypeHierarchy#isSubtype does not compare the type arguments of the enclosing type of a
+        // type within a type argument, so an occurrence within one does not determine the
+        // qualifier of the type argument.
+        if (searchEnclosingType
+            && enclosingType != null
+            && containsQualifierPreservingOccurrence(
+                enclosingType, typeParameter, true, visited)) {
           return true;
         }
         // TypeHierarchy#isSubtype ignores the type arguments of java.lang.Class, so an occurrence
@@ -6301,7 +6323,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           return false;
         }
         for (AnnotatedTypeMirror typeArg : declaredType.getTypeArguments()) {
-          if (containsQualifierPreservingOccurrence(typeArg, typeParameter, visited)) {
+          if (containsQualifierPreservingOccurrence(typeArg, typeParameter, false, visited)) {
             return true;
           }
         }
@@ -6309,14 +6331,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
       case ARRAY -> {
         return containsQualifierPreservingOccurrence(
-            ((AnnotatedArrayType) type).getComponentType(), typeParameter, visited);
+            ((AnnotatedArrayType) type).getComponentType(), typeParameter, false, visited);
       }
       case WILDCARD -> {
         AnnotatedWildcardType wildcard = (AnnotatedWildcardType) type;
         return containsQualifierPreservingOccurrence(
-                wildcard.getExtendsBound(), typeParameter, visited)
+                wildcard.getExtendsBound(), typeParameter, false, visited)
             || containsQualifierPreservingOccurrence(
-                wildcard.getSuperBound(), typeParameter, visited);
+                wildcard.getSuperBound(), typeParameter, false, visited);
       }
       default -> {
         return false;

@@ -791,6 +791,30 @@ public class Issue3028 {
     EnclosingOnly<@NonNull String> e = (EnclosingOnly<@NonNull String>) v;
   }
 
+  interface FixedFirstEnclosingOnly<T> extends View2<@NonNull T, Outer<T>.Inner> {
+    T get();
+  }
+
+  // The declaration fixes the qualifier of the first type argument of View2, and the subtype check
+  // does not compare the type argument of the enclosing type Outer<T>, so nothing checks T.  The
+  // value of `v` can be a `FixedFirstEnclosingOnly<@Nullable String>`.
+  void unsafeFixedQualifierDowncastDeterminedOnlyByEnclosingType(
+      View2<@Nullable String, Outer<@Nullable String>.Inner> v) {
+    // :: warning: [cast.unsafe]
+    FixedFirstEnclosingOnly<@NonNull String> f = (FixedFirstEnclosingOnly<@NonNull String>) v;
+  }
+
+  interface FixedFirstInvariantSecond<T> extends View2<@NonNull T, T> {
+    T get();
+  }
+
+  // The declaration fixes the qualifier of the first type argument of View2, and the invariant
+  // second type argument determines T.
+  void fixedQualifierDowncastDeterminedByInvariantArgument(
+      View2<@Nullable String, @NonNull String> v) {
+    FixedFirstInvariantSecond<@NonNull String> f = (FixedFirstInvariantSecond<@NonNull String>) v;
+  }
+
   interface ExactView<T> {}
 
   interface ViewAndExact<T> extends View<T>, ExactView<T> {}
