@@ -144,7 +144,15 @@ public class CFGConstruction {
         CFGVisualizeLauncher.generateMethodCFG(
             inputFile, "closeMergedWithUncheckedSubtypeLabels", clazz, /* analysis= */ null);
     cfg.checkInvariants();
+    checkCloseThrowsNoCheckedException(cfg);
     checkEveryCloseThrows(cfg, "java.lang.RuntimeException");
+    checkEveryCloseThrows(cfg, "java.lang.IllegalStateException");
+    // An unchecked type that only one of the inherited close() methods declares labels an edge.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "closeMergedWithOneSidedUncheckedLabel", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkCloseThrowsNoCheckedException(cfg);
     checkEveryCloseThrows(cfg, "java.lang.IllegalStateException");
     // If the resource's type is an intersection type, then the implicit close() call throws the
     // checked exceptions of the close() method of each bound, each to its own catch block.
@@ -208,6 +216,24 @@ public class CFGConstruction {
     cfg.checkInvariants();
     checkAddSuppressedThrowsIllegalArgumentException(
         cfg, "throwUntagged", "Test.UntaggedException", true);
+    // After the budget for extra exceptional copies of finally blocks is used up (in
+    // selfSuppressionAfterBudgetIsUsedUp), the copy of the synthetic finally block for the
+    // exception type that close() might throw still has the self-suppression edge, and the copy
+    // for the other type still lacks it.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionAfterBudgetIsUsedUp", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    copyEnds = exceptionalCopyEnds(cfg);
+    if (copyEnds.size() != 1) {
+      throw new Error(
+          "Expected the budget to be used up, with 1 shared exceptional copy, found "
+              + copyEnds.size());
+    }
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, "throwSelfSuppressed", "Test.SelfSuppressedException", true);
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, "throwOtherPrimary", "Test.OtherPrimaryException", false);
 
     // When a union type is thrown, each of its alternatives goes through the try frames on its
     // own, so an alternative that a catch block catches does not reach an enclosing finally block.

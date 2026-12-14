@@ -236,6 +236,26 @@ public class Test {
     try (CloseThrowsRuntimeAndIllegalStateBoth r = resource) {}
   }
 
+  interface CloseThrowsIllegalStateOnly extends AutoCloseable {
+    @Override
+    void close() throws IllegalStateException;
+  }
+
+  interface CloseThrowsNothingMerged extends AutoCloseable {
+    @Override
+    void close();
+  }
+
+  interface CloseThrowsIllegalStateInOneOnly
+      extends CloseThrowsIllegalStateOnly, CloseThrowsNothingMerged {}
+
+  // The resource's type inherits two abstract close() methods, only one of which declares
+  // IllegalStateException.  That unchecked type still labels an exceptional edge of the implicit
+  // close() call, though the intersection of the two throws clauses is empty.
+  public void closeMergedWithOneSidedUncheckedLabel(CloseThrowsIllegalStateInOneOnly resource) {
+    try (CloseThrowsIllegalStateInOneOnly r = resource) {}
+  }
+
   abstract static class AbstractCloseThrowsNothing implements AutoCloseable {
     @Override
     public abstract void close();
@@ -396,6 +416,110 @@ public class Test {
       CloseThrowsStringTagged resource) throws IOException {
     try (CloseThrowsStringTagged r = resource) {
       this.<E>throwStringTagged();
+    }
+  }
+
+  static class SelfSuppressedException extends Exception {}
+
+  static class OtherPrimaryException extends Exception {}
+
+  interface CloseThrowsSelfSuppressed extends AutoCloseable {
+    @Override
+    void close() throws SelfSuppressedException;
+  }
+
+  public void throwSelfSuppressed() throws SelfSuppressedException {}
+
+  public void throwOtherPrimary() throws OtherPrimaryException {}
+
+  // Like checker/tests/nullness/TryWithResourcesSelfSuppression.java, method
+  // selfSuppressionOnlyForTypesThatCloseThrowsAfterBudgetIsUsedUp.  The nested finally blocks at
+  // the beginning use up CFGTranslationPhaseOne.EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET, as in
+  // finallyCopyAfterBudgetIsUsedUp, so the finally block that assigns `finished` has one shared
+  // exceptional copy.  Still, a SelfSuppressedException and an OtherPrimaryException get different
+  // copies of the synthetic finally block of the try-with-resources statement, because only a
+  // SelfSuppressedException can be the exception that close() throws.  If the budget is
+  // increased, deepen the nesting so that it still uses up the budget.
+  public void selfSuppressionAfterBudgetIsUsedUp(CloseThrowsSelfSuppressed resource, boolean b) {
+    try {
+      try {
+        mightThrow();
+      } finally {
+        try {
+          try {
+            mightThrow();
+          } finally {
+            try {
+              try {
+                mightThrow();
+              } finally {
+                try {
+                  try {
+                    mightThrow();
+                  } finally {
+                    try {
+                      try {
+                        mightThrow();
+                      } finally {
+                        try {
+                          try {
+                            mightThrow();
+                          } finally {
+                            try {
+                              try {
+                                mightThrow();
+                              } finally {
+                                log();
+                              }
+                            } catch (IOException e) {
+                            }
+                          }
+                        } catch (IOException e) {
+                        }
+                      }
+                    } catch (IOException e) {
+                    }
+                  }
+                } catch (IOException e) {
+                }
+              }
+            } catch (IOException e) {
+            }
+          }
+        } catch (IOException e) {
+        }
+      }
+    } catch (IOException e) {
+    }
+
+    boolean finished = false;
+    try {
+      try {
+        try {
+          try {
+            mightThrow();
+          } finally {
+            finished = true;
+          }
+        } catch (IOException e) {
+        }
+      } catch (RuntimeException e) {
+      }
+    } catch (Error e) {
+    }
+
+    try {
+      try {
+        try (CloseThrowsSelfSuppressed r = resource) {
+          if (b) {
+            throwSelfSuppressed();
+          } else {
+            throwOtherPrimary();
+          }
+        }
+      } catch (SelfSuppressedException | OtherPrimaryException e) {
+      }
+    } catch (IllegalArgumentException e) {
     }
   }
 
