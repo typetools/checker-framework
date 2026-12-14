@@ -305,7 +305,8 @@ public class DesugaredCalls {
     for (String s : r) {}
   }
 
-  // `next()` of a `QuietAndLoggingBoth` resolves to `LoggingStringNext.next()`, whose return type is
+  // `next()` of a `QuietAndLoggingBoth` resolves to `LoggingStringNext.next()`, whose return type
+  // is
   // more specific than that of `QuietNext.next()`.  The method that runs overrides both, so it
   // obeys `QuietNext.next()`'s contract and modifies nothing.
   interface QuietNext {
