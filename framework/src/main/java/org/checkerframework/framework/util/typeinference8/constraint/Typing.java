@@ -296,7 +296,14 @@ public class Typing extends TypeConstraint {
       // looking at the type arguments that capture conversion would have changed.
       AbstractType capturedS =
           !T.isRaw() && S.isProper() && S.isWildcardParameterizedType() ? S.capture(context) : S;
-      AbstractType sAsSuper = capturedS.asSuper(T.getJavaType());
+      // If S is, or has as its upper bound, an intersection type, then several of its bounds can
+      // be subtypes of the class of T.  They give the same Java type but can differ in their
+      // annotations, and S is a subtype of T if any of them is.  So prefer a bound that agrees
+      // with the proper type arguments of T over the first such bound, which javac uses.
+      AbstractType sAsSuper = T.isRaw() ? null : capturedS.asSuperThroughAgreeingBound(T);
+      if (sAsSuper == null) {
+        sAsSuper = capturedS.asSuper(T.getJavaType());
+      }
       if (sAsSuper == null) {
         return ConstraintSet.FALSE;
       } else if (sAsSuper.isRaw() || T.isRaw()) {
