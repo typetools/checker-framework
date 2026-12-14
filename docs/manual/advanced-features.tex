@@ -1480,7 +1480,7 @@ which reads no field other than those of its string.
 
 This rule applies to the reassignment of a local variable (including a
 formal parameter) or a field.  Assigning an array element, as in
-\<maps[0] = new HashMap<>();>, does not discard a refined type that names
+\code{maps[0] = new HashMap<>();}, does not discard a refined type that names
 the element, such as \<@KeyFor("maps[0]")>.
 
 The checker does not check that a declared type that names the reassigned
