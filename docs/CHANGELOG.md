@@ -8,10 +8,11 @@
 ### User-visible changes
 
 The qualifiers of a record pattern's type are now inferred.  A type pattern
-nested in a record pattern is checked against the type of the record component:
-if the type pattern is unconditional for the component, it is checked as an
-assignment, so a mismatch yields an `assignment` error; otherwise, if the
-checker cannot verify the test, it issues a `nested.pattern.unsafe` warning.
+with an explicit type (not `var`) that is nested in a record pattern is checked
+against the type of the record component: if the type pattern is unconditional
+for the component, it is checked as an assignment, so a mismatch yields an
+`assignment` error; otherwise, if the checker cannot verify the test, it issues
+a `nested.pattern.unsafe` warning.
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
