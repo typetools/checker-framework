@@ -898,7 +898,8 @@ public class MustCallConsistencyAnalyzer {
     }
     TreePath classPath = classUnderConstruction(path);
     while (classPath != null) {
-      if (thisClass.equals(TreeUtils.elementFromDeclaration((ClassTree) classPath.getLeaf()))) {
+      if (Objects.equals(
+          thisClass, TreeUtils.elementFromDeclaration((ClassTree) classPath.getLeaf()))) {
         return true;
       }
       TreePath parentPath = classPath.getParentPath();
@@ -1472,7 +1473,8 @@ public class MustCallConsistencyAnalyzer {
 
         MethodTree enclosingMethod = cfg.getEnclosingMethod(assignmentNode.getTree());
         // The class whose constructor contains the assignment, or null if none does.
-        @Nullable Element constructedClass =
+        @SuppressWarnings("nullness:dereference.of.nullable") // a constructor is in a class
+        Element constructedClass =
             enclosingMethod != null && TreeUtils.isConstructor(enclosingMethod)
                 ? TreeUtils.elementFromDeclaration(enclosingMethod).getEnclosingElement()
                 : null;
@@ -1486,7 +1488,8 @@ public class MustCallConsistencyAnalyzer {
         if (constructedClass != null
             && lhs instanceof FieldAccessNode lhsFan
             && (lhsFan.getReceiver() instanceof SuperNode
-                || constructedClass.equals(thisOrQualifiedThisClass(lhsFan.getReceiver())))) {
+                || Objects.equals(
+                    constructedClass, thisOrQualifiedThisClass(lhsFan.getReceiver())))) {
           toClear = Collections.singleton(MethodExitKind.NORMAL_RETURN);
         } else {
           toClear = MethodExitKind.ALL;
