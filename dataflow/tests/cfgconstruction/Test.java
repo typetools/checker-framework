@@ -185,6 +185,33 @@ public class Test {
     }
   }
 
+  static class CloseableException1 extends Exception implements CloseThrows1, CloseThrows2 {
+    @Override
+    public void close() {}
+  }
+
+  static class CloseableException2 extends Exception implements CloseThrows1, CloseThrows2 {
+    @Override
+    public void close() {}
+  }
+
+  void mightThrowCloseableException() throws CloseableException1, CloseableException2 {}
+
+  // The type of e is a union type, whose least upper bound is the intersection type
+  // `Exception & CloseThrows1 & CloseThrows2`.  So, as javac does, the implicit close() call can
+  // throw the checked exceptions of the close() method of each bound:  both CloseException1 and
+  // CloseException2.
+  public void closeOfMultiCatchParameter() {
+    try {
+      mightThrowCloseableException();
+    } catch (CloseableException1 | CloseableException2 e) {
+      try (e) {
+      } catch (CloseException1 e1) {
+      } catch (CloseException2 e2) {
+      }
+    }
+  }
+
   interface CloseThrowsUnchecked extends AutoCloseable {
     @Override
     void close() throws IllegalStateException;
@@ -292,6 +319,23 @@ public class Test {
   public void closeOfParameterizedTypeThrowingIOException(GenericResource<IOException> resource) {
     try (GenericResource<IOException> r = resource) {
     } catch (IOException e) {
+    }
+  }
+
+  interface Marker {}
+
+  // As a member of GenericResource<T>, close() throws T, whose bound is a subtype of
+  // RuntimeException, so close() throws no checked exception.
+  public <T extends RuntimeException & Marker>
+      void closeThrowingUncheckedTypeVariableWithIntersectionBound(GenericResource<T> resource) {
+    try (GenericResource<T> r = resource) {}
+  }
+
+  // As a member of GenericResource<T>, close() throws T, which is checked.
+  public <T extends Exception & Marker>
+      void closeThrowingCheckedTypeVariableWithIntersectionBound(GenericResource<T> resource) {
+    try (GenericResource<T> r = resource) {
+    } catch (Exception e) {
     }
   }
 

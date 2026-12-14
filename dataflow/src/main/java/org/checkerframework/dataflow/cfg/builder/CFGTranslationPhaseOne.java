@@ -3151,6 +3151,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * {@code K extends I, J}, instead inherits a single merged {@code close}, so the result for it is
    * empty.
    *
+   * <p>If the resource is a multi-catch parameter, as {@code e} in {@code catch (A | B e)}, then
+   * its type is a union type, and javac uses the least upper bound of the alternatives. If that is
+   * an intersection type, then the result contains the exceptions of the {@code close} of each
+   * bound, as for {@code var r = (I & J) o}.
+   *
    * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
    * @return the types in the {@code throws} clause of {@code close}, as a member of the type of the
@@ -3200,6 +3205,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       Tree resourceDeclarationTree,
       Function<TypeMirror, @Nullable List<TypeMirror>> thrownTypesOfMember) {
     TypeMirror resourceType = TreeUtils.typeOf(resourceDeclarationTree);
+    if (resourceType.getKind() == TypeKind.UNION) {
+      // Do not use TypesUtils.upperBoundForMemberLookup, which would also replace a type variable
+      // such as `K extends I, J` by its intersection bound.
+      resourceType = ((Type.UnionClassType) resourceType).getLub();
+    }
     if (resourceType.getKind() != TypeKind.INTERSECTION) {
       List<TypeMirror> result = thrownTypesOfMember.apply(resourceType);
       if (result == null) {

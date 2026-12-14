@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
@@ -95,7 +96,8 @@ public class CFGConstruction {
             "closeOfAbstractClassAndInterface",
             "closeOfParameterizedType",
             "closeOfTwoTypeVariables",
-            "closeThrowingUncheckedException")) {
+            "closeThrowingUncheckedException",
+            "closeThrowingUncheckedTypeVariableWithIntersectionBound")) {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
       checkCloseThrowsNoCheckedException(cfg);
@@ -128,13 +130,15 @@ public class CFGConstruction {
     checkCloseThrowsNoCheckedException(cfg);
     checkEveryCloseThrows(cfg, "java.lang.IllegalStateException");
     // If the resource's type is an intersection type, then the implicit close() call throws the
-    // checked exceptions of the close() method of each bound, each to its own catch block.
-    cfg =
-        CFGVisualizeLauncher.generateMethodCFG(
-            inputFile, "closeOfIntersectionType", clazz, /* analysis= */ null);
-    cfg.checkInvariants();
-    checkCloseThrowsEachCheckedExceptionToItsCatchBlock(
-        cfg, Set.of("Test.CloseException1", "Test.CloseException2"), "closeOfIntersectionType");
+    // checked exceptions of the close() method of each bound, each to its own catch block.  The
+    // same holds if the resource is a multi-catch parameter, whose type is a union type whose
+    // least upper bound is an intersection type.
+    for (String methodName : List.of("closeOfIntersectionType", "closeOfMultiCatchParameter")) {
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      checkCloseThrowsEachCheckedExceptionToItsCatchBlock(
+          cfg, Set.of("Test.CloseException1", "Test.CloseException2"), methodName);
+    }
     // Each key is a method name, and each value is the expected label of the checked exceptional
     // edges of close() in that method.  In closeOfSameTypeVariable, both inherited declarations of
     // close() throw the type variable E, whose bound is IOException.
@@ -149,6 +153,14 @@ public class CFGConstruction {
       cfg.checkInvariants();
       checkCloseThrowsCheckedExceptionTo(cfg, entry.getValue(), "java.io.IOException", methodName);
     }
+    // The type variable T, whose bound is the intersection type `Exception & Marker`, is checked.
+    String checkedIntersectionMethodName = "closeThrowingCheckedTypeVariableWithIntersectionBound";
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, checkedIntersectionMethodName, clazz, null);
+    cfg.checkInvariants();
+    checkCloseThrowsCheckedExceptionTo(
+        cfg, "T", "java.lang.Exception", checkedIntersectionMethodName);
 
     checkBackwardStoreAlongSeveralLabels(inputFile, clazz);
 
@@ -467,7 +479,9 @@ public class CFGConstruction {
 
   /**
    * Returns true if {@code type} is an unchecked exception type: a subtype of {@code
-   * RuntimeException} or {@code Error}. A type variable is unchecked if its upper bound is.
+   * RuntimeException} or {@code Error}. A type variable is unchecked if its upper bound is, and an
+   * intersection type is unchecked if any of its bounds is, as for the bound of {@code T extends
+   * RuntimeException & Marker}.
    *
    * @param type an exception type, such as the label of an exceptional edge
    * @return true if {@code type} is a subtype of {@code RuntimeException} or {@code Error}
@@ -475,6 +489,14 @@ public class CFGConstruction {
   private static boolean isUnchecked(TypeMirror type) {
     while (type.getKind() == TypeKind.TYPEVAR) {
       type = ((TypeVariable) type).getUpperBound();
+    }
+    if (type.getKind() == TypeKind.INTERSECTION) {
+      for (TypeMirror bound : ((IntersectionType) type).getBounds()) {
+        if (isUnchecked(bound)) {
+          return true;
+        }
+      }
+      return false;
     }
     while (type.getKind() == TypeKind.DECLARED) {
       TypeElement element = (TypeElement) ((DeclaredType) type).asElement();
