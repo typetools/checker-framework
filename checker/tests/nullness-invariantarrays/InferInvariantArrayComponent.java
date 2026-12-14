@@ -96,6 +96,19 @@ public class InferInvariantArrayComponent {
     lowerConcrete(nullables);
   }
 
+  static <V extends @Nullable Object> Map<@Nullable String, V>[] mapArrOf(V v) {
+    throw new RuntimeException();
+  }
+
+  // The qualifiers that differ are those of a type argument that is not a wildcard and contains no
+  // inference variable.  The subtype constraint between the component types does not compare them,
+  // so inference must compare them in both directions.
+  static void concreteTypeArgument() {
+    Map<@Nullable String, String>[] a1 = mapArrOf("x");
+    // :: error: (assignment) :: error: (type.arguments.not.inferred)
+    Map<@NonNull String, String>[] a2 = mapArrOf("x");
+  }
+
   @Covariant(0)
   interface Cov<E extends @Nullable Object> {}
 
