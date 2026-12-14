@@ -247,7 +247,7 @@ public class AccumulationTransfer
    */
   @Override
   protected boolean postconditionExpressionMightHaveBeenReassigned(
-      JavaExpression expr, ExpressionTree invocationTree) {
+      JavaExpression expr, @Nullable ExpressionTree invocationTree) {
     List<? extends ExpressionTree> arguments;
     if (invocationTree instanceof MethodInvocationTree invocation) {
       arguments = invocation.getArguments();
