@@ -11,6 +11,7 @@ import org.checkerframework.common.value.ValueAnnotatedTypeFactory;
 import org.checkerframework.common.value.ValueCheckerUtils;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
+import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
@@ -202,6 +203,25 @@ public class LessThanTransfer extends IndexAbstractTransfer {
       if (!changed.test(anno)) {
         result.add(expression);
       }
+    }
+    return result;
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>If the operand is a subtraction whose narrowed result might wrap around, as in {@code --c}
+   * for a {@code char c}, then the result is {@code @LessThanUnknown}, because a result that wraps
+   * around to a large value is not less than the minuend.
+   */
+  @Override
+  public TransferResult<CFValue, CFStore> visitNarrowingConversion(
+      NarrowingConversionNode n, TransferInput<CFValue, CFStore> in) {
+    TransferResult<CFValue, CFStore> result = super.visitNarrowingConversion(n, in);
+    LessThanAnnotatedTypeFactory factory = (LessThanAnnotatedTypeFactory) analysis.getTypeFactory();
+    if (narrowedSubtractionMightWrap(n, factory.getValueAnnotatedTypeFactory())) {
+      result.setResultValue(
+          analysis.createSingleAnnotationValue(factory.LESS_THAN_UNKNOWN, n.getType()));
     }
     return result;
   }
