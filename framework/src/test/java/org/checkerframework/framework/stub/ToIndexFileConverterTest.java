@@ -1696,7 +1696,7 @@ public class ToIndexFileConverterTest {
     Path packageDir = testClassesDirectory(pkg);
     try {
       writeClassFiles(
-          packageDir, pkg, "public class Base { private static class N {} }", "Base", "Base$N");
+          packageDir, pkg, "class Base { private static class N {} }", "Base", "Base$N");
       String jaif = convertOnDemandImportOfMemberTypeN(pkg);
       assertMethod(jaif, "C", "m(Lr/N;)V");
     } finally {
@@ -1715,7 +1715,7 @@ public class ToIndexFileConverterTest {
     Path packageDir = testClassesDirectory(pkg);
     try {
       writeClassFiles(
-          packageDir, pkg, "public class Base { private static class N {} }", "Base", "Base$N");
+          packageDir, pkg, "class Base { private static class N {} }", "Base", "Base$N");
       makeClassFileVersionUnsupported(packageDir.resolve("Base.class"));
       String jaif = convertOnDemandImportOfMemberTypeN(pkg);
       assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Base$N;)V");
@@ -1735,7 +1735,7 @@ public class ToIndexFileConverterTest {
     Path packageDir = testClassesDirectory(pkg);
     try {
       writeClassFiles(
-          packageDir, pkg, "public class Base { private static class N {} }", "Base", "Base$N");
+          packageDir, pkg, "class Base { private static class N {} }", "Base", "Base$N");
       makeClassFileVersionUnsupported(packageDir.resolve("Base$N.class"));
       String jaif = convertOnDemandImportOfMemberTypeN(pkg);
       assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Base$N;)V");
@@ -1757,7 +1757,7 @@ public class ToIndexFileConverterTest {
     Path packageDir = testClassesDirectory(pkg);
     try {
       writeClassFiles(
-          packageDir, pkg, "public class Base { private static class N {} }", "Base", "Base$N");
+          packageDir, pkg, "class Base { private static class N {} }", "Base", "Base$N");
       // In the class file of `Base$N`, the only CONSTANT_Utf8 entry "N" is the simple name in its
       // InnerClasses attribute.
       Path memberFile = packageDir.resolve("Base$N.class");
