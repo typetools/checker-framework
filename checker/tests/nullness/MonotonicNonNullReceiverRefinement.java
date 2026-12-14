@@ -1,5 +1,6 @@
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 // After a call completes normally, a @MonotonicNonNull receiver or argument remains non-null even
@@ -129,6 +130,28 @@ public class MonotonicNonNullReceiverRefinement {
       setNn();
       // :: error: (dereference.of.nullable)
       nn.mnn.act();
+    }
+  }
+
+  static MonotonicNonNullReceiverRefinement slot = new MonotonicNonNullReceiverRefinement();
+
+  @Pure
+  static MonotonicNonNullReceiverRefinement current() {
+    return slot;
+  }
+
+  @SideEffectsOnly("MonotonicNonNullReceiverRefinement.slot")
+  static void replaceSlot() {
+    slot = new MonotonicNonNullReceiverRefinement();
+  }
+
+  // The call can change the static field that the receiver of the field access reads, so the
+  // explicit test no longer applies.
+  void sideEffectsOnlyStaticFieldReadByReceiver() {
+    if (current().mnn != null) {
+      replaceSlot();
+      // :: error: (dereference.of.nullable)
+      current().mnn.act();
     }
   }
 }
