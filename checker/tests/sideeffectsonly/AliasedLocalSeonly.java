@@ -1109,6 +1109,35 @@ public class AliasedLocalSeonly {
     }
   }
 
+  // The pattern binding reads `row` from `box`'s contents, so `row` might be the array that `a`
+  // and `copy` hold.
+  @SideEffectsOnly("this")
+  void storeThroughPatternBindingOfArrayElement(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] copy = a;
+    Object[] box = {a};
+    if (box[0] instanceof Cell[] row) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      row[0] = n;
+    }
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(copy);
+  }
+
+  // `row` is read from `box`'s contents through a conditional array operand, so `row` might be
+  // the array that `a` and `copy` hold.
+  @SideEffectsOnly("this")
+  void storeThroughRowReadFromConditionalArray(boolean flag, Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] copy = a;
+    Cell[][] box = {a};
+    Cell[] row = (flag ? box : box)[0];
+    // :: error: (purity.incorrect.sideeffectsonly)
+    row[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(copy);
+  }
+
   @SideEffectsOnly("this")
   void loopOverArrayInitializerEscapes(Cell n) {
     Cell[] a = {new Cell()};

@@ -360,6 +360,31 @@ public class AliasedLocalSeonlyEdgeCases {
     modifyChild(b);
   }
 
+  // Both branches of the `if` statement throw, so the `finally` block cannot complete normally, and
+  // the outer handler that publishes its parameter cannot catch the object that `a` holds.
+  @SideEffectsOnly("this")
+  void freshExceptionDiscardedByFinallyWithConditional(boolean flag) {
+    CellException a = new CellException();
+    a.child = new Cell[] {new Cell()};
+    CellException b = a;
+    try {
+      try {
+        throw a;
+      } finally {
+        if (flag) {
+          throw new OtherException();
+        } else {
+          throw new OtherException();
+        }
+      }
+    } catch (CellException ex) {
+      this.saved = ex;
+    } catch (OtherException ex) {
+      // Nothing to do.
+    }
+    modifyChild(b);
+  }
+
   // The `finally` block can complete normally, so the outer handler can catch the object that `a`
   // holds, and the store publishes it.
   @SideEffectsOnly("this")

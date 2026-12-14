@@ -12,6 +12,7 @@ import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.IfTree;
 import com.sun.source.tree.InstanceOfTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberReferenceTree;
@@ -3274,8 +3275,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     /**
      * The pairs in {@link #contentAliasPairs} that record a read: the second local variable is
      * assigned a value that is read from the contents of the object that the first holds, as in
-     * {@code Node[] b = a[0];} or {@code for (Node[] b : a)}. The second might therefore hold any
-     * object that is in those contents.
+     * {@code Node[] b = a[0];} or {@code for (Node[] b : a)}, or the second is a pattern binding
+     * whose tested expression is such a read, as in {@code a[0] instanceof Node[] b}. The second
+     * might therefore hold any object that is in those contents.
      */
     final List<IPair<VariableElement, VariableElement>> projectionPairs = new ArrayList<>(2);
 
@@ -3284,7 +3286,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * reaches, by way of a value that the analysis does not model precisely. That is so if the
      * first is assigned a value such as a method call that mentions the second, as in {@code Node[]
      * view = identity(a);} (see {@link #addOpaqueSources}); if the first is a pattern binding and
-     * the second is mentioned in the tested expression, as in {@code x instanceof Node[] row}; if
+     * the second is mentioned in the tested expression, as in {@code x instanceof Node[] row},
+     * unless the tested expression reads from the contents of local variables' objects (see {@link
+     * #projectionPairs}); if
      * the first is the variable of an enhanced {@code for} loop over an array initializer that
      * mentions the second, as in {@code for (Node[] row : new Node[][] {a})} (see {@link
      * #recordElementSources}); and if the first is a {@code catch} parameter and the second is
@@ -3599,8 +3603,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         otherwiseAssigned.add(declared);
         ExpressionTree tested = patternTargets.peek();
         if (tested != null && !TypesUtils.isImmutableTypeInJdk(declared.asType())) {
-          for (VariableElement source : mentionedLocals(tested, true)) {
-            opaqueAliasPairs.add(IPair.of(declared, source));
+          Set<VariableElement> roots =
+              projectionRoots(TreeUtils.withoutParensOrReferenceCasts(tested));
+          if (roots != null) {
+            // The tested value is read from the contents of the objects of `roots`, as in
+            // `box[0] instanceof Node[] row`, so the binding holds a value in those contents, or a
+            // component of one.
+            for (VariableElement root : roots) {
+              recordProjection(root, declared);
+            }
+          } else {
+            for (VariableElement source : mentionedLocals(tested, true)) {
+              opaqueAliasPairs.add(IPair.of(declared, source));
+            }
           }
         }
       }
@@ -3653,22 +3668,41 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
     /**
      * Returns true if the given block surely cannot complete normally, because its last statement
-     * is a {@code throw}, {@code return}, {@code break}, {@code continue}, or {@code yield}
-     * statement, or a block whose last statement is one. Returns false for every other block, even
-     * one that cannot complete normally for another reason, such as an infinite loop.
+     * {@linkplain #cannotCompleteNormally(StatementTree) surely cannot complete normally}. Returns
+     * false for every other block, even one that cannot complete normally for another reason, such
+     * as an infinite loop.
      *
      * @param block a block
      * @return true if the block surely cannot complete normally
      */
     private static boolean cannotCompleteNormally(BlockTree block) {
       List<? extends StatementTree> statements = block.getStatements();
-      if (statements.isEmpty()) {
-        return false;
-      }
-      StatementTree last = statements.get(statements.size() - 1);
-      return switch (last.getKind()) {
+      return !statements.isEmpty()
+          && cannotCompleteNormally(statements.get(statements.size() - 1));
+    }
+
+    /**
+     * Returns true if the given statement surely cannot complete normally: it is a {@code throw},
+     * {@code return}, {@code break}, {@code continue}, or {@code yield} statement, a block whose
+     * last statement is such a statement, or an {@code if} statement that has an {@code else}
+     * branch and neither of whose branches can complete normally. Returns false for every other
+     * statement, even one that cannot complete normally for another reason, such as an infinite
+     * loop.
+     *
+     * @param statement a statement
+     * @return true if the statement surely cannot complete normally
+     */
+    private static boolean cannotCompleteNormally(StatementTree statement) {
+      return switch (statement.getKind()) {
         case THROW, RETURN, BREAK, CONTINUE, YIELD -> true;
-        case BLOCK -> cannotCompleteNormally((BlockTree) last);
+        case BLOCK -> cannotCompleteNormally((BlockTree) statement);
+        case IF -> {
+          IfTree ifTree = (IfTree) statement;
+          StatementTree elseStatement = ifTree.getElseStatement();
+          yield elseStatement != null
+              && cannotCompleteNormally(ifTree.getThenStatement())
+              && cannotCompleteNormally(elseStatement);
+        }
         default -> false;
       };
     }
@@ -3837,9 +3871,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           }
         }
       } else {
-        VariableElement root = projectionRoot(stripped);
-        if (root != null) {
-          recordProjection(root, local);
+        Set<VariableElement> roots = projectionRoots(stripped);
+        if (roots != null) {
+          for (VariableElement root : roots) {
+            recordProjection(root, local);
+          }
         } else if (stripped.getKind() != Tree.Kind.NULL_LITERAL) {
           // For example, a method call.  Even a `new` expression, which `addOpaqueSources` does
           // not handle, might yield the objects that its constructor's operands hold.
@@ -3966,36 +4002,91 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
 
     /**
-     * Returns the local variable from whose object the given expression reads a value through array
-     * accesses and instance field accesses, as {@code a[0]}, {@code a.f}, and {@code ((Node[])
-     * a.f)[0]} do from {@code a}'s object. Returns null if the expression is not such a read, as
-     * for {@code a} itself, {@code a.get()}, {@code this.f}, or {@code a.staticField}. A formal
-     * parameter counts as a local variable; see {@link #localVariable}.
+     * Returns the local variables from whose objects the given expression reads a value through
+     * array accesses and instance field accesses, as {@code a[0]}, {@code a.f}, and {@code
+     * ((Node[]) a.f)[0]} do from {@code a}'s object. The array or receiver that is read from can
+     * also be a conditional expression, an assignment expression, or a {@code switch} expression,
+     * each of whose values is such a local variable, such a read, or {@code null}: {@code (flag ? a
+     * : b)[0]} reads from {@code a}'s object or {@code b}'s object. Returns null if the expression is
+     * not such a read, as for {@code a} itself, {@code a.get()}, {@code this.f}, {@code
+     * a.staticField}, or {@code (flag ? a : a.get())[0]}. A formal parameter counts as a local
+     * variable; see {@link #localVariable}.
      *
      * @param tree an expression tree, without enclosing parentheses and reference casts
-     * @return the local variable from whose object {@code tree} reads a value, or null
+     * @return the local variables from whose objects {@code tree} reads a value, or null
      */
-    private static @Nullable VariableElement projectionRoot(ExpressionTree tree) {
-      if (!(tree instanceof ArrayAccessTree) && !(tree instanceof MemberSelectTree)) {
-        return null;
-      }
-      ExpressionTree t = tree;
-      while (true) {
-        if (t instanceof ArrayAccessTree arrayAccess) {
-          t = TreeUtils.withoutParensOrReferenceCasts(arrayAccess.getExpression());
-        } else if (t instanceof MemberSelectTree memberSelect) {
-          Element field = TreeUtils.elementFromUse(memberSelect);
-          if (field.getKind() != ElementKind.FIELD
-              || ElementUtils.isStatic(field)
-              || TreeUtils.isExplicitThisDereference(memberSelect)) {
-            return null;
-          }
-          t = TreeUtils.withoutParensOrReferenceCasts(memberSelect.getExpression());
-        } else if (t instanceof IdentifierTree) {
-          return localVariable(TreeUtils.elementFromTree(t));
-        } else {
-          return null;
+    private static @Nullable Set<VariableElement> projectionRoots(ExpressionTree tree) {
+      Set<VariableElement> roots = new HashSet<>(1);
+      return addProjectionRoots(tree, roots) ? roots : null;
+    }
+
+    /**
+     * Returns true if the given expression reads a value from the objects of local variables, in
+     * the sense of {@link #projectionRoots}, and adds those local variables to {@code roots}. If
+     * this returns false, it might still have added local variables to {@code roots}, which the
+     * caller should disregard.
+     *
+     * @param tree an expression tree, without enclosing parentheses and reference casts
+     * @param roots the set to which to add the local variables from whose objects {@code tree}
+     *     reads a value
+     * @return true if {@code tree} reads a value from the objects of local variables
+     */
+    private static boolean addProjectionRoots(ExpressionTree tree, Set<VariableElement> roots) {
+      ExpressionTree base;
+      if (tree instanceof ArrayAccessTree arrayAccess) {
+        base = arrayAccess.getExpression();
+      } else if (tree instanceof MemberSelectTree memberSelect) {
+        Element field = TreeUtils.elementFromUse(memberSelect);
+        if (field.getKind() != ElementKind.FIELD
+            || ElementUtils.isStatic(field)
+            || TreeUtils.isExplicitThisDereference(memberSelect)) {
+          return false;
         }
+        base = memberSelect.getExpression();
+      } else {
+        return false;
+      }
+      return addProjectionBases(base, roots);
+    }
+
+    /**
+     * Returns true if every value that the given expression, the array or receiver of a read, might
+     * evaluate to is a local variable, a read from a local variable's object in the sense of {@link
+     * #addProjectionRoots}, or {@code null}; and adds those local variables to {@code roots}. Each
+     * branch of a conditional expression, each result of a {@code switch} expression, and the
+     * right-hand side of an assignment expression, is examined.
+     *
+     * @param base the array or receiver of an array access or a field access
+     * @param roots the set to which to add the local variables from whose objects the read reads
+     * @return true if every value that {@code base} might evaluate to is such a local variable or
+     *     read
+     */
+    private static boolean addProjectionBases(ExpressionTree base, Set<VariableElement> roots) {
+      ExpressionTree stripped = TreeUtils.withoutParensOrReferenceCasts(base);
+      if (stripped instanceof ConditionalExpressionTree conditional) {
+        return addProjectionBases(conditional.getTrueExpression(), roots)
+            && addProjectionBases(conditional.getFalseExpression(), roots);
+      } else if (stripped instanceof AssignmentTree assignment) {
+        return addProjectionBases(assignment.getExpression(), roots);
+      } else if (stripped instanceof SwitchExpressionTree switchExpression) {
+        for (ExpressionTree result : switchResults(switchExpression)) {
+          if (!addProjectionBases(result, roots)) {
+            return false;
+          }
+        }
+        return true;
+      } else if (stripped instanceof IdentifierTree) {
+        VariableElement root = localVariable(TreeUtils.elementFromTree(stripped));
+        if (root == null) {
+          return false;
+        }
+        roots.add(root);
+        return true;
+      } else if (stripped.getKind() == Tree.Kind.NULL_LITERAL) {
+        // Reading from `null` throws an exception, so it yields no value.
+        return true;
+      } else {
+        return addProjectionRoots(stripped, roots);
       }
     }
 
@@ -4471,7 +4562,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               || stripped instanceof LambdaExpressionTree
               || stripped instanceof MemberReferenceTree
               || stripped.getKind() == Tree.Kind.NULL_LITERAL)
-          && projectionRoot(stripped) == null) {
+          && projectionRoots(stripped) == null) {
         sources.addAll(mentionedLocals(stripped, true));
       }
     }
@@ -4499,9 +4590,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       } else if (!TypesUtils.isImmutableTypeInJdk(TreeUtils.typeOf(stripped))) {
         // A value of primitive type, as `a[0]` is in `Object boxed = a[0];` where `a` is an
         // `int[]`, is boxed into an object that is not in the contents of `a`'s object.
-        VariableElement root = projectionRoot(stripped);
-        if (root != null) {
-          recordProjection(root, local);
+        Set<VariableElement> roots = projectionRoots(stripped);
+        if (roots != null) {
+          for (VariableElement root : roots) {
+            recordProjection(root, local);
+          }
         }
       }
     }

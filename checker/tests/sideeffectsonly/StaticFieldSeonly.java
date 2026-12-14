@@ -93,6 +93,12 @@ public class StaticFieldSeonly {
     Node.global.value = 1;
   }
 
+  // The object that a static field of a listed class holds is reached through that class.
+  @SideEffectsOnly("Node.class")
+  static void writeThroughStaticFieldOfListedClass() {
+    Node.global.value = 1;
+  }
+
   @SideEffectsOnly("StaticFieldSeonly.class")
   static void writeStaticFieldOfUnlistedClass() {
     // :: error: (purity.incorrect.sideeffectsonly)
