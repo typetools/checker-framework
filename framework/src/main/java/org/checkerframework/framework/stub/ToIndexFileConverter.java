@@ -2884,7 +2884,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     Class<?> clazz = classpathClass(declaration);
     if (clazz == null) {
       @BinaryName String binaryName = qualifiedStubBinaryName(declaration);
-      if (loadClass(binaryName) == null && classFileExists(binaryName)) {
+      if (loadClass(binaryName) == null
+          && classFileExists(binaryName)
+          && !isKnownNotClasspathMemberType(declaration)) {
         // A class file has the binary name of `declaration`, but the class cannot be loaded, such
         // as because its version is too new for this JVM or a class that it depends on is not on
         // the classpath.  It might be the classpath counterpart of `declaration` and declare a
@@ -2901,6 +2903,38 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // The classpath class might declare a member type named `identifier`, which would hide every
       // type of the same name that a search would otherwise find.
       return UndeterminedMemberType.INSTANCE;
+    }
+  }
+
+  /**
+   * Returns true if {@code declaration} is a member type whose enclosing type has a {@linkplain
+   * #classpathClass classpath counterpart} that is known not to declare a member type with the
+   * simple name of {@code declaration}. Then no class on the classpath is declared as {@code
+   * declaration} is, so a class file with the binary name of {@code declaration} is that of an
+   * unrelated class, such as a top-level class {@code p.Outer$Inner}.
+   *
+   * @param declaration a type declaration in the stub file
+   * @return true if the classpath counterpart of the enclosing type of {@code declaration} is known
+   *     not to declare a member type with the simple name of {@code declaration}; false if {@code
+   *     declaration} is top-level, if its enclosing type has no classpath counterpart, or if the
+   *     counterpart declares such a member type or its member types cannot be read
+   */
+  private boolean isKnownNotClasspathMemberType(TypeDeclaration<?> declaration) {
+    TypeDeclaration<?> enclosing = enclosingTypeDeclaration(declaration);
+    if (enclosing == null) {
+      return false;
+    }
+    Class<?> enclosingClass = classpathClass(enclosing);
+    if (enclosingClass == null) {
+      return false;
+    }
+    @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameAsString
+    @Identifier String simpleName = declaration.getNameAsString();
+    try {
+      return !declaresMemberTypeNamed(enclosingClass, simpleName);
+    } catch (LinkageError | SecurityException e) {
+      // Whether the counterpart declares the member type cannot be determined.
+      return false;
     }
   }
 

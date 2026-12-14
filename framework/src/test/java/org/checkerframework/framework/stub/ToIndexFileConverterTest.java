@@ -1843,6 +1843,46 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * An unloadable class whose binary name is that of a member type that the stub file declares, but
+   * that the classpath counterpart of the member type's enclosing type does not declare, does not
+   * hide a member type that the stub member type inherits. The stub file declares {@code
+   * Outer.Inner}, which implements {@code I}, which declares {@code N}. The classpath class {@code
+   * Outer} declares no member type {@code Inner}, and the unrelated top-level class {@code
+   * Outer$Inner} cannot be loaded, because its superclass is not on the classpath.
+   */
+  @Test
+  public void testUnloadableUnrelatedClassDoesNotHideStubMemberTypeInheritedMemberType()
+      throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadableunrelatedstub";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} class Outer {} class Outer$Inner extends Missing {}"
+              + " interface I { class N {} }",
+          "Outer",
+          "Outer$Inner",
+          "I",
+          "I$N");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class Outer {",
+              "  static class Inner implements I {",
+              "    void m(N x) {}",
+              "  }",
+              "}");
+      assertMethod(
+          jaif,
+          "Outer$Inner",
+          "m(Lorg/checkerframework/framework/stub/unloadableunrelatedstub/I$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * Returns the directory for {@code pkg} within the directory that holds this test's class files.
    * That directory is on the classpath that {@link ToIndexFileConverter} loads classes from. If
    * this test's class files are not in a directory, this method makes JUnit skip the test.
@@ -3405,10 +3445,10 @@ public class ToIndexFileConverterTest {
     assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Outer$Inner$Deep;)V");
 
     // The stub declaration of `InnerSub` names the stub member type `Outer.Inner` as its
-    // superclass.  `Outer.Inner` has the binary name of the classpath superclass `Outer$Inner`, but
-    // it is declared differently, so it does not denote that superclass, and the converter still
-    // searches `Outer$Inner`.  The member type `Deep` of the stub member type is private, so it is
-    // not inherited.
+    // superclass.  A class has only one superclass, so the stub declaration replaces the classpath
+    // superclass `Outer$Inner`, and the converter does not search `Outer$Inner`, even though
+    // `Outer.Inner` merely has its binary name.  The member type `Deep` of the stub member type is
+    // private, so it is not inherited, and the converter emits `C.m` with the unresolved name.
     jaif =
         convert(
             "package org.checkerframework.framework.stub.dollar;",
@@ -3421,7 +3461,9 @@ public class ToIndexFileConverterTest {
             "    private static class Deep {}",
             "  }",
             "}");
-    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Outer$Inner$Deep;)V");
+    assertNoMethod(
+        jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Outer$Inner$Deep;)V");
+    assertMethod(jaif, "C", "m(LDeep;)V");
   }
 
   /**
