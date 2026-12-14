@@ -1578,26 +1578,42 @@ public class NullnessTransfer
 
           /*
            * Returns true if, in an intersection type whose components have the given methods as
-           * members, {@code classMethod} implements or overrides {@code interfaceMethod}.  That
-           * is the case if {@code classMethod} is a public method of a class and {@code
-           * interfaceMethod} is a method of an interface, and both are non-static no-argument
-           * methods with the same name, as every method that {@link #noArgMethods} considers
-           * is.  An object of the intersection type is an instance of a subclass of the class,
-           * so the method that an invocation of either method dispatches to is {@code
-           * classMethod} or a method that overrides it.  For example, for {@code T extends
-           * PureBase & AutoCloseable}, where the class {@code PureBase} declares a public {@code
-           * close()} method, {@code PureBase.close()} implements {@code AutoCloseable.close()}.
+           * members, the contract of {@code method} makes that of {@code other} irrelevant:  the
+           * method that an invocation of either method dispatches to must obey the contract of
+           * {@code method}.  Both are non-static no-argument methods with the same name, as every
+           * method that {@link #noArgMethods} considers is.  That is the case in two situations.
            *
-           * @param classMethod a method of a component of an intersection type
-           * @param interfaceMethod a method of another component of the intersection type
-           * @return true if {@code classMethod} implements {@code interfaceMethod} in the
-           *     intersection type
+           * <p>First, {@code method} is a concrete public method of a class and {@code other} is
+           * a method of an interface.  An object of the intersection type is an instance of a
+           * subclass of the class, so the method that an invocation dispatches to is {@code
+           * method} or a method that overrides it.  For example, for {@code T extends PureBase &
+           * AutoCloseable}, where the class {@code PureBase} declares a public {@code close()}
+           * method, {@code PureBase.close()} implements {@code AutoCloseable.close()}.
+           *
+           * <p>Second, {@code method} is a method of an interface and {@code other} is an
+           * abstract public method of a class.  The abstract method has no implementation, so
+           * the method that an invocation dispatches to implements both methods, and it must
+           * obey the contract of {@code method}.  For example, for {@code T extends Base &
+           * PureClose}, where the class {@code Base} declares {@code public abstract void
+           * close()} and the interface {@code PureClose} declares a side-effect-free {@code
+           * close()}, every implementation of {@code close()} is side-effect-free.
+           *
+           * @param method a method of a component of an intersection type
+           * @param other a method of another component of the intersection type
+           * @return true if the method that an invocation of {@code other} dispatches to must
+           *     obey the contract of {@code method}
            */
           private boolean implementsInIntersection(
-              ExecutableElement classMethod, ExecutableElement interfaceMethod) {
-            return !classMethod.getEnclosingElement().getKind().isInterface()
-                && classMethod.getModifiers().contains(Modifier.PUBLIC)
-                && interfaceMethod.getEnclosingElement().getKind().isInterface();
+              ExecutableElement method, ExecutableElement other) {
+            boolean methodIsInterface = method.getEnclosingElement().getKind().isInterface();
+            boolean otherIsInterface = other.getEnclosingElement().getKind().isInterface();
+            if (methodIsInterface == otherIsInterface) {
+              return false;
+            }
+            ExecutableElement classMethod = methodIsInterface ? other : method;
+            boolean classMethodIsAbstract = classMethod.getModifiers().contains(Modifier.ABSTRACT);
+            return classMethod.getModifiers().contains(Modifier.PUBLIC)
+                && (methodIsInterface == classMethodIsAbstract);
           }
 
           /*
