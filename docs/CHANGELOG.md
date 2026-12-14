@@ -43,7 +43,10 @@ values might change, such as `x + (x = 1)`, whose expression contains
 `Unknown`; a caller must not assume that every node in the
 result is safe to re-evaluate, and must still check whether it can use the
 expression for each node.  A value-preserving widening conversion is looked
-through, so the result contains its operand.  `splitAssignments()` is
+through, so the result can contain its operand rather than the conversion; the
+result omits the operand if it might have a different value by the time the
+comparison completes, as `i` might in `(long) i == (i = 0)`.
+`splitAssignments()` is
 deprecated and final; a subclass
 that overrides it to change comparison refinement must override
 `nodesWithValueOf()` instead, and a subclass that overrides it for another
@@ -90,7 +93,9 @@ comparison's operands still have their values when the comparison completes:
   the node's value or the expressions in its annotations are unchanged.
 
 New method `CFAbstractTransfer.keepsValueUntilComparisonCompletes()` tells
-whether `nodesWithValueOf()` returns a node itself.  New method
+whether `nodesWithValueOf()` returns the node itself or, for a value-preserving
+widening conversion, its unwrapped operand: it looks through such conversions
+before it checks membership in the result.  New method
 `CFAbstractTransfer.withoutValuePreservingWidening()` returns a node without
 the value-preserving widening conversions that wrap it.
 

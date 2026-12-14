@@ -6,6 +6,7 @@ import org.checkerframework.checker.nullness.qual.KeyFor;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Pure;
+import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 // A comparison of an assignment refines only the sides that have the assigned value afterward.
 public class AssignmentInComparison {
@@ -212,12 +213,9 @@ public class AssignmentInComparison {
     }
     // :: warning: [nulltest.redundant]
     if ((global.next = reassignGlobal(other)) != null) {
-      // The test of `global` ensures that the expected error is about `global.next`.
-      if (global != null) {
-        // After the assignment, `global.next` is a field of a different object.
-        // :: error: [dereference.of.nullable]
-        global.next.toString();
-      }
+      // After the assignment, `global.next` is a field of a different object.
+      // :: error: [dereference.of.nullable]
+      global.next.toString();
     }
   }
 
@@ -226,12 +224,9 @@ public class AssignmentInComparison {
       return;
     }
     global.next = reassignGlobal(other);
-    // The test of `global` ensures that the expected error is about `global.next`.
-    if (global != null) {
-      // After the assignment, `global.next` is a field of a different object.
-      // :: error: [dereference.of.nullable]
-      global.next.toString();
-    }
+    // After the assignment, `global.next` is a field of a different object.
+    // :: error: [dereference.of.nullable]
+    global.next.toString();
   }
 
   // If `p.next` is `p`, then the assignment stores `v` into `p.next`, after which `p.next.next`
@@ -869,6 +864,20 @@ public class AssignmentInComparison {
         }) {
       // The calls to `iterator()`, `hasNext()`, and `next()` cannot set the `@MonotonicNonNull`
       // field `mono` back to null.
+      mono.toString();
+    }
+  }
+
+  // Sets `mono` to a non-null value, and writes no other location.
+  @SideEffectsOnly("this.mono")
+  AssignmentInComparison setMono(AssignmentInComparison expected) {
+    mono = expected;
+    return expected;
+  }
+
+  void monotonicFieldBeforeSideEffectsOnlyCall(AssignmentInComparison expected) {
+    if (mono == setMono(expected)) {
+      // The call might write `mono`, but it cannot set the `@MonotonicNonNull` field back to null.
       mono.toString();
     }
   }

@@ -2965,24 +2965,29 @@ public abstract class CFAbstractTransfer<
 
     /**
      * Returns true if writing these locations might change the value of the given field access only
-     * because a call that is not side-effect-free might write the field that it denotes. The store
-     * keeps part of a refinement of such a field across such a call (see {@link
-     * CFAbstractStore#newFieldValueAfterMethodCall}). Returns false if side effects unrefine
-     * aliases (see {@link GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), because then
-     * the store keeps no refinement of the field across the call.
+     * because a call might write the field that it denotes: a call that is not side-effect-free, or
+     * a call to a method whose {@code @SideEffectsOnly} annotation permits it to write the field.
+     * The store keeps part of a refinement of such a field across such a call (see {@link
+     * CFAbstractStore#newFieldValueAfterMethodCall}). Returns false if an assignment might write
+     * the field or change its receiver, or if side effects unrefine aliases (see {@link
+     * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), because then the store keeps no
+     * refinement of the field across the call.
      *
      * @param fa a field access
      * @return true if writing these locations might change the value of {@code fa} only because a
      *     call might write the field that it denotes
      */
     boolean mayChangeOnlyByCalls(FieldAccess fa) {
-      if (!anyHeapLocationByCall
-          || anyHeapLocationByAssignment
+      if (anyHeapLocationByAssignment
           || fa.isFinal()
           || analysis.atypeFactory.sideEffectsUnrefineAliases) {
         return false;
       }
-      return !fieldsMayInclude(fa) && !mayChange(fa.getReceiver(), false);
+      if (!anyHeapLocationByCall && !sideEffectsOnlyMayIncludeField(fa)) {
+        // No call might write the field.
+        return false;
+      }
+      return !explicitFieldsMayInclude(fa) && !mayChange(fa.getReceiver(), false);
     }
 
     /**
@@ -3056,11 +3061,36 @@ public abstract class CFAbstractTransfer<
      *     that {@code fa} denotes
      */
     private boolean fieldsMayInclude(FieldAccess fa) {
+      return explicitFieldsMayInclude(fa) || sideEffectsOnlyMayIncludeField(fa);
+    }
+
+    /**
+     * Returns true if the explicitly-written fields among these locations (that is, {@link
+     * #fields}, which assignments, compound assignments, increments, and decrements write) might
+     * include the field that {@code fa} denotes.
+     *
+     * @param fa a field access
+     * @return true if {@link #fields} might include the field that {@code fa} denotes
+     */
+    private boolean explicitFieldsMayInclude(FieldAccess fa) {
       for (FieldAccess field : fields) {
         if (mayBeSameField(field, fa)) {
           return true;
         }
       }
+      return false;
+    }
+
+    /**
+     * Returns true if the writes of a call to a method that has a {@code @SideEffectsOnly}
+     * annotation (that is, {@link #sideEffectsOnlyWrites}) might include the field that {@code fa}
+     * denotes.
+     *
+     * @param fa a field access
+     * @return true if {@link #sideEffectsOnlyWrites} might include the field that {@code fa}
+     *     denotes
+     */
+    private boolean sideEffectsOnlyMayIncludeField(FieldAccess fa) {
       if (!fa.isFinal()) {
         for (JavaExpression seOnlyExpr : sideEffectsOnlyWrites) {
           if ((seOnlyExpr instanceof FieldAccess seOnlyField && mayBeSameField(seOnlyField, fa))
