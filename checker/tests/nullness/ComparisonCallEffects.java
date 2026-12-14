@@ -1,3 +1,4 @@
+import java.lang.reflect.Array;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Deterministic;
 import org.checkerframework.dataflow.qual.Pure;
@@ -234,6 +235,14 @@ public class ComparisonCallEffects {
     }
   }
 
+  // Each evaluation of `new int[1][1]` creates a different row.
+  void freshSubarrayIdentity() {
+    if (lookupArray((new int[1][1])[0]) != null) {
+      // :: error: [dereference.of.nullable]
+      lookupArray((new int[1][1])[0]).toString();
+    }
+  }
+
   // An element of a fresh array depends only on the initializers and the index.
   void freshArrayElement() {
     if (lookup(new int[] {1}[0]) != null) {
@@ -254,6 +263,21 @@ public class ComparisonCallEffects {
     if (lookup(new int[n].length) == nonNull(n = 1)) {
       // :: error: [dereference.of.nullable]
       lookup(new int[n].length).toString();
+    }
+  }
+
+  // The length of a fresh array does not depend on its initializers.
+  void freshArrayGetLengthChangedInitializer(int n) {
+    if (lookup(Array.getLength(new int[] {n})) == nonNull(n = 1)) {
+      lookup(Array.getLength(new int[] {n})).toString();
+    }
+  }
+
+  // The right operand changes the dimension of the array in the left operand.
+  void freshArrayGetLengthChangedDimension(int n) {
+    if (lookup(Array.getLength(new int[n])) == nonNull(n = 1)) {
+      // :: error: [dereference.of.nullable]
+      lookup(Array.getLength(new int[n])).toString();
     }
   }
 }
