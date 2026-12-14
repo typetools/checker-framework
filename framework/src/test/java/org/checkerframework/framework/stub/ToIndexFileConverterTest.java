@@ -2594,6 +2594,74 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A member type that a classpath class declares, according to its class file, but that cannot be
+   * loaded is still the member type that a name denotes via an import on demand. The stub file
+   * declares {@code Owner} without its member type {@code N}, and the class file of {@code
+   * Owner$N} is missing. So a later import on demand, whose {@code Owner} declares {@code N}, does
+   * not supply {@code Owner.N}.
+   */
+  @Test
+  public void testOnDemandImportOfUnloadableMemberTypeOfStubType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadableondemand";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(packageDir, pkg, "class Owner { public static class N {} }", "Owner");
+      String jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".*;",
+              "import r.*;",
+              "class C {",
+              "  void m(Owner.N x) {}",
+              "}",
+              "package " + pkg + ";",
+              "public class Owner {}",
+              "package r;",
+              "public class Owner {",
+              "  public static class N {}",
+              "}");
+      assertNoMethod(jaif, "C", "m(Lr/Owner$N;)V");
+      assertMethod(
+          jaif, "C", "m(Lorg/checkerframework/framework/stub/unloadableondemand/Owner$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A member type that a classpath class declares, but that cannot be loaded, does not stop a
+   * search for an inherited member type if the class file of the classpath class shows that the
+   * member type is private. The stub file declares {@code A} without its private member type
+   * {@code N}, whose class file is missing. So {@code C}, which extends {@code A} and implements
+   * {@code I}, inherits {@code I.N}.
+   */
+  @Test
+  public void testPrivateUnloadableMemberTypeIsNotInherited() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.privateunloadable";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class A { private static class N {} } interface I { class N {} }",
+          "A",
+          "I",
+          "I$N");
+      String jaif =
+          convert(
+              "package q;",
+              "abstract class C extends " + pkg + ".A implements " + pkg + ".I {",
+              "  void m(N x) {}",
+              "}",
+              "package " + pkg + ";",
+              "public class A {}");
+      assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/privateunloadable/I$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A loadable class whose binary name is that of a member type of a classpath class, but that is
    * not a member type of it, does not hide a member type that the class inherits, if the class's
    * class file lists no member type of that name, even though another member type of the class
@@ -3200,6 +3268,33 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A stub declaration that names a superclass does not omit its superclass, so a search for an
+   * inherited member type does not search the superclass of the classpath class, even if it differs
+   * from the one that the stub declaration names. The stub file declares {@code java.util.HashMap}
+   * to extend {@code java.util.Other}, which has no member type {@code Extra}, so an import on
+   * demand supplies {@code Extra}.
+   */
+  @Test
+  public void testStubSuperclassReplacesClasspathSuperclass() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import r.*;",
+            "abstract class C extends java.util.HashMap {",
+            "  void m(Extra x) {}",
+            "}",
+            "package java.util;",
+            "public class HashMap<K, V> extends Other {}",
+            "public class Other {}",
+            "public abstract class AbstractMap<K, V> {",
+            "  public static class Extra {}",
+            "}",
+            "package r;",
+            "public class Extra {}");
+    assertMethod(jaif, "C", "m(Lr/Extra;)V");
+  }
+
+  /**
    * A stub declaration that has the binary name of a supertype that the stub file's declaration of
    * a type omits, but that is declared differently, does not replace the supertype in a search of
    * the classpath type's supertypes. The stub file declares {@code dollar.InnerSub} without its
@@ -3308,7 +3403,8 @@ public class ToIndexFileConverterTest {
 
   /**
    * If no import on demand makes available a type that a name names, then the converter guesses the
-   * binary name from an inaccessible stub declaration that an import on demand names.
+   * binary name from an inaccessible stub declaration that an import on demand names. The member
+   * type exists only in the stub file, so no class on the classpath could supply the binary name.
    */
   @Test
   public void testOnDemandImportOfInaccessibleStubMemberTypeOnly() throws Exception {
@@ -3317,13 +3413,65 @@ public class ToIndexFileConverterTest {
             "package q;",
             "import java.util.AbstractMap.*;",
             "class C {",
-            "  void m(SimpleEntry x) {}",
+            "  void m(StubOnlyEntry x) {}",
             "}",
             "package java.util;",
             "public abstract class AbstractMap<K, V> {",
-            "  private static class SimpleEntry {}",
+            "  private static class StubOnlyEntry {}",
             "}");
-    assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$SimpleEntry;)V");
+    assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$StubOnlyEntry;)V");
+  }
+
+  /**
+   * An import on demand of a package that has a stub-declared type does not make available a
+   * guessed member type of it, even if the classpath has a class with the guessed binary name. The
+   * stub file declares {@code dollar.Foo} without a member type {@code Bar}, and the classpath has
+   * the unrelated top-level class {@code dollar.Foo$Bar}. So a later import on demand supplies
+   * {@code Foo.Bar}.
+   */
+  @Test
+  public void testOnDemandImportOfStubTypeDoesNotUseUnrelatedClassWithGuessedName()
+      throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import org.checkerframework.framework.stub.dollar.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(Foo.Bar x) {}",
+            "}",
+            "package org.checkerframework.framework.stub.dollar;",
+            "public class Foo {}",
+            "package r;",
+            "public class Foo {",
+            "  public static class Bar {}",
+            "}");
+    assertMethod(jaif, "C", "m(Lr/Foo$Bar;)V");
+  }
+
+  /**
+   * An import on demand of a package that has a classpath type does not make available a guessed
+   * member type of it, even if the classpath has a class with the guessed binary name. The
+   * classpath class {@code dollar.Holder} declares no member type {@code Unrelated}, and the
+   * classpath has the unrelated top-level class {@code dollar.Holder$Unrelated}. So a later import
+   * on demand supplies {@code Holder.Unrelated}.
+   */
+  @Test
+  public void testOnDemandImportOfClasspathTypeDoesNotUseUnrelatedClassWithGuessedName()
+      throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import org.checkerframework.framework.stub.dollar.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(Holder.Unrelated x) {}",
+            "}",
+            "package r;",
+            "public class Holder {",
+            "  public static class Unrelated {}",
+            "}");
+    assertMethod(jaif, "C", "m(Lr/Holder$Unrelated;)V");
   }
 
   /**
