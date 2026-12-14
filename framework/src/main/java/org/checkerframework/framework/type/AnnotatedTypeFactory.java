@@ -5422,7 +5422,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * every call.
    *
    * @param functionalParamTypes the parameter types of the functional method that the lambda
-   *     implements, as computed by {@link #functionalMethodParameterTypes}; not side-effected
+   *     implements, as computed by {@link #functionalMethodType}; not side-effected
    * @param lambdaParamTypes the declared parameter types of the lambda; not side-effected
    * @param typeVariable a type parameter of the functional interface that is the target of the
    *     lambda
@@ -6004,8 +6004,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * functional method that a lambda implements, then the parameter types of the lambda constrain
    * the ground type argument for {@code typeVariable} (JLS 18.5.3).
    *
-   * @param paramTypes the parameter types of a method, as computed by {@link
-   *     #functionalMethodParameterTypes}
+   * @param paramTypes the parameter types of a method, as computed by {@link #functionalMethodType}
    * @param typeVariable a type variable
    * @return true if {@code typeVariable} occurs in one of {@code paramTypes}
    */
@@ -6020,26 +6019,108 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns the annotated parameter types of {@code method}, as a member of {@code functionalType}.
-   * An occurrence of a type parameter of {@code functionalType} in the result has a primary
-   * qualifier only if the declaration of {@code method} writes one there, as in {@code
-   * List<@Nullable T>}.
+   * Returns true if {@code typeVariable} occurs in {@code type} at an invariant or contravariant
+   * position, as {@code T} does in {@code List<T>} and in {@code List<? super T>}, but not in
+   * {@code T} or in {@code List<? extends T>}. Positions have the variances that {@link
+   * #addPartsAtTypeVariable} describes.
+   *
+   * @param type a type that might contain {@code typeVariable}
+   * @param typeVariable a type variable
+   * @return true if {@code typeVariable} occurs in {@code type} at an invariant or contravariant
+   *     position
+   */
+  private boolean occursAtNonCovariantPosition(
+      AnnotatedTypeMirror type, TypeVariable typeVariable) {
+    ParameterParts occurrences = new ParameterParts();
+    // Only the variance of the position of each occurrence matters, so `type` serves as its own
+    // instance.
+    addPartsAtTypeVariable(
+        type,
+        type,
+        typeVariable,
+        ParameterPartVariance.COVARIANT,
+        occurrences,
+        new AnnotationMirrorMap<>());
+    return !occurrences.invariant().isEmpty() || !occurrences.contravariant().isEmpty();
+  }
+
+  /**
+   * Returns true if the declared parameter types of an explicitly typed lambda accept {@code
+   * lowerBound} as the ground type argument for {@code typeVariable}. That is, each part of {@code
+   * lambdaParamTypes} that corresponds to an occurrence of {@code typeVariable} in {@code
+   * functionalParamTypes} is a supertype of {@code lowerBound} if the occurrence is at a covariant
+   * position, a subtype if it is at a contravariant position, and both if it is at an invariant
+   * position.
+   *
+   * <p>The check is conservative for an occurrence that has a primary qualifier, such as {@code
+   * List<@Nullable T>}: it compares the primary qualifiers of the part and of {@code lowerBound},
+   * even though substitution replaces the latter there.
+   *
+   * @param functionalParamTypes the parameter types of the functional method that the lambda
+   *     implements, as computed by {@link #functionalMethodType}; not side-effected
+   * @param lambdaParamTypes the declared parameter types of the lambda; not side-effected
+   * @param typeVariable a type parameter of the functional interface that is the target of the
+   *     lambda
+   * @param lowerBound the lower bound of the wildcard type argument for {@code typeVariable}; not
+   *     side-effected
+   * @return true if the declared parameter types of the lambda accept {@code lowerBound} as the
+   *     ground type argument for {@code typeVariable}
+   */
+  private boolean lambdaParametersAcceptLowerBound(
+      List<AnnotatedTypeMirror> functionalParamTypes,
+      List<AnnotatedTypeMirror> lambdaParamTypes,
+      TypeVariable typeVariable,
+      AnnotatedTypeMirror lowerBound) {
+    ParameterParts parts = new ParameterParts();
+    for (int i = 0; i < functionalParamTypes.size(); i++) {
+      addPartsAtTypeVariable(
+          functionalParamTypes.get(i),
+          lambdaParamTypes.get(i),
+          typeVariable,
+          ParameterPartVariance.COVARIANT,
+          parts,
+          new AnnotationMirrorMap<>());
+    }
+    TypeHierarchy typeHierarchy = getTypeHierarchy();
+    for (AnnotatedTypeMirror part : parts.covariant()) {
+      if (!typeHierarchy.isSubtype(lowerBound, part)) {
+        return false;
+      }
+    }
+    for (AnnotatedTypeMirror part : parts.contravariant()) {
+      if (!typeHierarchy.isSubtype(part, lowerBound)) {
+        return false;
+      }
+    }
+    for (AnnotatedTypeMirror part : parts.invariant()) {
+      if (!typeHierarchy.isSubtype(lowerBound, part)
+          || !typeHierarchy.isSubtype(part, lowerBound)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns the annotated type of {@code method}, as a member of {@code functionalType}. An
+   * occurrence of a type parameter of {@code functionalType} in the parameter types or return type
+   * of the result has a primary qualifier only if the declaration of {@code method} writes one
+   * there, as in {@code List<@Nullable T>}.
    *
    * @param method a method of {@code functionalType}, possibly inherited from a superinterface
    * @param functionalType the generic declaration of a functional interface, whose type arguments
    *     are its own type parameters, such as {@code Function<T, R>}
-   * @return the parameter types of {@code method}, in terms of the type parameters of {@code
-   *     functionalType}
+   * @return the type of {@code method}, in terms of the type parameters of {@code functionalType}
    */
-  private List<AnnotatedTypeMirror> functionalMethodParameterTypes(
+  private AnnotatedExecutableType functionalMethodType(
       ExecutableElement method, DeclaredType functionalType) {
     // The method might be inherited from a superinterface, so view it as a member of
-    // functionalType to express its parameter types in terms of functionalType's type parameters.
-    // The type arguments of `toAnnotatedType(functionalType, false)` are unannotated type
-    // variables, so substitution keeps exactly the primary qualifiers written on the occurrences.
+    // functionalType to express its type in terms of functionalType's type parameters.  The type
+    // arguments of `toAnnotatedType(functionalType, false)` are unannotated type variables, so
+    // substitution keeps exactly the primary qualifiers written on the occurrences.
     AnnotatedDeclaredType declaration =
         (AnnotatedDeclaredType) toAnnotatedType(functionalType, false);
-    return AnnotatedTypes.asMemberOf(types, this, declaration, method).getParameterTypes();
+    return AnnotatedTypes.asMemberOf(types, this, declaration, method);
   }
 
   /**
@@ -6314,10 +6395,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // The indexes of the type arguments whose ground type argument comes from the parameter types
     // of explicitlyTypedLambda.
     List<Integer> lambdaParamTypeIndexes = new ArrayList<>();
-    // The parameter types of lambdaMethod as a member of declaredType, and the declared parameter
-    // types of explicitlyTypedLambda.  Each is computed when first needed, and then reused for
-    // every type argument.
-    List<AnnotatedTypeMirror> functionalParamTypes = null;
+    // The type of lambdaMethod as a member of declaredType, and the declared parameter types of
+    // explicitlyTypedLambda.  Each is computed when first needed, and then reused for every type
+    // argument.
+    AnnotatedExecutableType functionalMethod = null;
     List<AnnotatedTypeMirror> lambdaParamTypes = null;
     for (int i = 0; i < functionalType.getTypeArguments().size(); i++) {
       TypeVariable typeVariable = (TypeVariable) declaredType.getTypeArguments().get(i);
@@ -6375,10 +6456,14 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           // parameter types of explicitlyTypedLambda constrain the ground type argument.
           boolean constrainedByLambda = false;
           AnnotatedTypeMirror lambdaParamType = null;
+          // True if the ground type argument is the lower bound even though the lambda's
+          // parameter types constrain it.
+          boolean useLowerBound = false;
           if (explicitlyTypedLambda != null) {
-            if (functionalParamTypes == null) {
-              functionalParamTypes = functionalMethodParameterTypes(lambdaMethod, declaredType);
+            if (functionalMethod == null) {
+              functionalMethod = functionalMethodType(lambdaMethod, declaredType);
             }
+            List<AnnotatedTypeMirror> functionalParamTypes = functionalMethod.getParameterTypes();
             constrainedByLambda = containsTypeVariable(functionalParamTypes, typeVariable);
             if (constrainedByLambda) {
               if (lambdaParamTypes == null) {
@@ -6391,10 +6476,26 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
               lambdaParamType =
                   lambdaParameterTypeFor(
                       functionalParamTypes, lambdaParamTypes, typeVariable, superBound);
+              // Any ground type argument that is a supertype of the lower bound and that the
+              // lambda's parameters accept is valid, and the choice affects only the lambda's
+              // result.  The part of the lambda's parameter types is the greatest such type, which
+              // is the most permissive for the result if the type variable occurs in the
+              // functional method's return type only at covariant positions, as in `T apply(T
+              // x)`.  Otherwise the lower bound is better, as it was before the lambda's parameter
+              // types were considered:  for `List<T> make(T x)` whose target is `F<? super
+              // String>`, the lambda `(@Nullable String x) -> stringList` is valid if the ground
+              // type argument is `String`, but not if it is `@Nullable String`.
+              useLowerBound =
+                  occursAtNonCovariantPosition(functionalMethod.getReturnType(), typeVariable)
+                      && types.isSameType(
+                          superBound.getUnderlyingType(),
+                          groundTargetJavaType.getTypeArguments().get(i))
+                      && lambdaParametersAcceptLowerBound(
+                          functionalParamTypes, lambdaParamTypes, typeVariable, superBound);
             }
           }
           final AnnotatedTypeMirror newArg;
-          if (constrainedByLambda) {
+          if (constrainedByLambda && !useLowerBound) {
             if (lambdaParamType != null) {
               // The ground type argument is within the bound of the type parameter (JLS 18.5.3),
               // even if a lambda parameter accepts more values than the bound permits.

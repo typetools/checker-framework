@@ -8,7 +8,10 @@
 // bound is a subtype of the corresponding part of the lambda's parameter types, then that part
 // supplies the ground type argument, qualifiers included, restricted to the bound of the type
 // parameter.  For example, for `Consumer<? super String> c = (@Nullable Object x) -> {}`, the
-// ground type argument is `@Nullable Object`.
+// ground type argument is `@Nullable Object`.  An exception is when the type variable occurs in
+// the functional method's return type at an invariant or contravariant position, and the lambda's
+// parameters accept the lower bound:  then the ground type argument is the lower bound.  See
+// `returnTypeNotCovariant`.
 //
 // The ground type argument falls back to the lower bound or to javac's type argument in two
 // situations, with different consequences:
@@ -481,6 +484,39 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
       @Nullable CovView<@Nullable String> result) {
     // :: error: [return]
     return (@Nullable CovView<@Nullable String> x) -> result;
+  }
+
+  // The type variable occurs in the functional method's return type at an invariant or
+  // contravariant position.  If the lambda's parameters accept the lower bound, then the ground
+  // type argument is the lower bound, `String`, rather than the type of the lambda's parameter,
+  // `@Nullable String`.  The lower bound is more permissive for a result at a contravariant
+  // position.  At an invariant position, neither is more permissive than the other.
+
+  interface ListFactory<T extends @Nullable Object> {
+    List<T> make(T x);
+  }
+
+  interface SinkFactory<T extends @Nullable Object> {
+    List<? super T> make(T x);
+  }
+
+  interface ListOp<T extends @Nullable Object> {
+    List<T> apply(List<T> xs);
+  }
+
+  void returnTypeNotCovariant(List<String> strings, List<@Nullable String> nullableStrings) {
+    ListFactory<? super String> f1 = (@Nullable String x) -> strings;
+    // TODO: false positive.  The lambda is a valid `ListFactory<@Nullable String>`, but the ground
+    // type argument is `String`.  Choosing it would require examining the lambda's body.
+    // :: error: [return]
+    ListFactory<? super String> f2 = (@Nullable String x) -> nullableStrings;
+    SinkFactory<? super String> s1 = (@Nullable String x) -> strings;
+    SinkFactory<? super String> s2 = (@Nullable String x) -> nullableStrings;
+    // The lambda's parameter does not accept the lower bound, so the ground type argument is the
+    // type argument of the lambda parameter's type, `@Nullable String`.
+    ListOp<? super String> o1 = (List<@Nullable String> xs) -> xs;
+    // :: error: [return]
+    ListOp<? super String> o2 = (List<@Nullable String> xs) -> strings;
   }
 
   static <F, T> Iterable<T> transform(
