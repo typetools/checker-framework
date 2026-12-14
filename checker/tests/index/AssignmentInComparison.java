@@ -180,4 +180,13 @@ public class AssignmentInComparison {
     // :: error: [array.access.unsafe.high]
     int x = a[this.f];
   }
+
+  // `incrementF()`, in the second dimension, changes `this.f` after it is read for the first
+  // dimension.  If `this.f` is 0 before the statement, then afterward `this.f` is 1 and `a.length`
+  // is 0.
+  void arrayDimensionChangedByLaterDimension() {
+    int[][] a = new int[this.f][incrementF()];
+    // :: error: [assignment]
+    @LTEqLengthOf("a") int x = this.f;
+  }
 }

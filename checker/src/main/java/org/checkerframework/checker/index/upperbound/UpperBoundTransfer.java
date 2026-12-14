@@ -164,16 +164,15 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * the type of expr is @LTEqLengthOf("array").
    *
    * <p>Also discards the bound of a value that is stored into a {@code float} (see {@link
-   * #discardBoundOfFloat}), unless the value is read from a {@code float} variable, field, or array
-   * element (see {@link #readsFloatLocation}).
+   * #discardBoundOfFloat}), if the value might have been rounded (see {@link
+   * #mayRoundAssignedValue}).
    */
   @Override
   public TransferResult<CFValue, CFStore> visitAssignment(
       AssignmentNode node, TransferInput<CFValue, CFStore> in) {
     TransferResult<CFValue, CFStore> result = super.visitAssignment(node, in);
 
-    if (TypeKindUtils.primitiveOrBoxedToTypeKind(node.getTarget().getType()) == TypeKind.FLOAT
-        && !readsFloatLocation(node.getExpression())) {
+    if (mayRoundAssignedValue(node)) {
       return discardBoundOfFloat(node, result);
     }
 
@@ -199,12 +198,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
           (LessThanLengthOf) UBQualifier.createUBQualifier(arrayString, "-1");
       UBQualifier combined = previousQualifier.combineFacts(newInfo);
 
-      JavaExpression dimExpr = JavaExpression.fromNode(dim);
-      insertRefinedQualifier(result.getRegularStore(), dimExpr, combined);
-      // The refinements of the operands of `dim` hold when `node` completes.  Code that is
+      // The refinements of `dim` and of its operands hold when `node` completes.  Code that is
       // evaluated later, as `i = 0` in `sink(a = new int[i + 1], a[i], i = 0)`, does not matter.
+      // But code that is evaluated after `dim` and before `node` completes does, such as a later
+      // dimension:  in `a = new int[this.f][incrementF()]`, the length of `a` is the value of
+      // `this.f` before `incrementF()` changes it.
       arrayDimensionAssignment = node;
       try {
+        insertRefinedQualifierForComparedNode(result.getRegularStore(), dim, combined);
         propagateToOperands(newInfo, dim, in, result.getRegularStore());
       } finally {
         arrayDimensionAssignment = null;
@@ -246,6 +247,50 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       }
     }
     return recreateTransferResult(atypeFactory.UNKNOWN, result);
+  }
+
+  /**
+   * Returns true if the given assignment stores into a {@code float} (or {@code Float}) a value
+   * whose bound might not hold for the stored value, because a conversion to {@code float} might
+   * have rounded it (see {@link #discardBoundOfFloat}). Returns false if the value is read from a
+   * {@code float} location (see {@link #readsFloatLocation}) or is converted exactly (see {@link
+   * #isExactConversionToFloat}).
+   *
+   * @param node an assignment
+   * @return true if {@code node} stores into a {@code float} a value that might have been rounded
+   */
+  private static boolean mayRoundAssignedValue(AssignmentNode node) {
+    if (TypeKindUtils.primitiveOrBoxedToTypeKind(node.getTarget().getType()) != TypeKind.FLOAT) {
+      return false;
+    }
+    Node rhs = node.getExpression();
+    return !readsFloatLocation(rhs) && !isExactConversionToFloat(rhs);
+  }
+
+  /**
+   * Returns true if {@code rhs}, the right-hand side of an assignment, is a conversion to {@code
+   * float} of a {@code byte}, {@code short}, or {@code char}, possibly through assignments, as in
+   * {@code f = s} for a {@code short} {@code s}. Every value of those types is exactly
+   * representable as a {@code float}, so the conversion does not round the value, and the value's
+   * bound holds for the target. By contrast, a conversion of an {@code int} or {@code long} might
+   * round it.
+   *
+   * @param rhs the right-hand side of an assignment
+   * @return true if {@code rhs} converts a {@code byte}, {@code short}, or {@code char} to {@code
+   *     float}
+   */
+  private static boolean isExactConversionToFloat(Node rhs) {
+    Node node = rhs;
+    while (node instanceof AssignmentNode assignment) {
+      node = assignment.getExpression();
+    }
+    if (!(node instanceof WideningConversionNode widening)) {
+      return false;
+    }
+    TypeKind operandKind = widening.getOperand().getType().getKind();
+    return operandKind == TypeKind.BYTE
+        || operandKind == TypeKind.SHORT
+        || operandKind == TypeKind.CHAR;
   }
 
   /**

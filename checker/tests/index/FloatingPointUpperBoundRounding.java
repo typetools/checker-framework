@@ -90,6 +90,12 @@ public class FloatingPointUpperBoundRounding {
     @LTLengthOf("a") float use = f;
   }
 
+  // Converting `s` to `float` is exact, so `f` keeps its bound.
+  void convertShortToFloat(int[] a, @LTLengthOf("#1") short s) {
+    float f = s;
+    @LTLengthOf("a") float use = f;
+  }
+
   // A strict comparison holds for the unrounded operands too, because rounding is monotonic.
   void lessThanFloat(int[] a, int i) {
     float f;
@@ -154,6 +160,17 @@ public class FloatingPointUpperBoundRounding {
     double e;
     if (d > (e = i)) {
       // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // Converting `n` to `float` and then to `double` is exact, so `d` has the value and the bound of
+  // `n`.
+  void greaterThanExactFloatInDoubleVariable(int[] a, @LTLengthOf("#1") short n, int i) {
+    float f = n;
+    double d = f;
+    double e;
+    if (d > (e = i)) {
       @LTLengthOf("a") int j = i;
     }
   }
