@@ -598,6 +598,13 @@ public class Issue3028 {
     ViewB<?> b3 = (ViewB<?>) v;
   }
 
+  // The primary annotation of a wildcard is its lower bound, so the value of `v`, which can be a
+  // `ViewB<@NonNull String>`, is not necessarily a `ViewB<@Nullable ? extends @Nullable String>`.
+  void unsafeCovariantDowncastToNullableLowerBound(View<@Nullable String> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<@Nullable ? extends @Nullable String> b = (ViewB<@Nullable ? extends @Nullable String>) v;
+  }
+
   void covariantUpcast(ViewA<@NonNull String> a) {
     View<@Nullable String> v = (View<@Nullable String>) a;
   }

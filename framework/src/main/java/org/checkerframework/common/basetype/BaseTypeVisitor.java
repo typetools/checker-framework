@@ -5624,7 +5624,93 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // exprArg stands for an unknown type, which might differ from castArg.
       return false;
     }
-    return typeHierarchy.isSubtype(exprArg, castArg) && typeHierarchy.isSubtype(castArg, exprArg);
+    return typeHierarchy.isSubtype(exprArg, castArg)
+        && typeHierarchy.isSubtype(castArg, exprArg)
+        && haveSameWildcardLowerBounds(exprArg, castArg);
+  }
+
+  /**
+   * Returns true if each wildcard within {@code type1}, including within a type argument of an
+   * enclosing type, has the same lower bound as the corresponding wildcard within {@code type2}.
+   * {@link TypeHierarchy#isSubtype} compares a covariant type argument by subtyping, which does not
+   * compare the lower bound of a wildcard: if {@code Box} is declared {@link
+   * org.checkerframework.framework.qual.Covariant}, then {@code Box<? super @Untainted String>} and
+   * {@code Box<? super @Tainted String>} are subtypes of each other, but they are not the same type.
+   * Parts of the two types that do not correspond, such as a declared type and a type variable, or
+   * raw types, are not compared.
+   *
+   * @param type1 an annotated type
+   * @param type2 an annotated type with the same Java type as {@code type1}
+   * @return true if each wildcard within {@code type1} has the same lower bound as the
+   *     corresponding wildcard within {@code type2}
+   */
+  private boolean haveSameWildcardLowerBounds(
+      AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
+    return haveSameWildcardLowerBounds(
+        type1, type2, Collections.newSetFromMap(new IdentityHashMap<>()));
+  }
+
+  /**
+   * Implements {@link #haveSameWildcardLowerBounds(AnnotatedTypeMirror, AnnotatedTypeMirror)}. A
+   * type can be cyclic, as for a wildcard whose bound contains the wildcard itself, so this method
+   * does not compare a part of {@code type1} that it has already compared or is comparing.
+   *
+   * @param type1 an annotated type
+   * @param type2 an annotated type with the same Java type as {@code type1}
+   * @param visited the parts of the first type that have been compared or are being compared,
+   *     compared by reference equality
+   * @return true if each wildcard within {@code type1} has the same lower bound as the
+   *     corresponding wildcard within {@code type2}
+   */
+  private boolean haveSameWildcardLowerBounds(
+      AnnotatedTypeMirror type1, AnnotatedTypeMirror type2, Set<AnnotatedTypeMirror> visited) {
+    if (type1.getKind() != type2.getKind() || !visited.add(type1)) {
+      return true;
+    }
+    switch (type1.getKind()) {
+      case ARRAY -> {
+        return haveSameWildcardLowerBounds(
+            ((AnnotatedArrayType) type1).getComponentType(),
+            ((AnnotatedArrayType) type2).getComponentType(),
+            visited);
+      }
+      case WILDCARD -> {
+        AnnotatedWildcardType wildcard1 = (AnnotatedWildcardType) type1;
+        AnnotatedWildcardType wildcard2 = (AnnotatedWildcardType) type2;
+        AnnotatedTypeMirror superBound1 = wildcard1.getSuperBound();
+        AnnotatedTypeMirror superBound2 = wildcard2.getSuperBound();
+        return typeHierarchy.isSubtype(superBound1, superBound2)
+            && typeHierarchy.isSubtype(superBound2, superBound1)
+            && haveSameWildcardLowerBounds(superBound1, superBound2, visited)
+            && haveSameWildcardLowerBounds(
+                wildcard1.getExtendsBound(), wildcard2.getExtendsBound(), visited);
+      }
+      case DECLARED -> {
+        AnnotatedDeclaredType level1 = (AnnotatedDeclaredType) type1;
+        AnnotatedDeclaredType level2 = (AnnotatedDeclaredType) type2;
+        for (;
+            level1 != null && level2 != null;
+            level1 = level1.getEnclosingType(), level2 = level2.getEnclosingType()) {
+          if (level1.isUnderlyingTypeRaw() || level2.isUnderlyingTypeRaw()) {
+            continue;
+          }
+          List<AnnotatedTypeMirror> typeArgs1 = level1.getTypeArguments();
+          List<AnnotatedTypeMirror> typeArgs2 = level2.getTypeArguments();
+          if (typeArgs1.size() != typeArgs2.size()) {
+            continue;
+          }
+          for (int i = 0; i < typeArgs1.size(); i++) {
+            if (!haveSameWildcardLowerBounds(typeArgs1.get(i), typeArgs2.get(i), visited)) {
+              return false;
+            }
+          }
+        }
+        return true;
+      }
+      default -> {
+        return true;
+      }
+    }
   }
 
   /**
@@ -5646,7 +5732,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * subtype of {@code exprArg} and have no proper subtype that the declared lower bound of the type
    * parameter permits (see {@link #hasNoProperSubtype(AnnotatedTypeMirror, AnnotationMirrorSet)}).
    * A wildcard without an explicit lower bound, such as {@code ? extends String}, contains every
-   * subtype of its upper bound. If {@code castArg} is not a wildcard, {@link
+   * subtype of its upper bound, unless the primary annotation of the wildcard, which is its lower
+   * bound, is not the bottom qualifier: in the Nullness Checker, {@code @Nullable ? extends
+   * @Nullable String} does not contain {@code @NonNull String}. Such a lower bound is checked like
+   * an explicit one. If {@code castArg} is not a wildcard, {@link
    * #partContainsEverySubtype} compares the parts of {@code exprArg} with those of {@code castArg}.
    *
    * @param exprArg a covariant type argument of the type of the casted expression
@@ -5675,7 +5764,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       if (!typeHierarchy.isSubtype(exprArg, wildcard.getExtendsBound())) {
         return false;
       }
-      if (wildcard.getUnderlyingType().getSuperBound() == null) {
+      if (wildcard.getUnderlyingType().getSuperBound() == null
+          && hasOnlyBottomQualifiers(wildcard.getSuperBound())) {
+        // The lower bound excludes no type argument.
         return true;
       }
       // A lower bound of exprArg does not constrain the type argument of the value, because exprArg
@@ -5710,6 +5801,28 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         covariantCastTypeParameters,
         determinedCastTypeParameters,
         fixedHierarchies);
+  }
+
+  /**
+   * Returns true if each primary qualifier of {@code type} is the bottom qualifier of its
+   * hierarchy, as for the implicit lower bound of {@code ? extends String}. A hierarchy in which
+   * {@code type} has no primary qualifier is not examined.
+   *
+   * @param type an annotated type, such as the lower bound of a wildcard
+   * @return true if each primary qualifier of {@code type} is the bottom qualifier of its hierarchy
+   */
+  private boolean hasOnlyBottomQualifiers(AnnotatedTypeMirror type) {
+    TypeMirror underlyingType = type.getUnderlyingType();
+    for (AnnotationMirror top : qualHierarchy.getTopAnnotations()) {
+      AnnotationMirror anno = type.getPrimaryAnnotationInHierarchy(top);
+      // isSubtypeShallow returns true if underlyingType is not relevant to the checker.
+      if (anno != null
+          && !qualHierarchy.isSubtypeShallow(
+              anno, qualHierarchy.getBottomAnnotation(top), underlyingType)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
