@@ -167,6 +167,17 @@ public class WidenedComparisonOperand {
     }
   }
 
+  void explicitCastOfFloatVariableFromLargeIntVal(@IntVal(16777217) int i) {
+    float f = i;
+    // `f` is 16777216f, and so is `(double) f`.
+    @DoubleVal(16777216) double d = (double) f;
+    if ((double) f > 0d) {
+      // `f` is 16777216f, so this branch is reachable.
+      // :: error: (assignment)
+      @DoubleVal(0) float wrong = f;
+    }
+  }
+
   void floatVariableFromSmallInt(
       @IntRange(from = 0, to = 100) int i, @IntRange(from = 0, to = 1000) int j) {
     float f = i;

@@ -1516,8 +1516,11 @@ public class ValueTransfer extends CFTransfer {
    * narrowing conversion or an explicit cast, possibly of another conversion, or any other node,
    * which this method treats as a chain of no conversions. The bound is 2<sup>24</sup> if {@code
    * node} or an expression in the chain has type {@code float}, as in {@code (double) (float) i};
-   * otherwise 2<sup>53</sup> if one has type {@code double}; otherwise 2<sup>31</sup> if one has
-   * type {@code int}; and otherwise {@link Long#MAX_VALUE}.
+   * otherwise 2<sup>53</sup> if one has type {@code double}; otherwise {@link Integer#MAX_VALUE}
+   * if one has type {@code int}; and otherwise {@link Long#MAX_VALUE}. A conversion from a
+   * floating-point type to {@code int} or {@code long} maps a value that is too large to {@link
+   * Integer#MAX_VALUE} or {@link Long#MAX_VALUE}, so those are the bounds rather than 2<sup>31</sup>
+   * and 2<sup>63</sup>.
    *
    * <p>A widening conversion and a conversion from a floating-point type to {@code int} or {@code
    * long} are monotonic, but a narrowing conversion to {@code byte}, {@code short}, or {@code
@@ -1545,8 +1548,9 @@ public class ValueTransfer extends CFTransfer {
       } else if (toKind == TypeKind.DOUBLE) {
         bound = Math.min(bound, 1L << 53);
       } else if (toKind == TypeKind.INT) {
-        // A conversion from a floating-point type to int maps a large value to Integer.MAX_VALUE.
-        bound = Math.min(bound, 1L << 31);
+        // A conversion from a floating-point type to int maps a large value, such as 2^31, to
+        // Integer.MAX_VALUE, whose magnitude is less than 2^31.  So the bound is Integer.MAX_VALUE.
+        bound = Math.min(bound, Integer.MAX_VALUE);
       }
       Node operand;
       if (node instanceof WideningConversionNode widening) {
