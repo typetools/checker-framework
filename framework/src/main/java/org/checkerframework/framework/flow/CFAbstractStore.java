@@ -479,6 +479,37 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   }
 
   /**
+   * Returns true if a call that side-effects the object that {@code seOnlyExpr} designates might
+   * reassign the field that {@code fa} denotes. That is the case if the field is a non-final
+   * instance field of an object that might be the same object as {@code seOnlyExpr}, or that might
+   * be reached from such an object through final instance fields (see {@link
+   * #mayBeReachedFromAlias}). Unlike {@link #sideEffectsOnlyMayChangeValue}, this method does not
+   * treat {@code seOnlyExpr} as a location even if it is a field access, as {@code holder.box} is
+   * for {@code #1} at a call {@code m(holder.box)}: the call does not reassign {@code holder.box},
+   * nor the same field of an object that might be {@code holder}.
+   *
+   * <p>This method does not consider the receiver of {@code fa}, whose value the call might change
+   * even if it does not reassign {@code fa}'s field.
+   *
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param fa a field access
+   * @param seOnlyExpr an expression that designates an object that a call might side-effect (see
+   *     {@link CFAbstractAnalysis#designatesSideEffectedObject})
+   * @return true if a call that side-effects the object that {@code seOnlyExpr} designates might
+   *     reassign the field that {@code fa} denotes
+   */
+  static boolean sideEffectedObjectMayContainField(
+      CFAbstractAnalysis<?, ?, ?> analysis, FieldAccess fa, JavaExpression seOnlyExpr) {
+    TypeKind seOnlyKind = seOnlyExpr.getType().getKind();
+    if (seOnlyKind.isPrimitive() || seOnlyKind == TypeKind.NULL) {
+      return false;
+    }
+    return !fa.isStatic()
+        && !fa.isFinal()
+        && mayBeReachedFromAlias(analysis, fa.getReceiver(), seOnlyExpr);
+  }
+
+  /**
    * Returns true if the object that {@code receiver} denotes might be the same object as {@code
    * seOnlyExpr}, or might be reached from such an object through final instance fields. For
    * example, if {@code inner} is a final field, then {@code b.inner} might be reached from {@code

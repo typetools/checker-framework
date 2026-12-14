@@ -2429,7 +2429,18 @@ public abstract class CFAbstractTransfer<
       }
       if (!fa.isFinal()) {
         for (JavaExpression seOnlyExpr : sideEffectsOnlyWrites) {
-          if ((seOnlyExpr instanceof FieldAccess seOnlyField && mayBeSameField(seOnlyField, fa))
+          if ((seOnlyExpr instanceof FieldAccess || seOnlyExpr instanceof ArrayAccess)
+              && analysis.designatesSideEffectedObject(seOnlyExpr)) {
+            // The annotation lists an object that the call passes as a field or an array element,
+            // as `holder.box` is for `#1` at a call `m(holder.box)`.  The call might write a field
+            // of that object, but it does not reassign `holder.box`.  (Whether the call changes
+            // the abstract value of the object that `fa` denotes is a separate question; see
+            // `mayChange`.)
+            if (CFAbstractStore.sideEffectedObjectMayContainField(analysis, fa, seOnlyExpr)) {
+              return true;
+            }
+          } else if ((seOnlyExpr instanceof FieldAccess seOnlyField
+                  && mayBeSameField(seOnlyField, fa))
               || CFAbstractStore.sideEffectsOnlyMayChangeValue(
                   analysis, fa, Collections.singletonList(seOnlyExpr))) {
             return true;

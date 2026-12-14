@@ -108,6 +108,19 @@ public class SideEffectsOnlyWholeObjectAlias {
     }
   }
 
+  static class NullableBoxHolder {
+    @Nullable Box box;
+  }
+
+  // The call might modify the object that `q.box` refers to, but it does not reassign `q.box` or
+  // `p.box`, even if `p` is `q`.  No object is both a NullableBoxHolder and a Box.
+  void fieldHoldingSideEffectedObjectInComparison(
+      NullableBoxHolder p, NullableBoxHolder q, Object witness) {
+    if (p.box == clearNullableAndGet(q.box, witness)) {
+      p.box.toString();
+    }
+  }
+
   // `boxes[0]` might be `a`.
   void fieldOfAliasPassedAsElement(Box a, Box[] boxes) {
     if (a.item != null) {
