@@ -90,10 +90,10 @@ public class TypeVariableSubtypeOfIgnoredPosition {
     return s;
   }
 
-  // Both components of the upper bound of H are subtypes of IHolder2.  Inference accepts H as a
-  // subtype of IHolder2<B, @Nullable String> because the second component is one, though the first
-  // component is not.  (Because IHolder2 is an interface, the type hierarchy compares only the
-  // primary annotations of each component, so it accepts H whatever the type arguments are.)
+  // Both components of the upper bound of H are subtypes of IHolder2, with different type
+  // arguments.  Inference accepts H as a subtype of IHolder2<B, @Nullable String>.  Because IHolder2
+  // is an interface, the type hierarchy and inference compare only the primary annotations of each
+  // component, so neither component's type arguments can make the comparison fail.
   static <U extends @Nullable Object, H extends NonNullIHolder2<U> & NullableIHolder2<U>>
       void testIntersectionTwoMatchingComponents(
           Box<@NonNull U> nonNullU, @Nullable U nble, H nullableH) {
