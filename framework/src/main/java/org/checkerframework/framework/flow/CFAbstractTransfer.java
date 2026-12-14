@@ -1042,7 +1042,8 @@ public abstract class CFAbstractTransfer<
    * because the object that it returns might be one that the later call modifies. A write that only
    * reassigns a variable, field, or array element that the operand reads does not matter, because
    * it does not change the object that the operand evaluated to. Nor does a call that side-effects
-   * only fields or array elements of primitive type of objects that cannot be that object (see
+   * only fields or array elements of primitive or immutable type of objects that cannot be that
+   * object (see
    * {@link WrittenLocations#mayModifyObject}).
    *
    * @param node an operand of a comparison, possibly an assignment
@@ -1100,7 +1101,8 @@ public abstract class CFAbstractTransfer<
    * such as the right operand of the comparison if {@code node} is in its left operand; and, if
    * {@code node} is not an assignment, the code in the subexpressions of {@code node}, such as the
    * call to {@code f()} in {@code i + f()} or {@code a[f()]}, except the qualifier of a static
-   * field access, which is evaluated before the field is read. The writes that a candidate performs
+   * field access or static method call, which is evaluated before the field or method reads
+   * anything. The writes that a candidate performs
    * itself, such as those of the call in {@code x.g()}, precede its value. So the result omits a
    * candidate that is {@code node} or the rhs of the innermost assignment because of them only if
    * they might write a variable, field, or array element that an operand of the candidate reads, as
@@ -1240,14 +1242,22 @@ public abstract class CFAbstractTransfer<
           // If `node` is not an assignment, it is the only candidate, and its subexpressions might
           // write a location after it is read, as in `i + f()` or `a[f()]` where `f()` writes `i`
           // or `a`. Scanning all the subexpressions also includes writes that precede the reads,
-          // which is conservative. A static field access is an exception: its only subexpression
-          // is its qualifier, such as `qualify()` in `qualify().f`, which is evaluated before the
-          // field is read and which `expr` (`C.f`) does not contain, so its writes do not matter.
+          // which is conservative. A static field access or static method call is an exception:
+          // its qualifier, such as `qualify()` in `qualify().f` or `qualify().get()`, is evaluated
+          // before the field or method reads anything, and `expr` (`C.f` or `C.get()`) does not
+          // contain it, so its writes do not matter. The arguments of a static method call do.
           Tree tree = node.getTree();
           if (!(node instanceof AssignmentNode)
               && tree != null
               && !(expr instanceof FieldAccess fa && fa.isStatic())) {
-            tree.accept(locationsWrittenUntilComparison, null);
+            MethodInvocationTree staticCall = staticMethodInvocation(expr, tree);
+            if (staticCall != null) {
+              for (ExpressionTree argument : staticCall.getArguments()) {
+                locationsWrittenUntilComparison.scan(argument, null);
+              }
+            } else {
+              tree.accept(locationsWrittenUntilComparison, null);
+            }
             ownWrites.addOwnWrites(tree);
           }
         }
@@ -1282,6 +1292,30 @@ public abstract class CFAbstractTransfer<
     return CFAbstractStore.canInsertJavaExpression(expr)
         || ((expr instanceof UnaryOperation || expr instanceof BinaryOperation)
             && !expr.containsUnknown());
+  }
+
+  /**
+   * Returns the given tree if it is an invocation of a static method and {@code expr}, its
+   * expression, is a call to that method; otherwise returns null. The qualifier of such an
+   * invocation, such as {@code qualify()} in {@code qualify().get()}, is evaluated before the
+   * method reads anything, and {@code expr} ({@code C.get()}) does not contain it.
+   *
+   * @param expr the expression for {@code tree}
+   * @param tree a tree
+   * @return {@code tree} if it is an invocation of a static method that {@code expr} represents,
+   *     or null
+   */
+  private static @Nullable MethodInvocationTree staticMethodInvocation(
+      JavaExpression expr, Tree tree) {
+    if (expr instanceof MethodCall mc
+        && ElementUtils.isStatic(mc.getElement())
+        && tree instanceof MethodInvocationTree methodInvocationTree
+        // `expr` might instead be an implicit conversion of `tree`, such as a call to a boxing
+        // method.
+        && mc.getElement().equals(TreeUtils.elementFromUse(methodInvocationTree))) {
+      return methodInvocationTree;
+    }
+    return null;
   }
 
   /**
@@ -1393,17 +1427,29 @@ public abstract class CFAbstractTransfer<
       rhsTree = TreeUtils.withoutParens(rhsTree);
     }
     // The writes that `rhs` itself performs, such as those of the call in `y = echo(x)`, and, if
-    // `rhs` is a static field access, the writes of its qualifier, such as `qualify()` in `y =
-    // qualify().f`. As in `computeNodesWithValueOf()`, they precede the value of `rhs`, so they
-    // matter for `rhs` only if they change an operand of `rhs` (see
-    // `WrittenLocations.operandMayChange()`). But they follow the evaluation of the receivers and
-    // indices of the targets, so they are added to `written` before the targets are checked.
+    // `rhs` is a static field access or static method call, the writes of its qualifier, such as
+    // `qualify()` in `y = qualify().f` or `y = qualify().get()`. As in `computeNodesWithValueOf()`,
+    // they precede the value of `rhs`, so they matter for `rhs` only if they change an operand of
+    // `rhs` (see `WrittenLocations.operandMayChange()`). But they follow the evaluation of the
+    // receivers and indices of the targets, so they are added to `written` before the targets are
+    // checked.
     WrittenLocations rhsOwnWrites = new WrittenLocations();
-    boolean rhsIsStaticFieldAccess =
-        JavaExpression.fromNode(rhs) instanceof FieldAccess fa && fa.isStatic();
+    JavaExpression rhsExpr = JavaExpression.fromNode(rhs);
+    boolean rhsIsStaticFieldAccess = rhsExpr instanceof FieldAccess fa && fa.isStatic();
+    MethodInvocationTree rhsStaticCall =
+        rhsTree == null ? null : staticMethodInvocation(rhsExpr, rhsTree);
     if (rhsTree != null) {
       // Adds the writes of the subexpressions of `rhsTree`, but not its own writes.
-      rhsTree.accept(rhsIsStaticFieldAccess ? rhsOwnWrites : written, null);
+      if (rhsStaticCall != null) {
+        // The qualifier is evaluated before the arguments, so its writes might change an argument
+        // only as `rhsOwnWrites` accounts for.
+        rhsOwnWrites.scan(rhsStaticCall.getMethodSelect(), null);
+        for (ExpressionTree argument : rhsStaticCall.getArguments()) {
+          written.scan(argument, null);
+        }
+      } else {
+        rhsTree.accept(rhsIsStaticFieldAccess ? rhsOwnWrites : written, null);
+      }
       rhsOwnWrites.addOwnWrites(rhsTree);
     }
     // The string conversion of a `+=` in `chain` (which calls `toString()`) happens after `rhs` is
@@ -1425,7 +1471,7 @@ public abstract class CFAbstractTransfer<
       resultSize++;
     }
     if (rhsTree != null) {
-      if (rhsIsStaticFieldAccess) {
+      if (rhsIsStaticFieldAccess || rhsStaticCall != null) {
         written.scan(rhsTree, null);
       } else {
         written.addOwnWrites(rhsTree);
@@ -1840,11 +1886,15 @@ public abstract class CFAbstractTransfer<
      * {@code @SideEffectsOnly} annotation lists, viewpoint-adapted to the call) might modify the
      * object that {@code operand} denotes. Such a call might modify the object that {@code
      * seOnlyExpr} denotes, and every object reached through it, so this method returns true unless
-     * {@code seOnlyExpr} is an access of a field or array element of primitive type, or is the null
-     * literal (as when the annotation lists a formal parameter and the call passes {@code null}),
-     * which denotes no object. Writing a location of primitive type modifies only the object that
-     * holds it: no object for a static field, the receiver for an instance field, and the array for
-     * an array element.
+     * {@code seOnlyExpr} is an access of a field or array element of primitive type or of an
+     * immutable type such as {@code Integer} or {@code String} (see {@link #mayBeMutable}), or is
+     * the null literal (as when the annotation lists a formal parameter and the call passes {@code
+     * null}), which denotes no object. Writing a location of primitive type modifies only the
+     * object that holds it: no object for a static field, the receiver for an instance field, and
+     * the array for an array element. So does writing a location of immutable type, because the
+     * call cannot modify the object that the location holds. The values of a type variable such as
+     * {@code T extends Integer} are boxed primitives, which are immutable (see {@link
+     * TypesUtils#isUnboxable}).
      *
      * @param seOnlyExpr an expression that a call might side-effect
      * @param operand an expression whose value is an object
@@ -1852,9 +1902,11 @@ public abstract class CFAbstractTransfer<
      *     {@code operand} denotes
      */
     private boolean sideEffectsOnlyMayModify(JavaExpression seOnlyExpr, JavaExpression operand) {
-      if (seOnlyExpr.getType().getKind() == TypeKind.NULL) {
+      TypeMirror seOnlyType = seOnlyExpr.getType();
+      if (seOnlyType.getKind() == TypeKind.NULL) {
         return false;
-      } else if (!seOnlyExpr.getType().getKind().isPrimitive()) {
+      } else if (mayBeMutable(seOnlyType)
+          && !TypesUtils.isUnboxable(seOnlyType, analysis.getTypes())) {
         return true;
       } else if (seOnlyExpr instanceof FieldAccess fa) {
         return !fa.isStatic() && analysis.canAlias(fa.getReceiver(), operand);
