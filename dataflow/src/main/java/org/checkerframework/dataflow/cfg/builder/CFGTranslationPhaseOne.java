@@ -1944,8 +1944,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
       // The iterator is null only if iterator() returned null, and in that case the first call to
       // hasNext() throws NullPointerException.  Later calls cannot throw NullPointerException, but
-      // treating every call as possibly throwing it loses no precision:  every call already has a
-      // RuntimeException edge, which subsumes the NullPointerException edge.
+      // the CFG has a single node for every call to hasNext(), so it treats every call as possibly
+      // throwing it.  That loses no precision in the stores that dataflow analysis computes:
+      // every call already has a RuntimeException edge, whose store is the same.  A client that
+      // examines the exception types of edges, such as the Resource Leak Checker when its
+      // -AresourceLeakIgnoredExceptions option does not ignore NullPointerException, sees the
+      // NullPointerException edge of a later call too, which over-approximates.
       extendWithArtificialCall(hasNextCall, iteratorReceiverNode, NullReceiver.THROWS);
       extendWithExtendedNode(new ConditionalJump(loopEntry, loopExit));
 
