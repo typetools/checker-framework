@@ -1,0 +1,6 @@
+BoxingNarrowingFoundType.java:7: error: [assignment] incompatible types in assignment.
+    @IntVal(2) Byte b = 1;
+                        ^
+  found   : @IntVal(1) Byte
+  required: @IntVal(2L) Byte
+1 error
