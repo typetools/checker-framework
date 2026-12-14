@@ -259,6 +259,39 @@ public class TryWithResourcesSelfSuppression {
     }
   }
 
+  // Like selfSuppressionOnlyForTypesThatCloseThrows, but the exceptions pass through an inner
+  // finally block before they reach the synthetic finally block.  The inner finally block gives a
+  // MyException and an OtherException different copies, so that their stores do not merge before
+  // the synthetic finally block separates them.
+  void selfSuppressionOnlyForTypesThatCloseThrowsThroughInnerFinally(
+      ResourceThrowingMyException r, MyException ex, OtherException other, boolean b) {
+    @Nullable Object o = "";
+    try {
+      try {
+        try (r) {
+          try {
+            try {
+              if (b) {
+                throw ex;
+              }
+              o = null;
+              throw other;
+            } finally {
+              log();
+            }
+          } catch (RuntimeException | Error e) {
+            o = "";
+            return;
+          }
+        }
+      } catch (MyException | OtherException e) {
+        o = "";
+      }
+    } catch (IllegalArgumentException e) {
+      o.toString();
+    }
+  }
+
   void mightThrow() throws IOException {}
 
   void log() {}
