@@ -185,6 +185,19 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  // The cast to `float` might round `n` up, and `d` holds the rounded value.  If `n` is 67108870 and
+  // `a.length` is 67108871, then `d` is 67108872.0.
+  void greaterThanCastToFloatInDoubleVariable(int[] a, @LTLengthOf("#1") int n, int i) {
+    double d = (float) n;
+    // :: error: (assignment)
+    @LTLengthOf("a") double copy = d;
+    double e;
+    if (d > (e = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
   // `limit > i` does not imply `limit >= i + 1` if `limit` is fractional.  If `n` is 9, `limit` is
   // 9.5, `i` is 9, and `a.length` is 10, then `limit > i` is true, but `i + 1` is not less than
   // `a.length`.

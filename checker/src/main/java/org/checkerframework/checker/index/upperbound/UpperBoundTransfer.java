@@ -231,9 +231,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * then after {@code float f = n}, {@code f} is 67108872.0f. A later conversion to {@code double},
    * as in {@code double d = f}, would otherwise carry the invalid bound to a variable that {@link
    * #mightBeRoundedToFloat} cannot recognize. A literal qualifier is kept, because {@link
-   * UpperBoundAnnotatedTypeFactory#getWidenedAnnotations} discards it if rounding changes it.
+   * UpperBoundAnnotatedTypeFactory#getWidenedAnnotations} discards it if rounding changes it. The
+   * same holds for an assignment to a {@code double} of a {@code float} that might have been
+   * rounded, as in {@code double d = (float) n} (see {@link #mayRoundAssignedValue}).
    *
-   * @param node an assignment whose target has type {@code float} or {@code Float}
+   * @param node an assignment whose target has type {@code float} or {@code Float}, or {@code
+   *     double} or {@code Double}
    * @param result the result of the transfer function for {@code node}
    * @return {@code result}, without the bound of the assigned value
    */
@@ -263,15 +266,55 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * float} that the assignment does not change (see {@link #isUnroundedFloat}) or is converted
    * exactly (see {@link #isExactConversionToFloat}).
    *
+   * <p>Also returns true if the assignment stores into a {@code double} a {@code float} value whose
+   * bound might not hold for it, which a conversion widens to {@code double}, as in {@code double d
+   * = (float) n}. The explicit cast keeps the bound of {@code n}, but it might round {@code n} up.
+   * The {@code double} {@code d} holds the rounded value, and a later comparison of {@code d}
+   * cannot recognize that it was rounded (see {@link #mightBeRoundedToFloat}).
+   *
    * @param node an assignment
-   * @return true if {@code node} stores into a {@code float} a value that might have been rounded
+   * @return true if {@code node} stores into a {@code float} or {@code double} a value that might
+   *     have been rounded to {@code float}
    */
   private static boolean mayRoundAssignedValue(AssignmentNode node) {
-    if (TypeKindUtils.primitiveOrBoxedToTypeKind(node.getTarget().getType()) != TypeKind.FLOAT) {
+    TypeKind targetKind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getTarget().getType());
+    Node rhs = node.getExpression();
+    if (targetKind == TypeKind.DOUBLE) {
+      Node floatValue = floatValueWidenedToDouble(rhs);
+      return floatValue != null
+          && !isUnroundedFloat(floatValue)
+          && !isExactConversionToFloat(floatValue);
+    }
+    if (targetKind != TypeKind.FLOAT) {
       return false;
     }
-    Node rhs = node.getExpression();
     return !isUnroundedFloat(rhs) && !isExactConversionToFloat(rhs);
+  }
+
+  /**
+   * Returns the {@code float} value that the given value, of type {@code double}, converts, looking
+   * through widening and narrowing conversions and casts; or null if there is none. For example,
+   * returns {@code (float) n} for the widening of {@code (float) n} to {@code double}.
+   *
+   * @param rhs the right-hand side of an assignment to a {@code double}
+   * @return the {@code float} value that {@code rhs} converts, or null if there is none
+   */
+  private static @Nullable Node floatValueWidenedToDouble(Node rhs) {
+    Node node = rhs;
+    while (true) {
+      if (TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType()) == TypeKind.FLOAT) {
+        return node;
+      }
+      if (node instanceof WideningConversionNode widening) {
+        node = widening.getOperand();
+      } else if (node instanceof NarrowingConversionNode narrowing) {
+        node = narrowing.getOperand();
+      } else if (node instanceof TypeCastNode cast) {
+        node = cast.getOperand();
+      } else {
+        return null;
+      }
+    }
   }
 
   /**
