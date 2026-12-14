@@ -114,6 +114,10 @@ public class TypeVariableSubtypeOfIgnoredPosition {
   // it by every component of the bound of H, not only by the first one.
   static <U extends @Nullable Object, H extends NonNullIHolder2<U> & NullableIHolder2<U>>
       void testArrayOfIntersection(Box<@NonNull U> nonNullU, @Nullable U nble, H[] hs) {
+    // TODO: This is a false positive.  Before inference compares any proper types, it reduces the
+    // constraint H <: IHolder2<B, @Nullable String> by viewing H as an IHolder2 through the first
+    // bound of H, which makes B @NonNull U; but B is also a supertype of @Nullable U, from `nble`.
+    // :: error: (type.arguments.not.inferred)
     takeIHolder2Array(nonNullU, nble, hs);
     iHolder2Array(nonNullU, nble, hs);
   }
