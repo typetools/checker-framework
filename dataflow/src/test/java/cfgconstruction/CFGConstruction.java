@@ -482,9 +482,9 @@ public class CFGConstruction {
    *
    * <p>The analysis is a live-variable analysis of method {@code backwardStoreAlongSeveralLabels},
    * which ignores each label of an edge from the call of {@code mightThrow()} to the catch block
-   * except the last one that {@link ExceptionBlock#getExceptionalSuccessors} lists. Variable {@code
-   * y}, which the catch block reads, must be live before the call. A second analysis ignores every
-   * label of those edges; then no variable is live before the call.
+   * except one. Each label is retained in turn. Variable {@code y}, which the catch block reads,
+   * must be live before the call. A final analysis ignores every label of those edges; then no
+   * variable is live before the call.
    *
    * @param inputFile the file that contains class {@code clazz}
    * @param clazz the name of the class that declares {@code backwardStoreAlongSeveralLabels}
@@ -506,20 +506,26 @@ public class CFGConstruction {
     if (labels.size() < 2) {
       throw new Error("Expected at least 2 edges from mightThrow() to the catch block: " + labels);
     }
-    Set<String> ignoredLabels = new HashSet<>(labels.subList(0, labels.size() - 1));
-    LiveVarStore store = liveVariablesBeforeMightThrow(inputFile, clazz, methodName, ignoredLabels);
-    if (store == null || !store.toString().equals("[y]")) {
-      throw new Error(
-          "Expected y to be live before the call of mightThrow(), when the analysis ignores "
-              + ignoredLabels
-              + ", found "
-              + store);
+    // Retain each label in turn, so that the test fails if the analysis examines only some of the
+    // labels, such as the last one.
+    for (String retainedLabel : labels) {
+      Set<String> ignoredLabels = new HashSet<>(labels);
+      ignoredLabels.remove(retainedLabel);
+      LiveVarStore store =
+          liveVariablesBeforeMightThrow(inputFile, clazz, methodName, ignoredLabels);
+      if (store == null || !store.toString().equals("[y]")) {
+        throw new Error(
+            "Expected y to be live before the call of mightThrow(), when the analysis ignores "
+                + ignoredLabels
+                + ", found "
+                + store);
+      }
     }
 
     // If the analysis ignores every label, then it does not propagate the store along the edges,
     // and y is not live before the call.
     Set<String> allLabels = new HashSet<>(labels);
-    store = liveVariablesBeforeMightThrow(inputFile, clazz, methodName, allLabels);
+    LiveVarStore store = liveVariablesBeforeMightThrow(inputFile, clazz, methodName, allLabels);
     if (store == null || !store.toString().equals("[]")) {
       throw new Error(
           "Expected no variable to be live before the call of mightThrow(), when the analysis"
