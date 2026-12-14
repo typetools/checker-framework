@@ -64,6 +64,7 @@ import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.ValueLiteral;
 import org.checkerframework.dataflow.expression.ViewpointAdaptJavaExpression;
 import org.checkerframework.framework.flow.CFAbstractStore;
@@ -788,6 +789,31 @@ public class NullnessTransfer
   }
 
   /**
+   * Returns true if the given expression refers to an enclosing instance of the given class, as
+   * {@code Outer.this} or an unqualified field of an outer class does, in the body of a method of
+   * an inner class. Such an expression is a {@link ThisReference} whose type is not the class.
+   *
+   * @param expr an expression, parsed in the scope of a method of {@code thisClass}
+   * @param thisClass the class whose instance {@code this} denotes in {@code expr}, or null if it
+   *     is not known, in which case every {@link ThisReference} is treated as an enclosing instance
+   * @return true if {@code expr} refers to an enclosing instance of {@code thisClass}
+   */
+  private static boolean containsEnclosingInstance(
+      JavaExpression expr, @Nullable TypeElement thisClass) {
+    boolean[] result = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitThisReference(ThisReference thisExpr, Void unused) {
+        if (thisClass == null || !thisClass.equals(TypesUtils.getTypeElement(thisExpr.getType()))) {
+          result[0] = true;
+        }
+        return super.visitThisReference(thisExpr, unused);
+      }
+    }.scan(expr, null);
+    return result[0];
+  }
+
+  /**
    * Returns the index of the given array access, if it is a literal.
    *
    * @param arrayAccess an array access
@@ -816,7 +842,8 @@ public class NullnessTransfer
    * side-effect-free. An explicit invocation of a method annotated {@link
    * org.checkerframework.dataflow.qual.SideEffectsOnly} is handled as the store handles it: it
    * might reassign the receiver only if modifying one of the expressions that the annotation lists
-   * might change the receiver.
+   * might change the receiver. An assignment to a non-local variable is handled likewise, as if
+   * the annotation listed the variable.
    *
    * <p>Matching a record pattern, as in {@code o instanceof R(int i)}, implicitly invokes the
    * record's component accessors. Likewise, string conversion (including that of the detail message
@@ -1009,6 +1036,12 @@ public class NullnessTransfer
                   // No expression at the call site denotes a call such as `super.m()`.
                   return null;
                 }
+                if (containsEnclosingInstance(
+                    atDeclaration, ElementUtils.enclosingTypeElement(entry.getKey()))) {
+                  // Viewpoint adaptation would replace an enclosing instance, such as
+                  // `Outer.this`, by the implicit receiver, which is not that instance.
+                  return null;
+                }
                 JavaExpression atCallSite =
                     ViewpointAdaptJavaExpression.viewpointAdapt(atDeclaration, implicitReceiver);
                 if (atCallSite.containsUnknown()) {
@@ -1122,7 +1155,13 @@ public class NullnessTransfer
           }
 
           /*
-           * Returns true if assigning the given variable might reassign the receiver.
+           * Returns true if assigning the given variable might reassign the receiver.  An
+           * assignment to a non-local variable might reassign a receiver that is assignable by
+           * other code, unless the store shows that it cannot:  assigning the variable modifies
+           * it, as a method annotated {@code @SideEffectsOnly} with the variable might, so it is
+           * handled as such a method is.  For example, assigning {@code this.count} cannot
+           * reassign {@code this.f}, but assigning {@code other.f} can, because {@code other}
+           * might be {@code this}.
            *
            * @param variable the left-hand side of an assignment
            * @return true if assigning {@code variable} might reassign the receiver
@@ -1132,7 +1171,12 @@ public class NullnessTransfer
             if (receiverExpr.containsSyntacticEqualJavaExpression(assigned)) {
               return true;
             }
-            return receiverMayChangeByOtherCode && !(assigned instanceof LocalVariable);
+            if (!receiverMayChangeByOtherCode || assigned instanceof LocalVariable) {
+              return false;
+            }
+            return assigned.containsUnknown()
+                || !seOnlyExpressionsCannotChangeReceiver(
+                    List.of(JavaExpression.superToThis(assigned)));
           }
 
           /*
@@ -1262,7 +1306,9 @@ public class NullnessTransfer
            * is conservative.  Returns an empty list if the erasure has no type element, as for an
            * array type.
            *
-           * <p>For a type variable, uses its upper bound.  For an intersection type, such as the
+           * <p>For a type variable, uses its upper bound.  For a union type, such as the type of a
+           * multi-catch parameter, uses the least upper bound of its alternatives, whose members
+           * are those of the union type (JLS 14.20).  For an intersection type, such as the
            * bound of {@code T extends Base & PureClose}, returns the methods of every component
            * (rather than only those of the erasure, which is the first component), omitting each
            * method that a method of another component overrides or {@linkplain
@@ -1275,6 +1321,10 @@ public class NullnessTransfer
           private List<ExecutableElement> noArgMethods(TypeMirror type, String name) {
             if (type.getKind() == TypeKind.TYPEVAR) {
               return noArgMethods(((TypeVariable) type).getUpperBound(), name);
+            }
+            if (type.getKind() == TypeKind.UNION) {
+              // The least upper bound of the alternatives, which might be an intersection type.
+              return noArgMethods(TypesUtils.upperBoundForMemberLookup(type), name);
             }
             Elements elements = nullnessTypeFactory.getElementUtils();
             // Maps each candidate method to the type element of a type that has it as a member.
