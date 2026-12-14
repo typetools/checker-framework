@@ -3685,13 +3685,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     //
     // Until the budget is used up, two types also get different copies if the predicate
     // `getCopyDiscriminator()` of `exceptionalFinallyFrame` differs on them, because then the
-    // copies themselves have different edges.  The predicate of an enclosing finally block does
-    // not separate the copies of this finally block:  the enclosing frame gives each type its own
-    // label, so it still puts two types on which its predicate differs in different copies of its
-    // own finally block.  Sharing a copy of this finally block merges the stores of the two types,
-    // which loses precision only on the edges by which the enclosing copies differ, such as the
-    // IllegalArgumentException edge of the synthetic finally block of a try-with-resources
-    // statement.
+    // copies themselves have different edges.  Likewise, two types get different copies if the
+    // predicate of an enclosing finally block that they reach differs on them.  The enclosing frame
+    // gives each type its own label, so it would put the two types in different copies of its own
+    // finally block anyway, but if they shared a copy of this finally block, then the store on the
+    // edges by which the enclosing copies differ, such as the IllegalArgumentException edge of the
+    // synthetic finally block of a try-with-resources statement, would merge in the store of the
+    // other type.
     //
     // The number of copies grows exponentially with the depth of the nesting of finally blocks in
     // finally blocks.  To bound that growth, once the copies beyond the first copy for each finally
@@ -3854,8 +3854,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Returns the types of the exceptions that reach the given frame, grouped by where a
    * finally-block copy rethrows them. Two types are in the same group if and only if {@link
-   * TryStack#possibleLabelsPastFinally} returns the same set of labels for each of them and {@link
-   * TryFinallyFrame#getCopyDiscriminator} of {@code frame} returns the same value for each of them.
+   * TryStack#possibleLabelsPastFinally} returns the same set of labels for each of them, {@link
+   * TryFinallyFrame#getCopyDiscriminator} of {@code frame} returns the same value for each of them,
+   * and {@link TryStack#copyDiscriminatorsPastFinally} returns the same values for each of them.
    *
    * @param frame a frame for a finally block, which the CFG builder has popped from the try stack
    * @return the groups, in a deterministic order; the copy-entry label of each type is its label in
@@ -3867,7 +3868,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       TypeMirror type = entry.getKey();
       List<Object> key =
           List.of(
-              tryStack.possibleLabelsPastFinally(type), frame.getCopyDiscriminator().test(type));
+              tryStack.possibleLabelsPastFinally(type),
+              frame.getCopyDiscriminator().test(type),
+              tryStack.copyDiscriminatorsPastFinally(type));
       groups.computeIfAbsent(key, k -> new RethrowGroup()).add(type, entry.getValue());
     }
     return groups.values();
