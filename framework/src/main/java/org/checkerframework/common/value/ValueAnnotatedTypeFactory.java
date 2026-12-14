@@ -1019,11 +1019,12 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * value of each value in the range. An annotation whose values are all represented exactly is
    * returned unchanged.
    *
-   * @param exprAnno an annotation of a value that a cast converts
-   * @param exprType the type of the value that the cast converts
+   * @param exprAnno an annotation of a value that a cast or a widening conversion converts
+   * @param exprType the type of the value that the cast or conversion converts
    * @return an annotation for the run-time values of the expression
    */
-  private AnnotationMirror roundToFloat(AnnotationMirror exprAnno, TypeMirror exprType) {
+  /*package-private*/ AnnotationMirror roundToFloat(
+      AnnotationMirror exprAnno, TypeMirror exprType) {
     if (TypeKindUtils.primitiveOrBoxedToTypeKind(exprType) != TypeKind.FLOAT) {
       return exprAnno;
     }

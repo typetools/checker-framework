@@ -1,3 +1,4 @@
+import org.checkerframework.common.value.qual.ArrayLenRange;
 import org.checkerframework.common.value.qual.DoubleVal;
 import org.checkerframework.common.value.qual.IntRange;
 import org.checkerframework.common.value.qual.IntVal;
@@ -175,6 +176,31 @@ public class WidenedComparisonOperand {
       // `f` is 16777216f, so this branch is reachable.
       // :: error: (assignment)
       @DoubleVal(0) float wrong = f;
+    }
+  }
+
+  void doubleVariableFromCastToFloat(
+      @IntRange(from = 16777217, to = 16777300) int i,
+      int @ArrayLenRange(from = 0, to = 16777216) [] a) {
+    // If `i` is 16777217, then `(float) i` is 16777216f, and so is `d`.
+    double d = (float) i;
+    if (d == (double) a.length) {
+      // If `i` is 16777217, then `d` is 16777216.0, so this branch is reachable.
+      // :: error: (assignment)
+      @DoubleVal(0) double wrong = d;
+    }
+  }
+
+  void nestedAssignmentThatRounds(@IntRange(from = 16777217, to = 16777300) int i) {
+    float f;
+    double d;
+    if ((d = (f = i)) == 16777216.0) {
+      // If `i` is 16777217, then `f` is 16777216f and `d` is 16777216.0, so this branch is
+      // reachable.
+      // :: error: (assignment)
+      @DoubleVal(0) double wrongD = d;
+      // :: error: (assignment)
+      @DoubleVal(0) float wrongF = f;
     }
   }
 
