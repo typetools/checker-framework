@@ -340,9 +340,11 @@ public abstract class CFAbstractAnalysis<
    * that is neither, as {@code holder.box} is for {@code #1} at a call {@code m(holder.box)}.
    *
    * <p>A call might modify every object that is reached through an expression that it side-effects,
-   * whether that expression designates an object or a location. But a call that side-effects an
-   * object might also modify the object through other references to it, whereas a call that
-   * side-effects a location reassigns only that location.
+   * whether that expression designates an object or a location, including through other references
+   * to such an object. But only a call that side-effects a location might reassign that location. A
+   * call that side-effects an object, such as {@code m(holder.box)} for {@code #1}, does not
+   * reassign the location that holds the object, such as {@code holder.box}, unless it reaches that
+   * location through the object.
    *
    * @param seOnlyExpr an element of a result of {@link #getSideEffectsOnlyExpressions}
    * @return true if {@code seOnlyExpr} designates an object rather than a location
@@ -464,7 +466,7 @@ public abstract class CFAbstractAnalysis<
                     || atDeclaration instanceof ArrayAccess)) {
               // The annotation lists an object, such as `#1` or `this`, that the call passes as a
               // field or an array element, such as `holder.box`.  The call might modify that
-              // object, not merely reassign the location that holds it.
+              // object, but it does not reassign the location that holds it.
               sideEffectedObjectAccesses.add(exprJe);
             }
             seOnlyExpressions.add(exprJe);

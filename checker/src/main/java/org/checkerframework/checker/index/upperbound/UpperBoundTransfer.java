@@ -8,6 +8,8 @@ import java.util.Collections;
 import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.index.IndexAbstractTransfer;
@@ -54,6 +56,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
+import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeKindUtils;
 import org.checkerframework.javacutil.TypesUtils;
@@ -184,7 +187,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     // null if right-hand-side is not an array creation expression
     ArrayCreationNode acNode = (expNodeSansCast instanceof ArrayCreationNode acn2) ? acn2 : null;
 
-    if (acNode != null) {
+    // If the right-hand side might change which array the target's expression denotes, as
+    // `h = other` does in `h.a = new int[i][(h = other).n]`, then the dimension says nothing about
+    // the length of the array that the expression denotes afterward.
+    if (acNode != null && !targetMayDenoteDifferentLocation(node)) {
       // Right-hand side of assignment is an array creation expression
       List<Node> nodeList = acNode.getDimensions();
       if (nodeList.isEmpty()) {
@@ -253,9 +259,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Returns true if the given assignment stores into a {@code float} (or {@code Float}) a value
    * whose bound might not hold for the stored value, because a conversion to {@code float} might
-   * have rounded it (see {@link #discardBoundOfFloat}). Returns false if the value is read from a
-   * {@code float} location (see {@link #readsFloatLocation}) or is converted exactly (see {@link
-   * #isExactConversionToFloat}).
+   * have rounded it (see {@link #discardBoundOfFloat}). Returns false if the value is a {@code
+   * float} that the assignment does not change (see {@link #isUnroundedFloat}) or is converted
+   * exactly (see {@link #isExactConversionToFloat}).
    *
    * @param node an assignment
    * @return true if {@code node} stores into a {@code float} a value that might have been rounded
@@ -265,7 +271,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       return false;
     }
     Node rhs = node.getExpression();
-    return !readsFloatLocation(rhs) && !isExactConversionToFloat(rhs);
+    return !isUnroundedFloat(rhs) && !isExactConversionToFloat(rhs);
   }
 
   /**
@@ -295,26 +301,63 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Returns true if {@code rhs}, the right-hand side of an assignment, reads a local variable,
-   * field, or array element of type {@code float}, possibly through assignments, as in {@code copy
-   * = bounded} or {@code copy = (g = bounded)}. Storing such a value into a {@code float} performs
-   * no conversion, so it does not round the value, and the value's bound holds for the target. By
-   * contrast, a conversion, a {@code float} arithmetic operation, or a call whose result has a
-   * polymorphic qualifier might give the value the bound of an integral value that rounding made
-   * greater.
+   * Returns true if the given node, the right-hand side of an assignment to a {@code float} or
+   * {@code Float}, is a {@code float} or {@code Float} whose type the Upper Bound Checker does not
+   * take from an unrounded value. Then the assignment does not change the value, so {@link
+   * #discardBoundOfFloat} need not discard its bound. That is the case for a read of a variable,
+   * field, or array element of type {@code float} or {@code Float}, for an assignment to one, and
+   * for an unboxing or boxing of such a value, possibly cast to {@code float} or {@code Float}.
+   * Their types are the declared or refined types of {@code float} locations. It is not the case
+   * for other {@code float} expressions, such as {@code b ? n : 0f} for an {@code int} {@code n},
+   * which rounds {@code n} but might have its type.
    *
-   * @param rhs the right-hand side of an assignment
-   * @return true if {@code rhs} reads a {@code float} local variable, field, or array element
+   * @param rhs the right-hand side of an assignment to a {@code float} or {@code Float}
+   * @return true if the value of {@code rhs} is a {@code float} whose type does not come from an
+   *     unrounded value
    */
-  private static boolean readsFloatLocation(Node rhs) {
+  private static boolean isUnroundedFloat(Node rhs) {
     Node node = rhs;
-    while (node instanceof AssignmentNode assignment) {
-      node = assignment.getExpression();
-    }
-    return (node instanceof LocalVariableNode
+    while (true) {
+      if (TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType()) != TypeKind.FLOAT) {
+        return false;
+      }
+      if (node instanceof TypeCastNode cast) {
+        node = cast.getOperand();
+      } else if (node instanceof MethodInvocationNode invocation
+          && isFloatBoxingOrUnboxing(invocation)) {
+        List<Node> arguments = invocation.getArguments();
+        node = arguments.isEmpty() ? invocation.getTarget().getReceiver() : arguments.get(0);
+      } else {
+        return node instanceof LocalVariableNode
             || node instanceof FieldAccessNode
-            || node instanceof ArrayAccessNode)
-        && node.getType().getKind() == TypeKind.FLOAT;
+            || node instanceof ArrayAccessNode
+            || node instanceof AssignmentNode;
+      }
+    }
+  }
+
+  /**
+   * Returns true if the given method invocation is a call to {@code Float.floatValue()} or {@code
+   * Float.valueOf(float)}, which unbox or box a {@code float} without changing it.
+   *
+   * @param invocation a method invocation
+   * @return true if {@code invocation} unboxes or boxes a {@code float}
+   */
+  private static boolean isFloatBoxingOrUnboxing(MethodInvocationNode invocation) {
+    ExecutableElement method = invocation.getTarget().getMethod();
+    TypeElement enclosingType = ElementUtils.enclosingTypeElement(method);
+    if (enclosingType == null
+        || !enclosingType.getQualifiedName().contentEquals("java.lang.Float")) {
+      return false;
+    }
+    List<? extends VariableElement> parameters = method.getParameters();
+    if (method.getSimpleName().contentEquals("floatValue")) {
+      return parameters.isEmpty();
+    } else if (method.getSimpleName().contentEquals("valueOf")) {
+      return parameters.size() == 1 && parameters.get(0).asType().getKind() == TypeKind.FLOAT;
+    } else {
+      return false;
+    }
   }
 
   /**
@@ -742,8 +785,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * #isFloatingPointComparison}), unless both operands are references, which the comparison
    * compares by identity, or both operands have the same primitive type and neither converts a
    * value (see {@link #convertsValue}). For example, this method returns false for {@code limit ==
-   * d} where {@code limit} and {@code d} are {@code double}s, and for {@code x == y} where {@code x}
-   * and {@code y} are {@code Double}s, but returns true for {@code (f = i) == a.length} and for
+   * d} where {@code limit} and {@code d} are {@code double}s, and for {@code x == y} where {@code
+   * x} and {@code y} are {@code Double}s, but returns true for {@code (f = i) == a.length} and for
    * {@code d == (double) l}.
    *
    * @param left the left operand of an equality comparison

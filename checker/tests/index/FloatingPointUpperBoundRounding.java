@@ -1,5 +1,6 @@
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
+import org.checkerframework.checker.index.qual.PolyUpperBound;
 
 // A non-strict or equality floating-point comparison might hold only because it rounds an integral
 // operand. If `i` is 16777217 and `a.length` is 16777216, then `(f = i) <= a.length` and
@@ -234,6 +235,24 @@ public class FloatingPointUpperBoundRounding {
       // :: error: (assignment)
       @LTLengthOf(value = "a", offset = "z") int j = i;
     }
+  }
+
+  // Copying a `float` does not round it, so the copy keeps its bound.
+  @PolyUpperBound float copyFloat(@PolyUpperBound float f) {
+    float g = f;
+    return g;
+  }
+
+  @PolyUpperBound float copyBoxedFloat(@PolyUpperBound Float f) {
+    float g = f;
+    return g;
+  }
+
+  // A conditional expression of type `float` might round its integral operand.
+  void conditionalRoundsInt(int[] a, @LTLengthOf("#1") int n, boolean b) {
+    float g = b ? n : 0f;
+    // :: error: (assignment)
+    @LTLengthOf("a") float h = g;
   }
 
   void lessThanIntSubtraction(int[] a, int i) {

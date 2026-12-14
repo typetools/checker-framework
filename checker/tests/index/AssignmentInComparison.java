@@ -168,6 +168,31 @@ public class AssignmentInComparison {
     sink(a = new int[i + 1], a[i], i = 0);
   }
 
+  static class Holder {
+    int[][] a = new int[0][0];
+    @NonNegative int zero = 0;
+  }
+
+  // The assignment stores the new array into the old `h.a`, but the second dimension reassigns
+  // `h`, so afterward `h.a` is `other.a`, which might be shorter.
+  static int arrayDimensionTargetReceiverReassigned(
+      Holder h, Holder other, @NonNegative int i, int j) {
+    h.a = new int[(j = i) + 1][(h = other).zero];
+    // :: error: [array.access.unsafe.high]
+    int[] x = h.a[j];
+    // :: error: [array.access.unsafe.high]
+    int[] y = h.a[i];
+    return 0;
+  }
+
+  // Nothing in the right-hand side reassigns `h`.
+  static int arrayDimensionTargetReceiverNotReassigned(Holder h, @NonNegative int i, int j) {
+    h.a = new int[(j = i) + 1][h.zero];
+    int[] x = h.a[j];
+    int[] y = h.a[i];
+    return 0;
+  }
+
   @IntVal(1) int incrementF() {
     f++;
     return 1;

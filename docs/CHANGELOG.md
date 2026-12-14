@@ -28,7 +28,10 @@ that overrides it to change comparison refinement must override
 purpose must define its own method.  New method
 `CFAbstractTransfer.nodesWithValueOfWhenAssignmentCompletes()` is like
 `nodesWithValueOf()`, but for a fact that holds when an enclosing assignment
-completes rather than when an enclosing comparison completes.
+completes rather than when an enclosing comparison completes.  New method
+`CFAbstractTransfer.targetMayDenoteDifferentLocation()` returns true if the
+right-hand side of an assignment might change which location the expression
+for its target denotes, as `h = other` does in `h.a = new int[(h = other).n]`.
 
 `CFAbstractStore.canAlias()` is now final.  It calls the new method
 `CFAbstractAnalysis.canAlias()`, which calls the new method
