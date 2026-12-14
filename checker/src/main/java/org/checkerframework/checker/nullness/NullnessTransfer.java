@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
@@ -47,6 +48,7 @@ import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
+import org.checkerframework.dataflow.cfg.node.AssertionErrorNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.InstanceOfNode;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
@@ -66,6 +68,8 @@ import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ThisReference;
+import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.dataflow.expression.ValueLiteral;
 import org.checkerframework.dataflow.expression.ViewpointAdaptJavaExpression;
 import org.checkerframework.framework.flow.CFAbstractStore;
@@ -144,6 +148,14 @@ public class NullnessTransfer
 
   /** The method {@code Object.toString()}. */
   private final ExecutableElement objectToString;
+
+  /**
+   * A cache for {@link #noArgMemberMethods}. Maps a type element and a method name to the result,
+   * which is null if the methods cannot be determined. Scanning the arguments of one invocation
+   * might look up the same methods many times, as when each suffix of the arguments is scanned.
+   */
+  private final Map<TypeElement, Map<String, @Nullable List<ExecutableElement>>>
+      noArgMemberMethodsCache = new HashMap<>();
 
   /**
    * Create a new NullnessTransfer for the given analysis.
@@ -482,6 +494,54 @@ public class NullnessTransfer
   /**
    * {@inheritDoc}
    *
+   * <p>For a method annotated {@link org.checkerframework.dataflow.qual.AssertMethod}, the CFG
+   * models the path on which the assertion fails by an {@code AssertionErrorNode} for the
+   * invocation, followed by a synthetic {@code ThrowNode}; that path bypasses the invocation's
+   * {@code MethodInvocationNode}. On that path, the method was invoked, so its receiver is
+   * non-null. This method refines the receiver as {@link #visitMethodInvocation} does after normal
+   * completion. A {@code NullPointerException} for a null receiver is thrown by the {@code
+   * AssertionErrorNode} itself, so its exceptional successor gets the unrefined store.
+   */
+  @Override
+  public TransferResult<NullnessValue, NullnessStore> visitAssertionError(
+      AssertionErrorNode n, TransferInput<NullnessValue, NullnessStore> in) {
+    TransferResult<NullnessValue, NullnessStore> result = super.visitAssertionError(n, in);
+    if (!(n.getTree() instanceof MethodInvocationTree tree)) {
+      return result;
+    }
+    ExecutableElement method = TreeUtils.elementFromUse(tree);
+    ExpressionTree receiverTree = TreeUtils.getReceiverTree(tree);
+    if (ElementUtils.isStatic(method) || receiverTree == null) {
+      return result;
+    }
+    JavaExpression receiverExpr = JavaExpression.fromTree(receiverTree);
+    if (receiverExpr instanceof ThisReference
+        || receiverExpr instanceof SuperReference
+        || !CFAbstractStore.canInsertJavaExpression(receiverExpr)) {
+      return result;
+    }
+    // As in visitMethodInvocation, the refinement applies to the receiver expression, so it is
+    // skipped if evaluating the arguments might reassign the receiver expression.
+    if (argumentsMayReassign(tree.getArguments(), receiverExpr, in.getRegularStore())) {
+      return result;
+    }
+    if (nonNullAssumptionAfterInvocation
+        || atypeFactory.isSideEffectFree(method)
+        || atypeFactory.hasDoesNotUnrefineReceiver(method)
+        || !mayChangeByOtherCode(receiverExpr)) {
+      if (result.containsTwoStores()) {
+        result.getThenStore().insertValue(receiverExpr, NONNULL);
+        result.getElseStore().insertValue(receiverExpr, NONNULL);
+      } else {
+        result.getRegularStore().insertValue(receiverExpr, NONNULL);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * {@inheritDoc}
+   *
    * <p>When the invocationPreservesArgumentNullness flag is turned on, the receiver and arguments
    * that are passed to non-null parameters in a method call or constructor invocation are unsoundly
    * assumed to be non-null after the invocation.
@@ -762,9 +822,15 @@ public class NullnessTransfer
 
   /**
    * Returns true if an array access in {@code expr} and an array access in {@code seOnlyExpr} might
-   * denote the same array element. Two array accesses whose indices are different constants, such
-   * as {@code a[1]} and {@code a[0]}, never denote the same element, even if their arrays are the
-   * same. Every other pair of array accesses might.
+   * denote the same array element, or might be changed by a write through such an element. Two
+   * array accesses whose indices are different constants, such as {@code a[1]} and {@code a[0]},
+   * never denote the same element, even if their arrays are the same. Every other pair of array
+   * accesses might.
+   *
+   * <p>The different-constants shortcut applies only if the array access in {@code expr} is {@code
+   * expr} itself. A method that may modify {@code a[0]} may also modify what is reachable through
+   * it, and {@code a[0]} and {@code a[1]} might be the same object. So such a method might change
+   * {@code a[1][1]} or {@code a[1].f}, though not {@code a[1]}.
    *
    * @param expr an expression
    * @param seOnlyExpr an expression that a method might modify
@@ -780,7 +846,10 @@ public class NullnessTransfer
       Long seOnlyIndex = constantIndex(seOnlyAccess);
       for (ArrayAccess exprAccess : exprAccesses) {
         Long exprIndex = constantIndex(exprAccess);
-        if (seOnlyIndex == null || exprIndex == null || seOnlyIndex.equals(exprIndex)) {
+        if (seOnlyIndex == null
+            || exprIndex == null
+            || seOnlyIndex.equals(exprIndex)
+            || !exprAccess.equals(expr)) {
           return true;
         }
       }
@@ -805,6 +874,31 @@ public class NullnessTransfer
       }
     }.scan(expr, null);
     return result;
+  }
+
+  /**
+   * Returns true if the given expression refers to an enclosing instance of the given class, as
+   * {@code Outer.this} or an unqualified field of an outer class does, in the body of a method of
+   * an inner class. Such an expression is a {@link ThisReference} whose type is not the class.
+   *
+   * @param expr an expression, parsed in the scope of a method of {@code thisClass}
+   * @param thisClass the class whose instance {@code this} denotes in {@code expr}, or null if it
+   *     is not known, in which case every {@link ThisReference} is treated as an enclosing instance
+   * @return true if {@code expr} refers to an enclosing instance of {@code thisClass}
+   */
+  private static boolean containsEnclosingInstance(
+      JavaExpression expr, @Nullable TypeElement thisClass) {
+    boolean[] result = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitThisReference(ThisReference thisExpr, Void unused) {
+        if (thisClass == null || !thisClass.equals(TypesUtils.getTypeElement(thisExpr.getType()))) {
+          result[0] = true;
+        }
+        return super.visitThisReference(thisExpr, unused);
+      }
+    }.scan(expr, null);
+    return result[0];
   }
 
   /**
@@ -837,7 +931,8 @@ public class NullnessTransfer
    * method or constructor that is not side-effect-free. An explicit invocation of a method
    * annotated {@link org.checkerframework.dataflow.qual.SideEffectsOnly} is handled as the store
    * handles it: it might reassign the receiver only if modifying one of the expressions that the
-   * annotation lists might change the receiver.
+   * annotation lists might change the receiver. An assignment to a non-local variable is handled
+   * likewise, as if the annotation listed the variable.
    *
    * <p>Matching a record pattern, as in {@code o instanceof R(int i)}, implicitly invokes the
    * record's component accessors. Likewise, string conversion (including that of the detail message
@@ -1034,6 +1129,12 @@ public class NullnessTransfer
                   // No expression at the call site denotes a call such as `super.m()`.
                   return null;
                 }
+                if (containsEnclosingInstance(
+                    atDeclaration, ElementUtils.enclosingTypeElement(entry.getKey()))) {
+                  // Viewpoint adaptation would replace an enclosing instance, such as
+                  // `Outer.this`, by the implicit receiver, which is not that instance.
+                  return null;
+                }
                 JavaExpression atCallSite =
                     ViewpointAdaptJavaExpression.viewpointAdapt(atDeclaration, implicitReceiver);
                 if (atCallSite.containsUnknown()) {
@@ -1108,7 +1209,7 @@ public class NullnessTransfer
             // method.
             if (iterableType.getKind() != TypeKind.ARRAY && mayHaveUnknownSideEffect()) {
               List<ExecutableElement> iteratorMethods = noArgMethods(iterableType, "iterator");
-              if (iteratorMethods.isEmpty()) {
+              if (iteratorMethods == null || iteratorMethods.isEmpty()) {
                 return true;
               }
               JavaExpression iterableExpr = JavaExpression.fromTree(tree.getExpression());
@@ -1147,7 +1248,13 @@ public class NullnessTransfer
           }
 
           /*
-           * Returns true if assigning the given variable might reassign the receiver.
+           * Returns true if assigning the given variable might reassign the receiver.  An
+           * assignment to a non-local variable might reassign a receiver that is assignable by
+           * other code, unless the store shows that it cannot:  assigning the variable modifies
+           * it, as a method annotated {@code @SideEffectsOnly} with the variable might, so it is
+           * handled as such a method is.  For example, assigning {@code this.count} cannot
+           * reassign {@code this.f}, but assigning {@code other.f} can, because {@code other}
+           * might be {@code this}.
            *
            * @param variable the left-hand side of an assignment
            * @return true if assigning {@code variable} might reassign the receiver
@@ -1157,7 +1264,12 @@ public class NullnessTransfer
             if (receiverExpr.containsSyntacticEqualJavaExpression(assigned)) {
               return true;
             }
-            return receiverMayChangeByOtherCode && !(assigned instanceof LocalVariable);
+            if (!receiverMayChangeByOtherCode || assigned instanceof LocalVariable) {
+              return false;
+            }
+            return assigned.containsUnknown()
+                || !seOnlyExpressionsCannotChangeReceiver(
+                    List.of(JavaExpression.superToThis(assigned)));
           }
 
           /*
@@ -1169,12 +1281,17 @@ public class NullnessTransfer
            * @return true if matching {@code recordPattern} might reassign the receiver
            */
           private boolean recordPatternMayHaveSideEffect(Tree recordPattern) {
-            TypeElement recordElement = TypesUtils.getTypeElement(TreeUtils.typeOf(recordPattern));
+            TypeMirror recordType = TreeUtils.typeOf(recordPattern);
+            TypeElement recordElement = TypesUtils.getTypeElement(recordType);
             if (recordElement == null) {
               return mayHaveUnknownSideEffect();
             }
+            // No expression denotes the matched record, which might be a component of an
+            // enclosing record.  A {@code @SideEffectsOnly} annotation on an accessor is used only
+            // if none of its expressions refers to the record, as {@code Counter.ticks} does not.
+            JavaExpression matchedRecord = new Unknown(recordType);
             for (RecordComponentElement component : recordElement.getRecordComponents()) {
-              if (mayHaveSideEffect(component.getAccessor())) {
+              if (implicitCallMayHaveSideEffect(component.getAccessor(), matchedRecord)) {
                 return true;
               }
             }
@@ -1224,6 +1341,9 @@ public class NullnessTransfer
               return false;
             }
             List<ExecutableElement> methods = noArgMethods(type, name);
+            if (methods == null) {
+              return mayHaveUnknownSideEffect();
+            }
             if (methods.isEmpty()) {
               return fallback == null
                   ? mayHaveUnknownSideEffect()
@@ -1285,9 +1405,12 @@ public class NullnessTransfer
            * (The checker requires an overriding method to be at least as pure as the method it
            * overrides.)  Returns more than one method if the type inherits several of them, which
            * is conservative.  Returns an empty list if the erasure has no type element, as for an
-           * array type.
+           * array type.  Returns null if the methods cannot be determined, as when a supertype is
+           * missing from the classpath.
            *
-           * <p>For a type variable, uses its upper bound.  For an intersection type, such as the
+           * <p>For a type variable, uses its upper bound.  For a union type, such as the type of a
+           * multi-catch parameter, uses the least upper bound of its alternatives, whose members
+           * are those of the union type (JLS 14.20).  For an intersection type, such as the
            * bound of {@code T extends Base & PureClose}, returns the methods of every component
            * (rather than only those of the erasure, which is the first component), omitting each
            * method that a method of another component overrides or {@linkplain
@@ -1295,11 +1418,16 @@ public class NullnessTransfer
            *
            * @param type a type
            * @param name a method name
-           * @return the most specific no-argument methods named {@code name} in {@code type}
+           * @return the most specific no-argument methods named {@code name} in {@code type}, or
+           *     null if they cannot be determined
            */
-          private List<ExecutableElement> noArgMethods(TypeMirror type, String name) {
+          private @Nullable List<ExecutableElement> noArgMethods(TypeMirror type, String name) {
             if (type.getKind() == TypeKind.TYPEVAR) {
               return noArgMethods(((TypeVariable) type).getUpperBound(), name);
+            }
+            if (type.getKind() == TypeKind.UNION) {
+              // The least upper bound of the alternatives, which might be an intersection type.
+              return noArgMethods(TypesUtils.upperBoundForMemberLookup(type), name);
             }
             Elements elements = nullnessTypeFactory.getElementUtils();
             // Maps each candidate method to the type element of a type that has it as a member.
@@ -1312,7 +1440,11 @@ public class NullnessTransfer
                   // noArgMethods(bound, name) is empty.
                   continue;
                 }
-                for (ExecutableElement m : noArgMethods(bound, name)) {
+                List<ExecutableElement> boundMethods = noArgMethods(bound, name);
+                if (boundMethods == null) {
+                  return null;
+                }
+                for (ExecutableElement m : boundMethods) {
                   // A private method that a component declares is not a member of the
                   // intersection type.
                   if (!m.getModifiers().contains(Modifier.PRIVATE)) {
@@ -1326,15 +1458,12 @@ public class NullnessTransfer
               if (typeElement == null) {
                 return List.of();
               }
-              // getAllMembers omits a method that the type does not inherit, such as a private
-              // method of a supertype.
-              for (ExecutableElement m :
-                  ElementFilter.methodsIn(elements.getAllMembers(typeElement))) {
-                if (m.getSimpleName().contentEquals(name)
-                    && m.getParameters().isEmpty()
-                    && !ElementUtils.isStatic(m)) {
-                  candidates.put(m, typeElement);
-                }
+              List<ExecutableElement> memberMethods = noArgMemberMethods(typeElement, name);
+              if (memberMethods == null) {
+                return null;
+              }
+              for (ExecutableElement m : memberMethods) {
+                candidates.put(m, typeElement);
               }
             }
             boolean isIntersection = type.getKind() == TypeKind.INTERSECTION;
@@ -1408,6 +1537,59 @@ public class NullnessTransfer
       }
     }
     return false;
+  }
+
+  /**
+   * Returns the non-static no-argument methods named {@code name} that are members of the type that
+   * {@code typeElement} declares, including inherited ones. The result omits a method that the type
+   * does not inherit, such as a private method of a supertype. The result is cached.
+   *
+   * @param typeElement a type element
+   * @param name a method name
+   * @return the non-static no-argument methods named {@code name} that are members of {@code
+   *     typeElement}, or null if they cannot be determined
+   */
+  private @Nullable List<ExecutableElement> noArgMemberMethods(
+      TypeElement typeElement, String name) {
+    Map<String, @Nullable List<ExecutableElement>> cacheForType =
+        noArgMemberMethodsCache.computeIfAbsent(typeElement, k -> new HashMap<>());
+    if (cacheForType.containsKey(name)) {
+      return cacheForType.get(name);
+    }
+    List<ExecutableElement> result = computeNoArgMemberMethods(typeElement, name);
+    cacheForType.put(name, result);
+    return result;
+  }
+
+  /**
+   * Computes {@link #noArgMemberMethods}, without caching.
+   *
+   * @param typeElement a type element
+   * @param name a method name
+   * @return the non-static no-argument methods named {@code name} that are members of {@code
+   *     typeElement}, or null if they cannot be determined
+   */
+  private @Nullable List<ExecutableElement> computeNoArgMemberMethods(
+      TypeElement typeElement, String name) {
+    // getAllMembers omits a method that the type does not inherit, such as a private method of a
+    // supertype.
+    List<? extends Element> members;
+    try {
+      members = nullnessTypeFactory.getElementUtils().getAllMembers(typeElement);
+    } catch (com.sun.tools.javac.code.Symbol.CompletionFailure cf) {
+      // In rare cases, as when a supertype is missing from the classpath, getAllMembers crashes.
+      // See https://github.com/typetools/checker-framework/issues/6396.
+      return null;
+    }
+    List<ExecutableElement> result = new ArrayList<>();
+    for (ExecutableElement m : ElementFilter.methodsIn(members)) {
+      if (m.getSimpleName().contentEquals(name)
+          && m.getParameters().isEmpty()
+          && !ElementUtils.isStatic(m)) {
+        result.add(m);
+      }
+    }
+    return result;
   }
 
   /**

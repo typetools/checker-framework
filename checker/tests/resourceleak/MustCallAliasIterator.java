@@ -72,13 +72,13 @@ class MustCallAliasIterator {
     lr.close();
   }
 
+  // The loop body is empty, so only the implicit calls of the enhanced for loop can reach the
+  // handler.
   void leakInCatchException(String filename) throws IOException {
     // :: error: (required.method.not.called)
     LineReader lr = new LineReader(filename);
     try {
-      for (String line : lr) {
-        process(line);
-      }
+      for (String line : lr) {}
     } catch (Exception e) {
       return;
     }
