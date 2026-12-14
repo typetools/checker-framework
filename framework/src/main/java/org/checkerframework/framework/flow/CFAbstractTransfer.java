@@ -1949,13 +1949,26 @@ public abstract class CFAbstractTransfer<
    *     hierarchy in which {@code value} has no annotation
    */
   private AnnotationMirrorSet effectiveAnnotations(V value) {
+    AnnotationMirrorSet valueAnnos = value.getAnnotations();
     if (!(value.getUnderlyingType() instanceof TypeVariable typeVariable)) {
-      return value.getAnnotations();
+      return valueAnnos;
     }
+    QualifierHierarchy qualHierarchy = analysis.atypeFactory.getQualifierHierarchy();
+    if (valueAnnos.size() == qualHierarchy.getWidth()) {
+      // `value` has an annotation in every hierarchy.
+      return valueAnnos;
+    }
+    // AnnotatedTypes.findEffectiveAnnotations ignores the primary annotations of a type variable,
+    // so use the upper bound only in a hierarchy in which `value` has no annotation.
     AnnotatedTypeMirror type = analysis.atypeFactory.getAnnotatedType(typeVariable.asElement());
-    type.replaceAnnotations(value.getAnnotations());
-    return AnnotatedTypes.findEffectiveAnnotations(
-        analysis.atypeFactory.getQualifierHierarchy(), type);
+    AnnotationMirrorSet boundAnnos = AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, type);
+    AnnotationMirrorSet result = new AnnotationMirrorSet(valueAnnos);
+    for (AnnotationMirror boundAnno : boundAnnos) {
+      if (qualHierarchy.findAnnotationInSameHierarchy(valueAnnos, boundAnno) == null) {
+        result.add(boundAnno);
+      }
+    }
+    return result;
   }
 
   /**
