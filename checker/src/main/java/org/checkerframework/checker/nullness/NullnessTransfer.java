@@ -497,8 +497,12 @@ public class NullnessTransfer
    * models the path on which the assertion fails by an {@code AssertionErrorNode} for the
    * invocation, followed by a synthetic {@code ThrowNode}; that path bypasses the invocation's
    * {@code MethodInvocationNode}. On that path, the method was invoked, so its receiver is
-   * non-null. This method refines the receiver as {@link #visitMethodInvocation} does after normal
-   * completion. A {@code NullPointerException} for a null receiver is thrown by the {@code
+   * non-null. This method refines the receiver as {@link #visitMethodInvocation} does on the
+   * exceptional successors of an invocation: if the receiver is refined after normal completion, or
+   * if the store's handling of the method's side effects (such as a {@link
+   * org.checkerframework.dataflow.qual.SideEffectsOnly} annotation) determines that the method
+   * cannot change the receiver expression. The method's postconditions, which hold only after
+   * normal completion, are not used. A {@code NullPointerException} for a null receiver is thrown by the {@code
    * AssertionErrorNode} itself, so its exceptional successor gets the unrefined store.
    */
   @Override
@@ -527,7 +531,8 @@ public class NullnessTransfer
     if (nonNullAssumptionAfterInvocation
         || atypeFactory.isSideEffectFree(method)
         || atypeFactory.hasDoesNotUnrefineReceiver(method)
-        || !mayChangeByOtherCode(receiverExpr)) {
+        || !mayChangeByOtherCode(receiverExpr)
+        || sideEffectsPreserveNonNullReceiver(tree, in.getRegularStore())) {
       if (result.containsTwoStores()) {
         result.getThenStore().insertValue(receiverExpr, NONNULL);
         result.getElseStore().insertValue(receiverExpr, NONNULL);
@@ -767,6 +772,30 @@ public class NullnessTransfer
     store.updateForMethodCall(n, null);
     NullnessValue value = store.getValue(receiverExpr);
     return value != null && AnnotationUtils.containsSameByName(value.getAnnotations(), NONNULL);
+  }
+
+  /**
+   * Returns true if the store's handling of the side effects of the invocation {@code tree} keeps a
+   * non-null receiver non-null, as {@link #sideEffectsPreserveNonNullReceiver(MethodInvocationNode,
+   * NullnessStore)} determines for the invocation's {@link MethodInvocationNode}. Returns false if
+   * the CFG has no such node.
+   *
+   * @param tree a method invocation
+   * @param storeBefore the store before the invocation; is not side-effected
+   * @return true if the side effects of {@code tree} cannot make its receiver expression null
+   */
+  private boolean sideEffectsPreserveNonNullReceiver(
+      MethodInvocationTree tree, NullnessStore storeBefore) {
+    Set<Node> nodes = analysis.getNodesForTree(tree);
+    if (nodes == null) {
+      return false;
+    }
+    for (Node node : nodes) {
+      if (node instanceof MethodInvocationNode invocation) {
+        return sideEffectsPreserveNonNullReceiver(invocation, storeBefore);
+      }
+    }
+    return false;
   }
 
   /**
