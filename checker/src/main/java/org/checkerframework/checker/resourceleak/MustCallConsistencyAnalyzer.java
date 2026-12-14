@@ -1454,16 +1454,22 @@ public class MustCallConsistencyAnalyzer {
           && (cmAtf.canCreateObligations() || ElementUtils.isFinal(lhsElement))) {
 
         MethodTree enclosingMethod = cfg.getEnclosingMethod(assignmentNode.getTree());
-        boolean inConstructor = enclosingMethod != null && TreeUtils.isConstructor(enclosingMethod);
+        // The class whose constructor contains the assignment, or null if none does.
+        @Nullable Element constructedClass =
+            enclosingMethod != null && TreeUtils.isConstructor(enclosingMethod)
+                ? TreeUtils.elementFromDeclaration(enclosingMethod).getEnclosingElement()
+                : null;
 
-        // Determine which obligations this field assignment can clear.  In a constructor,
-        // assignments to `this.field` (or `super.field`) only clears obligations on normal
-        // return, since on exception `this` becomes inaccessible.
+        // Determine which obligations this field assignment can clear.  In a constructor, an
+        // assignment to a field of the object under construction, as in `this.field`,
+        // `super.field`, `C.this.field`, or `C.super.field` where C is the constructor's class,
+        // only clears obligations on normal return, since on exception `this` becomes
+        // inaccessible.  An assignment to a field of an enclosing object clears them on all exits.
         Set<MethodExitKind> toClear;
-        if (inConstructor
+        if (constructedClass != null
             && lhs instanceof FieldAccessNode lhsFan
-            && (lhsFan.getReceiver() instanceof ThisNode
-                || lhsFan.getReceiver() instanceof SuperNode)) {
+            && (lhsFan.getReceiver() instanceof SuperNode
+                || constructedClass.equals(thisOrQualifiedThisClass(lhsFan.getReceiver())))) {
           toClear = Collections.singleton(MethodExitKind.NORMAL_RETURN);
         } else {
           toClear = MethodExitKind.ALL;
@@ -2005,14 +2011,13 @@ public class MustCallConsistencyAnalyzer {
     }
 
     Node receiver = lhsFan.getReceiver();
-    // An unqualified `super` denotes the innermost enclosing object, as does an explicit
-    // unqualified `this`.  An implicit `this` can denote an enclosing object; its type says which.
-    boolean receiverIsUnderConstruction =
-        receiver instanceof SuperNode
-            ? classUnderConstruction(assignmentPath) != null
-            : receiver instanceof ThisNode thisNode
-                && isUnderConstruction(thisNode.getType(), assignmentPath);
-    if (receiverIsUnderConstruction) {
+    // The class whose `this` the receiver denotes, or null if the receiver is not a (possibly
+    // qualified) `this` or `super`.
+    TypeElement receiverThisClass = thisClassOfReceiver(receiver, assignmentPath);
+    ClassTree constructedClass = classUnderConstruction(assignmentPath);
+    if (receiverThisClass != null
+        && constructedClass != null
+        && receiverThisClass.equals(TreeUtils.elementFromDeclaration(constructedClass))) {
       // Constructors always create must-call obligations, so there is no need for them to
       // be annotated.
       return;
@@ -2043,9 +2048,6 @@ public class MustCallConsistencyAnalyzer {
       return;
     }
 
-    // The class whose `this` the receiver denotes, or null if the receiver is not a (possibly
-    // qualified) `this` or `super`.
-    TypeElement receiverThisClass = thisClassOfReceiver(receiver, assignmentPath);
     List<String> checked = new ArrayList<>();
     for (String targetStrWithoutAdaptation : cmcfValues) {
       String targetStr;
@@ -2110,11 +2112,24 @@ public class MustCallConsistencyAnalyzer {
    *     not a {@code this} or {@code super}
    */
   private static @Nullable TypeElement thisClassOfReceiver(Node receiver, TreePath path) {
-    if (receiver instanceof ThisNode thisNode) {
-      return TypesUtils.getTypeElement(thisNode.getType());
-    }
     if (receiver instanceof SuperNode) {
       return innermostEnclosingClass(path);
+    }
+    return thisOrQualifiedThisClass(receiver);
+  }
+
+  /**
+   * Returns the class whose {@code this} the given receiver denotes, or null if the receiver is not
+   * a {@code this} (qualified or not) or a qualified {@code super}. Does not handle an unqualified
+   * {@code super}.
+   *
+   * @param receiver the receiver of a field access
+   * @return the class whose {@code this} {@code receiver} denotes, or null if {@code receiver} is
+   *     not a {@code this} or a qualified {@code super}
+   */
+  private static @Nullable TypeElement thisOrQualifiedThisClass(Node receiver) {
+    if (receiver instanceof ThisNode thisNode) {
+      return TypesUtils.getTypeElement(thisNode.getType());
     }
     if (receiver instanceof FieldAccessNode receiverFan
         && receiverFan.getReceiver() instanceof ClassNameNode cnn

@@ -51,5 +51,51 @@ class SuperFieldAssignmentInConstructor {
         tmp.close();
       }
     }
+
+    Sub(char c) throws IOException {
+      // :: error: [required.method.not.called]
+      InputStream tmp = new FileInputStream("foo.txt");
+      if (Sub.super.is == null) {
+        Sub.super.is = tmp;
+      } else {
+        tmp.close();
+      }
+      throw new IOException();
+    }
+
+    Sub(short s) throws IOException {
+      // :: error: [required.method.not.called]
+      InputStream tmp = new FileInputStream("foo.txt");
+      if (Sub.this.is == null) {
+        Sub.this.is = tmp;
+      } else {
+        tmp.close();
+      }
+      throw new IOException();
+    }
+
+    Sub(float f) throws IOException {
+      InputStream tmp = new FileInputStream("foo.txt");
+      if (Sub.super.is == null) {
+        Sub.super.is = tmp;
+      } else {
+        tmp.close();
+      }
+    }
+
+    class Inner {
+      // The field belongs to the enclosing Sub object, which remains accessible if this
+      // constructor throws an exception, so the assignment transfers ownership on all exits.
+      // :: error: [missing.creates.mustcall.for]
+      Inner() throws IOException {
+        InputStream tmp = new FileInputStream("foo.txt");
+        if (Sub.super.is == null) {
+          Sub.super.is = tmp;
+        } else {
+          tmp.close();
+        }
+        throw new IOException();
+      }
+    }
   }
 }
