@@ -932,6 +932,34 @@ public class NullnessTransfer
   }
 
   /**
+   * Returns true if {@code seOnlyExpr} is an access of a static field and {@code expr} contains an
+   * access of the same field, whatever its qualifier. A static field has one value, so modifying
+   * {@code B.f} changes {@code this.f} and {@code A.f}, even though the qualifiers are unrelated and
+   * {@link CFAbstractStore#mayChangeValue} returns false.
+   *
+   * @param expr an expression
+   * @param seOnlyExpr an expression that might be modified
+   * @return true if {@code seOnlyExpr} is a static field that {@code expr} accesses
+   */
+  private static boolean containsStaticFieldAccess(JavaExpression expr, JavaExpression seOnlyExpr) {
+    if (!(seOnlyExpr instanceof FieldAccess seOnlyFieldAccess) || !seOnlyFieldAccess.isStatic()) {
+      return false;
+    }
+    VariableElement field = seOnlyFieldAccess.getField();
+    boolean[] result = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+        if (fieldAccess.getField().equals(field)) {
+          result[0] = true;
+        }
+        return super.visitFieldAccess(fieldAccess, unused);
+      }
+    }.scan(expr, null);
+    return result[0];
+  }
+
+  /**
    * Returns true if the given expression refers to an enclosing instance of the given class, as
    * {@code Outer.this} or an unqualified field of an outer class does, in the body of a method of
    * an inner class. Such an expression is a {@link ThisReference} whose type is not the class.
@@ -1110,14 +1138,17 @@ public class NullnessTransfer
           /*
            * Returns true if modifying the given {@code @SideEffectsOnly} expressions, which are
            * viewpoint-adapted to a call site, cannot change the receiver.  This is the test that
-           * the store uses to decide whether a call discards a refinement, with three exceptions
+           * the store uses to decide whether a call discards a refinement, with four exceptions
            * where that test is unsound.  First, a method call within the receiver might read
            * state, such as a static field, that the test does not connect to the listed
            * expressions.  Second, two array accesses might denote the same element, as {@code
            * a[i]} and {@code a[0]} do when {@code i} is 0.  Third, a listed object might be the
            * object whose field the receiver accesses, as {@code this} might be {@code other} in
-           * {@code other.f}; see {@link #mayWriteThroughAliasedBase}.  In those cases, this
-           * method returns false.
+           * {@code other.f}; see {@link #mayWriteThroughAliasedBase}.  Fourth, the receiver might
+           * access a listed static field through a different qualifier, as {@code this.f} and
+           * {@code B.f} both denote a static field {@code f} that classes {@code A} and {@code B}
+           * inherit; see {@link #containsStaticFieldAccess}.  In those cases, this method returns
+           * false.
            *
            * @param seOnlyExprs the viewpoint-adapted expressions of a {@code @SideEffectsOnly}
            *     annotation, or null if the invoked method has no such annotation
@@ -1136,7 +1167,8 @@ public class NullnessTransfer
             for (JavaExpression seOnlyExpr : seOnlyExprs) {
               if (store.mayChangeValue(receiverExprWithThis, seOnlyExpr)
                   || mayAccessSameArrayElement(receiverExpr, seOnlyExpr)
-                  || mayWriteThroughAliasedBase(receiverExprWithThis, seOnlyExpr)) {
+                  || mayWriteThroughAliasedBase(receiverExprWithThis, seOnlyExpr)
+                  || containsStaticFieldAccess(receiverExpr, seOnlyExpr)) {
                 return false;
               }
             }
