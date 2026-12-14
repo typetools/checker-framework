@@ -1485,9 +1485,11 @@ because two arrays might be aliases and two indices might be equal.
 The checker does not check that a declared type that names the reassigned
 variable still holds after the reassignment, and it does not account for a
 method call that reassigns a field that a type names.  Assigning an array
-element does not discard a refined type that contains a method call, such
-as \<@LTLengthOf("this.getArray()")>, even though the method might read
-the array element.  These omissions are unsound.  For example, the Index
+element does not account for an array element that a method reads within
+its body:  it does not discard \<@LTLengthOf("this.getArray()")>, even
+though \<getArray()> might return \<arrs[0]>.  (It does discard
+\<@LTLengthOf("this.lookup(arrs[0])")>, whose argument names an array
+element.)  These omissions are unsound.  For example, the Index
 Checker issues no error for the following code, which throws an
 \<ArrayIndexOutOfBoundsException>:
 

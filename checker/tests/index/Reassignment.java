@@ -653,6 +653,53 @@ public class Reassignment {
     }
   }
 
+  @org.checkerframework.dataflow.qual.Pure
+  @NonNegative int index() {
+    return 0;
+  }
+
+  // The index of the target calls `index()`, which might read the element that the assignment
+  // assigns, so no bound on the length of the new array is established.
+  void targetIndexCallsMethod(int @MinLen(1) [][] rows, int n) {
+    if (n >= 0 && index() < rows.length) {
+      rows[index()] = new int[n + 1];
+      // :: error: [assignment]
+      @LTLengthOf("rows[index()]") int k = n;
+    }
+  }
+
+  // Assigning an element that holds an array does not change the `int` element `sizes[0]`, so the
+  // bound on `n` whose offset is `sizes[0] - 1` is established.
+  void dimensionOffsetIsPrimitiveArrayElement(
+      int @MinLen(1) [][] out, int @MinLen(1) [] sizes, int n) {
+    out[0] = new int[n + sizes[0]];
+    @LTLengthOf(value = "out[0]", offset = "sizes[0] - 1") int k = n;
+  }
+
+  // An operand of an equality test assigns an element of `cube[0]`, but reassigns neither
+  // `cube[0]` nor the index, so afterward `cube[0][0]` denotes the element that was assigned, and
+  // the equality gives it the same length as `saved`.
+  void equalityOperandAssignsStableNestedArrayElement(
+      int @MinLen(1) [] @MinLen(1) [][] cube, int[] incoming, int[] saved) {
+    if ((cube[0][0] = incoming) == saved) {
+      int @SameLen("saved") [] c = cube[0][0];
+    }
+  }
+
+  // The lambda might run after `rows[0]` is replaced, so within it `j` does not have the refined
+  // type that names `rows[0]`.
+  void lambdaRunsAfterArrayElementAssignment(int @MinLen(1) [][] rows, int j) {
+    if (j >= 0 && j < rows[0].length) {
+      Runnable r =
+          () -> {
+            // :: error: [array.access.unsafe.high.range]
+            rows[0][j] = 0;
+          };
+      rows[0] = new int[0];
+      r.run();
+    }
+  }
+
   // Reassigning `n` does not discard a refined type that names `a𐐀n`, in which the character
   // before `n` is a supplementary character (U+10400).  The identifier does not start with the
   // supplementary character, because google-java-format cannot parse such an identifier.

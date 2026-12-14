@@ -197,12 +197,15 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       }
       if (arrayExpr instanceof ArrayAccess arrayAccess
           && (containsNonPrimitiveArrayAccess(arrayAccess.getArray())
-              || containsNonPrimitiveArrayAccess(arrayAccess.getIndex()))) {
+              || containsNonPrimitiveArrayAccess(arrayAccess.getIndex())
+              || arrayAccess.getArray().containsOfClass(MethodCall.class)
+              || arrayAccess.getIndex().containsOfClass(MethodCall.class))) {
         // The array or the index of the target might read the element that the assignment
         // assigns, as `rows[0].length` does in `rows[rows[0].length] = new int[n + 1]` when it
         // evaluates to 0.  Then afterward the target's text might denote a different element than
-        // the one that was assigned.  A target such as `rows[0]` or `rows[sizes[0]]` reads no
-        // element that holds an array.
+        // the one that was assigned.  A method call might read the element too, as `index()` might
+        // in `rows[index()] = new int[n + 1]` (see `expressionNamesTarget` below).  A target such
+        // as `rows[0]` or `rows[sizes[0]]` reads no element that holds an array.
         return result;
       }
       // For an array-element target, `namesTarget` is true of every expression that contains an
@@ -228,6 +231,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
                       || expression.containsOfClass(MethodCall.class))
                   : namesTarget.test(expression.toString());
       boolean dimNamesTarget = expressionNamesTarget.test(dimExpr);
+      // An offset of a fact that is derived from the dimension is (a part of) an operand of the
+      // dimension.  For an array-element target, `namesTarget` is true of every offset that
+      // contains an array access, but if `expressionNamesTarget` is false of the whole dimension,
+      // then no part of it can denote the assigned element.  So, keep an offset such as
+      // `sizes[0]` in `out[0] = new int[n + sizes[0]]`.  The facts from `in` are filtered by
+      // `stalePrevious`, which does not depend on the dimension.
+      Predicate<String> staleOffset =
+          arrayExpr instanceof ArrayAccess && !dimNamesTarget ? expression -> false : namesTarget;
       List<Node> laterDims = nodeList.subList(1, nodeList.size());
       if (!laterDims.isEmpty()
           && atypeFactory
@@ -269,7 +280,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
           in,
           result.getRegularStore(),
           stalePrevious,
-          namesTarget,
+          staleOffset,
           expressionNamesTarget);
     }
     return result;
