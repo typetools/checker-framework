@@ -4180,9 +4180,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * Returns the annotated analogue of {@link #uncheckedCastSources}: this method replaces a type
    * variable by its upper bound, an intersection by its bounds, and an array by arrays of the
    * results for its component type, which keep the primary qualifiers of the array. The bounds that
-   * replace a type variable or an intersection get its primary qualifiers. For example, if
-   * {@code type} is {@code T[]} where {@code T extends Runnable & Collection<@Nullable String>},
-   * the result is {@code Runnable[]} and {@code Collection<@Nullable String>[]}.
+   * replace a type variable or an intersection get its primary qualifiers. For example, if {@code
+   * type} is {@code T[]} where {@code T extends Runnable & Collection<@Nullable String>}, the
+   * result is {@code Runnable[]} and {@code Collection<@Nullable String>[]}.
    *
    * @param type an annotated type
    * @return the types that {@code type} stands for, none of which is a type variable or an
@@ -4392,10 +4392,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Returns the type parameters of the class of {@code castType}, and of the classes of its
-   * enclosing types, that are declared {@link org.checkerframework.framework.qual.Covariant}. For
-   * example, if {@code castType} is {@code Outer<@Nullable String>.Child} for {@code @Covariant(0)
-   * class Outer<T>}, the result contains {@code T}: a value of type {@code Outer<@NonNull
-   * String>.Child} is also an {@code Outer<@Nullable String>.Child}.
+   * enclosing types, that are declared {@link org.checkerframework.framework.qual.Covariant}.
+   *
+   * <p>{@link #areTypeArgumentsContained} compares a covariant type argument of an enclosing type
+   * covariantly, so a covariant type parameter of an enclosing class can be widened as one of the
+   * class of the cast can. For example, if {@code Outer<T>} is declared {@code @Covariant(0)} and
+   * declares {@code class Parent} and {@code class Child extends Parent}, then a value of type
+   * {@code Outer<@NonNull String>.Parent} that is a {@code Child} is an {@code Outer<@Nullable
+   * String>.Child}.
    *
    * @param castType the innermost component type of the type of a cast
    * @return the covariant type parameters of the class of {@code castType} and of the classes of
@@ -5360,8 +5364,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * that part. For example, if {@code exprPart} is {@code O<@Nullable String, @NonNull String>.I},
    * {@code castPart} is {@code O<@NonNull String, @NonNull String>.I}, and {@code genericPart} is
    * {@code O<@NonNull String, T>.I}, then the result is {@code O<@NonNull String, @NonNull
-   * String>.I}. This method examines the type arguments of declared types, including those of
-   * their enclosing types, and the component types of arrays. It does not modify its arguments.
+   * String>.I}. This method examines the type arguments of declared types, including those of their
+   * enclosing types, and the component types of arrays. It does not modify its arguments.
    *
    * @param exprPart a covariant type argument of the type of the casted expression, or a part of
    *     one
@@ -5775,9 +5779,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * {@link TypeHierarchy#isSubtype} compares a covariant type argument by subtyping, which does not
    * compare the lower bound of a wildcard: if {@code Box} is declared {@link
    * org.checkerframework.framework.qual.Covariant}, then {@code Box<? super @Untainted String>} and
-   * {@code Box<? super @Tainted String>} are subtypes of each other, but they are not the same type.
-   * Parts of the two types that do not correspond, such as a declared type and a type variable, or
-   * raw types, are not compared.
+   * {@code Box<? super @Tainted String>} are subtypes of each other, but they are not the same
+   * type. Parts of the two types that do not correspond, such as a declared type and a type
+   * variable, or raw types, are not compared.
    *
    * @param type1 an annotated type
    * @param type2 an annotated type with the same Java type as {@code type1}
@@ -5873,9 +5877,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * parameter permits (see {@link #hasNoProperSubtype(AnnotatedTypeMirror, AnnotationMirrorSet)}).
    * A wildcard without an explicit lower bound, such as {@code ? extends String}, contains every
    * subtype of its upper bound, unless the primary annotation of the wildcard, which is its lower
-   * bound, is not the bottom qualifier: in the Nullness Checker, {@code @Nullable ? extends
-   * @Nullable String} does not contain {@code @NonNull String}. Such a lower bound is checked like
-   * an explicit one. If {@code castArg} is not a wildcard, {@link
+   * bound, is not the bottom qualifier: in the Nullness Checker, {@code @Nullable ?
+   * extends @Nullable String} does not contain {@code @NonNull String}. Such a lower bound is
+   * checked like an explicit one. If {@code castArg} is not a wildcard, {@link
    * #partContainsEverySubtype} compares the parts of {@code exprArg} with those of {@code castArg}.
    *
    * @param exprArg a covariant type argument of the type of the casted expression
@@ -6322,8 +6326,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Returns true if no type argument within {@code type}, including a type argument of an enclosing
    * type, varies, as defined by {@link #hasNoProperSubtype(AnnotatedTypeMirror)}. The primary
-   * qualifiers of {@code type} are not examined. The type arguments of {@code Class} are not
-   * examined, because {@link TypeHierarchy#isSubtype} ignores them.
+   * qualifiers of {@code type} are not examined. As {@link TypeHierarchy#isSubtype} does, this
+   * method ignores the type arguments of {@code java.lang.Class}: for example, {@code Class<?
+   * extends @Nullable String>} and {@code Class<? extends @NonNull String>} are subtypes of each
+   * other, so a variation in them is not a proper subtype.
    *
    * @param type a declared type
    * @param inProgress the elements of the type variables and the wildcards that are being examined;
@@ -6332,13 +6338,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private boolean typeArgumentsHaveNoProperSubtype(
       AnnotatedDeclaredType type, Set<Object> inProgress) {
+    if (TypesUtils.isClass(type.getUnderlyingType())) {
+      // TypeHierarchy#isSubtype ignores the type arguments of Class, even if Class is raw.  Class
+      // is a top-level class, so it has no enclosing type.
+      return true;
+    }
     // Examine the type arguments of the type and of each of its enclosing types, such as the
     // type argument of Outer<T> in Outer<T>.Inner.
     for (AnnotatedDeclaredType level = type; level != null; level = level.getEnclosingType()) {
-      if (TypesUtils.isClass(level.getUnderlyingType())) {
-        // TypeHierarchy#isSubtype ignores the type arguments of Class, so they do not vary.
-        continue;
-      }
       // The type arguments of a raw type are unknown.  Also, the synthetic wildcard type
       // argument of a raw type can be recursive, as for `class Node<T extends Node> {}`.
       if (level.isUnderlyingTypeRaw()) {
@@ -6352,11 +6359,21 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         }
       }
       // The loop above handled each wildcard type argument.
+      List<? extends TypeParameterElement> typeParameters =
+          ((TypeElement) level.getUnderlyingType().asElement()).getTypeParameters();
       for (int i : typeHierarchy.getCovariantArgIndexes(level)) {
         if (0 <= i
             && i < typeArgs.size()
             && typeArgs.get(i).getKind() != TypeKind.WILDCARD
-            && !hasNoProperSubtype(typeArgs.get(i), null, inProgress)) {
+            // The declared lower bound of the type parameter can exclude the proper subtypes of
+            // the type argument, as for `@Covariant(0) interface Box<@Tainted E extends @Tainted
+            // Object>`.
+            && !hasNoProperSubtype(
+                typeArgs.get(i),
+                i < typeParameters.size()
+                    ? declaredLowerBoundAnnotations(typeParameters.get(i))
+                    : null,
+                inProgress)) {
           return false;
         }
       }
@@ -6511,7 +6528,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * annotations are those of {@code typeParameter}. An occurrence such as {@code @Nullable T}
    * overwrites the qualifier of the type argument for {@code T}, so it does not determine that
    * qualifier. Neither does an occurrence within a type argument of {@code java.lang.Class}, which
-   * {@link TypeHierarchy#isSubtype} ignores. The bounds of type variables are not searched.
+   * {@link TypeHierarchy#isSubtype} ignores. Neither does an occurrence within the enclosing type
+   * of a type that appears within a type argument, as {@code T} in the second type argument of
+   * {@code interface W<T> extends V<@NonNull T, Outer<T>.Inner>}, because {@link
+   * TypeHierarchy#isSubtype} does not compare the type arguments of such an enclosing type (see
+   * {@link #collectDeterminedTypeVariables}). The bounds of type variables are not searched.
    *
    * @param type an annotated type, such as a supertype of a generic class
    * @param typeParameter a type parameter of the generic class
@@ -6521,7 +6542,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   private boolean containsQualifierPreservingOccurrence(
       AnnotatedTypeMirror type, AnnotatedTypeVariable typeParameter) {
     return containsQualifierPreservingOccurrence(
-        type, typeParameter, Collections.newSetFromMap(new IdentityHashMap<>()));
+        type, typeParameter, true, Collections.newSetFromMap(new IdentityHashMap<>()));
   }
 
   /**
@@ -6534,6 +6555,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * @param type an annotated type, such as a supertype of a generic class
    * @param typeParameter a type parameter of the generic class
+   * @param searchEnclosingType true if {@code type} is not within a type argument, so that the cast
+   *     check compares the type arguments of its enclosing type
    * @param visited the types that have been searched or are being searched, compared by reference
    *     equality
    * @return true if {@code type} contains an occurrence of {@code typeParameter} that preserves the
@@ -6542,6 +6565,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   private boolean containsQualifierPreservingOccurrence(
       AnnotatedTypeMirror type,
       AnnotatedTypeVariable typeParameter,
+      boolean searchEnclosingType,
       Set<AnnotatedTypeMirror> visited) {
     if (!visited.add(type)) {
       return false;
@@ -6555,8 +6579,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       case DECLARED -> {
         AnnotatedDeclaredType declaredType = (AnnotatedDeclaredType) type;
         AnnotatedDeclaredType enclosingType = declaredType.getEnclosingType();
-        if (enclosingType != null
-            && containsQualifierPreservingOccurrence(enclosingType, typeParameter, visited)) {
+        // TypeHierarchy#isSubtype does not compare the type arguments of the enclosing type of a
+        // type within a type argument, so an occurrence within one does not determine the
+        // qualifier of the type argument.
+        if (searchEnclosingType
+            && enclosingType != null
+            && containsQualifierPreservingOccurrence(enclosingType, typeParameter, true, visited)) {
           return true;
         }
         // TypeHierarchy#isSubtype ignores the type arguments of java.lang.Class, so an occurrence
@@ -6565,7 +6593,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           return false;
         }
         for (AnnotatedTypeMirror typeArg : declaredType.getTypeArguments()) {
-          if (containsQualifierPreservingOccurrence(typeArg, typeParameter, visited)) {
+          if (containsQualifierPreservingOccurrence(typeArg, typeParameter, false, visited)) {
             return true;
           }
         }
@@ -6573,14 +6601,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
       case ARRAY -> {
         return containsQualifierPreservingOccurrence(
-            ((AnnotatedArrayType) type).getComponentType(), typeParameter, visited);
+            ((AnnotatedArrayType) type).getComponentType(), typeParameter, false, visited);
       }
       case WILDCARD -> {
         AnnotatedWildcardType wildcard = (AnnotatedWildcardType) type;
         return containsQualifierPreservingOccurrence(
-                wildcard.getExtendsBound(), typeParameter, visited)
+                wildcard.getExtendsBound(), typeParameter, false, visited)
             || containsQualifierPreservingOccurrence(
-                wildcard.getSuperBound(), typeParameter, visited);
+                wildcard.getSuperBound(), typeParameter, false, visited);
       }
       default -> {
         return false;

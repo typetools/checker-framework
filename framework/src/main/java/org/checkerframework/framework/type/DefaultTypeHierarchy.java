@@ -88,9 +88,13 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
 
   /**
    * Stores the result of {@link #isContainedBy(AnnotatedTypeMirror, AnnotatedTypeMirror, boolean)}
-   * for a covariant type argument. It is separate from {@link #areEqualVisitHistory} because a
-   * covariant containment check ignores the lower bound of a wildcard, so its result must not be
-   * reused for an invariant type argument or for structural equality.
+   * for a covariant type argument. Prevents infinite recursion on types that refer to themselves.
+   * (Stores both true and false results.)
+   *
+   * <p>This is separate from {@link #areEqualVisitHistory} because covariant containment is weaker
+   * than invariant containment: a covariant type argument is contained by a wildcard if it is a
+   * subtype of the wildcard's upper bound, regardless of the wildcard's lower bound. A result for a
+   * covariant type argument must not be reused for an invariant one or for structural equality.
    */
   protected final StructuralEqualityVisitHistory covariantContainmentVisitHistory;
 
@@ -417,8 +421,7 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
    */
   protected boolean isContainedBy(
       AnnotatedTypeMirror inside, AnnotatedTypeMirror outside, boolean canBeCovariant) {
-    StructuralEqualityVisitHistory history =
-        canBeCovariant ? covariantContainmentVisitHistory : areEqualVisitHistory;
+    StructuralEqualityVisitHistory history = getContainmentVisitHistory(canBeCovariant);
     Boolean previousResult = history.get(inside, outside, currentTop);
     if (previousResult != null) {
       return previousResult;
@@ -482,6 +485,17 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
       return previousResult;
     }
     return areEqualInHierarchy(inside, capturedOutside);
+  }
+
+  /**
+   * Returns the history that stores containment results for a type argument with the given
+   * variance.
+   *
+   * @param canBeCovariant true if the type argument is covariant
+   * @return the history that stores containment results for a type argument with the given variance
+   */
+  private StructuralEqualityVisitHistory getContainmentVisitHistory(boolean canBeCovariant) {
+    return canBeCovariant ? covariantContainmentVisitHistory : areEqualVisitHistory;
   }
 
   /**
@@ -711,10 +725,8 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
     } catch (Exception e) {
       // Some types need to be captured first, so ignore crashes.
       for (int i = 0; i < supertypeTypeArgs.size(); i++) {
-        areEqualVisitHistory.remove(
-            subtypeAsSuper.getTypeArguments().get(i), supertypeTypeArgs.get(i), currentTop);
-        covariantContainmentVisitHistory.remove(
-            subtypeAsSuper.getTypeArguments().get(i), supertypeTypeArgs.get(i), currentTop);
+        getContainmentVisitHistory(covariantArgIndexes.contains(i))
+            .remove(subtypeAsSuper.getTypeArguments().get(i), supertypeTypeArgs.get(i), currentTop);
       }
     }
     // 5th paragraph:

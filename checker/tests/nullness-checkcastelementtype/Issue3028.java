@@ -319,6 +319,33 @@ public class Issue3028 {
     class Inner {}
   }
 
+  @Covariant(0)
+  static class CovariantHierarchyOuter<X> {
+    class Parent {}
+
+    class Child extends Parent {}
+  }
+
+  static class InvariantHierarchyOuter<X> {
+    class Parent {}
+
+    class Child extends Parent {}
+  }
+
+  // CovariantHierarchyOuter is covariant, so a value of type
+  // `CovariantHierarchyOuter<@NonNull String>.Parent` that is a Child is a
+  // `CovariantHierarchyOuter<@Nullable String>.Child`.
+  void covariantEnclosingTypeArgumentDowncast(
+      CovariantHierarchyOuter<@NonNull String>.Parent nonNullParent,
+      CovariantHierarchyOuter<@Nullable String>.Parent nullableParent,
+      InvariantHierarchyOuter<@NonNull String>.Parent invariantParent) {
+    Object o = (CovariantHierarchyOuter<@Nullable String>.Child) nonNullParent;
+    // :: warning: [cast.unsafe]
+    Object o2 = (CovariantHierarchyOuter<@NonNull String>.Child) nullableParent;
+    // :: warning: [cast.unsafe]
+    Object o3 = (InvariantHierarchyOuter<@Nullable String>.Child) invariantParent;
+  }
+
   void covariantEnclosingTypeArgumentUpcast(
       View<CovariantOuter<@NonNull String>.Inner> nonNullView,
       View<CovariantOuter<@Nullable String>.Inner> nullableView) {
@@ -594,6 +621,14 @@ public class Issue3028 {
     ViewB<@NonNull String> b = (ViewB<@NonNull String>) v;
   }
 
+  // TypeHierarchy#isSubtype ignores the type arguments of Class, so @NonNull Class<? extends
+  // @Nullable String> has no proper subtype, as @NonNull String has none.
+  void safeCovariantDowncastToClassTypeArgument(
+      View<@NonNull Class<? extends @Nullable String>> v) {
+    ViewB<@NonNull Class<? extends @Nullable String>> b =
+        (ViewB<@NonNull Class<? extends @Nullable String>>) v;
+  }
+
   void safeCovariantDowncastToWildcard(View<@NonNull String> v) {
     ViewB<? extends @NonNull String> b = (ViewB<? extends @NonNull String>) v;
   }
@@ -824,6 +859,30 @@ public class Issue3028 {
       View2<@Nullable String, Outer<@Nullable String>.Inner> v) {
     // :: warning: [cast.unsafe]
     EnclosingOnly<@NonNull String> e = (EnclosingOnly<@NonNull String>) v;
+  }
+
+  interface FixedFirstEnclosingOnly<T> extends View2<@NonNull T, Outer<T>.Inner> {
+    T get();
+  }
+
+  // The declaration fixes the qualifier of the first type argument of View2, and the subtype check
+  // does not compare the type argument of the enclosing type Outer<T>, so nothing checks T.  The
+  // value of `v` can be a `FixedFirstEnclosingOnly<@Nullable String>`.
+  void unsafeFixedQualifierDowncastDeterminedOnlyByEnclosingType(
+      View2<@Nullable String, Outer<@Nullable String>.Inner> v) {
+    // :: warning: [cast.unsafe]
+    FixedFirstEnclosingOnly<@NonNull String> f = (FixedFirstEnclosingOnly<@NonNull String>) v;
+  }
+
+  interface FixedFirstInvariantSecond<T> extends View2<@NonNull T, T> {
+    T get();
+  }
+
+  // The declaration fixes the qualifier of the first type argument of View2, and the invariant
+  // second type argument determines T.
+  void fixedQualifierDowncastDeterminedByInvariantArgument(
+      View2<@Nullable String, @NonNull String> v) {
+    FixedFirstInvariantSecond<@NonNull String> f = (FixedFirstInvariantSecond<@NonNull String>) v;
   }
 
   interface ExactView<T> {}
