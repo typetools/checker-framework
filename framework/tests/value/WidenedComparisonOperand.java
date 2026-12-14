@@ -162,6 +162,15 @@ public class WidenedComparisonOperand {
     }
   }
 
+  void floatVariableFromSmallIntVal(@IntVal(1) int i) {
+    float f = i;
+    @IntVal(1) float before = f;
+    if (f > 0d) {
+      // `(float) 1` is exactly 1f, so the comparison keeps the integer fact.
+      @IntVal(1) float after = f;
+    }
+  }
+
   // The literal 20_000_000f is exact, and every value of `i` converts to double exactly.
   void intRangeLessThanLargeFloatLiteral(@IntRange(from = 19999990, to = 20000010) int i) {
     if (i < (double) 20_000_000f) {

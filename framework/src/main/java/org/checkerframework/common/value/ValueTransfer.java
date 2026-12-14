@@ -1799,8 +1799,9 @@ public class ValueTransfer extends CFTransfer {
    * {@code f} that a comparison permits, such as {@code @DoubleVal(16777216)}, would be bottom,
    * even though the comparison is true. So, if {@code type} is floating-point, this method returns
    * a {@code @DoubleVal} annotation for the values of {@code anno} converted to {@code type}, as
-   * the comparison converts them. It returns {@code @UnknownVal} for a range of integers that is
-   * too wide to enumerate, and {@code anno} itself for any other annotation.
+   * the comparison converts them. It returns {@code anno} itself if the conversion does not round
+   * any of its values, {@code @UnknownVal} for a range of integers that is too wide to enumerate,
+   * and {@code anno} itself for any other annotation.
    *
    * @param anno the annotation of an expression of type {@code type}
    * @param type the type of the expression
@@ -1817,8 +1818,38 @@ public class ValueTransfer extends CFTransfer {
       // `intValAnno` is not an annotation for integers, or it is `@UnknownVal` for a wide range.
       return atypeFactory.isIntRange(anno) ? atypeFactory.UNKNOWNVAL : anno;
     }
-    return atypeFactory.createResultingAnnotation(
-        type, NumberUtils.castNumbers(type, atypeFactory.getIntValues(intValAnno)));
+    List<Long> intValues = atypeFactory.getIntValues(intValAnno);
+    List<? extends Number> roundedValues = NumberUtils.castNumbers(type, intValues);
+    if (allConvertExactly(intValues, roundedValues)) {
+      // The conversion does not change any value, so `anno` describes the run-time values.  Keep
+      // it, because a `@DoubleVal` annotation for the same values would lose the fact that they
+      // are integers.
+      return anno;
+    }
+    return atypeFactory.createResultingAnnotation(type, roundedValues);
+  }
+
+  /**
+   * Returns true if each element of {@code convertedValues} equals the corresponding element of
+   * {@code intValues}; that is, if the conversion that produced {@code convertedValues} from {@code
+   * intValues} did not round any value.
+   *
+   * @param intValues integers
+   * @param convertedValues the results of converting {@code intValues} to a floating-point type,
+   *     in the same order
+   * @return true if converting each of {@code intValues} produced the same value
+   */
+  private static boolean allConvertExactly(
+      List<Long> intValues, List<? extends Number> convertedValues) {
+    for (int i = 0; i < intValues.size(); i++) {
+      // Converting a float to a double is exact.
+      double converted = convertedValues.get(i).doubleValue();
+      // `(long) converted` saturates when `converted` is 2^63 or more, which is out of range.
+      if (!(converted >= -0x1p63 && converted < 0x1p63 && (long) converted == intValues.get(i))) {
+        return false;
+      }
+    }
+    return true;
   }
 
   @Override
