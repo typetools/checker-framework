@@ -2001,7 +2001,7 @@ public class DependentTypesHelper {
    * @return true if {@code expression} and each of its subexpressions are deterministic and
    *     side-effect-free, and {@code expression} contains no array creation
    */
-  private boolean isPureThroughout(JavaExpression expression) {
+  public boolean isPureThroughout(JavaExpression expression) {
     if (!expression.isDeterministic(factory)) {
       return false;
     }

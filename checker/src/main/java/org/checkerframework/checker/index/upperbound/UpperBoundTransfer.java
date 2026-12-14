@@ -15,6 +15,7 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.index.IndexAbstractTransfer;
 import org.checkerframework.checker.index.IndexRefinementInfo;
+import org.checkerframework.checker.index.IndexUtil;
 import org.checkerframework.checker.index.Subsequence;
 import org.checkerframework.checker.index.inequality.LessThanAnnotatedTypeFactory;
 import org.checkerframework.checker.index.qual.LessThan;
@@ -42,14 +43,9 @@ import org.checkerframework.dataflow.cfg.node.NumericalAdditionNode;
 import org.checkerframework.dataflow.cfg.node.NumericalMultiplicationNode;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
 import org.checkerframework.dataflow.cfg.node.TypeCastNode;
-import org.checkerframework.dataflow.expression.ArrayAccess;
-import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
-import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
-import org.checkerframework.dataflow.expression.SuperReference;
-import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAnalysis;
@@ -185,7 +181,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // True of each expression that might name a variable that a dimension assigns.  The
       // assignments in the dimensions are collected once, rather than once per expression.
       Predicate<String> namesAssignedInDims = mightNameVariableAssignedIn(dims);
-      if (!denotesFixedVariable(arrayExpr)
+      if (!IndexUtil.denotesFixedVariable(arrayExpr)
           && (namesAssignedInDims.test(arrayExpr.toString())
               || mightNameVariableAssignedIn(node.getTarget()).test(arrayExpr.toString()))) {
         // The target was evaluated before the dimensions, so if a dimension reassigns a variable in
@@ -199,7 +195,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         // facts about its old value.
         return result;
       }
-      if (selectorMightName(arrayExpr, namesTarget)) {
+      if (IndexUtil.selectorMightName(arrayExpr, namesTarget)) {
         // The target was evaluated before the assignment, so if the assignment itself changes a
         // variable that selects the target, as the write to `f` does in
         // `boxes[holder.f.length].f = new int[n + 1]` when `holder` is `boxes[0]`, then afterward
@@ -253,43 +249,6 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Returns true if {@code target} denotes the same variable regardless of the values of variables:
-   * it is a local variable, or a field whose receiver is {@code this}, {@code super}, or a class
-   * name. Evaluating such an assignment target reads no variable, so reassigning a variable cannot
-   * change which variable the target denotes.
-   *
-   * @param target the Java expression for the left-hand side of an assignment
-   * @return true if {@code target} denotes the same variable regardless of the values of variables
-   */
-  private static boolean denotesFixedVariable(JavaExpression target) {
-    return target instanceof LocalVariable
-        || (target instanceof FieldAccess fieldAccess
-            && (fieldAccess.getReceiver() instanceof ThisReference
-                || fieldAccess.getReceiver() instanceof SuperReference
-                || fieldAccess.getReceiver() instanceof ClassName));
-  }
-
-  /**
-   * Returns true if {@code test} is true of an expression that selects which variable {@code
-   * target} denotes: the receiver of a field access, or the array or the index of an array access.
-   *
-   * @param target the Java expression for the left-hand side of an assignment
-   * @param test a test of Java expressions
-   * @return true if {@code test} is true of an expression that selects which variable {@code
-   *     target} denotes
-   */
-  private static boolean selectorMightName(JavaExpression target, Predicate<String> test) {
-    if (target instanceof FieldAccess fieldAccess) {
-      return test.test(fieldAccess.getReceiver().toString());
-    } else if (target instanceof ArrayAccess arrayAccess) {
-      return test.test(arrayAccess.getArray().toString())
-          || test.test(arrayAccess.getIndex().toString());
-    } else {
-      return false;
-    }
-  }
-
-  /**
    * A variable that an assignment assigns, and the location of the assignment.
    *
    * @param variable the variable that the assignment assigns
@@ -340,10 +299,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *     {@code target} assigns
    */
   private Predicate<String> mightNameAssignedVariable(JavaExpression targetExpr, Node target) {
-    VariableElement variable =
-        targetExpr instanceof LocalVariable localVariable
-            ? localVariable.getElement()
-            : targetExpr instanceof FieldAccess fieldAccess ? fieldAccess.getField() : null;
+    VariableElement variable = IndexUtil.assignedVariable(targetExpr);
     if (variable == null) {
       return expression -> false;
     }
@@ -399,21 +355,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * #propagateToMultiplicationOperand(LessThanLengthOf, Node, Node, boolean, TransferInput,
    * CFStore, Predicate, Predicate)} for details.
    *
-   * @param typeOfNode the type of {@code node}
-   * @param node a node
-   * @param in a TransferInput
-   * @param store location to store the refined types
-   */
-  private void propagateToOperands(
-      LessThanLengthOf typeOfNode, Node node, TransferInput<CFValue, CFStore> in, CFStore store) {
-    propagateToOperands(typeOfNode, node, in, store, expression -> false, expression -> false);
-  }
-
-  /**
-   * Like {@link #propagateToOperands(LessThanLengthOf, Node, TransferInput, CFStore)}, but does not
-   * use or store certain facts about expressions whose values might have changed since {@code node}
-   * was evaluated. This method removes from each operand's qualifier from {@code in} each fact that
-   * has an expression for which {@code stalePrevious} is true. It stores no qualifier for an
+   * <p>This method does not use or store certain facts about expressions whose values might have
+   * changed since {@code node} was evaluated. It removes from each operand's qualifier from {@code
+   * in} each fact that has an expression for which {@code stalePrevious} is true. It stores no qualifier for an
    * operand for which {@code staleNew} is true, and it removes from each stored qualifier each fact
    * whose offset is an expression for which {@code staleNew} is true.
    *
@@ -637,14 +581,25 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         UBQualifier.createUBQualifier(smallerAnno, (UpperBoundChecker) atypeFactory.getChecker());
     UBQualifier refinedRight = rightQualifier.combineFacts(largerQualPlus1);
 
+    // See refineGTE.
+    Predicate<String> assignedInLarger = mightNameVariableAssignedIn(larger);
+    Predicate<String> assignedInOperands = mightNameVariableAssignedIn(larger, smaller);
     if (largerQualPlus1.isLessThanLengthQualifier()) {
-      propagateToOperands((LessThanLengthOf) largerQualPlus1, smaller, in, store);
+      propagateToOperands(
+          (LessThanLengthOf) largerQualPlus1,
+          smaller,
+          in,
+          store,
+          assignedInOperands,
+          assignedInLarger);
     }
 
-    refineSubtrahendWithOffset(larger, smaller, true, in, store);
+    refineSubtrahendWithOffset(larger, smaller, true, in, store, assignedInOperands);
 
     JavaExpression rightJe = JavaExpression.fromNode(smaller);
-    insertRefinedQualifier(store, rightJe, refinedRight);
+    if (!assignedInLarger.test(rightJe.toString())) {
+      insertRefinedQualifier(store, rightJe, refinedRight);
+    }
   }
 
   /**
@@ -668,14 +623,26 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     UBQualifier refinedRight =
         leftQualifier.isLiteral() ? rightQualifier : rightQualifier.combineFacts(leftQualifier);
 
+    // An operand might reassign a variable after the other operand, or a part of an operand, read
+    // it.  For example, in `i + j < (j = n)`, the left operand reads the old `j`.  Then a fact that
+    // is derived from the comparison describes the old value of the variable, so do not store a
+    // fact about an expression that names such a variable, and do not store a fact whose offset
+    // names such a variable.  The order of the operands is not taken into account, which is
+    // conservative.  The qualifiers of the operands themselves (`leftAnno` and `rightAnno`) were
+    // already checked; see IndexRefinementInfo.
+    Predicate<String> assignedInLeft = mightNameVariableAssignedIn(left);
+    Predicate<String> assignedInOperands = mightNameVariableAssignedIn(left, right);
     if (leftQualifier.isLessThanLengthQualifier()) {
-      propagateToOperands((LessThanLengthOf) leftQualifier, right, in, store);
+      propagateToOperands(
+          (LessThanLengthOf) leftQualifier, right, in, store, assignedInOperands, assignedInLeft);
     }
 
-    refineSubtrahendWithOffset(left, right, false, in, store);
+    refineSubtrahendWithOffset(left, right, false, in, store, assignedInOperands);
 
     JavaExpression rightJe = JavaExpression.fromNode(right);
-    insertRefinedQualifier(store, rightJe, refinedRight);
+    if (!assignedInLeft.test(rightJe.toString())) {
+      insertRefinedQualifier(store, rightJe, refinedRight);
+    }
   }
 
   /**
@@ -693,24 +660,33 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @param offsetAddOne if true, add one to the offset
    * @param in input of the transfer function
    * @param store location to store the refined types
+   * @param stale true of each expression that might name a variable that the comparison of {@code
+   *     gtNode} and {@code offsetNode} reassigns. No fact is stored for such an expression, no fact
+   *     is derived from such an expression, and the facts in the qualifiers in {@code in} that name
+   *     such an expression are not used.
    */
   private void refineSubtrahendWithOffset(
       Node gtNode,
       Node offsetNode,
       boolean offsetAddOne,
       TransferInput<CFValue, CFStore> in,
-      CFStore store) {
+      CFStore store,
+      Predicate<String> stale) {
     if (gtNode instanceof NumericalSubtractionNode subtractionNode) {
 
       Node minuend = subtractionNode.getLeftOperand();
-      UBQualifier minuendQual = getUBQualifier(minuend, in);
       Node subtrahend = subtractionNode.getRightOperand();
-      UBQualifier subtrahendQual = getUBQualifier(subtrahend, in);
+      JavaExpression subtrahendJe = JavaExpression.fromNode(subtrahend);
+      if (stale.test(subtrahendJe.toString())
+          || stale.test(JavaExpression.fromNode(offsetNode).toString())) {
+        return;
+      }
+      UBQualifier minuendQual = withoutFactsNaming(stale).apply(getUBQualifier(minuend, in));
+      UBQualifier subtrahendQual = withoutFactsNaming(stale).apply(getUBQualifier(subtrahend, in));
 
       UBQualifier newQual =
           subtrahendQual.combineFacts(
               minuendQual.plusOffset(offsetNode, atypeFactory).plusOffset(offsetAddOne ? 1 : 0));
-      JavaExpression subtrahendJe = JavaExpression.fromNode(subtrahend);
       insertRefinedQualifier(store, subtrahendJe, newQual);
     }
   }
@@ -728,22 +704,30 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         super.strengthenAnnotationOfEqualTo(
             res, firstNode, secondNode, firstValue, secondValue, notEqualTo);
     IndexRefinementInfo rfi = new IndexRefinementInfo(result, analysis, firstNode, secondNode);
+    // IndexRefinementInfo has checked that neither annotation might name a variable that an operand
+    // reassigns.
     if (rfi.leftAnno == null || rfi.rightAnno == null) {
-      return result;
-    }
-    // Do not refine with an annotation that might name a variable that an operand reassigns, as in
-    // `i == (a = c).length`:  the annotation might have been computed before the reassignment, so
-    // it would describe the old value of the variable.
-    if (atypeFactory
-        .getDependentTypesHelper()
-        .mightNameVariableAssignedIn(List.of(rfi.leftAnno, rfi.rightAnno), firstNode, secondNode)) {
       return result;
     }
 
     CFStore equalsStore = notEqualTo ? rfi.elseStore : rfi.thenStore;
     CFStore notEqualStore = notEqualTo ? rfi.thenStore : rfi.elseStore;
 
-    refineEq(rfi.left, rfi.leftAnno, rfi.right, rfi.rightAnno, equalsStore);
+    // An operand might reassign a variable after the other operand read it, as `n = 1` does in
+    // `n != a.length - (n = 1)`.  Then a fact that is derived from the comparison describes the old
+    // value of the variable, so store no fact about an expression of the other operand that names
+    // the variable.
+    Predicate<String> assignedInLeft = mightNameVariableAssignedIn(rfi.left);
+    Predicate<String> assignedInRight = mightNameVariableAssignedIn(rfi.right);
+
+    refineEq(
+        rfi.left,
+        rfi.leftAnno,
+        assignedInRight,
+        rfi.right,
+        rfi.rightAnno,
+        assignedInLeft,
+        equalsStore);
 
     refineNeqSequenceLength(rfi.left, rfi.right, rfi.rightAnno, notEqualStore);
     refineNeqSequenceLength(rfi.right, rfi.left, rfi.leftAnno, notEqualStore);
@@ -756,12 +740,22 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *
    * @param left the left operand of an equality comparison
    * @param leftAnno the upper bound annotation of {@code left}
+   * @param staleLeft true of each expression of {@code left} whose type not to refine, because it
+   *     might name a variable that {@code right} reassigns
    * @param right the right operand of the equality comparison
    * @param rightAnno the upper bound annotation of {@code right}
+   * @param staleRight true of each expression of {@code right} whose type not to refine, because it
+   *     might name a variable that {@code left} reassigns
    * @param store the store in which the operands are equal, which this method side-effects
    */
   private void refineEq(
-      Node left, AnnotationMirror leftAnno, Node right, AnnotationMirror rightAnno, CFStore store) {
+      Node left,
+      AnnotationMirror leftAnno,
+      Predicate<String> staleLeft,
+      Node right,
+      AnnotationMirror rightAnno,
+      Predicate<String> staleRight,
+      CFStore store) {
     UBQualifier leftQualifier =
         UBQualifier.createUBQualifier(leftAnno, (UpperBoundChecker) atypeFactory.getChecker());
     UBQualifier rightQualifier =
@@ -771,13 +765,17 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     List<Node> internalsRight = splitAssignments(right);
     for (Node internal : internalsRight) {
       JavaExpression rightJe = JavaExpression.fromNode(internal);
-      insertRefinedQualifier(store, rightJe, refined);
+      if (!staleRight.test(rightJe.toString())) {
+        insertRefinedQualifier(store, rightJe, refined);
+      }
     }
 
     List<Node> internalsLeft = splitAssignments(left);
     for (Node internal : internalsLeft) {
       JavaExpression leftJe = JavaExpression.fromNode(internal);
-      insertRefinedQualifier(store, leftJe, refined);
+      if (!staleLeft.test(leftJe.toString())) {
+        insertRefinedQualifier(store, leftJe, refined);
+      }
     }
   }
 
@@ -786,9 +784,21 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * offset subtracted) and the other node is less than or equal to that sequence length (minus the
    * offset), then refine the other node's type to less than the sequence length (minus the offset).
    * This is case 12.
+   *
+   * <p>Does not refine an expression of the other node that might name a variable that {@code
+   * lengthAccess} reassigns, as {@code n} in {@code n != a.length - (n = 1)}: the refinement would
+   * describe the value of the variable before the reassignment. Likewise, does nothing if the
+   * sequence might name a variable that either node reassigns.
+   *
+   * @param lengthAccess an operand of a comparison, possibly a sequence length access
+   * @param otherNode the other operand of the comparison
+   * @param otherNodeAnno the upper bound annotation of {@code otherNode}
+   * @param store the store in which the operands are not equal, which this method side-effects
    */
   private void refineNeqSequenceLength(
       Node lengthAccess, Node otherNode, AnnotationMirror otherNodeAnno, CFStore store) {
+    Predicate<String> assignedInLengthAccess = mightNameVariableAssignedIn(lengthAccess);
+    Predicate<String> assignedInOperands = mightNameVariableAssignedIn(lengthAccess, otherNode);
 
     // If lengthAccess is "receiver.length - c" where c is an integer constant,
     // then lengthOffset is "c".
@@ -822,7 +832,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       }
     }
 
-    if (receiver != null && !receiver.containsUnknown()) {
+    if (receiver != null
+        && !receiver.containsUnknown()
+        && !assignedInOperands.test(receiver.toString())) {
       UBQualifier otherQualifier =
           UBQualifier.createUBQualifier(
               otherNodeAnno, (UpperBoundChecker) atypeFactory.getChecker());
@@ -835,6 +847,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         otherQualifier = otherQualifier.combineFacts(newQualifier);
         for (Node internal : splitAssignments(otherNode)) {
           JavaExpression leftJe = JavaExpression.fromNode(internal);
+          if (assignedInLengthAccess.test(leftJe.toString())) {
+            continue;
+          }
           store.insertValue(leftJe, atypeFactory.convertUBQualifierToAnnotation(otherQualifier));
         }
       }
@@ -1345,7 +1360,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     AssignmentNode assign = n.getSwitchOperand();
     Node switchNode = assign.getExpression();
     for (Node caseNode : caseNodes) {
-      refineSubtrahendWithOffset(switchNode, caseNode, false, in, result.getThenStore());
+      refineSubtrahendWithOffset(
+          switchNode,
+          caseNode,
+          false,
+          in,
+          result.getThenStore(),
+          mightNameVariableAssignedIn(switchNode, caseNode));
     }
     return result;
   }

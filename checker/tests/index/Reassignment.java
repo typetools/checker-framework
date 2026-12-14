@@ -5,6 +5,7 @@
 
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
+import org.checkerframework.checker.index.qual.LengthOf;
 import org.checkerframework.checker.index.qual.LessThan;
 import org.checkerframework.checker.index.qual.NonNegative;
 import org.checkerframework.checker.index.qual.SameLen;
@@ -1124,6 +1125,168 @@ public class Reassignment {
           // :: error: [array.access.unsafe.high.range]
           OuterWithHolder.this.h.f[i] = 0;
         }
+      }
+    }
+  }
+
+  // The left operand assigns `rows[k]` before the right operand reassigns `k`, so afterward
+  // `rows[k]` might denote a different row than the one that was compared.  The equality is tested
+  // with its operands in both orders, which must not affect the result.
+  void equalityLaterOperandReassignsIndexOfTarget(
+      int @MinLen(2) [][] rows, @IntRange(from = 0, to = 1) int k, int[] x, int i) {
+    if ((rows[k] = x).length == new int[k = 1].length) {
+      if (i >= 0 && i < x.length) {
+        // :: error: [array.access.unsafe.high]
+        rows[k][i] = 0;
+      }
+    }
+  }
+
+  // The right operand reads `rows[k]` after the left operand reassigns `k`, so afterward `rows[k]`
+  // denotes the row whose length was compared.
+  void equalityLaterOperandReadsReassignedIndex(int @MinLen(2) [][] rows, int k, int[] a, int[] b) {
+    if ((b = pickSecond(k = 1, a)).length == rows[k].length) {
+      int @SameLen("rows[k]") [] proof = b;
+    }
+  }
+
+  static class Nest {
+    Nest @MinLen(1) [] rows = new Nest[1];
+
+    Nest[] data = new Nest[0];
+  }
+
+  // The enclosing assignment to `h.rows` is evaluated after the assignment to `h.rows[0].data`, so
+  // afterward `h.rows[0].data` denotes a field of an element of the new array, not the field that
+  // was assigned.
+  void equalityEnclosingAssignmentChangesInnerTarget(Nest h, Nest @MinLen(1) [] x, int i) {
+    if ((h.rows = (h.rows[0].data = x)) == x) {
+      if (i >= 0 && i < x.length) {
+        // :: error: [array.access.unsafe.high]
+        h.rows[0].data[i] = null;
+      }
+    }
+  }
+
+  static class Chain {
+    static Chain shared = new Chain();
+
+    int[] arr = new int[0];
+
+    @org.checkerframework.dataflow.qual.SideEffectFree
+    Chain next() {
+      return shared;
+    }
+
+    @org.checkerframework.dataflow.qual.Pure
+    Chain self() {
+      return this;
+    }
+  }
+
+  // `next()` is not deterministic, so afterward `h.next().self().arr` might denote a different
+  // array than the one that was assigned and compared.
+  void equalityNondeterministicReceiverOfTarget(Chain h, int[] x, int i) {
+    if ((h.next().self().arr = x) == x) {
+      if (i >= 0 && i < x.length) {
+        // :: error: [array.access.unsafe.high]
+        h.next().self().arr[i] = 0;
+      }
+    }
+  }
+
+  // If `holder` is `boxes[0]` and its array is empty, then the assignment writes `boxes[0].arr`,
+  // but afterward `boxes[holder.arr.length]` denotes `boxes[1]`, so the assignment must not give
+  // `boxes[holder.arr.length].arr` the same length as `x`.
+  void fieldWriteChangesItsOwnSelectorSameLen(
+      Holder @MinLen(3) [] boxes, Holder holder, int[] x) {
+    if (holder.arr.length == 0) {
+      boxes[holder.arr.length].arr = x;
+      // The assignment discards the refinement of `holder.arr.length` as well.
+      // :: error: [array.access.unsafe.high]
+      // :: error: [assignment]
+      int @SameLen("x") [] y = boxes[holder.arr.length].arr;
+    }
+  }
+
+  // The same, where the assignment is an operand of an equality test.
+  void equalityFieldWriteChangesItsOwnSelector(
+      Holder @MinLen(3) [] boxes, Holder holder, int[] x) {
+    if (holder.arr.length == 0) {
+      if ((boxes[holder.arr.length].arr = x) == x) {
+        // :: error: [array.access.unsafe.high]
+        // :: error: [assignment]
+        int @SameLen("x") [] y = boxes[holder.arr.length].arr;
+      }
+    }
+  }
+
+  // If `h1` and `h2` are different objects, then the assignment does not change `h2.arr`; if they
+  // are the same object, then afterward `h2.arr` is the new array.  Either way, `h1.arr` has the
+  // same length as `h2.arr`.
+  void newArrayOfFieldLengthKeepsSameLen(Holder h1, Holder h2) {
+    h1.arr = new int[h2.arr.length];
+    int @SameLen("h2.arr") [] y = h1.arr;
+  }
+
+  static class RowBox {
+    int @MinLen(1) [][] rows = new int[1][0];
+
+    static @IntRange(from = 0, to = 0) int index = 0;
+  }
+
+  // The dimension reads `box.rows` before it reassigns `box`, so afterward
+  // `box.rows[RowBox.index]` might denote a different row than the one whose length the new array
+  // has.  A Java expression omits the qualifier `(box = other)` of the static field `index`.
+  void newArrayLengthSourceReassignsItsReceiver(RowBox box, RowBox other) {
+    int[] out = new int[box.rows[(box = other).index].length];
+    // :: error: [assignment]
+    int @SameLen("box.rows[RowBox.index]") [] y = out;
+  }
+
+  static class Sized {
+    public @LengthOf("this") int size(Object ignored) {
+      throw new RuntimeException();
+    }
+  }
+
+  // The argument of the length method reassigns `m` after the receiver `(m = x)` is evaluated, so
+  // afterward `m` does not denote the object whose length was compared.
+  @SuppressWarnings("anno.on.irrelevant")
+  void lengthMethodArgumentReassignsReceiverTarget(Sized m, Sized x, Sized other) {
+    if ((m = x).size(m = other) == x.size(x)) {
+      // :: error: [assignment]
+      @SameLen("x") Sized s = m;
+    }
+  }
+
+  // The left operand reads `j` before the right operand reassigns it, so the comparison must not
+  // give `i` a bound whose offset is `j`, which afterward names the new value.
+  void comparisonRightOperandReassignsAddend(
+      int[] a, @NonNegative @LTLengthOf("a") int n, @NonNegative int i, @NonNegative int j) {
+    if (i + j < (j = n)) {
+      // :: error: [assignment]
+      @LTLengthOf(value = "a", offset = "j") int x = i;
+    }
+  }
+
+  // The right operand of the comparison reassigns `n` after the left operand reads it, so the
+  // comparison must not refine `n`, which is 1 afterward.
+  void inequalityReassignsComparedVariable(int[] a, int n) {
+    if (n >= 0 && n < a.length) {
+      if (n != a.length - (n = 1)) {
+        // :: error: [array.access.unsafe.high.constant]
+        a[n + 1] = 0;
+      }
+    }
+  }
+
+  // The left operand reassigns `a` before the right operand reads `a.length`, so the type of
+  // `a.length` describes the new array, and the comparison bounds `n` by its length.
+  void comparisonLeftOperandReassignsArray(int[] a, int[] b, int n) {
+    if (n >= 0 && n < 100) {
+      if (n + positiveOf(a = b) < a.length) {
+        a[n] = 0;
       }
     }
   }
