@@ -1577,7 +1577,9 @@ public class ValueTransfer extends CFTransfer {
    * that the type cannot represent exactly. Such a range might come from an earlier conversion that
    * the range does not reflect: after {@code float f = i;} where {@code i} is {@code @IntRange(from
    * = 16777217, to = 16777219)}, {@code f} has that range but might be 16777216f, and so might
-   * {@code (int) f}.
+   * {@code (int) f}. The earlier conversion might have rounded to {@code float} even if the
+   * expression has type {@code double}, as in {@code double d = (float) i;}, so this check uses the
+   * precision of {@code float} for both floating-point types.
    *
    * @param node a node
    * @param range the range of {@code node}'s value
@@ -1600,11 +1602,12 @@ public class ValueTransfer extends CFTransfer {
       } else {
         // `node` is not a conversion, but its value might have been rounded by an earlier
         // conversion whose result the store does not round, as in `float f = i;`.  If so, its
-        // range might not contain its value.
+        // range might not contain its value.  That conversion might have been to `float` even if
+        // `node` is a `double`, as in `double d = (float) i;`, so use the precision of `float`.
         TypeKind kind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
         return kind != null
             && TypeKindUtils.isFloatingPoint(kind)
-            && mightConvertInexactly(TypeKind.LONG, kind, range);
+            && mightConvertInexactly(TypeKind.LONG, TypeKind.FLOAT, range);
       }
       TypeKind fromKind = TypeKindUtils.primitiveOrBoxedToTypeKind(operand.getType());
       TypeKind toKind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
@@ -1646,6 +1649,11 @@ public class ValueTransfer extends CFTransfer {
    * Returns true if converting a value in {@code range} from type {@code fromKind} to the
    * floating-point type {@code toKind} might round it.
    *
+   * <p>A value of an integral type other than {@code long} lies within the bounds of {@code int},
+   * even if {@code range} is wider, as it is for an unannotated {@code int}, whose range is that of
+   * {@code long}. So this method considers only the part of {@code range} within those bounds. For
+   * example, it returns false for every range when converting from {@code int} to {@code double}.
+   *
    * @param fromKind the kind of the type of the value before the conversion
    * @param toKind the kind of the type of the value after the conversion
    * @param range a range that contains the value
@@ -1664,7 +1672,14 @@ public class ValueTransfer extends CFTransfer {
     } else {
       return false;
     }
-    return !range.isWithin(-limit, limit);
+    long from = range.from;
+    long to = range.to;
+    if (TypeKindUtils.isIntegral(fromKind) && fromKind != TypeKind.LONG) {
+      // A byte, short, char, or int value lies within the bounds of int.
+      from = Math.max(from, Integer.MIN_VALUE);
+      to = Math.min(to, Integer.MAX_VALUE);
+    }
+    return from <= to && (from < -limit || to > limit);
   }
 
   /**

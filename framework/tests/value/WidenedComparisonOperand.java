@@ -106,6 +106,24 @@ public class WidenedComparisonOperand {
     }
   }
 
+  void doubleVariableFromFloatCast(
+      @IntRange(from = 16777217, to = 16777300) int i, @IntRange(from = 0, to = 16777216) int j) {
+    double d = (float) i;
+    if (j == d) {
+      // If `i` is 16777217, then `(float) i` is 16777216f, so `d` is 16777216.0 and `j` might be
+      // 16777216.
+      // :: error: (assignment)
+      @IntVal(42) int x = j;
+    }
+  }
+
+  // Every int converts to double exactly, even if the int's range is not known.
+  void unannotatedIntEqualsDouble(int i, @IntRange(from = 5, to = 20) int j) {
+    if (i == (double) j) {
+      @IntRange(from = 5, to = 20) int k = i;
+    }
+  }
+
   void castFloatVariableFromLargeInt(
       @IntRange(from = 16777217, to = 16777300) int i, @IntRange(from = 0, to = 16777216) int j) {
     float f = i;
