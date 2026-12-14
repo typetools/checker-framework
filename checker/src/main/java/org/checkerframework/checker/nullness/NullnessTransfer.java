@@ -148,6 +148,14 @@ public class NullnessTransfer
   private final ExecutableElement objectToString;
 
   /**
+   * A cache for {@link #noArgMemberMethods}. Maps a type element and a method name to the result,
+   * which is null if the methods cannot be determined. Scanning the arguments of one invocation
+   * might look up the same methods many times, as when each suffix of the arguments is scanned.
+   */
+  private final Map<TypeElement, Map<String, @Nullable List<ExecutableElement>>>
+      noArgMemberMethodsCache = new HashMap<>();
+
+  /**
    * Create a new NullnessTransfer for the given analysis.
    *
    * @param analysis nullness analysis
@@ -1425,23 +1433,12 @@ public class NullnessTransfer
               if (typeElement == null) {
                 return List.of();
               }
-              // getAllMembers omits a method that the type does not inherit, such as a private
-              // method of a supertype.
-              List<? extends Element> members;
-              try {
-                members = elements.getAllMembers(typeElement);
-              } catch (com.sun.tools.javac.code.Symbol.CompletionFailure cf) {
-                // In rare cases, as when a supertype is missing from the classpath,
-                // getAllMembers crashes.  See
-                // https://github.com/typetools/checker-framework/issues/6396.
+              List<ExecutableElement> memberMethods = noArgMemberMethods(typeElement, name);
+              if (memberMethods == null) {
                 return null;
               }
-              for (ExecutableElement m : ElementFilter.methodsIn(members)) {
-                if (m.getSimpleName().contentEquals(name)
-                    && m.getParameters().isEmpty()
-                    && !ElementUtils.isStatic(m)) {
-                  candidates.put(m, typeElement);
-                }
+              for (ExecutableElement m : memberMethods) {
+                candidates.put(m, typeElement);
               }
             }
             boolean isIntersection = type.getKind() == TypeKind.INTERSECTION;
@@ -1515,6 +1512,59 @@ public class NullnessTransfer
       }
     }
     return false;
+  }
+
+  /**
+   * Returns the non-static no-argument methods named {@code name} that are members of the type
+   * that {@code typeElement} declares, including inherited ones. The result omits a method that the
+   * type does not inherit, such as a private method of a supertype. The result is cached.
+   *
+   * @param typeElement a type element
+   * @param name a method name
+   * @return the non-static no-argument methods named {@code name} that are members of {@code
+   *     typeElement}, or null if they cannot be determined
+   */
+  private @Nullable List<ExecutableElement> noArgMemberMethods(
+      TypeElement typeElement, String name) {
+    Map<String, @Nullable List<ExecutableElement>> cacheForType =
+        noArgMemberMethodsCache.computeIfAbsent(typeElement, k -> new HashMap<>());
+    if (cacheForType.containsKey(name)) {
+      return cacheForType.get(name);
+    }
+    List<ExecutableElement> result = computeNoArgMemberMethods(typeElement, name);
+    cacheForType.put(name, result);
+    return result;
+  }
+
+  /**
+   * Computes {@link #noArgMemberMethods}, without caching.
+   *
+   * @param typeElement a type element
+   * @param name a method name
+   * @return the non-static no-argument methods named {@code name} that are members of {@code
+   *     typeElement}, or null if they cannot be determined
+   */
+  private @Nullable List<ExecutableElement> computeNoArgMemberMethods(
+      TypeElement typeElement, String name) {
+    // getAllMembers omits a method that the type does not inherit, such as a private method of a
+    // supertype.
+    List<? extends Element> members;
+    try {
+      members = nullnessTypeFactory.getElementUtils().getAllMembers(typeElement);
+    } catch (com.sun.tools.javac.code.Symbol.CompletionFailure cf) {
+      // In rare cases, as when a supertype is missing from the classpath, getAllMembers crashes.
+      // See https://github.com/typetools/checker-framework/issues/6396.
+      return null;
+    }
+    List<ExecutableElement> result = new ArrayList<>();
+    for (ExecutableElement m : ElementFilter.methodsIn(members)) {
+      if (m.getSimpleName().contentEquals(name)
+          && m.getParameters().isEmpty()
+          && !ElementUtils.isStatic(m)) {
+        result.add(m);
+      }
+    }
+    return result;
   }
 
   /**
