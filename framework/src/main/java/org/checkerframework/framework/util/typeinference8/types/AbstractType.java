@@ -1052,7 +1052,8 @@ public abstract class AbstractType {
   private boolean isPrimaryAnnotationSubtype(ProperType superType, AnnotationMirror top) {
     QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
     ReplacedTypes compared =
-        IgnoredAnnotations.replaceIgnoredForSubtype(this, superType, qh, context.modelTypes);
+        IgnoredAnnotations.replaceIgnoredForSubtype(
+            this, superType, typeFactory, context.modelTypes);
     AnnotatedTypeMirror subATM = compared.type1();
     AnnotatedTypeMirror superATM = compared.type2();
     TypeMirror subTM = subATM.getUnderlyingType();

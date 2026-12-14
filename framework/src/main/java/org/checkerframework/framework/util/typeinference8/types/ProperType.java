@@ -982,6 +982,9 @@ public class ProperType extends AbstractType {
       // equal new one, tells the caller so; otherwise, two variables whose instantiations contain
       // each other would make each other change forever.
       upToDateVersion = instantiationVersion(originVariables);
+      // A part cached while this type was out of date was computed differently (see
+      // #computePartFromOrigin), so discard it.
+      partCache = null;
       return this;
     }
     return new ProperType(

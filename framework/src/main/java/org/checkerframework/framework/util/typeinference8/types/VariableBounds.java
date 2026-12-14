@@ -235,7 +235,9 @@ public class VariableBounds {
   /**
    * Makes {@code type} this variable's instantiation, unless the primary annotations of {@code
    * type} are ignored and those of {@link #instantiation} are not (see {@link
-   * AbstractType#ignoreAnnotations}). Among bounds of the same kind, the later one is used.
+   * AbstractType#ignoreAnnotations}). Among bounds of the same kind, the later one is used. {@link
+   * #addBound} calls this only for a bound that is not already stored, so the last distinct bound
+   * is used; adding a bound again does not make it the latest one.
    *
    * @param type a proper {@code EQUAL} bound of this variable
    */
