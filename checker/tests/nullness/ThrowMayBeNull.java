@@ -68,4 +68,65 @@ public class ThrowMayBeNull {
       return s;
     }
   }
+
+  // A final or multi-catch exception parameter is never null, so rethrowing it cannot throw a
+  // NullPointerException.
+  String rethrowFinalCatchParameter(boolean b) {
+    @Nullable String s = "hello";
+    try {
+      throw new IllegalStateException();
+    } catch (final IllegalStateException e) {
+      try {
+        if (b) {
+          throw e;
+        }
+      } catch (NullPointerException ignored) {
+        // Unreachable, because `e` is never null.
+        s = null;
+      } catch (IllegalStateException ignored) {
+      }
+    }
+    return s;
+  }
+
+  String rethrowMultiCatchParameter(boolean b) {
+    @Nullable String s = "hello";
+    try {
+      if (b) {
+        throw new IllegalStateException();
+      } else {
+        throw new IllegalArgumentException();
+      }
+    } catch (IllegalStateException | IllegalArgumentException e) {
+      try {
+        if (b) {
+          throw e;
+        }
+      } catch (NullPointerException ignored) {
+        // Unreachable, because `e` is never null.
+        s = null;
+      } catch (RuntimeException ignored) {
+      }
+    }
+    return s;
+  }
+
+  String rethrowMutableCatchParameter(boolean b) {
+    @Nullable String s = "hello";
+    try {
+      throw new IllegalStateException();
+    } catch (IllegalStateException e) {
+      try {
+        if (b) {
+          throw e;
+        }
+      } catch (NullPointerException ignored) {
+        // Reachable, because `e` is not final, so it might have been assigned null.
+        s = null;
+      } catch (IllegalStateException ignored) {
+      }
+    }
+    // :: error: [return]
+    return s;
+  }
 }

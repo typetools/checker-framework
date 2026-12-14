@@ -3797,10 +3797,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // Throwing a null value throws a NullPointerException (JLS 14.18).
     TypeMirror thrownType = expression.getType();
     Set<TypeMirror> exceptions = new ArraySet<>(2);
-    if (thrownType.getKind() != TypeKind.NULL) {
+    if (thrownType.getKind() == TypeKind.UNION) {
+      // Route each alternative of a rethrown multi-catch parameter separately, so that an
+      // alternative that a `catch` clause handles does not also reach enclosing frames.
+      exceptions.addAll(((UnionType) thrownType).getAlternatives());
+    } else if (thrownType.getKind() != TypeKind.NULL) {
       exceptions.add(thrownType);
     }
-    if (mayBeNull(expression) && !types.isSameType(thrownType, nullPointerExceptionType)) {
+    if (mayBeNull(expression)
+        && exceptions.stream().noneMatch(t -> types.isSameType(t, nullPointerExceptionType))) {
       exceptions.add(nullPointerExceptionType);
     }
     ThrowNode throwsNode = new ThrowNode(tree, expression, env.getTypeUtils());
