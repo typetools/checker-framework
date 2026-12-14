@@ -137,4 +137,16 @@ public class PurityErrorCount {
   // One error, for SefSubGetter.get.  A call through SefGetter.get also can run ImpureBase.get, but
   // SefGetter.get requires nothing that SefSubGetter.get does not.
   class SubGetterImpl extends ImpureBase implements SefSubGetter {}
+
+  interface PureGetter {
+    @Pure
+    int get();
+  }
+
+  /** Inherits {@code SefGetter.get} and {@code PureGetter.get}, which differ in purity. */
+  interface SefAndPureGetter extends SefGetter, PureGetter {}
+
+  // One error, for PureGetter.get.  A call through SefGetter.get also can run ImpureBase.get, but
+  // SefGetter.get requires nothing that PureGetter.get does not.
+  class SefAndPureGetterImpl extends ImpureBase implements SefAndPureGetter {}
 }

@@ -37,4 +37,7 @@ PurityErrorCount.java:117:54: compiler.err.proc.messager: [purity.call] call to 
 PurityErrorCount.java:139:3: compiler.err.proc.messager: [purity.inherited] inherited method ImpureBase.get implements SefSubGetter.get in this class, but is less pure
   found:    (no side effect annotation)
   required: @SideEffectFree
-13 errors
+PurityErrorCount.java:151:3: compiler.err.proc.messager: [purity.inherited] inherited method ImpureBase.get implements PureGetter.get in this class, but is less pure
+  found:    (no side effect annotation)
+  required: @SideEffectFree @Deterministic
+14 errors

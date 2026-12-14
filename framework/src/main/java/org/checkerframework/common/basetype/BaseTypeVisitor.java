@@ -2641,8 +2641,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Checks that {@code inherited} is at least as pure as each of {@code declarations}, through any
    * of which a call can run it. Reports an error for each declaration that requires a purity kind
-   * that {@code inherited} lacks, except a declaration whose missing kinds are among those of an
-   * already-reported declaration.
+   * that {@code inherited} lacks, except a declaration whose missing kinds are among those of
+   * another reported declaration. Thus, the errors together name every missing kind, and no error
+   * is redundant.
    *
    * @param classTree the declaration of the class that inherits {@code inherited}
    * @param inherited a concrete method that the class inherits from a superclass
@@ -2651,16 +2652,22 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   private void checkInheritedImplementationPurity(
       ClassTree classTree, ExecutableElement inherited, List<CallableDeclaration> declarations) {
     EnumSet<PurityKind> inheritedPurity = implementationPurityKinds(inherited);
-    List<EnumSet<PurityKind>> reported = new ArrayList<>();
+    // The declarations to report, each paired with the purity kinds that it requires and
+    // `inherited` lacks.  No element's kinds are a subset of another element's kinds.
+    Map<ExecutableElement, EnumSet<PurityKind>> toReport = new LinkedHashMap<>();
     for (CallableDeclaration callable : declarations) {
       ExecutableElement declaration = callable.declaration();
-      EnumSet<PurityKind> required = PurityUtils.getPurityKinds(atypeFactory, declaration);
-      EnumSet<PurityKind> missing = EnumSet.copyOf(required);
+      EnumSet<PurityKind> missing = PurityUtils.getPurityKinds(atypeFactory, declaration);
       missing.removeAll(inheritedPurity);
-      if (missing.isEmpty() || reported.stream().anyMatch(kinds -> kinds.containsAll(missing))) {
+      if (missing.isEmpty()
+          || toReport.values().stream().anyMatch(kinds -> kinds.containsAll(missing))) {
         continue;
       }
-      reported.add(missing);
+      toReport.values().removeIf(missing::containsAll);
+      toReport.put(declaration, missing);
+    }
+    for (ExecutableElement declaration : toReport.keySet()) {
+      EnumSet<PurityKind> required = PurityUtils.getPurityKinds(atypeFactory, declaration);
       checker.reportErrorOnce(
           classTree,
           "purity.inherited",
