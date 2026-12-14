@@ -587,6 +587,30 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   private final Map<VariableElement, AnnotatedTypeMirror> lambdaParamTypes = new HashMap<>();
 
+  /**
+   * Compares types like {@link AnnotatedTypeMirror#equals}, but also compares the enclosing types of
+   * declared types, such as {@code Outer<@Nullable String>} in {@code Outer<@Nullable
+   * String>.Inner}. Used by {@link #recordLambdaParameterType} to decide whether a lambda
+   * parameter's type changed.
+   */
+  private static final EqualityAtmComparer EQUALITY_WITH_ENCLOSING_TYPES_COMPARER =
+      new EqualityAtmComparer() {
+        @Override
+        public Boolean visitDeclared_Declared(
+            AnnotatedDeclaredType type1, AnnotatedDeclaredType type2, Void p) {
+          AnnotatedDeclaredType enclosing1 = type1.getEnclosingType();
+          AnnotatedDeclaredType enclosing2 = type2.getEnclosingType();
+          if (enclosing1 == null || enclosing2 == null) {
+            if (enclosing1 != null || enclosing2 != null) {
+              return false;
+            }
+          } else if (!scan(enclosing1, enclosing2, p)) {
+            return false;
+          }
+          return super.visitDeclared_Declared(type1, type2, p);
+        }
+      };
+
   /** Mapping from a Tree to its TreePath. Shared between all instances. */
   private final TreePathCacher treePathCache;
 
@@ -1787,8 +1811,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // example the result for `id(x)` in `x -> id(x)`.  The inference cache does not record which
     // lambda parameters each result depends on, so discard all of its results.  The inference
     // implementation may keep a cache even when this factory's caches are disabled, so notify it
-    // regardless of whether they are.
-    if (!type.equals(oldType)) {
+    // regardless of whether they are.  AnnotatedTypeMirror#equals ignores enclosing types, so
+    // compare them too.
+    if (oldType == null || !EQUALITY_WITH_ENCLOSING_TYPES_COMPARER.visit(type, oldType, null)) {
       typeArgumentInference.clearCache();
     }
     // The caches are null only if caching was disabled at construction.  Do not test shouldCache,
