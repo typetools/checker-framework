@@ -257,6 +257,15 @@ public class AssignmentInComparison {
     }
   }
 
+  // The right operand contains a `float`, but the `int` value of `copy` converts to `double`
+  // exactly, so `copy` has the compared value.
+  static void truncatedFloatInDoubleComparison(double limit, float f) {
+    int copy;
+    if (limit > (copy = (int) f)) {
+      @LessThan("limit") int x = copy;
+    }
+  }
+
   // Evaluating the conditional expression writes nothing, so its value is the compared value.
   static void conditionalGreaterOperand(
       int[] a,
