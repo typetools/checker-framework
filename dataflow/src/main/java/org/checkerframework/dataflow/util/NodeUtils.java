@@ -186,6 +186,10 @@ public final class NodeUtils {
     } else if (n instanceof MethodInvocationNode min && min.isUnboxing()) {
       // An unboxing call equals its receiver.
       return possibleBooleanValues(min.getTarget().getReceiver());
+    } else if (n instanceof MethodInvocationNode min && min.isBoxing()) {
+      // A boxing call, such as the one for `return false;` in a method that returns `Boolean`,
+      // equals its argument.
+      return possibleBooleanValues(min.getArgument(0));
     } else if (n instanceof BinaryOperationNode bon
         // An operator of another type, such as `==` on two boxed operands, which Java compares by
         // reference, is not handled.

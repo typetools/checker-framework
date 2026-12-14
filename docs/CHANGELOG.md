@@ -69,6 +69,9 @@ its behavior for them.
 function of the lambda's result node; it uses the value that the result node
 already computed.
 
+New method `BaseTypeVisitor.canReturn()` returns false if a return statement
+certainly does not return a given boolean value, even if the value is boxed.
+
 New methods in `JavaExpression`:
 
 * `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the

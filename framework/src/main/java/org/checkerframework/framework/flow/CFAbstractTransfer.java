@@ -1771,8 +1771,21 @@ public abstract class CFAbstractTransfer<
             : thenStoreValue.leastUpperBound(elseStoreValue);
     V resValue = getBoxingCallValue(n, in, factoryValue, storeValue);
 
-    // As in visitUnboxingCall, do not store the adapted value `resValue`; see
-    // visitMethodInvocation.
+    // As in visitUnboxingCall, do not store the adapted value `resValue`:  a later conversion of
+    // the same value would read it from the store and adapt it again, and a later explicit call
+    // such as `Boolean.valueOf(b)` would get the adapted value.  Instead, store in each store the
+    // unadapted value for that store, so that a postcondition about the call, such as one about
+    // `Boolean.valueOf(#1)`, can read it.  For the boxing of an enhanced for loop's element,
+    // `factoryValue` is the element before boxing, which is not the call's value, so keep just the
+    // store's value.
+    boolean factoryValueIsCallValue = n.getIterableExpression() == null;
+    JavaExpression callExpr = JavaExpression.fromNode(n);
+    thenStore.replaceValue(
+        callExpr,
+        factoryValueIsCallValue ? moreSpecificValue(factoryValue, thenStoreValue) : thenStoreValue);
+    elseStore.replaceValue(
+        callExpr,
+        factoryValueIsCallValue ? moreSpecificValue(factoryValue, elseStoreValue) : elseStoreValue);
 
     // add new information based on postcondition and conditional postcondition
     processPostconditions(n, thenStore, method, boxingTree);

@@ -53,7 +53,6 @@ import org.checkerframework.checker.resourceleak.ResourceLeakUtils;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.dataflow.analysis.ReturnStatementStore;
 import org.checkerframework.dataflow.analysis.TransferResult;
-import org.checkerframework.dataflow.cfg.node.BooleanLiteralNode;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
@@ -520,10 +519,9 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
         // The return statement is unreachable.
         continue;
       }
-      // A return statement whose result is a boolean literal other than `result` need not satisfy
-      // the postcondition.
-      if (returnStore.returnNode().getResult() instanceof BooleanLiteralNode literal
-          && literal.getValue() != result) {
+      // A return statement that cannot return `result`, such as `return false;` (possibly boxed)
+      // for `result` true, need not satisfy the postcondition.
+      if (!canReturn(returnStore.returnNode(), result)) {
         continue;
       }
       recordFailedPostcondition(
