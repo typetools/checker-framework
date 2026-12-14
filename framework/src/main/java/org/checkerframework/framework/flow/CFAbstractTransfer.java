@@ -85,6 +85,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
+import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.Contract;
 import org.checkerframework.framework.util.Contract.ConditionalPostcondition;
@@ -93,6 +94,7 @@ import org.checkerframework.framework.util.Contract.Precondition;
 import org.checkerframework.framework.util.ContractsFromMethod;
 import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
+import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
@@ -1452,6 +1454,14 @@ public abstract class CFAbstractTransfer<
    * {@code Integer} need not be. In that case, this method returns the value of the original
    * reference, which the analysis computed when the switch evaluated the selector expression.
    *
+   * <p>The earlier cases that did not match narrow the switch temporary variable, and they narrow
+   * the original reference in the same way. For example, after {@code case 1} does not match, the
+   * Constant Value Checker refines the switch temporary variable from {@code @IntVal({1, 2})} to
+   * {@code @IntVal(2)}. So, in each hierarchy in which the value of the switch temporary variable
+   * is strictly below the value of the unboxed primitive, the result is the greatest lower bound of
+   * the two values. In any other hierarchy, such as the Interning Checker's, the result is the
+   * original reference's value: the result never takes the primitive's {@code @Interned}.
+   *
    * @param assign the assignment of the switch selector expression to the switch temporary variable
    * @param switchValue the value of the switch temporary variable, or null
    * @return the value of the reference that the switch tests, or null if it is unknown
@@ -1462,9 +1472,58 @@ public abstract class CFAbstractTransfer<
         && expr.getType().getKind().isPrimitive()
         && !assign.getTarget().getType().getKind().isPrimitive()) {
       // The CFG represents unboxing as a call to a method such as `intValue()` on the reference.
-      return analysis.getValue(unboxed.getTarget().getReceiver());
+      V referenceValue = analysis.getValue(unboxed.getTarget().getReceiver());
+      V unboxedValue = analysis.getValue(expr);
+      if (referenceValue == null || switchValue == null || unboxedValue == null) {
+        return referenceValue;
+      }
+      return applyNarrowing(referenceValue, unboxedValue, switchValue);
     }
     return switchValue;
+  }
+
+  /**
+   * Returns {@code value}, narrowed in each hierarchy in which {@code narrowedValue} is strictly
+   * below {@code originalValue}: in such a hierarchy, the result is the greatest lower bound of
+   * {@code value} and {@code narrowedValue}.
+   *
+   * @param value the value to narrow
+   * @param originalValue a value before narrowing
+   * @param narrowedValue {@code originalValue} after narrowing
+   * @return {@code value}, narrowed in each hierarchy in which {@code narrowedValue} is strictly
+   *     below {@code originalValue}
+   */
+  private V applyNarrowing(V value, V originalValue, V narrowedValue) {
+    QualifierHierarchy qualHierarchy = analysis.atypeFactory.getQualifierHierarchy();
+    TypeMirror type = value.getUnderlyingType();
+    TypeMirror originalType = originalValue.getUnderlyingType();
+    TypeMirror narrowedType = narrowedValue.getUnderlyingType();
+    AnnotationMirrorSet annos = new AnnotationMirrorSet();
+    boolean changed = false;
+    for (AnnotationMirror anno : value.getAnnotations()) {
+      AnnotationMirror original =
+          qualHierarchy.findAnnotationInSameHierarchy(originalValue.getAnnotations(), anno);
+      AnnotationMirror narrowed =
+          qualHierarchy.findAnnotationInSameHierarchy(narrowedValue.getAnnotations(), anno);
+      if (original != null
+          && narrowed != null
+          && !AnnotationUtils.areSame(original, narrowed)
+          && qualHierarchy.isSubtypeShallow(narrowed, narrowedType, original, originalType)) {
+        AnnotationMirror glb =
+            qualHierarchy.greatestLowerBoundShallow(anno, type, narrowed, narrowedType);
+        if (glb != null && !AnnotationUtils.areSame(glb, anno)) {
+          annos.add(glb);
+          changed = true;
+          continue;
+        }
+      }
+      annos.add(anno);
+    }
+    if (!changed) {
+      return value;
+    }
+    V result = analysis.createAbstractValue(annos, type);
+    return result == null ? value : result;
   }
 
   /**
@@ -1488,12 +1547,16 @@ public abstract class CFAbstractTransfer<
    * annotated {@code @EnsuresNonEmpty("#1")} might unrefine the temporary variable, but the
    * postcondition refines the selector expression.
    *
+   * <p>If the selector expression is an assignment, such as {@code switch (field = saved)}, then
+   * this method reconciles with the current values of its parts that still denote the value that
+   * the switch tests, such as the local variable {@code saved}.
+   *
    * <p>If the selector expression might no longer denote the value that the switch tests, such as a
    * field that a guard might have reassigned, then its current value cannot be used to reconcile.
-   * In that case, if side effects can unrefine aliases (see {@link
-   * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), the refinement of the switch
-   * temporary variable might be stale, and this method returns null. The same holds if the selector
-   * expression has no current value to reconcile with, such as a binary operation.
+   * In that case, unless a part of an assignment can be used, if side effects can unrefine aliases
+   * (see {@link GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), the refinement of the
+   * switch temporary variable might be stale, and this method returns null. The same holds if the
+   * selector expression has no current value to reconcile with, such as a binary operation.
    *
    * @param n a case node
    * @param store the store before {@code n}
@@ -1508,34 +1571,62 @@ public abstract class CFAbstractTransfer<
     if (!n.sideEffectSinceSelector()) {
       return switchValue;
     }
-    if (!selectorDenotesSwitchValue) {
+    if (!selectorDenotesSwitchValue && !analysis.atypeFactory.sideEffectsUnrefineAliases) {
       // A side effect cannot change the qualifiers of a value unless side effects unrefine aliases.
-      return analysis.atypeFactory.sideEffectsUnrefineAliases ? null : switchValue;
+      return switchValue;
     }
-    Node selectorNode = n.getSwitchOperand().getExpression();
-    JavaExpression selectorExpr = JavaExpression.fromNode(selectorNode);
-    // A store cannot hold a value for some selector expressions, such as a literal or a binary
-    // operation, and CFAbstractStore.getValue throws an exception for them.
-    V selectorValue =
-        CFAbstractStore.canInsertJavaExpression(selectorExpr) ? store.getValue(selectorExpr) : null;
-    Tree selectorTree = selectorNode.getTree();
-    if (selectorTree != null) {
-      V declaredValue = getUnrefinedSelectorValue(selectorTree, selectorNode);
-      if (declaredValue != null) {
-        selectorValue =
-            selectorValue == null ? declaredValue : moreSpecificValue(declaredValue, selectorValue);
+    // The current value of the selector expression, or, if the selector expression is an
+    // assignment such as `switch (field = saved)`, the most specific current value of its parts
+    // that still denote the value that the switch tests.  Each such part denotes the same value, so
+    // each part's current value describes it.  In the example, a guard might reassign `field`, but
+    // it cannot reassign the local variable `saved`.
+    V selectorValue = null;
+    for (Node selectorPart : splitAssignments(n.getSwitchOperand().getExpression())) {
+      if (selectorDenotesSwitchValue || selectorPartDenotesSwitchValue(n, selectorPart)) {
+        V partValue = getCurrentSelectorPartValue(store, selectorPart);
+        if (partValue != null) {
+          selectorValue =
+              selectorValue == null ? partValue : moreSpecificValue(selectorValue, partValue);
+        }
       }
     }
     if (selectorValue == null) {
       // There is no current value of the selector expression to reconcile with, as for a binary
-      // operation.  A side effect cannot change the qualifiers of a value unless side effects
-      // unrefine aliases.
+      // operation or a field that a guard might have reassigned.  A side effect cannot change the
+      // qualifiers of a value unless side effects unrefine aliases.
       return analysis.atypeFactory.sideEffectsUnrefineAliases ? null : switchValue;
     }
     if (switchValue == null) {
       return selectorValue;
     }
     return switchValue.leastUpperBound(selectorValue);
+  }
+
+  /**
+   * Returns the current value of {@code selectorPart}, which is the switch selector expression or,
+   * if the selector expression is an assignment, one of its parts (see {@link #splitAssignments}).
+   * The value is the more specific of the value in {@code store} and the unrefined value (see
+   * {@link #getUnrefinedSelectorValue}).
+   *
+   * @param store the store before a case node
+   * @param selectorPart the switch selector expression, or a part of it
+   * @return the current value of {@code selectorPart}, or null if it is unknown, as for a binary
+   *     operation
+   */
+  private @Nullable V getCurrentSelectorPartValue(S store, Node selectorPart) {
+    JavaExpression partExpr = JavaExpression.fromNode(selectorPart);
+    // A store cannot hold a value for some selector expressions, such as a literal or a binary
+    // operation, and CFAbstractStore.getValue throws an exception for them.
+    V partValue =
+        CFAbstractStore.canInsertJavaExpression(partExpr) ? store.getValue(partExpr) : null;
+    Tree partTree = selectorPart.getTree();
+    if (partTree != null) {
+      V declaredValue = getUnrefinedSelectorValue(partTree, selectorPart);
+      if (declaredValue != null) {
+        partValue = partValue == null ? declaredValue : moreSpecificValue(declaredValue, partValue);
+      }
+    }
+    return partValue;
   }
 
   /**

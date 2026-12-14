@@ -195,4 +195,36 @@ public class SwitchGuardEmptiesSelector {
       }
     }
   }
+
+  // In an assignment selector, a guard cannot reassign the local variable `saved`, so its current
+  // value, which reflects the guard's postcondition, refines the binding variable.
+  void postconditionAssignmentSelectorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when ensure(saved) -> {}
+      case List<String> last -> {
+        requireNonEmpty(saved);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The guard might reassign `field`, so the postcondition about `field` does not refine the
+  // binding variable.
+  void postconditionFieldAssignmentSelectorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    switch (field = saved = xs) {
+      case List<String> first when ensure(field) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
 }
