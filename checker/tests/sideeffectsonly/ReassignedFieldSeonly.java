@@ -203,6 +203,66 @@ public class ReassignedFieldSeonly {
     p.next.value++;
   }
 
+  @SideEffectsOnly("#1")
+  static void resetNext(Node p) {
+    p.next = SHARED;
+  }
+
+  // A callee that is permitted to side-effect `#1` may assign `p.next`, which is reached through
+  // it, but the checker does not consider such an assignment.  Therefore, the checker does not
+  // report the write, although it might modify `SHARED`, which need not be reached through `p` on
+  // entry.
+  @SideEffectsOnly("#1")
+  static void callReassignUnlistedReachedThenWrite(Node p) {
+    resetNext(p);
+    p.next.value++;
+  }
+
+  // A call within a loop might assign what a previous execution of the same call modified through.
+  // The annotation of `setNext` permits it both to assign `p.next` and to modify the object that
+  // `p.next` denotes, so a second execution might modify the object that the first one assigned.
+  @SideEffectsOnly("#1.next")
+  static void callReassignInLoop(Node p, int n) {
+    for (int i = 0; i < n; i++) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      setNext(p, SHARED);
+    }
+  }
+
+  @SideEffectsOnly("#1.value")
+  static void setValue(Node p, int v) {
+    p.value = v;
+  }
+
+  // A value of primitive type is not an object, so two calls that each assign a listed location of
+  // primitive type do not interfere.
+  @SideEffectsOnly("#1.value")
+  static void callAssignPrimitiveTwice(Node p) {
+    setValue(p, 1);
+    setValue(p, 2);
+  }
+
+  static class FixedHolder {
+    FixedHolder next;
+    final Node fixed = new Node();
+
+    @SideEffectFree
+    FixedHolder() {}
+  }
+
+  @SideEffectsOnly("#1.next.fixed")
+  static void bumpFixed(FixedHolder h) {
+    h.next.fixed.value++;
+  }
+
+  // A callee cannot assign a final field, even if a receiver within it is not final, so the call
+  // does not change what `h.next.fixed` denotes.
+  @SideEffectsOnly("#1.next.fixed")
+  static void callModifyFinalFieldThenWrite(FixedHolder h) {
+    bumpFixed(h);
+    h.next.fixed.value++;
+  }
+
   @SideEffectsOnly("#1.children")
   static void reassignArrayThenWrite(Node p) {
     p.children = SHARED.children;

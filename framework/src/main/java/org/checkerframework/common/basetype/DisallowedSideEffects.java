@@ -121,11 +121,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     checked has a different integer, including each call that the compiler introduces, such as
    *     the call to {@code iterator()} of an enhanced {@code for} loop.
    * @param callMightAssign true if the call might assign to {@code expr} itself, as for {@code
-   *     this.f} in the callee's annotation; false if it cannot, as for {@code this} or one of the
-   *     callee's formal parameters, or if {@code call} is -1
-   * @param singleExecutionSite if {@code expr} is assigned to, the store that assigns to it,
-   *     provided that the store executes at most once per execution of the code being checked;
-   *     otherwise null. See {@link #sideEffectsOnlyPermitsModification}.
+   *     this.f} in the callee's annotation, where {@code f} is not final; false if it cannot, as
+   *     for {@code this}, one of the callee's formal parameters, or a final field, or if {@code
+   *     call} is -1
+   * @param singleExecutionSite the tree that performs the side effect, provided that it executes at
+   *     most once per execution of the code being checked; otherwise null. For an assignment, see
+   *     {@link #sideEffectsOnlyPermitsModification}. For a call, the side effects of the call itself
+   *     are not considered to change what {@code expr} denotes only if this is non-null: otherwise,
+   *     a previous execution of the call might have changed it.
    */
   protected record SideEffect(
       Tree tree,
@@ -141,6 +144,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * #report} decides only after the whole code has been scanned.
    */
   protected final List<SideEffect> sideEffects = new ArrayList<>(2);
+
+  /**
+   * The side effects in {@link #sideEffects} whose {@link SideEffect#callMightAssign} is true. Only
+   * they can change what an expression denotes on behalf of a callee, so the checks of whether an
+   * expression is redirected scan only them. {@link #report} fills in this list after the scan.
+   */
+  private final List<SideEffect> callAssignments = new ArrayList<>(2);
 
   /**
    * The side effects in {@link #sideEffects} whose expression is an argument of a call, each mapped
@@ -695,6 +705,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param methodName the name to use in diagnostics for the code that was checked
    */
   protected void report(CharSequence methodName) {
+    for (SideEffect sideEffect : sideEffects) {
+      if (sideEffect.callMightAssign()) {
+        callAssignments.add(sideEffect);
+      }
+    }
     initSideEffectsOnlyLocals();
     // This is computed after `sideEffectsOnlyLocals` and the assignments, including those that
     // callees might perform, which determine whether the annotation permits modifying a stored
@@ -946,8 +961,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                     arg -> superToThisExceptCallReceivers(arg, thisType)),
                 false,
                 call,
-                atDeclaration.isAssignableByOtherCode(),
-                null);
+                calleeMightAssign(atDeclaration),
+                singleExecutionSite(node));
         result.add(sideEffect);
         recordCleanArrayArgumentTest(
             sideEffect,
@@ -1234,6 +1249,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return;
     }
     int call = numCalls++;
+    // `node`, if the call executes at most once per execution of the code being checked.
+    @Nullable Tree callSite;
+    @Nullable TreePath path = getCurrentPath();
+    if (path != null
+        && path.getLeaf() instanceof EnhancedForLoopTree
+        && invokedElem.getSimpleName().contentEquals("iterator")) {
+      // An enhanced `for` loop calls `iterator()` once per execution of the loop, but it calls
+      // `hasNext()` and `next()` once per iteration.
+      callSite = singleExecutionSite(node, path.getParentPath());
+    } else {
+      callSite = singleExecutionSite(node, path);
+    }
     AnnotatedTypeFactory atypeFactory = checker.getTypeFactory();
     // The callee might inherit its `@SideEffectsOnly` annotation rather than declare it, and
     // `@SideEffectsOnly` is not inherited as an annotation, so `getDeclAnnotation` would not find
@@ -1295,7 +1322,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
         sideEffects.add(
             new SideEffect(
-                node, atCallSite, false, call, atDeclaration.isAssignableByOtherCode(), null));
+                node, atCallSite, false, call, calleeMightAssign(atDeclaration), callSite));
       }
     }
   }
@@ -1448,8 +1475,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               atDeclaration.atConstructorInvocation(node),
               false,
               call,
-              atDeclaration.isAssignableByOtherCode(),
-              null);
+              calleeMightAssign(atDeclaration),
+              singleExecutionSite(node));
       result.add(sideEffect);
       recordCleanArrayArgumentTest(
           sideEffect,
@@ -1459,6 +1486,26 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           TreeUtils.isVarargsCall(node));
     }
     return result;
+  }
+
+  /**
+   * Returns true if a callee whose {@link SideEffectsOnly} annotation lists the given expression
+   * might assign to that expression itself, in the sense of {@link SideEffect#callMightAssign}.
+   *
+   * <p>A callee cannot assign a final field, even if its receiver might be assigned: the annotation
+   * does not permit the callee to assign the receiver. For example, if a callee's annotation lists
+   * {@code "#1.next.fixed"}, where {@code next} is not final and {@code fixed} is final, the callee
+   * can assign neither {@code p.next} nor {@code p.next.fixed}.
+   *
+   * @param atDeclaration an expression in the callee's annotation, as written at the declaration of
+   *     the callee
+   * @return true if the callee might assign to {@code atDeclaration}
+   */
+  private static boolean calleeMightAssign(JavaExpression atDeclaration) {
+    if (atDeclaration instanceof FieldAccess fieldAccess && fieldAccess.isFinal()) {
+      return false;
+    }
+    return atDeclaration.isAssignableByOtherCode();
   }
 
   /**
@@ -1694,16 +1741,23 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * store within a loop gets no such exemption, because a previous iteration might have changed
    * what {@code p.getNext()} returns.
    *
+   * <p>Likewise, the assignments that a call might perform are not considered to change what the
+   * call's own side effect denotes, if the call executes at most once: before the call, it has not
+   * yet assigned anything. A call within a loop gets no such exemption, because a previous
+   * execution of the call might have assigned what its side effect is reached through.
+   *
    * @param sideEffect a side effect
    * @return true if the {@link SideEffectsOnly} annotation of the method being checked permits the
    *     given side effect
    */
   protected boolean sideEffectsOnlyPermitsModification(SideEffect sideEffect) {
+    int call = sideEffect.call();
+    if (call != -1 && sideEffect.singleExecutionSite() == null) {
+      // A previous execution of the call might have changed what its side effect denotes.
+      call = -1;
+    }
     return sideEffectsOnlyPermitsModificationImpl(
-        sideEffect.expr(),
-        sideEffect.isAssignmentTarget(),
-        sideEffect.call(),
-        sideEffect.singleExecutionSite());
+        sideEffect.expr(), sideEffect.isAssignmentTarget(), call, sideEffect.singleExecutionSite());
   }
 
   /**
@@ -1793,7 +1847,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     JavaExpression receiver = receiverOfTarget(target);
     for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
       if (target.syntacticEquals(seOnlyExpression)
-          && !mightChangeIndexWithin(seOnlyExpression, singleExecutionSite)) {
+          && !mightChangeIndexWithin(seOnlyExpression, call, singleExecutionSite)) {
         // Even a listed target is not permitted if its receiver might denote a different object
         // than on entry.  For example, under `@SideEffectsOnly({"#1.next", "#1.next.value"})`,
         // after `p.next = q;` the target `p.next.value` is `q.value`.
@@ -1884,7 +1938,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       boolean isModifiedObject,
       int call,
       @Nullable Tree singleExecutionSite) {
-    return isReachedThroughPermitted(objectExpr, isModifiedObject, singleExecutionSite)
+    return isReachedThroughPermitted(objectExpr, isModifiedObject, call, singleExecutionSite)
         && isNotRedirected(objectExpr, isModifiedObject, call, singleExecutionSite);
   }
 
@@ -1957,14 +2011,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
       }
     }
-    for (SideEffect callSideEffect : sideEffects) {
-      if (callSideEffect.callMightAssign()
-          && callSideEffect.call() != call
+    // A value of primitive type is not an object, so assigning a different value to `objectExpr`
+    // itself does not change which object is modified through it.  For example, two calls that
+    // each assign a listed `p.count` of type `int` do not interfere.  An assignment to a receiver
+    // within `objectExpr` still does.
+    boolean strictlyWithin = objectExpr.getType().getKind().isPrimitive();
+    for (SideEffect callSideEffect : callAssignments) {
+      if (callSideEffect.call() != call
           && mightDenoteReceiverWithin(
               canonicalize(
                   callSideEffect.expr(), thisType, checker.getTypeFactory(), representatives),
               objectExpr,
-              false)) {
+              strictlyWithin)) {
         return false;
       }
     }
@@ -1982,6 +2040,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param isModifiedObject true if a side effect changes the state of the object that {@code
    *     objectExpr} denotes, and false if it changes the state of an object that is reached through
    *     {@code objectExpr}
+   * @param call the integer that identifies the call that performs the side effect, as in {@link
+   *     SideEffect#call}, or -1 if no call performs it. See {@link #mightChangeIndexWithin}.
    * @param singleExecutionSite the store that the side effect performs, if it is an assignment that
    *     executes at most once per execution of the code being checked; otherwise null. See {@link
    *     #mightChangeIndexWithin}.
@@ -1989,7 +2049,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     alias of one
    */
   private boolean isReachedThroughPermitted(
-      JavaExpression objectExpr, boolean isModifiedObject, @Nullable Tree singleExecutionSite) {
+      JavaExpression objectExpr,
+      boolean isModifiedObject,
+      int call,
+      @Nullable Tree singleExecutionSite) {
     if (isModifiedObject && sideEffectsOnlyLocals.contains(objectExpr)) {
       return true;
     }
@@ -2000,7 +2063,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (canonicalExpr.containsAsReceiver(provider, seOnlyExpression)
           && containsAsReceiverSameInstances(
               canonicalExpr, seOnlyExpression, thisType, thisCoversEnclosingInstances)
-          && !mightChangeIndexWithin(seOnlyExpression, singleExecutionSite)) {
+          && !mightChangeIndexWithin(seOnlyExpression, call, singleExecutionSite)) {
         return true;
       }
     }
@@ -2824,16 +2887,25 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * "#1.children[#1.index]"})}, after {@code p.index = 1;}, the expression {@code
    * p.children[p.index]} might denote an element that the annotation does not list.
    *
+   * <p>The assignments include those that a call in the code being checked, other than {@code
+   * call}, might perform, in the sense of {@link SideEffect#callMightAssign}. For example, after a
+   * call to a method annotated {@code @SideEffectsOnly("#1.index")}, {@code p.children[p.index]}
+   * might denote a different element.
+   *
    * <p>The store at {@code singleExecutionSite} is not considered: it executes only after the
    * indexes of its own target are evaluated.
    *
    * @param expr an expression listed in the {@link SideEffectsOnly} annotation
+   * @param call the integer that identifies the call that performs the side effect being checked,
+   *     as in {@link SideEffect#call}, or -1 if no call performs it; see {@link
+   *     #permitsModifyingObject}
    * @param singleExecutionSite the store being checked, if it executes at most once per execution
    *     of the code being checked; otherwise null
    * @return true if the code being checked might change the value of an array index within {@code
    *     expr}
    */
-  private boolean mightChangeIndexWithin(JavaExpression expr, @Nullable Tree singleExecutionSite) {
+  private boolean mightChangeIndexWithin(
+      JavaExpression expr, int call, @Nullable Tree singleExecutionSite) {
     if (!expr.containsOfClass(ArrayAccess.class)) {
       return false;
     }
@@ -2887,6 +2959,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               && mightDenoteReceiverWithin(store.target(), indexPart, false)) {
             return true;
           }
+        }
+      }
+      for (SideEffect callSideEffect : callAssignments) {
+        if (callSideEffect.call() != call
+            && mightDenoteReceiverWithin(
+                canonicalize(
+                    callSideEffect.expr(), thisType, checker.getTypeFactory(), representatives),
+                indexPart,
+                false)) {
+          return true;
         }
       }
     }
@@ -3619,23 +3701,40 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns the given store, which is the leaf of the current path, if it executes at most once per
-   * execution of the code being checked: that is, if no loop within the code being checked contains
-   * it. Otherwise returns null.
+   * Returns the given store or call, which is the leaf of the current path, if it executes at most
+   * once per execution of the code being checked: that is, if no loop within the code being checked
+   * contains it. Otherwise returns null.
    *
    * <p>A store within a loop might execute again after a previous execution changed what its
    * receiver or an index within its target denotes. The exceptions are a store within the
    * expression that an enhanced {@code for} loop iterates over and a store within the initializer
-   * of a classic {@code for} loop, each of which is evaluated once per execution of the loop.
+   * of a classic {@code for} loop, each of which is evaluated once per execution of the loop. The
+   * same holds for a call.
    *
-   * @param store the store being visited
+   * @param store the store or call being visited
+   * @return {@code store} if it executes at most once, otherwise null
+   */
+  private @Nullable Tree singleExecutionSite(Tree store) {
+    return singleExecutionSite(store, getCurrentPath());
+  }
+
+  /**
+   * Returns the given tree if it executes at most once per execution of the code being checked:
+   * that is, if no loop on the given path, other than one that evaluates the tree only once per
+   * execution of the loop, contains it. Otherwise returns null. See {@link
+   * #singleExecutionSite(Tree)}.
+   *
+   * @param store a store or call
+   * @param startPath the path to {@code store}, or to a tree that contains {@code store} and that
+   *     executes {@code store} exactly once each time it executes; or null, if the path is not
+   *     known, in which case {@code store} is returned
    * @return {@code store} if it executes at most once, otherwise null
    */
   @SuppressWarnings("interning:not.interned") // compares trees on one path by identity
-  private @Nullable Tree singleExecutionSite(Tree store) {
+  private static @Nullable Tree singleExecutionSite(Tree store, @Nullable TreePath startPath) {
     // The child of `leaf` on the path to `store`.
     Tree child = null;
-    for (TreePath path = getCurrentPath();
+    for (@Nullable TreePath path = startPath;
         path != null;
         child = path.getLeaf(), path = path.getParentPath()) {
       Tree leaf = path.getLeaf();
