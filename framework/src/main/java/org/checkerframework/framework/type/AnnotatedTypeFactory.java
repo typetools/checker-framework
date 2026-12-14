@@ -28,6 +28,7 @@ import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
+import com.sun.source.util.TreeScanner;
 import com.sun.source.util.Trees;
 import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.processing.JavacProcessingEnvironment;
@@ -1803,12 +1804,42 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       Tree paramDecl = declarationFromElement(param);
       if (paramDecl != null) {
         fromMemberTreeCache.remove(paramDecl);
+        // The type of a local variable declared with `var`, such as `y` in
+        // `x -> { var y = x; return y; }`, is copied from its initializer, which might depend on
+        // `param`.  Discard the cached types of such variables in the lambda body.
+        TreePath paramPath = getPath(paramDecl);
+        TreePath lambdaPath = paramPath == null ? null : paramPath.getParentPath();
+        if (lambdaPath != null && lambdaPath.getLeaf() instanceof LambdaExpressionTree lambda) {
+          removeCachedTypesOfVarDeclaredVariables(lambda.getBody());
+        }
       }
       // The type of an expression in the lambda body, such as a use of `param` or a method
       // invocation whose receiver is `param`, may have been cached by such a request too.  Which
       // cached expressions depend on `param` is not recorded, so discard them all.
       fromExpressionTreeCache.clear();
     }
+  }
+
+  /**
+   * Removes, from {@link #elementCache} and {@link #fromMemberTreeCache}, the types of the
+   * variables declared with {@code var} within {@code tree}. Requires that the caches are non-null.
+   *
+   * @param tree a tree, such as a lambda body
+   */
+  private void removeCachedTypesOfVarDeclaredVariables(Tree tree) {
+    new TreeScanner<Void, Void>() {
+      @Override
+      public Void visitVariable(VariableTree variableTree, Void p) {
+        if (TreeUtils.isVariableTreeDeclaredUsingVar(variableTree)) {
+          fromMemberTreeCache.remove(variableTree);
+          VariableElement elt = TreeUtils.elementFromDeclaration(variableTree);
+          if (elt != null) {
+            elementCache.remove(elt);
+          }
+        }
+        return super.visitVariable(variableTree, p);
+      }
+    }.scan(tree, null);
   }
 
   /**
