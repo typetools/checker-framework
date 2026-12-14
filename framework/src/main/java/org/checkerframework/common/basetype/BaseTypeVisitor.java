@@ -4019,10 +4019,15 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * <p>If the target of the lambda or method reference is an intersection type, as in {@code (A &
    * B) C::m} or as for an argument whose parameter type is {@code T} where {@code <T extends A &
-   * B>}, the result also includes each method of the other bounds and of their supertypes that is
-   * override-equivalent to the functional interface method. The object that the lambda or method
-   * reference evaluates to has every bound's type, so a call through any of those methods can run
-   * it.
+   * B>}, the result also includes each method of every bound and of its supertypes that is
+   * override-equivalent to the functional interface method as a member of that bound, as javac
+   * grounds it. The object that the lambda or method reference evaluates to has every bound's type,
+   * so a call through any of those methods can run it. Likewise, for a target that is a
+   * parameterized type, the result includes each method that is override-equivalent to the
+   * functional interface method as a member of the ground target type, as {@code DefaultRun.run}
+   * for a target {@code StringRun<String>}, where {@code interface DefaultRun<T> { default void
+   * run(T x) {} }} and {@code interface StringRun<T> extends DefaultRun<T> { void run(String x);
+   * }}.
    *
    * <p>The result contains no method of {@code Object}. A public method of {@code Object} is never
    * a functional interface method (JLS 9.8), and code outside {@code java.lang} cannot call a
@@ -4039,8 +4044,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     List<DeclaredType> targetBounds = intersectionTargetBounds(tree);
     TypeElement owner = (TypeElement) functionalMethod.getEnclosingElement();
     TypeMirror erasedOwner = types.erasure(owner.asType());
-    // The type that the functional method is a member of.  Its type arguments matter only for an
-    // intersection target, in which case they are those of one of its ground bounds.
+    // The type that the functional method is a member of.  For an intersection target, it is one of
+    // the ground bounds.
     DeclaredType targetType = null;
     for (DeclaredType bound : targetBounds) {
       if (types.isSubtype(types.erasure(bound), erasedOwner)) {
@@ -4048,13 +4053,21 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         break;
       }
     }
+    // The ground target types, as javac attributes them, through whose members the methods that
+    // can run `tree` are found:  the bounds of an intersection target, or else the target type.
+    List<DeclaredType> groundTargets = targetBounds;
     if (targetType == null) {
       TypeMirror treeType = TreeUtils.typeOf(tree);
-      targetType =
-          treeType instanceof DeclaredType declaredTreeType
-                  && types.isSubtype(types.erasure(declaredTreeType), erasedOwner)
-              ? declaredTreeType
-              : (DeclaredType) owner.asType();
+      if (treeType instanceof DeclaredType declaredTreeType
+          && types.isSubtype(types.erasure(declaredTreeType), erasedOwner)) {
+        targetType = declaredTreeType;
+        if (declaredTreeType.getTypeArguments().stream()
+            .noneMatch(arg -> arg.getKind() == TypeKind.WILDCARD)) {
+          groundTargets = Collections.singletonList(declaredTreeType);
+        }
+      } else {
+        targetType = (DeclaredType) owner.asType();
+      }
     }
 
     List<ExecutableElement> result = new ArrayList<>();
@@ -4065,9 +4078,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     DeclaredType interfaceType = (DeclaredType) functionalInterface.asType();
     ExecutableType functionalMethodType =
         (ExecutableType) types.asMemberOf(interfaceType, functionalMethod);
-    Set<TypeElement> visited = new HashSet<>();
     for (TypeElement supertype : ElementUtils.getAllSupertypes(functionalInterface, env)) {
-      visited.add(supertype);
       if (TypesUtils.isObject(supertype.asType())) {
         continue;
       }
@@ -4080,19 +4091,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
     }
 
-    if (!targetBounds.isEmpty()) {
-      // The bounds' type arguments are the ones that javac grounded, so compare against the
-      // functional method as a member of the target type, whose type arguments are also grounded
-      // by javac.  The target type is one of `targetBounds`, because one of the bounds declares or
-      // inherits the functional method.
+    if (!groundTargets.isEmpty()) {
+      // The ground targets' type arguments are the ones that javac grounded, so compare against
+      // the functional method as a member of the target type, whose type arguments are also
+      // grounded by javac.  The target type is one of `groundTargets`, because one of them
+      // declares or inherits the functional method.
       ExecutableType targetMethodType =
           (ExecutableType) types.asMemberOf(targetType, functionalMethod);
-      // A supertype that the loop above visited is not visited again.  No method of it matches
-      // only as a member of a ground bound:  javac determines whether an intersection target is
-      // functional from the generic declarations of its bounds, so it rejects a target in which
-      // such a method is abstract, and it rejects a target that inherits such a method as a
-      // default method and the functional method as an abstract one.
-      for (DeclaredType bound : targetBounds) {
+      // A supertype that the loop above visited is visited again, because one of its methods
+      // might match only as a member of a ground target.  For example, given `interface X<T> {
+      // default void run(T x) {} }` and `interface Y<T> extends X<T> { void run(String x); }`, a
+      // lambda whose target is `Y<String>` or `Y<String> & Serializable` implements `Y.run`, and
+      // `X.run` matches it as a member of `Y<String>` but not as a member of `Y<T>`.
+      Set<TypeElement> visited = new HashSet<>();
+      for (DeclaredType bound : groundTargets) {
         for (TypeElement supertype :
             ElementUtils.getAllSupertypes((TypeElement) bound.asElement(), env)) {
           if (!visited.add(supertype) || TypesUtils.isObject(supertype.asType())) {
@@ -4100,7 +4112,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           }
           for (ExecutableElement method :
               ElementFilter.methodsIn(supertype.getEnclosedElements())) {
-            if (isOverrideEquivalent(method, bound, functionalMethod, targetMethodType)) {
+            if (!result.contains(method)
+                && isOverrideEquivalent(method, bound, functionalMethod, targetMethodType)) {
               result.add(method);
             }
           }
