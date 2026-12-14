@@ -1200,9 +1200,15 @@ public abstract class CFAbstractTransfer<
 
     // For a boxing or unboxing conversion, do not store the adapted value `resValue`:  a later
     // conversion of the same value would read it from the store and adapt it again, and a later
-    // explicit call such as `x.intValue()` would get the adapted value.  Keep the store's
-    // unadapted value instead.
-    V unadaptedValue = (n.isUnboxing() || n.isBoxing()) ? storeValue : resValue;
+    // explicit call such as `x.intValue()` would get the adapted value.  Instead, store the
+    // unadapted value, so that a postcondition about the call, such as one about
+    // `Integer.valueOf(#1)`, can read it.  For the conversion of an enhanced for loop's element,
+    // `factoryValue` is the element before the conversion, which is not the call's value, so keep
+    // just the store's value.
+    V unadaptedValue =
+        ((n.isUnboxing() || n.isBoxing()) && n.getIterableExpression() != null)
+            ? storeValue
+            : moreSpecificValue(factoryValue, storeValue);
     store.updateForMethodCall(n, unadaptedValue);
 
     // add new information based on postcondition
