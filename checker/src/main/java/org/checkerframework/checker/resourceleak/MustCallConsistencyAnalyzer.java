@@ -1356,55 +1356,68 @@ public class MustCallConsistencyAnalyzer {
    * @return true if a jump can make {@code block} complete abruptly
    */
   private static boolean canJumpOutOf(BlockTree block) {
-    // The trees that the scanner has entered.  The target of a break, continue, or yield statement
-    // encloses the statement, so the scanner has entered the target if it is within `block`.
-    Set<Tree> entered = Collections.newSetFromMap(new IdentityHashMap<>());
-    Boolean result =
-        new TreeScanner<Boolean, Void>() {
-          @Override
-          public Boolean scan(Tree tree, Void p) {
-            if (tree != null) {
-              entered.add(tree);
-            }
-            return super.scan(tree, p);
-          }
+    return Boolean.TRUE.equals(new JumpOutScanner().scan(block, null));
+  }
 
-          @Override
-          public Boolean reduce(Boolean r1, Boolean r2) {
-            return Boolean.TRUE.equals(r1) || Boolean.TRUE.equals(r2);
-          }
+  /**
+   * A scanner that returns true if the scanned tree contains a return statement, or a break,
+   * continue, or yield statement whose target is outside the scanned tree. The scanner ignores the
+   * bodies of lambda expressions and classes. Each instance scans only one tree.
+   */
+  private static class JumpOutScanner extends TreeScanner<Boolean, Void> {
 
-          @Override
-          public Boolean visitReturn(ReturnTree tree, Void p) {
-            return true;
-          }
+    /**
+     * The trees that this scanner has entered. The target of a break, continue, or yield statement
+     * encloses the statement, so this scanner has entered the target if it is within the scanned
+     * tree.
+     */
+    private final Set<Tree> entered = Collections.newSetFromMap(new IdentityHashMap<>());
 
-          @Override
-          public Boolean visitBreak(BreakTree tree, Void p) {
-            return !entered.contains(((JCTree.JCBreak) tree).target);
-          }
+    /** Creates a JumpOutScanner. */
+    JumpOutScanner() {}
 
-          @Override
-          public Boolean visitContinue(ContinueTree tree, Void p) {
-            return !entered.contains(((JCTree.JCContinue) tree).target);
-          }
+    @Override
+    public Boolean scan(Tree tree, Void p) {
+      if (tree != null) {
+        entered.add(tree);
+      }
+      return super.scan(tree, p);
+    }
 
-          @Override
-          public Boolean visitYield(YieldTree tree, Void p) {
-            return !entered.contains(((JCTree.JCYield) tree).target);
-          }
+    @Override
+    public Boolean reduce(Boolean r1, Boolean r2) {
+      return Boolean.TRUE.equals(r1) || Boolean.TRUE.equals(r2);
+    }
 
-          @Override
-          public Boolean visitLambdaExpression(LambdaExpressionTree tree, Void p) {
-            return false;
-          }
+    @Override
+    public Boolean visitReturn(ReturnTree tree, Void p) {
+      return true;
+    }
 
-          @Override
-          public Boolean visitClass(ClassTree tree, Void p) {
-            return false;
-          }
-        }.scan(block, null);
-    return Boolean.TRUE.equals(result);
+    @Override
+    public Boolean visitBreak(BreakTree tree, Void p) {
+      return !entered.contains(((JCTree.JCBreak) tree).target);
+    }
+
+    @Override
+    public Boolean visitContinue(ContinueTree tree, Void p) {
+      return !entered.contains(((JCTree.JCContinue) tree).target);
+    }
+
+    @Override
+    public Boolean visitYield(YieldTree tree, Void p) {
+      return !entered.contains(((JCTree.JCYield) tree).target);
+    }
+
+    @Override
+    public Boolean visitLambdaExpression(LambdaExpressionTree tree, Void p) {
+      return false;
+    }
+
+    @Override
+    public Boolean visitClass(ClassTree tree, Void p) {
+      return false;
+    }
   }
 
   /**
