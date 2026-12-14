@@ -1,8 +1,10 @@
 package org.checkerframework.common.value;
 
+import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TypeCastTree;
 import com.sun.source.util.TreePath;
 import java.lang.annotation.Annotation;
 import java.util.ArrayList;
@@ -925,6 +927,30 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       }
       default -> throw new UnsupportedOperationException("Unexpected kind:" + resultType);
     }
+  }
+
+  /**
+   * Returns true if {@code tree} is a cast to a primitive or boxed type that is written with an
+   * {@code @Unsigned} annotation, as in {@code (@Unsigned byte) i}.
+   *
+   * @param tree a typecast
+   * @return true if {@code tree} is a cast to a primitive or boxed type that is written with an
+   *     {@code @Unsigned} annotation
+   */
+  /*package-private*/ static boolean isUnsignedCast(TypeCastTree tree) {
+    if (TypeKindUtils.primitiveOrBoxedToTypeKind(TreeUtils.typeOf(tree)) == null) {
+      // An `@Unsigned` annotation is irrelevant to a cast to a reference type such as `Object`, and
+      // `getExplicitAnnotationTrees` does not support every cast type, such as `A & B`.
+      return false;
+    }
+    // I would like to call
+    //   ((AnnotatedTypeTree) castTree).hasPrimaryAnnotation(Unsigned.class),
+    // but `Unsigned` is in the checker package and this code is in the common package.
+    List<? extends AnnotationTree> annoTrees =
+        TreeUtils.getExplicitAnnotationTrees(null, tree.getType());
+    List<AnnotationMirror> annos = TreeUtils.annotationsFromTypeAnnotationTrees(annoTrees);
+    return AnnotationUtils.containsSameByName(
+        annos, "org.checkerframework.checker.signedness.qual.Unsigned");
   }
 
   /**
