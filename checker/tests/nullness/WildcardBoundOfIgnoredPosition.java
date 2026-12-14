@@ -51,6 +51,16 @@ public class WildcardBoundOfIgnoredPosition {
     throw new RuntimeException();
   }
 
+  // Each wildcard bound is nested in two lower bounds, which reverse the direction twice, so each
+  // constrains the ignored position to be below it.
+  static class NestedSuperTwoWrap<A extends @Nullable Object>
+      extends Two<List<? super List<? super A>>, List<? super List<? super A>>> {}
+
+  static <A extends @Nullable Object> List<NestedSuperTwoWrap<A>> mkNestedSuperTwo(
+      Box<@Nullable A> b, A other) {
+    throw new RuntimeException();
+  }
+
   // The wildcard bounds are arrays.  Array components are covariant, so each wildcard bound still
   // constrains the ignored position in one direction only.
   static class ArrayTwoWrap<A extends @Nullable Object> extends Two<A[], A[]> {}
@@ -112,6 +122,16 @@ public class WildcardBoundOfIgnoredPosition {
       Box<@Nullable U> nullableU, @NonNull U nn) {
     List<? extends Two<? extends List<? extends @NonNull U>, ? extends List<? extends @Nullable U>>>
         r1 = id(mkTwo(nullableU, nn));
+  }
+
+  static <U extends @Nullable Object> void directionOfNestedLowerBounds(
+      Box<@Nullable U> nullableU, @NonNull U nn) {
+    List<
+            ? extends
+                Two<
+                    ? extends List<? super List<? super @NonNull U>>,
+                    ? extends List<? super List<? super @Nullable U>>>>
+        r1 = id(mkNestedSuperTwo(nullableU, nn));
   }
 
   static <U extends @Nullable Object> void directionOfArrayWildcardBounds(
