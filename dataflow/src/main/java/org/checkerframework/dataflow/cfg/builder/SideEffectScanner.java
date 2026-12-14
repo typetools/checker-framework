@@ -165,9 +165,8 @@ import org.checkerframework.javacutil.TypesUtils;
   }
 
   /**
-   * Returns the type of {@code operand} before string conversion: the type of the operand of
-   * {@code operand} if it is a {@link StringConversionNode}, and otherwise the type of {@code
-   * operand}.
+   * Returns the type of {@code operand} before string conversion: the type of the operand of {@code
+   * operand} if it is a {@link StringConversionNode}, and otherwise the type of {@code operand}.
    *
    * @param operand an operand of string concatenation
    * @return the type of {@code operand} before string conversion

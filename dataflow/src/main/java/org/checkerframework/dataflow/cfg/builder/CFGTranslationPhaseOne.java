@@ -2508,7 +2508,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     private @Nullable Set<Node> guardSideEffectNodes(int guardStart) {
       Set<Node> result = Collections.newSetFromMap(new IdentityHashMap<>());
       for (ExtendedNode extendedNode : nodeList.subList(guardStart, nodeList.size())) {
-        if (extendedNode instanceof NodeHolder || extendedNode instanceof NodeWithExceptionsHolder) {
+        if (extendedNode instanceof NodeHolder
+            || extendedNode instanceof NodeWithExceptionsHolder) {
           Node node = extendedNode.getNode();
           if (SideEffectScanner.nodeMightHaveSideEffects(node, annotationProvider)) {
             result.add(node);
