@@ -17,6 +17,13 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.dataflow.cfg.node.AssignmentNode;
+import org.checkerframework.dataflow.cfg.node.DeconstructorPatternNode;
+import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
+import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.cfg.node.ObjectCreationNode;
+import org.checkerframework.dataflow.cfg.node.StringConcatenateNode;
+import org.checkerframework.dataflow.cfg.node.StringConversionNode;
 import org.checkerframework.javacutil.AnnotationProvider;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
@@ -49,7 +56,8 @@ import org.checkerframework.javacutil.TypesUtils;
  * effects of a constructor call, including the initializers of an anonymous class, though the CFG
  * represents it. This class distinguishes such a call that might have a side effect.
  *
- * <p>The entry point is {@link #sideEffects(Tree, AnnotationProvider)}.
+ * <p>The entry point is {@link #sideEffects(Tree, AnnotationProvider)}. {@link
+ * #nodeMightHaveSideEffects} determines which CFG node of the tree has such a side effect.
  */
 /*package-private*/ class SideEffectScanner extends TreeScanner<Void, Void> {
 
@@ -124,18 +132,81 @@ import org.checkerframework.javacutil.TypesUtils;
     }
   }
 
+  /**
+   * Returns true if evaluating {@code node} itself, not counting its operands, might have a side
+   * effect of a kind that {@link #sideEffects} reports. For example, this is true for a call to a
+   * method that is not side-effect-free and for an assignment. A side effect of an enhanced {@code
+   * for} loop or of a try-with-resources statement occurs at a node for a call to a method such as
+   * {@code iterator()} or {@code close()}.
+   *
+   * @param node a node
+   * @param annotationProvider the annotation provider, which determines whether a method is
+   *     side-effect-free
+   * @return true if evaluating {@code node} might have a side effect
+   */
+  /*package-private*/ static boolean nodeMightHaveSideEffects(
+      Node node, AnnotationProvider annotationProvider) {
+    if (node instanceof MethodInvocationNode invocation) {
+      return !annotationProvider.isSideEffectFree(invocation.getTarget().getMethod());
+    } else if (node instanceof ObjectCreationNode creation) {
+      return creation.getClassBody() != null
+          || !annotationProvider.isSideEffectFree(TreeUtils.elementFromUse(creation.getTree()));
+    } else if (node instanceof AssignmentNode) {
+      return true;
+    } else if (node instanceof StringConcatenateNode concatenation) {
+      return stringConversionMightHaveSideEffects(unconvertedType(concatenation.getLeftOperand()))
+          || stringConversionMightHaveSideEffects(unconvertedType(concatenation.getRightOperand()));
+    } else if (node instanceof DeconstructorPatternNode pattern) {
+      // A nested deconstruction pattern has its own node, so examine only this record's accessors.
+      return recordAccessorsMightHaveSideEffects(pattern.getType(), annotationProvider);
+    } else {
+      return false;
+    }
+  }
+
+  /**
+   * Returns the type of {@code operand} before string conversion: the type of the operand of {@code
+   * operand} if it is a {@link StringConversionNode}, and otherwise the type of {@code operand}.
+   *
+   * @param operand an operand of string concatenation
+   * @return the type of {@code operand} before string conversion
+   */
+  private static TypeMirror unconvertedType(Node operand) {
+    if (operand instanceof StringConversionNode conversion) {
+      return conversion.getOperand().getType();
+    }
+    return operand.getType();
+  }
+
+  /**
+   * Returns true if an accessor method of the given record type is not side-effect-free. Matching a
+   * deconstruction pattern calls the record's accessor methods.
+   *
+   * @param recordType the type of a deconstruction pattern
+   * @param annotationProvider the annotation provider, which determines whether a method is
+   *     side-effect-free
+   * @return true if an accessor method of {@code recordType} is not side-effect-free
+   */
+  private static boolean recordAccessorsMightHaveSideEffects(
+      TypeMirror recordType, AnnotationProvider annotationProvider) {
+    TypeElement recordElt = (TypeElement) ((DeclaredType) recordType).asElement();
+    for (RecordComponentElement component : recordElt.getRecordComponents()) {
+      if (!annotationProvider.isSideEffectFree(component.getAccessor())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   @Override
   public Void scan(Tree tree, Void p) {
-    if (tree != null && TreeUtils.isDeconstructionPatternTree(tree)) {
+    if (tree != null
+        && TreeUtils.isDeconstructionPatternTree(tree)
+        && recordAccessorsMightHaveSideEffects(TreeUtils.typeOf(tree), annotationProvider)) {
       // Matching a deconstruction pattern calls the record's accessor methods, which the CFG does
       // not represent.
-      TypeElement recordElt = (TypeElement) ((DeclaredType) TreeUtils.typeOf(tree)).asElement();
-      for (RecordComponentElement component : recordElt.getRecordComponents()) {
-        if (!annotationProvider.isSideEffectFree(component.getAccessor())) {
-          mightHaveSideEffects = true;
-          mightHaveUnrepresentedSideEffects = true;
-        }
-      }
+      mightHaveSideEffects = true;
+      mightHaveUnrepresentedSideEffects = true;
     }
     return super.scan(tree, p);
   }

@@ -53,6 +53,21 @@ public class SwitchGuardChangesSelector {
     }
   }
 
+  // A record pattern in a guard invokes the record's accessors, which can change the selector field
+  // before the case body runs.
+  void recordPatternInGuard(Object r) {
+    if (staticField == null) {
+      return;
+    }
+    switch (staticField) {
+      case Object o when r instanceof ClearingRecord(String s) -> {
+        // :: error: [dereference.of.nullable]
+        staticField.toString();
+      }
+      default -> {}
+    }
+  }
+
   void noGuard() {
     switch (stringField) {
       case null -> {}

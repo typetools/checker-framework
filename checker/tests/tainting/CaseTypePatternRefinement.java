@@ -35,6 +35,26 @@ public class CaseTypePatternRefinement {
     }
   }
 
+  // The qualifier of the selector takes precedence over the upper bound of its type variable.
+  <T extends @Tainted Object> void typeVariableUntaintedUse(@Untainted T o) {
+    switch (o) {
+      case String s -> {
+        @Untainted String t = s;
+      }
+      default -> {}
+    }
+  }
+
+  <T extends @Untainted Object> void typeVariableTaintedUse(@Tainted T o) {
+    switch (o) {
+      case String s -> {
+        // :: error: (assignment)
+        @Untainted String t = s;
+      }
+      default -> {}
+    }
+  }
+
   void statementGroup(@Untainted Object o) {
     switch (o) {
       case Integer i:

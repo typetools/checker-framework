@@ -3,8 +3,10 @@ package org.checkerframework.dataflow.cfg.node;
 import com.sun.source.tree.CaseTree;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -62,6 +64,13 @@ public class CaseNode extends Node {
    * True if this case's guard might have a side effect; see {@link #guardMightHaveSideEffects()}.
    */
   protected final boolean guardMightHaveSideEffects;
+
+  /**
+   * The nodes of this case's guard that might have a side effect, or null if they are unknown; see
+   * {@link #getGuardSideEffectNodes()}. An identity set, because the guard might contain distinct
+   * nodes that are equal.
+   */
+  protected @Nullable Set<Node> guardSideEffectNodes = Collections.emptySet();
 
   /**
    * Creates a new CaseNode.
@@ -226,6 +235,34 @@ public class CaseNode extends Node {
    */
   public boolean guardMightHaveSideEffects() {
     return guardMightHaveSideEffects;
+  }
+
+  /**
+   * Returns the nodes of this case's guard that might have a side effect, such as a call to a
+   * method that is not side-effect-free or an assignment. Each side effect of the guard occurs
+   * while one of these nodes is evaluated, so a transfer function can account for a side effect at
+   * the node where it occurs. The result is empty if {@link #guardMightHaveSideEffects()} is false.
+   * The result is null if a side effect of the guard might occur at no node of the CFG; then a
+   * transfer function must account for the side effects before the guard runs.
+   *
+   * @return the nodes of this case's guard that might have a side effect, or null if they are
+   *     unknown
+   */
+  public @Nullable Set<Node> getGuardSideEffectNodes() {
+    return guardSideEffectNodes;
+  }
+
+  /**
+   * Sets the nodes of this case's guard that might have a side effect; see {@link
+   * #getGuardSideEffectNodes()}. The CFG builder calls this after it builds the nodes of the guard,
+   * which follow this node.
+   *
+   * @param guardSideEffectNodes the nodes of this case's guard that might have a side effect, or
+   *     null if they are unknown
+   */
+  public void setGuardSideEffectNodes(@Nullable Set<Node> guardSideEffectNodes) {
+    this.guardSideEffectNodes =
+        guardSideEffectNodes == null ? null : Collections.unmodifiableSet(guardSideEffectNodes);
   }
 
   @Override
