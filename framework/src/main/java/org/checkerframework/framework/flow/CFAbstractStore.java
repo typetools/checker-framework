@@ -30,6 +30,7 @@ import org.checkerframework.dataflow.cfg.node.ThisNode;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizer;
 import org.checkerframework.dataflow.cfg.visualize.StringCFGVisualizer;
 import org.checkerframework.dataflow.expression.ArrayAccess;
+import org.checkerframework.dataflow.expression.ArrayCreation;
 import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.IteratedCollectionElement;
@@ -488,7 +489,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression receiver, JavaExpression seOnlyExpr) {
     JavaExpression object = receiver;
     while (true) {
-      if (analysis.canAlias(object, seOnlyExpr)) {
+      if (mayBeSameObject(analysis, object, seOnlyExpr)) {
         return true;
       }
       if (object instanceof FieldAccess fieldAccess
@@ -499,6 +500,34 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         return false;
       }
     }
+  }
+
+  /**
+   * Returns true if the object that {@code object} denotes might be the same object as {@code
+   * seOnlyExpr}, or (if {@code seOnlyExpr} is an array creation) as an element that the array
+   * creation stores in the fresh array. A fresh array is not the same object as any existing
+   * object, but a call that side-effects it might modify the objects that its initializers supply.
+   *
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param object an expression that denotes an object
+   * @param seOnlyExpr an expression that might be modified
+   * @return true if {@code object} might be {@code seOnlyExpr} or, for an array creation, one of
+   *     its initializers
+   */
+  private static boolean mayBeSameObject(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression object, JavaExpression seOnlyExpr) {
+    if (seOnlyExpr instanceof ArrayCreation arrayCreation) {
+      for (JavaExpression initializer : arrayCreation.getInitializers()) {
+        TypeKind initializerKind = initializer.getType().getKind();
+        if (!initializerKind.isPrimitive()
+            && initializerKind != TypeKind.NULL
+            && mayBeSameObject(analysis, object, initializer)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return analysis.canAlias(object, seOnlyExpr);
   }
 
   /**
