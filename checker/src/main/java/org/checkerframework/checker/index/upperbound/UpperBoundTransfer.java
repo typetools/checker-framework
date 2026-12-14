@@ -665,9 +665,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     UBQualifier rightQualifier =
         UBQualifier.createUBQualifier(rightAnno, (UpperBoundChecker) atypeFactory.getChecker());
     // A literal qualifier denotes an exact value, but left is only an upper bound on right, so a
-    // literal left qualifier yields no refinement of right.
+    // literal left qualifier yields no refinement of right.  Neither does a polymorphic qualifier,
+    // which a caller might instantiate with a literal qualifier:  in a method with a
+    // @PolyUpperBound parameter `p`, `p >= i` holds for `p` equal to 1 and `i` equal to 0.
     UBQualifier refinedRight =
-        leftQualifier.isLiteral() ? rightQualifier : rightQualifier.combineFacts(leftQualifier);
+        leftQualifier.isLiteral() || leftQualifier.isPoly()
+            ? rightQualifier
+            : rightQualifier.combineFacts(leftQualifier);
 
     if (leftQualifier.isLessThanLengthQualifier()) {
       propagateToOperands((LessThanLengthOf) leftQualifier, right, in, store);
