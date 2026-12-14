@@ -3,6 +3,7 @@
 
 import java.io.Serializable;
 import java.util.Comparator;
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -55,6 +56,23 @@ public class IntersectionCastWildcard {
     Object o3 = (Serializable & UnaryOperator<? super String>) (Object x) -> x;
     Consumer<? super String> c1 = (Object x) -> x.toString();
     UnaryOperator<? super String> u1 = (Object x) -> x;
+  }
+
+  interface ListToObject<T> {
+    Object apply(List<T> xs);
+  }
+
+  interface ListToString<T> {
+    String apply(List<T> xs);
+  }
+
+  interface ListFunction<T> extends ListToObject<T>, ListToString<T> {}
+
+  // `ListFunction` inherits two functional methods, neither of which overrides the other.  The
+  // lambda is checked against both of them, and for each of them, the ground type argument is
+  // determined by the lambda's parameter type, as for the functional method:  `ListFunction<Object>`.
+  void explicitlyTypedLambdaInheritedMethods() {
+    Object o1 = (Serializable & ListFunction<? super String>) (List<Object> xs) -> "";
   }
 
   // An unbounded wildcard, whose ground type argument is the bound of the type parameter.

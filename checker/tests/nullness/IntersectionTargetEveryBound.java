@@ -114,4 +114,56 @@ public class IntersectionTargetEveryBound {
     takeWideNarrow(IntersectionTargetEveryBound::nullableString);
     takeWideNarrow(IntersectionTargetEveryBound::string);
   }
+
+  interface WideIn {
+    Object get(@Nullable String s);
+  }
+
+  interface NarrowIn {
+    String get(String s);
+  }
+
+  interface BothIn extends WideIn, NarrowIn {}
+
+  static <T extends NarrowIn & WideIn> void takeNarrowWideIn(T t) {}
+
+  // The functional method is `NarrowIn.get`, but a call through `WideIn.get` can pass null to the
+  // lambda.  So the type of an implicitly typed lambda parameter is `@Nullable String`, whether the
+  // other method is inherited by the target, by a bound of an intersection cast, or by a bound of
+  // an inferred intersection target.
+  void implicitlyTypedParameters() {
+    BothIn b1 = s -> "";
+    // :: error: [dereference.of.nullable]
+    BothIn b2 = s -> s.trim();
+    BothIn b3 = s -> s == null ? "" : s.trim();
+    Object b4 = (BothIn & java.io.Serializable) s -> "";
+    // :: error: [dereference.of.nullable]
+    Object b5 = (BothIn & java.io.Serializable) s -> s.trim();
+    Object b6 = (NarrowIn & WideIn) s -> "";
+    // :: error: [dereference.of.nullable]
+    Object b7 = (NarrowIn & WideIn) s -> s.trim();
+    takeNarrowWideIn(s -> "");
+    // :: error: [dereference.of.nullable]
+    takeNarrowWideIn(s -> s.trim());
+  }
+
+  interface P<T> {
+    T get();
+  }
+
+  interface NullableP extends P<@Nullable String> {
+    @Override
+    @Nullable String get();
+  }
+
+  interface NonNullP extends P<String> {}
+
+  // `NullableP.get` overrides `P.get`, and the check of its declaration compares it with `P.get` as
+  // a member of `NullableP`.  But no declaration check compares it with `P.get` as a member of
+  // `NonNullP`, whose result is non-null, so the lambda is checked against that, too.
+  void overriddenInOneBound() {
+    // :: error: [return]
+    Object p1 = (NullableP & NonNullP) () -> null;
+    Object p2 = (NullableP & NonNullP) () -> "";
+  }
 }

@@ -79,7 +79,6 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
-import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
@@ -302,6 +301,15 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private final Map<LambdaExpressionTree, FunctionalArgumentRequirements>
       functionalArgumentRequirements = new HashMap<>();
+
+  /**
+   * For each lambda whose body is being visited, the types of the methods other than its functional
+   * interface method through which a call can run it, as {@link #otherLambdaFunctionTypes} returns
+   * them. {@link #visitLambdaExpression} computes them once, and {@link #visitReturn} reuses them
+   * for each return statement in the lambda's body. A nested lambda has its own entry.
+   */
+  private final Map<LambdaExpressionTree, List<AnnotatedExecutableType>>
+      otherFunctionTypesOfVisitedLambdas = new IdentityHashMap<>();
 
   /**
    * The purity that callees require of a lambda that is passed to a functional-interface parameter,
@@ -3364,7 +3372,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     AnnotatedExecutableType functionType = atypeFactory.getFunctionTypeFromTree(tree);
     // A call through another method can also run the lambda, so it must satisfy the type of each
     // of them.
-    List<AnnotatedExecutableType> otherFunctionTypes = otherLambdaFunctionTypes(tree, functionType);
+    List<AnnotatedExecutableType> otherFunctionTypes = otherLambdaFunctionTypes(tree);
 
     if (!(tree.getBody() instanceof BlockTree)) {
       // Check return type for single statement returns here.
@@ -3382,10 +3390,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               tree.getParameters().get(i),
               "lambda.param",
               i);
-      // Report at most one error for each parameter.  If the lambda is cast to an intersection
-      // type, the type of an implicitly typed lambda parameter is the lub of the parameter types
-      // of all the bounds (see TypeFromMemberVisitor), so for such a lambda these checks can fail
-      // only for an explicitly typed parameter.
+      // Report at most one error for each parameter.  The type of an implicitly typed lambda
+      // parameter is the lub of the corresponding parameter types of all the function types (see
+      // TypeFromMemberVisitor), so these checks can fail only for an explicitly typed parameter.
       for (AnnotatedExecutableType otherFunctionType : otherFunctionTypes) {
         if (!ok) {
           break;
@@ -3407,105 +3414,36 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     checkLambdaPurity(tree, functionType);
     checkUnconsumedFunctionalArgumentRequirements(tree);
 
-    return super.visitLambdaExpression(tree, p);
+    // Each return statement in the body is checked against `otherFunctionTypes`, too.
+    otherFunctionTypesOfVisitedLambdas.put(tree, otherFunctionTypes);
+    try {
+      return super.visitLambdaExpression(tree, p);
+    } finally {
+      otherFunctionTypesOfVisitedLambdas.remove(tree);
+    }
   }
 
   /**
    * Returns the type of each method, other than the functional interface method, through which a
    * call can run {@code tree} and against which nothing else checks {@code tree}; see {@link
-   * #otherFunctionTypes}.
+   * AnnotatedTypeFactory#getOtherFunctionTypes}. While {@code tree} is being visited, this returns
+   * the list that {@link #visitLambdaExpression} computed.
    *
    * @param tree a lambda
-   * @param functionType the function type of {@code tree}
    * @return the types of the other methods through which a call can run {@code tree}
    */
-  private List<AnnotatedExecutableType> otherLambdaFunctionTypes(
-      LambdaExpressionTree tree, AnnotatedExecutableType functionType) {
-    List<FnInterfaceAndType> bounds = otherFunctionTypes(tree, functionType.getElement());
+  private List<AnnotatedExecutableType> otherLambdaFunctionTypes(LambdaExpressionTree tree) {
+    List<AnnotatedExecutableType> visiting = otherFunctionTypesOfVisitedLambdas.get(tree);
+    if (visiting != null) {
+      return visiting;
+    }
+    List<FnInterfaceAndType> bounds = atypeFactory.getOtherFunctionTypes(tree);
     if (bounds.isEmpty()) {
       return Collections.emptyList();
     }
     List<AnnotatedExecutableType> result = new ArrayList<>(bounds.size());
     for (FnInterfaceAndType bound : bounds) {
       result.add(bound.functionType());
-    }
-    return result;
-  }
-
-  /**
-   * Returns, for each method through which a call can run {@code tree} (see {@link
-   * #methodsThatRun}), other than the methods that another of those methods overrides, the ground
-   * type of the target of {@code tree} that declares or inherits the method and the type of the
-   * method as a member of that ground type. For an intersection target, the result contains the
-   * ground type of each bound that declares or inherits the method (see {@link
-   * AnnotatedTypeFactory#getFnInterfacesOfIntersectionBounds}). The result omits the function type
-   * of {@code tree}: that of {@code functionalMethod} as a member of the target, or, for an
-   * intersection target, of the first bound that declares or inherits {@code functionalMethod}.
-   *
-   * <p>For example, for {@code (Wide & Narrow<@Nullable String>) () -> null}, where {@code Wide}
-   * declares {@code Object get()} and {@code Narrow<T>} declares {@code T get()}, the functional
-   * method is {@code Narrow.get}, and the result contains {@code Wide} and the type of {@code
-   * Wide.get}. A call through {@code Wide.get} can run the lambda, so the lambda must satisfy the
-   * type of {@code Wide.get} as well as that of {@code Narrow.get}. Likewise, if {@code interface
-   * Both extends Wide, Narrow<@Nullable String> {}}, then for {@code Both b = () -> null}, the
-   * result contains {@code Both} and the type of {@code Wide.get} as a member of {@code Both}. For
-   * {@code (A & B) () -> null}, where {@code A extends P<@Nullable String>} and {@code B extends
-   * P<String>}, the functional method is {@code P.get}, and the result contains {@code B} and the
-   * type of {@code P.get} as a member of {@code B}.
-   *
-   * <p>The result omits each method that another method through which a call can run {@code tree}
-   * overrides. The check of the overriding method's declaration compares the two methods' types,
-   * and {@code tree} is checked against the overriding method, or against a method that overrides
-   * it in turn. By contrast, two methods that a functional interface merely inherits, neither of
-   * which overrides the other, are compared by no declaration check.
-   *
-   * @param tree a lambda or a method reference
-   * @param functionalMethod the functional interface method that {@code tree} implements
-   * @return the ground type and the method type of each method through which a call can run {@code
-   *     tree}, other than the function type of {@code tree}, and against which nothing else checks
-   *     {@code tree}
-   */
-  private List<FnInterfaceAndType> otherFunctionTypes(
-      Tree tree, ExecutableElement functionalMethod) {
-    List<ExecutableElement> methods = methodsThatRun(tree, functionalMethod);
-    if (methods.size() == 1 && TreeUtils.typeOf(tree).getKind() != TypeKind.INTERSECTION) {
-      // Only the bounds of an intersection target can give one method several types.
-      return Collections.emptyList();
-    }
-    Set<ExecutableElement> overridden = new HashSet<>();
-    for (ExecutableElement method : methods) {
-      overridden.addAll(ElementUtils.getOverriddenMethods(method, types));
-    }
-    List<FnInterfaceAndType> result = new ArrayList<>();
-    // The ground target type, which is computed only if a method of a non-intersection target needs
-    // it.
-    AnnotatedTypeMirror groundTarget = null;
-    for (ExecutableElement method : methods) {
-      if (overridden.contains(method)) {
-        continue;
-      }
-      List<FnInterfaceAndType> bounds =
-          atypeFactory.getFnInterfacesOfIntersectionBounds(tree, method);
-      if (bounds != null) {
-        // The first bound that declares or inherits `functionalMethod` gives the function type of
-        // `tree`.  Another bound can inherit `functionalMethod` with different type arguments.
-        result.addAll(method.equals(functionalMethod) ? bounds.subList(1, bounds.size()) : bounds);
-        continue;
-      }
-      if (method.equals(functionalMethod)) {
-        continue;
-      }
-      // The target is not an intersection type, so it declares or inherits `method`.
-      if (groundTarget == null) {
-        groundTarget = atypeFactory.getFnInterfaceFromTree(tree).functionalInterfaceType();
-      }
-      if (!(groundTarget instanceof AnnotatedDeclaredType)) {
-        // A wildcard of a raw type; see `checkMethodReferenceAsOverride`.
-        continue;
-      }
-      result.add(
-          new FnInterfaceAndType(
-              groundTarget, AnnotatedTypes.asMemberOf(types, atypeFactory, groundTarget, method)));
     }
     return result;
   }
@@ -4010,29 +3948,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns the methods through which a call can run the given lambda or method reference: the
-   * functional interface method that it implements, and every other method of the functional
-   * interface or of its supertypes that is override-equivalent to that method in the functional
-   * interface (JLS 8.4.2). The latter include each method that the functional interface method
-   * overrides, and each abstract method that the functional interface inherits from another
-   * superinterface, as {@code A.run} and {@code B.run} in {@code interface C extends A, B}.
-   *
-   * <p>If the target of the lambda or method reference is an intersection type, as in {@code (A &
-   * B) C::m} or as for an argument whose parameter type is {@code T} where {@code <T extends A &
-   * B>}, the result also includes each method of every bound and of its supertypes that is
-   * override-equivalent to the functional interface method as a member of that bound, as javac
-   * grounds it. The object that the lambda or method reference evaluates to has every bound's type,
-   * so a call through any of those methods can run it. Likewise, for a target that is a
-   * parameterized type, the result includes each method that is override-equivalent to the
-   * functional interface method as a member of the ground target type, as {@code DefaultRun.run}
-   * for a target {@code StringRun<String>}, where {@code interface DefaultRun<T> { default void
-   * run(T x) {} }} and {@code interface StringRun<T> extends DefaultRun<T> { void run(String x);
-   * }}.
-   *
-   * <p>The result contains no method of {@code Object}. A public method of {@code Object} is never
-   * a functional interface method (JLS 9.8), and code outside {@code java.lang} cannot call a
-   * protected method of {@code Object}, such as {@code clone}, on the object that a lambda or a
-   * method reference evaluates to.
+   * Returns the methods through which a call can run the given lambda or method reference; see
+   * {@link AnnotatedTypeFactory#methodsThatRun}.
    *
    * @param tree a lambda or a method reference
    * @param functionalMethod the functional interface method that {@code tree} implements
@@ -4040,147 +3957,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *     functionalMethod}
    */
   List<ExecutableElement> methodsThatRun(Tree tree, ExecutableElement functionalMethod) {
-    ProcessingEnvironment env = atypeFactory.getProcessingEnv();
-    List<DeclaredType> targetBounds = intersectionTargetBounds(tree);
-    TypeElement owner = (TypeElement) functionalMethod.getEnclosingElement();
-    TypeMirror erasedOwner = types.erasure(owner.asType());
-    // The type that the functional method is a member of.  For an intersection target, it is one of
-    // the ground bounds.
-    DeclaredType targetType = null;
-    for (DeclaredType bound : targetBounds) {
-      if (types.isSubtype(types.erasure(bound), erasedOwner)) {
-        targetType = bound;
-        break;
-      }
-    }
-    // The ground target types, as javac attributes them, through whose members the methods that
-    // can run `tree` are found:  the bounds of an intersection target, or else the target type.
-    List<DeclaredType> groundTargets = targetBounds;
-    if (targetType == null) {
-      TypeMirror treeType = TreeUtils.typeOf(tree);
-      if (treeType instanceof DeclaredType declaredTreeType
-          && types.isSubtype(types.erasure(declaredTreeType), erasedOwner)) {
-        targetType = declaredTreeType;
-        if (declaredTreeType.getTypeArguments().stream()
-            .noneMatch(arg -> arg.getKind() == TypeKind.WILDCARD)) {
-          groundTargets = Collections.singletonList(declaredTreeType);
-        }
-      } else {
-        targetType = (DeclaredType) owner.asType();
-      }
-    }
-
-    List<ExecutableElement> result = new ArrayList<>();
-    result.add(functionalMethod);
-    TypeElement functionalInterface = (TypeElement) targetType.asElement();
-    // Use the functional interface's declared type, whose type arguments are its own type
-    // variables, so that a wildcard in the type of `tree` does not matter.
-    DeclaredType interfaceType = (DeclaredType) functionalInterface.asType();
-    ExecutableType functionalMethodType =
-        (ExecutableType) types.asMemberOf(interfaceType, functionalMethod);
-    for (TypeElement supertype : ElementUtils.getAllSupertypes(functionalInterface, env)) {
-      if (TypesUtils.isObject(supertype.asType())) {
-        continue;
-      }
-      for (ExecutableElement method : ElementFilter.methodsIn(supertype.getEnclosedElements())) {
-        if (!method.equals(functionalMethod)
-            && isOverrideEquivalent(
-                method, interfaceType, functionalMethod, functionalMethodType)) {
-          result.add(method);
-        }
-      }
-    }
-
-    if (!groundTargets.isEmpty()) {
-      // The ground targets' type arguments are the ones that javac grounded, so compare against
-      // the functional method as a member of the target type, whose type arguments are also
-      // grounded by javac.  The target type is one of `groundTargets`, because one of them
-      // declares or inherits the functional method.
-      ExecutableType targetMethodType =
-          (ExecutableType) types.asMemberOf(targetType, functionalMethod);
-      // A supertype that the loop above visited is visited again, because one of its methods
-      // might match only as a member of a ground target.  For example, given `interface X<T> {
-      // default void run(T x) {} }` and `interface Y<T> extends X<T> { void run(String x); }`, a
-      // lambda whose target is `Y<String>` or `Y<String> & Serializable` implements `Y.run`, and
-      // `X.run` matches it as a member of `Y<String>` but not as a member of `Y<T>`.
-      Set<TypeElement> visited = new HashSet<>();
-      for (DeclaredType bound : groundTargets) {
-        for (TypeElement supertype :
-            ElementUtils.getAllSupertypes((TypeElement) bound.asElement(), env)) {
-          if (!visited.add(supertype) || TypesUtils.isObject(supertype.asType())) {
-            continue;
-          }
-          for (ExecutableElement method :
-              ElementFilter.methodsIn(supertype.getEnclosedElements())) {
-            if (!result.contains(method)
-                && isOverrideEquivalent(method, bound, functionalMethod, targetMethodType)) {
-              result.add(method);
-            }
-          }
-        }
-      }
-    }
-    return result;
-  }
-
-  /**
-   * Returns true if {@code method}, as a member of {@code type}, is an instance method that is
-   * override-equivalent to {@code functionalMethod}, whose type is {@code functionalMethodType}
-   * (JLS 8.4.2).
-   *
-   * @param method a method of {@code type} or of one of its supertypes
-   * @param type a type
-   * @param functionalMethod a functional interface method
-   * @param functionalMethodType the type of {@code functionalMethod}, as a member of a subtype or a
-   *     supertype of {@code type}
-   * @return true if {@code method} is override-equivalent to {@code functionalMethod}
-   */
-  private boolean isOverrideEquivalent(
-      ExecutableElement method,
-      DeclaredType type,
-      ExecutableElement functionalMethod,
-      ExecutableType functionalMethodType) {
-    if (!method.getSimpleName().contentEquals(functionalMethod.getSimpleName())
-        || method.getModifiers().contains(Modifier.STATIC)
-        || method.getModifiers().contains(Modifier.PRIVATE)) {
-      return false;
-    }
-    ExecutableType methodType = (ExecutableType) types.asMemberOf(type, method);
-    return types.isSubsignature(functionalMethodType, methodType)
-        || types.isSubsignature(methodType, functionalMethodType);
-  }
-
-  /**
-   * If the target of the given lambda or method reference is an intersection type, returns the
-   * bounds of that type that are class or interface types. Otherwise, returns an empty list.
-   *
-   * <p>The target is an intersection type if the lambda or method reference is cast to one, or if
-   * it is an argument whose inferred target is one, as for a parameter of type {@code T} where
-   * {@code <T extends A & B>}.
-   *
-   * <p>The bounds are those of javac's type for the lambda or method reference, not those of the
-   * written type. They are ground (JLS 9.9, 15.27.3): javac instantiates each bound with the
-   * parameter types of an explicitly typed lambda (JLS 18.5.3) and replaces it by a
-   * parameterization without wildcards. For example, the bound {@code Open<? super Callback>}
-   * becomes {@code Open<Callback>}, or {@code Open<Object>} if the lambda's parameter is declared
-   * as {@code Object}. These are the bounds that javac uses when it determines which methods the
-   * lambda or method reference implements.
-   *
-   * @param tree a lambda or a method reference
-   * @return the ground bounds, as javac attributes them, of the intersection type that is the
-   *     target of {@code tree}, or an empty list
-   */
-  private List<DeclaredType> intersectionTargetBounds(Tree tree) {
-    if (!(TreeUtils.typeOf(tree) instanceof IntersectionType intersection)) {
-      return Collections.emptyList();
-    }
-    List<DeclaredType> result = new ArrayList<>();
-    for (TypeMirror bound : intersection.getBounds()) {
-      if (bound.getKind() == TypeKind.DECLARED) {
-        result.add((DeclaredType) bound);
-      }
-    }
-    return result;
+    return atypeFactory.methodsThatRun(tree, functionalMethod);
   }
 
   /**
@@ -4215,7 +3992,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // that method's return type, too.  See `checkLambdaReturn` for a limitation.
       checkLambdaReturn(
           functionType,
-          otherLambdaFunctionTypes(enclosingLambda, functionType),
+          otherLambdaFunctionTypes(enclosingLambda),
           tree.getExpression());
     } else {
       throw new BugInCF("No enclosing method or lambda for return statement: " + tree);
@@ -6421,11 +6198,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       functionType = functionType.getErased();
     }
 
-    // A call through another method can also run the method reference; see `otherFunctionTypes`.
+    // A call through another method can also run the method reference; see
+    // `AnnotatedTypeFactory.getOtherFunctionTypes`.
     List<FnInterfaceAndType> otherFunctionTypes =
-        otherFunctionTypes(
-            memberReferenceTree,
-            TreeUtils.findFunction(memberReferenceTree, atypeFactory.getProcessingEnv()));
+        atypeFactory.getOtherFunctionTypes(memberReferenceTree);
     // Resolving polymorphic qualifiers side-effects the invocation type, and each function type
     // resolves them differently, so retain an unresolved copy for the other function types.
     AnnotatedExecutableType unresolvedInvocationType =
