@@ -77,6 +77,19 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  // Copying a `float` does not round it, so the copy keeps its bound.
+  void copyFloat(int[] a, @LTLengthOf("#1") float bounded) {
+    float copy = bounded;
+    @LTLengthOf("a") float use = copy;
+  }
+
+  // Converting `n` to `float` might round it up, so `f` does not keep its bound.
+  void convertIntToFloat(int[] a, @LTLengthOf("#1") int n) {
+    float f = n;
+    // :: error: (assignment)
+    @LTLengthOf("a") float use = f;
+  }
+
   // A strict comparison holds for the unrounded operands too, because rounding is monotonic.
   void lessThanFloat(int[] a, int i) {
     float f;

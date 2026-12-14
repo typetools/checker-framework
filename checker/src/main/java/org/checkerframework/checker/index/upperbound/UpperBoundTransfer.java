@@ -26,11 +26,13 @@ import org.checkerframework.common.value.qual.StaticallyExecutable;
 import org.checkerframework.dataflow.analysis.RegularTransferResult;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
+import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
 import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
 import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.CaseNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.IntegerLiteralNode;
+import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -162,14 +164,16 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * the type of expr is @LTEqLengthOf("array").
    *
    * <p>Also discards the bound of a value that is stored into a {@code float} (see {@link
-   * #discardBoundOfFloat}).
+   * #discardBoundOfFloat}), unless the value is read from a {@code float} variable, field, or array
+   * element (see {@link #readsFloatLocation}).
    */
   @Override
   public TransferResult<CFValue, CFStore> visitAssignment(
       AssignmentNode node, TransferInput<CFValue, CFStore> in) {
     TransferResult<CFValue, CFStore> result = super.visitAssignment(node, in);
 
-    if (TypeKindUtils.primitiveOrBoxedToTypeKind(node.getTarget().getType()) == TypeKind.FLOAT) {
+    if (TypeKindUtils.primitiveOrBoxedToTypeKind(node.getTarget().getType()) == TypeKind.FLOAT
+        && !readsFloatLocation(node.getExpression())) {
       return discardBoundOfFloat(node, result);
     }
 
@@ -242,6 +246,29 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       }
     }
     return recreateTransferResult(atypeFactory.UNKNOWN, result);
+  }
+
+  /**
+   * Returns true if {@code rhs}, the right-hand side of an assignment, reads a local variable,
+   * field, or array element of type {@code float}, possibly through assignments, as in {@code copy
+   * = bounded} or {@code copy = (g = bounded)}. Storing such a value into a {@code float} performs
+   * no conversion, so it does not round the value, and the value's bound holds for the target. By
+   * contrast, a conversion, a {@code float} arithmetic operation, or a call whose result has a
+   * polymorphic qualifier might give the value the bound of an integral value that rounding made
+   * greater.
+   *
+   * @param rhs the right-hand side of an assignment
+   * @return true if {@code rhs} reads a {@code float} local variable, field, or array element
+   */
+  private static boolean readsFloatLocation(Node rhs) {
+    Node node = rhs;
+    while (node instanceof AssignmentNode assignment) {
+      node = assignment.getExpression();
+    }
+    return (node instanceof LocalVariableNode
+            || node instanceof FieldAccessNode
+            || node instanceof ArrayAccessNode)
+        && node.getType().getKind() == TypeKind.FLOAT;
   }
 
   /**
