@@ -86,6 +86,14 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
    */
   protected final StructuralEqualityVisitHistory areEqualVisitHistory;
 
+  /**
+   * Stores the result of {@link #isContainedBy(AnnotatedTypeMirror, AnnotatedTypeMirror, boolean)}
+   * for a covariant type argument. It is separate from {@link #areEqualVisitHistory} because a
+   * covariant containment check ignores the lower bound of a wildcard, so its result must not be
+   * reused for an invariant type argument or for structural equality.
+   */
+  protected final StructuralEqualityVisitHistory covariantContainmentVisitHistory;
+
   /** The Covariant.value field/element. */
   final ExecutableElement covariantValueElement;
 
@@ -116,6 +124,7 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
     this.qualHierarchy = qualHierarchy;
     this.isSubtypeVisitHistory = new SubtypeVisitHistory();
     this.areEqualVisitHistory = new StructuralEqualityVisitHistory();
+    this.covariantContainmentVisitHistory = new StructuralEqualityVisitHistory();
     this.equalityComparer = createEqualityComparer();
 
     this.ignoreRawTypes = ignoreRawTypes;
@@ -408,13 +417,15 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
    */
   protected boolean isContainedBy(
       AnnotatedTypeMirror inside, AnnotatedTypeMirror outside, boolean canBeCovariant) {
-    Boolean previousResult = areEqualVisitHistory.get(inside, outside, currentTop);
+    StructuralEqualityVisitHistory history =
+        canBeCovariant ? covariantContainmentVisitHistory : areEqualVisitHistory;
+    Boolean previousResult = history.get(inside, outside, currentTop);
     if (previousResult != null) {
       return previousResult;
     }
 
     if (shouldIgnoreRawTypeArgs(inside) || shouldIgnoreRawTypeArgs(outside)) {
-      areEqualVisitHistory.put(inside, outside, currentTop, true);
+      history.put(inside, outside, currentTop, true);
       return true;
     }
 
@@ -423,14 +434,14 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
       AnnotatedWildcardType outsideWildcard = (AnnotatedWildcardType) outside;
 
       // Add a placeholder in case of recursion, to prevent infinite regress.
-      areEqualVisitHistory.put(inside, outside, currentTop, true);
+      history.put(inside, outside, currentTop, true);
       boolean result =
           isContainedWithinBounds(
               inside,
               outsideWildcard.getSuperBound(),
               outsideWildcard.getExtendsBound(),
               canBeCovariant);
-      areEqualVisitHistory.put(inside, outside, currentTop, result);
+      history.put(inside, outside, currentTop, result);
       return result;
     } else if (TypesUtils.isCapturedTypeVariable(outside.getUnderlyingType())) {
       // Sometimes the wildcard has been captured too early, so treat the captured type
@@ -439,18 +450,18 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
       AnnotatedTypeVariable outsideTypeVar = (AnnotatedTypeVariable) outside;
 
       // Add a placeholder in case of recursion, to prevent infinite regress.
-      areEqualVisitHistory.put(inside, outside, currentTop, true);
+      history.put(inside, outside, currentTop, true);
       boolean result =
           isContainedWithinBounds(
               inside,
               outsideTypeVar.getLowerBound(),
               outsideTypeVar.getUpperBound(),
               canBeCovariant);
-      areEqualVisitHistory.put(inside, outside, currentTop, result);
+      history.put(inside, outside, currentTop, result);
       if (result) {
         return true;
       }
-      areEqualVisitHistory.remove(inside, outsideTypeVar, currentTop);
+      history.remove(inside, outsideTypeVar, currentTop);
     }
 
     // The remainder of the method is bullet 6, "T <= T".
@@ -701,6 +712,8 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
       // Some types need to be captured first, so ignore crashes.
       for (int i = 0; i < supertypeTypeArgs.size(); i++) {
         areEqualVisitHistory.remove(
+            subtypeAsSuper.getTypeArguments().get(i), supertypeTypeArgs.get(i), currentTop);
+        covariantContainmentVisitHistory.remove(
             subtypeAsSuper.getTypeArguments().get(i), supertypeTypeArgs.get(i), currentTop);
       }
     }
