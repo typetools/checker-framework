@@ -1549,7 +1549,9 @@ public abstract class CFAbstractTransfer<
    *
    * <p>If the selector expression is an assignment, such as {@code switch (field = saved)}, then
    * this method reconciles with the current values of its parts that still denote the value that
-   * the switch tests, such as the local variable {@code saved}.
+   * the switch tests, such as the local variable {@code saved}. A side effect might invalidate the
+   * refinement of one such part but not of another, so this method does not let a stale refinement
+   * of one part restore a refinement that a side effect invalidated on another part.
    *
    * <p>If the selector expression might no longer denote the value that the switch tests, such as a
    * field that a guard might have reassigned, then its current value cannot be used to reconcile.
@@ -1576,17 +1578,33 @@ public abstract class CFAbstractTransfer<
       return switchValue;
     }
     // The current value of the selector expression, or, if the selector expression is an
-    // assignment such as `switch (field = saved)`, the most specific current value of its parts
-    // that still denote the value that the switch tests.  Each such part denotes the same value, so
-    // each part's current value describes it.  In the example, a guard might reassign `field`, but
-    // it cannot reassign the local variable `saved`.
+    // assignment such as `switch (field = saved)`, a combination of the current values of its parts
+    // that still denote the value that the switch tests.  In the example, a guard might reassign
+    // `field`, but it cannot reassign the local variable `saved`.
+    //
+    // Each such part denotes the same value, but a side effect might invalidate the refinement of
+    // one part and leave a stale refinement of another.  For example, in `switch (saved = xs)`,
+    // after a call `clearOnly(saved)` to a method that is annotated as `@SideEffectsOnly("#1")`,
+    // the store keeps the refinement of `xs` but not of `saved`.  If the store still holds the
+    // switch temporary variable, then no side effect has unrefined every alias, so a part's
+    // refinement might be stale, and this method uses the least upper bound of the parts' values.
+    // Otherwise, a side effect unrefined every part, so the refinement of a part comes from a
+    // later postcondition, such as that of a guard `ensureNonEmpty(saved)`; then this method uses
+    // the most specific of the parts' values.
+    boolean switchTemporaryInStore =
+        store.getValue(JavaExpression.fromNode(n.getSwitchOperand().getTarget())) != null;
     V selectorValue = null;
     for (Node selectorPart : splitAssignments(n.getSwitchOperand().getExpression())) {
       if (selectorDenotesSwitchValue || selectorPartDenotesSwitchValue(n, selectorPart)) {
         V partValue = getCurrentSelectorPartValue(store, selectorPart);
         if (partValue != null) {
-          selectorValue =
-              selectorValue == null ? partValue : moreSpecificValue(selectorValue, partValue);
+          if (selectorValue == null) {
+            selectorValue = partValue;
+          } else if (switchTemporaryInStore) {
+            selectorValue = selectorValue.leastUpperBound(partValue);
+          } else {
+            selectorValue = moreSpecificValue(selectorValue, partValue);
+          }
         }
       }
     }
