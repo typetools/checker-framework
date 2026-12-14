@@ -1191,8 +1191,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                     != isSideEffectFree(atypeFactory, method)) {
               return converted;
             }
-            return new MethodCall(
-                converted.getType(), representative, receiver, converted.getArguments());
+            // The representative might have a more specific (covariant) return type.  An enclosing
+            // call is canonicalized according to the type of its receiver, so use the return type
+            // of the representative.
+            TypeMirror returnType = converted.getType();
+            if (receiverType.getKind() == TypeKind.DECLARED) {
+              returnType =
+                  ((ExecutableType) types.asMemberOf((DeclaredType) receiverType, representative))
+                      .getReturnType();
+            }
+            return new MethodCall(returnType, representative, receiver, converted.getArguments());
           }
         };
     return converter.convert(expr);

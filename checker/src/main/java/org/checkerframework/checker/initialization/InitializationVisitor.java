@@ -235,10 +235,13 @@ public class InitializationVisitor<
         return true;
       }
 
-      if (!expr.isDeterministic(atypeFactory)) {
+      if (!expr.isDeterministic(atypeFactory)
+          && !AnnotationUtils.areSame(
+              necessaryAnnotation, qualHierarchy.getTopAnnotation(necessaryAnnotation))) {
         // The store might contain a refinement of a nondeterministic expression, such as one from
         // a precondition, but the receiver might evaluate to a different object at the contract
-        // point, so the refinement need not hold there.
+        // point, so the refinement need not hold there.  A requirement of the top qualifier holds
+        // for every value, so it needs no refinement.
         return false;
       }
     }

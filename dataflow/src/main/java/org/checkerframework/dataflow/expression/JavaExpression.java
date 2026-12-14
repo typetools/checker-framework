@@ -1158,7 +1158,9 @@ public abstract class JavaExpression {
     if (operand instanceof ValueLiteral literal
         && literal.getValue() == null
         && !castType.getKind().isPrimitive()) {
-      return new ValueLiteral(castType, null);
+      // The cast to Object selects the `ValueLiteral(TypeMirror, Object)` constructor rather than
+      // `ValueLiteral(TypeMirror, ValueLiteralNode)`, which would dereference its argument.
+      return new ValueLiteral(castType, (Object) null);
     }
     return null;
   }

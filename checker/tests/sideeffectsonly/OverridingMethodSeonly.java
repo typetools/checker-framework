@@ -230,6 +230,52 @@ public class OverridingMethodSeonly {
     }
   }
 
+  static class GBox {
+    Object content;
+
+    @Pure
+    GBox get() {
+      return this;
+    }
+  }
+
+  static class SubGBox extends GBox {
+    GBox inner = new GBox();
+
+    @Override
+    @Pure
+    GBox get() {
+      return inner;
+    }
+  }
+
+  interface CovI {
+    @Pure
+    GBox gbox();
+
+    @SideEffectsOnly("this.gbox().get()")
+    default void clearGet() {
+      gbox().get().content = null;
+    }
+  }
+
+  // `CovC.gbox` has a covariant return type.  In the caller's annotation, `this.gbox().get()` names
+  // `SubGBox.get`; in the callee's, it names `GBox.get`.  On a `CovC`, both run `SubGBox.get`.
+  static class CovC implements CovI {
+    SubGBox b = new SubGBox();
+
+    @Override
+    @Pure
+    public SubGBox gbox() {
+      return b;
+    }
+
+    @SideEffectsOnly("this.gbox().get()")
+    void callsClearGet() {
+      clearGet();
+    }
+  }
+
   // `Inner` is nested in `Outer` and extends it.  Within `Inner`, `Outer.this` is the enclosing
   // instance, which is not `this`, so `Outer.this.box()` is not `this.box()`.
   static class Outer {
