@@ -55,10 +55,24 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
-  // Converting `l` to `double` might round it.
+  // A `double` comparison converts an `int` exactly.
+  void greaterThanOrEqualDoubles(int[] a, @LTEqLengthOf("#1") double limit, double d, int i) {
+    if (limit >= d) {
+      @LTEqLengthOf("a") double e = d;
+    }
+    double c;
+    if (limit >= (c = i)) {
+      @LTEqLengthOf("a") double e = c;
+      @LTEqLengthOf("a") int j = i;
+    }
+  }
+
+  // Converting `l` to `double` might round it.  But `d` holds the rounded value, which equals
+  // `limit`.
   void equalDoubleAndConvertedLong(int[] a, @LTLengthOf("#1") double limit, long l) {
     double d;
     if (limit == (d = l)) {
+      @LTLengthOf("a") double copy = d;
       // :: error: (assignment)
       @LTLengthOf("a") long m = l;
     }

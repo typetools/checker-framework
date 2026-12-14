@@ -205,7 +205,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       }
       Node dim = acNode.getDimension(0);
 
-      UBQualifier previousQualifier = getUBQualifier(dim, in);
+      // The qualifier of `dim` is about the values that the expressions in it had when `dim` was
+      // evaluated.  The rest of the right-hand side and the write of `node` itself might change
+      // them, as in `a = new int[(@LTLengthOf("a") int) i]`, where the bound is about the array
+      // that `a` referred to before the assignment.
+      UBQualifier previousQualifier =
+          qualifierWhenAssignmentCompletes(getUBQualifier(dim, in), dim, node);
       JavaExpression arrayExpr = JavaExpression.fromNode(node.getTarget());
       String arrayString = arrayExpr.toString();
       LessThanLengthOf newInfo =
@@ -735,10 +740,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * <p>Each annotation omits the bounds that might not hold when the comparison completes (see
    * {@link #qualifierWhenComparisonCompletes(UBQualifier, Node)}).
    *
-   * <p>Does nothing for a floating-point comparison (see {@link #isFloatingPointComparison}), which
-   * might hold only because it rounds an integral operand. If {@code f} is a {@code float}, {@code
-   * i} is 16777217, and {@code a.length} is 16777216, then {@code (f = i) <= a.length} is true,
-   * because both operands round to 16777216.0f, but {@code i} is greater than {@code a.length}.
+   * <p>For a floating-point comparison (see {@link #isFloatingPointComparison}), which might hold
+   * only because it rounds an integral operand, refines only the expressions that have the compared
+   * value (see {@link #refineGTEOfDoubles}). If {@code f} is a {@code float}, {@code i} is
+   * 16777217, and {@code a.length} is 16777216, then {@code (f = i) <= a.length} is true, because
+   * both operands round to 16777216.0f, but {@code i} is greater than {@code a.length}.
    */
   @Override
   protected void refineGTE(
@@ -749,6 +755,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       CFStore store,
       TransferInput<CFValue, CFStore> in) {
     if (isFloatingPointComparison(left, right)) {
+      refineGTEOfDoubles(left, leftAnno, right, store);
       return;
     }
     // As in refineGT, qualifierWhenComparisonCompletes omits the bounds of `leftAnno` that
@@ -770,6 +777,42 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     refineSubtrahendWithOffset(left, right, false, in, store);
 
     insertRefinedQualifierForComparedNode(store, right, refinedRight);
+  }
+
+  /**
+   * Implements {@link #refineGTE} for a floating-point comparison: if {@code left >= right} in a
+   * {@code double} comparison, then each expression that has the value of {@code right} (see {@link
+   * #nodesWithValueOf}) has the bound of {@code left}. For example, if {@code limit} is a {@code
+   * double} whose type is {@code @LTEqLengthOf("a")}, then {@code limit >= d} implies that {@code
+   * d} is too. A {@code double} comparison converts an integral operand monotonically, and it
+   * converts every value of a bound exactly, because the length of a sequence is an {@code int}. So
+   * the converted value of {@code left} satisfies the bound of {@code left}, and so does every
+   * value that is at most it. The expressions that have the value of {@code right} include an
+   * integral value that is converted to {@code double} exactly, such as {@code i} in {@code limit
+   * >= (d = i)}, but not one that the conversion might round, such as a {@code long}.
+   *
+   * <p>Does nothing for a {@code float} comparison, or if {@code left} might have been rounded to a
+   * {@code float} (see {@link #mightBeRoundedToFloat}), because rounding to {@code float} might make
+   * a value greater than its bound. Refines neither the operands of an arithmetic operation in
+   * {@code right}, because floating-point arithmetic rounds, nor {@code right} with a literal or
+   * polymorphic qualifier of {@code left}, because such a qualifier denotes an exact value.
+   *
+   * @param left the greater or equal operand of a floating-point comparison
+   * @param leftAnno the upper bound annotation of {@code left}
+   * @param right the lesser or equal operand of the comparison
+   * @param store the store to refine
+   */
+  private void refineGTEOfDoubles(Node left, AnnotationMirror leftAnno, Node right, CFStore store) {
+    if (!isDoubleComparison(left, right) || mightBeRoundedToFloat(left)) {
+      return;
+    }
+    UBQualifier leftQualifier = qualifierWhenComparisonCompletes(leftAnno, left);
+    if (!leftQualifier.isLessThanLengthQualifier()) {
+      return;
+    }
+    for (Node internal : nodesWithValueOf(right)) {
+      insertRefinedQualifier(store, JavaExpression.fromNode(internal), leftQualifier);
+    }
   }
 
   /**
@@ -831,15 +874,59 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *     or UNKNOWN if no pair remains
    */
   private UBQualifier qualifierWhenComparisonCompletes(UBQualifier qualifier, Node node) {
-    if (!(qualifier instanceof LessThanLengthOf ltl)) {
+    if (!(qualifier instanceof LessThanLengthOf)) {
       return qualifier;
     }
     // The qualifier of an arithmetic operation is computed from the qualifiers of its operands,
     // which describe the values that the operands' expressions had when the operands were
     // evaluated.  So consider the writes after the first operand is evaluated, as in `a.length -
     // reset()` where `reset()` reassigns `a`.
-    Predicate<JavaExpression> mayChange =
-        mayChangeBeforeComparisonCompletes(firstEvaluatedOperand(node));
+    return withoutPairsThatMayChange(
+        qualifier, node, mayChangeBeforeComparisonCompletes(firstEvaluatedOperand(node)));
+  }
+
+  /**
+   * Returns the given qualifier of the given node, without each (sequence, offset) pair that might
+   * not hold when the given assignment completes, because the sequence or offset contains an
+   * expression whose value might change after the node is evaluated (see {@link
+   * #mayChangeBeforeAssignmentCompletes}). This is like {@link
+   * #qualifierWhenComparisonCompletes(UBQualifier, Node)}, but for a node in the right-hand side of
+   * an assignment. For example, in {@code a = new int[(@LTLengthOf("a") int) i]}, the bound of the
+   * dimension is about the array that {@code a} referred to before the assignment, so it does not
+   * hold for the new array.
+   *
+   * @param qualifier a qualifier of {@code node}
+   * @param node a node in the right-hand side of {@code assignment}
+   * @param assignment an assignment
+   * @return {@code qualifier}, without the pairs that might not hold when {@code assignment}
+   *     completes, or UNKNOWN if no pair remains
+   */
+  private UBQualifier qualifierWhenAssignmentCompletes(
+      UBQualifier qualifier, Node node, AssignmentNode assignment) {
+    if (!(qualifier instanceof LessThanLengthOf)) {
+      return qualifier;
+    }
+    return withoutPairsThatMayChange(
+        qualifier,
+        node,
+        mayChangeBeforeAssignmentCompletes(firstEvaluatedOperand(node), assignment));
+  }
+
+  /**
+   * Returns the given qualifier of the given node, without each (sequence, offset) pair whose
+   * sequence or offset contains an expression that satisfies {@code mayChange}.
+   *
+   * @param qualifier a qualifier of {@code node}
+   * @param node the node whose qualifier is {@code qualifier}; used to parse the expressions in it
+   * @param mayChangeOrNull a test for expressions whose values might change, or null if none might
+   * @return {@code qualifier}, without the pairs that might not hold, or UNKNOWN if no pair remains
+   */
+  private UBQualifier withoutPairsThatMayChange(
+      UBQualifier qualifier, Node node, @Nullable Predicate<JavaExpression> mayChangeOrNull) {
+    if (!(qualifier instanceof LessThanLengthOf ltl)) {
+      return qualifier;
+    }
+    Predicate<JavaExpression> mayChange = mayChangeOrNull;
     if (mayChange == null) {
       return qualifier;
     }
@@ -940,7 +1027,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *
    * <p>For a comparison that might hold only because it rounds an operand (see {@link
    * #equalityMightRound}), does not call the superclass method, which copies the type of one
-   * operand to the other. Like {@link #refineEq}, that is unsound for such a comparison.
+   * operand to the other, unless the type of {@code firstNode} holds for the compared value (see
+   * {@link #holdsForComparedValue}). Like {@link #refineEq}, copying it otherwise is unsound for
+   * such a comparison.
    */
   @Override
   protected TransferResult<CFValue, CFStore> strengthenAnnotationOfEqualTo(
@@ -951,7 +1040,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       CFValue secondValue,
       boolean notEqualTo) {
     TransferResult<CFValue, CFStore> result =
-        equalityMightRound(firstNode, secondNode)
+        equalityMightRound(firstNode, secondNode) && !holdsForComparedValue(firstNode, secondNode)
             ? res
             : super.strengthenAnnotationOfEqualTo(
                 res,
@@ -996,6 +1085,17 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   private void refineEq(
       Node left, AnnotationMirror leftAnno, Node right, AnnotationMirror rightAnno, CFStore store) {
     if (equalityMightRound(left, right)) {
+      // An operand whose type holds for the compared value still refines each expression that has
+      // the compared value, such as `d` in `limit == (d = l)` for `double`s `limit` and `d` and a
+      // `long` `l`.  The type of the other operand, which comes from `l`, is not used.
+      if (holdsForComparedValue(left, right)) {
+        insertRefinedQualifierForComparedNode(
+            store, right, qualifierWhenComparisonCompletes(leftAnno, left));
+      }
+      if (holdsForComparedValue(right, left)) {
+        insertRefinedQualifierForComparedNode(
+            store, left, qualifierWhenComparisonCompletes(rightAnno, right));
+      }
       return;
     }
     UBQualifier leftQualifier = qualifierWhenComparisonCompletes(leftAnno, left);
@@ -1030,6 +1130,29 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       return false;
     }
     return leftKind != rightKind || convertsValue(left) || convertsValue(right);
+  }
+
+  /**
+   * Returns true if the type of {@code operand}, an operand of an equality comparison whose other
+   * operand is {@code other}, holds for the value that the comparison compares. That is the case if
+   * {@code operand} has the primitive type to which the comparison converts both operands, so the
+   * comparison does not convert it, and if {@code operand} does not itself convert a value (see
+   * {@link #convertsValue}), whose type might not hold for the converted value. For example, this
+   * method returns true for {@code limit} in {@code limit == (d = l)}, where {@code limit} and
+   * {@code d} are {@code double}s and {@code l} is a {@code long}, but false for {@code (d = l)}.
+   * If the comparison holds, then each expression that has the compared value (see {@link
+   * #nodesWithValueOf}), such as {@code d}, equals {@code operand}, so it has the type of {@code
+   * operand}.
+   *
+   * @param operand an operand of an equality comparison
+   * @param other the other operand of the comparison
+   * @return true if the type of {@code operand} holds for the value that the comparison compares
+   */
+  private static boolean holdsForComparedValue(Node operand, Node other) {
+    TypeKind kind = operand.getType().getKind();
+    return kind.isPrimitive()
+        && kind == TypeKindUtils.widenedNumericType(kind, other.getType().getKind())
+        && !convertsValue(operand);
   }
 
   /**

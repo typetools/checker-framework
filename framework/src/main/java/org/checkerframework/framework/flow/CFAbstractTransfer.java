@@ -5,6 +5,7 @@ import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.ArrayAccessTree;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
+import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ConditionalExpressionTree;
@@ -16,6 +17,7 @@ import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.SwitchExpressionTree;
+import com.sun.source.tree.SwitchTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TryTree;
 import com.sun.source.tree.UnaryTree;
@@ -129,6 +131,7 @@ import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TreeUtilsAfterJava17.CaseUtils;
 import org.checkerframework.javacutil.TreeUtilsAfterJava17.PatternCaseLabelUtils;
 import org.checkerframework.javacutil.TypeKindUtils;
 import org.checkerframework.javacutil.TypesUtils;
@@ -2050,6 +2053,31 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Returns a test for Java expressions whose values might change after the given node is evaluated
+   * and before the given assignment completes, including by the write of the assignment itself.
+   * Returns null if no variable, field, or array element is written in that time. This is like
+   * {@link #mayChangeBeforeComparisonCompletes}, but for a node in the right-hand side of an
+   * assignment rather than in an operand of a comparison (see {@link
+   * #nodesWithValueOfWhenAssignmentCompletes}). For example, in {@code a = new int[(@LTLengthOf("a")
+   * int) i]}, the bound in the type of the dimension is about the array that {@code a} referred to
+   * before the assignment, and the test holds for {@code a}.
+   *
+   * @param node a node in the right-hand side of {@code assignment}
+   * @param assignment an assignment
+   * @return a test for whether the value of an expression might change after {@code node} is
+   *     evaluated and before {@code assignment} completes, or null if no location is written in
+   *     that time
+   */
+  protected @Nullable Predicate<JavaExpression> mayChangeBeforeAssignmentCompletes(
+      Node node, AssignmentNode assignment) {
+    WrittenLocations written = locationsWrittenUntilComparison(valueSource(node), assignment);
+    if (written.isEmpty()) {
+      return null;
+    }
+    return expr -> written.mayChange(expr, false);
+  }
+
+  /**
    * Returns the node whose value the given node has, looking through assignments, casts, and
    * conversions. For example, returns {@code x} for {@code (int) (bound = x)}.
    *
@@ -3764,6 +3792,11 @@ public abstract class CFAbstractTransfer<
     // precise.
     // If there are multiple case constants then a new store is created for each case constant
     // and then they are lubbed. This method returns the lubbed result.
+    // The case compares the case constant to the value that the selector expression had when it
+    // was evaluated.  If an earlier case might have written a location since then, then the
+    // selector expression might not have that value any more, so only the synthetic variable is
+    // refined.
+    boolean selectorMayHaveChanged = earlierCasesMayWrite(n);
     for (Node caseOperand : n.getCaseOperands()) {
       TransferResult<V, S> result =
           new ConditionalTransferResult<>(
@@ -3771,9 +3804,11 @@ public abstract class CFAbstractTransfer<
       V caseValue = in.getValueOfSubNode(caseOperand);
       AssignmentNode assign = n.getSwitchOperand();
       V switchValue = store.getValue(JavaExpression.fromNode(assign.getTarget()));
-      result =
-          strengthenAnnotationOfEqualTo(
-              result, caseOperand, assign.getExpression(), caseValue, switchValue, false);
+      if (!selectorMayHaveChanged) {
+        result =
+            strengthenAnnotationOfEqualTo(
+                result, caseOperand, assign.getExpression(), caseValue, switchValue, false);
+      }
       // Update value of switch temporary variable
       result =
           strengthenAnnotationOfEqualTo(
@@ -3791,6 +3826,53 @@ public abstract class CFAbstractTransfer<
       }
     }
     return lubResult;
+  }
+
+  /**
+   * Returns true if code that is evaluated after the selector expression of the switch that
+   * contains the given case, and before the case compares its constants to the selector's value,
+   * might write a variable, field, or array element. That code is the guards and the record
+   * patterns (which call record component accessors) of the earlier cases. For example, in {@code
+   * switch (f) { case String s when (f = null) != null -> ...; case ... }}, a later case compares
+   * the value that {@code f} had before the guard reassigned it.
+   *
+   * <p>Returns true if the switch cannot be found.
+   *
+   * @param n a case
+   * @return true if an earlier case of the switch that contains {@code n} has a guard or a record
+   *     pattern
+   */
+  @SuppressWarnings("interning:not.interned") // reference equality of trees
+  private boolean earlierCasesMayWrite(CaseNode n) {
+    CaseTree caseTree = n.getTree();
+    TreePath path = analysis.atypeFactory.getPath(caseTree);
+    TreePath parentPath = path == null ? null : path.getParentPath();
+    if (parentPath == null) {
+      return true;
+    }
+    Tree switchTree = parentPath.getLeaf();
+    List<? extends CaseTree> cases;
+    if (switchTree instanceof SwitchTree switchStatement) {
+      cases = switchStatement.getCases();
+    } else if (switchTree instanceof SwitchExpressionTree switchExpression) {
+      cases = switchExpression.getCases();
+    } else {
+      return true;
+    }
+    for (CaseTree earlier : cases) {
+      if (earlier == caseTree) {
+        return false;
+      }
+      if (CaseUtils.getGuard(earlier) != null) {
+        return true;
+      }
+      for (Tree label : CaseUtils.getLabels(earlier)) {
+        if (TreeUtils.isDeconstructionPatternTree(label)) {
+          return true;
+        }
+      }
+    }
+    return true;
   }
 
   // /**
