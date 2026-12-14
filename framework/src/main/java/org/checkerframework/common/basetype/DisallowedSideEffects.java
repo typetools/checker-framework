@@ -1,6 +1,7 @@
 package org.checkerframework.common.basetype;
 
 import com.sun.source.tree.AnnotationTree;
+import com.sun.source.tree.ArrayAccessTree;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.ClassTree;
@@ -152,23 +153,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   // being checked can be told apart from another store with a syntactically equal target, such as
   // one in a previous statement.
 
-  /**
-   * The stores in {@link #nonFreshAssignmentTargets} whose targets are field accesses, indexed by
-   * field; see {@link #candidateStores}.
-   */
-  private final Map<VariableElement, List<Store>> nonFreshStoresByField;
+  /** The stores in {@link #nonFreshAssignmentTargets}, indexed; see {@link #candidateStores}. */
+  private final StoreIndex nonFreshStoreIndex;
 
-  /**
-   * The stores in {@link #newAssignmentTargets} whose targets are field accesses, indexed by field;
-   * see {@link #candidateStores}.
-   */
-  private final Map<VariableElement, List<Store>> newStoresByField;
+  /** The stores in {@link #newAssignmentTargets}, indexed; see {@link #candidateStores}. */
+  private final StoreIndex newStoreIndex;
 
-  /**
-   * The stores in {@link #otherAssignmentTargets} whose targets are field accesses, indexed by
-   * field; see {@link #candidateStores}.
-   */
-  private final Map<VariableElement, List<Store>> otherStoresByField;
+  /** The stores in {@link #otherAssignmentTargets}, indexed; see {@link #candidateStores}. */
+  private final StoreIndex otherStoreIndex;
 
   /**
    * An assignment, an increment, a decrement, or a compound assignment in the code being checked,
@@ -328,9 +320,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               canonicalize(updated.target(), thisType, checker.getTypeFactory(), representatives),
               updated.site()));
     }
-    this.nonFreshStoresByField = storesByField(nonFreshAssignmentTargets);
-    this.newStoresByField = storesByField(newAssignmentTargets);
-    this.otherStoresByField = storesByField(otherAssignmentTargets);
+    this.nonFreshStoreIndex = StoreIndex.of(nonFreshAssignmentTargets);
+    this.newStoreIndex = StoreIndex.of(newAssignmentTargets);
+    this.otherStoreIndex = StoreIndex.of(otherAssignmentTargets);
     this.assumeSideEffectFree = assumeSideEffectFree;
     this.assumePureGetters = assumePureGetters;
   }
@@ -1356,8 +1348,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // Even a listed target is not covered if its receiver might denote a different object than on
     // entry.  For example, under `@SideEffectsOnly({"#1.next", "#1.next.value"})`, after
     // `p.next = q;` the target `p.next.value` is `q.value`.
-    for (Store store :
-        candidateStores(nonFreshAssignmentTargets, nonFreshStoresByField, modified)) {
+    for (Store store : candidateStores(nonFreshStoreIndex, modified)) {
       if (!store.site().equals(singleExecutionSite)
           && mightDenoteReceiverWithin(store.target(), modified, false)) {
         return false;
@@ -1367,7 +1358,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // to one of its own fields is covered.  But a callee that is passed `modified` might also
     // modify the objects that are reached through it, and a field of the new object might be an
     // object that existed before the call.  A new array of primitives has no such field.
-    for (Store store : candidateStores(newAssignmentTargets, newStoresByField, modified)) {
+    for (Store store : candidateStores(newStoreIndex, modified)) {
       if (!store.site().equals(singleExecutionSite)
           && mightDenoteReceiverWithin(
               store.target(),
@@ -1392,78 +1383,121 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if the given expression is a local variable, {@code this}, or a class name, or a
-   * chain of field accesses whose innermost receiver is one of those. Such an expression contains
-   * no array access and no method call.
+   * Stores, indexed so that {@link #candidateStores} can find the ones that might change a chain of
+   * field and array accesses without examining every store.
    *
-   * @param expr an expression
-   * @return true if {@code expr} is a chain of field accesses
+   * @param all all the stores
+   * @param byField the stores whose targets are field accesses, indexed by field
+   * @param bySlot the stores whose targets are array accesses whose index is a literal, indexed by
+   *     the value of that literal, in the sense of {@link #literalIndex}
+   * @param unknownSlot the stores whose targets are array accesses whose index is not a literal
+   * @param arrayElements the stores whose targets are array accesses: the union of the lists in
+   *     {@code bySlot} and {@code unknownSlot}
    */
-  private static boolean isFieldChain(JavaExpression expr) {
-    JavaExpression e = expr;
-    while (e instanceof FieldAccess fieldAccess) {
-      e = fieldAccess.getReceiver();
-    }
-    return e instanceof LocalVariable || e instanceof ThisReference || e instanceof ClassName;
-  }
+  private record StoreIndex(
+      List<Store> all,
+      Map<VariableElement, List<Store>> byField,
+      Map<Long, List<Store>> bySlot,
+      List<Store> unknownSlot,
+      List<Store> arrayElements) {
 
-  /**
-   * Returns the stores among the given ones whose targets are field accesses, indexed by field.
-   *
-   * @param stores stores
-   * @return the stores in {@code stores} whose targets are field accesses, indexed by field
-   */
-  private static Map<VariableElement, List<Store>> storesByField(List<Store> stores) {
-    Map<VariableElement, List<Store>> result = new HashMap<>();
-    for (Store store : stores) {
-      if (store.target() instanceof FieldAccess fieldAccess) {
-        result.computeIfAbsent(fieldAccess.getField(), k -> new ArrayList<>(1)).add(store);
-      }
-    }
-    return result;
-  }
-
-  /**
-   * Returns the stores among the given ones that might make {@link #mightDenoteReceiverWithin} or
-   * {@link #mightChangeCallResultWithin} return true for {@code objectExpr}.
-   *
-   * <p>If {@code objectExpr} is a {@linkplain #isFieldChain chain of field accesses}, then only a
-   * store to one of its fields can change which object it denotes or its value: it contains no
-   * array access and no method call. Using {@code storesByField} to find those stores avoids a
-   * quadratic number of checks in a method that has many stores. For any other {@code objectExpr},
-   * this returns all of {@code stores}.
-   *
-   * <p>The result is a view of the lists in {@code storesByField}, not a copy, so a caller that
-   * stops at the first matching store does not pay to copy the others.
-   *
-   * @param stores stores
-   * @param storesByField the stores in {@code stores} whose targets are field accesses, indexed by
-   *     field, as computed by {@link #storesByField}
-   * @param objectExpr an expression for an object or a value
-   * @return the stores in {@code stores} that might change which object {@code objectExpr} denotes
-   *     or its value
-   */
-  private static Iterable<Store> candidateStores(
-      List<Store> stores,
-      Map<VariableElement, List<Store>> storesByField,
-      JavaExpression objectExpr) {
-    if (!isFieldChain(objectExpr)) {
-      return stores;
-    }
-    // The lists of stores to the fields of the chain, each field once.
-    List<List<Store>> buckets = new ArrayList<>(2);
-    Set<VariableElement> fields = new HashSet<>(2);
-    JavaExpression e = objectExpr;
-    while (e instanceof FieldAccess fieldAccess) {
-      VariableElement field = fieldAccess.getField();
-      if (fields.add(field)) {
-        List<Store> fieldStores = storesByField.get(field);
-        if (fieldStores != null) {
-          buckets.add(fieldStores);
+    /**
+     * Returns an index of the given stores.
+     *
+     * @param stores stores
+     * @return an index of {@code stores}
+     */
+    static StoreIndex of(List<Store> stores) {
+      Map<VariableElement, List<Store>> byField = new HashMap<>();
+      Map<Long, List<Store>> bySlot = new HashMap<>();
+      List<Store> unknownSlot = new ArrayList<>(0);
+      List<Store> arrayElements = new ArrayList<>(0);
+      for (Store store : stores) {
+        if (store.target() instanceof FieldAccess fieldAccess) {
+          byField.computeIfAbsent(fieldAccess.getField(), k -> new ArrayList<>(1)).add(store);
+        } else if (store.target() instanceof ArrayAccess arrayAccess) {
+          arrayElements.add(store);
+          Long slot = literalIndex(arrayAccess.getIndex());
+          if (slot == null) {
+            unknownSlot.add(store);
+          } else {
+            bySlot.computeIfAbsent(slot, k -> new ArrayList<>(1)).add(store);
+          }
         }
       }
-      e = fieldAccess.getReceiver();
+      return new StoreIndex(stores, byField, bySlot, unknownSlot, arrayElements);
     }
+  }
+
+  /**
+   * Returns the stores in the given index that might make {@link #mightDenoteReceiverWithin} or
+   * {@link #mightChangeCallResultWithin} return true for {@code objectExpr}.
+   *
+   * <p>Suppose that {@code objectExpr} is a chain of field and array accesses whose innermost
+   * receiver is a local variable, {@code this}, or a class name. It contains no method call as a
+   * receiver, so only a store to one of its fields or to an array element can change which object
+   * it denotes or its value. Moreover, a store to an element whose index is a literal can change an
+   * array access within {@code objectExpr} only if that access's index is not a literal with a
+   * different value: a store to {@code a[1]} does not change {@code p.items[0]}. (The index of an
+   * array access is not a receiver within it; see {@link JavaExpression#containsAsReceiver}.) Using
+   * the index to find those stores avoids a quadratic number of checks in a method that has many
+   * stores. For any other {@code objectExpr}, this returns all of the stores.
+   *
+   * <p>The result is a view of the lists in {@code index}, not a copy, so a caller that stops at
+   * the first matching store does not pay to copy the others.
+   *
+   * @param index an index of stores
+   * @param objectExpr an expression for an object or a value
+   * @return the stores in {@code index} that might change which object {@code objectExpr} denotes
+   *     or its value
+   */
+  private static Iterable<Store> candidateStores(StoreIndex index, JavaExpression objectExpr) {
+    // The lists of stores to the fields and array elements of the chain, each list once.
+    List<List<Store>> buckets = new ArrayList<>(2);
+    Set<VariableElement> fields = new HashSet<>(2);
+    Set<Long> slots = new HashSet<>(2);
+    boolean hasArrayAccess = false;
+    boolean hasUnknownSlot = false;
+    JavaExpression e = objectExpr;
+    while (true) {
+      if (e instanceof FieldAccess fieldAccess) {
+        VariableElement field = fieldAccess.getField();
+        if (fields.add(field)) {
+          List<Store> fieldStores = index.byField().get(field);
+          if (fieldStores != null) {
+            buckets.add(fieldStores);
+          }
+        }
+        e = fieldAccess.getReceiver();
+      } else if (e instanceof ArrayAccess arrayAccess) {
+        hasArrayAccess = true;
+        Long slot = literalIndex(arrayAccess.getIndex());
+        if (slot == null) {
+          hasUnknownSlot = true;
+        } else {
+          slots.add(slot);
+        }
+        e = arrayAccess.getArray();
+      } else {
+        break;
+      }
+    }
+    if (!(e instanceof LocalVariable || e instanceof ThisReference || e instanceof ClassName)) {
+      return index.all();
+    }
+    if (hasUnknownSlot) {
+      // A store to any element might be a store to an element of the chain.
+      buckets.add(index.arrayElements());
+    } else if (hasArrayAccess) {
+      buckets.add(index.unknownSlot());
+      for (Long slot : slots) {
+        List<Store> slotStores = index.bySlot().get(slot);
+        if (slotStores != null) {
+          buckets.add(slotStores);
+        }
+      }
+    }
+    buckets.removeIf(List::isEmpty);
     if (buckets.isEmpty()) {
       return Collections.emptyList();
     } else if (buckets.size() == 1) {
@@ -1617,8 +1651,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>This is used for an assignment of {@code null} and for an update of a value, which do not
    * redirect a field or array access but can change what a method returns. A method call that
-   * {@link #fieldsReturnedByCall} handles is a chain of field accesses, which such an assignment
-   * does not redirect.
+   * {@link #fieldsReturnedByCall} handles is a chain of field and array accesses, which such an
+   * assignment does not redirect.
    *
    * <p>A {@code target} that is part of an object that the code being checked created changes the
    * result of a method call only if the call might be passed that object, in the sense of {@link
@@ -1697,10 +1731,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * <p>The method must take no arguments, the call must not dispatch to an overriding method (the
    * method is static, private, or final, its class is final, the receiver's type is a final class,
    * or the receiver is {@code super}), its source code must be available, and its body must consist
-   * of a single statement {@code return e;}, where {@code e} is a literal, {@code this}, a field,
-   * or a field access whose receiver is such an expression. For example, if a final method {@code
-   * getNode()} has the body {@code return node;}, then this method returns {@code p.node} for
-   * {@code p.getNode()}. A store that does not change {@code p.node}, such as {@code
+   * of a single statement {@code return e;}, where {@code e} is a literal, {@code this}, a field, a
+   * field access whose receiver is such an expression, or an access of an element of such an
+   * expression whose index is a literal, as {@code slots[0]} is. For example, if a final method
+   * {@code getNode()} has the body {@code return node;}, then this method returns {@code p.node}
+   * for {@code p.getNode()}. A store that does not change {@code p.node}, such as {@code
    * p.getNode().value = 1}, does not change what {@code p.getNode()} returns.
    *
    * <p>If the receiver's type is a final class, the body that is examined is that of the method
@@ -1850,17 +1885,34 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the given expression from the body of a method, written in terms of the receiver of a
-   * call to the method, if the expression is {@code this}, a field, or a field access whose
-   * receiver is such an expression. Otherwise returns null.
+   * call to the method, if the expression is {@code this}, a field, a field access whose receiver
+   * is such an expression, or an access of an element of such an expression whose index is an
+   * integral or character literal, as {@code slots[0]} is. Otherwise returns null.
    *
    * @param tree an expression in the body of a method
    * @param receiver the receiver of a call to the method
    * @param declaringClass the class that declares the method
    * @return {@code tree}, with {@code this} replaced by {@code receiver}, or null
    */
-  private static @Nullable JavaExpression fieldChain(
+  private @Nullable JavaExpression fieldChain(
       ExpressionTree tree, JavaExpression receiver, TypeElement declaringClass) {
     ExpressionTree t = TreeUtils.withoutParens(tree);
+    if (t instanceof ArrayAccessTree arrayAccessTree) {
+      // A store that changes the element is an array-element store, which might change which
+      // object or value the result denotes; see `mightDenoteReceiverWithin`.
+      if (!(TreeUtils.withoutParens(arrayAccessTree.getIndex()) instanceof LiteralTree literal)) {
+        return null;
+      }
+      JavaExpression index = literalExpression(literal);
+      if (index == null || literalIndex(index) == null) {
+        return null;
+      }
+      JavaExpression array = fieldChain(arrayAccessTree.getExpression(), receiver, declaringClass);
+      if (array == null || array.getType().getKind() != TypeKind.ARRAY) {
+        return null;
+      }
+      return new ArrayAccess(((ArrayType) array.getType()).getComponentType(), array, index);
+    }
     JavaExpression fieldReceiver;
     VariableElement field;
     if (t instanceof IdentifierTree identifier) {
@@ -1964,8 +2016,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * Returns true if the given expression is {@code this}, and it denotes the object that the
    * constructor being checked creates. Returns false if the code being checked is not a
-   * constructor, or if the class has an enclosing instance, whose {@code this} might be written in
-   * the same way.
+   * constructor.
+   *
+   * <p>If the class has an enclosing instance, then a {@code this} whose type is a supertype of the
+   * class might be that enclosing instance, as {@code Outer.this} is if the class extends {@code
+   * Outer}. So, for such a class, only a {@code this} whose type is the class itself is the object
+   * under construction: no enclosing instance has exactly that type.
    *
    * @param expr an expression
    * @return true if {@code expr} denotes the object that the constructor being checked creates
@@ -1977,12 +2033,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     TypeElement classElt = (TypeElement) constructor.getEnclosingElement();
     NestingKind nesting = classElt.getNestingKind();
-    if (!(nesting == NestingKind.TOP_LEVEL || nesting == NestingKind.MEMBER)
-        || TypesUtils.hasEnclosingType(classElt.asType())) {
+    if (!(nesting == NestingKind.TOP_LEVEL || nesting == NestingKind.MEMBER)) {
       return false;
     }
     Types types = checker.getTypeUtils();
-    return types.isSubtype(types.erasure(classElt.asType()), types.erasure(expr.getType()));
+    TypeMirror classType = types.erasure(classElt.asType());
+    TypeMirror exprType = types.erasure(expr.getType());
+    if (TypesUtils.hasEnclosingType(classElt.asType())) {
+      return types.isSameType(classType, exprType);
+    }
+    return types.isSubtype(classType, exprType);
   }
 
   /**
@@ -2137,9 +2197,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // not by an array-element store; see `candidateStores`.
       for (Iterable<Store> stores :
           List.of(
-              candidateStores(nonFreshAssignmentTargets, nonFreshStoresByField, indexPart),
-              candidateStores(newAssignmentTargets, newStoresByField, indexPart),
-              candidateStores(otherAssignmentTargets, otherStoresByField, indexPart))) {
+              candidateStores(nonFreshStoreIndex, indexPart),
+              candidateStores(newStoreIndex, indexPart),
+              candidateStores(otherStoreIndex, indexPart))) {
         for (Store store : stores) {
           if (!store.site().equals(singleExecutionSite)
               && mightDenoteReceiverWithin(store.target(), indexPart, false)) {
