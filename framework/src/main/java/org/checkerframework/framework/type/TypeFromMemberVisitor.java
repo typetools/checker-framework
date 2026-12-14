@@ -227,6 +227,15 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * incompatible with the first parameter type. That is a limitation of {@link
    * AnnotatedTypes#leastUpperBound}, not specific to lambda parameters.
    *
+   * <p>TODO: Likewise, the least upper bound of two parameter types whose invariant type arguments
+   * have different qualifiers combines those type arguments in place. So for parameter types {@code
+   * List<String>} and {@code List<@Nullable String>}, the result is {@code List<@Nullable String>},
+   * which is not a supertype of {@code List<String>}, and the lambda is reported to be incompatible
+   * with the first parameter type ({@code lambda.param}) even if it ignores its argument. No type
+   * that has the Java type of the parameter accepts both arguments, so avoiding this requires a
+   * parameter type with a wildcard type argument, such as {@code List<? extends @Nullable String>},
+   * or checking the lambda's body once for each function type.
+   *
    * @param f the annotated type factory
    * @param paramType the type of the lambda parameter, derived from the function type of the lambda
    * @param lambda an implicitly typed lambda
