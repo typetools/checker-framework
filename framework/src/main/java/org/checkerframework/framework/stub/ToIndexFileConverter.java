@@ -2129,7 +2129,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (classpathClassCache.containsKey(declaration)) {
       return classpathClassCache.get(declaration);
     }
-    Class<?> clazz = loadClass(qualifiedStubBinaryName(declaration));
+    Class<?> clazz;
+    try {
+      clazz = loadClass(qualifiedStubBinaryName(declaration));
+    } catch (ClassFormatError e) {
+      // The class file cannot be read, such as because its version is too new for this JVM, so
+      // the stub declaration has no usable counterpart.
+      clazz = null;
+    }
     if (clazz != null && !isDeclaredAs(clazz, declaration)) {
       clazz = null;
     }
@@ -3180,21 +3187,29 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * Finds the {@link Class} corresponding to a name.
    *
+   * <p>A class whose class file cannot be read is not treated as absent: this method throws, so
+   * that, for example, an unreadable superclass is not mistaken for an absent one, which would let
+   * a member type search skip it.
+   *
    * @param className a class name
    * @return the {@link Class} object corresponding to {@code className}, or null if none is found,
-   *     its class file cannot be read (such as because it is malformed or its version is too new
-   *     for this JVM), a class that it depends on is not found or is incompatible with it, or the
-   *     class loader refuses to load it
+   *     a class that it depends on is not found or is incompatible with it, or the class loader
+   *     refuses to load it
+   * @throws ClassFormatError if the class file of {@code className} cannot be read, such as because
+   *     it is malformed or its version is too new for this JVM
    */
   private static @Nullable Class<?> loadClass(@ClassGetName String className) {
     assert className != null;
     try {
       return Class.forName(className, false, ToIndexFileConverter.class.getClassLoader());
+    } catch (ClassFormatError e) {
+      // A class whose class file cannot be read, such as one that is malformed or compiled for a
+      // newer JDK, is not absent; see the method documentation.
+      throw e;
     } catch (ClassNotFoundException | LinkageError | SecurityException e) {
-      // A LinkageError includes a NoClassDefFoundError, an IncompatibleClassChangeError, and a
-      // ClassFormatError such as an UnsupportedClassVersionError.  The converter looks up the
-      // classpath counterpart of every type that encloses a name, so a class compiled for a newer
-      // JDK must not abort the conversion.
+      // Any other LinkageError, such as a NoClassDefFoundError or an IncompatibleClassChangeError,
+      // means that the class cannot be linked.  The converter looks up the classpath counterpart of
+      // every type that encloses a name, so such a class must not abort the conversion.
       return null;
     }
   }
