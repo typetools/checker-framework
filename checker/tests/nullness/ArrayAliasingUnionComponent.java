@@ -35,4 +35,40 @@ public class ArrayAliasingUnionComponent {
       }
     }
   }
+
+  static class Base extends Exception {
+    @Nullable Object f;
+  }
+
+  static class E1 extends Base {}
+
+  static class E2 extends Base {}
+
+  static class E3 extends Base {}
+
+  static void throwE1OrE2(boolean b) throws E1, E2 {
+    if (b) {
+      throw new E1();
+    } else {
+      throw new E2();
+    }
+  }
+
+  // An element of an array whose component type is `E1 | E2` can be an `E3`, because the array is
+  // a `Base[]` at run time.
+  static void covariantStore(boolean b, E3 third) {
+    try {
+      throwE1OrE2(b);
+    } catch (E1 | E2 e) {
+      var a = pack(e);
+      @Nullable Base[] wide = a;
+      wide[0] = third;
+      if (third.f != null && a[0] != null) {
+        // `a[0]` and `third` are the same object, so this assignment sets `third.f` to null.
+        a[0].f = null;
+        // :: error: [dereference.of.nullable]
+        third.f.toString();
+      }
+    }
+  }
 }
