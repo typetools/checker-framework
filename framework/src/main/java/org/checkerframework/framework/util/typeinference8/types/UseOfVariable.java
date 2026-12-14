@@ -40,8 +40,8 @@ public class UseOfVariable extends AbstractType {
   private final AnnotationMirrorSet tops;
 
   /**
-   * The names of the top annotations of the hierarchies that have a primary annotation on this
-   * use, in the form of {@link AbstractQualifier#hierarchyName}.
+   * The names of the top annotations of the hierarchies that have a primary annotation on this use,
+   * in the form of {@link AbstractQualifier#hierarchyName}.
    */
   private final Set<String> annotatedHierarchyNames;
 
