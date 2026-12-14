@@ -1230,8 +1230,7 @@ public class InferenceFactory {
     // Discarding the origin in that case would be wrong: the ignored positions would become real
     // annotations, and would not be updated when Resolution#resolveIgnoredAnnotations replaces the
     // instantiations that ignore annotations.
-    if (!IgnoredAnnotations.ignoredPositionsCorrespondToIgnored(
-        properInput, other, javaType, qh, context.modelTypes)) {
+    if (!ignoredPositionsCorrespondToIgnoredAtEachBound(properInput, other, javaType)) {
       return null;
     }
     return properInput.withAnnotatedType(result, ignoreAnnotations);
@@ -1410,20 +1409,8 @@ public class InferenceFactory {
     // ignored position of `inputWithOrigin`.  So the result gets no origin if one of those
     // positions corresponds to a position of `other` whose annotations are not ignored; otherwise,
     // refreshing the result would discard the annotations of `other` there.
-    //
-    // Compare the positions at the bounds of the inputs as well as at those of `javaType`:  the
-    // Java greatest lower bound drops a bound of an input that another bound is a subtype of, such
-    // as `Parent<...>` when the other input is `Child<...>`, but the dropped bound still constrains
-    // the corresponding positions of the bound that is kept.
-    QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
-    List<TypeMirror> boundsToCompare = new ArrayList<>(((IntersectionType) javaType).getBounds());
-    addIntersectionBounds(inputWithOrigin.getJavaType(), boundsToCompare);
-    addIntersectionBounds(other.getJavaType(), boundsToCompare);
-    for (TypeMirror bound : boundsToCompare) {
-      if (!IgnoredAnnotations.ignoredPositionsCorrespondToIgnored(
-          inputWithOrigin, other, bound, qh, context.modelTypes)) {
-        return null;
-      }
+    if (!ignoredPositionsCorrespondToIgnoredAtEachBound(inputWithOrigin, other, javaType)) {
+      return null;
     }
     AbstractType originGlb = aOrigin != null ? glb(aOrigin, b) : glb(a, bOrigin);
     if (!(originGlb instanceof InferenceType origin)
@@ -1451,6 +1438,92 @@ public class InferenceFactory {
       }
     }
     return new ProperType(atm, AnnotationMirrorMap.emptyMap(), context, ignoreAnnotations, origin);
+  }
+
+  /**
+   * Returns true if no ignored position of {@code input} corresponds to a position of {@code other}
+   * whose annotations are not ignored (see {@link
+   * IgnoredAnnotations#ignoredPositionsCorrespondToIgnored}).
+   *
+   * <p>If {@code resultType} is not an intersection type, this compares the two types viewed as
+   * {@code resultType}. Otherwise, it compares them at each bound of {@code resultType}, of {@code
+   * input}, and of {@code other}, where a type that is not an intersection type is its own only
+   * bound:
+   *
+   * <ul>
+   *   <li>Comparing at a declared bound views both types as that bound, so the positions of a bound
+   *       of {@code input} are compared with the corresponding positions of {@code other} even if
+   *       the two types list their bounds in different orders. Comparing the two intersection types
+   *       as a whole would pair their bounds by index.
+   *   <li>The Java greatest lower bound drops a bound of an input that another bound is a subtype
+   *       of, such as {@code Parent<...>} when the other input is {@code Child<...>}, but the
+   *       dropped bound still constrains the corresponding positions of the bound that is kept. So
+   *       this compares at the bounds of the inputs as well as at those of {@code resultType}.
+   *   <li>At a bound that is not a declared type, such as a type variable, the types are compared
+   *       as a whole. So if both are intersection types whose bounds do not correspond one-to-one,
+   *       in order and by erasure, then this method returns false.
+   * </ul>
+   *
+   * @param input an input to a least upper bound or greatest lower bound computation, whose ignored
+   *     positions are tested
+   * @param other the other input to that computation
+   * @param resultType the Java type of the result of that computation
+   * @return true if no ignored position of {@code input} corresponds to a position of {@code other}
+   *     whose annotations are not ignored
+   */
+  private boolean ignoredPositionsCorrespondToIgnoredAtEachBound(
+      AbstractType input, AbstractType other, TypeMirror resultType) {
+    QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
+    if (resultType.getKind() != TypeKind.INTERSECTION) {
+      return IgnoredAnnotations.ignoredPositionsCorrespondToIgnored(
+          input, other, resultType, qh, context.modelTypes);
+    }
+    List<TypeMirror> boundsToCompare = new ArrayList<>();
+    addIntersectionBounds(resultType, boundsToCompare);
+    addIntersectionBounds(input.getJavaType(), boundsToCompare);
+    addIntersectionBounds(other.getJavaType(), boundsToCompare);
+    TypeMirror inputType = input.getJavaType();
+    TypeMirror otherType = IgnoredAnnotations.upperBoundIfTypeVariable(other).getJavaType();
+    boolean boundsCorrespond =
+        inputType.getKind() != TypeKind.INTERSECTION
+            || otherType.getKind() != TypeKind.INTERSECTION
+            || boundsCorrespondInOrder(
+                (IntersectionType) inputType, (IntersectionType) otherType);
+    for (TypeMirror bound : boundsToCompare) {
+      if (bound.getKind() != TypeKind.DECLARED && !boundsCorrespond) {
+        return false;
+      }
+      if (!IgnoredAnnotations.ignoredPositionsCorrespondToIgnored(
+          input, other, bound, qh, context.modelTypes)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns true if the bounds of {@code type1} and {@code type2} correspond one-to-one, in order
+   * and by erasure.
+   *
+   * @param type1 an intersection type
+   * @param type2 an intersection type
+   * @return true if the bounds of {@code type1} and {@code type2} correspond one-to-one, in order
+   *     and by erasure
+   */
+  private boolean boundsCorrespondInOrder(IntersectionType type1, IntersectionType type2) {
+    List<? extends TypeMirror> bounds1 = type1.getBounds();
+    List<? extends TypeMirror> bounds2 = type2.getBounds();
+    if (bounds1.size() != bounds2.size()) {
+      return false;
+    }
+    for (int i = 0; i < bounds1.size(); i++) {
+      if (!context.modelTypes.isSameType(
+          context.modelTypes.erasure(bounds1.get(i)),
+          context.modelTypes.erasure(bounds2.get(i)))) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**

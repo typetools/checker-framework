@@ -101,7 +101,9 @@ final class IgnoredAnnotations {
    *       option is given, then the type hierarchy requires the component types to be equal, so
    *       ignored primary annotations of the component types are replaced as by {@link
    *       #replaceIgnoredForEquality}. If the component types have the same Java type, then all
-   *       their ignored annotations are replaced that way.
+   *       their ignored annotations are replaced that way. Otherwise, only their primary
+   *       annotations are replaced, and neither component type is viewed as the class of the other,
+   *       because the equality check compares their classes.
    *   <li>If both types are arrays, then the primary annotations of each component type are ignored
    *       only in the hierarchies in which the component type is an ignored position of the array.
    *   <li>Ignored annotations elsewhere in either type are replaced with the annotations at the
@@ -166,20 +168,32 @@ final class IgnoredAnnotations {
                   ignoredPositions(upToDateSup, supArray, qh), supArray.getComponentType());
           // Replace within the component types, so that each is viewed as the class of the other
           // as below.  With -AinvariantArrays, the type hierarchy compares the component types
-          // for equality rather than for subtyping, so replace as for equality.
+          // for equality rather than for subtyping, so replace as for equality.  If their Java
+          // types differ, then their positions other than the primary annotations do not
+          // correspond, and viewing one as the class of the other would replace its class, which
+          // the equality check compares.  So keep both component types unchanged, apart from the
+          // primary annotations replaced below.
           boolean invariantArrays = atypeFactory.getChecker().hasOption("invariantArrays");
-          ReplacedTypes components =
-              invariantArrays
-                      && types.isSameType(subComponent.getJavaType(), supComponent.getJavaType())
-                  ? replaceIgnoredForEquality(
-                      withoutIgnoreAnnotations(subComponent),
-                      withoutIgnoreAnnotations(supComponent),
-                      qh)
-                  : replaceIgnoredForSubtype(
-                      withoutIgnoreAnnotations(subComponent),
-                      withoutIgnoreAnnotations(supComponent),
-                      atypeFactory,
-                      types);
+          ReplacedTypes components;
+          if (!invariantArrays) {
+            components =
+                replaceIgnoredForSubtype(
+                    withoutIgnoreAnnotations(subComponent),
+                    withoutIgnoreAnnotations(supComponent),
+                    atypeFactory,
+                    types);
+          } else if (types.isSameType(subComponent.getJavaType(), supComponent.getJavaType())) {
+            components =
+                replaceIgnoredForEquality(
+                    withoutIgnoreAnnotations(subComponent),
+                    withoutIgnoreAnnotations(supComponent),
+                    qh);
+          } else {
+            components =
+                new ReplacedTypes(
+                    upToDate(subComponent).getAnnotatedType(),
+                    upToDate(supComponent).getAnnotatedType());
+          }
           AnnotatedTypeMirror subComponentATM = components.type1().deepCopy();
           AnnotatedTypeMirror supComponentATM = components.type2().deepCopy();
           if (invariantArrays) {
