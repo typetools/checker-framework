@@ -71,9 +71,8 @@ public class SwitchGuardEmptiesSelector {
   }
 
   // A record whose accessor empties the list.  A record pattern calls the accessor, but the CFG
-  // does not represent the call.  The tests that use this record do not check the selector
-  // expression `xs` in a later case, because the analysis does not unrefine `xs` at the accessor
-  // call.
+  // does not represent the call, so the analysis applies the accessor's side effects at the
+  // instanceof that contains the record pattern.
   record Clearing(List<?> items) {
     public List<?> items() {
       items.clear();
@@ -97,6 +96,8 @@ public class SwitchGuardEmptiesSelector {
       case List<String> first when r instanceof Clearing(var items) && items == null -> {}
       case List<String> last -> {
         // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
         requireNonEmpty(last);
       }
     }
@@ -110,10 +111,48 @@ public class SwitchGuardEmptiesSelector {
       case List<String> first when r instanceof Clearing(var items) && items == null -> {}
       case List<String> l2 when b -> {
         // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
         requireNonEmpty(l2);
       }
       case List<String> last -> {}
     }
+  }
+
+  // A record pattern in an instanceof outside a switch also applies the accessor's side effects.
+  void recordPatternInInstanceof(List<String> xs, Object o) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    if (o instanceof Clearing(var items)) {
+      // :: error: (argument)
+      requireNonEmpty(xs);
+    }
+    // :: error: (argument)
+    requireNonEmpty(xs);
+  }
+
+  // A record pattern nested in another record pattern invokes the nested record's accessors.
+  record Wrapper(Object inner) {}
+
+  void nestedRecordPatternInInstanceof(List<String> xs, Object o) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    if (o instanceof Wrapper(Clearing(var items))) {
+      // :: error: (argument)
+      requireNonEmpty(xs);
+    }
+  }
+
+  void sideEffectFreeRecordPatternInInstanceof(List<String> xs, Object o) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    if (o instanceof Pure(var items)) {
+      requireNonEmpty(xs);
+    }
+    requireNonEmpty(xs);
   }
 
   void sideEffectFreeRecordPatternInGuard(List<String> xs, Pure r) {
@@ -214,6 +253,21 @@ public class SwitchGuardEmptiesSelector {
         // :: error: (argument)
         requireNonEmpty(xs);
         // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // A side effect on only a different list does not unrefine a local selector, which still denotes
+  // the value that the switch tests, so its refinement refines the binding variable.
+  void sideEffectsOnlyOtherListLastCase(List<String> xs, List<String> other) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when clearOnly(other) -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
         requireNonEmpty(last);
       }
     }
@@ -336,6 +390,90 @@ public class SwitchGuardEmptiesSelector {
       case List<String> first when ensureOnly(xs) -> {}
       case List<String> last -> {
         requireNonEmpty(xs);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // In an assignment selector, a guard cannot reassign the local variable `saved`, so its current
+  // value, which reflects the guard's postcondition, refines the binding variable.
+  void postconditionAssignmentSelectorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when ensure(saved) -> {}
+      case List<String> last -> {
+        requireNonEmpty(saved);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // In an assignment selector, `saved` and `xs` are aliases.  The guard empties the list through
+  // `saved`, so the refinement of `xs`, which the store keeps, is stale and does not refine the
+  // binding variable.
+  void sideEffectsOnlyAssignmentSelectorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when clearOnly(saved) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(saved);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The guard might reassign `field`, so the postcondition about `field` does not refine the
+  // binding variable.
+  void postconditionFieldAssignmentSelectorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    switch (field = saved = xs) {
+      case List<String> first when ensure(field) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // A guard whose only side effect is to change an int field cannot reassign a local variable or
+  // empty its list.  So a local selector, or a local variable in an assignment selector, still
+  // denotes the value that the switch tests, and its refinement refines the binding variable.
+
+  int count;
+
+  void unrelatedSideEffectLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when ++count == 0 -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  void unrelatedSideEffectAssignmentSelectorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> out;
+    switch (out = xs) {
+      case List<String> first when ++count == 0 -> {}
+      case List<String> last -> {
+        requireNonEmpty(out);
         requireNonEmpty(last);
       }
     }

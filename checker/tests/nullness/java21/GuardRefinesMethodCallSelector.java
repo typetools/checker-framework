@@ -66,6 +66,39 @@ public class GuardRefinesMethodCallSelector {
     }
   }
 
+  // The case label's fact that current() is non-null holds in the guard up to the guard's side
+  // effect.
+  void factBeforeSideEffect() {
+    switch (current()) {
+      case null -> {}
+      case Circle c when current().hashCode() > 0 && sideEffect() -> {}
+      default -> {}
+    }
+  }
+
+  // The case label's fact that current() is non-null does not hold in the guard after the guard's
+  // side effect.
+  void factAfterSideEffect() {
+    switch (current()) {
+      case null -> {}
+      // :: error: (dereference.of.nullable)
+      case Circle c when sideEffect() || current().hashCode() > 0 -> {}
+      default -> {}
+    }
+  }
+
+  // The case label's fact that current() is non-null does not hold in the body after the guard's
+  // side effect, even if the guard used the fact before the side effect.
+  void factBeforeSideEffectInBody() {
+    switch (current()) {
+      case null -> {}
+      case Circle c when current().hashCode() > 0 || sideEffect() ->
+          // :: error: (dereference.of.nullable)
+          current().toString();
+      default -> {}
+    }
+  }
+
   static class Holder {
     @Nullable Shape shape;
   }

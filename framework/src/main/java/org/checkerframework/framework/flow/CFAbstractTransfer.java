@@ -2,6 +2,7 @@ package org.checkerframework.framework.flow;
 
 import com.sun.source.tree.AnnotatedTypeTree;
 import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.LiteralTree;
@@ -16,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,6 +26,7 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeMirror;
@@ -88,6 +91,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
+import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.Contract;
 import org.checkerframework.framework.util.Contract.ConditionalPostcondition;
@@ -96,10 +100,12 @@ import org.checkerframework.framework.util.Contract.Precondition;
 import org.checkerframework.framework.util.ContractsFromMethod;
 import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
+import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * The default analysis transfer function for the Checker Framework. It propagates information
@@ -131,6 +137,23 @@ public abstract class CFAbstractTransfer<
 
   /** True if whole-program inference is on. */
   private final boolean infer;
+
+  /**
+   * Maps each node of a guard that might have a side effect to the case nodes whose guards contain
+   * it. (A guard can contain a switch whose guards contain the node.) Before the analysis analyzes
+   * such a node, {@link #clearStaleSelectorValuesBefore} clears the values of the selector
+   * expressions of those case nodes. {@link #visitCase} adds the entries; the analysis of a CFG
+   * analyzes a case node before the nodes of its guard. The entries persist after the analysis, for
+   * when the analysis reanalyzes a block of the CFG to compute the store at a tree.
+   *
+   * <p>The keys and the elements of the values are compared by identity, because distinct nodes can
+   * be equal. The entries are for the compilation unit {@link #guardSideEffectNodesRoot}.
+   */
+  private final IdentityHashMap<Node, Set<CaseNode>> guardSideEffectNodeCases =
+      new IdentityHashMap<>();
+
+  /** The compilation unit for which {@link #guardSideEffectNodeCases} holds, or null. */
+  private @Nullable CompilationUnitTree guardSideEffectNodesRoot;
 
   /**
    * Creates a CFAbstractTransfer.
@@ -1157,6 +1180,12 @@ public abstract class CFAbstractTransfer<
     // with a conditional postcondition, not this instanceof, so this method merges them.  In that
     // case, each call to `in.getRegularStore()` returns a new store, so call it just once.
     S store = in.getRegularStore();
+    if (recordPatternMightHaveSideEffects(node.getPatternNode())) {
+      // Matching a record pattern invokes record accessors, which the CFG does not represent.  The
+      // accessors run only if the operand has the record type, but the else store also reflects
+      // their effect, because a nested pattern can fail to match after they run.
+      store.updateForUnknownSideEffect();
+    }
     // This method refines only the variable of a top-level binding pattern by the expression's
     // type.  The binding variables of a deconstruction (record) pattern hold record components, not
     // the value that `node` tests, so their types can be unrelated to the expression's type.
@@ -1201,6 +1230,38 @@ public abstract class CFAbstractTransfer<
       }
     }
     return new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
+  }
+
+  /**
+   * Returns true if matching {@code pattern} might invoke a record accessor that is not
+   * side-effect-free. A record pattern, such as {@code R(var x)}, invokes the accessor of each
+   * component of the record, and a nested record pattern invokes the accessors of its record.
+   *
+   * @param pattern a pattern, or null
+   * @return true if matching {@code pattern} might invoke a record accessor that is not
+   *     side-effect-free
+   */
+  private boolean recordPatternMightHaveSideEffects(@Nullable Node pattern) {
+    if (!(pattern instanceof DeconstructorPatternNode recordPattern)) {
+      return false;
+    }
+    TypeElement recordElt = TypesUtils.getTypeElement(recordPattern.getType());
+    if (recordElt == null) {
+      // Conservatively assume that an accessor of an unknown record might have side effects.
+      return true;
+    }
+    for (RecordComponentElement component : recordElt.getRecordComponents()) {
+      ExecutableElement accessor = component.getAccessor();
+      if (accessor == null || !analysis.atypeFactory.isSideEffectFree(accessor)) {
+        return true;
+      }
+    }
+    for (Node nested : recordPattern.getNestedPatterns()) {
+      if (recordPatternMightHaveSideEffects(nested)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -1466,12 +1527,18 @@ public abstract class CFAbstractTransfer<
     }
     assert lubResult != null
         : "@AssumeAssertion(nullness): a CaseNode has at least one case operand";
-    if (n.guardMightHaveSideEffects()) {
+    Set<Node> guardSideEffectNodes = n.getGuardSideEffectNodes();
+    if (n.guardMightHaveSideEffects() && guardSideEffectNodes != null) {
       // The guard runs only if one of this case's labels matches, and it might change the result
       // of a method call in the selector expression.  The store does not unrefine such a method
-      // call at the guard's side effects, so clear its value from the store that flows into the
-      // guard.  A fact that the guard establishes about the method call after its side effects
-      // still reaches the body and the later cases.
+      // call at the guard's side effects, so clear its value immediately before each node of the
+      // guard that might have a side effect.  A fact about the method call that holds before the
+      // first such node can be used up to it, and a fact that the guard establishes after the last
+      // one still reaches the body and the later cases.
+      registerGuardSideEffectNodes(n, guardSideEffectNodes);
+    } else if (n.guardMightHaveSideEffects()) {
+      // The side effects of the guard occur at no known node, so clear the values from the store
+      // that flows into the guard.
       S guardStore = clearStaleSelectorValues(lubResult.getThenStore(), n, false);
       lubResult =
           new ConditionalTransferResult<>(
@@ -1512,12 +1579,13 @@ public abstract class CFAbstractTransfer<
    * situations:
    *
    * <ul>
-   *   <li>A record accessor that a record pattern of {@code n} invokes might change the selector
-   *       expression. The CFG does not represent the accessor calls, so their effect on the
-   *       selector expression is applied here. The caller passes true for {@code clearModifiable}.
-   *       A field access is not cleared: for it, {@code updateForUnknownSideEffect} keeps only
-   *       facts that an assignment cannot falsify, such as a fact about an unassignable field or a
-   *       monotonic qualifier like {@code @MonotonicNonNull}, so those facts remain valid.
+   *   <li>A record accessor that a record pattern of {@code n}, or of a guard of {@code n}, invokes
+   *       might change the selector expression. The CFG does not represent the accessor calls, so
+   *       their effect on the selector expression is applied here. The caller passes true for
+   *       {@code clearModifiable}. A field access is not cleared: for it, {@code
+   *       updateForUnknownSideEffect} keeps only facts that an assignment cannot falsify, such as a
+   *       fact about an unassignable field or a monotonic qualifier like {@code @MonotonicNonNull},
+   *       so those facts remain valid.
    *   <li>The store does not unrefine a method call whose receiver and arguments are unmodifiable
    *       at a side effect, such as one in a guard, even though the method might read mutable state
    *       that the side effect changes.
@@ -1539,15 +1607,28 @@ public abstract class CFAbstractTransfer<
    */
   private S clearStaleSelectorValues(S store, CaseNode n, boolean clearModifiable) {
     S result = store.copy();
-    // Clears the value of each visited subexpression that contains a method call.
+    // Clears the value of each visited subexpression that contains a method call.  Whether a
+    // subexpression contains a method call is computed once, in postorder, from its children,
+    // rather than by searching it again at each of its ancestors.
     JavaExpressionScanner<Void> methodCallClearer =
         new JavaExpressionScanner<>() {
+          // True if a method call is in the expression that was most recently visited, or in one of
+          // its earlier siblings that has been visited since their parent's visit began.
+          private boolean containsMethodCall = false;
+
           @Override
           public Void visit(JavaExpression expr, Void p) {
+            boolean earlierSiblingsContainMethodCall = containsMethodCall;
+            containsMethodCall = false;
             super.visit(expr, p);
-            if (expr.containsOfClass(MethodCall.class)) {
+            // Now containsMethodCall is true if a child of `expr` contains a method call.
+            if (expr instanceof MethodCall) {
+              containsMethodCall = true;
+            }
+            if (containsMethodCall) {
               result.clearValue(expr);
             }
+            containsMethodCall = earlierSiblingsContainMethodCall || containsMethodCall;
             return null;
           }
         };
@@ -1564,6 +1645,78 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Records that each node in {@code sideEffectNodes}, which are the nodes of the guard of {@code
+   * n} that might have a side effect, might change the result of a method call in the switch
+   * selector expression of {@code n}. See {@link #clearStaleSelectorValuesBefore}.
+   *
+   * @param n a case node whose guard might have a side effect
+   * @param sideEffectNodes the nodes of the guard of {@code n} that might have a side effect
+   */
+  private void registerGuardSideEffectNodes(CaseNode n, Set<Node> sideEffectNodes) {
+    CompilationUnitTree root = analysis.checker.getPathToCompilationUnit().getCompilationUnit();
+    @SuppressWarnings("interning:not.interned") // checking for identity, for caching
+    boolean differentRoot = root != guardSideEffectNodesRoot;
+    if (differentRoot) {
+      // The nodes of another compilation unit's CFGs are not analyzed again.
+      guardSideEffectNodeCases.clear();
+      guardSideEffectNodesRoot = root;
+    }
+    for (Node sideEffectNode : sideEffectNodes) {
+      guardSideEffectNodeCases
+          .computeIfAbsent(sideEffectNode, k -> Collections.newSetFromMap(new IdentityHashMap<>()))
+          .add(n);
+    }
+  }
+
+  /**
+   * Returns {@code input}, without the values of (the parts of) the switch selector expression that
+   * {@code node} might make stale, if {@code node} is a node of a guard that might have a side
+   * effect. The store does not unrefine a method call whose receiver and arguments are unmodifiable
+   * at a side effect, even though the method might read mutable state that the side effect changes;
+   * see {@link #clearStaleSelectorValues}. If {@code node} is a record pattern, whose accessor
+   * calls the CFG does not represent, then this method also clears the value of each part that the
+   * accessors might change, such as a field. The analysis calls this method before it calls the
+   * transfer function for {@code node}, so that the values are cleared exactly where the side
+   * effect occurs: a fact that holds before {@code node} is available to the earlier nodes of the
+   * guard, and a fact that {@code node} or a later node establishes, such as a postcondition of a
+   * method that the guard calls, is kept.
+   *
+   * @param node a node that the analysis is about to analyze
+   * @param input the input to the transfer function for {@code node}; not modified
+   * @return {@code input}, or a new transfer input without the values of the selector expression
+   *     that {@code node} might make stale
+   */
+  /*package-private*/ TransferInput<V, S> clearStaleSelectorValuesBefore(
+      Node node, TransferInput<V, S> input) {
+    if (guardSideEffectNodeCases.isEmpty()) {
+      return input;
+    }
+    Set<CaseNode> cases = guardSideEffectNodeCases.get(node);
+    if (cases == null) {
+      return input;
+    }
+    // A record pattern in the guard, as in `r instanceof R(var c)`, invokes record accessors that
+    // the CFG does not represent, so the store does not unrefine the selector expression at them.
+    // Such an accessor might change a selector part that is not a method call, such as a field.
+    boolean clearModifiable = node instanceof DeconstructorPatternNode;
+    if (input.containsTwoStores()) {
+      S thenStore = input.getThenStore();
+      S elseStore = input.getElseStore();
+      for (CaseNode n : cases) {
+        thenStore = clearStaleSelectorValues(thenStore, n, clearModifiable);
+        elseStore = clearStaleSelectorValues(elseStore, n, clearModifiable);
+      }
+      return new TransferInput<>(node, analysis, thenStore, elseStore);
+    } else {
+      S store = input.getRegularStore();
+      for (CaseNode n : cases) {
+        store = clearStaleSelectorValues(store, n, clearModifiable);
+      }
+      return new TransferInput<>(node, analysis, store);
+    }
+  }
+
+  /**
    * Returns the value that the switch tests against a type pattern: usually {@code switchValue},
    * the value of the switch temporary variable. If the CFG unboxed the selector expression, as it
    * does for a selector of type {@code Integer} in a switch that has no {@code case null} label,
@@ -1572,6 +1725,14 @@ public abstract class CFAbstractTransfer<
    * primitive: for example, in the Interning Checker, every {@code int} is {@code @Interned} but an
    * {@code Integer} need not be. In that case, this method returns the value of the original
    * reference, which the analysis computed when the switch evaluated the selector expression.
+   *
+   * <p>The earlier cases that did not match narrow the switch temporary variable, and they narrow
+   * the original reference in the same way. For example, after {@code case 1} does not match, the
+   * Constant Value Checker refines the switch temporary variable from {@code @IntVal({1, 2})} to
+   * {@code @IntVal(2)}. So, in each hierarchy in which the value of the switch temporary variable
+   * is strictly below the value of the unboxed primitive, the result is the greatest lower bound of
+   * the two values. In any other hierarchy, such as the Interning Checker's, the result is the
+   * original reference's value: the result never takes the primitive's {@code @Interned}.
    *
    * @param assign the assignment of the switch selector expression to the switch temporary variable
    * @param switchValue the value of the switch temporary variable, or null
@@ -1583,9 +1744,58 @@ public abstract class CFAbstractTransfer<
         && expr.getType().getKind().isPrimitive()
         && !assign.getTarget().getType().getKind().isPrimitive()) {
       // The CFG represents unboxing as a call to a method such as `intValue()` on the reference.
-      return analysis.getValue(unboxed.getTarget().getReceiver());
+      V referenceValue = analysis.getValue(unboxed.getTarget().getReceiver());
+      V unboxedValue = analysis.getValue(expr);
+      if (referenceValue == null || switchValue == null || unboxedValue == null) {
+        return referenceValue;
+      }
+      return applyNarrowing(referenceValue, unboxedValue, switchValue);
     }
     return switchValue;
+  }
+
+  /**
+   * Returns {@code value}, narrowed in each hierarchy in which {@code narrowedValue} is strictly
+   * below {@code originalValue}: in such a hierarchy, the result is the greatest lower bound of
+   * {@code value} and {@code narrowedValue}.
+   *
+   * @param value the value to narrow
+   * @param originalValue a value before narrowing
+   * @param narrowedValue {@code originalValue} after narrowing
+   * @return {@code value}, narrowed in each hierarchy in which {@code narrowedValue} is strictly
+   *     below {@code originalValue}
+   */
+  private V applyNarrowing(V value, V originalValue, V narrowedValue) {
+    QualifierHierarchy qualHierarchy = analysis.atypeFactory.getQualifierHierarchy();
+    TypeMirror type = value.getUnderlyingType();
+    TypeMirror originalType = originalValue.getUnderlyingType();
+    TypeMirror narrowedType = narrowedValue.getUnderlyingType();
+    AnnotationMirrorSet annos = new AnnotationMirrorSet();
+    boolean changed = false;
+    for (AnnotationMirror anno : value.getAnnotations()) {
+      AnnotationMirror original =
+          qualHierarchy.findAnnotationInSameHierarchy(originalValue.getAnnotations(), anno);
+      AnnotationMirror narrowed =
+          qualHierarchy.findAnnotationInSameHierarchy(narrowedValue.getAnnotations(), anno);
+      if (original != null
+          && narrowed != null
+          && !AnnotationUtils.areSame(original, narrowed)
+          && qualHierarchy.isSubtypeShallow(narrowed, narrowedType, original, originalType)) {
+        AnnotationMirror glb =
+            qualHierarchy.greatestLowerBoundShallow(anno, type, narrowed, narrowedType);
+        if (glb != null && !AnnotationUtils.areSame(glb, anno)) {
+          annos.add(glb);
+          changed = true;
+          continue;
+        }
+      }
+      annos.add(anno);
+    }
+    if (!changed) {
+      return value;
+    }
+    V result = analysis.createAbstractValue(annos, type);
+    return result == null ? value : result;
   }
 
   /**
@@ -1614,11 +1824,19 @@ public abstract class CFAbstractTransfer<
    * call unrefines the temporary variable or, if the method is annotated
    * {@code @SideEffectsOnly("#1")}, keeps the temporary variable's earlier value.
    *
+   * <p>If the selector expression is an assignment, such as {@code switch (field = saved)}, then
+   * this method uses the current values of its parts that still evaluate to the object that the
+   * switch tests, such as the local variable {@code saved}, even though a guard might have
+   * reassigned {@code field}. If a side effect invalidated the refinement of one part but not of
+   * the switch temporary variable, then the refinements of the other parts might be stale too, and
+   * this method uses the least upper bound of the parts' values.
+   *
    * <p>The result is null if code that the CFG does not represent might have had a side effect,
    * because the store reflects the effect on neither the switch temporary variable nor the selector
    * expression. For example, in {@code case List<?> l when r instanceof R(var items)}, the accessor
-   * {@code items()} might empty the list that the switch tests. The result is also null if the
-   * selector expression has no current value to reconcile with, such as a binary operation.
+   * {@code items()} might empty the list that the switch tests. The result is also null if no part
+   * of the selector expression has a current value to reconcile with, as for a binary operation or
+   * a field that a guard might have reassigned.
    *
    * @param n a case node
    * @param store the store before {@code n}
@@ -1636,36 +1854,97 @@ public abstract class CFAbstractTransfer<
     if (n.unrepresentedSideEffectSinceSelector()) {
       return null;
     }
-    Node selectorNode = n.getSwitchOperand().getExpression();
-    JavaExpression selector = JavaExpression.fromNode(selectorNode);
-    // The selector expression might no longer evaluate to the object that the switch tests.  A
-    // method call is excluded even if its receiver and arguments are unassignable, because the
-    // method might read mutable state that the intervening code changed.  The store reflects a
-    // mutation of that object, so the selector expression's value need not be unmodifiable.
-    if (selector.isAssignableByOtherCode() || selector.containsOfClass(MethodCall.class)) {
-      return null;
-    }
-    // A store cannot hold a value for some selector expressions, such as a literal or a binary
-    // operation, and CFAbstractStore.getValue throws an exception for them.
-    V selectorValue =
-        CFAbstractStore.canInsertJavaExpression(selector) ? store.getValue(selector) : null;
-    Tree selectorTree = selectorNode.getTree();
-    if (selectorTree != null) {
-      V declaredValue = getUnrefinedSelectorValue(selectorTree, selectorNode);
-      if (declaredValue != null) {
-        selectorValue =
-            selectorValue == null ? declaredValue : moreSpecificValue(declaredValue, selectorValue);
+    // The current value of the selector expression, or, if the selector expression is an
+    // assignment such as `switch (field = saved)`, the most specific current value of its parts
+    // that still evaluate to the object that the switch tests.  Each such part evaluates to the
+    // same object, so each part's current value describes it.  In the example, a guard might
+    // reassign `field`, but it cannot reassign the local variable `saved`.
+    //
+    // But if a side effect invalidated one part and not another, as `clearOnly(saved)` does for
+    // `switch (saved = xs)` when `clearOnly` is annotated as `@SideEffectsOnly("#1")`, then the
+    // refinement of the other part, `xs`, is stale, though it is a distinct expression.  Such a
+    // side effect leaves the switch temporary variable in the store, and the invalidated part's
+    // value is less specific than the temporary variable's.  (At the switch, every part is at least
+    // as specific as the temporary variable.)  In that case, use the least upper bound of the
+    // parts' values.  A side effect that removes the temporary variable from the store, such as a
+    // call to an impure method, also removes the value of every part, so a part that is refined
+    // afterward, such as by a postcondition, is not stale.
+    V selectorValue = null;
+    V lubOfParts = null;
+    boolean somePartInvalidated = false;
+    for (Node selectorPart : splitAssignments(n.getSwitchOperand().getExpression())) {
+      JavaExpression selector = JavaExpression.fromNode(selectorPart);
+      // The selector part might no longer evaluate to the object that the switch tests.  A method
+      // call is excluded even if its receiver and arguments are unassignable, because the method
+      // might read mutable state that the intervening code changed.  The store reflects a mutation
+      // of that object, so the selector part's value need not be unmodifiable.
+      if (selector.isAssignableByOtherCode() || selector.containsOfClass(MethodCall.class)) {
+        continue;
       }
+      V partValue = getCurrentSelectorPartValue(store, selectorPart);
+      if (partValue != null) {
+        selectorValue =
+            selectorValue == null ? partValue : moreSpecificValue(selectorValue, partValue);
+        lubOfParts = lubOfParts == null ? partValue : lubOfParts.leastUpperBound(partValue);
+        if (switchValue != null && !isAtLeastAsSpecific(partValue, switchValue)) {
+          somePartInvalidated = true;
+        }
+      }
+    }
+    if (somePartInvalidated) {
+      selectorValue = lubOfParts;
     }
     if (selectorValue == null) {
       // There is no current value of the selector expression to reconcile with, as for a binary
-      // operation.  A side effect cannot change the qualifiers of a value unless side effects
-      // unrefine aliases.
+      // operation or a field that a guard might have reassigned.  A side effect cannot change the
+      // qualifiers of a value unless side effects unrefine aliases.
       return analysis.atypeFactory.sideEffectsUnrefineAliases ? null : switchValue;
     }
     // Do not join with `switchValue`:  its refinement might be stale, and the join would discard a
     // postcondition that the intervening code established for the selector expression.
     return selectorValue;
+  }
+
+  /**
+   * Returns true if {@code value1} is at least as specific as {@code value2} in every hierarchy:
+   * that is, if the more specific of the two is {@code value1}. Returns false if they are
+   * incomparable in some hierarchy.
+   *
+   * @param value1 an abstract value
+   * @param value2 another abstract value
+   * @return true if {@code value1} is at least as specific as {@code value2}
+   */
+  private boolean isAtLeastAsSpecific(V value1, V value2) {
+    V mostSpecific = value1.mostSpecific(value2, value2);
+    return mostSpecific != null
+        && AnnotationUtils.areSame(mostSpecific.getAnnotations(), value1.getAnnotations());
+  }
+
+  /**
+   * Returns the current value of {@code selectorPart}, which is the switch selector expression or,
+   * if the selector expression is an assignment, one of its parts (see {@link #splitAssignments}).
+   * The value is the more specific of the value in {@code store} and the unrefined value (see
+   * {@link #getUnrefinedSelectorValue}).
+   *
+   * @param store the store before a case node
+   * @param selectorPart the switch selector expression, or a part of it
+   * @return the current value of {@code selectorPart}, or null if it is unknown, as for a binary
+   *     operation
+   */
+  private @Nullable V getCurrentSelectorPartValue(S store, Node selectorPart) {
+    JavaExpression partExpr = JavaExpression.fromNode(selectorPart);
+    // A store cannot hold a value for some selector expressions, such as a literal or a binary
+    // operation, and CFAbstractStore.getValue throws an exception for them.
+    V partValue =
+        CFAbstractStore.canInsertJavaExpression(partExpr) ? store.getValue(partExpr) : null;
+    Tree partTree = selectorPart.getTree();
+    if (partTree != null) {
+      V declaredValue = getUnrefinedSelectorValue(partTree, selectorPart);
+      if (declaredValue != null) {
+        partValue = partValue == null ? declaredValue : moreSpecificValue(declaredValue, partValue);
+      }
+    }
+    return partValue;
   }
 
   /**
@@ -1815,13 +2094,26 @@ public abstract class CFAbstractTransfer<
    *     hierarchy in which {@code value} has no annotation
    */
   private AnnotationMirrorSet effectiveAnnotations(V value) {
+    AnnotationMirrorSet valueAnnos = value.getAnnotations();
     if (!(value.getUnderlyingType() instanceof TypeVariable typeVariable)) {
-      return value.getAnnotations();
+      return valueAnnos;
     }
+    QualifierHierarchy qualHierarchy = analysis.atypeFactory.getQualifierHierarchy();
+    if (valueAnnos.size() == qualHierarchy.getWidth()) {
+      // `value` has an annotation in every hierarchy.
+      return valueAnnos;
+    }
+    // AnnotatedTypes.findEffectiveAnnotations ignores the primary annotations of a type variable,
+    // so use the upper bound only in a hierarchy in which `value` has no annotation.
     AnnotatedTypeMirror type = analysis.atypeFactory.getAnnotatedType(typeVariable.asElement());
-    type.replaceAnnotations(value.getAnnotations());
-    return AnnotatedTypes.findEffectiveAnnotations(
-        analysis.atypeFactory.getQualifierHierarchy(), type);
+    AnnotationMirrorSet boundAnnos = AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, type);
+    AnnotationMirrorSet result = new AnnotationMirrorSet(valueAnnos);
+    for (AnnotationMirror boundAnno : boundAnnos) {
+      if (qualHierarchy.findAnnotationInSameHierarchy(valueAnnos, boundAnno) == null) {
+        result.add(boundAnno);
+      }
+    }
+    return result;
   }
 
   /**

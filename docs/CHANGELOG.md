@@ -29,12 +29,14 @@ case expressions and before the `Types` argument:
 * `guardMightHaveSideEffects`: the case's guard might have a side effect.
 
 Each has a getter method of the same name.  The former four-argument
-constructor has been removed.
+constructor has been removed.  New method `CaseNode.getGuardSideEffectNodes()`
+returns the nodes of the case's guard that might have a side effect.
 
 New method `CFAbstractStore.updateForUnknownSideEffect()` removes the
 information that code with arbitrary side effects might invalidate, for code
-that no CFG node represents.  `CFAbstractTransfer.visitCase()` calls it for a
-case whose record pattern invokes a record accessor that is not
+that no CFG node represents.  `CFAbstractTransfer.visitCase()` and
+`CFAbstractTransfer.visitInstanceOf()` call it for a case label or an
+`instanceof` whose record pattern invokes a record accessor that is not
 side-effect-free.  A subclass of `CFAbstractStore` that overrides
 `updateForMethodCall()` to remove or keep additional information should
 override `updateForUnknownSideEffect()` in the same way, as

@@ -486,6 +486,10 @@ public abstract class CFAbstractAnalysis<
   protected TransferResult<V, S> callTransferFunction(Node node, TransferInput<V, S> input) {
     TransferResult<V, S> result;
     try {
+      assert transferFunction != null : "@AssumeAssertion(nullness): invariant";
+      // A node of a switch guard might change the result of a method call in the switch selector
+      // expression, which the store does not reflect.
+      input = transferFunction.clearStaleSelectorValuesBefore(node, input);
       result = super.callTransferFunction(node, input);
     } catch (Throwable t) {
       throw new BugInCF(node.getTree(), t);
