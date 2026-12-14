@@ -41,9 +41,9 @@ New methods in `JavaExpression`:
 
 * `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
   receiver and arguments of the invocation before viewpoint-adapting.
-* `superToThisIncludingOverridableCalls()` replaces every unqualified use of
-  `super` by `this`; it does not replace a qualified form such as `I.super`.
-  `superToThis()` now retains `super` as the receiver of a call to a
+* `superToThisIncludingOverridableCalls()` replaces every use of `super` by
+  `this`; it does not replace `C.super` for a class `C`, which might denote an
+  enclosing instance.  `superToThis()` now retains `super` as the receiver of a call to a
   method that is neither final nor private.
 * `superToThisForCallSite()` rewrites an expression from a method's annotation
   so that it can be viewpoint-adapted to a call site.
@@ -60,6 +60,12 @@ New methods `MethodCall.getArgumentsThatMightReachResult()` and
 Deprecated `DisallowedSideEffects.checkImplicitCall(Tree, ExecutableElement,
 JavaExpression)`; override or call the new four-argument overload, which
 indicates whether the receiver is the caller's own `this` or `super`.
+Deprecated `DisallowedSideEffects.normalizeCalleeSideEffectsOnlyExpression(
+JavaExpression, Tree, ExecutableElement)`; override or call the new six-argument
+overload, which takes the call site's receiver.
+
+`JavaExpression.fromTree()` and `JavaExpression.fromNode()` convert `I.super`,
+for an interface `I`, to a `SuperReference`, as they convert `super`.
 
 Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 `TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type

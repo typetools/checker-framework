@@ -2,6 +2,9 @@ package org.checkerframework.dataflow.expression;
 
 import java.util.List;
 import java.util.Objects;
+import javax.lang.model.type.ArrayType;
+import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store;
@@ -110,9 +113,66 @@ public class ArrayAccess extends JavaExpression {
     // `other` might denote the same location as this array access if it accesses an element of an
     // array that might be the same array.
     return (other instanceof ArrayAccess otherArrayAccess
-            && store.canAlias(array, otherArrayAccess.array))
+            && (store.canAlias(array, otherArrayAccess.array)
+                || mightBeSameArrayViaNonClassElementType(
+                    array.getType(), otherArrayAccess.array.getType())))
         || array.containsModifiableAliasOf(store, other)
         || index.containsModifiableAliasOf(store, other);
+  }
+
+  /**
+   * Returns true if {@code a} and {@code b} are array types of reference elements, and the element
+   * type (the component type, after removing every array dimension) of one of them is not a class
+   * type: it is an interface, type variable, wildcard, intersection, or union type. Two such arrays
+   * might be the same array even if neither type is a subtype of the other, which {@link
+   * Store#canAlias} might not account for. For example, if {@code D extends C implements
+   * Serializable}, then one {@code D[]} can be both a {@code C[]} and a {@code Serializable[]}.
+   *
+   * <p>This is conservative: it does not determine whether some class can have both element types.
+   *
+   * @param a a type
+   * @param b a type
+   * @return true if {@code a} and {@code b} are arrays of reference elements, and the element type
+   *     of one of them is not a class type
+   */
+  private static boolean mightBeSameArrayViaNonClassElementType(TypeMirror a, TypeMirror b) {
+    @Nullable TypeMirror elementA = referenceElementType(a);
+    @Nullable TypeMirror elementB = referenceElementType(b);
+    if (elementA == null || elementB == null) {
+      return false;
+    }
+    return !isClassType(elementA) || !isClassType(elementB);
+  }
+
+  /**
+   * Returns the element type of the given type -- its component type, after removing every array
+   * dimension -- if the given type is an array type and its element type is a reference type.
+   * Otherwise, returns null.
+   *
+   * @param type a type
+   * @return the element type of {@code type} if it is an array of references, or null
+   */
+  private static @Nullable TypeMirror referenceElementType(TypeMirror type) {
+    if (type.getKind() != TypeKind.ARRAY) {
+      return null;
+    }
+    TypeMirror elementType = type;
+    while (elementType.getKind() == TypeKind.ARRAY) {
+      elementType = ((ArrayType) elementType).getComponentType();
+    }
+    return elementType.getKind().isPrimitive() ? null : elementType;
+  }
+
+  /**
+   * Returns true if the given type is a class (or enum or record) type, not an interface, type
+   * variable, wildcard, intersection, or union type.
+   *
+   * @param type a reference type
+   * @return true if {@code type} is a class type
+   */
+  private static boolean isClassType(TypeMirror type) {
+    return type.getKind() == TypeKind.DECLARED
+        && !((DeclaredType) type).asElement().getKind().isInterface();
   }
 
   @Override

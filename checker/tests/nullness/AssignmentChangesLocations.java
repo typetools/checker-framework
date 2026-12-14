@@ -170,4 +170,27 @@ public class AssignmentChangesLocations {
       S1.sf.toString();
     }
   }
+
+  static class C {}
+
+  static class D extends C implements java.io.Serializable {}
+
+  // One `D[]` can be both `xs` and `ys`, though neither `C[]` nor `Serializable[]` is a subtype of
+  // the other.
+  static void arraysWithInterfaceElementType(
+      @Nullable C[] xs, java.io.@Nullable Serializable[] ys) {
+    if (xs[0] != null) {
+      ys[0] = null;
+      // :: error: [dereference.of.nullable]
+      xs[0].toString();
+    }
+  }
+
+  // No array is both an `Integer[]` and a `String[]`.
+  static void arraysWithUnrelatedClassElementTypes(@Nullable Integer[] xs, @Nullable String[] ys) {
+    if (xs[0] != null) {
+      ys[0] = null;
+      xs[0].toString();
+    }
+  }
 }

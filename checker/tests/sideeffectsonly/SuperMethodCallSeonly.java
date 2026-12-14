@@ -263,12 +263,11 @@ public class SuperMethodCallSeonly {
 
   static class Enclosing {
     class Root {
-      Box box;
+      // A box that the constructor allocates, so modifying it modifies only fresh state.
+      Box box = new Box();
 
       @SideEffectsOnly("this")
-      Root(Box box) {
-        this.box = box;
-      }
+      Root() {}
 
       @Pure
       Box get() {
@@ -278,19 +277,19 @@ public class SuperMethodCallSeonly {
 
     class Mid extends Root {
       @SideEffectsOnly("super.get()")
-      Mid(Box box) {
-        super(box);
+      Mid() {
+        super();
         super.get().content = null;
       }
     }
   }
 
-  // The receiver of a qualified superclass constructor invocation `outer.super(box)` is the object
+  // The receiver of a qualified superclass constructor invocation `outer.super()` is the object
   // under construction, not `outer`, which is the enclosing instance of that object.
   static class QualifiedSuperCall extends Enclosing.Mid {
     @SideEffectsOnly("this")
-    QualifiedSuperCall(Enclosing outer, Box box) {
-      outer.super(box);
+    QualifiedSuperCall(Enclosing outer) {
+      outer.super();
     }
   }
 

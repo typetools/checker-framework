@@ -350,12 +350,13 @@ public abstract class JavaExpression {
   }
 
   /**
-   * Returns the given expression with every unqualified use of {@code super} replaced by {@code
-   * this}. A qualified {@code super}, such as {@code I.super} in {@code I.super.m()}, is not a
-   * {@link SuperReference}, so this method does not replace it. Unlike {@link #superToThis}, this
-   * method also replaces the receiver of a call {@code super.m()} that might invoke a different
-   * method than {@code this.m()} does. So the result does not necessarily denote what the argument
-   * does: it conflates {@code super.m()} with {@code this.m()}.
+   * Returns the given expression with every use of {@code super} replaced by {@code this}. A {@code
+   * super} that is qualified by a class, such as {@code Outer.super}, might denote an enclosing
+   * instance, so it is not a {@link SuperReference}, and this method does not replace it; by
+   * contrast, {@code I.super} for an interface {@code I} is a {@link SuperReference}. Unlike {@link
+   * #superToThis}, this method also replaces the receiver of a call {@code super.m()} that might
+   * invoke a different method than {@code this.m()} does. So the result does not necessarily
+   * denote what the argument does: it conflates {@code super.m()} with {@code this.m()}.
    *
    * <p>A client that over-approximates the expressions that a call might change, such as the
    * expressions that a {@code @SideEffectsOnly} annotation permits a callee to modify, can rewrite
@@ -364,7 +365,7 @@ public abstract class JavaExpression {
    * subclass overrides {@code m}, matches both.
    *
    * @param expr an expression
-   * @return the expression, with every unqualified use of {@code super} replaced by {@code this}
+   * @return the expression, with every {@link SuperReference} replaced by {@code this}
    */
   @SideEffectFree
   public static JavaExpression superToThisIncludingOverridableCalls(JavaExpression expr) {
@@ -606,11 +607,8 @@ public abstract class JavaExpression {
         return false;
       }
       TypeMirror qualifier = TreeUtils.typeOf(memberSelectTree.getExpression());
-      if (name.contentEquals("super")
-          && qualifier.getKind() == TypeKind.DECLARED
-          && ((DeclaredType) qualifier).asElement().getKind() == ElementKind.INTERFACE) {
-        // `I.super`, for an interface `I`, is legal only if `I` is a direct superinterface of the
-        // current class, and it denotes the current object.
+      if (name.contentEquals("super") && isInterfaceType(qualifier)) {
+        // `I.super`, for an interface `I`, denotes the current object.
         return true;
       }
       return types.isSameType(types.erasure(callerClass), types.erasure(qualifier));
@@ -897,6 +895,9 @@ public abstract class JavaExpression {
     } else if (fieldName.equals("class")) {
       // The CFG represents "className.class" as a FieldAccessNode; bit it is a class literal.
       return new ClassName(receiverNode.getType());
+    } else if (fieldName.equals("super") && isInterfaceType(receiverNode.getType())) {
+      // The CFG represents "I.super" as a FieldAccessNode, but it is the current object.
+      return new SuperReference(receiverNode.getType());
     }
     JavaExpression receiver;
     if (node.isStatic()) {
@@ -905,6 +906,20 @@ public abstract class JavaExpression {
       receiver = fromNode(receiverNode);
     }
     return new FieldAccess(receiver, node);
+  }
+
+  /**
+   * Returns true if {@code type} is an interface type. {@code I.super}, for an interface {@code I},
+   * is legal only if {@code I} is a direct superinterface of the current class, and it denotes the
+   * current object, just as an unqualified {@code super} does. By contrast, {@code C.super} for a
+   * class {@code C} might denote an enclosing instance.
+   *
+   * @param type the qualifier of a qualified {@code super}
+   * @return true if {@code type} is an interface type
+   */
+  private static boolean isInterfaceType(TypeMirror type) {
+    return type.getKind() == TypeKind.DECLARED
+        && ((DeclaredType) type).asElement().getKind() == ElementKind.INTERFACE;
   }
 
   /**
@@ -1230,6 +1245,11 @@ public abstract class JavaExpression {
     if (TreeUtils.isExplicitThisDereference(memberSelectTree)) {
       // the identifier is "class"
       return new ThisReference(expressionType);
+    }
+    if (memberSelectTree.getIdentifier().contentEquals("super")
+        && isInterfaceType(expressionType)) {
+      // `I.super`, for an interface `I`, denotes the current object, just as `super` does.
+      return new SuperReference(expressionType);
     }
 
     assert TreeUtils.isUseOfElement(memberSelectTree) : "@AssumeAssertion(nullness): tree kind";

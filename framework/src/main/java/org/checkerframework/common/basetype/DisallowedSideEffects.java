@@ -374,10 +374,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param receiverIsCallersOwn true if the receiver at the call site is the {@code this} or {@code
    *     super} of the innermost class that encloses the call site; see {@link
    *     JavaExpression#isCallersOwnReceiver}
+   * <p>If {@code receiver} is null and {@code receiverIsCallersOwn} is false, this method calls
+   * the deprecated {@link #normalizeCalleeSideEffectsOnlyExpression(JavaExpression, Tree,
+   * ExecutableElement)}, so that a subclass that overrides that method still affects such calls.
+   *
    * @param node the call site; used for diagnostics
    * @param invokedElem the invoked method or constructor; used for diagnostics
    * @return the rewritten expression, or null if it cannot be viewpoint-adapted
    */
+  @SuppressWarnings("deprecation") // dispatch to a deprecated method that a subclass might override
   protected @Nullable JavaExpression normalizeCalleeSideEffectsOnlyExpression(
       JavaExpression atDeclaration,
       ExecutableElement declaringMethod,
@@ -385,6 +390,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       boolean receiverIsCallersOwn,
       Tree node,
       ExecutableElement invokedElem) {
+    if (receiver == null && !receiverIsCallersOwn) {
+      return normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, invokedElem);
+    }
     JavaExpression result =
         JavaExpression.superToThisForCallSite(
             atDeclaration,
@@ -393,8 +401,39 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             receiverIsCallersOwn,
             checker.getTypeFactory());
     if (result == null) {
-      checker.reportError(
+      checker.reportErrorOnce(
           node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
+    }
+    return result;
+  }
+
+  /**
+   * Returns {@code atDeclaration} rewritten by {@link JavaExpression#superToThis}; or returns null,
+   * after reporting {@code purity.unknown.sideeffectsonly}, if the result still contains {@code
+   * super}. This treats the call site as having no receiver that can stand for what the callee's
+   * {@code super} reaches.
+   *
+   * <p>This scanner calls this method only through {@link
+   * #normalizeCalleeSideEffectsOnlyExpression(JavaExpression, ExecutableElement, JavaExpression,
+   * boolean, Tree, ExecutableElement)}, for a call site whose receiver is null and is not the
+   * caller's own. A subclass that overrode this method should override that one instead.
+   *
+   * @param atDeclaration an expression written in the {@link SideEffectsOnly} annotation of the
+   *     invoked method or of a method from which it inherits the annotation
+   * @param node the call site; used for diagnostics
+   * @param invokedElem the invoked method or constructor; used for diagnostics
+   * @return the rewritten expression, or null if it cannot be viewpoint-adapted
+   * @deprecated use {@link #normalizeCalleeSideEffectsOnlyExpression(JavaExpression,
+   *     ExecutableElement, JavaExpression, boolean, Tree, ExecutableElement)}
+   */
+  @Deprecated // 2026-12-13
+  protected @Nullable JavaExpression normalizeCalleeSideEffectsOnlyExpression(
+      JavaExpression atDeclaration, Tree node, ExecutableElement invokedElem) {
+    JavaExpression result = JavaExpression.superToThis(atDeclaration);
+    if (result.containsOfClass(SuperReference.class)) {
+      checker.reportErrorOnce(
+          node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
+      return null;
     }
     return result;
   }
@@ -650,7 +689,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       // A `new` expression has no `JavaExpression` representation, but the object it creates is
       // one that no caller can refer to, which is what a null receiver denotes.
-      checkImplicitCall(
+      checkImplicitCallDispatching(
           node,
           iteratorMethod,
           isNewObjectTree(iterableExpr) ? null : expressionFromTree(iterableExpr),
@@ -669,7 +708,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         if (iteratorElem == null) {
           checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", iteratorMethodName);
         } else {
-          checkImplicitCall(node, iteratorElem, null, false);
+          checkImplicitCallDispatching(node, iteratorElem, null, false);
         }
       }
     }
@@ -696,7 +735,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (closeMethod == null) {
         checker.reportErrorOnce(resource, "purity.unknown.sideeffectsonly", "close");
       } else {
-        checkImplicitCall(
+        checkImplicitCallDispatching(
             resource,
             closeMethod,
             resourceExpr,
@@ -709,6 +748,32 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
+   * Calls {@link #checkImplicitCall(Tree, ExecutableElement, JavaExpression, boolean)}, or the
+   * deprecated {@link #checkImplicitCall(Tree, ExecutableElement, JavaExpression)} if {@code
+   * receiverIsCallersOwn} is false, so that a subclass that overrides the deprecated method still
+   * affects the calls that it handled.
+   *
+   * @param node the tree to report an error at
+   * @param invokedElem the implicitly invoked method or constructor, which takes no arguments
+   * @param receiver the receiver of the call, or null if the receiver is an object that no caller
+   *     can refer to
+   * @param receiverIsCallersOwn true if the receiver is the {@code this} or {@code super} of the
+   *     innermost class that encloses {@code node}
+   */
+  @SuppressWarnings("deprecation") // dispatch to a deprecated method that a subclass might override
+  private void checkImplicitCallDispatching(
+      Tree node,
+      ExecutableElement invokedElem,
+      @Nullable JavaExpression receiver,
+      boolean receiverIsCallersOwn) {
+    if (receiverIsCallersOwn) {
+      checkImplicitCall(node, invokedElem, receiver, true);
+    } else {
+      checkImplicitCall(node, invokedElem, receiver);
+    }
+  }
+
+  /**
    * Checks a call that the compiler introduces when it desugars the source code, and records any
    * side effect of it that is beyond what the {@link SideEffectsOnly} annotation of the method
    * being checked permits.
@@ -718,9 +783,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * such as {@code super.m()} is over-approximated by the receiver, or is reported as unknown,
    * rather than being matched against the caller's own {@code super.m()}.
    *
-   * <p>This scanner does not call this method; it calls {@link #checkImplicitCall(Tree,
-   * ExecutableElement, JavaExpression, boolean)}. A subclass that overrode this method should
-   * override that one instead.
+   * <p>This scanner calls this method for an implicit call whose receiver is not the caller's own
+   * {@code this} or {@code super}; for any other implicit call, it calls {@link
+   * #checkImplicitCall(Tree, ExecutableElement, JavaExpression, boolean)}. A subclass that overrode
+   * this method should override that one instead.
    *
    * @param node the tree to report an error at
    * @param invokedElem the implicitly invoked method or constructor, which takes no arguments
@@ -1332,6 +1398,45 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     return result;
+  }
+
+  /**
+   * Returns {@code expr}, with the receiver {@code super} of each call {@code super.m(...)} replaced
+   * by {@code this} if {@code thisClass} is final and {@code this.m(...)} invokes the same method
+   * {@code m}. In that case, every instance of {@code thisClass} is an instance of exactly {@code
+   * thisClass}, so the two calls are the same. {@link MethodCall#equals} does not make them equal,
+   * because it does not know the class of {@code this}.
+   *
+   * @param expr an expression in which {@code this} is an instance of {@code thisClass}
+   * @param thisClass the class of {@code this}
+   * @param atypeFactory the type factory
+   * @return {@code expr}, with {@code super} replaced by {@code this} as the receiver of each call
+   *     that invokes the same method either way
+   */
+  /*package-private*/ static JavaExpression superCallsToThisInFinalClass(
+      JavaExpression expr, TypeElement thisClass, AnnotatedTypeFactory atypeFactory) {
+    if (!thisClass.getModifiers().contains(Modifier.FINAL)
+        || !expr.containsOfClass(SuperReference.class)) {
+      return expr;
+    }
+    JavaExpressionConverter converter =
+        new JavaExpressionConverter() {
+          @Override
+          protected JavaExpression visitMethodCall(MethodCall methodCallExpr, Void unused) {
+            MethodCall converted = (MethodCall) super.visitMethodCall(methodCallExpr, unused);
+            ExecutableElement method = converted.getElement();
+            if (converted.getReceiver() instanceof SuperReference
+                && dispatchRepresentative(method, thisClass, atypeFactory).equals(method)) {
+              return new MethodCall(
+                  converted.getType(),
+                  method,
+                  new ThisReference(thisClass.asType()),
+                  converted.getArguments());
+            }
+            return converted;
+          }
+        };
+    return converter.convert(expr);
   }
 
   /**
