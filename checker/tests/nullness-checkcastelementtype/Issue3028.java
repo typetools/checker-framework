@@ -704,6 +704,24 @@ public class Issue3028 {
     ViewB<? extends @NonNull String> b2 = (ViewB<? extends @NonNull String>) a;
   }
 
+  // ViewA fixes the type argument of View, so the value of `a` is a `ReadView<@NonNull String>`,
+  // which is a `ReadView<@Nullable String>` because ReadView is covariant.  See
+  // unsafeCovariantSidecast for a cast to the class ViewB, which is not covariant.
+  void covariantSidecastToCovariantClass(
+      ViewA<@NonNull String> a, ViewA<@Nullable String> nullableA) {
+    ReadView<@Nullable String> r = (ReadView<@Nullable String>) a;
+    // :: warning: [cast.unsafe]
+    ReadView<@NonNull String> r2 = (ReadView<@NonNull String>) nullableA;
+  }
+
+  // The value of `a` is a `CovariantViewA<X>` and a `ReadView<X>` for some subtype X of `@Nullable
+  // String`, which is a `ReadView<@Nullable String>` because ReadView is covariant.
+  void sidecastFromCovariantToCovariantClass(CovariantViewA<@Nullable String> a) {
+    ReadView<@Nullable String> r = (ReadView<@Nullable String>) a;
+    // :: warning: [cast.unsafe]
+    ReadView<@NonNull String> r2 = (ReadView<@NonNull String>) a;
+  }
+
   interface FixedNonNullView extends View<@NonNull String> {}
 
   interface FixedNullableView extends View<@Nullable String> {}
@@ -896,6 +914,27 @@ public class Issue3028 {
   void unsafeCovariantDowncastNotDetermined(View2<@Nullable String, String> v) {
     // :: warning: [cast.unsafe]
     First<@Nullable String> f = (First<@Nullable String>) v;
+  }
+
+  @Covariant(0)
+  interface CovariantFirstView2<A, B> extends View2<A, B> {}
+
+  // The value of `c` is a `CovariantFirstView2<X, @Nullable String>` for some subtype X of
+  // `@Nullable String`.  CovariantFirstView2 fixes the invariant second type argument of View2,
+  // which determines T, so every Both that is such a value is a `Both<@Nullable String>`.
+  void sidecastDeterminedByInvariantArgument(
+      CovariantFirstView2<@Nullable String, @Nullable String> c) {
+    Both<@Nullable String> b = (Both<@Nullable String>) c;
+    // :: warning: [cast.unsafe]
+    Both<@NonNull String> b2 = (Both<@NonNull String>) c;
+  }
+
+  // T occurs only at the covariant first position of View2, so the value of `c` can be a
+  // `CovariantFirstView2<@NonNull String, String>` and a `First<@NonNull String>`.
+  void unsafeSidecastNotDeterminedByInvariantArgument(
+      CovariantFirstView2<@Nullable String, String> c) {
+    // :: warning: [cast.unsafe]
+    First<@Nullable String> f = (First<@Nullable String>) c;
   }
 
   interface BothEnclosing<T> extends View2<CovariantOuter<T>.Inner, T> {}

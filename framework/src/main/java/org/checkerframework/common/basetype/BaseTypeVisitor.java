@@ -4374,6 +4374,19 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * B<@NonNull String>}. As in the check of a downcast, the declared lower bound of the type
    * parameter of the class of {@code castType} limits the subtypes.
    *
+   * <p>As in the check of a downcast, a type parameter of the class of {@code castType} that is
+   * declared {@link org.checkerframework.framework.qual.Covariant} can be widened, and one that a
+   * position that the class of {@code exprType} fixes determines (see {@link
+   * #collectDeterminedTypeVariables}) does not vary. So a covariant type argument of {@code
+   * castSuper} that the class of {@code exprType} fixes and that mentions only covariant type
+   * parameters of the class of {@code castType}, as for {@code @Covariant(0) interface ReadView<T>
+   * extends View<T>}, is compared covariantly, as the caller does. For example, a value of type
+   * {@code A<@NonNull String>} that is a {@code ReadView} is a {@code ReadView<@Nullable String>}.
+   * Likewise, {@link #containsEverySubtype} compares a type argument of {@code exprSuper} that is
+   * only an upper bound with those type parameters in mind: for {@code interface Both<T> extends
+   * View2<T, T>}, if the class of {@code exprType} fixes the invariant second type argument of
+   * {@code View2}, then it determines {@code T}.
+   *
    * @param castType an annotated type that an expression is cast to
    * @param exprType the annotated type of the expression
    * @param exprSuper {@code exprType} viewed as an instance of the class of {@code castSuper}
@@ -4423,6 +4436,22 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         }
       }
     }
+    // The covariant type parameters of the class of castType and of its enclosing classes.
+    List<TypeParameterElement> covariantCastTypeParameters = covariantTypeParameters(castType);
+    Map<Element, AnnotatedTypeVariable> typeParameterDeclarations =
+        castTypeParameterDeclarations(castType);
+    // The type parameters of the class of castType that a type argument of castSuper determines
+    // (see collectDeterminedTypeVariables) where the class of exprType fixes the type argument of
+    // exprSuper, which the caller compared with it.  For example, if `@Covariant(0) interface
+    // C<A, B> extends View2<A, B>` and `interface Both<T> extends View2<T, T>`, the second type
+    // argument determines T in a cast from C to Both.
+    Set<Element> determinedCastTypeParameters = new HashSet<>();
+    // The type arguments of exprSuper that are only upper bounds and that determine a type
+    // argument of castType, with the corresponding type arguments of castSuper and genericSuper.
+    // They are compared after determinedCastTypeParameters is complete.
+    List<AnnotatedTypeMirror> upperBoundExprArgs = new ArrayList<>();
+    List<AnnotatedTypeMirror> upperBoundCastArgs = new ArrayList<>();
+    List<TypeMirror> upperBoundGenericArgs = new ArrayList<>();
     for (AnnotatedDeclaredType exprLevel = exprSuper,
             castLevel = castSuper,
             genericLevel = genericSuper,
@@ -4450,10 +4479,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       List<Integer> covariantIndexes = typeHierarchy.getCovariantArgIndexes(castLevel);
       for (int i = 0; i < castArgs.size(); i++) {
         AnnotatedTypeMirror genericArg = genericArgs.get(i);
-        if (typeParameters.stream()
-            .noneMatch(tp -> containsQualifierPreservingOccurrence(genericArg, tp))) {
-          continue;
-        }
         // If the generic class of exprType cannot be viewed as an instance of the class of
         // castSuper, conservatively treat the type argument of exprSuper as an upper bound.
         int index = i;
@@ -4464,26 +4489,51 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
                     .anyMatch(tp ->
                         ((Type) genericExprArgs.get(index).getUnderlyingType())
                             .contains((Type) tp));
-        if (!isUpperBound && !covariantIndexes.contains(i)) {
-          // The caller compared the invariant type argument invariantly, and the class of
-          // exprType fixes it.
+        if (!isUpperBound) {
+          collectDeterminedTypeVariables(
+              genericArg,
+              !covariantIndexes.contains(i),
+              typeParameterDeclarations,
+              determinedCastTypeParameters);
+        }
+        if (typeParameters.stream()
+            .noneMatch(tp -> containsQualifierPreservingOccurrence(genericArg, tp))) {
           continue;
         }
-        AnnotatedTypeMirror exprArg = exprArgs.get(i);
-        AnnotatedTypeMirror castArg = castArgs.get(i);
-        // Passing genericArg applies the declared lower bound of the type parameter of the class
-        // of castType, as the check of a downcast does.
-        if (isUpperBound
-            ? !containsEverySubtype(
-                exprArg,
-                castArg,
-                genericArg.getUnderlyingType(),
-                Collections.emptyList(),
-                Collections.emptySet(),
-                AnnotationMirrorSet.emptySet())
-            : !isContainedInvariantly(exprArg, castArg)) {
-          return false;
+        if (!isUpperBound
+            && (!covariantIndexes.contains(i)
+                || isWidenedByCovariantCastTypeParameters(
+                    genericLevel.getUnderlyingType(), i, covariantCastTypeParameters))) {
+          // The class of exprType fixes the type argument, and the caller compared it invariantly
+          // if it is invariant.  If it is covariant and mentions only covariant type parameters of
+          // the class of castType, at widening positions, then the caller's covariant comparison
+          // suffices:  the value can be widened to castType, as a value of type `A<@NonNull
+          // String>` that is a `ReadView` is a `ReadView<@Nullable String>`, for `@Covariant(0)
+          // interface ReadView<T> extends View<T>`.
+          continue;
         }
+        if (!isUpperBound) {
+          if (!isContainedInvariantly(exprArgs.get(i), castArgs.get(i))) {
+            return false;
+          }
+          continue;
+        }
+        upperBoundExprArgs.add(exprArgs.get(i));
+        upperBoundCastArgs.add(castArgs.get(i));
+        upperBoundGenericArgs.add(genericArg.getUnderlyingType());
+      }
+    }
+    for (int i = 0; i < upperBoundExprArgs.size(); i++) {
+      // Passing the generic type argument applies the declared lower bound of the type parameter
+      // of the class of castType, as the check of a downcast does.
+      if (!containsEverySubtype(
+          upperBoundExprArgs.get(i),
+          upperBoundCastArgs.get(i),
+          upperBoundGenericArgs.get(i),
+          covariantCastTypeParameters,
+          determinedCastTypeParameters,
+          AnnotationMirrorSet.emptySet())) {
+        return false;
       }
     }
     return true;
