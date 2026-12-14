@@ -1102,8 +1102,8 @@ public final class TypesUtils {
    * because a generic array creation, such as for a varargs parameter, creates an array whose
    * run-time class is the erasure of the array type. For example, if {@code U extends Integer &
    * Runnable}, a generic array creation of a {@code U[]} creates an {@code Integer[]}, which can be
-   * passed as a {@code T[]} where {@code T extends Number & Runnable}, though {@code Integer} is not
-   * a {@code Runnable}. Instead, it compares the erasures of the array types, except that it
+   * passed as a {@code T[]} where {@code T extends Number & Runnable}, though {@code Integer} is
+   * not a {@code Runnable}. Instead, it compares the erasures of the array types, except that it
    * conservatively treats a component type whose erasure is an interface as {@code Object}. For
    * example, it returns false for {@code Integer[]} and {@code String[]}, and for {@code T[]} and
    * {@code Thread[]}, but true for {@code T[]} and {@code Integer[]}, and (conservatively) for
@@ -1224,9 +1224,9 @@ public final class TypesUtils {
    * Integer & Runnable}, then {@code U[]} is a subtype of {@code Runnable[]}, but a generic array
    * creation of a {@code U[]} creates an {@code Integer[]}. Therefore, if the erasure of the
    * component type is an interface, this method conservatively uses {@code Object} as the component
-   * type. If the
-   * erasure of the component type is a class, then the first bound of every type variable that is a
-   * subtype of the component type is a subclass of that class, so this method uses that class.
+   * type. If the erasure of the component type is a class, then the first bound of every type
+   * variable that is a subtype of the component type is a subclass of that class, so this method
+   * uses that class.
    *
    * @param arrayType an array type
    * @param javacTypes the javac type utilities
