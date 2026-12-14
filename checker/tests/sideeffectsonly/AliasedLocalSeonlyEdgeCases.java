@@ -90,6 +90,20 @@ public class AliasedLocalSeonlyEdgeCases {
         super.counter++;
       }
 
+      // A local variable that holds `Outer.this` does not hold `this`.
+      @SideEffectsOnly("this.counter")
+      void assignEnclosingCounterThroughAlias() {
+        Outer target = Outer.this;
+        // :: error: (purity.incorrect.sideeffectsonly)
+        target.counter = 1;
+      }
+
+      @SideEffectsOnly("this.counter")
+      void assignCounterThroughAliasOfThis() {
+        Outer target = this;
+        target.counter = 1;
+      }
+
       @SideEffectsOnly("this.pick(Outer.this)")
       void pickEnclosingInstance() {
         Cell a = this.pick(Outer.this);

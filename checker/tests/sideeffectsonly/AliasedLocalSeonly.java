@@ -1018,6 +1018,8 @@ public class AliasedLocalSeonly {
     Cell[][][] box = {{a}};
     Cell[][] rows = box[0];
     this.savedRows = rows;
+    // The code assigns `this.savedRows` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.savedRows[0][0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
