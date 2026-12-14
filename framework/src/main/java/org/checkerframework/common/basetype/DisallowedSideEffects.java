@@ -1777,20 +1777,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns true if the given expression always evaluates to {@code null}: it is the {@code null}
-   * literal, possibly within parentheses and reference casts, or it is a conditional expression
-   * each of whose branches is such an expression.
-   *
-   * @param tree an expression tree
-   * @return true if the given expression always evaluates to {@code null}
-   */
-  private static boolean isNullOnly(ExpressionTree tree) {
-    return isNullOnly(tree, Collections.emptySet());
-  }
-
-  /**
-   * Returns true if the given expression always evaluates to {@code null}. This is like {@link
-   * #isNullOnly(ExpressionTree)}, except that each branch may also be one of the given local
-   * variables.
+   * literal or one of the given local variables, possibly within parentheses and reference casts,
+   * or it is a conditional expression each of whose branches is such an expression.
    *
    * @param tree an expression tree
    * @param nullOnlyLocals local variables that always hold {@code null}
@@ -1815,29 +1803,40 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the local variables that always hold {@code null}: those that are assigned only values
-   * that are {@linkplain #isNullOnly(ExpressionTree) always {@code null}}.
+   * that are {@linkplain #isNullOnly always {@code null}}, given that the other
+   * local variables in the result always hold {@code null}. For example, after {@code Node x =
+   * null; Node y = x;}, both {@code x} and {@code y} are in the result.
    *
    * @param localAssignments the assignments to local variables in the code being checked
    * @return the local variables that always hold {@code null}
    */
   private static Set<VariableElement> nullOnlyLocals(LocalAssignmentScanner localAssignments) {
     Set<VariableElement> result = new HashSet<>(2);
-    for (Map.Entry<VariableElement, List<ExpressionTree>> entry :
-        localAssignments.assignedValues.entrySet()) {
-      VariableElement local = entry.getKey();
-      if (localAssignments.otherwiseAssigned.contains(local)) {
-        continue;
-      }
-      boolean allNull = true;
-      for (ExpressionTree value : entry.getValue()) {
-        if (!isNullOnly(value)) {
-          allNull = false;
-          break;
-        }
-      }
-      if (allNull) {
+    for (VariableElement local : localAssignments.assignedValues.keySet()) {
+      if (!localAssignments.otherwiseAssigned.contains(local)) {
         result.add(local);
       }
+    }
+    // Compute a greatest fixed point.  Removing a local variable from the result can make another
+    // local variable that is assigned its value not always `null`.  The result is sound because
+    // Java's definite assignment rules ensure that every local variable that a value mentions has
+    // already been assigned, so by induction over the execution it holds `null`.
+    boolean changed = true;
+    while (changed) {
+      changed =
+          result.removeIf(
+              local -> {
+                List<ExpressionTree> values = localAssignments.assignedValues.get(local);
+                if (values == null) {
+                  return true;
+                }
+                for (ExpressionTree value : values) {
+                  if (!isNullOnly(value, result)) {
+                    return true;
+                  }
+                }
+                return false;
+              });
     }
     return result;
   }

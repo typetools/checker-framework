@@ -318,6 +318,15 @@ public class ReassignedFieldSeonly {
     p.next = empty;
   }
 
+  // A copy of a local variable that always holds null also always holds null.
+  @SideEffectsOnly("#1")
+  static void writeThenReassignCopiedNullLocal(Node p) {
+    Node empty = null;
+    Node copy = empty;
+    p.next.next.value++;
+    p.next = copy;
+  }
+
   // A local variable that always holds a new object is as fresh as a `new` expression.
   @SideEffectsOnly("#1.next")
   static void reassignFreshLocalThenWrite(Node p) {
