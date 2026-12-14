@@ -1325,6 +1325,36 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Returns true if the expression for the target of the given assignment might denote, when the
+   * assignment completes, a different location than the one that the assignment stores into. Java
+   * evaluates the receiver and index of the target before the right-hand side, so that is the case
+   * if the right-hand side might write a variable, field, or array element that the receiver or
+   * index reads, as {@code h = other} does in {@code h.a = new int[(h = other).n]}: the assignment
+   * stores into the old {@code h.a}, but afterward {@code h.a} is {@code other.a}. A caller that
+   * relates the right-hand side to the target's expression should not do so then.
+   *
+   * <p>Also returns true if the target's expression is one that {@link #nodesWithValueOf} does not
+   * check, such as one that contains {@link Unknown}.
+   *
+   * @param assignment an assignment
+   * @return true if the expression for the target of {@code assignment} might denote a different
+   *     location when {@code assignment} completes than the one that it stores into
+   */
+  @SuppressWarnings("interning:not.interned") // reference equality of nodes
+  protected boolean targetMayDenoteDifferentLocation(AssignmentNode assignment) {
+    Node target = assignment.getTarget();
+    if (!isCheckedCandidate(JavaExpression.fromNode(target))) {
+      return true;
+    }
+    for (Node side : sidesOfAssignment(assignment)) {
+      if (side == target) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
    * Returns the sides of the given assignment that have the value of the assignment when the
    * assignment completes.
    *
