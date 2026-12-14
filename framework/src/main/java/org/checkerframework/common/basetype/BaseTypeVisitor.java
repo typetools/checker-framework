@@ -4361,24 +4361,34 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns the type parameters of the class of {@code castType} that are declared {@link
-   * org.checkerframework.framework.qual.Covariant}.
+   * Returns the type parameters of the class of {@code castType}, and of the classes of its
+   * enclosing types, that are declared {@link org.checkerframework.framework.qual.Covariant}.
+   *
+   * <p>{@link #areTypeArgumentsContained} compares a covariant type argument of an enclosing type
+   * covariantly, so a covariant type parameter of an enclosing class can be widened as one of the
+   * class of the cast can. For example, if {@code Outer<T>} is declared {@code @Covariant(0)} and
+   * declares {@code class Parent} and {@code class Child extends Parent}, then a value of type
+   * {@code Outer<@NonNull String>.Parent} that is a {@code Child} is an {@code Outer<@Nullable
+   * String>.Child}.
    *
    * @param castType the innermost component type of the type of a cast
-   * @return the covariant type parameters of the class of {@code castType}, or an empty list if
-   *     {@code castType} is not a declared type
+   * @return the covariant type parameters of the class of {@code castType} and of the classes of
+   *     its enclosing types, or an empty list if {@code castType} is not a declared type
    */
   private List<TypeParameterElement> covariantTypeParameters(AnnotatedTypeMirror castType) {
     if (castType.getKind() != TypeKind.DECLARED) {
       return Collections.emptyList();
     }
-    AnnotatedDeclaredType castDeclaredType = (AnnotatedDeclaredType) castType;
-    List<? extends TypeParameterElement> typeParameters =
-        ((TypeElement) castDeclaredType.getUnderlyingType().asElement()).getTypeParameters();
     List<TypeParameterElement> result = new ArrayList<>();
-    for (int i : typeHierarchy.getCovariantArgIndexes(castDeclaredType)) {
-      if (0 <= i && i < typeParameters.size()) {
-        result.add(typeParameters.get(i));
+    for (AnnotatedDeclaredType level = (AnnotatedDeclaredType) castType;
+        level != null;
+        level = level.getEnclosingType()) {
+      List<? extends TypeParameterElement> typeParameters =
+          ((TypeElement) level.getUnderlyingType().asElement()).getTypeParameters();
+      for (int i : typeHierarchy.getCovariantArgIndexes(level)) {
+        if (0 <= i && i < typeParameters.size()) {
+          result.add(typeParameters.get(i));
+        }
       }
     }
     return result;
