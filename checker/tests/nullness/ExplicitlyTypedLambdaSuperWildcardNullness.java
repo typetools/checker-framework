@@ -86,6 +86,7 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     UnaryOperator<? super @Nullable String> u1 = (@Nullable Object x) -> x;
     // :: error: [lambda.param]
     UnaryOperator<? super @Nullable String> u2 = (Object x) -> x;
+    UnaryOperator<? super String> u3 = (@Nullable Object x) -> x;
   }
 
   // The lower bound is a type variable whose upper bound is nullable, so the target permits null.
@@ -252,12 +253,14 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     Pair<? super View<? super View<? super String[]>>> p2 =
         (View<? super View<? super @Nullable String[]>> a,
             View<? super View<? super String[]>> b) -> {};
-    Pair<? super View<? super View<? super String>[][]>> p3 =
-        (View<? super View<? super String>[][]> a,
-            View<? super View<? super @Nullable String>[][]> b) -> {};
-    Pair<? super View<? super View<? super String>[][]>> p4 =
-        (View<? super View<? super @Nullable String>[][]> a,
-            View<? super View<? super String>[][]> b) -> {};
+    // The innermost `super` bounds differ only in their array component types, so this fails if
+    // the least upper bound of array types does not combine their component types.
+    Pair<? super View<? super View<? super String[]>[][]>> p3 =
+        (View<? super View<? super String[]>[][]> a,
+            View<? super View<? super @Nullable String[]>[][]> b) -> {};
+    Pair<? super View<? super View<? super String[]>[][]>> p4 =
+        (View<? super View<? super @Nullable String[]>[][]> a,
+            View<? super View<? super String[]>[][]> b) -> {};
   }
 
   // The type variable occurs in the enclosing type of an inner type.
@@ -459,6 +462,29 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
       @Nullable CovView<@Nullable String> result) {
     // :: error: [return]
     return (@Nullable CovView<@Nullable String> x) -> result;
+  }
+
+  // The type variable occurs at an invariant position in the functional method's return type.  The
+  // ground type argument is the lambda parameter's type, `@Nullable String`, even though the lower
+  // bound, `String`, is also accepted by the lambda's parameter and would accept the lambda's result.
+
+  interface Factory<T extends @Nullable Object> {
+    InvariantBox<T> make(T x);
+  }
+
+  interface InvariantBox<E extends @Nullable Object> {}
+
+  Factory<? super String> invariantReturn(InvariantBox<String> result) {
+    // TODO: false positive.  Grounding does not consider the lambda's result, so it cannot tell
+    // that the lower bound would also be a valid ground type argument.  Preferring the lower bound
+    // whenever the lambda's parameter accepts it would instead reject lambdas such as
+    // `(@Nullable Object x) -> x` whose target is `UnaryOperator<? super String>`.
+    // :: error: [return]
+    return (@Nullable String x) -> result;
+  }
+
+  Factory<? super String> invariantReturnNullable(InvariantBox<@Nullable String> result) {
+    return (@Nullable String x) -> result;
   }
 
   static <F, T> Iterable<T> transform(
