@@ -14,7 +14,6 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.Deque;
 import java.util.EnumSet;
 import java.util.HashSet;
@@ -1462,16 +1461,24 @@ public final class ElementUtils {
     // might be a wildcard, which is not a type.  Capturing here, rather than in the caller, avoids
     // creating capture variables in the common case that no merging is needed.
     Type capturedSite = javacTypes.capture(site);
-    List<MethodSymbol> inOrder = new ArrayList<>(ambiguous);
-    Collections.reverse(inOrder);
+    List<MethodSymbol> javacOrder = new ArrayList<>(ambiguous);
+    Collections.reverse(javacOrder);
     // JLS 15.12.2.5 permits choosing any of the methods that have the most specific return type.
-    // Prefer one that is not generic:  the desugared call that uses the result has no type
-    // arguments, and inferring them would require a path to the call, which does not exist.
-    // The sort is stable, so it otherwise keeps javac's order.
-    inOrder.sort(Comparator.comparing((MethodSymbol m) -> !m.getTypeParameters().isEmpty()));
-    List<Type> methodTypes = new ArrayList<>(inOrder.size());
-    for (MethodSymbol method : inOrder) {
-      methodTypes.add(javacTypes.memberType(capturedSite, method));
+    // Prefer one that is not generic as a member of the site:  the desugared call that uses the
+    // result has no type arguments, and inferring them would require a path to the call, which
+    // does not exist.  A generic method of a raw type is not generic as a member of it, because
+    // its type is erased, so it keeps its place in javac's order, and the result is javac's choice.
+    // Otherwise, too, the methods keep javac's order.
+    List<MethodSymbol> inOrder = new ArrayList<>(javacOrder.size());
+    List<Type> methodTypes = new ArrayList<>(javacOrder.size());
+    for (boolean wantGeneric : new boolean[] {false, true}) {
+      for (MethodSymbol method : javacOrder) {
+        Type methodType = javacTypes.memberType(capturedSite, method);
+        if (methodType.getTypeArguments().isEmpty() != wantGeneric) {
+          inOrder.add(method);
+          methodTypes.add(methodType);
+        }
+      }
     }
     // Like javac, choose a method whose signature is a subsignature of every other method's
     // signature (JLS 8.4.2) and whose return type is more specific.  First look for a return type
