@@ -1879,10 +1879,7 @@ public abstract class CFAbstractTransfer<
      *     expression
      */
     private void addResourceClose(Tree resource) {
-      TypeMirror resourceType =
-          resource instanceof VariableTree variableTree
-              ? TreeUtils.elementFromDeclaration(variableTree).asType()
-              : TreeUtils.typeOf(resource);
+      TypeMirror resourceType = TreeUtils.typeOf(resource);
       ExecutableElement close =
           resourceType == null
               ? null
@@ -2293,7 +2290,7 @@ public abstract class CFAbstractTransfer<
             && fa.getField().getSimpleName().contentEquals("length")) {
           // The length of a fresh array is its first dimension, or the number of its initializers
           // if it has no dimension.  It does not depend on which array the creation yields.
-          @Nullable JavaExpression dimension =
+          JavaExpression dimension =
               ac.getDimensions().isEmpty() ? null : ac.getDimensions().get(0);
           return dimension != null && valueMayChange(dimension, false);
         }
@@ -2366,7 +2363,7 @@ public abstract class CFAbstractTransfer<
      *     ac} yields
      */
     private boolean freshArrayContentsMayChange(ArrayCreation ac) {
-      for (@Nullable JavaExpression dimension : ac.getDimensions()) {
+      for (JavaExpression dimension : ac.getDimensions()) {
         if (dimension != null && valueMayChange(dimension, false)) {
           return true;
         }
