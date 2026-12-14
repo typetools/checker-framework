@@ -5,7 +5,8 @@
 // @CreatesMustCallFor("this") method through "super" or "this", nor re-assign an owning field
 // through "super" or "this", because the lambda can run after construction.  Likewise, a lambda
 // in a @CreatesMustCallFor("this") method cannot call a @CreatesMustCallFor("this") method,
-// nor re-assign an owning field, because the lambda can run after the method returns.  Neither can
+// nor re-assign an owning field, because the lambda can run after the method returns; nor can an
+// initializer of a local class, which can run after the method returns.  Neither can
 // code that runs while some other object is being constructed, such as an initializer of an
 // anonymous class or the constructor of an inner class, call a @CreatesMustCallFor("this") method
 // of the enclosing object or re-assign an owning field of the enclosing object, unless the
@@ -18,6 +19,7 @@
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.function.Supplier;
 import org.checkerframework.checker.calledmethods.qual.*;
 import org.checkerframework.checker.mustcall.qual.*;
 
@@ -241,6 +243,58 @@ class CreatesMustCallForThroughSuper {
             } catch (IOException e) {
             }
           };
+    }
+
+    // An initializer of an anonymous class runs while the method runs.
+    @CreatesMustCallFor("this")
+    void resetInAnonymousClassInitializerOfCreatesMustCallForMethod() {
+      new Object() {
+        {
+          Sub.this.reset();
+        }
+      };
+    }
+
+    @CreatesMustCallFor("this")
+    void reassignInAnonymousClassInitializerOfCreatesMustCallForMethod() {
+      new Object() {
+        {
+          try {
+            if (Sub.this.is == null) {
+              Sub.this.is = new FileInputStream("foo.txt");
+            }
+          } catch (IOException e) {
+          }
+        }
+      };
+    }
+
+    // An initializer of a local class can run after the method returns.
+    @CreatesMustCallFor("this")
+    Supplier<Object> deferResetInLocalClassInitializer() {
+      class Local {
+        {
+          // :: error: [reset.not.owning]
+          Sub.this.reset();
+        }
+      }
+      return Local::new;
+    }
+
+    @CreatesMustCallFor("this")
+    // :: error: [missing.creates.mustcall.for]
+    Supplier<Object> deferReassignInLocalClassInitializer() {
+      class Local {
+        {
+          try {
+            if (Sub.this.is == null) {
+              Sub.this.is = new FileInputStream("foo.txt");
+            }
+          } catch (IOException e) {
+          }
+        }
+      }
+      return Local::new;
     }
 
     // :: error: [missing.creates.mustcall.for]
