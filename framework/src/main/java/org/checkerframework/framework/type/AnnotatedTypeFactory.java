@@ -5476,7 +5476,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     }
     if (result == null) {
       for (AnnotatedTypeMirror part : parts.contravariant()) {
-        result = (result == null ? part : AnnotatedTypes.leastUpperBound(this, result, part));
+        result = (result == null ? part : lambdaParameterPartsLUB(result, part));
       }
     }
     return result;
@@ -5493,9 +5493,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * {@code Object[]} in either order. Likewise, the greatest lower bound of two instantiations of
    * the same generic class has, for each wildcard type argument without a {@code super} bound, the
    * greatest lower bound of the two {@code extends} bounds; for each wildcard type argument with a
-   * {@code super} bound, the least upper bound of the two {@code super} bounds; and for each type
-   * argument that the type hierarchy treats as {@link
-   * org.checkerframework.framework.qual.Covariant}, the greatest lower bound of the two type
+   * {@code super} bound, the least upper bound of the two {@code super} bounds, as computed by
+   * {@link #lambdaParameterPartsLUB}; and for each type argument that the type hierarchy treats as
+   * {@link org.checkerframework.framework.qual.Covariant}, the greatest lower bound of the two type
    * arguments. For example, the greatest lower bound of {@code View<? extends @Nullable String>}
    * and {@code View<? extends String>} is {@code View<? extends String>} in either order, and so is
    * the greatest lower bound of {@code View<?>} and {@code View<? extends String>} if the bound of
@@ -5568,7 +5568,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
             // of every type whose type argument is `? super Y` for a subtype Y of X, so the super
             // bound of the greatest lower bound is the least upper bound of the two super bounds.
             AnnotatedTypeMirror superLub =
-                AnnotatedTypes.leastUpperBound(this, arg1.getSuperBound(), arg2.getSuperBound());
+                lambdaParameterPartsLUB(arg1.getSuperBound(), arg2.getSuperBound());
             // If the Java least upper bound differs from the Java super bound that annotatedGLB
             // chose, keep the latter, whose qualifiers belong to the Java type of `glb`.
             if (types.isSameType(
@@ -5594,6 +5594,117 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
+   * Returns the least upper bound of two parts of the declared parameter types of an explicitly
+   * typed lambda, for {@link #lambdaParameterTypeFor} and {@link #lambdaParameterPartsGLB}. It is
+   * the result of {@link AnnotatedTypes#leastUpperBound}, except that for each wildcard type
+   * argument with a {@code super} bound, the {@code super} bound is the result of {@link
+   * #lambdaParameterPartsGLB}, and the {@code extends} bound of each other wildcard type argument,
+   * each type argument that the type hierarchy treats as {@link
+   * org.checkerframework.framework.qual.Covariant}, and each array component type is the result of
+   * this method. {@link AnnotatedTypes#leastUpperBound} combines the {@code super} bounds of
+   * wildcards with the least upper bound and then replaces only their primary qualifiers by the
+   * greatest lower bound, so for example the least upper bound of {@code View<? super String[]>}
+   * and {@code View<? super @Nullable String[]>} would be {@code View<? super @Nullable String[]>}
+   * rather than {@code View<? super String[]>}.
+   *
+   * <p>A combined bound replaces the bound of the result only if their Java types are the same, so
+   * the result's Java type is the one that {@link AnnotatedTypes#leastUpperBound} chose.
+   *
+   * @param type1 a part of a lambda parameter type
+   * @param type2 a part of a lambda parameter type
+   * @return the least upper bound of {@code type1} and {@code type2}
+   */
+  private AnnotatedTypeMirror lambdaParameterPartsLUB(
+      AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
+    // The result is a new type, so it may be side-effected.
+    AnnotatedTypeMirror lub = AnnotatedTypes.leastUpperBound(this, type1, type2);
+    if (lub.getKind() == TypeKind.ARRAY
+        && type1 instanceof AnnotatedArrayType arrayType1
+        && type2 instanceof AnnotatedArrayType arrayType2) {
+      // AnnotatedTypes.leastUpperBound already combined the component types at every array
+      // dimension, so only the innermost component type needs to be combined by this method.
+      // Descend to it rather than recomputing the least upper bound of each array suffix.
+      AnnotatedArrayType lubArray = (AnnotatedArrayType) lub;
+      AnnotatedTypeMirror component1 = arrayType1.getComponentType();
+      AnnotatedTypeMirror component2 = arrayType2.getComponentType();
+      while (lubArray.getComponentType() instanceof AnnotatedArrayType lubComponent
+          && component1 instanceof AnnotatedArrayType array1
+          && component2 instanceof AnnotatedArrayType array2) {
+        lubArray = lubComponent;
+        component1 = array1.getComponentType();
+        component2 = array2.getComponentType();
+      }
+      AnnotatedTypeMirror componentLub = lambdaParameterPartsLUB(component1, component2);
+      if (types.isSameType(
+          componentLub.getUnderlyingType(), lubArray.getComponentType().getUnderlyingType())) {
+        lubArray.setComponentType(componentLub);
+      }
+    } else if (lub instanceof AnnotatedDeclaredType lubDeclared
+        && type1 instanceof AnnotatedDeclaredType declared1
+        && type2 instanceof AnnotatedDeclaredType declared2
+        // The type arguments of a raw type are wildcards whose extends bound is the bound of the
+        // type parameter.  That bound might be the raw type itself, as in `class C<E extends C>`,
+        // so combining such type arguments would not terminate.
+        && !declared1.isUnderlyingTypeRaw()
+        && !declared2.isUnderlyingTypeRaw()
+        && !lubDeclared.isUnderlyingTypeRaw()
+        && types.isSameType(
+            types.erasure(declared1.getUnderlyingType()),
+            types.erasure(declared2.getUnderlyingType()))
+        && types.isSameType(
+            types.erasure(lub.getUnderlyingType()), types.erasure(declared1.getUnderlyingType()))) {
+      List<AnnotatedTypeMirror> args1 = declared1.getTypeArguments();
+      List<AnnotatedTypeMirror> args2 = declared2.getTypeArguments();
+      List<AnnotatedTypeMirror> lubArgs = new ArrayList<>(lubDeclared.getTypeArguments());
+      if (args1.size() != args2.size() || args1.size() != lubArgs.size()) {
+        return lub;
+      }
+      List<Integer> covariantIndexes = getTypeHierarchy().getCovariantArgIndexes(lubDeclared);
+      boolean changedArgs = false;
+      for (int i = 0; i < lubArgs.size(); i++) {
+        if (lubArgs.get(i) instanceof AnnotatedWildcardType lubArg
+            && args1.get(i) instanceof AnnotatedWildcardType arg1
+            && args2.get(i) instanceof AnnotatedWildcardType arg2) {
+          boolean lubHasSuper = lubArg.getUnderlyingType().getSuperBound() != null;
+          boolean arg1HasSuper = arg1.getUnderlyingType().getSuperBound() != null;
+          boolean arg2HasSuper = arg2.getUnderlyingType().getSuperBound() != null;
+          if (lubHasSuper && arg1HasSuper && arg2HasSuper) {
+            // A type whose type argument is `? super X` is a supertype of a type whose type
+            // argument is `? super Y` for every supertype Y of X, so the super bound of the least
+            // upper bound is the greatest lower bound of the two super bounds.
+            AnnotatedTypeMirror superGlb =
+                lambdaParameterPartsGLB(arg1.getSuperBound(), arg2.getSuperBound());
+            if (types.isSameType(
+                superGlb.getUnderlyingType(), lubArg.getSuperBound().getUnderlyingType())) {
+              lubArg.setSuperBound(superGlb);
+            }
+          } else if (!lubHasSuper && !arg1HasSuper && !arg2HasSuper) {
+            AnnotatedTypeMirror extendsLub =
+                lambdaParameterPartsLUB(arg1.getExtendsBound(), arg2.getExtendsBound());
+            if (types.isSameType(
+                extendsLub.getUnderlyingType(), lubArg.getExtendsBound().getUnderlyingType())) {
+              lubArg.setExtendsBound(extendsLub);
+            }
+          }
+        } else if (covariantIndexes.contains(i)
+            && lubArgs.get(i).getKind() != TypeKind.WILDCARD
+            && args1.get(i).getKind() != TypeKind.WILDCARD
+            && args2.get(i).getKind() != TypeKind.WILDCARD) {
+          AnnotatedTypeMirror argLub = lambdaParameterPartsLUB(args1.get(i), args2.get(i));
+          if (types.isSameType(argLub.getUnderlyingType(), lubArgs.get(i).getUnderlyingType())) {
+            lubArgs.set(i, argLub);
+            changedArgs = true;
+          }
+        }
+      }
+      if (changedArgs) {
+        lubDeclared.setTypeArguments(lubArgs);
+      }
+    }
+    return lub;
+  }
+
+  /**
    * Adds to {@code parts} each part of {@code instance} that corresponds to an occurrence of {@code
    * typeVariable} in {@code type}. For example, if {@code type} is {@code List<T>}, {@code
    * instance} is {@code List<@Nullable Object>}, and {@code typeVariable} is {@code T}, then this
@@ -5614,10 +5725,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * <p>An occurrence of {@code typeVariable} that has a primary qualifier, such as {@code @Nullable
    * T} in {@code List<@Nullable T>}, does not constrain the primary qualifiers of the ground type
-   * argument, because substitution replaces the ground type argument's primary qualifiers there.
-   * It still constrains the rest of the ground type argument, such as the qualifier on {@code
-   * String} in {@code View<@Nullable String>}. This method adds the corresponding part to {@code
-   * parts} but not to {@code primaryParts}.
+   * argument, because substitution replaces the ground type argument's primary qualifiers there. It
+   * still constrains the rest of the ground type argument, such as the qualifier on {@code String}
+   * in {@code View<@Nullable String>}. This method adds the corresponding part to {@code parts} but
+   * not to {@code primaryParts}.
    *
    * @param type a type that might contain {@code typeVariable}
    * @param instance an annotated type whose underlying type is the underlying type of {@code type}
@@ -6408,7 +6519,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * and {@code source} is {@code Map<@Nullable String, String>}, then the result is {@code Map<?
    * extends @Nullable String, ? extends String>}. The {@code extends} bound of a wildcard of {@code
    * shape} gets the qualifiers of the corresponding type argument of {@code source}, and so does
-   * its {@code super} bound if it is the same Java type. Other positions keep the qualifiers of
+   * its {@code super} bound if it is the same Java type. If the corresponding type argument of
+   * {@code source} is itself a different {@code extends} wildcard, then the {@code extends} bound
+   * of the wildcard of {@code shape} is adapted to that of {@code source}. If {@code source} is an
+   * array type and {@code shape} is a declared type, such as {@code Serializable}, then {@code
+   * shape} gets the primary qualifiers of {@code source}. Other positions keep the qualifiers of
    * {@code shape}, if any.
    *
    * @param shape an annotated type whose Java type is a supertype of that of {@code source}; is
@@ -6428,6 +6543,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       shapeArray.setComponentType(
           adaptQualifiersToShape(
               shapeArray.getComponentType(), ((AnnotatedArrayType) source).getComponentType()));
+      return shape;
+    }
+    if (shape.getKind() == TypeKind.DECLARED && source.getKind() == TypeKind.ARRAY) {
+      // A widening reference conversion from an array type to `Object`, `Cloneable`, or
+      // `Serializable` keeps the reference, so it keeps the reference's qualifiers.
+      shape.replaceAnnotations(source.getPrimaryAnnotations());
       return shape;
     }
     if (shape.getKind() != TypeKind.DECLARED || source.getKind() != TypeKind.DECLARED) {
@@ -6464,6 +6585,16 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         } else if (types.isSameType(
             shapeWildcard.getSuperBound().getUnderlyingType(), sourceArg.getUnderlyingType())) {
           shapeWildcard.setSuperBound(sourceArg.deepCopy());
+        }
+      } else if (shapeArg instanceof AnnotatedWildcardType shapeWildcard
+          && sourceArg instanceof AnnotatedWildcardType sourceWildcard
+          && !types.isSameType(shapeArg.getUnderlyingType(), sourceArg.getUnderlyingType())) {
+        if (shapeWildcard.getUnderlyingType().getSuperBound() == null
+            && sourceWildcard.getUnderlyingType().getSuperBound() == null) {
+          // `? extends X` contains `? extends Y` if X is a supertype of Y with the same qualifiers.
+          shapeWildcard.setExtendsBound(
+              adaptQualifiersToShape(
+                  shapeWildcard.getExtendsBound(), sourceWildcard.getExtendsBound()));
         }
       } else {
         shapeArgs.set(i, adaptQualifiersToShape(shapeArg, sourceArg));

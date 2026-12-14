@@ -8,9 +8,20 @@
 // bound is a subtype of the corresponding part of the lambda's parameter types, then that part
 // supplies the ground type argument, qualifiers included, restricted to the bound of the type
 // parameter.  For example, for `Consumer<? super String> c = (@Nullable Object x) -> {}`, the
-// ground type argument is `@Nullable Object`.  Otherwise, the ground type argument has the
-// qualifiers of the lower bound, so the lambda's parameter is incompatible with the functional
-// method's parameter (`lambda.param`, or `type.arguments.not.inferred` for a method argument).
+// ground type argument is `@Nullable Object`.
+//
+// The ground type argument falls back to the lower bound or to javac's type argument in two
+// situations, with different consequences:
+//  * The lambda's parameters do not accept every value that the target permits.  The ground type
+//    argument has the qualifiers of the lower bound, so the lambda's parameter is incompatible with
+//    the functional method's parameter (`lambda.param`, or `type.arguments.not.inferred` for a
+//    method argument).
+//  * The lambda's parameters accept every value that the target permits, but the corresponding
+//    part of their types is not within the declared bound of the type parameter.  The ground type
+//    argument is within that bound, and the lambda's parameter still accepts it, so there is no
+//    `lambda.param` error.  The declared bound constrains the rest of the functional method, such
+//    as the lambda's result (`return`).  See `javacWildcardArgument` and
+//    `javacWildcardArgumentNullableResult`.
 
 import java.io.Serializable;
 import java.util.ArrayList;
@@ -231,6 +242,24 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
         (View<? super @Nullable String> a, View<? super String> b) -> {};
   }
 
+  // The least upper bound of two `super` bounds combines the `super` bounds of their own wildcard
+  // type arguments with the greatest lower bound, array component types included, in either order.
+
+  void nestedSuperWildcardParameters() {
+    Pair<? super View<? super View<? super String[]>>> p1 =
+        (View<? super View<? super String[]>> a,
+            View<? super View<? super @Nullable String[]>> b) -> {};
+    Pair<? super View<? super View<? super String[]>>> p2 =
+        (View<? super View<? super @Nullable String[]>> a,
+            View<? super View<? super String[]>> b) -> {};
+    Pair<? super View<? super View<? super String>[][]>> p3 =
+        (View<? super View<? super String>[][]> a,
+            View<? super View<? super @Nullable String>[][]> b) -> {};
+    Pair<? super View<? super View<? super String>[][]>> p4 =
+        (View<? super View<? super @Nullable String>[][]> a,
+            View<? super View<? super String>[][]> b) -> {};
+  }
+
   // The type variable occurs in the enclosing type of an inner type.
 
   static class Outer<U extends @Nullable Object> {
@@ -371,6 +400,46 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
       Map<? extends @Nullable String, ? extends @Nullable String> result) {
     // :: error: [return]
     return (Map<? extends @Nullable String, ? extends @Nullable String> x) -> result;
+  }
+
+  // As above, but the type argument of the lower bound is itself a wildcard, `? extends @Nullable
+  // String`, so the qualifiers of its extends bound are transferred to the extends bound of javac's
+  // wildcard, `? extends CharSequence`.
+
+  interface CharSequenceMapOp<
+      T extends Map<? extends @Nullable CharSequence, ? extends @NonNull String>> {
+    T apply(T x);
+  }
+
+  CharSequenceMapOp<? super Map<? extends @Nullable String, String>> lowerBoundWildcard(
+      Map<? extends @Nullable CharSequence, ? extends @NonNull String> result) {
+    return (Map<? extends @Nullable CharSequence, ? extends @Nullable String> x) -> result;
+  }
+
+  CharSequenceMapOp<? super Map<? extends @Nullable String, String>> lowerBoundWildcardNullable(
+      Map<? extends @Nullable CharSequence, ? extends @Nullable String> result) {
+    // :: error: [return]
+    return (Map<? extends @Nullable CharSequence, ? extends @Nullable String> x) -> result;
+  }
+
+  // As above, but the type argument of the lower bound is an array type, `String @Nullable []`,
+  // so its qualifier is transferred to the extends bound of javac's wildcard, `? extends
+  // Serializable`.
+
+  interface SerializableMapOp<
+      T extends Map<? extends @Nullable Serializable, ? extends @NonNull String>> {
+    T apply(T x);
+  }
+
+  SerializableMapOp<? super Map<String @Nullable [], String>> lowerBoundArray(
+      Map<? extends @Nullable Serializable, ? extends @NonNull String> result) {
+    return (Map<? extends @Nullable Serializable, ? extends @Nullable String> x) -> result;
+  }
+
+  SerializableMapOp<? super Map<String @Nullable [], String>> lowerBoundArrayNullable(
+      Map<? extends @Nullable Serializable, ? extends @Nullable String> result) {
+    // :: error: [return]
+    return (Map<? extends @Nullable Serializable, ? extends @Nullable String> x) -> result;
   }
 
   // The only occurrence of the type variable in the functional method's parameter types has a
