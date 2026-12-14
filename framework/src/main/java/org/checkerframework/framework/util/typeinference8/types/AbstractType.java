@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
+import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.ArrayType;
@@ -29,6 +30,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersec
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.AnnotatedTypeParameterBounds;
+import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.type.TypeHierarchy;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.typeinference8.constraint.ConstraintSet;
@@ -827,14 +829,28 @@ public abstract class AbstractType {
     if (superType.getTypeKind() == TypeKind.DECLARED
         && (getOrigin() != null || superType.getOrigin() != null)) {
       // The type hierarchy compares a type variable with a declared type by the type variable's
-      // upper bound.
+      // upper bound.  If that bound is an intersection and the declared type is an interface, then
+      // the type hierarchy compares only the primary annotations of the intersection's bounds (see
+      // DefaultTypeHierarchy#visitTypevar_Type).
       AbstractType sub = IgnoredAnnotations.upperBoundIfTypeVariable(this);
       if (sub.getTypeKind() == TypeKind.INTERSECTION && sub.isProper()) {
+        boolean primaryOnly =
+            getTypeKind() == TypeKind.TYPEVAR
+                && ((DeclaredType) superType.getJavaType()).asElement().getKind()
+                    == ElementKind.INTERFACE;
         ConstraintSet result =
-            sub.checkAnnotationSubtypeOfIntersectionSubtypeBounds(superType, top);
+            sub.checkAnnotationSubtypeOfIntersectionSubtypeBounds(superType, top, primaryOnly);
         if (result != null) {
           return result;
         }
+      }
+    }
+    if (getTypeKind() == TypeKind.ARRAY
+        && superType.getTypeKind() == TypeKind.ARRAY
+        && (getOrigin() != null || superType.getOrigin() != null)) {
+      ConstraintSet result = checkAnnotationSubtypeOfArrayByComponents(superType, top);
+      if (result != null) {
+        return result;
       }
     }
     ReplacedTypes compared =
@@ -967,11 +983,12 @@ public abstract class AbstractType {
 
   /**
    * Returns {@link ConstraintSet#TRUE} if, in each qualifier hierarchy that is compared, {@link
-   * #checkAnnotationSubtype} returns {@link ConstraintSet#TRUE} for some bound of this intersection
-   * type whose erasure is a subtype of the erasure of {@code superType}; the bound can differ from
-   * hierarchy to hierarchy. Returns {@link ConstraintSet#TRUE_ANNO_FAIL} if, in some hierarchy, it
-   * returns something else for each such bound. Returns null if there is no such bound or if some
-   * bound of this type is not a proper type.
+   * #checkAnnotationSubtype} (or, if {@code primaryOnly} is true, {@link
+   * #isPrimaryAnnotationSubtype}) returns true for some bound of this intersection type whose
+   * erasure is a subtype of the erasure of {@code superType}; the bound can differ from hierarchy
+   * to hierarchy. Returns {@link ConstraintSet#TRUE_ANNO_FAIL} if, in some hierarchy, it returns
+   * something else for each such bound. Returns null if there is no such bound or if some bound of
+   * this type is not a proper type.
    *
    * <p>The type hierarchy compares an intersection type with a declared type by comparing each such
    * bound with the declared type, and succeeds in a hierarchy if any comparison in that hierarchy
@@ -983,13 +1000,15 @@ public abstract class AbstractType {
    *
    * @param superType a potential supertype, a declared type
    * @param top the top annotation of the hierarchy to compare, or null to compare every hierarchy
+   * @param primaryOnly true if only the primary annotations of each bound are compared, as the type
+   *     hierarchy does when it compares a type variable with an interface type
    * @return {@link ConstraintSet#TRUE} if, in each hierarchy that is compared, the non-ignored
    *     annotations of some bound of this type that the type hierarchy compares are a subtype of
    *     those of {@code superType}; {@link ConstraintSet#TRUE_ANNO_FAIL} if not; or null if there
    *     is no such bound or some bound is not a proper type
    */
   private @Nullable ConstraintSet checkAnnotationSubtypeOfIntersectionSubtypeBounds(
-      ProperType superType, @Nullable AnnotationMirror top) {
+      ProperType superType, @Nullable AnnotationMirror top, boolean primaryOnly) {
     List<AbstractType> bounds = getIntersectionBounds();
     for (AbstractType bound : bounds) {
       if (!bound.isProper()) {
@@ -1013,7 +1032,9 @@ public abstract class AbstractType {
     for (AnnotationMirror hierarchyTop : tops) {
       boolean anyPasses = false;
       for (AbstractType bound : applicable) {
-        if (bound.checkAnnotationSubtype(superType, hierarchyTop) == ConstraintSet.TRUE) {
+        if (primaryOnly
+            ? bound.isPrimaryAnnotationSubtype(superType, hierarchyTop)
+            : bound.checkAnnotationSubtype(superType, hierarchyTop) == ConstraintSet.TRUE) {
           anyPasses = true;
           break;
         }
@@ -1023,6 +1044,118 @@ public abstract class AbstractType {
       }
     }
     return ConstraintSet.TRUE;
+  }
+
+  /**
+   * Returns the result of {@link #checkAnnotationSubtype(ProperType, AnnotationMirror)} for this
+   * array type and the array type {@code superType}, computed by comparing their primary
+   * annotations and then their component types, or returns null to have the caller compare the
+   * array types as a whole. Returns null unless, after stripping equally many array levels from
+   * both types, the component type of this type is a type variable whose upper bound is an
+   * intersection type, or is an intersection type, and that of {@code superType} is a declared
+   * type. Also returns null if array subtyping is invariant (the {@code -AinvariantArrays} option),
+   * or if a component type is not a proper type.
+   *
+   * <p>{@link IgnoredAnnotations#replaceIgnoredForSubtype} views such an intersection type as the
+   * class of the other component type through only its first bound of a subclass of that class, so
+   * a mismatch in that bound could make the check fail even if another bound would pass. The type
+   * hierarchy compares an array's component types as it compares any other types, so comparing the
+   * component types by {@link #checkAnnotationSubtype(ProperType, AnnotationMirror)} lets it
+   * compare each bound separately (see {@link #checkAnnotationSubtypeOfIntersectionSubtypeBounds}).
+   *
+   * @param superType a potential supertype, an array type
+   * @param top the top annotation of the hierarchy to compare, or null to compare every hierarchy
+   * @return {@link ConstraintSet#TRUE} if the non-ignored annotations of {@code this} are a subtype
+   *     of those of {@code superType}, {@link ConstraintSet#TRUE_ANNO_FAIL} if not, or null if the
+   *     caller should compare the array types as a whole
+   */
+  private @Nullable ConstraintSet checkAnnotationSubtypeOfArrayByComponents(
+      ProperType superType, @Nullable AnnotationMirror top) {
+    if (typeFactory.getChecker().hasOption("invariantArrays")) {
+      return null;
+    }
+    AbstractType component = getComponentType();
+    AbstractType superComponent = superType.getComponentType();
+    if (component == null
+        || superComponent == null
+        || !component.isProper()
+        || !(superComponent instanceof ProperType properSuperComponent)
+        || !hasIntersectionComponent(component, superComponent)) {
+      return null;
+    }
+    Collection<? extends AnnotationMirror> tops =
+        top != null
+            ? Collections.singletonList(top)
+            : typeFactory.getQualifierHierarchy().getTopAnnotations();
+    for (AnnotationMirror hierarchyTop : tops) {
+      if (!isPrimaryAnnotationSubtype(superType, hierarchyTop)
+          || component.checkAnnotationSubtype(properSuperComponent, hierarchyTop)
+              != ConstraintSet.TRUE) {
+        return ConstraintSet.TRUE_ANNO_FAIL;
+      }
+    }
+    return ConstraintSet.TRUE;
+  }
+
+  /**
+   * Returns true if, after stripping equally many array levels from {@code component} and {@code
+   * superComponent}, {@code component} is a type variable whose upper bound is an intersection
+   * type, or is an intersection type, and {@code superComponent} is a declared type.
+   *
+   * @param component the component type of an array type
+   * @param superComponent the component type of a potential supertype of that array type
+   * @return true if the innermost component type of {@code component} is, or has as its upper
+   *     bound, an intersection type, and that of {@code superComponent} is a declared type
+   */
+  private static boolean hasIntersectionComponent(
+      AbstractType component, AbstractType superComponent) {
+    if (component.getTypeKind() == TypeKind.ARRAY
+        && superComponent.getTypeKind() == TypeKind.ARRAY) {
+      AbstractType innerComponent = component.getComponentType();
+      AbstractType innerSuperComponent = superComponent.getComponentType();
+      return innerComponent != null
+          && innerSuperComponent != null
+          && hasIntersectionComponent(innerComponent, innerSuperComponent);
+    }
+    return superComponent.getTypeKind() == TypeKind.DECLARED
+        && IgnoredAnnotations.upperBoundIfTypeVariable(component).getTypeKind()
+            == TypeKind.INTERSECTION;
+  }
+
+  /**
+   * Returns true if the primary annotation of {@code this} in the qualifier hierarchy of {@code
+   * top} is a subtype of that of {@code superType}, where an ignored primary annotation of either
+   * type does not constrain the result (see {@link IgnoredAnnotations#replaceIgnoredForSubtype}).
+   * As {@code DefaultTypeHierarchy#isPrimarySubtype} does, this method requires the annotations to
+   * be equivalent if both types have a qualifier parameter in that hierarchy. Neither type can be
+   * missing a primary annotation in that hierarchy.
+   *
+   * @param superType a potential supertype; the Java type of {@code this} must be a subtype of that
+   *     of {@code superType}
+   * @param top the top annotation of the hierarchy to compare
+   * @return true if the non-ignored primary annotation of {@code this} in the hierarchy of {@code
+   *     top} is a subtype of that of {@code superType}
+   */
+  private boolean isPrimaryAnnotationSubtype(ProperType superType, AnnotationMirror top) {
+    QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
+    ReplacedTypes compared =
+        IgnoredAnnotations.replaceIgnoredForSubtype(
+            this, superType, typeFactory, context.modelTypes);
+    AnnotatedTypeMirror subATM = compared.type1();
+    AnnotatedTypeMirror superATM = compared.type2();
+    TypeMirror subTM = subATM.getUnderlyingType();
+    TypeMirror superTM = superATM.getUnderlyingType();
+    AnnotationMirror subAnno = subATM.getPrimaryAnnotationInHierarchy(top);
+    AnnotationMirror superAnno = superATM.getPrimaryAnnotationInHierarchy(top);
+    if (subAnno == null || superAnno == null) {
+      throw new BugInCF("Missing annotation in hierarchy %s: %s or %s", top, subATM, superATM);
+    }
+    boolean isSubtype = qh.isSubtypeShallow(subAnno, subTM, superAnno, superTM);
+    if (typeFactory.hasQualifierParameterInHierarchy(subATM, top)
+        && typeFactory.hasQualifierParameterInHierarchy(superATM, top)) {
+      return isSubtype && qh.isSubtypeShallow(superAnno, superTM, subAnno, subTM);
+    }
+    return isSubtype;
   }
 
   // equals and hashCode are abstract so that a subclass must implement them.  A subclass that needs

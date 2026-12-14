@@ -90,9 +90,10 @@ public class TypeVariableSubtypeOfIgnoredPosition {
     return s;
   }
 
-  // Both components of the upper bound of H are subtypes of IHolder2.  The type hierarchy accepts
-  // H as a subtype of IHolder2<B, @Nullable String> because the second component is one, though
-  // the first component is not.
+  // Both components of the upper bound of H are subtypes of IHolder2.  Inference accepts H as a
+  // subtype of IHolder2<B, @Nullable String>.  Because IHolder2 is an interface, the type hierarchy
+  // compares only the primary annotations of each component, so it accepts H whatever the type
+  // arguments are.
   static <U extends @Nullable Object, H extends NonNullIHolder2<U> & NullableIHolder2<U>>
       void testIntersectionTwoMatchingComponents(
           Box<@NonNull U> nonNullU, @Nullable U nble, H nullableH) {
@@ -114,5 +115,38 @@ public class TypeVariableSubtypeOfIgnoredPosition {
       void testIntersectionResolvedToGlbSecondComponent(
           Box<@NonNull U> nonNullU, @Nullable U nble, H nullableH) {
     iCycle(nonNullU, nble, s -> s, r -> nullableH);
+  }
+
+  // When the supertype is an interface, the type hierarchy compares a type variable whose upper
+  // bound is an intersection by the primary annotations of the intersection's components alone.
+  // So it accepts H as a subtype of IHolder2<B, @Nullable String>, though the type argument
+  // @NonNull String of the component differs from @Nullable String, and inference does too.
+  static <U extends @Nullable Object, H extends I & IHolder2<U, @NonNull String>>
+      void testIntersectionInterfacePrimaryAnnotations(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    iHolder2(nonNullU, nble, h);
+  }
+
+  static <B extends @Nullable Object> void takeIHolder2Array(
+      Box<@NonNull B> b, B other, IHolder2<B, @Nullable String>[] a) {}
+
+  static <B extends @Nullable Object, S extends IHolder2<B, @Nullable String>> S[] iHolder2Array(
+      Box<@NonNull B> b, B other, S[] s) {
+    return s;
+  }
+
+  // An array of a type variable whose upper bound is an intersection.  The type hierarchy compares
+  // the component type H with IHolder2<B, @Nullable String> as above, so inference must compare
+  // it by every component of the bound of H, not only by the first one.
+  static <U extends @Nullable Object, H extends NonNullIHolder2<U> & NullableIHolder2<U>>
+      void testArrayOfIntersection(Box<@NonNull U> nonNullU, @Nullable U nble, H[] hs) {
+    takeIHolder2Array(nonNullU, nble, hs);
+    iHolder2Array(nonNullU, nble, hs);
+  }
+
+  static <U extends @Nullable Object, H extends NullableIHolder2<U> & NonNullIHolder2<U>>
+      void testArrayOfIntersectionReversed(Box<@NonNull U> nonNullU, @Nullable U nble, H[] hs) {
+    takeIHolder2Array(nonNullU, nble, hs);
+    iHolder2Array(nonNullU, nble, hs);
   }
 }
