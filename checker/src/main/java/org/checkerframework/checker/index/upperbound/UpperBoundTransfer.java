@@ -642,7 +642,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       return UpperBoundUnknownQualifier.UNKNOWN;
     }
     return ltl.removeDependentsOf(s -> {
-      JavaExpression je = UpperBoundVisitor.parseJavaExpressionString(s, atypeFactory, path);
+      JavaExpression je;
+      try {
+        je = UpperBoundVisitor.parseJavaExpressionString(s, atypeFactory, path);
+      } catch (NullPointerException npe) {
+        // As in visitNumericalSubtraction, parsing can throw this exception for a few JDK classes.
+        je = null;
+      }
       // Conservatively assume that an expression that cannot be parsed might change.
       return je == null || mayChange.test(je);
     });
