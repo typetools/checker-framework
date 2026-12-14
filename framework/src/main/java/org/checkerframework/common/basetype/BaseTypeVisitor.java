@@ -1884,8 +1884,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     EnumSet<PurityKind> result = EnumSet.copyOf(kinds);
     result.addAll(written);
     while (!result.equals(written)) {
-      // Each kind in `newlyRequired` is in `result` but not in `written`, because a written kind
-      // that is required of an argument is required already by `alreadyRequired`.
       EnumSet<PurityKind> newlyRequired = EnumSet.noneOf(PurityKind.class);
       for (int i = 0; i < method.getParameters().size(); i++) {
         ExecutableElement paramFunction = PurityChecker.parameterFunctionalMethod(method, i, env);
@@ -1895,6 +1893,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           newlyRequired.addAll(required);
         }
       }
+      // A written kind can be in `newlyRequired`, because a larger set of kinds can require less of
+      // an argument:  for a functional method that returns no value, side-effect-freedom makes
+      // determinism unnecessary.  For example, if `method` is written `@Deterministic` and inherits
+      // `@SideEffectsOnly`, then `alreadyRequired` requires only side-effect-freedom of an argument,
+      // but `@Deterministic` alone requires determinism.  A written kind is in `alreadyRequired`,
+      // against which calls are checked, so inferring it does not change what a call requires.
+      // Retain it, so that inference does not contradict the written annotation.
+      newlyRequired.removeAll(written);
       if (newlyRequired.isEmpty()) {
         break;
       }
@@ -2399,7 +2405,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * <p>If two of the named methods have the same description, as overloads of a method do, then the
    * description of each of them includes its parameter types, as in " (required by
-   * Callback.run(String), Callback.run(Plain))".
+   * Callback.run(String), Callback.run(Plain))". If those descriptions are still the same, because
+   * distinct parameter types have the same simple name, then they use qualified names, as in
+   * "Callback.run(a.X)".
    *
    * @param violation a purity property that the checked code was required to have, but does not
    * @param requirements methods whose purity annotations require purity properties, each with its
@@ -2419,20 +2427,69 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     List<String> descriptions =
         CollectionsP.mapList(
             m -> ElementUtils.getSimpleDescription(m).toString(), requiringMethods);
+    List<String> withSimpleParamTypes = new ArrayList<>(descriptions);
+    for (int i = 0; i < descriptions.size(); i++) {
+      if (!isUnique(descriptions, i)) {
+        withSimpleParamTypes.set(
+            i, descriptions.get(i) + parameterTypes(requiringMethods.get(i), false));
+      }
+    }
     StringJoiner methods = new StringJoiner(", ", " (required by ", ")");
     methods.setEmptyValue("");
-    for (int i = 0; i < descriptions.size(); i++) {
-      String description = descriptions.get(i);
-      if (descriptions.indexOf(description) != descriptions.lastIndexOf(description)) {
-        StringJoiner paramTypes = new StringJoiner(", ", "(", ")");
-        for (VariableElement param : requiringMethods.get(i).getParameters()) {
-          paramTypes.add(TypesUtils.simpleTypeName(param.asType()));
-        }
-        description += paramTypes;
+    for (int i = 0; i < withSimpleParamTypes.size(); i++) {
+      String description = withSimpleParamTypes.get(i);
+      if (!isUnique(withSimpleParamTypes, i)) {
+        // Distinct types can have the same simple name, as `a.X` and `b.X` do.
+        description = descriptions.get(i) + parameterTypes(requiringMethods.get(i), true);
       }
       methods.add(description);
     }
     return methods.toString();
+  }
+
+  /**
+   * Returns true if the element of {@code strings} at {@code index} occurs nowhere else in it.
+   *
+   * @param strings a list of strings
+   * @param index an index into {@code strings}
+   * @return true if {@code strings.get(index)} occurs in {@code strings} only at {@code index}
+   */
+  private static boolean isUnique(List<String> strings, int index) {
+    String s = strings.get(index);
+    return strings.indexOf(s) == index && strings.lastIndexOf(s) == index;
+  }
+
+  /**
+   * Returns the parameter types of {@code method}, parenthesized and comma-separated, as in
+   * "(String, Plain)".
+   *
+   * @param method a method or constructor
+   * @param qualified if true, use the qualified name of each class or interface; otherwise, its
+   *     simple name
+   * @return the parameter types of {@code method}
+   */
+  private static String parameterTypes(ExecutableElement method, boolean qualified) {
+    StringJoiner result = new StringJoiner(", ", "(", ")");
+    for (VariableElement param : method.getParameters()) {
+      TypeMirror type = param.asType();
+      result.add(qualified ? qualifiedTypeName(type) : TypesUtils.simpleTypeName(type));
+    }
+    return result.toString();
+  }
+
+  /**
+   * Returns the name of a type, like {@link TypesUtils#simpleTypeName}, but with the qualified name
+   * of a class or interface, as in "a.X[]".
+   *
+   * @param type a type
+   * @return the name of {@code type}, without annotations or type arguments
+   */
+  private static String qualifiedTypeName(TypeMirror type) {
+    return switch (type.getKind()) {
+      case ARRAY -> qualifiedTypeName(((ArrayType) type).getComponentType()) + "[]";
+      case DECLARED -> TypesUtils.getQualifiedName((DeclaredType) type);
+      default -> TypesUtils.simpleTypeName(type);
+    };
   }
 
   /**
