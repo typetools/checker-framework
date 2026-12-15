@@ -1,4 +1,3 @@
-\iffalse % Remove this conditional when the Delegation Checker is added.
 \chapterAndLabel{Delegation Checker}{delegation-checker}
 
 The Delegation Checker verifies that a class that is written as a
@@ -67,7 +66,6 @@ The Delegation Checker uses the following declaration annotations:
   the class that declares it:  each implementation of an overriding method
   calls the same method on
   the field.  A class can have at most one \<@Delegate> field.
-\iffalse % Remove this conditional when the Delegation Checker checks @InheritableByDelegator.
 \item[\refqualclass{common/delegation/qual}{InheritableByDelegator}]
   is written on a method.  It indicates that the method's implementation is
   correct for a delegator that inherits it, so a delegator need not
@@ -82,7 +80,6 @@ The Delegation Checker uses the following declaration annotations:
     return size() == 0;
   }
 \end{Verbatim}
-\fi
 \end{description}
 
 
@@ -107,7 +104,6 @@ Checker enforces the following rules.
     refuse to support an operation rather than delegating it.
   \end{itemize}
   Otherwise, the checker issues an \<invalid.delegate> warning.
-\iffalse % Remove this conditional when the Delegation Checker checks @InheritableByDelegator.
 \item
   The class overrides every concrete method that it would otherwise
   inherit from a supertype, except methods that are annotated
@@ -117,15 +113,22 @@ Checker enforces the following rules.
   reads the receiver's fields, which hold the delegator's own state rather
   than the delegate's.  The class need not override a method that it
   cannot override (a final or static method), a default method of an
-  interface (which cannot read instance fields), or a method of \<Object>
-  (which has no fields).
-\fi
+  interface, or a method of \<Object> (which has no fields).  A default
+  method usually does not read instance fields, but the checker does not
+  verify that:  a default method could cast \<this> to an implementing
+  class and read that object's fields.
+
+  The checker recognizes \<@InheritableByDelegator> on a library method,
+  such as a method of the JDK, only if the library's class files contain that
+  annotation; the checker does not read stub files.  A delegator must
+  override each other inherited concrete library method, except a final
+  or static method, a default method, or a method of \<Object>, or the
+  programmer must suppress the \<delegator.must.override> warning.
 \end{itemize}
 
 A class with no field annotated \<@Delegate> is not a delegator, so the
 Delegation Checker does not apply the above rules to it.
 
-\iffalse % Remove this conditional when the Delegation Checker checks @InheritableByDelegator.
 In every class, the Delegation Checker verifies each method that is
 annotated \<@InheritableByDelegator>:  the method uses its receiver only as
 the receiver of a call to a method that is overridable or that is itself
@@ -134,8 +137,12 @@ read a field, call a private or final method, call a method on \<super>, or
 pass \<this> as an argument.  Otherwise, the checker issues an
 \<invalid.inheritable.by.delegator> warning.  A package-private method is
 treated as not overridable, because a delegator in a different package
-cannot override it.
-\fi
+cannot override it.  The checker issues the warning for every native
+method that is annotated \<@InheritableByDelegator>, because it cannot see
+how a native method uses its receiver.  The checker verifies only methods
+whose source code it checks.  It trusts the \<@InheritableByDelegator>
+annotation on a method that was compiled separately, such as a method of a
+library or of a superclass that is not checked in the same compilation.
 
 
 \sectionAndLabel{Example}{delegation-checker-example}
@@ -145,6 +152,9 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import org.checkerframework.common.delegation.qual.Delegate;
 
+// Warning: MyMap does not override methods such as containsKey() and put(),
+// whose inherited implementations read IdentityHashMap's fields, which hold
+// MyMap's own state rather than the delegate's.
 public class MyMap<K, V> extends IdentityHashMap<K, V> {
 
   @Delegate private final IdentityHashMap<K, V> map;
@@ -176,10 +186,9 @@ public class MyMap<K, V> extends IdentityHashMap<K, V> {
   }
 }
 \end{Verbatim}
-\fi
 
 
 % LocalWords:  delegator delegators MyEnumeration hasMoreElements nextElement
 % LocalWords:  InheritableByDelegator IdentityHashMap MyMap containsKey
 % LocalWords:  UnsupportedOperationException putAll NullnessChecker
-% LocalWords:  DelegationChecker
+% LocalWords:  DelegationChecker overridable

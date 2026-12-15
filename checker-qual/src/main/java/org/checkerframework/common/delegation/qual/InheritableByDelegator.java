@@ -56,13 +56,23 @@ import java.lang.annotation.Target;
  * because the inherited implementation of {@code size()} would read the delegator's own, empty,
  * {@code elements} field.
  *
- * <p>The method's body should use its receiver only as the receiver of calls to methods that are
- * overridable or are themselves annotated with {@code InheritableByDelegator}. The Delegation
- * Checker does not yet verify this property; it trusts the annotation.
+ * <p>The Delegation Checker verifies each method that is annotated with {@code
+ * InheritableByDelegator}: the method's body uses its receiver only as the receiver of calls to
+ * methods that are overridable or are themselves annotated with {@code InheritableByDelegator}. The
+ * checker issues a warning for every native method that is annotated with {@code
+ * InheritableByDelegator}, because it cannot see how a native method uses its receiver.
+ *
+ * <p>The checker verifies only methods whose source code it checks. It trusts the annotation on a
+ * method that was compiled separately, such as a method of a library or of a superclass that is
+ * not being checked in the same compilation.
  *
  * <p>A delegator need not override a method that is abstract, final, or static, a default method of
- * an interface (which cannot read instance fields), or a method of {@code Object} (which has no
- * fields). Those methods need not be annotated with {@code InheritableByDelegator}.
+ * an interface, or a method of {@code Object} (which has no fields). Those methods need not be
+ * annotated with {@code InheritableByDelegator}. A default method usually does not read instance
+ * fields, but the checker does not verify that: a default method could cast {@code this} to an
+ * implementing class and read that object's fields.
+ *
+ * @checker_framework.manual #delegation-checker Delegation Checker
  */
 @Documented
 @Retention(RetentionPolicy.RUNTIME)
