@@ -2521,17 +2521,16 @@ final class IgnoredAnnotations {
       Types types) {
     Direction intoBound =
         Direction.toBoundOf(
-            superPart instanceof AnnotatedWildcardType wildcard ? wildcard : null,
-            Direction.EQUAL);
+            superPart instanceof AnnotatedWildcardType wildcard ? wildcard : null, Direction.EQUAL);
     return occurrencesMatch(pattern, superPart, intoBound, sub, test, visitedWildcards, types);
   }
 
   /**
    * Returns true if {@link #allCorrespondingPositionsMatch} holds for each type argument of the
    * subclass and each position of {@code superPart} at which {@code pattern} uses the subclass's
-   * type parameter for that argument; see {@link #occurrencesMatch(TypeMirror,
-   * AnnotatedTypeMirror, SubclassArguments, PositionTest, Map, Types)}, which passes {@code
-   * superPart}'s own direction (see {@link Direction#toBoundOf}) as {@code intoBound}.
+   * type parameter for that argument; see {@link #occurrencesMatch(TypeMirror, AnnotatedTypeMirror,
+   * SubclassArguments, PositionTest, Map, Types)}, which passes {@code superPart}'s own direction
+   * (see {@link Direction#toBoundOf}) as {@code intoBound}.
    *
    * <p>{@code intoBound} is the direction in which the type hierarchy compares the type that {@code
    * pattern} describes with the bound of {@code superPart}, if {@code superPart} is a wildcard. It
@@ -2647,13 +2646,7 @@ final class IgnoredAnnotations {
             && intoBound != Direction.EQUAL
             && test.arrayComponentsAreCovariant()) {
           return covariantComponentOccurrencesMatch(
-              patternComponent,
-              partComponent,
-              intoBound,
-              sub,
-              test,
-              visitedWildcards,
-              types);
+              patternComponent, partComponent, intoBound, sub, test, visitedWildcards, types);
         }
         return occurrencesMatch(
             patternComponent, partComponent, sub, test, visitedWildcards, types);
