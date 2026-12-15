@@ -100,12 +100,11 @@ public class InferInvariantArrayComponent {
     throw new RuntimeException();
   }
 
-  // The qualifiers that differ are those of a type argument that is not a wildcard and contains no
-  // inference variable.  The subtype constraint between the component types does not compare them,
-  // so inference must compare them in both directions.
+  // The qualifiers that differ are those of a type argument that contains no inference variable, so
+  // inference succeeds and the type-checker reports the mismatch.
   static void concreteTypeArgument() {
     Map<@Nullable String, String>[] a1 = mapArrOf("x");
-    // :: error: (assignment) :: error: (type.arguments.not.inferred)
+    // :: error: (assignment)
     Map<@NonNull String, String>[] a2 = mapArrOf("x");
   }
 
@@ -135,15 +134,27 @@ public class InferInvariantArrayComponent {
     throw new RuntimeException();
   }
 
+  static <H extends @Nullable Object> void takePairs(Pair<String, ? extends H>[] a, H h) {}
+
+  static <J extends @Nullable Object> void takeNullablePairs(
+      NullablePair<String, ? extends J>[] a, J j) {}
+
   // The type hierarchy compares the captured upper bounds of wildcards.  Capture conversion
   // combines a wildcard's upper bound with the declared bound of the type parameter by greatest
   // lower bound, so inference compares those combinations.
-  static void wildcardBoundDeclaredBound() {
+  static void wildcardBoundDeclaredBound(
+      Pair<String, ? extends @NonNull Object>[] pairs,
+      NullablePair<String, ? extends @NonNull Object>[] nullablePairs,
+      @Nullable Object o) {
     // Both captured upper bounds are @NonNull, because D's declared bound is @NonNull.
     Pair<String, ? extends @Nullable Object>[] a1 = pairArrOf("x");
     // The captured upper bounds differ, because D's declared bound is @Nullable.
-    // :: error: (assignment) :: error: (type.arguments.not.inferred)
+    // :: error: (assignment)
     NullablePair<String, ? extends @Nullable Object>[] a2 = nullablePairArrOf("x");
+    // H = @Nullable Object.  Both captured upper bounds are @NonNull.
+    takePairs(pairs, o);
+    // :: error: (type.arguments.not.inferred)
+    takeNullablePairs(nullablePairs, o);
   }
 
   // The argument's component type is a type variable without a primary annotation.  No U is valid:
@@ -152,5 +163,35 @@ public class InferInvariantArrayComponent {
     sameComponent(es, e);
     // :: error: (type.arguments.not.inferred)
     sameComponent(es, ne);
+  }
+
+  // The variable is the component type of the supertype.
+  static void variableInSupertype(@NonNull String[] arr, @NonNull String s, @Nullable String ns) {
+    sameComponent(arr, s);
+    // :: error: (type.arguments.not.inferred)
+    sameComponent(arr, ns);
+  }
+
+  static <Q extends @Nullable Object> void nullableLists(@Nullable List<Q>[] a, Q q) {}
+
+  static <Q extends @Nullable Object> void nonNullLists(@NonNull List<Q>[] a, Q q) {}
+
+  static <K extends @Nullable Object> void nullableValues(Map<K, @Nullable String>[] a) {}
+
+  // The qualifiers that differ are not those of an inference variable.  Inference succeeds, so the
+  // type-checker reports the mismatch and also checks the other arguments.
+  static void concreteQualifiers(
+      @NonNull List<String>[] arr,
+      @Nullable List<String>[] narr,
+      Map<String, @NonNull String>[] maps,
+      @Nullable Object o) {
+    // :: error: (argument)
+    nullableLists(arr, "x");
+    // :: error: (argument)
+    nullableValues(maps);
+    // :: error: (argument) :: error: (dereference.of.nullable)
+    nullableLists(arr, o.toString());
+    // :: error: (argument)
+    nonNullLists(narr, "x");
   }
 }
