@@ -1174,7 +1174,11 @@ public class CollectionOwnershipAnnotatedTypeFactory
         }
       }
 
-      if (isResourceCollection(returnType.getUnderlyingType()) && isMissingAnnotation(returnType)) {
+      if (isMissingAnnotation(returnType)
+          && (isResourceCollection(returnType.getUnderlyingType())
+              || (ResourceLeakUtils.isCollection(returnType.getUnderlyingType(), processingEnv)
+                  && isResourceCollectionAnnotated(
+                      mcAtf.getAnnotatedType(t.getElement()).getReturnType())))) {
         returnType.replaceAnnotation(
             t.getElement().getKind() == ElementKind.CONSTRUCTOR
                 ? OWNINGCOLLECTIONWITHOUTOBLIGATION
@@ -1244,7 +1248,10 @@ public class CollectionOwnershipAnnotatedTypeFactory
    *
    * <p>Also makes the return type bottom if, at this call, it is not a resource collection. For
    * example, {@link Iterable#iterator()} returns {@code @NotOwningCollection}, but {@code
-   * stringList.iterator()} returns bottom: an {@code Iterator<String>} never holds resources.
+   * stringList.iterator()} returns bottom: an {@code Iterator<String>} never holds resources. The
+   * must-call type of the result at this call, which includes the type annotations of a stub file,
+   * determines whether it is a resource collection: a stub file can declare a method that returns
+   * {@code List<Token>} to return {@code List<@MustCall("close") Token>}.
    */
   @Override
   protected ParameterizedExecutableType methodFromUse(
@@ -1256,10 +1263,28 @@ public class CollectionOwnershipAnnotatedTypeFactory
         super.methodFromUse(tree, methodElt, receiverType, inferTypeArgs);
     AnnotatedTypeMirror returnType = result.executableType().getReturnType();
     if (returnType.getKind() == TypeKind.DECLARED
-        && !isResourceCollection(returnType.getUnderlyingType())) {
+        && !isResourceCollection(returnType.getUnderlyingType())
+        && !(tree instanceof MethodInvocationTree invocation
+            && ResourceLeakUtils.isCollection(returnType.getUnderlyingType(), processingEnv)
+            && isResourceCollectionAnnotated(
+                mcAtf.methodFromUse(invocation).executableType().getReturnType()))) {
       returnType.replaceAnnotation(BOTTOM);
     }
     return result;
+  }
+
+  /**
+   * Returns true if {@code mustCallType} is a resource collection: a collection whose element type
+   * has a non-empty or unknown {@code MustCall} type. Unlike {@link
+   * #isResourceCollection(TypeMirror)}, this method reads the must-call type of the elements from
+   * the annotated type, which includes the type annotations of a stub file.
+   *
+   * @param mustCallType a type from the Must Call type factory
+   * @return true if {@code mustCallType} is a resource collection
+   */
+  private boolean isResourceCollectionAnnotated(AnnotatedTypeMirror mustCallType) {
+    List<String> mcValues = getMustCallValuesOfElements(mustCallType);
+    return mcValues != null && !mcValues.isEmpty();
   }
 
   /**
