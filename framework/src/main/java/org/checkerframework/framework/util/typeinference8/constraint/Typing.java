@@ -7,18 +7,23 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
+import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.util.typeinference8.types.AbstractQualifier;
 import org.checkerframework.framework.util.typeinference8.types.AbstractType;
 import org.checkerframework.framework.util.typeinference8.types.InferenceType;
 import org.checkerframework.framework.util.typeinference8.types.ProperType;
+import org.checkerframework.framework.util.typeinference8.types.Qualifier;
 import org.checkerframework.framework.util.typeinference8.types.UseOfVariable;
 import org.checkerframework.framework.util.typeinference8.types.Variable;
 import org.checkerframework.framework.util.typeinference8.types.VariableBounds;
 import org.checkerframework.framework.util.typeinference8.types.VariableBounds.BoundKind;
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext;
+import org.checkerframework.javacutil.AnnotationMirrorMap;
+import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TypesUtils;
 
@@ -297,7 +302,14 @@ public class Typing extends TypeConstraint {
       // looking at the type arguments that capture conversion would have changed.
       AbstractType capturedS =
           !T.isRaw() && S.isProper() && S.isWildcardParameterizedType() ? S.capture(context) : S;
-      AbstractType sAsSuper = capturedS.asSuper(T.getJavaType());
+      // If S is, or has as its upper bound, an intersection type, then several of its bounds can
+      // be subtypes of the class of T.  They give the same Java type but can differ in their
+      // annotations, and S is a subtype of T if any of them is.  So prefer a bound that agrees
+      // with the proper type arguments of T over the first such bound, which javac uses.
+      AbstractType sAsSuper = T.isRaw() ? null : capturedS.asSuperThroughAgreeingBound(T);
+      if (sAsSuper == null) {
+        sAsSuper = capturedS.asSuper(T.getJavaType());
+      }
       if (sAsSuper == null) {
         return ConstraintSet.FALSE;
       } else if (sAsSuper.isRaw() || T.isRaw()) {
@@ -389,9 +401,11 @@ public class Typing extends TypeConstraint {
    *
    * <p>This method adds no bound from a component type that ignores annotations.
    *
-   * <p>For multidimensional arrays, it does the same at each pair of corresponding component types
-   * that are themselves arrays: for example, if the origin of {@code S} is {@code B[][]}, then it
-   * adds the qualifiers of the innermost component type of {@code T} as a lower bound of {@code B}.
+   * <p>This method does the same for corresponding component types of the component types, at each
+   * level of nesting, as {@link #reduceSubtypeArray} does when it recurs on a component subtype
+   * constraint: for example, if the origin of {@code S} is {@code B[][]}, then it adds the
+   * qualifiers of the innermost component type of {@code T} as a lower bound of {@code B}. It does
+   * not descend into a component type whose annotations are ignored.
    *
    * <p>An instantiation that ignores annotations, such as the one that the use {@code Box<@NonNull
    * B>} gives a variable B, can make an array type such as {@code B[]} proper before this
@@ -402,9 +416,7 @@ public class Typing extends TypeConstraint {
    * @param context the context
    */
   private void addQualifierBoundsOfIgnoredComponents(Java8InferenceContext context) {
-    if (S.getTypeKind() != TypeKind.ARRAY
-        || T.getTypeKind() != TypeKind.ARRAY
-        || !context.typeFactory.getChecker().hasOption("invariantArrays")) {
+    if (!context.typeFactory.getChecker().hasOption("invariantArrays")) {
       return;
     }
     // The type hierarchy compares the component types of the arrays for equality, and so, for a
@@ -445,10 +457,17 @@ public class Typing extends TypeConstraint {
                 BoundKind.UPPER,
                 AbstractQualifier.removeUnsolvedPolymorphic(sComponentType.getQualifiers()));
       }
+      // Do not descend into a component type whose annotations are ignored.
+      if (sComponentType.ignoreAnnotations
+          || tComponentType.ignoreAnnotations
+          || !sComponentType.isProper()
+          || !tComponentType.isProper()) {
+        return;
+      }
       s = sComponentType;
       t = tComponentType;
-      sOrigin = sOriginComponent;
-      tOrigin = tOriginComponent;
+      sOrigin = sOriginComponent != null ? sOriginComponent : sComponentType.getOrigin();
+      tOrigin = tOriginComponent != null ? tOriginComponent : tComponentType.getOrigin();
     }
   }
 
@@ -483,7 +502,7 @@ public class Typing extends TypeConstraint {
       }
       ConstraintSet constraintSet = new ConstraintSet();
       constraintSet.add(componentSubtype);
-      addInvariantQualifierConstraints(constraintSet, sComponentType, tComponentType);
+      addInvariantQualifierConstraints(constraintSet, sComponentType, tComponentType, context);
       return constraintSet;
     }
   }
@@ -492,23 +511,35 @@ public class Typing extends TypeConstraint {
    * Adds constraints and qualifier bounds that require the qualifiers of {@code sup} to be subtypes
    * of those of {@code sub} at each corresponding position: at the types themselves and,
    * recursively, at corresponding array component types, type arguments, and wildcard upper bounds.
-   * It relates no wildcard lower bounds, which the type hierarchy's equality check ignores.
    * Together with the subtype constraint {@code sub <: sup}, which relates the qualifiers in the
-   * other direction, this requires the qualifiers at each position to be equal.
+   * other direction, this requires the qualifiers at each position to be equal. This method does
+   * not relate the lower bounds of wildcards, because the type hierarchy does not compare them when
+   * it compares two types for equality. Nor does it relate the type arguments within the upper
+   * bounds of wildcards, because the type hierarchy compares the erasures of those bounds.
    *
-   * <p>At each position, this method adds to {@code set} a {@link Kind#QUALIFIER_SUBTYPE}
-   * constraint from each qualifier of {@code sup} to each qualifier of {@code sub} in the same
-   * hierarchy. If {@code sub} is a use of a variable without a primary annotation, this method adds
-   * the qualifiers of {@code sup} to its variable as a lower qualifier bound; if {@code sup} is
-   * one, this method adds the qualifiers of {@code sub} to its variable as an upper qualifier
-   * bound. This method adds nothing at a position whose annotations inference ignores (see {@link
-   * AbstractType#ignoreAnnotations} and {@link #mightHaveIgnoredPositions}), nor within such a
-   * position.
+   * <p>At each position where neither type is a use of a variable, this method adds to {@code set}
+   * a {@link Kind#QUALIFIER_SUBTYPE} constraint from each qualifier of {@code sup} to each
+   * qualifier of {@code sub} in the same hierarchy. If {@code sub} is a use of a variable, this
+   * method adds the qualifiers of {@code sup} to its variable as a lower qualifier bound; if {@code
+   * sup} is one, this method adds the qualifiers of {@code sub} to its variable as an upper
+   * qualifier bound. Each such bound is added only in the hierarchies in which the use has no
+   * primary annotation (see {@link UseOfVariable#addQualifierBound}). This method otherwise ignores
+   * the primary annotation of a use of a variable, as the subtype constraint {@code sub <: sup}
+   * does (see {@link UseOfVariable#addBound}). This method adds nothing at a position whose
+   * annotations inference ignores (see {@link AbstractType#ignoreAnnotations} and {@link
+   * #mightHaveIgnoredPositions}), nor within such a position.
    *
    * <p>Relating qualifiers does not relate Java types, so this method never makes inference fail on
    * Java types that javac accepts. A constraint between Java types, by contrast, would: a
    * constraint {@code sup <: sub} reduces to false when the Java type of {@code sup} is a strict
    * supertype of that of {@code sub}, as {@code Number} is of {@code Integer}.
+   *
+   * <p>Within a type argument that is not a wildcard, the subtype constraint {@code sub <: sup}
+   * does not relate the qualifiers at a position where neither type is a use of a variable: it
+   * reduces to a {@link Kind#TYPE_EQUALITY} constraint between the type arguments, which does not
+   * compare qualifiers (see {@link #qualifiersMustMatch}). At such a position, this method adds a
+   * {@link Kind#QUALIFIER_EQUALITY} constraint rather than a {@link Kind#QUALIFIER_SUBTYPE} one, so
+   * that inference relates the qualifiers in both directions.
    *
    * <p>TODO: A use of a variable without a primary annotation, and a type variable without a
    * primary annotation, have no qualifiers. If one of the two types at a position is such a use and
@@ -518,12 +549,49 @@ public class Typing extends TypeConstraint {
    * as -AinvariantArrays forbids. Fixing this requires a qualifier bound that relates a variable to
    * another variable or to a type variable, rather than to a set of qualifiers.
    *
+   * <p>The type hierarchy compares two wildcards by their captured upper bounds, and capture
+   * conversion takes the greatest lower bound of a wildcard's upper bound and the declared bound of
+   * the corresponding type parameter. So at the upper bounds of two wildcards, this method relates
+   * the greatest lower bounds of their primary qualifiers and those of the declared bound, rather
+   * than the qualifiers as written.
+   *
    * @param set the constraint set to add to
    * @param sub a type whose Java type is a subtype of that of {@code sup}
    * @param sup a type whose Java type is a supertype of that of {@code sub}
+   * @param context the context
    */
   private static void addInvariantQualifierConstraints(
-      ConstraintSet set, AbstractType sub, AbstractType sup) {
+      ConstraintSet set, AbstractType sub, AbstractType sup, Java8InferenceContext context) {
+    addInvariantQualifierConstraints(set, sub, sup, false, false, Collections.emptySet(), context);
+  }
+
+  /**
+   * Adds constraints and qualifier bounds that require the qualifiers of {@code sup} to be subtypes
+   * of those of {@code sub}; see {@link #addInvariantQualifierConstraints(ConstraintSet,
+   * AbstractType, AbstractType, Java8InferenceContext)}.
+   *
+   * @param set the constraint set to add to
+   * @param sub a type whose Java type is a subtype of that of {@code sup}
+   * @param sup a type whose Java type is a supertype of that of {@code sub}
+   * @param erased true if the type hierarchy compares the erasures of {@code sub} and {@code sup},
+   *     so that only their primary qualifiers and those of their array component types matter
+   * @param inTypeArgument true if {@code sub} and {@code sup} are within a type argument that is
+   *     not a wildcard, so that the subtype constraint {@code sub <: sup} does not relate their
+   *     qualifiers in either direction
+   * @param declaredBound if {@code sub} and {@code sup} are the upper bounds of two wildcards, the
+   *     primary qualifiers of the declared bound of the corresponding type parameter, with which
+   *     capture conversion combines their primary qualifiers by greatest lower bound; otherwise,
+   *     the empty set
+   * @param context the context
+   */
+  private static void addInvariantQualifierConstraints(
+      ConstraintSet set,
+      AbstractType sub,
+      AbstractType sup,
+      boolean erased,
+      boolean inTypeArgument,
+      Set<? extends AbstractQualifier> declaredBound,
+      Java8InferenceContext context) {
     if (sub.ignoreAnnotations
         || sup.ignoreAnnotations
         || mightHaveIgnoredPositions(sub)
@@ -535,24 +603,44 @@ public class Typing extends TypeConstraint {
     Set<? extends AbstractQualifier> supQualifiers =
         AbstractQualifier.removeUnsolvedPolymorphic(sup.getQualifiers());
     if (sub.isUseOfVariable()) {
-      ((UseOfVariable) sub).addQualifierBound(BoundKind.LOWER, supQualifiers);
+      // The requirement glb(supQualifiers, declaredBound) <: glb(sub, declaredBound) holds if
+      // glb(supQualifiers, declaredBound) <: sub.
+      ((UseOfVariable) sub)
+          .addQualifierBound(
+              BoundKind.LOWER, glbWithDeclaredBound(supQualifiers, declaredBound, context));
     }
     if (sup.isUseOfVariable()) {
-      ((UseOfVariable) sup).addQualifierBound(BoundKind.UPPER, subQualifiers);
+      // The requirement glb(sup, declaredBound) <: glb(subQualifiers, declaredBound) holds whatever
+      // sup is, in a hierarchy where declaredBound <: subQualifiers.  Otherwise, sup <:
+      // subQualifiers suffices.
+      ((UseOfVariable) sup)
+          .addQualifierBound(
+              BoundKind.UPPER, removeAboveDeclaredBound(subQualifiers, declaredBound, context));
     }
-    QualifierTyping.addQualifierConstraints(
-        set, supQualifiers, subQualifiers, Kind.QUALIFIER_SUBTYPE);
-
     if (sub.isUseOfVariable() || sup.isUseOfVariable()) {
       return;
     }
+    QualifierTyping.addQualifierConstraints(
+        set,
+        glbWithDeclaredBound(supQualifiers, declaredBound, context),
+        glbWithDeclaredBound(subQualifiers, declaredBound, context),
+        inTypeArgument ? Kind.QUALIFIER_EQUALITY : Kind.QUALIFIER_SUBTYPE);
+
     AbstractType subComponentType = sub.getComponentType();
     AbstractType supComponentType = sup.getComponentType();
     if (subComponentType != null && supComponentType != null) {
-      addInvariantQualifierConstraints(set, subComponentType, supComponentType);
+      addInvariantQualifierConstraints(
+          set,
+          subComponentType,
+          supComponentType,
+          erased,
+          inTypeArgument,
+          Collections.emptySet(),
+          context);
       return;
     }
-    if (sup.getTypeKind() != TypeKind.DECLARED
+    if (erased
+        || sup.getTypeKind() != TypeKind.DECLARED
         || sub.getTypeKind() != TypeKind.DECLARED
         || !sup.isParameterizedType()
         || sup.isRaw()) {
@@ -567,29 +655,136 @@ public class Typing extends TypeConstraint {
     if (subTypeArgs == null || supTypeArgs == null || subTypeArgs.size() != supTypeArgs.size()) {
       return;
     }
+    List<ProperType> typeParameterBounds = sup.getTypeParameterBounds();
     for (int i = 0; i < supTypeArgs.size(); i++) {
       AbstractType subArg = subTypeArgs.get(i);
       AbstractType supArg = supTypeArgs.get(i);
       boolean subIsWildcard = subArg.getTypeKind() == TypeKind.WILDCARD;
       boolean supIsWildcard = supArg.getTypeKind() == TypeKind.WILDCARD;
       if (!subIsWildcard && !supIsWildcard) {
-        addInvariantQualifierConstraints(set, subArg, supArg);
+        addInvariantQualifierConstraints(
+            set, subArg, supArg, false, true, Collections.emptySet(), context);
       } else if (subIsWildcard
           && supIsWildcard
           && !subArg.isLowerBoundedWildcard()
           && !supArg.isLowerBoundedWildcard()) {
-        // Relate only upper bounds.  The type hierarchy's equality check compares two wildcard
-        // type arguments through their captured upper bounds (see
-        // StructuralEqualityComparer#visitDeclared_Declared), so it ignores a difference between
-        // their lower bounds.
+        // The type hierarchy compares two wildcards for equality by the erasures of their captured
+        // upper bounds (see StructuralEqualityComparer#visitDeclared_Declared).  The captured upper
+        // bound of a lower-bounded wildcard is the bound of its type parameter, so the hierarchy
+        // ignores the lower bounds of wildcards, and so does this method.  Erasure removes the type
+        // arguments of the upper bounds, so this method does not relate them.  Capture conversion
+        // combines each upper bound with the declared bound of the type parameter by greatest lower
+        // bound, so this method relates the combinations rather than the bounds as written.
+        Set<? extends AbstractQualifier> typeParameterBound =
+            typeParameterBounds == null || typeParameterBounds.size() != supTypeArgs.size()
+                ? Collections.emptySet()
+                : AbstractQualifier.removeUnsolvedPolymorphic(
+                    typeParameterBounds.get(i).getQualifiers());
         addInvariantQualifierConstraints(
-            set, subArg.getWildcardUpperBound(), supArg.getWildcardUpperBound());
+            set,
+            subArg.getWildcardUpperBound(),
+            supArg.getWildcardUpperBound(),
+            true,
+            inTypeArgument,
+            typeParameterBound,
+            context);
       }
     }
   }
 
   /**
-   * Returns true if {@code type} is a proper type that was made by applying at least one
+   * Returns the declared-bound qualifier in the same hierarchy as {@code qual}, if both it and
+   * {@code qual} are concrete qualifiers rather than qualifier variables; otherwise returns null.
+   *
+   * @param qual a qualifier
+   * @param declaredBound the primary qualifiers of a declared bound of a type parameter
+   * @return the annotation of the qualifier in {@code declaredBound} in the same hierarchy as
+   *     {@code qual}, or null if there is none or if either is not a concrete qualifier
+   */
+  private static @Nullable AnnotationMirror declaredBoundAnnotation(
+      AbstractQualifier qual, Set<? extends AbstractQualifier> declaredBound) {
+    if (!(qual instanceof Qualifier)) {
+      return null;
+    }
+    for (AbstractQualifier d : declaredBound) {
+      if (d instanceof Qualifier dQual && d.sameHierarchy(qual)) {
+        return dQual.getAnnotation();
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns the qualifiers that result from combining each qualifier in {@code quals} with the
+   * qualifier in {@code declaredBound} in the same hierarchy by greatest lower bound, as capture
+   * conversion does to the upper bound of a wildcard. A qualifier that is a qualifier variable, or
+   * that has no counterpart in {@code declaredBound}, is returned unchanged.
+   *
+   * @param quals a set of qualifiers
+   * @param declaredBound the primary qualifiers of a declared bound of a type parameter, or the
+   *     empty set
+   * @param context the context
+   * @return the greatest lower bounds of {@code quals} and {@code declaredBound}
+   */
+  private static Set<? extends AbstractQualifier> glbWithDeclaredBound(
+      Set<? extends AbstractQualifier> quals,
+      Set<? extends AbstractQualifier> declaredBound,
+      Java8InferenceContext context) {
+    if (declaredBound.isEmpty()) {
+      return quals;
+    }
+    QualifierHierarchy qualHierarchy = context.typeFactory.getQualifierHierarchy();
+    Set<AbstractQualifier> result = new LinkedHashSet<>();
+    AnnotationMirrorSet glbs = new AnnotationMirrorSet();
+    for (AbstractQualifier qual : quals) {
+      AnnotationMirror boundAnno = declaredBoundAnnotation(qual, declaredBound);
+      if (boundAnno == null) {
+        result.add(qual);
+      } else {
+        AnnotationMirror glb =
+            qualHierarchy.greatestLowerBoundQualifiersOnly(
+                ((Qualifier) qual).getAnnotation(), boundAnno);
+        assert glb != null : "@AssumeAssertion(nullness): the qualifiers are in the same hierarchy";
+        glbs.add(glb);
+      }
+    }
+    result.addAll(AbstractQualifier.create(glbs, new AnnotationMirrorMap<>(), context));
+    return result;
+  }
+
+  /**
+   * Returns the qualifiers in {@code quals} other than each one that is a supertype of the
+   * qualifier in {@code declaredBound} in the same hierarchy. The greatest lower bound of such a
+   * qualifier and the declared bound is the declared bound itself.
+   *
+   * @param quals a set of qualifiers
+   * @param declaredBound the primary qualifiers of a declared bound of a type parameter, or the
+   *     empty set
+   * @param context the context
+   * @return the qualifiers in {@code quals} that are not supertypes of the declared bound
+   */
+  private static Set<? extends AbstractQualifier> removeAboveDeclaredBound(
+      Set<? extends AbstractQualifier> quals,
+      Set<? extends AbstractQualifier> declaredBound,
+      Java8InferenceContext context) {
+    if (declaredBound.isEmpty()) {
+      return quals;
+    }
+    QualifierHierarchy qualHierarchy = context.typeFactory.getQualifierHierarchy();
+    Set<AbstractQualifier> result = new LinkedHashSet<>();
+    for (AbstractQualifier qual : quals) {
+      AnnotationMirror boundAnno = declaredBoundAnnotation(qual, declaredBound);
+      if (boundAnno == null
+          || !qualHierarchy.isSubtypeQualifiersOnly(
+              boundAnno, ((Qualifier) qual).getAnnotation())) {
+        result.add(qual);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if {@code type} is a proper type that inference made by applying at least one
    * instantiation that ignores annotations (see {@link ProperType#getOriginInferenceVariables}).
    * Inference ignores the annotations at some positions of such a type, such as a type argument
    * that replaced a use of a variable.

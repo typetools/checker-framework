@@ -51,12 +51,12 @@ public class WildcardBoundOfIgnoredPosition {
     throw new RuntimeException();
   }
 
-  // Each wildcard bound is nested in two lower bounds, which reverse the direction twice, so each
-  // constrains the ignored position to be below it.
-  static class NestedSuperTwoWrap<A extends @Nullable Object>
+  // Each wildcard bound is a lower bound nested in a lower bound, which reverses the comparison
+  // twice, so each constrains the ignored position from above.
+  static class TwoSuperWrap<A extends @Nullable Object>
       extends Two<List<? super List<? super A>>, List<? super List<? super A>>> {}
 
-  static <A extends @Nullable Object> List<NestedSuperTwoWrap<A>> mkNestedSuperTwo(
+  static <A extends @Nullable Object> List<TwoSuperWrap<A>> mkTwoSuper(
       Box<@Nullable A> b, A other) {
     throw new RuntimeException();
   }
@@ -131,7 +131,7 @@ public class WildcardBoundOfIgnoredPosition {
                 Two<
                     ? extends List<? super List<? super @NonNull U>>,
                     ? extends List<? super List<? super @Nullable U>>>>
-        r1 = id(mkNestedSuperTwo(nullableU, nn));
+        r1 = id(mkTwoSuper(nullableU, nn));
   }
 
   static <U extends @Nullable Object> void directionOfArrayWildcardBounds(
