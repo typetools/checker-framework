@@ -364,6 +364,14 @@ public class ReassignReceiverInArgument {
     requiresA(h.f);
   }
 
+  void reassignFieldArgumentWithFieldPostcondition(Holder h, Ensurer s) {
+    // The postcondition is about this.f, which describes h.f when b() returns, after the
+    // assignment to h.f.  It does not refer to the first argument, whose value is the original h.f,
+    // even though that argument is the same expression.
+    h.b(h.f, h.f = s, null);
+    requiresA(h.f);
+  }
+
   void reassignReceiverWithFieldPostcondition(Holder h, Holder k, Ensurer s) {
     // The postcondition describes the f field of the original h, not of k.
     h.b(h = k);
@@ -380,6 +388,25 @@ public class ReassignReceiverInArgument {
 
   static class Box2 {
     Ensurer f;
+  }
+
+  static class StaticHolder {
+    static Ensurer f;
+  }
+
+  @SuppressWarnings("static") // static field accessed through an instance
+  void reassignStaticFieldArgumentWithPostcondition(StaticHolder h, Ensurer s) {
+    // The postcondition describes the original h.f, which is StaticHolder.f, not s.
+    ensureA(h.f, h.f = s);
+    // :: error: [argument]
+    requiresA(h.f);
+  }
+
+  void reassignStaticFieldArgumentWithPostconditionQualified(Ensurer s) {
+    // The postcondition describes the original StaticHolder.f, not s.
+    ensureA(StaticHolder.f, StaticHolder.f = s);
+    // :: error: [argument]
+    requiresA(StaticHolder.f);
   }
 
   void annotatedCastInArgument(Req r, Object o) {

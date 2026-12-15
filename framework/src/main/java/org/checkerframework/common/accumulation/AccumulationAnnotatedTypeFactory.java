@@ -1311,9 +1311,9 @@ public abstract class AccumulationAnnotatedTypeFactory
    * disjunction, so neither would be a subtype of the result.
    *
    * <p>The result is also {@code "true"} if {@link #isPredicateSubtype} does not consider each
-   * predicate a subtype of their disjunction, because a predicate contains an unsatisfiable operand,
-   * such as {@code "a && !a"} or {@code "!true"}. Otherwise, the result would not be an upper
-   * bound, and repeated joins with such a predicate, as at the head of a loop, would create
+   * predicate a subtype of their disjunction, because a predicate contains an unsatisfiable
+   * operand, such as {@code "a && !a"} or {@code "!true"}. Otherwise, the result would not be an
+   * upper bound, and repeated joins with such a predicate, as at the head of a loop, would create
    * ever-larger disjunctions.
    *
    * @param p1 a non-empty predicate

@@ -2338,8 +2338,8 @@ public class MustCallConsistencyAnalyzer {
    * Returns true if the code at the leaf of {@code path} runs only while the innermost enclosing
    * method runs. That is the case if no lambda and no named class lies between the leaf and that
    * method. A lambda body can run after the method returns, and so can an initializer of a local
-   * class that the method declares, since code can instantiate the local class later, as through
-   * a constructor reference {@code Local::new}. A program instantiates an anonymous class where it
+   * class that the method declares, since code can instantiate the local class later, as through a
+   * constructor reference {@code Local::new}. A program instantiates an anonymous class where it
    * declares the class, so the initializers of an anonymous class run while the method runs.
    *
    * @param path a path

@@ -336,7 +336,8 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
         // facts from the store, which is conservative.
         continue;
       }
-      if (postconditionExpressionMightHaveBeenReassigned(e, node.getTree())) {
+      if (postconditionExpressionMightHaveBeenReassigned(
+          e, postcond.expression(), node.getTree())) {
         continue;
       }
 
