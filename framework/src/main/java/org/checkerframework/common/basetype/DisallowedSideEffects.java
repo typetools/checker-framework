@@ -1242,6 +1242,45 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
+   * Returns {@code expr}, with the receiver {@code super} of each call {@code super.m(...)}
+   * replaced by {@code this} if {@code thisClass} is final and {@code this.m(...)} invokes the same
+   * method {@code m}. In that case, every instance of {@code thisClass} is an instance of exactly
+   * {@code thisClass}, so the two calls are the same. {@link MethodCall#equals} does not make them
+   * equal, because it does not know the class of {@code this}.
+   *
+   * @param expr an expression in which {@code this} is an instance of {@code thisClass}
+   * @param thisClass the class of {@code this}
+   * @param atypeFactory the type factory
+   * @return {@code expr}, with {@code super} replaced by {@code this} as the receiver of each call
+   *     that invokes the same method either way
+   */
+  /*package-private*/ static JavaExpression superCallsToThisInFinalClass(
+      JavaExpression expr, TypeElement thisClass, AnnotatedTypeFactory atypeFactory) {
+    if (!thisClass.getModifiers().contains(Modifier.FINAL)
+        || !expr.containsOfClass(SuperReference.class)) {
+      return expr;
+    }
+    JavaExpressionConverter converter =
+        new JavaExpressionConverter() {
+          @Override
+          protected JavaExpression visitMethodCall(MethodCall methodCallExpr, Void unused) {
+            MethodCall converted = (MethodCall) super.visitMethodCall(methodCallExpr, unused);
+            ExecutableElement method = converted.getElement();
+            if (converted.getReceiver() instanceof SuperReference
+                && dispatchRepresentative(method, thisClass, atypeFactory).equals(method)) {
+              return new MethodCall(
+                  converted.getType(),
+                  method,
+                  new ThisReference(thisClass.asType()),
+                  converted.getArguments());
+            }
+            return converted;
+          }
+        };
+    return converter.convert(expr);
+  }
+
+  /**
    * Returns true if {@code method} is side-effect-free, as {@link MethodCall#containsAsReceiver}
    * determines it.
    *
