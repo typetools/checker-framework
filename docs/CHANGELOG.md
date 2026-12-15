@@ -10,13 +10,15 @@
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 The `@SideEffectsOnly` check issues `purity.incorrect.sideeffectsonly` at a
-call that modifies a field's value, if the method assigns the field any value
-other than `null`.  The check issues the error even if the method assigns the
-field a new object, including in a field initializer, because the callee might
-modify an object that is reached through the new object, and that object might
-have existed before the call.  For example, in a constructor annotated
-`@SideEffectsOnly("this")`, the checker reports `items.add(1)` if the class
-declares `List<Integer> items = new ArrayList<>();`.
+call that modifies the object that a field refers to, if the method assigns the
+field a value other than `null`.  The check usually issues the error even if
+the method assigns the field a new object, including in a field initializer,
+because the callee might modify an object that is reached through the new
+object, and that object might have existed before the call.  For example, in a
+constructor annotated `@SideEffectsOnly("this")`, the checker reports
+`items.add(1)` if the class declares `List<Integer> items = new ArrayList<>();`.
+The check does not issue the error if the new object is an array of primitives,
+such as `new int[1]`, which refers to no other object.
 
 ### Changes for type system implementers
 
