@@ -3003,8 +3003,148 @@ public class ToIndexFileConverterTest {
       assertNoMethod(jaif, "C", "m(L" + pkgPath + "/C$N$X;)V");
       assertNoMethod(jaif, "C", "q(L" + pkgPath + "/C$N$X;)V");
       assertMethod(jaif, "C", "m(LN/X;)V");
+      assertMethod(jaif, "C", "q(LC/N/X;)V");
       assertMethod(jaif, "C", "n(L" + pkgPath + "/C$N;)V");
       assertNoMethod(jaif, "C$D", "y(L" + pkgPath + "/C$N$X$Y;)V");
+      assertMethod(jaif, "C$D", "y(LY;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * The converter reads neither the annotation targets nor the member types of a class whose name
+   * is a guessed binary name of a member type of a classpath class. The stub class {@code C}
+   * extends the classpath class {@code P}, whose member type {@code N} declares no member type,
+   * and the classpath has unrelated top-level classes {@code P$N$A}, a type-use annotation
+   * interface, and {@code P$N$X}, which declares a member type {@code Y}. The converter must treat
+   * {@code @N.A}, whose targets are unknown, as a declaration annotation, and must not read the
+   * members of {@code P$N$X} as those of the superclass of {@code C.D}.
+   */
+  @Test
+  public void testGuessedClasspathMemberTypeIsNotRead() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.dollarnameguessread";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class P { public static class N {} }"
+              + " @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE)"
+              + " @interface P$N$A {}"
+              + " class P$N$X { public static class Y {} }",
+          "P",
+          "P$N",
+          "P$N$A",
+          "P$N$X",
+          "P$N$X$Y");
+      String[] stubFileLines = {
+        "package " + pkg + ";",
+        "class C extends P {",
+        "  void m(@N.A String s) {}",
+        "  class D extends N.X {",
+        "    void y(Y y) {}",
+        "  }",
+        "}"
+      };
+      AField param =
+          sceneOfStub(stubFileLines)
+              .classes
+              .get(pkg + ".C")
+              .methods
+              .get("m(Ljava/lang/String;)V")
+              .parameters
+              .get(0);
+      Assert.assertNotNull("@N.A was not recorded on the parameter", param.lookup("N.A"));
+      Assert.assertNull("@N.A was recorded on the type", param.type.lookup("N.A"));
+      String jaif = convert(stubFileLines);
+      String pkgPath = pkg.replace('.', '/');
+      assertNoMethod(jaif, "C$D", "y(L" + pkgPath + "/P$N$X$Y;)V");
+      assertMethod(jaif, "C$D", "y(LY;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A member type that a classpath class declares, but that cannot be loaded, is the type that a
+   * name denotes via an import on demand, even though a later import on demand makes available a
+   * type with the same name. Via {@code import p.B.*;}, {@code Map} names the classpath member
+   * type {@code B.Map}, which declares {@code Entry}, which cannot be loaded because its
+   * superclass {@code Missing} is not on the classpath. The converter must resolve {@code
+   * Map.Entry} to {@code B.Map.Entry}, not to {@code java.util.Map.Entry}, which the later {@code
+   * import java.util.*;} makes available.
+   */
+  @Test
+  public void testUnloadableMemberTypeViaOnDemandImportIsNotSuppliedByLaterImport()
+      throws Exception {
+    String pkg = "org.checkerframework.framework.stub.ondemandunloadablemember";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class B { public static class Map { public static class Entry extends Missing {} }"
+              + " }",
+          "B",
+          "B$Map",
+          "B$Map$Entry");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "import " + pkg + ".B.*;",
+              "import java.util.*;",
+              "class C {",
+              "  void m(Map.Entry e) {}",
+              "}");
+      assertNoMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
+      assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/B$Map$Entry;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A private member type that a classpath superclass declares, but that cannot be loaded, is not
+   * inherited, so a member type of the same name that another supertype declares is. The classpath
+   * classes {@code Base} and {@code Base2} each declare a private member type {@code N}, which
+   * cannot be loaded because its superclass {@code Missing} is not on the classpath. Their class
+   * files nonetheless show that {@code N} is private. The stub file declares {@code Base}, without
+   * {@code N}, but not {@code Base2}. Each of {@code C} and {@code D} also implements {@code I},
+   * which declares {@code N}, so {@code N} names {@code I.N} in each.
+   */
+  @Test
+  public void testUnloadablePrivateMemberTypeYieldsToOtherSupertype() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadableprivatemember";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class Base { private static class N extends Missing {} }"
+              + " class Base2 { private static class N extends Missing {} }"
+              + " interface I { class N {} }",
+          "Base",
+          "Base$N",
+          "Base2",
+          "Base2$N",
+          "I",
+          "I$N");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class Base {}",
+              "class C extends Base implements I {",
+              "  void m(N n) {}",
+              "}",
+              "class D extends Base2 implements I {",
+              "  void m(N n) {}",
+              "}");
+      String pkgPath = pkg.replace('.', '/');
+      assertMethod(jaif, "C", "m(L" + pkgPath + "/I$N;)V");
+      assertMethod(jaif, "D", "m(L" + pkgPath + "/I$N;)V");
     } finally {
       deleteRecursively(packageDir);
     }
