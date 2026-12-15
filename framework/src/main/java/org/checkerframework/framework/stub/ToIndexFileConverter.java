@@ -256,6 +256,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       new IdentityHashMap<>();
 
   /**
+   * The type declarations of the stub file for which {@link #classpathClass} found a class file
+   * with the same binary name that cannot be read, such as because its version is too new for this
+   * JVM. Such a type declaration has no usable classpath counterpart, but the class file might
+   * declare member types that the stub file omits, so its member types cannot be determined.
+   */
+  private final Set<TypeDeclaration<?>> unreadableClasspathClasses =
+      Collections.newSetFromMap(new IdentityHashMap<>());
+
+  /**
    * The type declarations of the stub file whose inherited member types are being sought by {@link
    * #inheritedMemberType}. It prevents infinite recursion on a malformed stub file whose
    * inheritance is cyclic.
@@ -1479,7 +1488,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (declared != null) {
       return declared;
     }
-    Class<?> classpathDeclared = classpathDeclaredMemberType(declaration, identifier);
+    // An undetermined result also ends the search, because the classpath class might declare a
+    // member type named `identifier` that hides every inherited one.
+    Object classpathDeclared = classpathDeclaredMemberType(declaration, identifier);
     if (classpathDeclared != null) {
       return classpathDeclared;
     }
@@ -2096,6 +2107,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // The class file cannot be read, such as because its version is too new for this JVM, so
       // the stub declaration has no usable counterpart.
       clazz = null;
+      unreadableClasspathClasses.add(declaration);
     }
     if (clazz != null && !isDeclaredAs(clazz, declaration)) {
       clazz = null;
@@ -2471,19 +2483,31 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param declaration a type declaration in the stub file
    * @param identifier the simple name of a member type
-   * @return the member type named {@code identifier} that the classpath class declares, or null if
-   *     there is none or it cannot be determined
+   * @return the member type named {@code identifier} that the classpath class declares (a {@link
+   *     Class}), null if there is no such classpath class or it declares no such member type, or
+   *     {@link UndeterminedMemberType#INSTANCE} if it cannot be determined, such as because the
+   *     class file of the classpath class or of one of its member types cannot be read
    */
-  private @Nullable Class<?> classpathDeclaredMemberType(
+  private @Nullable Object classpathDeclaredMemberType(
       TypeDeclaration<?> declaration, @Identifier String identifier) {
     Class<?> clazz = classpathClass(declaration);
     if (clazz == null) {
-      return null;
+      // A class file with the binary name of `declaration` that cannot be read might declare a
+      // member type named `identifier`, which would hide every type of the same name that a search
+      // would otherwise find.
+      return unreadableClasspathClasses.contains(declaration)
+          ? UndeterminedMemberType.INSTANCE
+          : null;
     }
     try {
       return declaredMemberType(clazz, identifier);
-    } catch (NoClassDefFoundError | SecurityException e) {
-      return null;
+    } catch (LinkageError | SecurityException e) {
+      // A member type of `clazz` cannot be loaded or read, so the member types of `clazz` cannot
+      // be read.  The one named `identifier` might load by its binary name nonetheless.
+      Class<?> nestedType = declaredMemberTypeByName(clazz, identifier);
+      // Otherwise, `clazz` might declare a member type named `identifier` that cannot be loaded,
+      // which would hide every type of the same name that a search would otherwise find.
+      return nestedType != null ? nestedType : UndeterminedMemberType.INSTANCE;
     }
   }
 
@@ -2668,15 +2692,24 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return isInheritedStubMemberType(superTypeDecl, nestedType, pathPackage) ? nestedType : null;
     }
     // A stub file often omits some member types of a type that is on the classpath.
-    Class<?> classpathNestedType = classpathDeclaredMemberType(superTypeDecl, identifier);
-    Class<?> classpathDeclaringType =
-        classpathNestedType == null ? null : classpathNestedType.getDeclaringClass();
-    if (classpathNestedType != null && classpathDeclaringType != null) {
+    Object classpathNestedType = classpathDeclaredMemberType(superTypeDecl, identifier);
+    if (classpathNestedType instanceof UndeterminedMemberType) {
+      // The classpath class might declare a member type named `identifier`, which would hide the
+      // ones in the supertypes of `superTypeDecl`.
+      return classpathNestedType;
+    }
+    if (classpathNestedType instanceof Class<?> classpathNestedClass) {
+      // `declaredMemberType` and `declaredMemberTypeByName` return only a class whose declaring
+      // class is the classpath counterpart of `superTypeDecl`.
+      Class<?> classpathDeclaringType = classpathNestedClass.getDeclaringClass();
+      if (classpathDeclaringType == null) {
+        return UndeterminedMemberType.INSTANCE;
+      }
       return isInheritedMemberType(
               classpathDeclaringType,
-              classpathNestedType,
+              classpathNestedClass,
               classpathDeclaringType.getPackageName().equals(pathPackage))
-          ? classpathNestedType
+          ? classpathNestedClass
           : null;
     }
     return inheritedMemberType(
