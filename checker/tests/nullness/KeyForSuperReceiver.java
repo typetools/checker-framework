@@ -22,6 +22,14 @@ public class KeyForSuperReceiver extends HashMap<String, Object> {
     return "";
   }
 
+  // The override of `get` above has a non-null return type, so the method above would type-check
+  // even without the key fact.  This method requires the key fact itself.
+  void superContainsKeyForThis(String key) {
+    if (super.containsKey(key)) {
+      @KeyFor("this") String k = key;
+    }
+  }
+
   Object thisContainsSuperGet(String key) {
     if (this.containsKey(key)) {
       return super.get(key);

@@ -155,7 +155,13 @@ public class ValueLiteral extends JavaExpression {
   @Override
   public String toString() {
     if (value == null) {
-      return "null";
+      if (type.getKind() == TypeKind.NULL) {
+        return "null";
+      }
+      // A cast of `null` to a reference type.  Printing the cast distinguishes, for example, the
+      // calls `map((String) null)` and `map((Object) null)`, which might invoke different
+      // overloads.
+      return "((" + type + ") null)";
     } else if (TypesUtils.isString(type)) {
       return "\"" + StringsP.escapeJava((String) value) + "\"";
     } else if (type.getKind() == TypeKind.LONG) {
