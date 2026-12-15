@@ -1327,10 +1327,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * which object {@code p.next} denotes; and if formal parameters {@code p} and {@code q} are the
    * same object, assigning to {@code q.next} does too. Therefore, {@code target} might be any field
    * access of the same field, or any array access whose element might be the same slot, within
-   * {@code objectExpr}. The exception is a
-   * {@code target} that is part of an object that the code being checked created, in the sense of
-   * {@link #isPartOfFreshlyAllocated}: that object is not reached through {@code objectExpr} on
-   * entry.
+   * {@code objectExpr}. The exception is a {@code target} that is part of an object that the code
+   * being checked created, in the sense of {@link #isPartOfFreshlyAllocated}: that object is not
+   * reached through {@code objectExpr} on entry.
    *
    * @param target an expression that the code being checked assigns to
    * @param objectExpr an expression for an object
@@ -1825,9 +1824,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the local variables that always hold {@code null}: those that are assigned only values
-   * that are {@linkplain #isNullOnly always {@code null}}, given that the other
-   * local variables in the result always hold {@code null}. For example, after {@code Node x =
-   * null; Node y = x;}, both {@code x} and {@code y} are in the result.
+   * that are {@linkplain #isNullOnly always {@code null}}, given that the other local variables in
+   * the result always hold {@code null}. For example, after {@code Node x = null; Node y = x;},
+   * both {@code x} and {@code y} are in the result.
    *
    * @param localAssignments the assignments to local variables in the code being checked
    * @return the local variables that always hold {@code null}
@@ -1846,19 +1845,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     boolean changed = true;
     while (changed) {
       changed =
-          result.removeIf(
-              local -> {
-                List<ExpressionTree> values = localAssignments.assignedValues.get(local);
-                if (values == null) {
-                  return true;
-                }
-                for (ExpressionTree value : values) {
-                  if (!isNullOnly(value, result)) {
-                    return true;
-                  }
-                }
-                return false;
-              });
+          result.removeIf(local -> {
+            List<ExpressionTree> values = localAssignments.assignedValues.get(local);
+            if (values == null) {
+              return true;
+            }
+            for (ExpressionTree value : values) {
+              if (!isNullOnly(value, result)) {
+                return true;
+              }
+            }
+            return false;
+          });
     }
     return result;
   }
