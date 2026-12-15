@@ -610,18 +610,20 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     //   `Iterator<T> i = expr.iterator(); while (i.hasNext()) { T x = i.next(); ... }`
     // so it calls `iterator()` on `expr`, then `hasNext()` and `next()` on the iterator.
     if (iterableType.getKind() != TypeKind.ARRAY) {
-      ExecutableElement iteratorMethod =
-          ElementUtils.resolveNoArgumentCall(
+      List<ExecutableElement> iteratorMethods =
+          ElementUtils.resolveNoArgumentCallDeclarations(
               iterableType, "iterator", checker.getProcessingEnvironment());
-      if (iteratorMethod == null) {
+      if (iteratorMethods.isEmpty()) {
         checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", "iterator");
         return super.visitEnhancedForLoop(node, aVoid);
       }
+      // The method that javac's resolution chooses, which determines the type of the iterator.
+      ExecutableElement iteratorMethod = iteratorMethods.get(0);
       // A `new` expression has no `JavaExpression` representation, but the object it creates is
       // one that no caller can refer to, which is what a null receiver denotes.
       checkImplicitCall(
           node,
-          iteratorMethod,
+          iteratorMethods,
           isNewObjectTree(iterableExpr) ? null : expressionFromTree(iterableExpr));
       // The receiver of `hasNext()` and `next()` is the iterator.  Only the compiler-generated
       // variable `i` refers to the iterator, and `iterator()` is assumed to return a new object, so
@@ -872,16 +874,53 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       } else {
         resourceExpr = expressionFromTree((ExpressionTree) resource);
       }
-      ExecutableElement closeMethod =
-          ElementUtils.resolveNoArgumentCall(
+      List<ExecutableElement> closeMethods =
+          ElementUtils.resolveNoArgumentCallDeclarations(
               TreeUtils.typeOf(resource), "close", checker.getProcessingEnvironment());
-      if (closeMethod == null) {
+      if (closeMethods.isEmpty()) {
         checker.reportErrorOnce(resource, "purity.unknown.sideeffectsonly", "close");
       } else {
-        checkImplicitCall(resource, closeMethod, resourceExpr);
+        checkImplicitCall(resource, closeMethods, resourceExpr);
       }
     }
     return super.visitTry(node, aVoid);
+  }
+
+  /**
+   * Checks a call that the compiler introduces when it desugars the source code, where the invoked
+   * method might be any of several declarations, and records any side effect of it that is beyond
+   * what the {@link SideEffectsOnly} annotation of the method being checked permits.
+   *
+   * <p>The method that runs overrides each of the declarations, so it obeys the contract of each of
+   * them. If any of them modifies nothing, then neither does the call. Otherwise, each declaration
+   * that has a side-effect contract is checked, so that no contract hides an effect that another
+   * contract reveals. If none of them has a contract, then the call might modify arbitrary state.
+   *
+   * @param node the tree to report an error at
+   * @param declarations the declarations that the implicit call might invoke, as returned by {@link
+   *     ElementUtils#resolveNoArgumentCallDeclarations}; non-empty
+   * @param receiver the receiver of the call, or null if the receiver is an object that no caller
+   *     can refer to: one that the desugaring created, or one that a {@code new} expression in the
+   *     code being checked created
+   */
+  protected void checkImplicitCall(
+      Tree node, List<ExecutableElement> declarations, @Nullable JavaExpression receiver) {
+    for (ExecutableElement declaration : declarations) {
+      if (modifiesNothing(declaration)) {
+        return;
+      }
+    }
+    boolean checkedAny = false;
+    for (ExecutableElement declaration : declarations) {
+      if (hasSideEffectContract(declaration)) {
+        checkImplicitCall(node, declaration, receiver);
+        checkedAny = true;
+      }
+    }
+    if (!checkedAny) {
+      // This reports that the call might modify arbitrary state.
+      checkImplicitCall(node, declarations.get(0), receiver);
+    }
   }
 
   /**
