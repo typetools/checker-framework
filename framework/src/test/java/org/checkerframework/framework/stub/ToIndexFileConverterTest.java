@@ -2758,6 +2758,35 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A single-type import of a class whose class file is too new for this JVM still shadows a type
+   * that a later import on demand makes available. The converter cannot read the imported class,
+   * so it leaves the name unresolved rather than failing or resolving it to the other type.
+   */
+  @Test
+  public void testSingleTypeImportOfTooNewClassShadowsOnDemandImport() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.toonewimport";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(packageDir, pkg, "class N {}", "N");
+      makeClassFileVersionUnsupported(packageDir.resolve("N.class"));
+      String jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".N;",
+              "import r.*;",
+              "class C {",
+              "  void m(N x) {}",
+              "}",
+              "package r;",
+              "public class N {}");
+      assertNoMethod(jaif, "C", "m(Lr/N;)V");
+      assertMethod(jaif, "C", "m(LN;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A supertype that is a member type that cannot be loaded might declare or inherit any member
    * type, so a search for an inherited member type does not skip it. The classpath class {@code
    * Outer} declares a member type {@code N}, whose class file is missing. The stub class {@code
