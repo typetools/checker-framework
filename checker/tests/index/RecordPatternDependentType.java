@@ -1,0 +1,57 @@
+// @below-java21-jdk-skip-test
+
+// None of the WPI formats supports the new Java 21 language features, so skip inference until they
+// do.
+// @infer-jaifs-skip-test
+// @infer-ajava-skip-test
+// @infer-stubs-skip-test
+
+// A dependent-type qualifier on a record component is viewpoint-adapted to the value that a record
+// pattern matches.  In the qualifier, `this` is the record, not the class that contains the
+// pattern.
+
+import org.checkerframework.checker.index.qual.IndexFor;
+
+public class RecordPatternDependentType {
+
+  record ArrayAndIndex(int[] arr, @IndexFor("this.arr") int i) {}
+
+  // This field is unrelated to the record component of the same name.
+  final int[] arr = new int[0];
+
+  int accessor(ArrayAndIndex r) {
+    int i = r.i();
+    // :: error: [array.access.unsafe.high]
+    return this.arr[i];
+  }
+
+  int varPattern(ArrayAndIndex r) {
+    if (r instanceof ArrayAndIndex(var a, var i)) {
+      // :: error: [array.access.unsafe.high]
+      return this.arr[i];
+    }
+    return 0;
+  }
+
+  int explicitPattern(ArrayAndIndex r) {
+    if (r instanceof ArrayAndIndex(int[] a, int i)) {
+      // :: error: [array.access.unsafe.high]
+      return this.arr[i];
+    }
+    return 0;
+  }
+
+  int caseLabel(ArrayAndIndex r) {
+    return switch (r) {
+      // :: error: [array.access.unsafe.high]
+      case ArrayAndIndex(var a, var i) -> this.arr[i];
+    };
+  }
+
+  int arrayOfRecord(ArrayAndIndex r) {
+    if (r instanceof ArrayAndIndex(var a, var i)) {
+      return r.arr[i];
+    }
+    return 0;
+  }
+}
