@@ -530,8 +530,8 @@ public class Typing extends TypeConstraint {
    * does not relate the qualifiers at a position where neither type is a use of a variable: it
    * reduces to a {@link Kind#TYPE_EQUALITY} constraint between the type arguments, which does not
    * compare qualifiers (see {@link #qualifiersMustMatch}). At such a position, this method adds a
-   * {@link Kind#QUALIFIER_EQUALITY} constraint rather than a {@link Kind#QUALIFIER_SUBTYPE} one,
-   * so that inference relates the qualifiers in both directions.
+   * {@link Kind#QUALIFIER_EQUALITY} constraint rather than a {@link Kind#QUALIFIER_SUBTYPE} one, so
+   * that inference relates the qualifiers in both directions.
    *
    * <p>TODO: A use of a variable without a primary annotation, and a type variable without a
    * primary annotation, have no qualifiers. If one of the two types at a position is such a use and
@@ -572,8 +572,8 @@ public class Typing extends TypeConstraint {
    *     qualifiers in either direction
    * @param declaredBound if {@code sub} and {@code sup} are the upper bounds of two wildcards, the
    *     primary qualifiers of the declared bound of the corresponding type parameter, with which
-   *     capture conversion combines their primary qualifiers by greatest lower bound; otherwise, the
-   *     empty set
+   *     capture conversion combines their primary qualifiers by greatest lower bound; otherwise,
+   *     the empty set
    * @param context the context
    */
   private static void addInvariantQualifierConstraints(
@@ -667,7 +667,7 @@ public class Typing extends TypeConstraint {
         // arguments of the upper bounds, so this method does not relate them.  Capture conversion
         // combines each upper bound with the declared bound of the type parameter by greatest lower
         // bound, so this method relates the combinations rather than the bounds as written.
-        Set<? extends AbstractQualifier> declaredBound =
+        Set<? extends AbstractQualifier> typeParameterBound =
             typeParameterBounds == null || typeParameterBounds.size() != supTypeArgs.size()
                 ? Collections.emptySet()
                 : AbstractQualifier.removeUnsolvedPolymorphic(
@@ -678,7 +678,7 @@ public class Typing extends TypeConstraint {
             supArg.getWildcardUpperBound(),
             true,
             inTypeArgument,
-            declaredBound,
+            typeParameterBound,
             context);
       }
     }
