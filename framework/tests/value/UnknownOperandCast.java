@@ -23,6 +23,11 @@ public class UnknownOperandCast {
     Character c = (Character) o;
   }
 
+  void intersectionCast(Object o) {
+    Integer i = (Integer & java.io.Serializable) o;
+    Character c = (Character & Comparable<Character>) o;
+  }
+
   void notFullRange(int i) {
     // :: warning: (cast.unsafe)
     byte b1 = (@IntRange(from = 0, to = 127) byte) i;

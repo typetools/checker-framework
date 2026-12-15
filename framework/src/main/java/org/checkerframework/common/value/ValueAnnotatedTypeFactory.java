@@ -934,9 +934,10 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    *     {@code @Unsigned} annotation
    */
   /*package-private*/ static boolean isUnsignedCast(TypeCastTree tree) {
-    if (TypeKindUtils.primitiveOrBoxedToTypeKind(TreeUtils.typeOf(tree)) == null) {
+    if (tree.getType().getKind() == Tree.Kind.INTERSECTION_TYPE
+        || TypeKindUtils.primitiveOrBoxedToTypeKind(TreeUtils.typeOf(tree)) == null) {
       // An `@Unsigned` annotation is irrelevant to a cast to a reference type such as `Object`, and
-      // `getExplicitAnnotationTrees` does not support every cast type, such as `A & B`.
+      // `getExplicitAnnotationTrees` does not support every cast type, such as `Integer & B`.
       return false;
     }
     // I would like to call

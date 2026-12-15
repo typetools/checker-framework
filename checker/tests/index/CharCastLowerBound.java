@@ -16,6 +16,10 @@ public class CharCastLowerBound {
     return (Character) (char) i;
   }
 
+  Character intersection(Object o) {
+    return (Character & Comparable<Character>) o;
+  }
+
   char positive(int i) {
     // :: warning: (cast.unsafe)
     return (@Positive char) i;
