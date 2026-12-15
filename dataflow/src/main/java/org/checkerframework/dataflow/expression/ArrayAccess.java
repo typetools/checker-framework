@@ -107,8 +107,11 @@ public class ArrayAccess extends JavaExpression {
   public boolean containsModifiableAliasOf(Store<?> store, JavaExpression other) {
     // `other` might denote the same location as this array access if it accesses an element of an
     // array that might be the same array.
+    // An implementation of `Store.canAlias` that is not conservative might return false for two
+    // arrays that can be the same array, such as a `C[]` and a `Serializable[]`, which are the same
+    // array if it is a `D[]` where `D extends C implements Serializable`.
     return (other instanceof ArrayAccess otherArrayAccess
-            && store.canAlias(array, otherArrayAccess.array))
+            && store.canAliasConservatively(array, otherArrayAccess.array))
         || array.containsModifiableAliasOf(store, other)
         || index.containsModifiableAliasOf(store, other);
   }
