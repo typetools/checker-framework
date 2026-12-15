@@ -355,8 +355,8 @@ public abstract class JavaExpression {
    * instance, so it is not a {@link SuperReference}, and this method does not replace it; by
    * contrast, {@code I.super} for an interface {@code I} is a {@link SuperReference}. Unlike {@link
    * #superToThis}, this method also replaces the receiver of a call {@code super.m()} that might
-   * invoke a different method than {@code this.m()} does. So the result does not necessarily
-   * denote what the argument does: it conflates {@code super.m()} with {@code this.m()}.
+   * invoke a different method than {@code this.m()} does. So the result does not necessarily denote
+   * what the argument does: it conflates {@code super.m()} with {@code this.m()}.
    *
    * <p>A client that over-approximates the expressions that a call might change, such as the
    * expressions that a {@code @SideEffectsOnly} annotation permits a callee to modify, can rewrite

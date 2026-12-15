@@ -171,14 +171,14 @@ public class AssignmentChangesLocations {
     }
   }
 
-  static class C {}
+  static class ElemC {}
 
-  static class D extends C implements java.io.Serializable {}
+  static class ElemD extends ElemC implements java.io.Serializable {}
 
-  // One `D[]` can be both `xs` and `ys`, though neither `C[]` nor `Serializable[]` is a subtype of
-  // the other.
+  // One `ElemD[]` can be both `xs` and `ys`, though neither `ElemC[]` nor `Serializable[]` is a
+  // subtype of the other.
   static void arraysWithInterfaceElementType(
-      @Nullable C[] xs, java.io.@Nullable Serializable[] ys) {
+      @Nullable ElemC[] xs, java.io.@Nullable Serializable[] ys) {
     if (xs[0] != null) {
       ys[0] = null;
       // :: error: [dereference.of.nullable]

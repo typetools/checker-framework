@@ -3,8 +3,8 @@ package org.checkerframework.framework.flow;
 import com.sun.source.tree.Tree;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Comparator;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
@@ -480,9 +480,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *       same object as the receiver of {@code seOnlyExpr}. Accesses of different fields never
    *       match, even if one field hides the other.
    *   <li>an access of any non-static field, or of an array element, on a receiver or array that
-   *       might be the same object as {@code seOnlyExpr}. Modifying {@code seOnlyExpr} might
-   *       modify the fields or elements of the object that it denotes. For example, after a call to
-   *       a method that is annotated as {@code @SideEffectsOnly("#1")} with argument {@code b}, the
+   *       might be the same object as {@code seOnlyExpr}. Modifying {@code seOnlyExpr} might modify
+   *       the fields or elements of the object that it denotes. For example, after a call to a
+   *       method that is annotated as {@code @SideEffectsOnly("#1")} with argument {@code b}, the
    *       refinement of {@code alias.f} is discarded because {@code alias} might be {@code b}.
    * </ul>
    *

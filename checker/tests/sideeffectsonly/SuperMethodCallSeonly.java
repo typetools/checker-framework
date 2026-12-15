@@ -3,6 +3,7 @@
 // and a `@SideEffectsOnly` annotation that lists one of them does not cover the other.
 
 import org.checkerframework.dataflow.qual.Pure;
+import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 public class SuperMethodCallSeonly {
@@ -10,6 +11,9 @@ public class SuperMethodCallSeonly {
   static class Box {
     Object content;
     static Object shared;
+
+    @SideEffectFree
+    Box() {}
   }
 
   static class Super {

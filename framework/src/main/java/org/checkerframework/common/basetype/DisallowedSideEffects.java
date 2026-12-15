@@ -365,6 +365,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * that it can be viewpoint-adapted to the call site; or returns null, after reporting {@code
    * purity.unknown.sideeffectsonly}, if no rewriting makes that possible.
    *
+   * <p>If {@code receiver} is null and {@code receiverIsCallersOwn} is false, this method calls the
+   * deprecated {@link #normalizeCalleeSideEffectsOnlyExpression(JavaExpression, Tree,
+   * ExecutableElement)}, so that a subclass that overrides that method still affects such calls.
+   *
    * @param atDeclaration an expression written in the {@link SideEffectsOnly} annotation of {@code
    *     declaringMethod}
    * @param declaringMethod the invoked method, or a method from which the invoked method inherits
@@ -374,10 +378,6 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param receiverIsCallersOwn true if the receiver at the call site is the {@code this} or {@code
    *     super} of the innermost class that encloses the call site; see {@link
    *     JavaExpression#isCallersOwnReceiver}
-   * <p>If {@code receiver} is null and {@code receiverIsCallersOwn} is false, this method calls
-   * the deprecated {@link #normalizeCalleeSideEffectsOnlyExpression(JavaExpression, Tree,
-   * ExecutableElement)}, so that a subclass that overrides that method still affects such calls.
-   *
    * @param node the call site; used for diagnostics
    * @param invokedElem the invoked method or constructor; used for diagnostics
    * @return the rewritten expression, or null if it cannot be viewpoint-adapted
@@ -1448,11 +1448,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns {@code expr}, with the receiver {@code super} of each call {@code super.m(...)} replaced
-   * by {@code this} if {@code thisClass} is final and {@code this.m(...)} invokes the same method
-   * {@code m}. In that case, every instance of {@code thisClass} is an instance of exactly {@code
-   * thisClass}, so the two calls are the same. {@link MethodCall#equals} does not make them equal,
-   * because it does not know the class of {@code this}.
+   * Returns {@code expr}, with the receiver {@code super} of each call {@code super.m(...)}
+   * replaced by {@code this} if {@code thisClass} is final and {@code this.m(...)} invokes the same
+   * method {@code m}. In that case, every instance of {@code thisClass} is an instance of exactly
+   * {@code thisClass}, so the two calls are the same. {@link MethodCall#equals} does not make them
+   * equal, because it does not know the class of {@code this}.
    *
    * @param expr an expression in which {@code this} is an instance of {@code thisClass}
    * @param thisClass the class of {@code this}
