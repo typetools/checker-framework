@@ -387,10 +387,10 @@ public class DependentTypesHelper {
    *
    * <p>If {@code receiver} is not deterministic or contains a local variable that is not
    * effectively final, a field that is not final, an array access, or a call to a method other than
-   * a compiler-generated record accessor, then an expression that
-   * depends on the receiver could refer to a different record than the one that was deconstructed.
-   * Therefore, such expressions are removed from the annotations on the component's declared type.
-   * Expressions that do not depend on the receiver, such as static fields, are retained.
+   * a compiler-generated record accessor, then an expression that depends on the receiver could
+   * refer to a different record than the one that was deconstructed. Therefore, such expressions
+   * are removed from the annotations on the component's declared type. Expressions that do not
+   * depend on the receiver, such as static fields, are retained.
    *
    * @param type the type of the record component; is side-effected by this method
    * @param accessor the accessor method of the record component
