@@ -161,12 +161,12 @@ public class NullnessTransfer
   }
 
   /**
-   * Sets a given {@link Node} to non-null in the given {@code store}, which is the store immediately
-   * after {@code node} is evaluated, as for the receiver of a field access. This is like {@link
-   * #makeNonNull(NullnessStore, Node)}, but the code that is evaluated after {@code node} does not
-   * affect which expressions are set to non-null (see {@link #nodesWithValueOfWhereEvaluated}). It
-   * calls {@link #makeNonNull(NullnessStore, Node)} for each of those expressions, so that an
-   * override of that method applies to them.
+   * Sets a given {@link Node} to non-null in the given {@code store}, which is the store
+   * immediately after {@code node} is evaluated, as for the receiver of a field access. This is
+   * like {@link #makeNonNull(NullnessStore, Node)}, but the code that is evaluated after {@code
+   * node} does not affect which expressions are set to non-null (see {@link
+   * #nodesWithValueOfWhereEvaluated}). It calls {@link #makeNonNull(NullnessStore, Node)} for each
+   * of those expressions, so that an override of that method applies to them.
    *
    * @param store the store to update, which is the store immediately after {@code node} is
    *     evaluated

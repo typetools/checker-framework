@@ -81,9 +81,7 @@ public class DereferenceAssignmentAndCast {
   void laterArgumentAssignsAfterDereferenceOfCast(@Nullable Object o) {
     sink(
         // :: error: [dereference.of.nullable]
-        ((String) o).length(),
-        o.hashCode(),
-        o = null);
+        ((String) o).length(), o.hashCode(), o = null);
     // :: error: [dereference.of.nullable]
     o.toString();
   }
@@ -92,9 +90,7 @@ public class DereferenceAssignmentAndCast {
   void laterArgumentAssignsAfterDereferenceOfAssignment(@Nullable String s, @Nullable String t) {
     sink(
         // :: error: [dereference.of.nullable]
-        (s = t).length(),
-        t.hashCode(),
-        t = null);
+        (s = t).length(), t.hashCode(), t = null);
     s.toString();
     // :: error: [dereference.of.nullable]
     t.toString();
