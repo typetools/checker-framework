@@ -1756,8 +1756,7 @@ public abstract class CFAbstractTransfer<
    * qualifier upper bound of {@code type} (see {@link QualifierUpperBounds#limitToBound}).
    *
    * <p>The limit applies to the completed annotations, because {@code fallback} need not respect
-   * the bound of {@code type}. For example, for the unboxing of an enhanced for loop's element, as
-   * in {@code for (int x : anIntegerArray)}, {@code fallback} might be the boxed element.
+   * the bound of {@code type}.
    *
    * @param annos the annotations of the result; might lack an annotation in some hierarchy
    * @param type the type of the result
