@@ -22,14 +22,21 @@ the value of `y.g`.  As a result, when `CFAbstractStore` processes an assignment
 to `y.g`, it retains its refined types for `x.f` (and for other field accesses
 whose receiver is `x`, except for one that might denote the assigned location,
 such as `x.g` if `x` and `y` might be the same object) rather than discarding
-them, so a checker issues fewer false positive warnings.  The default implementation returns true; a subclass
-of `JavaExpression` that overrides it must adopt the new meaning.  A method call
-is treated as reading every field and array element.
+them, so a checker issues fewer false positive warnings.  The default
+implementation returns true; a subclass of `JavaExpression` that overrides it
+must adopt the new meaning.  A method call is treated as reading every field and
+array element.
 
 `CFAbstractStore.canAlias()` is now final.  It calls the new method
 `CFAbstractAnalysis.canAlias()`, which calls the new method
 `TypesUtils.canAlias()`.  To change the aliasing judgment, override
 `CFAbstractAnalysis.canAlias()`.
+
+New method `Store.canAliasConservatively()` returns a conservative aliasing
+judgment, even when `Store.canAlias()` does not.  Its default implementation
+calls `Store.canAlias()`, so a store whose `canAlias()` is not conservative
+must override it.  `CFAbstractStore` overrides it to call the new method
+`TypesUtils.classBoundsAreRelated()`.
 
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
