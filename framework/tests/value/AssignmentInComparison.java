@@ -29,6 +29,22 @@ public class AssignmentInComparison {
     }
   }
 
+  // Each evaluation of `(new int[1])[0]` reads an element of a different array, which no code has
+  // written.
+  static void freshArrayElementTarget(int input) {
+    if (((new int[1])[0] = input) == 3) {
+      @IntVal(3) int x = input;
+      // :: error: [assignment]
+      @IntVal(3) int y = (new int[1])[0];
+    }
+  }
+
+  static void freshArrayElementAssignment() {
+    (new int[1])[0] = 3;
+    // :: error: [assignment]
+    @IntVal(3) int y = (new int[1])[0];
+  }
+
   static void assignmentInTargetIndexBeforeRhs(int[] a, int[] b, int i) {
     if ((a[i = 0] = b[i]) == 3) {
       // `b[i]` is evaluated after `i = 0`, so it has the assigned value.
