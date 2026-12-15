@@ -475,6 +475,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * <p>If inference fails, the nested type patterns are not checked: the types of the record
    * components are then derived from the record pattern's Java type with default qualifiers, so a
    * diagnostic about a nested type pattern would mislead the user about the cause of the problem.
+   * For the same reason, a record pattern that is nested in a record pattern for which inference
+   * failed is not checked at all.
    *
    * @param deconstructionPatternTree a {@code DeconstructionPatternTree}, typed as {@code Tree} so
    *     that the Checker Framework compiles on JDK 17
@@ -482,10 +484,34 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @return null
    */
   public Void visitDeconstructionPattern21(Tree deconstructionPatternTree, Void p) {
+    if (enclosingRecordPatternInferenceFailed()) {
+      return null;
+    }
     if (checkRecordPatternTypeInference(deconstructionPatternTree)) {
       checkNestedTypePatterns(deconstructionPatternTree);
     }
     return null;
+  }
+
+  /**
+   * Returns true if the tree being visited is nested in a record pattern whose type arguments
+   * cannot be inferred. The types of the record components of such a record pattern have default
+   * qualifiers, so the types inferred for the patterns nested in it are not meaningful.
+   *
+   * <p>The current path must lead to the parent of the tree being visited, as it does when {@link
+   * #scan} calls {@link #visitDeconstructionPattern21}.
+   *
+   * @return true if the tree being visited is nested in a record pattern for which inference failed
+   */
+  private boolean enclosingRecordPatternInferenceFailed() {
+    for (TreePath path = getCurrentPath();
+        path != null && TreeUtils.isDeconstructionPatternTree(path.getLeaf());
+        path = path.getParentPath()) {
+      if (atypeFactory.getRecordPatternTypeInferenceFailure(path.getLeaf()) != null) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

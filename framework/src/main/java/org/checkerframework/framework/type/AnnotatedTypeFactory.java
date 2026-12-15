@@ -572,8 +572,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * Compares two types by their primary annotations and the primary annotations of the types nested
    * in them (type arguments, enclosing types, array component types, and bounds), but not by their
    * underlying types.
+   *
+   * <p>This comparer is an instance field, not a static one, because the comparer records the types
+   * that it visits; a static comparer would retain those types after a comparison and would share
+   * them among all factories.
    */
-  private static final EqualityAtmComparer ANNOTATION_EQUALITY_COMPARER =
+  private final EqualityAtmComparer annotationEqualityComparer =
       new EqualityAtmComparer() {
         @Override
         protected boolean compare(
@@ -5820,7 +5824,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // For example, in `l.stream().map(x -> switch (box(x)) { case Box(var t) -> t; })`, the type
     // of `box(x)` is a different javac type each time it is computed.
     return types.isSameType(type1.getUnderlyingType(), type2.getUnderlyingType())
-        && ANNOTATION_EQUALITY_COMPARER.visit(type1, type2, null);
+        && annotationEqualityComparer.visit(type1, type2, null);
   }
 
   /**
