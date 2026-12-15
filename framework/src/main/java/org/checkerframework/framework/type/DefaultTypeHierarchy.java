@@ -96,7 +96,8 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
    * subtype of the wildcard's upper bound, regardless of the wildcard's lower bound. A result for a
    * covariant type argument must not be reused for an invariant one.
    */
-  protected final StructuralEqualityVisitHistory covariantContainmentVisitHistory;
+  protected final StructuralEqualityVisitHistory covariantContainmentVisitHistory =
+      new StructuralEqualityVisitHistory();
 
   /** The Covariant.value field/element. */
   final ExecutableElement covariantValueElement;
@@ -128,7 +129,6 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
     this.qualHierarchy = qualHierarchy;
     this.isSubtypeVisitHistory = new SubtypeVisitHistory();
     this.areEqualVisitHistory = new StructuralEqualityVisitHistory();
-    this.covariantContainmentVisitHistory = new StructuralEqualityVisitHistory();
     this.equalityComparer = createEqualityComparer();
 
     this.ignoreRawTypes = ignoreRawTypes;
