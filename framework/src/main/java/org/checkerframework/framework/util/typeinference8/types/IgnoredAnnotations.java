@@ -2223,9 +2223,10 @@ final class IgnoredAnnotations {
    *   <li>Where both types are intersection types, each bound of one corresponds to each bound of
    *       the other whose positions can correspond to it (see {@link #positionsCanCorrespond}),
    *       wherever the two appear in the lists of bounds; or, if the test is a {@link
-   *       SameErasureBoundsTest}, only to each bound of the other with the same erasure. For example, in {@code Child<@A String> &
-   *       I} and {@code I & J & Parent<@B String>}, where {@code Child<X> extends Parent<X>}, the
-   *       two bounds {@code I} correspond, and {@code @A String} corresponds to {@code @B String}.
+   *       SameErasureBoundsTest}, only to each bound of the other with the same erasure. For
+   *       example, in {@code Child<@A String> & I} and {@code I & J & Parent<@B String>}, where
+   *       {@code Child<X> extends Parent<X>}, the two bounds {@code I} correspond, and {@code @A
+   *       String} corresponds to {@code @B String}.
    * </ul>
    *
    * <p>No positions of two declared types of unrelated classes correspond, not even the two types
@@ -2602,8 +2603,8 @@ final class IgnoredAnnotations {
    * @param pattern part of the subclass's declaration of its supertype
    * @param superPart the corresponding part of the supertype being compared
    * @param intoPart how the type that {@code pattern} describes must relate to the bound of {@code
-   *     superPart}, if {@code superPart} is a wildcard; {@link Direction#EQUAL} if {@code superPart}
-   *     is not a wildcard
+   *     superPart}, if {@code superPart} is a wildcard; {@link Direction#EQUAL} if {@code
+   *     superPart} is not a wildcard
    * @param sub the type arguments of the subclass
    * @param test the test to apply to each pair of corresponding positions; it might side-effect
    *     them
@@ -2659,8 +2660,8 @@ final class IgnoredAnnotations {
         }
         // The type hierarchy compares the type arguments for containment if `part` is the bound of
         // a wildcard, and for equality if `part` is not a wildcard's bound.  If the type that
-        // `pattern` describes must be below `part`, then each wildcard type argument of `pattern` is
-        // contained in that of `part`; if it must be above `part`, then each contains that of
+        // `pattern` describes must be below `part`, then each wildcard type argument of `pattern`
+        // is contained in that of `part`; if it must be above `part`, then each contains that of
         // `part`.
         Direction containment =
             superPart instanceof AnnotatedWildcardType ? intoPart : Direction.EQUAL;
@@ -2704,13 +2705,7 @@ final class IgnoredAnnotations {
             && intoPart != Direction.EQUAL
             && test.arrayComponentsAreCovariant()) {
           return covariantComponentOccurrencesMatch(
-              patternComponent,
-              partComponent,
-              intoPart,
-              sub,
-              test,
-              visitedWildcards,
-              types);
+              patternComponent, partComponent, intoPart, sub, test, visitedWildcards, types);
         }
         return occurrencesMatch(
             patternComponent, partComponent, sub, test, visitedWildcards, types);
@@ -2806,8 +2801,8 @@ final class IgnoredAnnotations {
    *     is a type argument with the corresponding part of the supertype: {@link Direction#BELOW} if
    *     it must be below the bound of a wildcard, so that {@code pattern} must be contained in
    *     {@code superPart}; {@link Direction#ABOVE} if it must be above the bound of a wildcard, so
-   *     that {@code pattern} must contain {@code superPart}; or {@link Direction#EQUAL} if that part
-   *     is not the bound of a wildcard
+   *     that {@code pattern} must contain {@code superPart}; or {@link Direction#EQUAL} if that
+   *     part is not the bound of a wildcard
    * @param sub the type arguments of the subclass
    * @param test the test to apply to each pair of corresponding positions; it might side-effect
    *     them
