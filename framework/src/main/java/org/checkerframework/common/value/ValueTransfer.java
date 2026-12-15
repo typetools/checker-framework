@@ -625,10 +625,11 @@ public class ValueTransfer extends CFTransfer {
    * <p>An integral value that is converted to {@code float} keeps its {@code IntVal} or {@code
    * IntRange} annotation, even if the conversion rounds it (see {@code
    * ValueAnnotatedTypeFactory.roundToFloat}). {@link #mightWidenInexactly} accounts for that when
-   * such a {@code float} is compared, but not after the {@code float} is widened to a {@code double}
-   * that is stored, as in {@code double d = (float) i;}: the range of {@code d} might not contain
-   * its value, and {@code d} has type {@code double}, so nothing indicates the earlier rounding. So
-   * this method rounds the annotation of a {@code float} that is widened to {@code double}.
+   * such a {@code float} is compared, but not after the {@code float} is widened to a {@code
+   * double} that is stored, as in {@code double d = (float) i;}: the range of {@code d} might not
+   * contain its value, and {@code d} has type {@code double}, so nothing indicates the earlier
+   * rounding. So this method rounds the annotation of a {@code float} that is widened to {@code
+   * double}.
    */
   @Override
   public TransferResult<CFValue, CFStore> visitWideningConversion(
@@ -636,8 +637,7 @@ public class ValueTransfer extends CFTransfer {
     TransferResult<CFValue, CFStore> result = super.visitWideningConversion(n, p);
     TypeMirror operandType = n.getOperand().getType();
     CFValue value = result.getResultValue();
-    if (value == null
-        || TypeKindUtils.primitiveOrBoxedToTypeKind(operandType) != TypeKind.FLOAT) {
+    if (value == null || TypeKindUtils.primitiveOrBoxedToTypeKind(operandType) != TypeKind.FLOAT) {
       return result;
     }
     AnnotationMirror anno = getValueAnnotation(value);
@@ -1887,8 +1887,8 @@ public class ValueTransfer extends CFTransfer {
   }
 
   /**
-   * Returns true if each integer in {@code intValues} equals the corresponding floating-point
-   * value in {@code roundedValues}, that is, if converting the integers did not round any of them.
+   * Returns true if each integer in {@code intValues} equals the corresponding floating-point value
+   * in {@code roundedValues}, that is, if converting the integers did not round any of them.
    *
    * @param intValues integers
    * @param roundedValues the floating-point values that {@code intValues} were converted to, in the
