@@ -161,4 +161,27 @@ public class TypeVarAndIntersection {
       @Untainted String aa = a;
     }
   }
+
+  record BothBox<A>(Box<A> b) implements Supplier<A>, Consumer<A> {
+    @Override
+    public A get() {
+      return b.t();
+    }
+
+    @Override
+    public void accept(A x) {}
+  }
+
+  /**
+   * When inference fails, a record pattern nested in the failed one is not checked either: its type
+   * would be inferred from the fallback type of the record component, {@code Box<@Tainted String>}.
+   * Only the inference error for the outer record pattern is reported.
+   */
+  static <Q extends Supplier<@Untainted String> & Consumer<@Tainted String>>
+      void inconsistentIntersectionNested(Q q) {
+    // :: error: [type.arguments.not.inferred]
+    if (q instanceof BothBox(Box(@Untainted String a))) {
+      @Untainted String aa = a;
+    }
+  }
 }
