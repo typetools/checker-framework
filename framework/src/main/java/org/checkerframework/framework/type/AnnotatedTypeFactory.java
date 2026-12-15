@@ -588,8 +588,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   private final Map<VariableElement, AnnotatedTypeMirror> lambdaParamTypes = new HashMap<>();
 
   /**
-   * Compares types like {@link AnnotatedTypeMirror#equals}, but also compares the enclosing types of
-   * declared types, such as {@code Outer<@Nullable String>} in {@code Outer<@Nullable
+   * Compares types like {@link AnnotatedTypeMirror#equals}, but also compares the enclosing types
+   * of declared types, such as {@code Outer<@Nullable String>} in {@code Outer<@Nullable
    * String>.Inner}. Used by {@link #recordLambdaParameterType} to decide whether a lambda
    * parameter's type changed.
    */
