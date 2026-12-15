@@ -318,6 +318,15 @@ public class ReassignedFieldSeonly {
     p.next = empty;
   }
 
+  // A copy of a local variable that always holds null also always holds null.
+  @SideEffectsOnly("#1")
+  static void writeThenReassignCopiedNullLocal(Node p) {
+    Node empty = null;
+    Node copy = empty;
+    p.next.next.value++;
+    p.next = copy;
+  }
+
   // A local variable that always holds a new object is as fresh as a `new` expression.
   @SideEffectsOnly("#1.next")
   static void reassignFreshLocalThenWrite(Node p) {
@@ -495,6 +504,20 @@ public class ReassignedFieldSeonly {
     fill(p.data);
   }
 
+  // A slot that holds an `int` is never a slot that holds an array, so assigning to `a[0][0]` does
+  // not change which array `a[0]` denotes.
+  @SideEffectsOnly("#1")
+  static void writeElementOfPrimitiveArrayOfArrays(int[][] a) {
+    a[0][0] = 1;
+  }
+
+  // `a[0]` might be `a` itself, so assigning to `a[0][0]` might change which array `a[0]` denotes.
+  @SideEffectsOnly("#1")
+  static void writeElementOfObjectArrayOfArrays(Object[][] a, Object[] other) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[0][0] = other;
+  }
+
   // Assigning `null` does not redirect a field access.
   @SideEffectsOnly("#1")
   static void assignNullThenWriteThroughField(Node p) {
@@ -545,6 +568,41 @@ public class ReassignedFieldSeonly {
     @SideEffectsOnly("this")
     Link() {
       this.next = this;
+      this.next.value = 1;
+    }
+
+    // `Link.this` is the same object as an unqualified `this`.
+    @SideEffectsOnly("#1.next")
+    Link(Link p, boolean unused) {
+      p.next = Link.this;
+      p.next.value++;
+    }
+
+    @SideEffectsOnly("this")
+    Link(char unused) {
+      this.next = Link.this;
+      this.next.value = 1;
+    }
+
+    // Each branch is either the object under construction or `null`.
+    @SideEffectsOnly("this")
+    Link(boolean b) {
+      this.next = b ? this : null;
+      if (b) {
+        this.next.value = 1;
+      }
+    }
+  }
+
+  // In a non-static member class, `InnerLink.this` is the object under construction, not an
+  // enclosing instance.
+  class InnerLink {
+    int value;
+    InnerLink next;
+
+    @SideEffectsOnly("this")
+    InnerLink() {
+      this.next = InnerLink.this;
       this.next.value = 1;
     }
   }
