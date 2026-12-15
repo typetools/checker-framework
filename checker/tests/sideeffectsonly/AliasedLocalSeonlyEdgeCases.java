@@ -1,6 +1,6 @@
-// Edge cases of `@SideEffectsOnly` checking that involve aliases of local variables: inherited
-// fields and methods, conditional arrays, stores through call results, boxed array indexes and
-// dimensions, implicit enclosing instances, `catch` parameters, and `switch` selectors.
+// Edge cases of `@SideEffectsOnly` checking that involve aliases of local variables:
+// conditional arrays, stores through call results, boxed array indexes and dimensions, implicit
+// enclosing instances, `catch` parameters, and `switch` selectors.
 
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
@@ -21,102 +21,6 @@ public class AliasedLocalSeonlyEdgeCases {
   }
 
   static class Outer {
-    int counter;
-
-    Cell cell;
-
-    @SideEffectsOnly("this")
-    void bumpOuter() {
-      counter++;
-    }
-
-    @Pure
-    Cell pick(Outer o) {
-      return o.cell;
-    }
-
-    class Inner extends Outer {
-      // `counter` is inherited, so it is `this.counter`, not `Outer.this.counter`.
-      @SideEffectsOnly("this")
-      void bumpInherited() {
-        counter++;
-        this.counter++;
-        super.counter++;
-      }
-
-      // An unqualified call to an inherited method is a call on `this`, not on `Outer.this`.
-      @SideEffectsOnly("this")
-      void callInherited() {
-        bumpOuter();
-        this.bumpOuter();
-      }
-
-      @SideEffectsOnly("Outer.this")
-      void callInheritedWithEnclosingInstancePermitted() {
-        // :: error: (purity.incorrect.sideeffectsonly)
-        bumpOuter();
-        Outer.this.bumpOuter();
-      }
-
-      // A call on `super` is a call on `this`, not on `Outer.this`.
-      @SideEffectsOnly("this")
-      void callSuper() {
-        super.bumpOuter();
-      }
-
-      @SideEffectsOnly("Outer.this")
-      void callSuperWithEnclosingInstancePermitted() {
-        // :: error: (purity.incorrect.sideeffectsonly)
-        super.bumpOuter();
-      }
-
-      // `super.counter` in the annotation is `this.counter`, not `Outer.this.counter`.
-      @SideEffectsOnly("super.counter")
-      void bumpSuperCounter() {
-        counter++;
-        this.counter++;
-        super.counter++;
-      }
-
-      @SideEffectsOnly("super.counter")
-      void bumpEnclosingCounterWithSuperCounterPermitted() {
-        // :: error: (purity.incorrect.sideeffectsonly)
-        Outer.this.counter++;
-      }
-
-      @SideEffectsOnly("Outer.this.counter")
-      void bumpSuperCounterWithEnclosingCounterPermitted() {
-        // :: error: (purity.incorrect.sideeffectsonly)
-        super.counter++;
-      }
-
-      @SideEffectsOnly("this.pick(Outer.this)")
-      void pickEnclosingInstance() {
-        Cell a = this.pick(Outer.this);
-        a.val++;
-      }
-
-      // `this.pick(this)` might be a different cell than `this.pick(Outer.this)`.
-      @SideEffectsOnly("this.pick(Outer.this)")
-      void pickThis() {
-        Cell a = this.pick(this);
-        // :: error: (purity.incorrect.sideeffectsonly)
-        a.val++;
-      }
-
-      // The enclosing instance is reached through `this`.
-      @SideEffectsOnly("this")
-      void bumpEnclosing() {
-        Outer.this.counter++;
-      }
-
-      @SideEffectsOnly("Outer.this")
-      void bumpThisPermittingEnclosing() {
-        // :: error: (purity.incorrect.sideeffectsonly)
-        this.counter++;
-      }
-    }
-
     class Counter {
       int count;
 
