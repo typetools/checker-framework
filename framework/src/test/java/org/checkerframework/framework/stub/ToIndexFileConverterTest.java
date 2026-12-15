@@ -2758,6 +2758,86 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * As for {@link #testOnDemandImportOfUnloadableMemberTypeOfStubType}, but the stub file does not
+   * declare {@code Owner}, so only the class file of {@code Owner} shows that it declares {@code N}.
+   * The converter uses the binary name of {@code Owner.N}, which it knows though it cannot load
+   * {@code Owner$N}. It cannot tell which member types {@code Owner.N} has, so it leaves {@code
+   * Owner.N.X} unresolved, rather than guessing its binary name or letting the later import on
+   * demand supply it.
+   */
+  @Test
+  public void testOnDemandImportOfUnloadableMemberTypeOfClasspathType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadableclasspathondemand";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir, pkg, "public class Owner { public static class N {} }", "Owner");
+      String jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".*;",
+              "import r.*;",
+              "class C {",
+              "  void m(Owner.N x) {}",
+              "  void m2(Owner.N.X x) {}",
+              "}",
+              "package r;",
+              "public class Owner {",
+              "  public static class N {",
+              "    public static class X {}",
+              "  }",
+              "}");
+      String pkgPath = pkg.replace('.', '/');
+      assertNoMethod(jaif, "C", "m(Lr/Owner$N;)V");
+      assertMethod(jaif, "C", "m(L" + pkgPath + "/Owner$N;)V");
+      assertNoMethod(jaif, "C", "m2(Lr/Owner$N$X;)V");
+      assertNoMethod(jaif, "C", "m2(L" + pkgPath + "/Owner$N$X;)V");
+      assertMethod(jaif, "C", "m2(LOwner/N/X;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A loadable class with the binary name of a stub member type is not proved to be unrelated to
+   * the stub member type merely because the class that it names as its declaring class cannot be
+   * loaded. The classpath class {@code Outer.Inner} declares a member type {@code N}, but the class
+   * file of {@code Outer} is missing. The stub class {@code Outer.Inner} omits {@code N} and
+   * implements {@code I}, which declares its own {@code N}. The converter cannot tell whether
+   * {@code Outer$Inner} is the counterpart of {@code Outer.Inner}, so it must not resolve {@code
+   * N}, written in the body of {@code Inner}, to {@code I.N}.
+   */
+  @Test
+  public void testUnverifiedDeclaringClassDoesNotProveCounterpartAbsent() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unverifieddeclaring";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Outer { public static class Inner { public static class N {} } }",
+          "Outer$Inner",
+          "Outer$Inner$N");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class Outer {",
+              "  static class Inner implements I {",
+              "    void m(N x) {}",
+              "  }",
+              "}",
+              "interface I {",
+              "  class N {}",
+              "}");
+      String pkgPath = pkg.replace('.', '/');
+      assertNoMethod(jaif, "Outer$Inner", "m(L" + pkgPath + "/I$N;)V");
+      assertMethod(jaif, "Outer$Inner", "m(LN;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A member type that a classpath class declares, but that cannot be loaded, does not stop a
    * search for an inherited member type if the class file of the classpath class shows that the
    * member type is private. The stub file declares {@code A} without its private member type {@code
