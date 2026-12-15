@@ -130,8 +130,8 @@ public class InferInvariantArrayComponent {
 
   interface NullablePair<A extends @Nullable Object, D extends @Nullable Object> {}
 
-  static <G extends @Nullable Object> NullablePair<G, ? extends @NonNull Object>[] nullablePairArrOf(
-      G g) {
+  static <G extends @Nullable Object>
+      NullablePair<G, ? extends @NonNull Object>[] nullablePairArrOf(G g) {
     throw new RuntimeException();
   }
 
