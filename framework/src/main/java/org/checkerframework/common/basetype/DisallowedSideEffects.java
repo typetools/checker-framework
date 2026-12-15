@@ -646,8 +646,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         List<ExecutableElement> iteratorElems =
             ElementUtils.resolveNoArgumentCallDeclarations(
                 iteratorType, iteratorMethodName, checker.getProcessingEnvironment());
-        if (!iteratorElems.isEmpty()
-            && iteratorElems.get(0).getModifiers().contains(Modifier.ABSTRACT)
+        // The method that javac's resolution chooses.
+        ExecutableElement iteratorElem = iteratorElems.isEmpty() ? null : iteratorElems.get(0);
+        // A default method that resolution chose never runs if a class declares an abstract
+        // method that the default method cannot implement:  every concrete subclass must implement
+        // that abstract method, and the implementation overrides the default method too.  So treat
+        // such a default method like an abstract one.
+        boolean resolvedMayNotRun =
+            iteratorElem != null
+                && (iteratorElem.getModifiers().contains(Modifier.ABSTRACT)
+                    || isDefaultMethodBlockedByAbstractClassMethod(
+                        iteratorType, iteratorElem, iteratorMethodName));
+        if (resolvedMayNotRun
             && someSupertypeMethodModifiesNothing(iteratorType, iteratorMethodName)) {
           // The method that runs is declared in a subtype of the iterator's type, so it overrides
           // every public or protected method with the same signature in a supertype, and it obeys
@@ -655,16 +665,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // even if resolution chose another one, such as one with a more specific return type.
           continue;
         }
-        if (iteratorElems.isEmpty()
-            || (!anyHasSideEffectContract(iteratorElems)
-                && iteratorElems.get(0).getModifiers().contains(Modifier.ABSTRACT))) {
-          // The abstract methods that resolution found might have no side-effect contract even
-          // though a method that they override does.  For example, the iterator's type might
-          // override `next()` without a side-effect annotation.  The method that runs overrides
-          // the method of the declared return type of `iterator()`, and `Iterator`'s method, so it
-          // obeys their contracts.  Prefer the declared return type's method, whose contract may
-          // be more specific than `Iterator`'s, which is the contract of the call that javac's
-          // translation makes.
+        if (iteratorElem == null
+            || (!anyHasSideEffectContract(iteratorElems) && resolvedMayNotRun)) {
+          // The abstract (or blocked default) methods that resolution found might have no
+          // side-effect contract even though a method that they override does.  For example, the
+          // iterator's type might override `next()` without a side-effect annotation, or it might
+          // extend both `Iterator<Object>` and an unrelated interface that declares an unannotated
+          // `String next()`.  The method that runs overrides the method of the declared return type
+          // of
+          // `iterator()`, and `Iterator`'s method, so it obeys their contracts.  Prefer the
+          // declared return type's method, whose contract may be more specific than `Iterator`'s,
+          // which is the contract of the call that javac's translation makes.
           // A concrete method (including a default method) that resolution chose might be the
           // method that runs, such as an unannotated `next()` that the iterator's class inherits
           // from a superclass that does not implement `Iterator`.  No override check relates it to
@@ -700,6 +711,34 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     return super.visitEnhancedForLoop(node, aVoid);
+  }
+
+  /**
+   * Returns true if {@code method} is a default method that never runs on a value of type {@code
+   * type}, because some supertype of {@code type} that is a class declares an abstract method named
+   * {@code methodName} that takes no arguments. Every concrete subclass must implement that
+   * abstract method, and the implementation overrides {@code method}.
+   *
+   * @param type a type
+   * @param method a method that resolution chose for a call named {@code methodName} on a receiver
+   *     of type {@code type}
+   * @param methodName the name of {@code method}
+   * @return true if {@code method} is a default method that an abstract method of a class blocks
+   */
+  protected boolean isDefaultMethodBlockedByAbstractClassMethod(
+      TypeMirror type, ExecutableElement method, String methodName) {
+    if (!method.getModifiers().contains(Modifier.DEFAULT)) {
+      return false;
+    }
+    for (ExecutableElement m : supertypeMethods(type, methodName)) {
+      TypeElement declaringType = ElementUtils.enclosingTypeElement(m);
+      if (m.getModifiers().contains(Modifier.ABSTRACT)
+          && declaringType != null
+          && !declaringType.getKind().isInterface()) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
