@@ -47,7 +47,8 @@ public class EnclosingInstanceSeonly {
     // An explicit annotation, which does not depend on the annotations of the JDK.
     @SideEffectsOnly("this")
     void removeLast() {
-      EnclosingInstanceSeonly.this.size--;
+      EnclosingInstanceSeonly owner = EnclosingInstanceSeonly.this;
+      owner.size--;
       elements[size] = null;
       modificationCount++;
     }
@@ -58,8 +59,9 @@ public class EnclosingInstanceSeonly {
     // new object, so `this` does not cover the enclosing instance, which existed before the call.
     @SideEffectsOnly("this")
     Child() {
+      EnclosingInstanceSeonly owner = EnclosingInstanceSeonly.this;
       // :: error: (purity.incorrect.sideeffectsonly)
-      EnclosingInstanceSeonly.this.size++;
+      owner.size++;
       // :: error: (purity.incorrect.sideeffectsonly)
       modificationCount++;
     }

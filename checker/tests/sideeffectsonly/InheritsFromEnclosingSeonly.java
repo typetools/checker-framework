@@ -89,6 +89,19 @@ public class InheritsFromEnclosingSeonly {
       this.pick(InheritsFromEnclosingSeonly.this).val++;
     }
 
+    @SideEffectsOnly("this.pick(InheritsFromEnclosingSeonly.this)")
+    void aliasOfPickEnclosingInstance() {
+      Cell a = this.pick(InheritsFromEnclosingSeonly.this);
+      a.val++;
+    }
+
+    @SideEffectsOnly("this.pick(InheritsFromEnclosingSeonly.this)")
+    void aliasOfPickThis() {
+      Cell a = this.pick(this);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      a.val++;
+    }
+
     // `this.pick(this)` might be a different cell than the one that the annotation lists.
     @SideEffectsOnly("this.pick(InheritsFromEnclosingSeonly.this)")
     void pickThis() {
