@@ -1687,11 +1687,12 @@ public class ToIndexFileConverterTest {
    * import on demand of {@code Base}'s member types does not supply {@code N}, and a later import
    * on demand does. This test is the control for {@link
    * #testOnDemandImportOfStubMemberTypeWithTooNewDeclaringClass}, {@link
-   * #testOnDemandImportOfStubMemberTypeWithTooNewClasspathClass}, and {@link
+   * #testOnDemandImportOfStubMemberTypeWithTooNewClasspathClass}, {@link
+   * #testOnDemandImportOfStubMemberTypeWithCircularClasspathClass}, and {@link
    * #testOnDemandImportOfStubMemberTypeWithMisnamedClasspathClass}.
    */
   @Test
-  public void testOnDemandImportOfStubMemberTypeWithPrivateClasspathClass() throws Exception {
+  public void testOnDemandImportOfStubMemberTypeWithPrivateClasspathClass()throws Exception {
     String pkg = "org.checkerframework.framework.stub.privatecounterpart";
     Path packageDir = testClassesDirectory(pkg);
     try {
@@ -1737,6 +1738,31 @@ public class ToIndexFileConverterTest {
       writeClassFiles(
           packageDir, pkg, "class Base { private static class N {} }", "Base", "Base$N");
       makeClassFileVersionUnsupported(packageDir.resolve("Base$N.class"));
+      String jaif = convertOnDemandImportOfMemberTypeN(pkg);
+      assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Base$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * The converter treats the classpath counterpart of a stub member type as unavailable if it is
+   * its own superclass, and so treats the stub member type, which has no access modifier, as
+   * public. The classpath class {@code Base$N} extends {@code X}, which extends {@code Base$N}.
+   */
+  @Test
+  public void testOnDemandImportOfStubMemberTypeWithCircularClasspathClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.circularmember";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Base { private static class N extends X {} } class X {}",
+          "Base",
+          "Base$N");
+      writeClassFiles(
+          packageDir, pkg, "class Base { static class N {} } class X extends Base.N {}", "X");
       String jaif = convertOnDemandImportOfMemberTypeN(pkg);
       assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Base$N;)V");
     } finally {

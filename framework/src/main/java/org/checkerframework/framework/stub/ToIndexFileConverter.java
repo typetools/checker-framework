@@ -1928,9 +1928,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     Class<?> clazz;
     try {
       clazz = loadClass(qualifiedStubBinaryName(declaration));
-    } catch (ClassFormatError e) {
-      // The class file cannot be read, such as because its version is too new for this JVM, so
-      // the stub declaration has no usable counterpart.
+    } catch (LinkageError e) {
+      // The class cannot be loaded, so the stub declaration has no usable counterpart.  A
+      // ClassFormatError, such as an UnsupportedClassVersionError, means that its class file
+      // cannot be read.  A ClassCircularityError means that it is its own superclass or
+      // superinterface.
       clazz = null;
     }
     if (clazz != null && !isDeclaredAs(clazz, declaration)) {
