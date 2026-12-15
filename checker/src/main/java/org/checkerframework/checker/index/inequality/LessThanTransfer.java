@@ -94,7 +94,7 @@ public class LessThanTransfer extends IndexAbstractTransfer {
           // but `n` is not less than `limit`.  The result for `(f = n)` contains `f`, but not `n`.
           // The result for `(copy = (int) f)` contains the `int` `copy`, whose value converts to
           // `double` exactly.
-          insertValueForComparedNode(store, right, refinedRightAnno);
+          insertValueForNodesWithValueOf(store, right, refinedRightAnno);
         } else {
           insertValueForNodesWithValueOf(store, unwidenedRight, refinedRightAnno);
         }
