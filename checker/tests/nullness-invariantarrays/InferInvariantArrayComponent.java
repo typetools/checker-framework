@@ -1,6 +1,8 @@
 import java.util.List;
+import java.util.Map;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.framework.qual.Covariant;
 
 // With -AinvariantArrays, the qualifiers of an array's component type are invariant, so inference
 // must choose the qualifier of a type argument that is an array's component type to match the
@@ -41,6 +43,7 @@ public class InferInvariantArrayComponent {
       List<@NonNull Object[]> nonNullArrs) {
     // T = @Nullable String.
     @Nullable Object[] a1 = arrOf(s);
+    // T = @NonNull String.
     @NonNull Object[] a2 = arrOf(s);
     // :: error: (assignment)
     @NonNull Object[] a3 = arrOf(ns);
@@ -57,6 +60,7 @@ public class InferInvariantArrayComponent {
     // :: error: (assignment)
     @NonNull String[] a2 = nullableArrOf(s);
     @NonNull String[] a3 = nonNullArrOf(s);
+    // Inference ignores the primary annotation of the use, so inference succeeds.
     // :: error: (assignment)
     @Nullable String[] a4 = nonNullArrOf(s);
   }
@@ -75,6 +79,71 @@ public class InferInvariantArrayComponent {
     List<? extends @NonNull String>[] a2 = wildcardArrOf(s);
     // :: error: (assignment)
     List<? extends @NonNull String>[] a3 = wildcardArrOf(ns);
+  }
+
+  static <L extends @Nullable Object> List<? super @Nullable L>[] lowerArrOf(L l) {
+    throw new RuntimeException();
+  }
+
+  static <K extends @Nullable Object> void lowerConcrete(Map<K, ? super @NonNull String>[] a) {}
+
+  // The type hierarchy ignores the lower bounds of wildcards when it compares two types for
+  // equality, so inference does not relate them.
+  static void wildcardLowerBound(
+      @Nullable String ns, Map<@NonNull String, ? super @Nullable String>[] nullables) {
+    List<? super @NonNull String>[] a1 = lowerArrOf(ns);
+    List<? super @Nullable String>[] a2 = lowerArrOf(ns);
+    lowerConcrete(nullables);
+  }
+
+  static <V extends @Nullable Object> Map<@Nullable String, V>[] mapArrOf(V v) {
+    throw new RuntimeException();
+  }
+
+  // The qualifiers that differ are those of a type argument that is not a wildcard and contains no
+  // inference variable.  The subtype constraint between the component types does not compare them,
+  // so inference must compare them in both directions.
+  static void concreteTypeArgument() {
+    Map<@Nullable String, String>[] a1 = mapArrOf("x");
+    // :: error: (assignment)
+    Map<@NonNull String, String>[] a2 = mapArrOf("x");
+  }
+
+  @Covariant(0)
+  interface Cov<E extends @Nullable Object> {}
+
+  static <C extends @Nullable Object> Map<C, ? extends Cov<@NonNull String>>[] covArrOf(C c) {
+    throw new RuntimeException();
+  }
+
+  // The type hierarchy compares the erasures of the upper bounds of wildcards, so it ignores the
+  // type arguments of those bounds, and so does inference.
+  static void wildcardBoundTypeArgument() {
+    Map<String, ? extends Cov<@Nullable String>>[] a1 = covArrOf("x");
+  }
+
+  interface Pair<A extends @Nullable Object, D extends @NonNull Object> {}
+
+  static <F extends @Nullable Object> Pair<F, ? extends @NonNull Object>[] pairArrOf(F f) {
+    throw new RuntimeException();
+  }
+
+  interface NullablePair<A extends @Nullable Object, D extends @Nullable Object> {}
+
+  static <G extends @Nullable Object>
+      NullablePair<G, ? extends @NonNull Object>[] nullablePairArrOf(G g) {
+    throw new RuntimeException();
+  }
+
+  // The type hierarchy compares the captured upper bounds of wildcards.  Capture conversion
+  // combines a wildcard's upper bound with the declared bound of the type parameter by greatest
+  // lower bound, so inference compares those combinations.
+  static void wildcardBoundDeclaredBound() {
+    // Both captured upper bounds are @NonNull, because D's declared bound is @NonNull.
+    Pair<String, ? extends @Nullable Object>[] a1 = pairArrOf("x");
+    // The captured upper bounds differ, because D's declared bound is @Nullable.
+    // :: error: (assignment)
+    NullablePair<String, ? extends @Nullable Object>[] a2 = nullablePairArrOf("x");
   }
 
   // The argument's component type is a type variable without a primary annotation.  No U is valid:
