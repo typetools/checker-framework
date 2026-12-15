@@ -22,6 +22,7 @@ public class OrdinaryUnboxingPromotion {
     @NotPromoted int y = x;
   }
 
+  @SuppressWarnings("promotion:contracts.postcondition") // trusted; the body does not establish it
   @EnsuresQualifier(expression = "#1.intValue()", qualifier = NotPromoted.class)
   void ensureNotPromoted(Integer boxed) {}
 
