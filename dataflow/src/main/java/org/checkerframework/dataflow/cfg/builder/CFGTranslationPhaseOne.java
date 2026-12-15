@@ -3352,7 +3352,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     MemberSelectTree select = (MemberSelectTree) call.getMethodSelect();
     List<? extends TypeMirror> thrownTypes =
         ElementUtils.getThrownTypesOfNoArgumentCall(
-            TreeUtils.typeOf(select.getExpression()), select.getIdentifier().toString(), env);
+            TypesUtils.upperBoundForMemberLookup(TreeUtils.typeOf(select.getExpression())),
+            select.getIdentifier().toString(),
+            env);
     if (thrownTypes == null) {
       thrownTypes = TreeUtils.elementFromUse(call).getThrownTypes();
     }
@@ -3511,6 +3513,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * {@code K extends I, J}, instead inherits a single merged {@code close}, so the result for it is
    * empty.
    *
+   * <p>If the resource is a multi-catch parameter, as {@code e} in {@code catch (A | B e)}, then
+   * its type is a union type, and javac uses the least upper bound of the alternatives. If that is
+   * an intersection type, then the result contains the exceptions of the {@code close} of each
+   * bound, as for {@code var r = (I & J) o}.
+   *
    * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
    * @return the types in the {@code throws} clause of {@code close}, as a member of the type of the
@@ -3560,6 +3567,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       Tree resourceDeclarationTree,
       Function<TypeMirror, @Nullable List<TypeMirror>> thrownTypesOfMember) {
     TypeMirror resourceType = TreeUtils.typeOf(resourceDeclarationTree);
+    if (resourceType.getKind() == TypeKind.UNION) {
+      // Do not use TypesUtils.upperBoundForMemberLookup, which would also replace a type variable
+      // such as `K extends I, J` by its intersection bound.
+      resourceType = ((Type.UnionClassType) resourceType).getLub();
+    }
     if (resourceType.getKind() != TypeKind.INTERSECTION) {
       List<TypeMirror> result = thrownTypesOfMember.apply(resourceType);
       if (result == null) {
@@ -4495,19 +4507,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param node an invocation
    */
   private void extendWithMethodInvocationNode(MethodInvocationNode node) {
-    extendWithInvocationNode(node, node.getTarget().getMethod());
-  }
-
-  /**
-   * Extends the CFG with the given node, which invokes the given method or constructor, accounting
-   * for potential exceptions thrown by the invocation. If {@code executable} is annotated {@link
-   * TerminatesExecution}, the invocation terminates execution.
-   *
-   * @param node a method invocation or object creation
-   * @param executable the method or constructor that {@code node} invokes
-   */
-  private void extendWithInvocationNode(Node node, ExecutableElement executable) {
-    extendWithInvocationNode(node, executable, executable.getThrownTypes(), Collections.emptySet());
+    ExecutableElement method = node.getTarget().getMethod();
+    extendWithInvocationNode(node, method, method.getThrownTypes(), Collections.emptySet());
   }
 
   /**
@@ -4584,7 +4585,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     Node node =
         new ObjectCreationNode(tree, enclosingExprNode, constructorNode, arguments, classbody);
-    extendWithInvocationNode(node, constructor);
+    extendWithInvocationNode(
+        node, constructor, constructor.getThrownTypes(), Collections.emptySet());
 
     return node;
   }
