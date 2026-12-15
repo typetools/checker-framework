@@ -90,6 +90,23 @@ public class TypeVariableSubtypeOfIgnoredPosition {
     return s;
   }
 
+  static <B extends @Nullable Object> void takeIHolder2(
+      Box<@NonNull B> b, B other, IHolder2<B, @Nullable String> h) {}
+
+  // Inference reduces H <: IHolder2<B, @Nullable String> by viewing H as an IHolder2 through a
+  // component of the upper bound of H.  Only the second component, NullableIHolder2<U>, agrees
+  // with the type argument @Nullable String, and it makes B @Nullable U, as `nble` requires.
+  static <U extends @Nullable Object, H extends NonNullIHolder2<U> & NullableIHolder2<U>>
+      void testIntersectionAgreeingComponent(Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takeIHolder2(nonNullU, nble, h);
+  }
+
+  static <U extends @Nullable Object, H extends NullableIHolder2<U> & NonNullIHolder2<U>>
+      void testIntersectionAgreeingComponentReversed(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takeIHolder2(nonNullU, nble, h);
+  }
+
   // Both components of the upper bound of H are subtypes of IHolder2, with different type
   // arguments.  Inference accepts H as a subtype of IHolder2<B, @Nullable String>.  Because
   // IHolder2
@@ -138,16 +155,20 @@ public class TypeVariableSubtypeOfIgnoredPosition {
 
   // An array of a type variable whose upper bound is an intersection.  The type hierarchy compares
   // the component type H with IHolder2<B, @Nullable String> as above, so inference must compare
-  // it by every component of the bound of H, not only by the first one.
+  // it by every component of the bound of H, not only by the first one.  In the call of `id(hs)`,
+  // inference compares the proper types H[] and IHolder2<@Nullable U, @Nullable String>[], the
+  // upper bound of the result of `id` after B gets @Nullable U, through the ignored position B.
   static <U extends @Nullable Object, H extends NonNullIHolder2<U> & NullableIHolder2<U>>
       void testArrayOfIntersection(Box<@NonNull U> nonNullU, @Nullable U nble, H[] hs) {
     takeIHolder2Array(nonNullU, nble, hs);
+    takeIHolder2Array(nonNullU, nble, id(hs));
     iHolder2Array(nonNullU, nble, hs);
   }
 
   static <U extends @Nullable Object, H extends NullableIHolder2<U> & NonNullIHolder2<U>>
       void testArrayOfIntersectionReversed(Box<@NonNull U> nonNullU, @Nullable U nble, H[] hs) {
     takeIHolder2Array(nonNullU, nble, hs);
+    takeIHolder2Array(nonNullU, nble, id(hs));
     iHolder2Array(nonNullU, nble, hs);
   }
 }
