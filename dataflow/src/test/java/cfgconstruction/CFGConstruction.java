@@ -123,8 +123,8 @@ public class CFGConstruction {
             inputFile, "closeMergedWithUncheckedSubtypeLabels", clazz, /* analysis= */ null);
     cfg.checkInvariants();
     checkCloseThrowsNoCheckedException(cfg);
-    checkEveryCloseThrows(cfg, "java.lang.RuntimeException");
-    checkEveryCloseThrows(cfg, "java.lang.IllegalStateException");
+    checkEveryCloseThrows(cfg, "java.lang.IllegalArgumentException");
+    checkEveryCloseThrows(cfg, "java.lang.NumberFormatException");
     // An unchecked type that only one of the inherited close() methods declares labels an edge.
     cfg =
         CFGVisualizeLauncher.generateMethodCFG(

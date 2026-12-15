@@ -244,25 +244,26 @@ public class Test {
     try (CloseThrowsExceptionAndIOExceptionBoth r = resource) {}
   }
 
-  interface CloseThrowsRuntimeAndIllegalState1 extends AutoCloseable {
+  interface CloseThrowsIllegalArgumentAndNumberFormat1 extends AutoCloseable {
     @Override
-    void close() throws RuntimeException, IllegalStateException;
+    void close() throws IllegalArgumentException, NumberFormatException;
   }
 
-  interface CloseThrowsRuntimeAndIllegalState2 extends AutoCloseable {
+  interface CloseThrowsIllegalArgumentAndNumberFormat2 extends AutoCloseable {
     @Override
-    void close() throws RuntimeException, IllegalStateException;
+    void close() throws IllegalArgumentException, NumberFormatException;
   }
 
-  interface CloseThrowsRuntimeAndIllegalStateBoth
-      extends CloseThrowsRuntimeAndIllegalState1, CloseThrowsRuntimeAndIllegalState2 {}
+  interface CloseThrowsIllegalArgumentAndNumberFormatBoth
+      extends CloseThrowsIllegalArgumentAndNumberFormat1,
+          CloseThrowsIllegalArgumentAndNumberFormat2 {}
 
-  // The resource's type inherits two abstract close() methods that both throw RuntimeException and
-  // IllegalStateException.  Each of the two types labels an exceptional edge of the implicit
-  // close() call.
+  // The resource's type inherits two abstract close() methods that both throw
+  // IllegalArgumentException and its subtype NumberFormatException.  Each of the two types labels
+  // an exceptional edge of the implicit close() call.
   public void closeMergedWithUncheckedSubtypeLabels(
-      CloseThrowsRuntimeAndIllegalStateBoth resource) {
-    try (CloseThrowsRuntimeAndIllegalStateBoth r = resource) {}
+      CloseThrowsIllegalArgumentAndNumberFormatBoth resource) {
+    try (CloseThrowsIllegalArgumentAndNumberFormatBoth r = resource) {}
   }
 
   interface CloseThrowsIllegalStateOnly extends AutoCloseable {
