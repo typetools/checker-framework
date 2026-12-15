@@ -574,8 +574,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   /**
    * Compares two types by their primary annotations and the primary annotations of the types nested
    * in them (type arguments, array component types, and bounds), but not by their underlying types.
+   *
+   * <p>This comparer is an instance field, not a static one, because the comparer records the types
+   * that it visits; a static comparer would retain those types after a comparison and would share
+   * them among all factories.
    */
-  private static final EqualityAtmComparer ANNOTATION_EQUALITY_COMPARER =
+  private final EqualityAtmComparer annotationEqualityComparer =
       new EqualityAtmComparer() {
         @Override
         protected boolean compare(AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
@@ -5690,7 +5694,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   private RecordPatternTypeInference.Result inferRecordPatternType(TreePath path) {
     Tree recordPattern = path.getLeaf();
-    AnnotatedTypeMirror matchedType = getTypeMatchedAgainstPattern(path);
+    AnnotatedTypeMirror matchedType = recordPatternMatchedType(getTypeMatchedAgainstPattern(path));
     if (shouldCache && recordPatternTypeInferenceCache != null) {
       RecordPatternTypeInference.Result cached = recordPatternTypeInferenceCache.get(recordPattern);
       if (cached != null && isSameTypeAndAnnotations(cached.matchedType(), matchedType)) {
@@ -5708,6 +5712,22 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       recordPatternTypeInferenceCache.put(recordPattern, result);
     }
     return result;
+  }
+
+  /**
+   * Returns the type of the values of {@code matchedType} that a record pattern can match. The
+   * record pattern invokes the accessors of the record class on such a value, so the result
+   * determines how the accessors' polymorphic qualifiers are resolved.
+   *
+   * <p>This implementation returns {@code matchedType} itself. A subclass overrides this method if
+   * a record pattern rejects some values whatever their Java type; for example, a record pattern
+   * does not match null (JLS 14.30.2).
+   *
+   * @param matchedType the type of the values that are matched against a record pattern
+   * @return the type of the values of {@code matchedType} that a record pattern can match
+   */
+  protected AnnotatedTypeMirror recordPatternMatchedType(AnnotatedTypeMirror matchedType) {
+    return matchedType;
   }
 
   /**
@@ -5810,7 +5830,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // For example, in `l.stream().map(x -> switch (box(x)) { case Box(var t) -> t; })`, the type
     // of `box(x)` is a different javac type each time it is computed.
     return types.isSameType(type1.getUnderlyingType(), type2.getUnderlyingType())
-        && ANNOTATION_EQUALITY_COMPARER.visit(type1, type2, null);
+        && annotationEqualityComparer.visit(type1, type2, null);
   }
 
   /**
