@@ -66,12 +66,17 @@ New method `TreeUtils.withoutParensOrReferenceCasts()` removes enclosing
 parentheses and casts between reference types, but not casts that involve a
 primitive type.
 
-`DisallowedSideEffects.isCoveredByAnnotation()` takes a second argument,
-`isAssignmentTarget`, which is true if the expression is assigned to and false
-if its value is mutated, and a third argument, `singleExecutionSite`.
-`DisallowedSideEffects.isDisallowedAssignmentTarget()` takes a `SideEffect`,
-which includes the `singleExecutionSite`, rather than a `JavaExpression`; a
-subclass that overrode the old version must override the new version instead.
+`DisallowedSideEffects` records each side effect as a `SideEffect` and decides
+whether it is permitted only after scanning the whole method body.  The field
+`disallowedSideEffects` has been replaced by `sideEffects`.
+`DisallowedSideEffects.isCoveredByAnnotation(JavaExpression)` has been removed;
+use `sideEffectsOnlyPermitsModification(SideEffect)` instead.
+`DisallowedSideEffects.isDisallowedAssignmentTarget()` and
+`isDisallowedSideEffectedExpression()` take a `SideEffect` rather than a
+`JavaExpression`; a subclass that overrode the old version must override the new
+version instead.  `DisallowedSideEffects.calleeSideEffectedExpressions()` and
+`constructorSideEffectedExpressions()` take an additional argument, an integer
+that identifies the call, and return a list of `SideEffect`.
 
 ### Closed issues
 

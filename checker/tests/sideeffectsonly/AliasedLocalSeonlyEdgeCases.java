@@ -90,6 +90,20 @@ public class AliasedLocalSeonlyEdgeCases {
         super.counter++;
       }
 
+      // A local variable that holds `Outer.this` does not hold `this`.
+      @SideEffectsOnly("this.counter")
+      void assignEnclosingCounterThroughAlias() {
+        Outer target = Outer.this;
+        // :: error: (purity.incorrect.sideeffectsonly)
+        target.counter = 1;
+      }
+
+      @SideEffectsOnly("this.counter")
+      void assignCounterThroughAliasOfThis() {
+        Outer target = this;
+        target.counter = 1;
+      }
+
       @SideEffectsOnly("this.pick(Outer.this)")
       void pickEnclosingInstance() {
         Cell a = this.pick(Outer.this);
@@ -258,6 +272,8 @@ public class AliasedLocalSeonlyEdgeCases {
     } catch (CellException ex) {
       this.saved = ex;
     }
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.saved.child[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyChild(b);
@@ -317,6 +333,8 @@ public class AliasedLocalSeonlyEdgeCases {
     } catch (CellException ex) {
       this.saved = ex;
     }
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.saved.child[0] = n;
     modifyChild(b);
   }
@@ -356,6 +374,8 @@ public class AliasedLocalSeonlyEdgeCases {
     } catch (OtherException ex) {
       // Nothing to do.
     }
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.saved.child[0] = n;
     modifyChild(b);
   }
@@ -376,6 +396,8 @@ public class AliasedLocalSeonlyEdgeCases {
     } catch (CellException ex) {
       this.saved = ex;
     }
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.saved.child[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyChild(b);

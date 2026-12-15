@@ -122,6 +122,28 @@ public class ReassignedFieldSeonly {
     }
   }
 
+  // A copy of a local variable that always holds null also always holds null.
+  @SideEffectsOnly("#1.next")
+  static void reassignNullCopyThenWriteThroughField(Node p, boolean clear) {
+    Node nil = null;
+    Node copy = nil;
+    if (clear) {
+      p.next = copy;
+    }
+    if (p.next != null) {
+      p.next.next.value++;
+    }
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void reassignNullAssignmentThenWriteThroughField(Node p) {
+    Node nil;
+    p.next = (nil = null);
+    if (p.next != null) {
+      p.next.next.value++;
+    }
+  }
+
   // The check is flow-insensitive, so the order of the statements does not matter.
   @SideEffectsOnly("#1.next")
   static void writeThenReassign(Node p) {
@@ -201,6 +223,66 @@ public class ReassignedFieldSeonly {
     setNext(p, SHARED);
     // :: error: (purity.incorrect.sideeffectsonly)
     p.next.value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void resetNext(Node p) {
+    p.next = SHARED;
+  }
+
+  // A callee that is permitted to side-effect `#1` may assign `p.next`, which is reached through
+  // it, but the checker does not consider such an assignment.  Therefore, the checker does not
+  // report the write, although it might modify `SHARED`, which need not be reached through `p` on
+  // entry.
+  @SideEffectsOnly("#1")
+  static void callReassignUnlistedReachedThenWrite(Node p) {
+    resetNext(p);
+    p.next.value++;
+  }
+
+  // A call within a loop might assign what a previous execution of the same call modified through.
+  // The annotation of `setNext` permits it both to assign `p.next` and to modify the object that
+  // `p.next` denotes, so a second execution might modify the object that the first one assigned.
+  @SideEffectsOnly("#1.next")
+  static void callReassignInLoop(Node p, int n) {
+    for (int i = 0; i < n; i++) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      setNext(p, SHARED);
+    }
+  }
+
+  @SideEffectsOnly("#1.value")
+  static void setValue(Node p, int v) {
+    p.value = v;
+  }
+
+  // A value of primitive type is not an object, so two calls that each assign a listed location of
+  // primitive type do not interfere.
+  @SideEffectsOnly("#1.value")
+  static void callAssignPrimitiveTwice(Node p) {
+    setValue(p, 1);
+    setValue(p, 2);
+  }
+
+  static class FixedHolder {
+    FixedHolder next;
+    final Node fixed = new Node();
+
+    @SideEffectFree
+    FixedHolder() {}
+  }
+
+  @SideEffectsOnly("#1.next.fixed")
+  static void bumpFixed(FixedHolder h) {
+    h.next.fixed.value++;
+  }
+
+  // A callee cannot assign a final field, even if a receiver within it is not final, so the call
+  // does not change what `h.next.fixed` denotes.
+  @SideEffectsOnly("#1.next.fixed")
+  static void callModifyFinalFieldThenWrite(FixedHolder h) {
+    bumpFixed(h);
+    h.next.fixed.value++;
   }
 
   @SideEffectsOnly("#1.children")
@@ -308,6 +390,55 @@ public class ReassignedFieldSeonly {
     a.next = q;
     // :: error: (purity.incorrect.sideeffectsonly)
     a.value = 1;
+  }
+
+  // A field of a local variable that always holds the listed expression's receiver is the listed
+  // expression.
+  @SideEffectsOnly("#1.next")
+  static void writeThroughListedFieldOfAlias(Node p) {
+    Node alias = p;
+    alias.next.value = 1;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void reassignThenWriteThroughListedFieldOfAlias(Node p) {
+    Node alias = p;
+    p.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.next.value = 1;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void writeThroughUnlistedFieldOfAlias(Node p) {
+    Node alias = p;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.children[0].value = 1;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void assignListedThroughSharedAlternatives(Node p, Node q, boolean flag) {
+    Node a = p;
+    Node b = flag ? a : a;
+    b.next = q;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void assignListedThroughSelfCopiedAlias(Node p, Node q, boolean flag) {
+    Node a = p;
+    if (flag) {
+      a = a;
+    }
+    a.next = q;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void assignListedThroughSelfCopiedPossibleAlias(Node p, Node q, boolean flag) {
+    Node a = flag ? p : q;
+    if (flag) {
+      a = a;
+    }
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a.next = q;
   }
 
   @SideEffectsOnly("#1.next")
@@ -793,6 +924,14 @@ public class ReassignedFieldSeonly {
     void assignThisInheritedThenWriteThroughRight(Right right) {
       this.next = SHARED;
       right.next.value++;
+    }
+
+    // Likewise for a write through an alias of `right.next`.
+    @SideEffectsOnly({"this.next", "#1.next"})
+    void assignInheritedThenWriteThroughAliasOfRight(Right right, Node replacement) {
+      next = replacement;
+      Node a = right.next;
+      a.value++;
     }
 
     @SideEffectsOnly({"this", "#1"})
