@@ -11,6 +11,11 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+`CFAbstractStore.canAlias()` is now final.  It calls the new method
+`CFAbstractAnalysis.canAlias()`, which calls the new method
+`TypesUtils.canAlias()`.  To change the aliasing judgment, override
+`CFAbstractAnalysis.canAlias()`.
+
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
 unboxing conversion.  A type system that adapts qualifiers at boxing or
@@ -24,10 +29,20 @@ and of the store's value, each adapted by
 `AnnotatedTypeFactory.getUnboxedAnnotations()`.  If the adapted qualifier of
 the converted value is incomparable with the others, the result has the adapted
 qualifier of the converted value.  In a hierarchy for which the adaptation
-method returns no qualifier, the result has a qualifier of another value, such
-as the converted value.  Dataflow analysis limits the result to the qualifier
-upper bound of the result type, so the result might differ from the qualifier
-that the adaptation method returns.
+method returns no qualifier, the result has the more specific of the
+unadapted qualifiers of the type factory's value and of the store's value, not
+the qualifier of the converted value.  For a conversion other than of an
+enhanced for loop's element, the type factory's value is the declared return
+type of the conversion method, such as `Integer.valueOf()`.  For the
+conversion of an enhanced for loop's element, the type factory's value is the
+element before conversion; boxing then falls back to the store's value, or if
+the store has none, to the declared return type of the boxing method, and
+unboxing falls back as for other conversions, except that in a hierarchy in
+which neither value has a qualifier (as for an element whose type is a type
+variable), it falls back to the declared return type of the unboxing method,
+such as `Integer.intValue()`.  Dataflow analysis limits the result to the
+qualifier upper bound of the result type, so the result might differ from the
+qualifier that the adaptation method returns.
 
 New methods in `JavaExpression`:
 
@@ -65,8 +80,8 @@ parentheses and casts between reference types, but not casts that involve a
 primitive type.
 
 New method `AbstractAnalysis.getUnconvertedNodesForTree()` is like
-`getNodesForTree()`, but returns the nodes before any implicit conversion of
-the tree's value.
+`getNodesForTree()`, but its result includes the nodes before any implicit
+conversion of the tree's value.  Its result may also include conversion nodes.
 
 ### Closed issues
 

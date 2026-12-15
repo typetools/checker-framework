@@ -39,6 +39,23 @@ public class ReceiverReassignedInArgument {
     r.toString();
   }
 
+  int count;
+
+  // The argument assigns a field that is not the receiver expression or part of it.
+  void assignOtherFieldInArgument() {
+    // :: error: (dereference.of.nullable)
+    f.sefTake(count = 1);
+    f.toString();
+  }
+
+  // The argument assigns the same field of an object that might be `this`.
+  void assignAliasedFieldInArgument(ReceiverReassignedInArgument other) {
+    // :: error: (dereference.of.nullable)
+    f.sefTake(other.f = null);
+    // :: error: (dereference.of.nullable)
+    f.toString();
+  }
+
   // Evaluating the argument does not execute the lambda body, and a side-effect-free method does
   // not execute it either.
   void assignInLambdaBody() {

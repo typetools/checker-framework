@@ -1043,11 +1043,33 @@ public final class ElementUtils {
    * @param env the processing environment
    * @return the method that the call invokes, or null if {@code receiverType} has no such method or
    *     the call invokes a private or variable-arity method
+   * @see #resolveNoArgumentCallDeclarations
    */
   public static @Nullable ExecutableElement resolveNoArgumentCall(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
     List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env);
     return methods == null ? null : methods.get(0);
+  }
+
+  /**
+   * Resolves a call {@code receiver.methodName()} as {@link #resolveNoArgumentCall} does, but
+   * returns every declaration that the invoked method might be. The first element is the result of
+   * {@link #resolveNoArgumentCall}. If {@code receiverType} inherits several abstract or default
+   * methods with the same signature, none of which overrides another, then javac chooses one of
+   * them, and the other elements are the rest of them. Every method that the call dispatches to at
+   * run time overrides each of them, so it obeys the specification of each of them. Otherwise, the
+   * result has one element.
+   *
+   * @param receiverType the type of the receiver expression
+   * @param methodName the name of the method
+   * @param env the processing environment
+   * @return the declarations that the call invokes, with javac's choice first, or the empty list if
+   *     {@link #resolveNoArgumentCall} returns null
+   */
+  public static List<ExecutableElement> resolveNoArgumentCallDeclarations(
+      TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
+    List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env);
+    return methods == null ? Collections.emptyList() : Collections.unmodifiableList(methods);
   }
 
   /**
@@ -1063,10 +1085,12 @@ public final class ElementUtils {
    * intersection of theirs (JLS 15.12.2.5). For example, if the receiver's type inherits {@code
    * void close()} and {@code void close() throws IOException}, then the call throws no checked
    * exception. Unlike javac, this method intersects only the checked exception types: the result
-   * covers every unchecked exception type that some merged method declares. The result omits such a
-   * type if it is a subtype of another type in the result. For example, if both merged methods
-   * declare {@code throws Exception} and one also declares {@code IllegalStateException}, then the
-   * result is {@code [Exception]}.
+   * contains every unchecked exception type that some merged method declares. The result contains a
+   * type even if it is a subtype of another type in the result, because each type labels its own
+   * exceptional edge in a CFG, and a client might treat the labels differently. For example, if
+   * both merged methods declare {@code throws Exception, IOException}, then the result is {@code
+   * [Exception, IOException]}, and if both declare {@code throws RuntimeException,
+   * IllegalStateException}, then the result is {@code [RuntimeException, IllegalStateException]}.
    *
    * <p>The result is the throws clause before method type inference. For {@code <E extends
    * Exception> void read() throws E}, the result is {@code [E]}, even though Java infers {@code
@@ -1076,7 +1100,7 @@ public final class ElementUtils {
    * @param methodName the name of the method
    * @param env the processing environment
    * @return the exception types in the call's effective throws clause, expressed as members of
-   *     {@code receiverType} and covering every declared unchecked exception type, or null if
+   *     {@code receiverType} and including every declared unchecked exception type, or null if
    *     {@link #resolveNoArgumentCall} returns null
    */
   public static @Nullable List<TypeMirror> getThrownTypesOfNoArgumentCall(
@@ -1108,7 +1132,9 @@ public final class ElementUtils {
     // `void close() throws F`, then the two captured type variables are unrelated, and the result
     // contains no checked exception.  That is unsound, because an implementation of
     // `R<IOException, IOException>` can throw `IOException`, but it agrees with javac, which
-    // permits such a call where no handler for `IOException` exists.
+    // permits such a call where no handler for `IOException` exists.  A client that needs a bound
+    // on the exceptions that the call might throw at run time can use
+    // getRuntimeThrownTypesBoundOfNoArgumentCall.
     for (MethodSymbol other : methods.subList(1, methods.size())) {
       Type otherType = javacTypes.memberType(site, other);
       com.sun.tools.javac.util.List<Type> otherThrownTypes = otherType.getThrownTypes();
@@ -1130,15 +1156,15 @@ public final class ElementUtils {
     }
     // Java requires an overriding method to throw only the checked exceptions that the overridden
     // method permits, but it imposes no such rule on unchecked exceptions.  So, unlike javac,
-    // retain every unchecked exception type that some merged method declares, unless a type in the
-    // result already covers it.
+    // retain every unchecked exception type that some merged method declares, even if a type in
+    // the result is a supertype of it.
     List<Type> result = new ArrayList<>(thrownTypes);
     Symtab symtab = Symtab.instance(ctx);
     for (com.sun.tools.javac.util.List<Type> clause : allThrownTypes) {
       for (Type t : clause) {
         if (javacTypes.isSubtype(t, symtab.runtimeExceptionType)
             || javacTypes.isSubtype(t, symtab.errorType)) {
-          includeThrownType(t, result, javacTypes);
+          addIfAbsent(t, result, javacTypes);
         }
       }
     }
@@ -1146,9 +1172,52 @@ public final class ElementUtils {
   }
 
   /**
-   * Returns the exception types that both of two throws clauses permit, as javac's Check.intersect
-   * does: each type in either list that is a subtype of some type in the other list, omitting a
-   * type that is a subtype of another type in the result.
+   * Returns a bound on the checked exceptions that a call {@code receiver.methodName()} might throw
+   * at run time, where {@code receiver} is an expression of type {@code receiverType}. Unlike
+   * {@link #getThrownTypesOfNoArgumentCall}, which returns the throws clause that javac uses to
+   * check the call, the result does not depend on the type arguments of {@code receiverType}. Each
+   * type variable in a declared throws clause is replaced by its erasure, because the method that
+   * runs might throw any subtype of that erasure. For example, the type variables of a captured
+   * wildcard type such as {@code R<?, ?>} might denote the same exception class, and an override
+   * that javac accepts with an unchecked warning, such as {@code close() throws IOException} in
+   * {@code class Impl<E extends Exception> implements R<E>}, might throw an exception that the
+   * substituted throws clause, such as {@code Other} for a receiver of type {@code R<Other>}, does
+   * not permit. If the receiver's type inherits several abstract methods with the same signature,
+   * the result is the intersection of their erased throws clauses: if the receiver's type inherits
+   * {@code void close() throws IOException} and {@code void close() throws SQLException}, the
+   * result is empty.
+   *
+   * <p>The result might contain unchecked exception types, but it does not cover every unchecked
+   * exception type that the method might throw.
+   *
+   * @param receiverType the type of the receiver expression
+   * @param methodName the name of the method
+   * @param env the processing environment
+   * @return a bound on the checked exceptions that the call might throw at run time, or null if
+   *     {@link #resolveNoArgumentCall} returns null
+   */
+  public static @Nullable List<TypeMirror> getRuntimeThrownTypesBoundOfNoArgumentCall(
+      TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
+    List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env);
+    if (methods == null) {
+      return null;
+    }
+    Context ctx = InternalUtils.getJavacContext(env);
+    com.sun.tools.javac.code.Types javacTypes = com.sun.tools.javac.code.Types.instance(ctx);
+    com.sun.tools.javac.util.List<Type> result = null;
+    for (MethodSymbol m : methods) {
+      com.sun.tools.javac.util.List<Type> erased = javacTypes.erasure(m.getThrownTypes());
+      result = result == null ? erased : intersectThrownTypes(result, erased, javacTypes);
+    }
+    return result == null ? new ArrayList<>() : new ArrayList<>(result);
+  }
+
+  /**
+   * Returns the exception types that both of two throws clauses permit: each type in either list
+   * that is a subtype of some type in the other list. Unlike javac's Check.intersect, the result
+   * contains a type even if it is a subtype of another type in the result, because each type labels
+   * its own exceptional edge in a CFG. For example, if both lists are {@code [Exception,
+   * IOException]}, then the result is {@code [Exception, IOException]}, not {@code [Exception]}.
    *
    * @param thrown1 the exception types of a throws clause
    * @param thrown2 the exception types of another throws clause
@@ -1162,32 +1231,31 @@ public final class ElementUtils {
     List<Type> result = new ArrayList<>();
     for (Type t : thrown1) {
       if (isSubtypeOfAny(t, thrown2, javacTypes)) {
-        includeThrownType(t, result, javacTypes);
+        addIfAbsent(t, result, javacTypes);
       }
     }
     for (Type t : thrown2) {
       if (isSubtypeOfAny(t, thrown1, javacTypes)) {
-        includeThrownType(t, result, javacTypes);
+        addIfAbsent(t, result, javacTypes);
       }
     }
     return com.sun.tools.javac.util.List.from(result);
   }
 
   /**
-   * Adds {@code t} to {@code types}, unless it is a subtype of a type in {@code types}. Removes
-   * from {@code types} each type that is a subtype of {@code t}.
+   * Adds {@code t} to {@code types}, unless {@code types} already contains the same type.
    *
    * @param t an exception type
-   * @param types exception types, none of which is a subtype of another; side-effected by this
-   *     method
+   * @param types exception types; side-effected by this method
    * @param javacTypes the javac type utilities
    */
-  private static void includeThrownType(
+  private static void addIfAbsent(
       Type t, List<Type> types, com.sun.tools.javac.code.Types javacTypes) {
-    if (isSubtypeOfAny(t, types, javacTypes)) {
-      return;
+    for (Type other : types) {
+      if (javacTypes.isSameType(other, t)) {
+        return;
+      }
     }
-    types.removeIf(other -> javacTypes.isSubtype(other, t));
     types.add(t);
   }
 
@@ -1222,12 +1290,7 @@ public final class ElementUtils {
    */
   private static @Nullable List<MethodSymbol> resolveNoArgumentCallMethods(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
-    TypeMirror upperBound = TypesUtils.upperBound(receiverType);
-    if (upperBound.getKind() == TypeKind.UNION) {
-      // A multi-catch parameter, such as `e` in `catch (A | B e)`, has a union type.  Its members
-      // are those of the least upper bound of the alternatives (JLS 14.20).
-      upperBound = ((Type.UnionClassType) upperBound).getLub();
-    }
+    TypeMirror upperBound = TypesUtils.upperBoundForMemberLookup(receiverType);
     if (upperBound.getKind() != TypeKind.DECLARED
         && upperBound.getKind() != TypeKind.INTERSECTION) {
       return null;

@@ -7,6 +7,7 @@ import java.util.IllegalFormatException;
 import java.util.List;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.type.NullType;
 import javax.lang.model.type.TypeKind;
@@ -187,7 +188,10 @@ public class FormatterTreeUtil {
     ConversionCategory[] res = new ConversionCategory[convs.size()];
     for (int i = 0; i < convs.size(); ++i) {
       Node conv = convs.get(i);
-      if (conv instanceof FieldAccessNode fan) {
+      // Only an enum constant, such as `ConversionCategory.INT`, names a conversion category.  An
+      // ordinary field whose type is (or is bounded by) ConversionCategory does not.
+      if (conv instanceof FieldAccessNode fan
+          && fan.getElement().getKind() == ElementKind.ENUM_CONSTANT) {
         Class<? extends Object> clazz = TypesUtils.getClassFromType(fan.getType());
         if (clazz == ConversionCategory.class) {
           res[i] = ConversionCategory.valueOf(fan.getFieldName());

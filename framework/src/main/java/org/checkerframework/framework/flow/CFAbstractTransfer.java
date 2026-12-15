@@ -1123,6 +1123,17 @@ public abstract class CFAbstractTransfer<
     // look up the call's value in the store (if possible)
     V storeValue = store.getValue(n);
     V resValue = moreSpecificValue(factoryValue, storeValue);
+    // For a boxing or unboxing conversion, do not store the adapted value that is computed below:
+    // a later conversion of the same value would read it from the store and adapt it again, and a
+    // later explicit call such as `x.intValue()` would get the adapted value.  Instead, store the
+    // unadapted value, so that a postcondition about the call, such as one about
+    // `Integer.valueOf(#1)`, can read it.  For the boxing or unboxing of an enhanced for loop's
+    // element, `factoryValue` is the element before the conversion, which is not the call's value,
+    // so keep just the store's value.
+    V unadaptedValue =
+        ((n.isUnboxing() || n.isBoxing()) && n.getIterableExpression() != null)
+            ? storeValue
+            : resValue;
     if (n.isUnboxing()) {
       // For an unboxing call such as `x.intValue()`, `factoryValue` (the type that the type
       // factory computes for the call) comes from the declared return type of `intValue()`, which
@@ -1137,11 +1148,32 @@ public abstract class CFAbstractTransfer<
       // declared return type of the unboxing method, such as `@NotPromoted int`.  Adapt
       // `storeValue` as well:  the unboxing call has the same key in the store as an explicit call
       // such as `x.intValue()`, whose stored value has not been adapted for unboxing.  (A
-      // conversion does not store its adapted value; see `unadaptedValue` below.)
+      // conversion does not store its adapted value; see `unadaptedValue` above.)
+      // In each hierarchy that `getUnboxedAnnotations` omits, the unboxed value has the qualifier
+      // of `fallback`.
+      V fallback = resValue;
+      if (n.getIterableExpression() != null) {
+        // For the unboxing of an enhanced for loop's element, `factoryValue` is the element before
+        // unboxing.  If its type is a type variable, such as `T` for `List<T>`, then it and
+        // `storeValue` might lack a qualifier in some hierarchy.  In each such hierarchy, use the
+        // declared return type of the unboxing method.
+        V declaredValue =
+            analysis.createAbstractValue(
+                analysis.atypeFactory.getAnnotatedType(method).getReturnType());
+        if (fallback == null) {
+          fallback = declaredValue;
+        } else if (declaredValue != null) {
+          V completedFallback =
+              createAbstractValue(fallback.getAnnotations(), n.getType(), declaredValue);
+          if (completedFallback != null) {
+            fallback = completedFallback;
+          }
+        }
+      }
       resValue =
           moreSpecificValue(
-              getUnboxedValue(n.getType(), factoryValue, resValue),
-              getUnboxedValue(n.getType(), storeValue, resValue));
+              getUnboxedValue(n.getType(), factoryValue, fallback),
+              getUnboxedValue(n.getType(), storeValue, fallback));
       resValue = moreSpecificValue(getUnboxedValue(n.getType(), operandValue, resValue), resValue);
     } else if (n.isBoxing()) {
       // For a boxing call such as `Integer.valueOf(x)`, `factoryValue` comes from the declared
@@ -1177,11 +1209,6 @@ public abstract class CFAbstractTransfer<
       resValue = moreSpecificValue(getBoxedValue(n.getType(), operandValue, resValue), resValue);
     }
 
-    // For a boxing or unboxing conversion, do not store the adapted value `resValue`:  a later
-    // conversion of the same value would read it from the store and adapt it again, and a later
-    // explicit call such as `x.intValue()` would get the adapted value.  Keep the store's
-    // unadapted value instead.
-    V unadaptedValue = (n.isUnboxing() || n.isBoxing()) ? storeValue : resValue;
     store.updateForMethodCall(n, unadaptedValue);
 
     // add new information based on postcondition

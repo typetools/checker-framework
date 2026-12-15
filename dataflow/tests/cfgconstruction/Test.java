@@ -175,6 +175,114 @@ public class Test {
     try (CloseThrowsBoth r = resource) {}
   }
 
+  // The resource's type is an intersection type, so, as javac does, the implicit close() call can
+  // throw the checked exceptions of the close() method of each bound:  both CloseException1 and
+  // CloseException2.
+  public void closeOfIntersectionType(Object resource) {
+    try (var r = (CloseThrows1 & CloseThrows2) resource) {
+    } catch (CloseException1 e) {
+    } catch (CloseException2 e) {
+    }
+  }
+
+  static class CloseableException1 extends Exception implements CloseThrows1, CloseThrows2 {
+    @Override
+    public void close() {}
+  }
+
+  static class CloseableException2 extends Exception implements CloseThrows1, CloseThrows2 {
+    @Override
+    public void close() {}
+  }
+
+  void mightThrowCloseableException() throws CloseableException1, CloseableException2 {}
+
+  // The type of e is a union type, whose least upper bound is the intersection type
+  // `Exception & CloseThrows1 & CloseThrows2`.  So, as javac does, the implicit close() call can
+  // throw the checked exceptions of the close() method of each bound:  both CloseException1 and
+  // CloseException2.
+  public void closeOfMultiCatchParameter() {
+    try {
+      mightThrowCloseableException();
+    } catch (CloseableException1 | CloseableException2 e) {
+      try (e) {
+      } catch (CloseException1 e1) {
+      } catch (CloseException2 e2) {
+      }
+    }
+  }
+
+  interface CloseThrowsUnchecked extends AutoCloseable {
+    @Override
+    void close() throws IllegalStateException;
+  }
+
+  // The implicit close() call throws IllegalStateException, which is unchecked.
+  public void closeThrowingUncheckedException(CloseThrowsUnchecked resource) {
+    try (CloseThrowsUnchecked r = resource) {}
+  }
+
+  interface CloseThrowsExceptionAndIOException1 extends AutoCloseable {
+    @Override
+    void close() throws Exception, IOException;
+  }
+
+  interface CloseThrowsExceptionAndIOException2 extends AutoCloseable {
+    @Override
+    void close() throws Exception, IOException;
+  }
+
+  interface CloseThrowsExceptionAndIOExceptionBoth
+      extends CloseThrowsExceptionAndIOException1, CloseThrowsExceptionAndIOException2 {}
+
+  // The resource's type inherits two abstract close() methods that both throw Exception and
+  // IOException.  Each of the two types labels an exceptional edge of the implicit close() call.
+  public void closeMergedWithSubtypeLabels(CloseThrowsExceptionAndIOExceptionBoth resource)
+      throws Exception {
+    try (CloseThrowsExceptionAndIOExceptionBoth r = resource) {}
+  }
+
+  interface CloseThrowsRuntimeAndIllegalState1 extends AutoCloseable {
+    @Override
+    void close() throws RuntimeException, IllegalStateException;
+  }
+
+  interface CloseThrowsRuntimeAndIllegalState2 extends AutoCloseable {
+    @Override
+    void close() throws RuntimeException, IllegalStateException;
+  }
+
+  interface CloseThrowsRuntimeAndIllegalStateBoth
+      extends CloseThrowsRuntimeAndIllegalState1, CloseThrowsRuntimeAndIllegalState2 {}
+
+  // The resource's type inherits two abstract close() methods that both throw RuntimeException and
+  // IllegalStateException.  Each of the two types labels an exceptional edge of the implicit
+  // close() call.
+  public void closeMergedWithUncheckedSubtypeLabels(
+      CloseThrowsRuntimeAndIllegalStateBoth resource) {
+    try (CloseThrowsRuntimeAndIllegalStateBoth r = resource) {}
+  }
+
+  interface CloseThrowsIllegalStateOnly extends AutoCloseable {
+    @Override
+    void close() throws IllegalStateException;
+  }
+
+  interface CloseThrowsNothingMerged extends AutoCloseable {
+    @Override
+    void close();
+  }
+
+  interface CloseThrowsIllegalStateInOneOnly
+      extends CloseThrowsIllegalStateOnly, CloseThrowsNothingMerged {}
+
+  // The resource's type inherits two abstract close() methods, only one of which declares
+  // IllegalStateException.  That unchecked type still labels an exceptional edge of the implicit
+  // close() call, though the intersection of the two throws clauses is empty.
+  public void closeMergedWithOneSidedUncheckedLabel(CloseThrowsIllegalStateInOneOnly resource) {
+    try (CloseThrowsIllegalStateInOneOnly r = resource) {}
+  }
+
   abstract static class AbstractCloseThrowsNothing implements AutoCloseable {
     @Override
     public abstract void close();
@@ -211,6 +319,23 @@ public class Test {
   public void closeOfParameterizedTypeThrowingIOException(GenericResource<IOException> resource) {
     try (GenericResource<IOException> r = resource) {
     } catch (IOException e) {
+    }
+  }
+
+  interface Marker {}
+
+  // As a member of GenericResource<T>, close() throws T, whose bound is a subtype of
+  // RuntimeException, so close() throws no checked exception.
+  public <T extends RuntimeException & Marker>
+      void closeThrowingUncheckedTypeVariableWithIntersectionBound(GenericResource<T> resource) {
+    try (GenericResource<T> r = resource) {}
+  }
+
+  // As a member of GenericResource<T>, close() throws T, which is checked.
+  public <T extends Exception & Marker> void closeThrowingCheckedTypeVariableWithIntersectionBound(
+      GenericResource<T> resource) {
+    try (GenericResource<T> r = resource) {
+    } catch (Exception e) {
     }
   }
 
@@ -270,8 +395,10 @@ public class Test {
 
   public void throwUntagged() throws UntaggedException {}
 
-  // close() cannot throw the UntaggedException that the try block throws, because E is a Tagged.
-  // So the addSuppressed() call for that primary exception cannot throw IllegalArgumentException.
+  // The throws clause of close() permits only a Tagged, not the UntaggedException that the try
+  // block throws.  But an override that javac accepts with an unchecked warning might throw any
+  // IOException.  So the addSuppressed() call for that primary exception might throw
+  // IllegalArgumentException.
   public <E extends IOException & Tagged> void selfSuppressionIntersectionBound(
       TaggedResource<E> resource) throws IOException {
     try (TaggedResource<E> r = resource) {
@@ -293,6 +420,150 @@ public class Test {
       CloseThrowsUntagged resource) throws IOException {
     try (CloseThrowsUntagged r = resource) {
       this.<E>throwTagged();
+    }
+  }
+
+  interface Tag<T> {}
+
+  // A final class that implements Tag<Integer>, so no instance of it is a Tag<String>.
+  static final class IntegerTaggedException extends IOException implements Tag<Integer> {}
+
+  // A final class that implements Tag<String>.
+  static final class StringTaggedException extends IOException implements Tag<String> {}
+
+  interface CloseThrowsIntegerTagged extends AutoCloseable {
+    @Override
+    void close() throws IntegerTaggedException;
+  }
+
+  interface CloseThrowsStringTagged extends AutoCloseable {
+    @Override
+    void close() throws StringTaggedException;
+  }
+
+  public <E extends IOException & Tag<String>> void throwStringTagged() throws E {}
+
+  // close() cannot throw the primary exception of type E that the try block throws, because an
+  // IntegerTaggedException is not a Tag<String>, although it is a Tag.  So the addSuppressed()
+  // call for that primary exception cannot throw IllegalArgumentException.
+  public <E extends IOException & Tag<String>> void selfSuppressionParameterizedPrimary(
+      CloseThrowsIntegerTagged resource) throws IOException {
+    try (CloseThrowsIntegerTagged r = resource) {
+      this.<E>throwStringTagged();
+    }
+  }
+
+  // close() might throw the primary exception of type E that the try block throws, because a
+  // StringTaggedException is a Tag<String>.  So the addSuppressed() call for that primary
+  // exception might throw IllegalArgumentException.
+  public <E extends IOException & Tag<String>> void selfSuppressionParameterizedPrimaryMatching(
+      CloseThrowsStringTagged resource) throws IOException {
+    try (CloseThrowsStringTagged r = resource) {
+      this.<E>throwStringTagged();
+    }
+  }
+
+  static class SelfSuppressedException extends Exception {}
+
+  static class OtherPrimaryException extends Exception {}
+
+  interface CloseThrowsSelfSuppressed extends AutoCloseable {
+    @Override
+    void close() throws SelfSuppressedException;
+  }
+
+  public void throwSelfSuppressed() throws SelfSuppressedException {}
+
+  public void throwOtherPrimary() throws OtherPrimaryException {}
+
+  // Like checker/tests/nullness/TryWithResourcesSelfSuppression.java, method
+  // selfSuppressionOnlyForTypesThatCloseThrowsAfterBudgetIsUsedUp.  The nested finally blocks at
+  // the beginning use up CFGTranslationPhaseOne.EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET, as in
+  // finallyCopyAfterBudgetIsUsedUp, so the finally block that assigns `finished` has one shared
+  // exceptional copy.  Still, a SelfSuppressedException and an OtherPrimaryException get different
+  // copies of the synthetic finally block of the try-with-resources statement, because only a
+  // SelfSuppressedException can be the exception that close() throws.  If the budget is
+  // increased, deepen the nesting so that it still uses up the budget.
+  public void selfSuppressionAfterBudgetIsUsedUp(CloseThrowsSelfSuppressed resource, boolean b) {
+    try {
+      try {
+        mightThrow();
+      } finally {
+        try {
+          try {
+            mightThrow();
+          } finally {
+            try {
+              try {
+                mightThrow();
+              } finally {
+                try {
+                  try {
+                    mightThrow();
+                  } finally {
+                    try {
+                      try {
+                        mightThrow();
+                      } finally {
+                        try {
+                          try {
+                            mightThrow();
+                          } finally {
+                            try {
+                              try {
+                                mightThrow();
+                              } finally {
+                                log();
+                              }
+                            } catch (IOException e) {
+                            }
+                          }
+                        } catch (IOException e) {
+                        }
+                      }
+                    } catch (IOException e) {
+                    }
+                  }
+                } catch (IOException e) {
+                }
+              }
+            } catch (IOException e) {
+            }
+          }
+        } catch (IOException e) {
+        }
+      }
+    } catch (IOException e) {
+    }
+
+    boolean finished = false;
+    try {
+      try {
+        try {
+          try {
+            mightThrow();
+          } finally {
+            finished = true;
+          }
+        } catch (IOException e) {
+        }
+      } catch (RuntimeException e) {
+      }
+    } catch (Error e) {
+    }
+
+    try {
+      try {
+        try (CloseThrowsSelfSuppressed r = resource) {
+          if (b) {
+            throwSelfSuppressed();
+          } else {
+            throwOtherPrimary();
+          }
+        }
+      } catch (SelfSuppressedException | OtherPrimaryException e) {
+      }
+    } catch (IllegalArgumentException e) {
     }
   }
 
@@ -352,6 +623,25 @@ public class Test {
   // Integer.  The loop variable has the reference type N, so the loop does not unbox the element.
   public <N extends Integer> void enhancedForTypeVariableWildcard(List<? extends N> list) {
     for (N x : list) {}
+  }
+
+  @SuppressWarnings("rawtypes")
+  abstract static class RawIntegerIterable<E extends Integer> implements Iterable<E> {
+    @Override
+    public abstract Iterator iterator();
+  }
+
+  // iterator() returns a raw Iterator, so the loop's iterator has type Iterator<X>, where the
+  // iterable's type is a subtype of Iterable<X> (JLS 14.14.2).  X is the capture of the wildcard,
+  // whose upper bound is the bound of E, Integer, so the loop unboxes each element.
+  public void enhancedForUnboxingRawIterator(RawIntegerIterable<?> iterable) {
+    for (int x : iterable) {}
+  }
+
+  // The same, but the iterable's type is a type variable, whose bound is not captured.
+  public <T extends RawIntegerIterable<?>> void enhancedForUnboxingRawIteratorTypeVariable(
+      T iterable) {
+    for (int x : iterable) {}
   }
 
   abstract static class NumberIterable<E extends Number> implements Iterable<E> {}
