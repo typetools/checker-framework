@@ -180,6 +180,34 @@ public class KeyForReassignedMap {
     }
   }
 
+  // The same, but checking that the value of the assignment expression loses the fact that `rhs`
+  // is a key for the old `m`.
+  <T extends Map<Object, Object>> void assignmentLosesReassignedMap(
+      T rhs, T m, Map<Object, Object> other) {
+    if (m.containsKey(rhs) && other.containsKey(rhs)) {
+      T saved = (m = rhs);
+      // :: error: [dereference.of.nullable]
+      m.get(saved).toString();
+    }
+  }
+
+  // The operand of the equality test reassigns `m`, so the equality gives `alias` the fact that `k`
+  // is a key for `other`, but not the fact that it is a key for `m`.
+  void equalityKeepsKeyForUnchangedMap(
+      String k,
+      String alias,
+      Map<String, Object> m,
+      Map<String, Object> other,
+      Map<String, Object> replacement) {
+    if (m.containsKey(k) && other.containsKey(k)) {
+      if (k == (alias = first("a", m = replacement))) {
+        @KeyFor("other") String copy = alias;
+        // :: error: [dereference.of.nullable]
+        m.get(alias).toString();
+      }
+    }
+  }
+
   // A self-assignment within an operand of an equality test does not change `m`, so the equality
   // gives `alias` the refined type of `k`.
   void equalityWithSelfAssignment(String k, String alias, Map<String, Object> m) {
