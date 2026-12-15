@@ -15,7 +15,8 @@ class InheritedOwningFieldMCATest {
     void a() {}
   }
 
-  @InheritableMustCall("finish1")
+  // Base declares finish2 so that the must-call type of Sub is a subtype of that of Base.
+  @InheritableMustCall({"finish1", "finish2"})
   static class Base {
     protected @Owning Foo f1;
 
@@ -23,6 +24,8 @@ class InheritedOwningFieldMCATest {
     void finish1() {
       this.f1.a();
     }
+
+    void finish2() {}
   }
 
   @InheritableMustCall({"finish1", "finish2"})

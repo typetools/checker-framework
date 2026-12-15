@@ -886,7 +886,7 @@ public class MustCallConsistencyAnalyzer {
       return adaptedTargets;
     }
     ExecutableElement method = node.getTarget().getMethod();
-    @Nullable TypeElement declaringClass = ElementUtils.enclosingTypeElement(method);
+    TypeElement declaringClass = ElementUtils.enclosingTypeElement(method);
     MustCallAnnotatedTypeFactory mcAtf = cmAtf.getTypeFactoryOfSubchecker(MustCallChecker.class);
     List<JavaExpression> result = new ArrayList<>(adaptedTargets.size());
     for (String targetString :
@@ -1655,7 +1655,11 @@ public class MustCallConsistencyAnalyzer {
   private void updateObligationsForAssignment(
       Set<Obligation> obligations, AssignmentNode assignmentNode) {
     Node lhs = assignmentNode.getTarget();
-    Element lhsElement = TreeUtils.elementFromTree(lhs.getTree());
+    Tree lhsTree = lhs.getTree();
+    if (lhsTree == null) {
+      return;
+    }
+    Element lhsElement = TreeUtils.elementFromTree(lhsTree);
     if (lhsElement == null) {
       return;
     }
@@ -1697,7 +1701,7 @@ public class MustCallConsistencyAnalyzer {
         TreePath assignmentPath = pathToAssignment(assignmentNode);
         // The class whose `this` the receiver denotes, or null if the receiver is not a (possibly
         // qualified) `this` or `super`, or if the field is static.
-        @Nullable TypeElement receiverThisClass =
+        TypeElement receiverThisClass =
             lhs instanceof FieldAccessNode lhsFan && !ElementUtils.isStatic(lhsElement)
                 ? thisClassOfReceiver(lhsFan.getReceiver(), assignmentPath)
                 : null;
@@ -1712,11 +1716,11 @@ public class MustCallConsistencyAnalyzer {
         // qualified) `this` or `super`, then it is the class whose `this` the receiver denotes,
         // which can be a subclass of the class that declares the field, as for `super.field`.
         // The subclass can declare additional owning fields.
-        @Nullable TypeElement enclosingType;
+        TypeElement enclosingType;
         if (receiverThisClass != null) {
           enclosingType = receiverThisClass;
         } else {
-          @Nullable Element enclosingElem = lhsElement.getEnclosingElement();
+          Element enclosingElem = lhsElement.getEnclosingElement();
           enclosingType =
               enclosingElem != null ? ElementUtils.enclosingTypeElement(enclosingElem) : null;
         }
@@ -1729,7 +1733,7 @@ public class MustCallConsistencyAnalyzer {
         // constructor (but the other owning fields might not actually have had their
         // obligations fulfilled). See test cases checker/tests/resourceleak/TwoOwningMCATest.java
         // and checker/tests/resourceleak/SuperFieldAssignmentInConstructor.java for examples.
-        if (hasAtMostOneOwningField(enclosingType)) {
+        if (enclosingType != null && hasAtMostOneOwningField(enclosingType)) {
           removeObligationsContainingVar(
               obligations, rhsVar, MustCallAliasHandling.NO_SPECIAL_HANDLING, toClear);
         } else {
@@ -2379,7 +2383,8 @@ public class MustCallConsistencyAnalyzer {
     if (path != null) {
       return path;
     }
-    TreePath lhsPath = cmAtf.getPath(node.getTarget().getTree());
+    Tree lhsTree = node.getTarget().getTree();
+    TreePath lhsPath = lhsTree == null ? null : cmAtf.getPath(lhsTree);
     if (lhsPath == null) {
       throw new BugInCF("no path to the left-hand side of " + node);
     }
