@@ -2715,6 +2715,8 @@ public class ToIndexFileConverterTest {
       String pkgPath = pkg.replace('.', '/');
       assertNoMethod(jaif, "C", "m(L" + pkgPath + "/N;)V");
       assertNoMethod(jaif, "C", "m(L" + pkgPath + "/A$N;)V");
+      // The method is still converted, with the name as written.
+      assertMethod(jaif, "C", "m(LN;)V");
     } finally {
       deleteRecursively(packageDir);
     }

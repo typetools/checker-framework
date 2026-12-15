@@ -2647,6 +2647,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           continue;
         }
         int numberOfClasses = in.readUnsignedShort();
+        // Each entry has four u2 items (JVMS 4.7.6).  A length that disagrees with the number of
+        // entries means that the class file is malformed, so its list of member types, even an
+        // empty one, does not show which member types the class declares.
+        if (attributeLength != 2L + 8L * numberOfClasses) {
+          return null;
+        }
         for (int j = 0; j < numberOfClasses; j++) {
           in.skipNBytes(2); // inner_class_info_index
           int outerClassInfoIndex = in.readUnsignedShort();
