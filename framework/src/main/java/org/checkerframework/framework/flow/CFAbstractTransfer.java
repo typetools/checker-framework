@@ -1075,10 +1075,23 @@ public abstract class CFAbstractTransfer<
     analysis.clearRootDependentCachesIfRootChanged();
     Boolean result = analysis.abstractValueMayChangeBeforeComparisonCache.get(node);
     if (result == null) {
+      // The value of an assignment or a cast is the object that its operand evaluated to.  The
+      // writes after that evaluation include the write of the assignment itself, as in `(p.marker =
+      // a) == b`, which might modify the object that `a` denotes if `p` might be that object.
+      Node source = node;
+      while (true) {
+        if (source instanceof AssignmentNode assignment) {
+          source = assignment.getExpression();
+        } else if (source instanceof TypeCastNode cast) {
+          source = cast.getOperand();
+        } else {
+          break;
+        }
+      }
       result =
           mayBeMutable(node.getType())
-              && locationsWrittenUntilComparison(node, null)
-                  .mayModifyObject(JavaExpression.fromNode(node));
+              && locationsWrittenUntilComparison(source, null)
+                  .mayModifyObject(JavaExpression.fromNode(source));
       analysis.abstractValueMayChangeBeforeComparisonCache.put(node, result);
     }
     return result;
@@ -1476,7 +1489,9 @@ public abstract class CFAbstractTransfer<
    * operand of the last assignment or cast in the chain, such as {@code c}. The result omits each
    * side that a store can hold a value for, or that is a unary or binary operation (see {@link
    * #isCheckedCandidate}), and whose value the rest of the chain might change. For example, the
-   * result for {@code s = s + "x"} omits {@code s + "x"}.
+   * result for {@code s = s + "x"} omits {@code s + "x"}. The result also omits a target that is an
+   * element of a fresh array, such as {@code (new int[1])[0]}: that expression denotes an element
+   * of a different array at each evaluation.
    *
    * @param assignment an assignment node or a value-preserving cast
    * @return the sides of {@code assignment} that have its value when it completes, in source order
@@ -1521,29 +1536,30 @@ public abstract class CFAbstractTransfer<
     if (rhsTree != null) {
       rhsTree = TreeUtils.withoutParens(rhsTree);
     }
-    // The writes that `rhs` itself performs, such as those of the call in `y = echo(x)`, and, if
-    // `rhs` is a static field access or static method call, the writes of its qualifier, such as
-    // `qualify()` in `y = qualify().f` or `y = qualify().get()`. As in `computeNodesWithValueOf()`,
-    // they precede the value of `rhs`, so they matter for `rhs` only if they change an operand of
-    // `rhs` (see `WrittenLocations.operandMayChange()`). But they follow the evaluation of the
-    // receivers and indices of the targets, so they are added to `written` before the targets are
-    // checked.
+    // The writes that `rhs` itself performs, such as those of the call in `y = echo(x)`. As in
+    // `computeNodesWithValueOf()`, they precede the value of `rhs`, so they matter for `rhs` only
+    // if
+    // they change an operand of `rhs` (see `WrittenLocations.operandMayChange()`). But they follow
+    // the evaluation of the receivers and indices of the targets, so they are added to `written`
+    // before the targets are checked.
     WrittenLocations rhsOwnWrites = new WrittenLocations();
     JavaExpression rhsExpr = JavaExpression.fromNode(rhs);
     boolean rhsIsStaticFieldAccess = rhsExpr instanceof FieldAccess fa && fa.isStatic();
     MethodInvocationTree rhsStaticCall =
         rhsTree == null ? null : staticMethodInvocation(rhsExpr, rhsTree);
     if (rhsTree != null) {
-      // Adds the writes of the subexpressions of `rhsTree`, but not its own writes.
+      // Adds the writes of the subexpressions of `rhsTree`, but not its own writes.  If `rhs` is a
+      // static field access or static method call, then the writes of its qualifier, such as
+      // `qualify()` in `y = qualify().f` or `y = (arg = replacement).get(arg)`, do not matter for
+      // `rhs`:  as in `computeNodesWithValueOf()`, the qualifier is evaluated before the arguments
+      // and before the field or method reads anything.  They do matter for the targets, so they
+      // are added to `written` below.
       if (rhsStaticCall != null) {
-        // The qualifier is evaluated before the arguments, so its writes might change an argument
-        // only as `rhsOwnWrites` accounts for.
-        rhsOwnWrites.scan(rhsStaticCall.getMethodSelect(), null);
         for (ExpressionTree argument : rhsStaticCall.getArguments()) {
           written.scan(argument, null);
         }
-      } else {
-        rhsTree.accept(rhsIsStaticFieldAccess ? rhsOwnWrites : written, null);
+      } else if (!rhsIsStaticFieldAccess) {
+        rhsTree.accept(written, null);
       }
       rhsOwnWrites.addOwnWrites(rhsTree);
     }
@@ -1595,13 +1611,21 @@ public abstract class CFAbstractTransfer<
     }
     for (int i = chain.size() - 1; i >= 0; i--) {
       Node side;
+      // True if `side` is the target of an assignment that is an element of a fresh array.
+      boolean sideIsElementOfFreshArray;
       if (chain.get(i) instanceof AssignmentNode a) {
         side = a.getTarget();
         written.scan(side.getTree(), null);
+        // An element of a fresh array, as in `(new int[1])[0] = input`, denotes the initial
+        // contents of each array that the creation yields (see `WrittenLocations.valueMayChange`).
+        // The assignment writes the element of only the array that this evaluation created, so a
+        // later evaluation of the target does not have the assigned value.
+        sideIsElementOfFreshArray = isElementOfFreshArray(side);
       } else {
         side = chain.get(i);
+        sideIsElementOfFreshArray = false;
       }
-      if (!mayBeChanged(side, written)) {
+      if (!mayBeChanged(side, written) && !sideIsElementOfFreshArray) {
         sides[i] = side;
         resultSize++;
       }
@@ -1691,6 +1715,18 @@ public abstract class CFAbstractTransfer<
     JavaExpression expr = JavaExpression.fromNode(side);
     return isCheckedCandidate(expr)
         && written.mayChange(withConstantIndex(expr, side.getTree()), true);
+  }
+
+  /**
+   * Returns true if the given node is an access of an element of an array that an array creation
+   * yields, such as {@code (new int[1])[0]}.
+   *
+   * @param node a node
+   * @return true if {@code node} is an access of an element of a fresh array
+   */
+  private static boolean isElementOfFreshArray(Node node) {
+    return JavaExpression.fromNode(node) instanceof ArrayAccess aa
+        && aa.getArray() instanceof ArrayCreation;
   }
 
   /**
@@ -2058,9 +2094,9 @@ public abstract class CFAbstractTransfer<
    * Returns null if no variable, field, or array element is written in that time. This is like
    * {@link #mayChangeBeforeComparisonCompletes}, but for a node in the right-hand side of an
    * assignment rather than in an operand of a comparison (see {@link
-   * #nodesWithValueOfWhenAssignmentCompletes}). For example, in {@code a = new int[(@LTLengthOf("a")
-   * int) i]}, the bound in the type of the dimension is about the array that {@code a} referred to
-   * before the assignment, and the test holds for {@code a}.
+   * #nodesWithValueOfWhenAssignmentCompletes}). For example, in {@code a = new
+   * int[(@LTLengthOf("a") int) i]}, the bound in the type of the dimension is about the array that
+   * {@code a} referred to before the assignment, and the test holds for {@code a}.
    *
    * @param node a node in the right-hand side of {@code assignment}
    * @param assignment an assignment

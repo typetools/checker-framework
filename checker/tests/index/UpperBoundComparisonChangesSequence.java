@@ -191,7 +191,7 @@ public class UpperBoundComparisonChangesSequence {
   }
 
   // Not side-effect-free.
-  Object reset() {
+  Object resetAndReturnObject() {
     a = new int[0];
     return "";
   }
@@ -200,7 +200,7 @@ public class UpperBoundComparisonChangesSequence {
   // If this.a has length 2 and i is 0, then the comparison is true, but this.a is empty after it.
   void polyCallArgumentChanged(@NonNegative int i) {
     int j;
-    if (id(this.a.length, reset()) > (j = i)) {
+    if (id(this.a.length, resetAndReturnObject()) > (j = i)) {
       // :: error: (array.access.unsafe.high)
       int x = this.a[j];
     }
