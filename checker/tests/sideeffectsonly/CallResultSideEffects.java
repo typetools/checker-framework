@@ -212,6 +212,24 @@ public class CallResultSideEffects {
   }
 
   @Pure
+  static Box sharedBox() {
+    return SHARED;
+  }
+
+  // `sharedBox()` has no argument that might reach its result, which is pre-existing state that
+  // `this` does not reach.
+  @SideEffectsOnly("this")
+  void modifiesStaticCallResultWithoutArguments() {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    sharedBox().content = null;
+  }
+
+  @SideEffectsOnly("CallResultSideEffects.sharedBox()")
+  void modifiesStaticCallResultListed() {
+    sharedBox().content = null;
+  }
+
+  @Pure
   Box lookupAll(String... keys) {
     return box;
   }

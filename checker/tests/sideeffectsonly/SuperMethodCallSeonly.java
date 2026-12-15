@@ -3,6 +3,7 @@
 // and a `@SideEffectsOnly` annotation that lists one of them does not cover the other.
 
 import org.checkerframework.dataflow.qual.Pure;
+import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 public class SuperMethodCallSeonly {
@@ -10,6 +11,9 @@ public class SuperMethodCallSeonly {
   static class Box {
     Object content;
     static Object shared;
+
+    @SideEffectFree
+    Box() {}
   }
 
   static class Super {
@@ -149,13 +153,20 @@ public class SuperMethodCallSeonly {
 
     // The receiver of a call to a method of `Sub` is `Sub.this`, not this class's own `this`.  So
     // the callee's `super.get()` is the `super.get()` of `Sub.this`, not of this class's `this`,
-    // even though both invoke `Super.get()`.
+    // even though both invoke `Super.get()`.  No expression at the call site denotes it.
     class Inner extends Super {
       @SideEffectsOnly("super.get()")
       void callsSuperGetCalleeOnEnclosingInstance() {
-        // :: error: (purity.incorrect.sideeffectsonly)
+        // :: error: (purity.unknown.sideeffectsonly)
         annotatedWithSuperGet();
-        // :: error: (purity.incorrect.sideeffectsonly)
+        // :: error: (purity.unknown.sideeffectsonly)
+        Sub.this.annotatedWithSuperGet();
+      }
+
+      // What `Sub.this` reaches is not covered by this class's own `this`.
+      @SideEffectsOnly("this")
+      void callsSuperGetCalleeOnEnclosingInstanceThisListed() {
+        // :: error: (purity.unknown.sideeffectsonly)
         Sub.this.annotatedWithSuperGet();
       }
 
@@ -174,8 +185,7 @@ public class SuperMethodCallSeonly {
   }
 
   // An inner class that extends its enclosing class: `Outer.this` has a supertype of `Inner`, but
-  // it
-  // is a different object than `Inner`'s own `this`.
+  // it is a different object than `Inner`'s own `this`.
   static class Outer extends Super {
     @SideEffectsOnly("super.get()")
     void clearsSuperGet() {
@@ -185,7 +195,14 @@ public class SuperMethodCallSeonly {
     class Inner extends Outer {
       @SideEffectsOnly("super.get()")
       void callsOnEnclosingInstance() {
-        // :: error: (purity.incorrect.sideeffectsonly)
+        // :: error: (purity.unknown.sideeffectsonly)
+        Outer.this.clearsSuperGet();
+      }
+
+      // What `Outer.this` reaches is not covered by `Inner`'s own `this`.
+      @SideEffectsOnly("this")
+      void callsOnEnclosingInstanceThisListed() {
+        // :: error: (purity.unknown.sideeffectsonly)
         Outer.this.clearsSuperGet();
       }
 
@@ -263,12 +280,11 @@ public class SuperMethodCallSeonly {
 
   static class Enclosing {
     class Root {
-      Box box;
+      // A box that the constructor allocates, so modifying it modifies only fresh state.
+      Box box = new Box();
 
       @SideEffectsOnly("this")
-      Root(Box box) {
-        this.box = box;
-      }
+      Root() {}
 
       @Pure
       Box get() {
@@ -278,19 +294,19 @@ public class SuperMethodCallSeonly {
 
     class Mid extends Root {
       @SideEffectsOnly("super.get()")
-      Mid(Box box) {
-        super(box);
+      Mid() {
+        super();
         super.get().content = null;
       }
     }
   }
 
-  // The receiver of a qualified superclass constructor invocation `outer.super(box)` is the object
+  // The receiver of a qualified superclass constructor invocation `outer.super()` is the object
   // under construction, not `outer`, which is the enclosing instance of that object.
   static class QualifiedSuperCall extends Enclosing.Mid {
     @SideEffectsOnly("this")
-    QualifiedSuperCall(Enclosing outer, Box box) {
-      outer.super(box);
+    QualifiedSuperCall(Enclosing outer) {
+      outer.super();
     }
   }
 

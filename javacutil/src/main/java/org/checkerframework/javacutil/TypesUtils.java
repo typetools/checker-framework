@@ -112,8 +112,9 @@ public final class TypesUtils {
   // Creating a Class<?>
 
   /**
-   * Returns the {@link Class} for a given {@link TypeMirror}. Returns {@code Object.class} if it
-   * cannot determine anything more specific.
+   * Returns the {@link Class} for a given {@link TypeMirror}. For a type variable or intersection
+   * type, returns the class of its erasure. Returns {@code Object.class} if it cannot determine
+   * anything more specific.
    *
    * @param typeMirror a TypeMirror
    * @return the class for {@code typeMirror}
@@ -143,6 +144,12 @@ public final class TypesUtils {
       case ARRAY:
         Class<?> componentClass = getClassFromType(((ArrayType) typeMirror).getComponentType());
         return componentClass.arrayType();
+
+      case TYPEVAR:
+        return getClassFromType(((TypeVariable) typeMirror).getUpperBound());
+
+      case INTERSECTION:
+        return getClassFromType(((IntersectionType) typeMirror).getBounds().get(0));
 
       case DECLARED:
         // Class.forName requires a binary name, such as "java.util.Map$Entry", not a canonical
@@ -1162,22 +1169,8 @@ public final class TypesUtils {
     }
     List<TypeMirror> boundsA = erasedBounds(a, types);
     List<TypeMirror> boundsB = erasedBounds(b, types);
-    // An object that has both types has every erased bound of each.  The run-time class of the
-    // object is a subtype of each class bound (see `isClassBound()`), and the supertypes of a class
-    // that are classes are related by subtyping.  So if two class bounds are unrelated, no object
-    // has both types, even if an interface bound of one is related to a bound of the other.  For
-    // example, if `T extends Number & Runnable`, no object is both a `T[]` and a `Thread[]`, even
-    // though `Thread[]` is a subtype of `Runnable[]`.
-    for (TypeMirror boundA : boundsA) {
-      if (isClassBound(boundA)) {
-        for (TypeMirror boundB : boundsB) {
-          if (isClassBound(boundB)
-              && !types.isSubtype(boundA, boundB)
-              && !types.isSubtype(boundB, boundA)) {
-            return false;
-          }
-        }
-      }
+    if (!classBoundsAreRelated(boundsA, boundsB, types)) {
+      return false;
     }
     // Do not reject two types merely because a final class bound of one does not satisfy an
     // interface bound of the other.  A generic array creation, such as for a varargs parameter of
@@ -1195,6 +1188,61 @@ public final class TypesUtils {
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if every class bound of {@code a} is a subtype or a supertype of every class bound
+   * of {@code b}, where the class bounds of a type are its erased bounds (see {@link
+   * #erasedBounds}) that are class types or arrays of class types (see {@link #isClassBound}).
+   *
+   * <p>If this method returns false, then an expression of type {@code a} and an expression of type
+   * {@code b} never evaluate to the same object. That is, unlike {@link #canAlias}, this method is
+   * conservative even when an interface type is involved. It is less precise than {@link
+   * #canAlias}: for example, it returns true for {@code Integer} and {@code Runnable}, and for
+   * {@code Integer[]} and {@code Runnable[]}, because it does not consider interface bounds. It
+   * returns false for {@code T[]} and {@code Thread[]}, if {@code T extends Number & Runnable},
+   * because no class is a subclass of both {@code Number} and {@code Thread}.
+   *
+   * @param a the type of an expression
+   * @param b the type of another expression
+   * @param types the type utilities
+   * @return true if every class bound of {@code a} is related by subtyping to every class bound of
+   *     {@code b}
+   */
+  public static boolean classBoundsAreRelated(TypeMirror a, TypeMirror b, Types types) {
+    return classBoundsAreRelated(erasedBounds(a, types), erasedBounds(b, types), types);
+  }
+
+  /**
+   * Returns true if every class bound in {@code boundsA} is a subtype or a supertype of every class
+   * bound in {@code boundsB} (see {@link #isClassBound}).
+   *
+   * @param boundsA the erased bounds of a type
+   * @param boundsB the erased bounds of another type
+   * @param types the type utilities
+   * @return true if every class bound in {@code boundsA} is related by subtyping to every class
+   *     bound in {@code boundsB}
+   */
+  private static boolean classBoundsAreRelated(
+      List<TypeMirror> boundsA, List<TypeMirror> boundsB, Types types) {
+    // An object that has both types has every erased bound of each.  The run-time class of the
+    // object is a subtype of each class bound (see `isClassBound()`), and the supertypes of a class
+    // that are classes are related by subtyping.  So if two class bounds are unrelated, no object
+    // has both types, even if an interface bound of one is related to a bound of the other.  For
+    // example, if `T extends Number & Runnable`, no object is both a `T[]` and a `Thread[]`, even
+    // though `Thread[]` is a subtype of `Runnable[]`.
+    for (TypeMirror boundA : boundsA) {
+      if (isClassBound(boundA)) {
+        for (TypeMirror boundB : boundsB) {
+          if (isClassBound(boundB)
+              && !types.isSubtype(boundA, boundB)
+              && !types.isSubtype(boundB, boundA)) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
   }
 
   /**

@@ -105,6 +105,20 @@ public class SuperCallNotThisCall {
     }
   }
 
+  // The override check knows that `FinalOverrider` is final and does not override `get()`, so its
+  // `super.get()` is `this.get()`.
+  static final class FinalOverrider extends Super {
+    @Override
+    @RequiresNonNull("super.get().content")
+    void requiresContent() {}
+
+    @Override
+    @EnsuresNonNull("super.get().content")
+    void init() {
+      super.get().content = new Object();
+    }
+  }
+
   static class PrivateSuper {
     Box box = new Box();
 
@@ -143,6 +157,22 @@ public class SuperCallNotThisCall {
       // :: error: (contracts.precondition)
       this.requiresContent();
     }
+  }
+
+  // `OverridingFinalOverrider` overrides `get()`, so its `super.get()` is not `this.get()`.
+  static final class OverridingFinalOverrider extends Super {
+    Box box4 = new Box();
+
+    @Override
+    @Pure
+    Box get() {
+      return box4;
+    }
+
+    @Override
+    @RequiresNonNull("super.get().content")
+    // :: error: (contracts.precondition.override)
+    void requiresContent() {}
   }
 
   // At run time, `this` in `Sub`'s methods can be a `SubSub`, whose `get()` returns a different
