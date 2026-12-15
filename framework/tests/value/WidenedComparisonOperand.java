@@ -107,6 +107,24 @@ public class WidenedComparisonOperand {
     }
   }
 
+  void doubleVariableFromFloatCast(
+      @IntRange(from = 16777217, to = 16777300) int i, @IntRange(from = 0, to = 16777216) int j) {
+    double d = (float) i;
+    if (j == d) {
+      // If `i` is 16777217, then `(float) i` is 16777216f, so `d` is 16777216.0 and `j` might be
+      // 16777216.
+      // :: error: (assignment)
+      @IntVal(42) int x = j;
+    }
+  }
+
+  // Every int converts to double exactly, even if the int's range is not known.
+  void unannotatedIntEqualsDouble(int i, @IntRange(from = 5, to = 20) int j) {
+    if (i == (double) j) {
+      @IntRange(from = 5, to = 20) int k = i;
+    }
+  }
+
   void castFloatVariableFromLargeInt(
       @IntRange(from = 16777217, to = 16777300) int i, @IntRange(from = 0, to = 16777216) int j) {
     float f = i;
@@ -165,6 +183,13 @@ public class WidenedComparisonOperand {
       @DoubleVal(16777216) float ok = f;
       // :: error: (assignment)
       @DoubleVal(0) float wrong = f;
+    }
+  }
+
+  // The literal 20_000_000f is exact, and every value of `i` converts to double exactly.
+  void intRangeLessThanLargeFloatLiteral(@IntRange(from = 19999990, to = 20000010) int i) {
+    if (i < (double) 20_000_000f) {
+      @IntRange(from = 19999990, to = 19999999) int j = i;
     }
   }
 
