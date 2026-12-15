@@ -65,7 +65,7 @@ public abstract class EnhancedForMultiCatchElement {
 
   abstract void mayThrowLists() throws NonNullLists, NullableLists, MoreNonNullLists;
 
-  void invariantNullableVariable() {
+  void invariantNullableVariable() throws MoreNonNullLists {
     try {
       mayThrowLists();
     } catch (NonNullLists | NullableLists e) {
@@ -76,7 +76,7 @@ public abstract class EnhancedForMultiCatchElement {
     }
   }
 
-  void invariantNullableVariableNullableFirst() {
+  void invariantNullableVariableNullableFirst() throws MoreNonNullLists {
     try {
       mayThrowLists();
     } catch (NullableLists | NonNullLists e) {
@@ -87,7 +87,7 @@ public abstract class EnhancedForMultiCatchElement {
     }
   }
 
-  void invariantNonNullVariable() {
+  void invariantNonNullVariable() throws MoreNonNullLists {
     try {
       mayThrowLists();
     } catch (NonNullLists | NullableLists e) {
@@ -96,7 +96,7 @@ public abstract class EnhancedForMultiCatchElement {
     }
   }
 
-  void invariantSameTypeArgument() {
+  void invariantSameTypeArgument() throws NullableLists {
     try {
       mayThrowLists();
     } catch (NonNullLists | MoreNonNullLists e) {

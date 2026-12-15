@@ -1887,7 +1887,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       if (annotationProvider.getDeclAnnotation(
               iteratorCallNode.getTarget().getMethod(), TerminatesExecution.class)
           != null) {
-        extendWithMethodInvocationNode(iteratorCallNode);
+        extendWithImplicitMethodInvocationNode(iteratorCallNode, expression);
       } else {
         extendWithNode(iteratorCallNode);
       }
@@ -1919,7 +1919,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           new MethodInvocationNode(
               hasNextCall, hasNextAccessNode, Collections.emptyList(), getCurrentPath());
       hasNextCallNode.setInSource(false);
-      extendWithMethodInvocationNode(hasNextCallNode);
+      extendWithImplicitMethodInvocationNode(hasNextCallNode, iteratorUse1);
       extendWithExtendedNode(new ConditionalJump(loopEntry, loopExit));
 
       // Loop body, starting with declaration of the loop iteration variable
@@ -1952,7 +1952,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       nextCallNode.setIterableExpression(expression);
       nextCallNode.setEnhancedForLoop(tree);
       nextCallNode.setInSource(false);
-      extendWithMethodInvocationNode(nextCallNode);
+      extendWithImplicitMethodInvocationNode(nextCallNode, iteratorUse2);
 
       AssignmentNode assignNode =
           translateAssignment(variable, new LocalVariableNode(variable), nextCallNode);
@@ -2929,7 +2929,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     MethodInvocationNode closeCallNode =
         new MethodInvocationNode(closeCall, closeAccessNode, Collections.emptyList(), resourcePath);
     closeCallNode.setInSource(false);
-    extendWithMethodInvocationNode(closeCallNode);
+    extendWithImplicitMethodInvocationNode(closeCallNode, (ExpressionTree) receiverTree);
 
     if (resourceMayBeNull) {
       addLabelForNextNode(afterCloseLabel);
@@ -3627,7 +3627,27 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param node an invocation
    */
   private void extendWithMethodInvocationNode(MethodInvocationNode node) {
-    extendWithInvocationNode(node, node.getTarget().getMethod());
+    ExecutableElement method = node.getTarget().getMethod();
+    extendWithInvocationNode(node, method, method.getThrownTypes());
+  }
+
+  /**
+   * Extends the CFG with the given MethodInvocationNode, which is a no-argument call that the CFG
+   * inserts, such as the {@code close()} call of a try-with-resources statement. This is like
+   * {@link #extendWithMethodInvocationNode}, but if the receiver's type inherits several
+   * declarations of the method, then the call may throw only the checked exceptions that every one
+   * of them permits.
+   *
+   * @param node an invocation that the CFG inserts
+   * @param receiverTree the receiver of the invocation
+   */
+  private void extendWithImplicitMethodInvocationNode(
+      MethodInvocationNode node, ExpressionTree receiverTree) {
+    ExecutableElement method = node.getTarget().getMethod();
+    List<? extends TypeMirror> thrownTypes =
+        ElementUtils.resolveNoArgumentCallThrownTypes(
+            TreeUtils.typeOf(receiverTree), method.getSimpleName().toString(), env);
+    extendWithInvocationNode(node, method, thrownTypes);
   }
 
   /**
@@ -3637,9 +3657,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *
    * @param node a method invocation or object creation
    * @param executable the method or constructor that {@code node} invokes
+   * @param thrownTypes the exception types that the invocation is declared to throw
    */
-  private void extendWithInvocationNode(Node node, ExecutableElement executable) {
-    List<? extends TypeMirror> thrownTypes = executable.getThrownTypes();
+  private void extendWithInvocationNode(
+      Node node, ExecutableElement executable, List<? extends TypeMirror> thrownTypes) {
     Set<TypeMirror> thrownSet =
         ArraySet.newArraySetOrLinkedHashSet(thrownTypes.size() + uncheckedExceptionTypes.size());
     // Add exceptions explicitly mentioned in the throws clause.
@@ -3693,7 +3714,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     Node node =
         new ObjectCreationNode(tree, enclosingExprNode, constructorNode, arguments, classbody);
-    extendWithInvocationNode(node, constructor);
+    extendWithInvocationNode(node, constructor, constructor.getThrownTypes());
 
     return node;
   }
