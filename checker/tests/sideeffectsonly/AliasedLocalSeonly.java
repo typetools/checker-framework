@@ -1056,12 +1056,14 @@ public class AliasedLocalSeonly {
   }
 
   // A store into the intermediate array of the nested initializer replaces the array that `a`
-  // holds, but does not change that array's contents.
+  // holds, but does not change that array's contents.  (The checker reports the store itself,
+  // because `rows` is not known to hold a fresh array.)
   @SideEffectsOnly("this")
   void storeIntoProjectedIntermediateArray(Cell[] p) {
     Cell[] a = {new Cell()};
     Cell[][][] box = {{a}};
     Cell[][] rows = box[0];
+    // :: error: (purity.incorrect.sideeffectsonly)
     rows[0] = p;
     modifyFirstElement(a);
   }
@@ -1073,6 +1075,7 @@ public class AliasedLocalSeonly {
     Cell[] a = {new Cell()};
     Cell[][][] box = {{a}};
     Cell[][] rows = box[0];
+    // :: error: (purity.incorrect.sideeffectsonly)
     rows[0][0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(a);
@@ -1086,6 +1089,7 @@ public class AliasedLocalSeonly {
     Cell[][][] box = {{a}};
     Cell[][] rows = box[0];
     Cell[] row = rows[0];
+    // :: error: (purity.incorrect.sideeffectsonly)
     row[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(a);
