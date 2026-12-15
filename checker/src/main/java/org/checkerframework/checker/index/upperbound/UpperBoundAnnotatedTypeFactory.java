@@ -539,8 +539,7 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
           leftAnno = UNKNOWN;
           leftQual = UpperBoundUnknownQualifier.UNKNOWN;
         }
-        if (!rightQual.isLiteral()
-            && conversionMightRound(tree.getArguments().get(1), paramKind)) {
+        if (!rightQual.isLiteral() && conversionMightRound(tree.getArguments().get(1), paramKind)) {
           rightAnno = UNKNOWN;
           rightQual = UpperBoundUnknownQualifier.UNKNOWN;
         }
@@ -1188,8 +1187,8 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
   }
 
   /**
-   * Returns true if converting the value of the given expression to the primitive type {@code
-   * kind} might round it, as converting an {@code int} to {@code float} or a {@code long} to {@code
+   * Returns true if converting the value of the given expression to the primitive type {@code kind}
+   * might round it, as converting an {@code int} to {@code float} or a {@code long} to {@code
    * double} might.
    *
    * @param tree an expression of a numeric type

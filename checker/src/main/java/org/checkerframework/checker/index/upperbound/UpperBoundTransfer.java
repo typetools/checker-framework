@@ -586,9 +586,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * a value from before rounding to a {@code float} (see {@link #boundMightPrecedeRounding}), such
    * as the {@code double} {@code d = (f = n)}, refines nothing. The Upper Bound Checker gives a
    * {@code float} that is converted from an integral value the type of that value, but rounding
-   * might make the {@code float} greater than the integral value. If {@code n} is 67108870 and has type
-   * {@code @LTLengthOf("a")}, {@code a.length} is 67108871, and {@code i} is 67108871, then {@code
-   * (f = n) > (d = i)} is true for a {@code float} {@code f} and a {@code double} {@code d},
+   * might make the {@code float} greater than the integral value. If {@code n} is 67108870 and has
+   * type {@code @LTLengthOf("a")}, {@code a.length} is 67108871, and {@code i} is 67108871, then
+   * {@code (f = n) > (d = i)} is true for a {@code float} {@code f} and a {@code double} {@code d},
    * because {@code f} is 67108872.0f, but {@code i} is not less than {@code a.length}. Converting
    * an integral value to a {@code double} does not have this problem: rounding is monotonic, and a
    * {@code double} represents every {@code int} exactly, so the converted value satisfies every
@@ -870,15 +870,15 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Returns true if a comparison of the given operands might hold only because a conversion rounds
    * an operand. That is the case for a floating-point comparison (see {@link
-   * #isFloatingPointComparison}), unless both operands are references, which an equality
-   * comparison compares by identity, or both operands have the same primitive type and neither
-   * converts a value (see {@link #convertsValue}). For example, this method returns false for
-   * {@code limit == d} and {@code d <= limit} where {@code limit} and {@code d} are {@code
-   * double}s, for {@code limit == f} where {@code f} is a {@code float}, which Java widens to a
-   * {@code double} exactly, and for {@code x == y} where {@code x} and {@code y} are {@code
-   * Double}s, but returns true for {@code (f = i) == a.length}, for {@code (f = i) <= a.length},
-   * and for {@code d == (double) l}. (The operands of a numerical comparison such as {@code <=} are primitive, because
-   * the control flow graph unboxes them.)
+   * #isFloatingPointComparison}), unless both operands are references, which an equality comparison
+   * compares by identity, or both operands have the same primitive type and neither converts a
+   * value (see {@link #convertsValue}). For example, this method returns false for {@code limit ==
+   * d} and {@code d <= limit} where {@code limit} and {@code d} are {@code double}s, for {@code
+   * limit == f} where {@code f} is a {@code float}, which Java widens to a {@code double} exactly,
+   * and for {@code x == y} where {@code x} and {@code y} are {@code Double}s, but returns true for
+   * {@code (f = i) == a.length}, for {@code (f = i) <= a.length}, and for {@code d == (double) l}.
+   * (The operands of a numerical comparison such as {@code <=} are primitive, because the control
+   * flow graph unboxes them.)
    *
    * @param left the left operand of a comparison
    * @param right the right operand of the comparison
@@ -928,9 +928,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * the operand holds for the operand's value. That is the case for a conversion from a {@code
    * byte}, {@code short}, or {@code char} to any type, from an {@code int} to a {@code long} or
    * {@code double}, and from a {@code float} to a {@code double} if the Upper Bound Checker does
-   * not take the type of the {@code float} from an unrounded value (see {@link
-   * #isUnroundedFloat}). A conversion from an {@code int} or {@code long} to a {@code float}, or
-   * from a {@code long} to a {@code double}, might round the value.
+   * not take the type of the {@code float} from an unrounded value (see {@link #isUnroundedFloat}).
+   * A conversion from an {@code int} or {@code long} to a {@code float}, or from a {@code long} to
+   * a {@code double}, might round the value.
    *
    * @param widening a widening conversion
    * @return true if {@code widening} converts its operand exactly, and the bound of the operand

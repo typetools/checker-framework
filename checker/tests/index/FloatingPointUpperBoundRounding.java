@@ -240,7 +240,8 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
-  // The cast to `float` might round `n` up, and `d` holds the rounded value.  If `n` is 67108870 and
+  // The cast to `float` might round `n` up, and `d` holds the rounded value.  If `n` is 67108870
+  // and
   // `a.length` is 67108871, then `d` is 67108872.0.
   void greaterThanCastToFloatInDoubleVariable(int[] a, @LTLengthOf("#1") int n, int i) {
     double d = (float) n;
@@ -293,7 +294,8 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
-  // The `float` overload of Math.min rounds `n`, which might make it greater than its bound.  If `n`
+  // The `float` overload of Math.min rounds `n`, which might make it greater than its bound.  If
+  // `n`
   // is 67108870 and `a.length` is 67108871, then `Math.min(n, 67108872.0f)` is 67108872.0f.
   void mathMinFloatOverload(int[] a, @LTLengthOf("#1") int n) {
     double d = Math.min(n, 67108872.0f);
