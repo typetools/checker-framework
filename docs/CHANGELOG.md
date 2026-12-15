@@ -20,12 +20,12 @@ the whole refined type, including its fact about `b`.  A self-assignment such as
 `a = a` does not discard the refined type.  Within a lambda expression or a
 local or anonymous class, the refined type of a captured effectively final local
 variable is discarded if the code that declares the variable reassigns a
-variable that the type names, before or after the lambda expression or class.  This affects every type system
-with expressions in its annotations, such as the Index Checker and `@KeyFor`.
-Because a method call might read any field, assigning a field also discards a
-refined type that contains a method call other than `String.length()`, such as
-`@LTLengthOf("this.getArray()")`.  See the manual section "Reassigning a
-variable that a type names".
+variable that the type names, before or after the lambda expression or class.
+This affects every type system with expressions in its annotations, such as the
+Index Checker and `@KeyFor`.  Because a method call might read any field,
+assigning a field also discards a refined type that contains a method call other
+than `String.length()`, such as `@LTLengthOf("this.getArray()")`.  See the
+manual section "Reassigning a variable that a type names".
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
