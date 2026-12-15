@@ -1123,6 +1123,12 @@ public abstract class CFAbstractTransfer<
     // look up the call's value in the store (if possible)
     V storeValue = store.getValue(n);
     V resValue = moreSpecificValue(factoryValue, storeValue);
+    // For a boxing or unboxing conversion, do not store the adapted value that is computed below:
+    // a later conversion of the same value would read it from the store and adapt it again, and a
+    // later explicit call such as `x.intValue()` would get the adapted value.  Instead, store the
+    // unadapted value, so that a postcondition about the call, such as one about
+    // `Integer.valueOf(#1)`, can read it.
+    V unadaptedValue = resValue;
     if (n.isUnboxing()) {
       // For an unboxing call such as `x.intValue()`, `factoryValue` (the type that the type
       // factory computes for the call) comes from the declared return type of `intValue()`, which
@@ -1135,7 +1141,7 @@ public abstract class CFAbstractTransfer<
       // type of the unboxing method, such as `@NotPromoted int`.  Adapt `storeValue` as well:  the
       // unboxing call has the same key in the store as an explicit call such as `x.intValue()`,
       // whose stored value has not been adapted for unboxing.  (A conversion does not store its
-      // adapted value; see `unadaptedValue` below.)
+      // adapted value; see `unadaptedValue` above.)
       resValue =
           moreSpecificValue(
               getUnboxedValue(n.getType(), factoryValue, resValue),
@@ -1158,11 +1164,6 @@ public abstract class CFAbstractTransfer<
       resValue = moreSpecificValue(getBoxedValue(n.getType(), operandValue, resValue), resValue);
     }
 
-    // For a boxing or unboxing conversion, do not store the adapted value `resValue`:  a later
-    // conversion of the same value would read it from the store and adapt it again, and a later
-    // explicit call such as `x.intValue()` would get the adapted value.  Keep the store's
-    // unadapted value instead.
-    V unadaptedValue = (n.isUnboxing() || n.isBoxing()) ? storeValue : resValue;
     store.updateForMethodCall(n, unadaptedValue);
 
     // add new information based on postcondition

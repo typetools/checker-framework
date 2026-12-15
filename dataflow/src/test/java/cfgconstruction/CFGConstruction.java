@@ -252,13 +252,16 @@ public class CFGConstruction {
     // to an int loop variable unboxes it by calling intValue().  That holds even if iterator()
     // returns a type variable, if the element type is a wildcard such as `? extends Integer`, and
     // if the element type is a wildcard such as `? extends N` where N is a type variable whose
-    // upper bound is Integer.
+    // upper bound is Integer, and if iterator() returns a raw Iterator and the element type is the
+    // capture of a wildcard whose type parameter's upper bound is Integer.
     for (String methodName :
         List.of(
             "enhancedForUnboxing",
             "enhancedForUnboxingIteratorTypeVariable",
             "enhancedForUnboxingWildcard",
-            "enhancedForUnboxingTypeVariableWildcard")) {
+            "enhancedForUnboxingTypeVariableWildcard",
+            "enhancedForUnboxingRawIterator",
+            "enhancedForUnboxingRawIteratorTypeVariable")) {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
       if (!hasMethodAccess(cfg, "intValue")) {
