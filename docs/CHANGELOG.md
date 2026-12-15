@@ -15,6 +15,11 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 return `this` or the argument rather than a fresh object.  Do not side-effect
 the result.
 
+`CFAbstractStore.canAlias()` is now final.  It calls the new method
+`CFAbstractAnalysis.canAlias()`, which calls the new method
+`TypesUtils.canAlias()`.  To change the aliasing judgment, override
+`CFAbstractAnalysis.canAlias()`.
+
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
 unboxing conversion.  A type system that adapts qualifiers at boxing or
