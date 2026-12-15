@@ -75,6 +75,35 @@ public class OverrideSuperSeonly {
     }
   }
 
+  static final class FinalSub extends Mid {
+    // `FinalSub` is final and does not override `get()`, so `super.get()` is `this.get()`, which
+    // `Mid.clearGet` permits.
+    @Override
+    @SideEffectsOnly("super.get()")
+    void clearGet() {
+      super.get().content = null;
+    }
+  }
+
+  static final class FinalOverridingSub extends Mid {
+    Box otherBox = new Box();
+
+    @Override
+    @Pure
+    Box get() {
+      return otherBox;
+    }
+
+    // `FinalOverridingSub` overrides `get()`, so `super.get()` is `box`, but `Mid.clearGet`
+    // permits `this.get()`, which is `otherBox` here.
+    @Override
+    @SideEffectsOnly("super.get()")
+    // :: error: (purity.sideeffectsonly.overriding)
+    void clearGet() {
+      super.get().content = null;
+    }
+  }
+
   static class Outer {
     Object f;
 

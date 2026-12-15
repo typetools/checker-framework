@@ -32,6 +32,7 @@ import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.util.PurityKind;
 import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.source.DiagMessage;
+import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeFormatter;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
@@ -416,8 +417,13 @@ public class OverrideChecker {
         !namesEnclosingInstance(overriddenExpressionStrings)
             && (overriderExpressionStrings == null
                 || !namesEnclosingInstance(overriderExpressionStrings));
+    // In a final class, `super.m()` and `this.m()` are the same call if the class does not
+    // override `m`.
+    TypeElement overriderClass = ElementUtils.enclosingTypeElement(overriderElement);
     if (rewriteSuper) {
-      parsedPermitted = CollectionsP.mapList(JavaExpression::superToThis, parsedPermitted);
+      parsedPermitted =
+          CollectionsP.mapList(
+              e -> normalizeSuper(e, overriderClass, visitor.atypeFactory), parsedPermitted);
     }
     // This method canonicalizes both methods' expressions as at a call site, so that, for example,
     // `this.box()` in the overridden method's annotation equals `this.box()` in the overriding
@@ -452,7 +458,7 @@ public class OverrideChecker {
         expr = thisAsInstanceOf(expr, declaringMethod, thisType);
         if (rewriteSuper) {
           // It is normalized as the permitted expressions are.
-          expr = JavaExpression.superToThis(expr);
+          expr = normalizeSuper(expr, overriderClass, visitor.atypeFactory);
         }
         expr =
             DisallowedSideEffects.canonicalize(
@@ -530,6 +536,25 @@ public class OverrideChecker {
           return null;
         }
       }
+    }
+    return result;
+  }
+
+  /**
+   * Returns {@code expr} with {@code super} replaced by {@code this}, as {@link
+   * JavaExpression#superToThis} does, and with {@code super.m()} also replaced by {@code this.m()}
+   * if {@code thisClass} is final and does not override {@code m}.
+   *
+   * @param expr an expression from a {@code @SideEffectsOnly} annotation
+   * @param thisClass the class of {@code this}, or null if it is unknown
+   * @param atypeFactory the type factory
+   * @return {@code expr} with uses of {@code super} replaced as described above
+   */
+  private static JavaExpression normalizeSuper(
+      JavaExpression expr, @Nullable TypeElement thisClass, AnnotatedTypeFactory atypeFactory) {
+    JavaExpression result = JavaExpression.superToThis(expr);
+    if (thisClass != null) {
+      result = DisallowedSideEffects.superCallsToThisInFinalClass(result, thisClass, atypeFactory);
     }
     return result;
   }
