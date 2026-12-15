@@ -1,6 +1,7 @@
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Pure;
+import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 // After a call completes normally, a @MonotonicNonNull receiver or argument remains non-null even
@@ -10,6 +11,9 @@ public class MonotonicNonNullReceiverRefinement {
   @MonotonicNonNull MonotonicNonNullReceiverRefinement mnn;
 
   @Nullable MonotonicNonNullReceiverRefinement nble;
+
+  @SideEffectFree
+  MonotonicNonNullReceiverRefinement() {}
 
   void act() {}
 
