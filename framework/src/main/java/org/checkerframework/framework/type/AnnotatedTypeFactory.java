@@ -3269,8 +3269,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * return type and the adapted store value (in each hierarchy where they are incomparable, the
    * adapted declared return type), and then the more specific of that and the adapted value being
    * boxed (in each hierarchy where they are incomparable, the adapted value being boxed). So, a
-   * qualifier on the declared return type or in the store that this method preserves can still
-   * win, if it is more specific than the qualifier that this method gives the value being boxed.
+   * qualifier on the declared return type or in the store that this method preserves can still win,
+   * if it is more specific than the qualifier that this method gives the value being boxed.
+   *
+   * <p>Dataflow limits each adapted value to the qualifier upper bound of the boxed primitive type
+   * before comparing them (see {@link QualifierUpperBounds#limitToBound}), so the result might
+   * differ from what this method returns.
    *
    * <p>The boxing of an enhanced for loop's element, as in {@code for (Integer x : anIntArray)}, is
    * no exception: the value being boxed is the element.
@@ -3392,6 +3396,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * adapted receiver (in each hierarchy where they are incomparable, the adapted receiver). So, a
    * qualifier on the declared return type or in the store that this method preserves can still win,
    * if it is more specific than the qualifier that this method gives the receiver.
+   *
+   * <p>Dataflow limits each adapted value to the qualifier upper bound of the primitive type before
+   * comparing them (see {@link QualifierUpperBounds#limitToBound}), so the result might differ from
+   * what this method returns. For example, the Lock Checker unboxes a {@code @GuardedBy("lock")}
+   * value to a {@code @GuardedBy({}) int}, even if this method returns {@code @GuardedBy("lock")}.
    *
    * <p>The unboxing of an enhanced for loop's element, as in {@code for (int x : anIntegerArray)},
    * is no exception: the receiver being unboxed is the element.

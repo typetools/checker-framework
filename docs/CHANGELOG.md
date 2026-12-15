@@ -33,9 +33,12 @@ method returns no qualifier, the result has the more specific of the
 unadapted qualifiers of the type factory's value and of the store's value, not
 the qualifier of the converted value.  The type factory's value is the
 declared return type of the conversion method, such as `Integer.valueOf()`,
-including for the conversion of an enhanced for loop's element.  Dataflow
-analysis limits the result to the qualifier upper bound of the result type, so
-the result might differ from the qualifier that the adaptation method returns.
+including for the conversion of an enhanced for loop's element.  For a
+converted value whose type is a type variable, such as `T` for `T extends @Odd
+Integer`, dataflow passes the qualifier of the bound, such as `@Odd`, to the
+adaptation method, which might preserve it.  Dataflow analysis limits the
+result to the qualifier upper bound of the result type, so the result might
+differ from the qualifier that the adaptation method returns.
 
 New methods in `JavaExpression`:
 
