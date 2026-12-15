@@ -450,13 +450,6 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
-  @SideEffectsOnly("#1")
-  @EnsuresNonEmpty("#1")
-  static boolean ensureOnly(List<String> l) {
-    l.add("");
-    return false;
-  }
-
   // The guard changes only `xs`, so it does not unrefine the switch temporary variable.  It
   // unrefines both parts of the selector, and its postcondition refines `xs`.  That fresh
   // refinement also applies to the alias `saved`, so it refines the binding variable.

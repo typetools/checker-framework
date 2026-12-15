@@ -1990,9 +1990,10 @@ public abstract class CFAbstractTransfer<
    * this method uses the least upper bound of the parts' values; otherwise, it uses the most
    * specific of their values, which reflects a guard's postcondition. A method call that changes
    * one part unrefines all the parts (see {@link #unrefineSwitchSelectorAliases}), so it does not
-   * leave a stale refinement on another part, and its postconditions refine all the parts that it
-   * cannot reassign (see {@link #shareFreshRefinementsAmongAliases}), so the least upper bound
-   * keeps those fresh refinements.
+   * leave a stale refinement on another part, and the call's postconditions refine all the parts
+   * that it cannot reassign (see {@link #shareFreshRefinementsAmongAliases}). Thus, a stale
+   * refinement of one part does not restore a refinement that a side effect invalidated on another
+   * part, and the least upper bound keeps the fresh refinements.
    *
    * <p>The result is null if code that the CFG does not represent might have had a side effect,
    * because the store reflects the effect on neither the switch temporary variable nor the selector
