@@ -397,6 +397,31 @@ public class DesugaredCalls {
     for (Object o : r) {}
   }
 
+  // `next()` of a `BlockedDefaultNext` resolves to the default `LoggingDefaultNext.next()`, whose
+  // return type is more specific than that of `PureNextBase.next()`.  But the default method never
+  // runs:  every concrete subclass must implement the abstract `PureNextBase.next()`, and that
+  // implementation overrides the default method and modifies nothing.
+  abstract static class PureNextBase {
+    @SideEffectFree
+    public abstract Object next();
+  }
+
+  interface LoggingDefaultNext {
+    @SideEffectsOnly("DesugaredCalls.log")
+    default String next() {
+      log.add("next");
+      return "";
+    }
+  }
+
+  abstract static class BlockedDefaultNext extends PureNextBase
+      implements Iterator<Object>, LoggingDefaultNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverBlockedDefaultNext(Source<BlockedDefaultNext> r) {
+    for (Object o : r) {}
+  }
+
   static class Resource implements AutoCloseable {
     @SideEffectsOnly("this")
     Resource() {}
