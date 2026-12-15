@@ -361,6 +361,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param thisClass the class of the object that {@code this} denotes in the code being checked,
    *     or null if it is not known; see {@link #thisClass}
    */
+  @SuppressWarnings(
+      "nullness:method.invocation" // the callees read no field that is unset when they are called
+  )
   protected DisallowedSideEffects(
       List<JavaExpression> sideEffectsOnlyExpressions,
       List<? extends Tree> checkedCode,
