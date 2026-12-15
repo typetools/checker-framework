@@ -232,18 +232,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       JavaExpression target =
           canonicalize(assignment.target(), thisType, checker.getTypeFactory(), representatives);
       ExpressionTree value = assignment.value();
-      // Within a constructor, the object under construction did not exist before the call.
-      boolean isObjectUnderConstruction =
-          constructorBeingChecked != null
-              && (assignment.valueIsOwnThis()
-                  || isQualifiedThisOf(value, constructorBeingChecked.getEnclosingElement()));
-      if (!isObjectUnderConstruction && !isFreshOrNull(value, freshLocals)) {
-        nonFreshAssignmentTargets.add(target);
-      } else if (!isNullOnly(value, nullOnlyLocals)) {
+      if (isNullOnly(value, nullOnlyLocals)) {
+        // Assigning `null` does not make an expression denote another object:  `null` has no
+        // fields or elements.
+      } else if (isFreshOrNullOrUnderConstruction(
+          value,
+          assignment.unqualifiedThisIsOwn(),
+          constructorBeingChecked == null ? null : constructorBeingChecked.getEnclosingElement(),
+          freshLocals)) {
         newAssignmentTargets.add(target);
+      } else {
+        nonFreshAssignmentTargets.add(target);
       }
-      // Assigning `null` does not make an expression denote another object:  `null` has no
-      // fields or elements.
     }
     this.nonFreshTargetsByField = targetsByField(nonFreshAssignmentTargets);
     this.newTargetsByField = targetsByField(newAssignmentTargets);
@@ -1300,6 +1300,51 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
+   * Returns true if {@code tree} evaluates to {@code null}, to an object that the code being
+   * checked created, or, within a constructor, to the object under construction. That is, {@code
+   * tree} is such an expression in the sense of {@link #isFreshOrNull}, or it denotes the object
+   * under construction, possibly within parentheses and reference casts, or it is a conditional
+   * expression of reference type each of whose branches is such an expression. An example is {@code
+   * (b ? this : null)} within a constructor.
+   *
+   * @param tree an expression tree
+   * @param unqualifiedThisIsOwn true if an unqualified {@code this} in {@code tree} denotes the
+   *     {@code this} of the code being checked; see {@link
+   *     LocalAssignmentScanner.NonLocalAssignment}
+   * @param constructedClass the class of the constructor being checked, or null if the code being
+   *     checked is not a constructor
+   * @param freshLocals local variables that always hold {@code null} or an object that the code
+   *     being checked created
+   * @return true if {@code tree} evaluates to {@code null}, to an object that the code being
+   *     checked created, or to the object under construction
+   */
+  private static boolean isFreshOrNullOrUnderConstruction(
+      ExpressionTree tree,
+      boolean unqualifiedThisIsOwn,
+      @Nullable Element constructedClass,
+      Set<VariableElement> freshLocals) {
+    ExpressionTree t = TreeUtils.withoutParensOrReferenceCasts(tree);
+    if (constructedClass != null
+        && ((unqualifiedThisIsOwn
+                && t instanceof IdentifierTree identifier
+                && identifier.getName().contentEquals("this"))
+            || isQualifiedThisOf(t, constructedClass))) {
+      return true;
+    }
+    if (t instanceof ConditionalExpressionTree conditional
+        && !TreeUtils.typeOf(conditional).getKind().isPrimitive()) {
+      return isFreshOrNullOrUnderConstruction(
+              conditional.getTrueExpression(), unqualifiedThisIsOwn, constructedClass, freshLocals)
+          && isFreshOrNullOrUnderConstruction(
+              conditional.getFalseExpression(),
+              unqualifiedThisIsOwn,
+              constructedClass,
+              freshLocals);
+    }
+    return isFreshOrNull(t, freshLocals);
+  }
+
+  /**
    * Returns true if the given expression is {@code C.this}, possibly within parentheses and
    * reference casts, where {@code C} is the given class. Within a constructor of {@code C}, such an
    * expression denotes the object under construction, even within a class that is declared in the
@@ -1900,13 +1945,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * @param target the expression that is assigned to, with {@code super} replaced by {@code
      *     this}, as in {@link DisallowedSideEffects#expressionFromTree}
      * @param value the assigned expression
-     * @param valueIsOwnThis true if {@code value} is an unqualified {@code this}, possibly within
-     *     parentheses and reference casts, that is not within a class declared in the code being
-     *     checked. Such a {@code this} denotes the {@code this} of the code being checked, not an
-     *     enclosing instance or an object of a nested class.
+     * @param unqualifiedThisIsOwn true if the assignment is not within a class declared in the code
+     *     being checked. Then an unqualified {@code this} in {@code value} denotes the {@code this}
+     *     of the code being checked, not an enclosing instance or an object of a nested class.
      */
     record NonLocalAssignment(
-        JavaExpression target, ExpressionTree value, boolean valueIsOwnThis) {}
+        JavaExpression target, ExpressionTree value, boolean unqualifiedThisIsOwn) {}
 
     /**
      * The assignments to expressions other than local variables, such as fields and array elements.
@@ -2118,12 +2162,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      */
     private void recordNonLocalAssignment(JavaExpression target, ExpressionTree value) {
       if (!(target instanceof LocalVariable)) {
-        boolean valueIsOwnThis =
-            nestedClasses.isEmpty()
-                && TreeUtils.withoutParensOrReferenceCasts(value)
-                    instanceof IdentifierTree identifier
-                && identifier.getName().contentEquals("this");
-        nonLocalAssignments.add(new NonLocalAssignment(target, value, valueIsOwnThis));
+        nonLocalAssignments.add(new NonLocalAssignment(target, value, nestedClasses.isEmpty()));
       }
     }
 

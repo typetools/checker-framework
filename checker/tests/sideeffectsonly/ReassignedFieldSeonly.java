@@ -525,6 +525,34 @@ public class ReassignedFieldSeonly {
       p.next = Link.this;
       p.next.value++;
     }
+
+    @SideEffectsOnly("this")
+    Link(char unused) {
+      this.next = Link.this;
+      this.next.value = 1;
+    }
+
+    // Each branch is either the object under construction or `null`.
+    @SideEffectsOnly("this")
+    Link(boolean b) {
+      this.next = b ? this : null;
+      if (b) {
+        this.next.value = 1;
+      }
+    }
+  }
+
+  // In a non-static member class, `InnerLink.this` is the object under construction, not an
+  // enclosing instance.
+  class InnerLink {
+    int value;
+    InnerLink next;
+
+    @SideEffectsOnly("this")
+    InnerLink() {
+      this.next = InnerLink.this;
+      this.next.value = 1;
+    }
   }
 
   // An enclosing instance existed before the call.
