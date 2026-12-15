@@ -341,7 +341,7 @@ public abstract class CFAbstractTransfer<
         // might name an array element as if an array element were assigned, as for the values
         // that addFinalLocalValues adds.  Otherwise a value that addFinalLocalValues replaces
         // would be combined with the original value here.
-        if (atypeFactory.getDependentTypesHelper().hasDependentAnnotations()) {
+        if (analysis.getTypeFactory().getDependentTypesHelper().hasDependentAnnotations()) {
           // A null variable denotes an array element.
           store.removeValuesThatMightName(
               null, null, value -> informativeValueNotNaming(value, null, null));
