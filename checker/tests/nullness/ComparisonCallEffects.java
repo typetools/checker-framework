@@ -273,14 +273,16 @@ public class ComparisonCallEffects {
 
   // Each evaluation of `new int[1][1]` creates a different subarray.
   void freshSubarrayIdentity() {
+    // :: error: [new.array]
     if (lookupArray((new int[1][1])[0]) != null) {
-      // :: error: [dereference.of.nullable]
+      // :: error: [dereference.of.nullable] :: error: [new.array]
       lookupArray((new int[1][1])[0]).toString();
     }
     @Nullable Object o;
+    // :: error: [new.array]
     if ((o = lookupArray((new int[1][1])[0])) != null) {
       o.toString();
-      // :: error: [dereference.of.nullable]
+      // :: error: [dereference.of.nullable] :: error: [new.array]
       lookupArray((new int[1][1])[0]).toString();
     }
   }
@@ -292,7 +294,9 @@ public class ComparisonCallEffects {
 
   // `new int[1][]` creates no row:  each element is null on each evaluation.
   void freshUnallocatedSubarray() {
+    // :: error: [new.array]
     if (lookupNullableArray((new int[1][])[0]) != null) {
+      // :: error: [new.array]
       lookupNullableArray((new int[1][])[0]).toString();
     }
   }
