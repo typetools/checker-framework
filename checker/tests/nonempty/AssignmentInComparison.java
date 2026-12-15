@@ -144,8 +144,7 @@ class AssignmentInComparison {
 
   // The assignment in the left operand writes a field of `p` after it reads `a`, and `p` might be
   // the list that `a` denotes.
-  void fieldWriteByAssignmentInLeftOperand(
-      @NonEmpty List<String> a, MarkedList p, List<String> b) {
+  void fieldWriteByAssignmentInLeftOperand(@NonEmpty List<String> a, MarkedList p, List<String> b) {
     if ((p.marker = a) == b) {
       // :: error: [assignment]
       @NonEmpty List<String> m = b;

@@ -1405,7 +1405,8 @@ public abstract class CFAbstractTransfer<
       rhsTree = TreeUtils.withoutParens(rhsTree);
     }
     // The writes that `rhs` itself performs, such as those of the call in `y = echo(x)`. As in
-    // `computeNodesWithValueOf()`, they precede the value of `rhs`, so they matter for `rhs` only if
+    // `computeNodesWithValueOf()`, they precede the value of `rhs`, so they matter for `rhs` only
+    // if
     // they change an operand of `rhs` (see `WrittenLocations.operandMayChange()`). But they follow
     // the evaluation of the receivers and indices of the targets, so they are added to `written`
     // before the targets are checked.
