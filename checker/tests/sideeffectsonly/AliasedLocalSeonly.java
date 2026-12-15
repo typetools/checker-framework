@@ -1502,7 +1502,7 @@ public class AliasedLocalSeonly {
   // The constructor reference creates objects that retain `a`, and the constructor reference
   // escapes.
   @SideEffectsOnly("this")
-  void constructorReferenceRetainsCaptures() {
+  void constructorReferenceRetainsCaptures(Cell n) {
     Cell[] a = {new Cell()};
     Cell[] b = a;
     class Local extends RowBase {
@@ -1513,6 +1513,7 @@ public class AliasedLocalSeonly {
     }
     LocalFactory<Local> f = Local::new;
     this.savedFactory = f;
+    this.saved[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
   }

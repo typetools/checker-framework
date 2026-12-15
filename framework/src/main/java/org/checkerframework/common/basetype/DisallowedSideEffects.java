@@ -2278,19 +2278,24 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *   <li>The code stores into its contents -- an element, as in {@code a[0] = v}, or a field, as
    *       in {@code a.f = v} -- a value that is not {@linkplain #isFreshOrPermittedContent fresh or
    *       permitted}.
-   *   <li>Its value {@linkplain LocalAssignmentScanner#escaped escapes}: the code stores it
-   *       somewhere other than in a local variable or in the contents of another local variable's
-   *       object, as in {@code this.saved = a}. Code can then modify its contents through that
-   *       other location, as in {@code this.saved[0] = n}, without mentioning the local variable.
-   *       Even if the {@link SideEffectsOnly} annotation permits that store, the contents are
-   *       thereafter unknown. A store into the contents of the object that another local variable
-   *       holds, as in {@code h.saved = a}, is an escape too if {@code h} is not {@linkplain
-   *       #freshLocals fresh}, because {@code h} might hold a pre-existing object. So is a store
-   *       into an object that is reached from {@code h}'s object, as in {@code h[0].saved = a}, if
-   *       {@code h}'s object might reach any pre-existing object, even one whose modification the
-   *       annotation permits. (A store into a fresh local variable's object, as in {@code b[0] =
-   *       a}, makes {@code b}'s object contain {@code a}'s object, in the sense of the next
-   *       paragraph.)
+   *   <li>Its value {@linkplain LocalAssignmentScanner#escaped escapes}, and the code stores a
+   *       value that is not fresh or permitted into an object that might be the escaped one or be
+   *       reached from it. The value escapes if the code stores it somewhere other than in a local
+   *       variable or in the contents of another local variable's object, as in {@code this.saved =
+   *       a}. Code can then modify its contents through that other location, as in {@code
+   *       this.saved[0] = n}, without mentioning the local variable. The analysis does not
+   *       determine which object such a store changes: if a method contains both {@code this.saved
+   *       = a} and {@code this.other[0] = n}, then {@code a} is in the result. See {@link
+   *       LocalAssignmentScanner#untrackedStores}. An escape alone does not put the local variable
+   *       in the result, so after {@code this.list = list}, the code can call {@code
+   *       list.add("x")}, just as it can call {@code this.list.add("x")}. A store into the contents
+   *       of the object that another local variable holds, as in {@code h.saved = a}, is an escape
+   *       too if {@code h} is not {@linkplain #freshLocals fresh}, because {@code h} might hold a
+   *       pre-existing object. So is a store into an object that is reached from {@code h}'s
+   *       object, as in {@code h[0].saved = a}, if {@code h}'s object might reach any pre-existing
+   *       object, even one whose modification the annotation permits. (A store into a fresh local
+   *       variable's object, as in {@code b[0] = a}, makes {@code b}'s object contain {@code a}'s
+   *       object, in the sense of the next paragraph.)
    *   <li>The code that the local variable is assigned, such as {@code new Holder(n)}, might put a
    *       value that is not fresh or permitted into the object: the constructor might store its
    *       arguments, its enclosing instance, or the variables that a local or anonymous class
@@ -2416,14 +2421,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives,
       @Nullable Set<VariableElement> mightReachPreexisting) {
     NonFreshContents sets = new NonFreshContents();
-    for (VariableElement local : localAssignments.escaped) {
-      sets.addDeepUnpermitted(local);
-    }
+    // The local variables whose objects the code stores into pre-existing state.
+    Set<VariableElement> published = new HashSet<>(localAssignments.escaped);
     for (IPair<VariableElement, VariableElement> pair : localAssignments.storeAliasPairs) {
       if (!freshLocals.contains(pair.first)) {
         // The store, such as `h.saved = a`, might put the object that `a` holds into an object
         // that existed before the call.  That is an escape.
-        sets.addDeepUnpermitted(pair.second);
+        published.add(pair.second);
       }
     }
     if (mightReachPreexisting != null) {
@@ -2431,7 +2435,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         if (mightReachPreexisting.contains(pair.first)) {
           // The store, such as `wrapper[0].saved = a`, might put the object that `a` holds into
           // an object that existed before the call.  That is an escape.
-          sets.addDeepUnpermitted(pair.second);
+          published.add(pair.second);
         }
       }
     }
@@ -2451,8 +2455,21 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         sets.addUnpermitted(pair.first);
       }
     }
+    // The values that the code stores into objects that might be published objects.  If one of them
+    // is not fresh or permitted, then each published object might hold it.
+    List<ExpressionTree> untrackedStoreValues = new ArrayList<>(2);
+    for (UntrackedStore store : localAssignments.untrackedStores) {
+      VariableElement container = store.container();
+      if (container == null
+          || !(freshLocals.contains(container)
+              || (container.getKind() == ElementKind.PARAMETER
+                  && !localAssignments.assignedValues.containsKey(container)))) {
+        untrackedStoreValues.add(store.value());
+      }
+    }
     if (localAssignments.contentAssignedValues.isEmpty()
         && localAssignments.deepContentAssignedValues.isEmpty()
+        && untrackedStoreValues.isEmpty()
         && sets.unpermitted.isEmpty()) {
       // Nothing can put a local variable in the result.
       return sets.unpermitted;
@@ -2486,8 +2503,31 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // operand that is that local variable no longer fresh, and can affect the local variable's
     // aliases and the objects that its object contains or is contained in.
     boolean changed = true;
+    // True if the code might store a value that is not fresh or permitted into a published object.
+    boolean publishedContentsUnknown = false;
     while (changed) {
       changed = false;
+      for (ExpressionTree value : untrackedStoreValues) {
+        if (publishedContentsUnknown) {
+          break;
+        }
+        publishedContentsUnknown =
+            !isFreshOrPermittedContent(
+                value,
+                freshLocals,
+                sets.unpermitted,
+                seOnlyExpressions,
+                sideEffectsOnlyLocals,
+                atypeFactory,
+                thisType,
+                thisCoversEnclosingInstances,
+                representatives);
+      }
+      if (publishedContentsUnknown) {
+        for (VariableElement local : published) {
+          changed |= sets.addDeepUnpermitted(local);
+        }
+      }
       for (Map.Entry<VariableElement, List<ExpressionTree>> entry :
           localAssignments.contentAssignedValues.entrySet()) {
         VariableElement local = entry.getKey();
@@ -2531,7 +2571,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // pre-existing object.
         for (IPair<VariableElement, VariableElement> pair : localAssignments.deepStoreAliasPairs) {
           if (sets.unpermitted.contains(pair.first)) {
-            changed |= sets.addDeepUnpermitted(pair.second);
+            published.add(pair.second);
+            if (publishedContentsUnknown) {
+              changed |= sets.addDeepUnpermitted(pair.second);
+            }
           }
         }
       }
@@ -2561,6 +2604,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     return sets.unpermitted;
   }
+
+  /**
+   * A store into an element or field of an object, as in {@code a[0] = v} or {@code this.saved.f =
+   * v}.
+   *
+   * @param container the local variable that holds the object whose element or field is assigned,
+   *     such as {@code a} in {@code a[0] = v}; or null if that object is the value of some other
+   *     expression, such as {@code this.saved} in {@code this.saved.f = v}
+   * @param value the stored value
+   */
+  private record UntrackedStore(@Nullable VariableElement container, ExpressionTree value) {}
 
   /**
    * The sets of local variables that {@link DisallowedSideEffects#localsWithNonFreshContents}
@@ -3227,6 +3281,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     final Set<VariableElement> escaped = new HashSet<>(2);
 
     /**
+     * The stores into the contents of an object that might have escaped (see {@link #escaped}), as
+     * in {@code this.saved[0] = v}. This omits a store whose target is a static field, which
+     * changes no object, and a store into {@code this} or an enclosing instance, as in {@code
+     * this.f = v}, because an object that the code being checked created is neither of those.
+     */
+    final List<UntrackedStore> untrackedStores = new ArrayList<>(2);
+
+    /**
      * The local variables that are assigned a new object that might hold a value that the code does
      * not show being stored into it, such as a variable that an anonymous or local class captures,
      * or an implicit enclosing instance of an inner class that cannot be determined. See {@link
@@ -3453,14 +3515,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
 
     /**
-     * Returns the values that the given {@code new} expression passes to the constructor and that
-     * the call site writes: the enclosing instance, if written, as in {@code outer.new Inner()},
-     * and the arguments.
+     * Returns the values that the given {@code new} expression passes to the constructor, that the
+     * call site writes, and that the constructor might store into the new object: the enclosing
+     * instance, if written, as in {@code outer.new Inner()}, and the arguments. Returns an empty
+     * list if the constructor {@linkplain #copiesArguments copies the contents of its arguments}.
      *
      * @param newClass a {@code new} expression for an object
-     * @return the enclosing instance (if written) and the arguments of {@code newClass}
+     * @return the enclosing instance (if written) and the arguments of {@code newClass}, or an
+     *     empty list if the constructor only copies their contents
      */
     static List<ExpressionTree> constructorOperands(NewClassTree newClass) {
+      if (copiesArguments(newClass)) {
+        return Collections.emptyList();
+      }
       List<ExpressionTree> result = new ArrayList<>(newClass.getArguments().size() + 1);
       ExpressionTree enclosing = newClass.getEnclosingExpression();
       if (enclosing != null) {
@@ -3468,6 +3535,54 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       result.addAll(newClass.getArguments());
       return result;
+    }
+
+    /**
+     * Returns true if the given {@code new} expression creates a JDK collection or map, as in
+     * {@code new ArrayList<>(c)}. Its constructor copies the contents of a collection, map, or
+     * array that is passed to it, rather than storing the argument itself. (A constructor might
+     * store a comparator, but no method of the new object modifies a comparator.)
+     *
+     * <p>The new object might hold pre-existing objects: the elements of {@code c}. They are
+     * treated like the argument of {@code list.add(p)}, which also does not make the checking treat
+     * a modification of {@code list} as a modification of {@code p}.
+     *
+     * @param newClass a {@code new} expression for an object
+     * @return true if {@code newClass} creates a JDK collection or map
+     */
+    private static boolean copiesArguments(NewClassTree newClass) {
+      if (newClass.getClassBody() != null) {
+        return false;
+      }
+      TypeElement classElt = (TypeElement) TreeUtils.elementFromUse(newClass).getEnclosingElement();
+      String packageName = ElementUtils.enclosingPackage(classElt).getQualifiedName().toString();
+      if (!packageName.equals("java.util") && !packageName.equals("java.util.concurrent")) {
+        return false;
+      }
+      return isCollectionOrMap(classElt);
+    }
+
+    /**
+     * Returns true if the given class or interface is {@code java.util.Collection} or {@code
+     * java.util.Map}, or a subtype of one of them.
+     *
+     * @param typeElt a class or interface
+     * @return true if {@code typeElt} is a collection or map type
+     */
+    private static boolean isCollectionOrMap(TypeElement typeElt) {
+      if (typeElt.getQualifiedName().contentEquals("java.util.Collection")
+          || typeElt.getQualifiedName().contentEquals("java.util.Map")) {
+        return true;
+      }
+      List<TypeMirror> supertypes = new ArrayList<>(typeElt.getInterfaces());
+      supertypes.add(typeElt.getSuperclass());
+      for (TypeMirror supertype : supertypes) {
+        if (supertype instanceof DeclaredType declaredSupertype
+            && isCollectionOrMap((TypeElement) declaredSupertype.asElement())) {
+          return true;
+        }
+      }
+      return false;
     }
 
     /**
@@ -3896,6 +4011,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         for (VariableElement local : mentionedLocals(target, true)) {
           recordContent(local, value, !Objects.equals(local, shallowRoot));
         }
+        recordUntrackedStore(target, value);
       }
       if (localVariable(assigned) == null
           && !TypesUtils.isImmutableTypeInJdk(
@@ -3925,6 +4041,38 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
       }
       return super.visitAssignment(node, aVoid);
+    }
+
+    /**
+     * Adds a store to {@link #untrackedStores} if it might change the contents of an object that
+     * has escaped.
+     *
+     * @param target the left-hand side of an assignment; it is not a variable or a static field
+     *     that is accessed through an expression
+     * @param value the right-hand side of the assignment
+     */
+    private void recordUntrackedStore(ExpressionTree target, ExpressionTree value) {
+      ExpressionTree strippedTarget = TreeUtils.withoutParens(target);
+      ExpressionTree container;
+      if (strippedTarget instanceof ArrayAccessTree arrayAccess) {
+        container = arrayAccess.getExpression();
+      } else if (strippedTarget instanceof MemberSelectTree memberSelect) {
+        container = memberSelect.getExpression();
+      } else {
+        return;
+      }
+      container = TreeUtils.withoutParensOrReferenceCasts(container);
+      if (TreeUtils.isExplicitThisDereference(container)
+          || (container instanceof IdentifierTree identifier
+              && identifier.getName().contentEquals("super"))) {
+        return;
+      }
+      untrackedStores.add(
+          new UntrackedStore(
+              container instanceof IdentifierTree
+                  ? localVariable(TreeUtils.elementFromTree(container))
+                  : null,
+              value));
     }
 
     /**
