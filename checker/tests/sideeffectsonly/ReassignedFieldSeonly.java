@@ -329,6 +329,15 @@ public class ReassignedFieldSeonly {
     p.next = empty;
   }
 
+  // A copy of a local variable that always holds null also always holds null.
+  @SideEffectsOnly("#1")
+  static void writeThenReassignCopiedNullLocal(Node p) {
+    Node empty = null;
+    Node copy = empty;
+    p.next.next.value++;
+    p.next = copy;
+  }
+
   // A local variable that always holds a new object is as fresh as a `new` expression.
   @SideEffectsOnly("#1.next")
   static void reassignFreshLocalThenWrite(Node p) {
@@ -689,6 +698,15 @@ public class ReassignedFieldSeonly {
     p.pick(q).value++;
   }
 
+  // A slot that holds a `Node` is never a slot that holds an `int`, so assigning to `a[...]` does
+  // not change the index `positions[0]`, even for the next iteration.
+  @SideEffectsOnly("#1[#2[0]]")
+  static void assignElementIndexedByPrimitiveElement(Node[] a, int[] positions, int n) {
+    for (int i = 0; i < n; i++) {
+      a[positions[0]] = null;
+    }
+  }
+
   static class IntHolder {
     int[] data;
   }
@@ -828,6 +846,25 @@ public class ReassignedFieldSeonly {
     p.pick().value++;
   }
 
+  // A slot that holds an `int` is never a slot that holds an array, so assigning to `a[0][0]` does
+  // not change which array `a[0]` denotes, even for the next iteration.
+  @SideEffectsOnly("#1")
+  static void writeElementOfPrimitiveArrayOfArrays(int[][] a, int n) {
+    for (int i = 0; i < n; i++) {
+      a[0][0] = 1;
+    }
+  }
+
+  // `a[0]` might be `a` itself, so assigning to `a[0][0]` might change which array `a[0]` denotes
+  // in the next iteration.
+  @SideEffectsOnly("#1")
+  static void writeElementOfObjectArrayOfArrays(Object[][] a, Object[] other, int n) {
+    for (int i = 0; i < n; i++) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      a[0][0] = other;
+    }
+  }
+
   // Assigning `null` does not redirect a field access.
   @SideEffectsOnly("#1")
   static void assignNullThenWriteThroughField(Node p) {
@@ -878,6 +915,41 @@ public class ReassignedFieldSeonly {
     @SideEffectsOnly("this")
     Link() {
       this.next = this;
+      this.next.value = 1;
+    }
+
+    // `Link.this` is the same object as an unqualified `this`.
+    @SideEffectsOnly("#1.next")
+    Link(Link p, boolean unused) {
+      p.next = Link.this;
+      p.next.value++;
+    }
+
+    @SideEffectsOnly("this")
+    Link(char unused) {
+      this.next = Link.this;
+      this.next.value = 1;
+    }
+
+    // Each branch is either the object under construction or `null`.
+    @SideEffectsOnly("this")
+    Link(boolean b) {
+      this.next = b ? this : null;
+      if (b) {
+        this.next.value = 1;
+      }
+    }
+  }
+
+  // In a non-static member class, `InnerLink.this` is the object under construction, not an
+  // enclosing instance.
+  class InnerLink {
+    int value;
+    InnerLink next;
+
+    @SideEffectsOnly("this")
+    InnerLink() {
+      this.next = InnerLink.this;
       this.next.value = 1;
     }
   }
