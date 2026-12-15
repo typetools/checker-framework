@@ -709,7 +709,11 @@ feature that it is unable to reason about.
 \sectionAndLabel{Collections of resources}{resource-leak-collections}
 
 The Resource Leak Checker can only verify correct use of homogeneous collections. In a homogeneous collection, every element
-has the same must-call methods. A non-homogeneous collection always leads to a warning.
+has the same must-call methods. The checker determines the must-call methods
+of the elements from the declared element type of the collection, such as
+\<Socket> in \<List<Socket>>.  The checker cannot tell apart elements whose
+must-call methods differ, if the declared element type does not express those
+methods.
 Instances of \<java.lang.Iterable> are supported;
 this section calls those ``collections.'' Iterators over collections are also supported (Section~\ref{resource-leak-collections-iterators}).
 
@@ -832,7 +836,9 @@ not owning, such as the result of a method whose return type is
 \<@NotOwning>. It cannot clear the collection or discard elements, for example
 with \<clear()> or \<remove(Object)>. Methods that remove or replace an element
 and return it, such as \<Queue.poll()> and \<List.set()>, are permitted; the
-caller then owns the returned element and must dispose of it.
+caller then owns the returned element and must dispose of it.  A method that
+replaces an element, such as \<List.set()>, inserts the new element, so the
+new element must be definitely not owning.
 In exchange for these restrictions, a \<@NotOwningCollection> reference has no
 obligation for the elements of the collection.
 
@@ -903,7 +909,7 @@ constructor that might add a resource to the new collection, such as a
 constructor of \code{class SocketList extends ArrayList<Socket>} that adds
 a new \<Socket>, must annotate its return type as \<@OwningCollection>.
 
-When code adds an element other than \<null> to the collection, the type of the collection becomes \<@OwningCollection>.
+When code adds an element other than \<null> to an owning collection (one whose type is \<@OwningCollection> or \<@OwningCollectionWithoutObligation>), the type of the collection becomes \<@OwningCollection>.
 (Adding \<null>, as in \<sockets.add(null)>, does not change its type.)
 In this example, \<connect(i)> returns a new \<Socket> and does not throw a checked exception:
 
@@ -994,6 +1000,11 @@ l = r;
 The obligation is transferred to the left-hand side along with the ownership.
 If the left-hand side is declared \<@NotOwningCollection>, neither ownership
 nor obligation is transferred, and the right-hand side remains the owner.
+Likewise, a self-assignment such as \<l = l> transfers nothing.  If the
+right-hand side is an owning resource collection field, as in
+\<l = this.items>, the field remains the owner and the left-hand side becomes
+\<@NotOwningCollection>
+(Section~\ref{resource-leak-collections-fields}).
 
 \subsubsectionAndLabel{Ownership transfer through method calls}{resource-leak-collections-ownership-transfer-method-calls}
 
@@ -1108,11 +1119,11 @@ If a resource collection field is final, the checker doesn't have to verify assi
 \begin{itemize}
   \item The checker analyzes the field's initializer and the initializer blocks starting with the field unassigned (\<@OwningCollectionBottom>), and it analyzes each constructor starting with the field in the resulting state.  An exception is a constructor that begins with a call \<this(...)> to another constructor of the same class; Java does not run the field initializers and initializer blocks for such a constructor, and the field is \<@OwningCollection> after the call, because the called constructor might already have added elements to it.  Therefore, the first assignment to the field is permitted, whether it is in the field's initializer, an initializer block, or a constructor that does not begin with \<this(...)>.
   \item A field inherited from a superclass is \<@OwningCollection> at the beginning of a constructor, because the superclass constructor might already have added elements to it. At the beginning of a method that is not a constructor, the field is \<@OwningCollection>.
-  \item Any later assignment is permitted only if the field is \<@OwningCollectionWithoutObligation> immediately before the assignment, for example after a call to the method annotated with \<@CollectionFieldDestructor>.
+  \item Any later assignment is permitted only if the field has no obligation immediately before the assignment:  that is, the field is \<@OwningCollectionWithoutObligation>, as after a call to the method annotated with \<@CollectionFieldDestructor>, or the field is still unassigned (\<@OwningCollectionBottom>).  A self-assignment, such as \<this.items = this.items>, does not overwrite the collection, so it is always permitted.
   \item Outside constructors and initializers, a method that assigns a collection with an obligation to the field must be annotated with \<@CreatesMustCallFor("this")>.
   \item In a constructor, the field takes ownership of the right-hand side only if the constructor returns normally, because if the constructor throws an exception, nothing can dispose of the field.
 \end{itemize}
-A legal assignment to an owning resource collection field resolves the obligation of the right-hand side.
+A legal assignment to an owning resource collection field resolves the obligations of the elements of the right-hand side.  In a constructor, it resolves them only if the constructor returns normally.
 
 The checker doesn't allow ownership to be transferred away from a resource collection field that is owned by its enclosing class. In particular:
 
