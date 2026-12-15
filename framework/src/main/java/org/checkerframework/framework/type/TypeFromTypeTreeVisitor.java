@@ -152,6 +152,9 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
         adt.setEnclosingType(baseDeclaredType.getEnclosingType());
       }
     }
+    if (baseTypeTree instanceof IdentifierTree && result instanceof AnnotatedDeclaredType adt) {
+      useDeclaredBoundsInEnclosingTypes(adt, f);
+    }
     // new ArrayList<>() type is AnnotatedExecutableType for some reason
 
     // Don't initialize the type arguments if they are empty. The type arguments might be a
@@ -360,7 +363,45 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
       return getTypeVariableFromDeclaration((AnnotatedTypeVariable) type, f);
     }
 
+    if (type.getKind() == TypeKind.DECLARED) {
+      useDeclaredBoundsInEnclosingTypes((AnnotatedDeclaredType) type, f);
+    }
+
     return type;
+  }
+
+  /**
+   * Replaces each type variable that is a type argument of an enclosing type of {@code type} by the
+   * type variable that {@link #getTypeVariableFromDeclaration} returns, which has the annotations
+   * written on the bounds in the type variable's declaration.
+   *
+   * <p>A tree that does not write the enclosing type, such as {@code Inner} within the body of
+   * {@code class Outer<T extends @Nullable Object>}, denotes a type whose enclosing type, {@code
+   * Outer<T>}, comes from javac rather than from a tree. Without this method, the bounds of {@code
+   * T} in that enclosing type would lack {@code @Nullable} and would receive default annotations
+   * instead, so subtyping would find {@code Outer<T>.Inner} incompatible with itself.
+   *
+   * @param type a type that a tree denotes without writing its enclosing type
+   * @param f a type factory
+   */
+  private void useDeclaredBoundsInEnclosingTypes(
+      AnnotatedDeclaredType type, AnnotatedTypeFactory f) {
+    for (AnnotatedDeclaredType enclosingType = type.getEnclosingType();
+        enclosingType != null;
+        enclosingType = enclosingType.getEnclosingType()) {
+      List<AnnotatedTypeMirror> typeArgs = enclosingType.getTypeArguments();
+      if (typeArgs.stream().noneMatch(ta -> ta.getKind() == TypeKind.TYPEVAR)) {
+        continue;
+      }
+      List<AnnotatedTypeMirror> newTypeArgs =
+          CollectionsP.mapList(
+              (AnnotatedTypeMirror ta) ->
+                  ta.getKind() == TypeKind.TYPEVAR
+                      ? getTypeVariableFromDeclaration((AnnotatedTypeVariable) ta, f)
+                      : ta,
+              typeArgs);
+      enclosingType.setTypeArguments(newTypeArgs);
+    }
   }
 
   @Override

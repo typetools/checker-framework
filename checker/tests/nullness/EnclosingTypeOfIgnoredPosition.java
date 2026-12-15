@@ -39,9 +39,12 @@ public class EnclosingTypeOfIgnoredPosition {
 
   static <U extends @Nullable Object> void test(
       Box<@NonNull String> nnString, Box<@NonNull U> nonNullU, @Nullable U nble) {
-    // :: error: (dereference.of.nullable)
+    // The type arguments of the enclosing types are invariant, so no instantiation of S is a
+    // supertype of both arguments, as for `pick2` on `Box<@NonNull String>` and
+    // `Box<@Nullable String>`.
+    // :: error: (dereference.of.nullable) :: error: (type.arguments.not.inferred)
     pick2(nnOuter(nnString), nbleOuter(nnString)).getA().length();
-    // :: error: (dereference.of.nullable)
+    // :: error: (dereference.of.nullable) :: error: (type.arguments.not.inferred)
     pick2(nbleOuter(nnString), nnOuter(nnString)).getA().length();
     // :: error: (dereference.of.nullable)
     both(nonNullU, nble, nonNullU).getA().toString();
