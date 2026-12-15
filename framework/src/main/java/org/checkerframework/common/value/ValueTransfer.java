@@ -1856,13 +1856,15 @@ public class ValueTransfer extends CFTransfer {
    * {@code f} that a comparison permits, such as {@code @DoubleVal(16777216)}, would be bottom,
    * even though the comparison is true. So, if {@code type} is floating-point, this method returns
    * a {@code @DoubleVal} annotation for the values of {@code anno} converted to {@code type}, as
-   * the comparison converts them. It returns {@code @UnknownVal} for a range of integers that is
-   * too wide to enumerate, and {@code anno} itself for any other annotation.
+   * the comparison converts them. It returns {@code anno} itself if the conversion rounds none of
+   * its values, {@code @UnknownVal} for a range of integers that is too wide to enumerate, and
+   * {@code anno} itself for any other annotation.
    *
    * @param anno the annotation of an expression of type {@code type}
    * @param type the type of the expression
    * @return an annotation for the values of {@code anno} converted to {@code type}, if {@code type}
-   *     is floating-point and {@code anno} is an annotation for integers; otherwise {@code anno}
+   *     is floating-point, {@code anno} is an annotation for integers, and the conversion might
+   *     round them; otherwise {@code anno}
    */
   private AnnotationMirror roundToType(AnnotationMirror anno, TypeMirror type) {
     if (!TypesUtils.isFloatingPoint(type)) {
@@ -1874,8 +1876,38 @@ public class ValueTransfer extends CFTransfer {
       // `intValAnno` is not an annotation for integers, or it is `@UnknownVal` for a wide range.
       return atypeFactory.isIntRange(anno) ? atypeFactory.UNKNOWNVAL : anno;
     }
-    return atypeFactory.createResultingAnnotation(
-        type, NumberUtils.castNumbers(type, atypeFactory.getIntValues(intValAnno)));
+    List<Long> intValues = atypeFactory.getIntValues(intValAnno);
+    List<? extends Number> roundedValues = NumberUtils.castNumbers(type, intValues);
+    if (convertsExactly(intValues, roundedValues)) {
+      // The conversion does not change any value, so `anno` is accurate and more precise than a
+      // `@DoubleVal` annotation for the same values.
+      return anno;
+    }
+    return atypeFactory.createResultingAnnotation(type, roundedValues);
+  }
+
+  /**
+   * Returns true if each integer in {@code intValues} equals the corresponding floating-point
+   * value in {@code roundedValues}, that is, if converting the integers did not round any of them.
+   *
+   * @param intValues integers
+   * @param roundedValues the floating-point values that {@code intValues} were converted to, in the
+   *     same order
+   * @return true if converting {@code intValues} to {@code roundedValues} rounded none of them
+   */
+  private static boolean convertsExactly(
+      List<Long> intValues, List<? extends Number> roundedValues) {
+    for (int i = 0; i < intValues.size(); i++) {
+      long intValue = intValues.get(i);
+      // Widening a float to double is exact.
+      double rounded = roundedValues.get(i).doubleValue();
+      // A rounded integer is integral, so casting it to long is exact unless it is 2^63, to which
+      // the cast would saturate to Long.MAX_VALUE.
+      if (rounded >= 0x1p63 || (long) rounded != intValue) {
+        return false;
+      }
+    }
+    return true;
   }
 
   @Override

@@ -212,4 +212,13 @@ public class WidenedComparisonOperand {
       @IntRange(from = 0, to = 100) int k = j;
     }
   }
+
+  void floatVariableFromSmallIntVal(@IntVal(1) int i) {
+    float f = i;
+    @IntVal(1) float before = f;
+    if (f > 0d) {
+      // `(float) 1` is 1f, so the refinement keeps the integer annotation.
+      @IntVal(1) float after = f;
+    }
+  }
 }
