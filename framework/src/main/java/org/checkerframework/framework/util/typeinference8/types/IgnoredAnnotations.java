@@ -2605,8 +2605,7 @@ final class IgnoredAnnotations {
         // The type hierarchy compares the type arguments for containment if `part` is the bound of
         // a wildcard, and for equality if `part` is not a wildcard's bound.  If the type that
         // `pattern` describes must be below `part`, then each wildcard type argument of `pattern`
-        // is
-        // contained in that of `part`; if it must be above `part`, then each contains that of
+        // is contained in that of `part`; if it must be above `part`, then each contains that of
         // `part`.
         Direction containment =
             superPart instanceof AnnotatedWildcardType ? intoPart : Direction.EQUAL;

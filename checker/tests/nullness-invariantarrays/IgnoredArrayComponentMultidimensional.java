@@ -24,7 +24,7 @@ public class IgnoredArrayComponentMultidimensional {
     between(listArrOf(nonNullU, nn), nonNullArrs);
     // B = @Nullable U.
     between(listArrOf(nonNullU, nn), nullableArrs);
-    // :: error: (argument)
+    // :: error: (type.arguments.not.inferred)
     between(listArrOf(nonNullU, nble), nonNullArrs);
   }
 }
