@@ -334,8 +334,10 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
     ParameterizedTypeTree typeArgTree = p.typeTree();
     type = p.type();
 
+    boolean typeArgTreeIsWithin = false;
     if (typeArgTree == null) {
       typeArgTree = parameterizedTypeTreeWithin(type, tree);
+      typeArgTreeIsWithin = typeArgTree != null;
     }
 
     if (typeArgTree == null) {
@@ -350,6 +352,14 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
     // We have a ParameterizedTypeTree -> visit it.
 
     visitParameterizedType(type, typeArgTree);
+
+    // Validate the enclosing type, such as `@Tainted Outer<String>` in the return type
+    // `@Tainted Outer<String>.Inner<Integer>[]`.  The scan of the type arguments below does not
+    // reach the enclosing type.
+    AnnotatedDeclaredType enclosingType = type.getEnclosingType();
+    if (typeArgTreeIsWithin && enclosingType != null) {
+      scan(enclosingType, tree);
+    }
 
     /*
      * Instead of calling super with the unchanged "tree", adapt the
