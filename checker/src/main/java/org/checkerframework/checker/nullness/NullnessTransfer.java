@@ -502,8 +502,9 @@ public class NullnessTransfer
    * if the store's handling of the method's side effects (such as a {@link
    * org.checkerframework.dataflow.qual.SideEffectsOnly} annotation) determines that the method
    * cannot change the receiver expression. The method's postconditions, which hold only after
-   * normal completion, are not used. A {@code NullPointerException} for a null receiver is thrown by the {@code
-   * AssertionErrorNode} itself, so its exceptional successor gets the unrefined store.
+   * normal completion, are not used. A {@code NullPointerException} for a null receiver is thrown
+   * by the {@code AssertionErrorNode} itself, so its exceptional successor gets the unrefined
+   * store.
    */
   @Override
   public TransferResult<NullnessValue, NullnessStore> visitAssertionError(
@@ -934,8 +935,8 @@ public class NullnessTransfer
   /**
    * Returns true if {@code seOnlyExpr} is an access of a static field and {@code expr} contains an
    * access of the same field, whatever its qualifier. A static field has one value, so modifying
-   * {@code B.f} changes {@code this.f} and {@code A.f}, even though the qualifiers are unrelated and
-   * {@link CFAbstractStore#mayChangeValue} returns false.
+   * {@code B.f} changes {@code this.f} and {@code A.f}, even though the qualifiers are unrelated
+   * and {@link CFAbstractStore#mayChangeValue} returns false.
    *
    * @param expr an expression
    * @param seOnlyExpr an expression that might be modified
