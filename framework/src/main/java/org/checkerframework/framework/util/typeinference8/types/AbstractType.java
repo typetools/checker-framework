@@ -808,14 +808,22 @@ public abstract class AbstractType {
       AbstractType sub = IgnoredAnnotations.upperBoundIfTypeVariable(this);
       if (sub.getTypeKind() == TypeKind.INTERSECTION && sub.isProper()) {
         boolean primaryOnly =
-            sub != this
-                && TypesUtils.getTypeElement(superType.getJavaType()).getKind()
+            getTypeKind() == TypeKind.TYPEVAR
+                && ((DeclaredType) superType.getJavaType()).asElement().getKind()
                     == ElementKind.INTERFACE;
         ConstraintSet result =
             sub.checkAnnotationSubtypeOfIntersectionSubtypeBounds(superType, top, primaryOnly);
         if (result != null) {
           return result;
         }
+      }
+    }
+    if (getTypeKind() == TypeKind.ARRAY
+        && superType.getTypeKind() == TypeKind.ARRAY
+        && (getOrigin() != null || superType.getOrigin() != null)) {
+      ConstraintSet result = checkAnnotationSubtypeOfArrayByComponents(superType, top);
+      if (result != null) {
+        return result;
       }
     }
     ReplacedTypes compared =
@@ -1033,6 +1041,82 @@ public abstract class AbstractType {
       }
     }
     return ConstraintSet.TRUE;
+  }
+
+  /**
+   * Returns the result of {@link #checkAnnotationSubtype(ProperType, AnnotationMirror)} for this
+   * array type and the array type {@code superType}, computed by comparing their primary
+   * annotations and then their component types, or returns null to have the caller compare the
+   * array types as a whole. Returns null unless, after stripping equally many array levels from
+   * both types, the component type of this type is a type variable whose upper bound is an
+   * intersection type, or is an intersection type, and that of {@code superType} is a declared
+   * type. Also returns null if array subtyping is invariant (the {@code -AinvariantArrays} option),
+   * or if a component type is not a proper type.
+   *
+   * <p>{@link IgnoredAnnotations#replaceIgnoredForSubtype} views such an intersection type as the
+   * class of the other component type through only its first bound of a subclass of that class, so
+   * a mismatch in that bound could make the check fail even if another bound would pass. The type
+   * hierarchy compares an array's component types as it compares any other types, so comparing the
+   * component types by {@link #checkAnnotationSubtype(ProperType, AnnotationMirror)} lets it
+   * compare each bound separately (see {@link #checkAnnotationSubtypeOfIntersectionSubtypeBounds}).
+   *
+   * @param superType a potential supertype, an array type
+   * @param top the top annotation of the hierarchy to compare, or null to compare every hierarchy
+   * @return {@link ConstraintSet#TRUE} if the non-ignored annotations of {@code this} are a subtype
+   *     of those of {@code superType}, {@link ConstraintSet#TRUE_ANNO_FAIL} if not, or null if the
+   *     caller should compare the array types as a whole
+   */
+  private @Nullable ConstraintSet checkAnnotationSubtypeOfArrayByComponents(
+      ProperType superType, @Nullable AnnotationMirror top) {
+    if (typeFactory.getChecker().hasOption("invariantArrays")) {
+      return null;
+    }
+    AbstractType component = getComponentType();
+    AbstractType superComponent = superType.getComponentType();
+    if (component == null
+        || superComponent == null
+        || !component.isProper()
+        || !(superComponent instanceof ProperType properSuperComponent)
+        || !hasIntersectionComponent(component, superComponent)) {
+      return null;
+    }
+    Collection<? extends AnnotationMirror> tops =
+        top != null
+            ? Collections.singletonList(top)
+            : typeFactory.getQualifierHierarchy().getTopAnnotations();
+    for (AnnotationMirror hierarchyTop : tops) {
+      if (!isPrimaryAnnotationSubtype(superType, hierarchyTop)
+          || component.checkAnnotationSubtype(properSuperComponent, hierarchyTop)
+              != ConstraintSet.TRUE) {
+        return ConstraintSet.TRUE_ANNO_FAIL;
+      }
+    }
+    return ConstraintSet.TRUE;
+  }
+
+  /**
+   * Returns true if, after stripping equally many array levels from {@code component} and {@code
+   * superComponent}, {@code component} is a type variable whose upper bound is an intersection
+   * type, or is an intersection type, and {@code superComponent} is a declared type.
+   *
+   * @param component the component type of an array type
+   * @param superComponent the component type of a potential supertype of that array type
+   * @return true if the innermost component type of {@code component} is, or has as its upper
+   *     bound, an intersection type, and that of {@code superComponent} is a declared type
+   */
+  private static boolean hasIntersectionComponent(
+      AbstractType component, AbstractType superComponent) {
+    if (component.getTypeKind() == TypeKind.ARRAY
+        && superComponent.getTypeKind() == TypeKind.ARRAY) {
+      AbstractType innerComponent = component.getComponentType();
+      AbstractType innerSuperComponent = superComponent.getComponentType();
+      return innerComponent != null
+          && innerSuperComponent != null
+          && hasIntersectionComponent(innerComponent, innerSuperComponent);
+    }
+    return superComponent.getTypeKind() == TypeKind.DECLARED
+        && IgnoredAnnotations.upperBoundIfTypeVariable(component).getTypeKind()
+            == TypeKind.INTERSECTION;
   }
 
   /**

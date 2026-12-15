@@ -31,4 +31,24 @@ public class IgnoredArrayComponent {
     // :: error: (argument)
     between(listArrOf(nonNullU, nble), nonNullArrs);
   }
+
+  // The same, with B as the component type of a component type.
+
+  static <B extends @Nullable Object> List<B[][]> listArrArrOf(Box<@NonNull B> b, B other) {
+    throw new RuntimeException();
+  }
+
+  static <U extends @Nullable Object> void test2(
+      Box<@NonNull U> nonNullU,
+      @NonNull U nn,
+      @Nullable U nble,
+      List<@Nullable U[][]> nullableArrs,
+      List<@NonNull U[][]> nonNullArrs) {
+    between(listArrArrOf(nonNullU, nble), nullableArrs);
+    between(listArrArrOf(nonNullU, nn), nonNullArrs);
+    // B = @Nullable U.
+    between(listArrArrOf(nonNullU, nn), nullableArrs);
+    // :: error: (argument)
+    between(listArrArrOf(nonNullU, nble), nonNullArrs);
+  }
 }
