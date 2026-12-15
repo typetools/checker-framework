@@ -210,7 +210,10 @@ public abstract class AbstractAnalysis<
               inputs,
               cfg.getTreeLookup(),
               cfg.getPostfixNodeLookup(),
-              finalLocalValues);
+              // A copy, because a later query such as getStoreAfter re-runs the transfer function
+              // (see runAnalysisFor), which calls callTransferFunction, which updates
+              // finalLocalValues according to only the re-run assignment.
+              new HashMap<>(finalLocalValues));
     }
     return getResultCache;
   }

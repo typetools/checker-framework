@@ -2,6 +2,7 @@ package org.checkerframework.framework.util.dependenttypes;
 
 import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompoundAssignmentTree;
@@ -47,6 +48,7 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.ArrayCreation;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.FormalParameter;
@@ -1498,6 +1500,14 @@ public class DependentTypesHelper {
    * the field of a different object than the one it reads, because the implicit receiver of {@code
    * f} is the current object (see {@link #sameObjectReferences}).
    *
+   * <p>Neither side may contain an expression that yields a fresh object each time it is evaluated
+   * (see {@link #mightYieldFreshObject}), such as {@code "" + name} in {@code pick("" + name).arr =
+   * pick("" + name).arr}: a pure method {@code pick} might choose a different holder for each of
+   * the two strings. Neither side may trigger the initialization of a class (see {@link
+   * #mightInitializeClass}), such as by reading {@code Init.trigger} in {@code pick(which,
+   * Init.trigger).arr = pick(which, Init.trigger).arr}: the initializer might change {@code which}
+   * after the left-hand side has read it.
+   *
    * <p>The caller must check that the two sides of the assignment perform the same conversions,
    * because a conversion might change the value, as in {@code end = (int) end} where {@code end} is
    * a {@code long}: a {@link JavaExpression} does not represent a conversion.
@@ -1514,7 +1524,10 @@ public class DependentTypesHelper {
         && sameObjectReferences(targetTree, valueTree)
         && isPureThroughout(target)
         && !discardsQualifier(targetTree)
-        && !discardsQualifier(valueTree);
+        && !discardsQualifier(valueTree)
+        && !mightYieldFreshObject(targetTree)
+        && !mightYieldFreshObject(valueTree)
+        && !mightInitializeClass(targetTree, valueTree);
   }
 
   /**
@@ -1724,11 +1737,12 @@ public class DependentTypesHelper {
   /**
    * Returns true if {@code tree} contains an access of a static member whose qualifying expression
    * is not a chain of names (see {@link #isNameChain}), such as {@code (shared = x).shared} or
-   * {@code before().pick()} where {@code shared} and {@code pick} are static, or is a chain of
-   * names that reads a nonconstant static field (see {@link #readsNonconstantStaticField}), such as
-   * {@code Init.trigger.shared}. Java evaluates the qualifying expression, which might have side
-   * effects, but a {@link JavaExpression} represents the access by the class of the member,
-   * discarding the qualifying expression.
+   * {@code before().pick()} where {@code shared} and {@code pick} are static. Java evaluates the
+   * qualifying expression, which might have side effects, but a {@link JavaExpression} represents
+   * the access by the class of the member, discarding the qualifying expression. A class literal,
+   * such as {@code String[].class}, is not such an access: its qualifier is a type, which is not
+   * evaluated. (Evaluating a chain of names, such as {@code Init.trigger.shared}, might initialize
+   * a class; {@link #mightInitializeClass} checks for that.)
    *
    * @param tree a tree
    * @return true if {@code tree} contains an access of a static member whose qualifying expression
@@ -1742,9 +1756,9 @@ public class DependentTypesHelper {
 
       @Override
       public Void visitMemberSelect(MemberSelectTree selectTree, Void p) {
-        if (ElementUtils.isStatic(TreeUtils.elementFromUse(selectTree))
-            && (!isNameChain(selectTree.getExpression())
-                || readsNonconstantStaticField(selectTree.getExpression()))) {
+        if (!TreeUtils.isClassLiteral(selectTree)
+            && ElementUtils.isStatic(TreeUtils.elementFromUse(selectTree))
+            && !isNameChain(selectTree.getExpression())) {
           found = true;
         }
         return super.visitMemberSelect(selectTree, p);
@@ -1756,31 +1770,205 @@ public class DependentTypesHelper {
   }
 
   /**
-   * Returns true if the chain of names {@code tree} (see {@link #isNameChain}) reads a static field
-   * that is not a compile-time constant, such as {@code Init.trigger} or {@code Init.trigger.f}
-   * where {@code trigger} is static. Reading such a field might initialize its class, and the
-   * initializer might have side effects: for example, in {@code H.shared.arr =
-   * Init.trigger.shared.arr}, where {@code shared} is a static field of {@code H}, initializing
-   * {@code Init} might change {@code H.shared} after the left-hand side has read it.
+   * Returns true if evaluating {@code tree} might yield a fresh object, which is different from the
+   * object that another evaluation of the same text yields, at a place where {@link JavaExpression}
+   * does not represent the object's creation. Such a place is a string concatenation that is not a
+   * compile-time constant, as in {@code "" + name}; a boxing conversion of an argument, as in
+   * {@code pick(n)} where {@code n} is an {@code int} and {@code pick} takes an {@code Integer}; or
+   * a call in variable-arity mode, which creates an array of its trailing arguments. A pure method
+   * might choose its result by the identity of such an object. (The bodies of lambda expressions
+   * and of anonymous classes are not examined: a {@link JavaExpression} for either is not
+   * deterministic.)
    *
-   * @param tree a chain of names
-   * @return true if {@code tree} reads a static field that is not a compile-time constant
+   * @param tree a tree
+   * @return true if evaluating {@code tree} might yield a fresh object that a {@link
+   *     JavaExpression} does not represent
    */
-  private static boolean readsNonconstantStaticField(ExpressionTree tree) {
-    tree = TreeUtils.withoutParens(tree);
-    while (true) {
-      Element element = TreeUtils.elementFromTree(tree);
-      if (element != null
-          && element.getKind().isField()
-          && ElementUtils.isStatic(element)
-          && ((VariableElement) element).getConstantValue() == null) {
-        return true;
+  private static boolean mightYieldFreshObject(Tree tree) {
+    /* Sets {@code found} if the scanned tree might yield such a fresh object. */
+    class FreshObjectFinder extends TreeScanner<Void, Void> {
+      /* True if the scanned tree might yield such a fresh object. */
+      boolean found = false;
+
+      @Override
+      public Void visitBinary(BinaryTree binaryTree, Void p) {
+        if (binaryTree.getKind() == Tree.Kind.PLUS
+            && TypesUtils.isString(TreeUtils.typeOf(binaryTree))
+            && !TreeUtils.isCompileTimeConstant(binaryTree)) {
+          found = true;
+        }
+        return super.visitBinary(binaryTree, p);
       }
-      if (!(tree instanceof MemberSelectTree selectTree)) {
-        return false;
+
+      @Override
+      public Void visitMethodInvocation(MethodInvocationTree invocationTree, Void p) {
+        checkArguments(
+            TreeUtils.elementFromUse(invocationTree),
+            invocationTree.getArguments(),
+            TreeUtils.isVarargsCall(invocationTree));
+        return super.visitMethodInvocation(invocationTree, p);
       }
-      tree = TreeUtils.withoutParens(selectTree.getExpression());
+
+      @Override
+      public Void visitNewClass(NewClassTree newClassTree, Void p) {
+        checkArguments(
+            TreeUtils.elementFromUse(newClassTree),
+            newClassTree.getArguments(),
+            TreeUtils.isVarargsCall(newClassTree));
+        scan(newClassTree.getEnclosingExpression(), p);
+        scan(newClassTree.getArguments(), p);
+        return null;
+      }
+
+      /*
+       * Sets {@code found} if a call of {@code method} with {@code arguments} creates an array of
+       * trailing arguments or boxes an argument.
+       *
+       * @param method the invoked method or constructor
+       * @param arguments the arguments of the call
+       * @param isVarargsCall true if the call is in variable-arity mode
+       */
+      void checkArguments(
+          ExecutableElement method,
+          List<? extends ExpressionTree> arguments,
+          boolean isVarargsCall) {
+        if (isVarargsCall) {
+          found = true;
+          return;
+        }
+        List<? extends VariableElement> parameters = method.getParameters();
+        for (int i = 0; i < arguments.size() && i < parameters.size(); i++) {
+          if (TreeUtils.typeOf(arguments.get(i)).getKind().isPrimitive()
+              && !parameters.get(i).asType().getKind().isPrimitive()) {
+            found = true;
+          }
+        }
+      }
+
+      @Override
+      public Void visitLambdaExpression(LambdaExpressionTree lambdaTree, Void p) {
+        return null;
+      }
+
+      @Override
+      public Void visitClass(ClassTree classTree, Void p) {
+        return null;
+      }
     }
+    FreshObjectFinder finder = new FreshObjectFinder();
+    finder.scan(tree, null);
+    return finder.found;
+  }
+
+  /**
+   * Returns true if evaluating {@code targetTree} or {@code valueTree} might initialize a class: if
+   * either one reads a static field that is not a compile-time constant, or calls a static method,
+   * of a class that might not yet be initialized. The class initializer might have side effects:
+   * for example, in {@code H.shared.arr = Init.trigger.shared.arr}, where {@code shared} is a
+   * static field of {@code H}, initializing {@code Init} might change {@code H.shared} after the
+   * left-hand side has read it. A class is known to be initialized if it is the innermost class
+   * that encloses the assignment or one of its superclasses, because a class and its superclasses
+   * are initialized before any of the class's code runs. A JDK class (in a package whose name
+   * starts with "java.") is assumed not to change a variable of the program when it is initialized.
+   * A class literal, such as {@code Init.class}, does not initialize its class.
+   *
+   * @param targetTree the left-hand side of an assignment
+   * @param valueTree the right-hand side of the assignment
+   * @return true if evaluating {@code targetTree} or {@code valueTree} might initialize a class
+   */
+  private boolean mightInitializeClass(Tree targetTree, Tree valueTree) {
+    /* Sets {@code found} if the scanned tree might initialize a class. */
+    class ClassInitializationFinder extends TreeScanner<Void, Void> {
+      /* True if the scanned tree might initialize a class. */
+      boolean found = false;
+
+      /* The classes that are known to be initialized, or null if not yet computed. */
+      @Nullable List<TypeElement> initialized = null;
+
+      @Override
+      public Void visitIdentifier(IdentifierTree identifierTree, Void p) {
+        check(TreeUtils.elementFromTree(identifierTree));
+        return null;
+      }
+
+      @Override
+      public Void visitMemberSelect(MemberSelectTree selectTree, Void p) {
+        if (TreeUtils.isClassLiteral(selectTree)) {
+          return null;
+        }
+        check(TreeUtils.elementFromUse(selectTree));
+        return super.visitMemberSelect(selectTree, p);
+      }
+
+      @Override
+      public Void visitAnnotation(AnnotationTree annotationTree, Void p) {
+        // An annotation, as in the type of a cast, is not evaluated.
+        return null;
+      }
+
+      /*
+       * Sets {@code found} if {@code element} is a static field that is not a compile-time constant
+       * or a static method, and its class might not be initialized.
+       *
+       * @param element the element that an identifier or a member select refers to
+       */
+      void check(@Nullable Element element) {
+        if (element == null
+            || !ElementUtils.isStatic(element)
+            || !(element.getKind().isField() || element.getKind() == ElementKind.METHOD)
+            || ElementUtils.isCompileTimeConstant(element)) {
+          return;
+        }
+        TypeElement declaringClass = ElementUtils.enclosingTypeElement(element);
+        if (declaringClass == null) {
+          found = true;
+          return;
+        }
+        if (declaringClass.getQualifiedName().toString().startsWith("java.")) {
+          return;
+        }
+        if (!getInitialized().contains(declaringClass)) {
+          found = true;
+        }
+      }
+
+      /*
+       * Returns the classes that are known to be initialized:  the innermost class that encloses
+       * the assignment, and its superclasses.
+       *
+       * @return the classes that are known to be initialized
+       */
+      List<TypeElement> getInitialized() {
+        List<TypeElement> result = initialized;
+        if (result == null) {
+          result = new ArrayList<>();
+          TreePath path = factory.getPath(targetTree);
+          ClassTree classTree = path == null ? null : TreePathUtil.enclosingClass(path);
+          TypeElement classElement =
+              classTree == null ? null : TreeUtils.elementFromDeclaration(classTree);
+          while (classElement != null) {
+            result.add(classElement);
+            classElement = ElementUtils.getSuperClass(classElement);
+          }
+          initialized = result;
+        }
+        return result;
+      }
+
+      @Override
+      public Void visitLambdaExpression(LambdaExpressionTree lambdaTree, Void p) {
+        return null;
+      }
+
+      @Override
+      public Void visitClass(ClassTree classTree, Void p) {
+        return null;
+      }
+    }
+    ClassInitializationFinder finder = new ClassInitializationFinder();
+    finder.scan(targetTree, null);
+    finder.scan(valueTree, null);
+    return finder.found;
   }
 
   /**
@@ -1932,14 +2120,18 @@ public class DependentTypesHelper {
    * body of an anonymous class within {@code tree}, only the initializer blocks and the field
    * initializers (instance and static) are examined: they might be evaluated when the class is
    * instantiated, but its methods are not. A class declaration that is not the body of a {@code
-   * new} expression, such as a local class declared in an initializer block, is ignored.
+   * new} expression, such as a local class declared in an initializer block, is ignored. Within the
+   * body of an anonymous class, an assignment of a local variable is ignored, because the variable
+   * is declared within the body, and the location that is passed to {@code test} for an assignment
+   * of a field is that of the outermost {@code new} expression rather than that of the assignment,
+   * because an expression such as "this.f" has a different meaning within the body.
    *
    * @param test a test of an assigned variable and the location of the assignment (or null if it is
    *     not known)
    * @param tree a tree
    * @return true if evaluating {@code tree} assigns a variable for which {@code test} is true
    */
-  private boolean assignsVariableThat(
+  public boolean assignsVariableThat(
       BiPredicate<VariableElement, @Nullable TreePath> test, Tree tree) {
     /* Sets {@code found} if the scanned tree assigns a variable for which {@code test} is true. */
     class AssignmentFinder extends TreeScanner<Void, Void> {
@@ -1948,6 +2140,12 @@ public class DependentTypesHelper {
 
       /* The number of class bodies within {@code tree} that enclose the scanned tree. */
       int classDepth = 0;
+
+      /*
+       * The outermost {@code new} expression with a class body within {@code tree} that encloses
+       * the scanned tree, or null if {@link #classDepth} is 0.
+       */
+      @Nullable NewClassTree outermostNewClass = null;
 
       /*
        * Sets {@code found} if {@code test} is true of the variable that {@code target} is.
@@ -1960,10 +2158,18 @@ public class DependentTypesHelper {
           return;
         }
         Element element = TreeUtils.elementFromUse(variableTree);
-        // Within a class body, an expression such as "this.f" has a different meaning than where
-        // the expression was written, so do not parse expressions there:  pass a null path, which
-        // examines only their text.
-        TreePath path = classDepth == 0 ? factory.getPath(variableTree) : null;
+        if (classDepth > 0 && element != null && !element.getKind().isField()) {
+          // A local variable that code within a class body assigns is declared in that body:  a
+          // local variable of an enclosing method that the class body uses must be effectively
+          // final.  So the assignment does not change a variable of the code around `tree`, even
+          // if it has the same name as one.
+          return;
+        }
+        // Within a class body, an expression such as "this.f" has a different meaning than in the
+        // code around the class body, where the expression was written.  So parse the expression
+        // where the outermost class body is created.
+        Tree location = outermostNewClass == null ? variableTree : outermostNewClass;
+        TreePath path = factory.getPath(location);
         if (element instanceof VariableElement variable && test.test(variable, path)) {
           found = true;
         }
@@ -1975,6 +2181,8 @@ public class DependentTypesHelper {
         // `end = (int) end`, might change the value, and it is neither an identifier nor a member
         // select.  JavaExpression.fromTree represents a cast within a receiver or an index, as in
         // `holders[(short) x].arr`, by an Unknown, which is syntactically equal to nothing else.
+        // isSelfAssignment checks for conversions that it does not represent, such as boxing and
+        // string conversion, which might yield a different object on each evaluation.
         ExpressionTree rhs = TreeUtils.withoutParens(assignmentTree.getExpression());
         boolean selfAssignment =
             (rhs instanceof IdentifierTree || rhs instanceof MemberSelectTree)
@@ -2028,11 +2236,17 @@ public class DependentTypesHelper {
           // The initializers of an anonymous class run when its `new` expression is evaluated:
           // the instance initializers each time, and the static initializers (permitted since
           // Java 16) the first time.  Its methods do not run.
+          if (classDepth == 0) {
+            outermostNewClass = newClassTree;
+          }
           classDepth++;
           try {
             scanInitializers(classBody, p);
           } finally {
             classDepth--;
+            if (classDepth == 0) {
+              outermostNewClass = null;
+            }
           }
         }
         return null;
@@ -2185,9 +2399,13 @@ public class DependentTypesHelper {
    * field} with any receiver: that is, if it contains such an access or a method call other than
    * {@code String.length()} (which might read {@code field}), or if it cannot be parsed at {@code
    * path}. An access of a field with the same name as {@code field} whose receiver is {@code this}
-   * or {@code super} counts as an access of {@code field}: a standardized expression prints {@code
-   * Outer.this.f} as "this.f", which in a class that declares its own field {@code f} parses as an
-   * access of that field.
+   * or {@code super}, or is rooted at one of them (see {@link #isRootedAtThisOrSuper}), counts as
+   * an access of {@code field}: a standardized expression prints {@code Outer.this.f} as "this.f",
+   * which in a class that declares its own field {@code f} parses as an access of that field, and
+   * it prints {@code Outer.this.h.f} as "this.h.f", which in a class that declares its own field
+   * {@code h} parses as an access of the field {@code f} of a different class. That can happen only
+   * in a class that has an enclosing instance (see {@link #hasEnclosingInstance}); elsewhere, only
+   * an access of {@code field} itself counts.
    *
    * @param expression a standardized Java expression, such as "a.length" or "this.f"
    * @param field a field
@@ -2201,6 +2419,9 @@ public class DependentTypesHelper {
     } catch (JavaExpressionParseException e) {
       return true;
     }
+    // Only in a class that has an enclosing instance might "this" have been printed for
+    // `Outer.this`.
+    boolean mightHideEnclosingFields = hasEnclosingInstance(path);
     /*
      * Sets {@code found} if the scanned expression contains an access of {@code field} or a method
      * call.
@@ -2215,10 +2436,12 @@ public class DependentTypesHelper {
         // A standardized expression prints both `this` and `Outer.this` as "this", so "this.f"
         // might have been `Outer.this.f`, even if it parses as an access of a field `f` that the
         // current class declares.  Treat it as an access of each field named `f`.  Likewise for
-        // `super` and `Outer.super`.
-        JavaExpression receiver = fieldAccessExpr.getReceiver();
+        // `super` and `Outer.super`, and for a receiver that is rooted at one of them, as in
+        // "this.h.f":  if `h` is a field of `Outer` that a field `h` of the current class hides,
+        // then "this.h.f" parses as an access of a different field `f`.
         if (accessed.equals(field)
-            || ((receiver instanceof ThisReference || receiver instanceof SuperReference)
+            || (mightHideEnclosingFields
+                && isRootedAtThisOrSuper(fieldAccessExpr.getReceiver())
                 && accessed.getSimpleName().contentEquals(field.getSimpleName()))) {
           found = true;
         }
@@ -2271,6 +2494,55 @@ public class DependentTypesHelper {
             Boolean::logicalOr,
             false);
     return scanner.visit(atm);
+  }
+
+  /**
+   * Returns true if the innermost class that encloses {@code path} might have an enclosing
+   * instance. Only within such a class can an expression contain {@code Outer.this}, which a
+   * standardized expression prints as "this". A top-level class and a static member class have no
+   * enclosing instance.
+   *
+   * @param path a location
+   * @return true if the innermost class that encloses {@code path} might have an enclosing instance
+   */
+  private static boolean hasEnclosingInstance(TreePath path) {
+    ClassTree classTree = TreePathUtil.enclosingClass(path);
+    TypeElement classElement =
+        classTree == null ? null : TreeUtils.elementFromDeclaration(classTree);
+    if (classElement == null) {
+      return true;
+    }
+    return switch (classElement.getNestingKind()) {
+      case TOP_LEVEL -> false;
+      case MEMBER -> !ElementUtils.isStatic(classElement);
+      default -> true;
+    };
+  }
+
+  /**
+   * Returns true if {@code expression} is {@code this} or {@code super}, or is a chain of field
+   * accesses and array accesses whose innermost receiver or array is {@code this} or {@code super},
+   * such as {@code this.h} or {@code this.hs[0]}. Each field in such a chain might differ from the
+   * one in the code where the expression was written: a standardized expression prints {@code
+   * Outer.this} as "this", so reparsing it in an inner class that hides a field of {@code Outer}
+   * resolves the field to the inner class's field.
+   *
+   * @param expression a Java expression
+   * @return true if {@code expression} is {@code this} or {@code super}, or a chain of field and
+   *     array accesses rooted at one of them
+   */
+  private static boolean isRootedAtThisOrSuper(JavaExpression expression) {
+    while (true) {
+      if (expression instanceof ThisReference || expression instanceof SuperReference) {
+        return true;
+      } else if (expression instanceof FieldAccess fieldAccess) {
+        expression = fieldAccess.getReceiver();
+      } else if (expression instanceof ArrayAccess arrayAccess) {
+        expression = arrayAccess.getArray();
+      } else {
+        return false;
+      }
+    }
   }
 
   /**

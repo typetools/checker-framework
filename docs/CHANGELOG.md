@@ -11,10 +11,17 @@ A type that names a variable is no longer trusted after the variable is
 reassigned.  A refined type that names a reassigned local variable (including a
 formal parameter) or field is discarded.  For example, within the `then` branch
 of `if (i < a.length)`, the type of `i` is refined to `@LTLengthOf("a")`; after
-`a = c`, that refinement is discarded, but a fact that does not name `a`, such
-as `@LTLengthOf("b")`, is kept.  Assigning an array element, as in
-`maps[0] = other`, does not discard a refined type that names the element, such
-as `@KeyFor("maps[0]")`.  An assignment, increment, or compound assignment to a
+`a = c`, that refinement is discarded.  Whether a fact that does not name `a` is
+kept depends on the checker.  The Upper Bound Checker keeps it: if the type of
+`i` is also refined to `@LTLengthOf("b")`, then after `a = c` it is still
+`@LTLengthOf("b")`.  Other checkers, such as the Search Index Checker, discard
+the whole refined type, including its fact about `b`.  Assigning an array
+element, as in `maps[0] = other`, does not discard a refined type that names the
+element, such as `@KeyFor("maps[0]")`.  Within a lambda expression or a local
+or anonymous class, the refined type of a captured effectively final local
+variable is discarded if the code that declares the variable reassigns a
+variable that the type names, before or after the lambda expression or class.
+An assignment, increment, or compound assignment to a
 variable that the declared type of a local variable or formal parameter names is
 an error, `reassignment.invalidates.type`, unless the declared type still holds
 for the new value.  For example, after `a = c`, a formal parameter declared as
@@ -49,16 +56,20 @@ When a local variable or a field is assigned,
 that might name the assigned variable, via the new methods
 `CFAbstractStore.removeValuesThatMightName()` and `CFAbstractValue.mightName()`.
 If the result of the new method `CFAbstractTransfer.valueNotNaming()` for such a
-value has an annotation other than top, that result replaces the value instead.
-If the assigned value itself names the assigned variable, the variable gets the
-value that `CFAbstractTransfer.valueNotNaming()` returns.  A self-assignment to
-a deterministic target, such as `m = m`, is an exception:  it neither removes
-nor replaces the values that name the variable, and the variable gets the
-assigned value even if that value names the variable.  The store is otherwise
-updated as for any assignment; for example, assigning a field removes the
-values of method calls.  `CFAbstractTransfer.processCommonAssignment()` returns
-the value of the assignment expression; an override must now return a value,
-possibly null, instead of `void`.  At an assignment,
+value is informative according to the new method
+`CFAbstractTransfer.isInformative()`, that result replaces the value instead.
+By default, `isInformative()` returns true if the value has an annotation other
+than top.  If the assigned value itself names the assigned variable, the
+variable gets the value that `CFAbstractTransfer.valueNotNaming()` returns.  A
+self-assignment to a deterministic target, such as `m = m`, is an exception:
+it neither removes nor replaces the values that name the variable, and the
+variable gets the assigned value even if that value names the variable.  The
+store is otherwise updated as for any assignment; for example, assigning a
+field removes the values of method calls.
+`CFAbstractTransfer.processCommonAssignment()` now returns the value of the
+assignment expression, possibly null, instead of `void`; this is an
+incompatible change.  An override must return that value, which is usually the
+result of its call to `super.processCommonAssignment()`.  At an assignment,
 `BaseTypeVisitor` calls the new method `checkDependentTypesOfReassignedVariable()`,
 which calls the new method `isValidAfterReassignment()`; override the latter to
 permit a reassignment by using facts other than subtyping.  New methods
@@ -72,7 +83,10 @@ assigned variable.
 
 A subclass of `CFAbstractValue` that holds facts outside its annotations that
 name variables, as `KeyForValue` does, should override
-`CFAbstractValue.mightName()`.
+`CFAbstractValue.mightName()`.  To retain such facts when a variable is
+reassigned, its transfer function should override
+`CFAbstractTransfer.valueNotNaming()` and `CFAbstractTransfer.isInformative()`,
+as `KeyForTransfer` does.
 
 `CFAbstractStore.updateForLocalVariableAssignment(lv, null)` removes the value
 of `lv` from the store, instead of keeping its old value.
