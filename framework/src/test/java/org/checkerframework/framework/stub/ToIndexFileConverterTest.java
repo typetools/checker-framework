@@ -2721,6 +2721,113 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * An annotation interface whose class file is too new for this JVM has an unknown {@code
+   * @Target}, so the converter records an annotation of that interface as a declaration
+   * annotation, rather than failing. The classpath class {@code C} declares the annotation
+   * interface {@code N}, whose {@code @Target} is {@code TYPE_USE}, and the stub declaration of
+   * {@code C} omits {@code N}.
+   */
+  @Test
+  public void testUnreadableAnnotationInterfaceIsDeclarationAnnotation() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unreadableannotation";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class C { @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE)"
+              + " @interface N {} }",
+          "C",
+          "C$N");
+      makeClassFileVersionUnsupported(packageDir.resolve("C$N.class"));
+      AScene scene =
+          sceneOfStub(
+              "package " + pkg + ";", //
+              "class C {",
+              "  void m(@N String s) {}",
+              "}");
+      AField param =
+          scene.classes.get(pkg + ".C").methods.get("m(Ljava/lang/String;)V").parameters.get(0);
+      Assert.assertNotNull("@N was not recorded on the parameter", param.lookup("N"));
+      Assert.assertNull("@N was recorded on the type", param.type.lookup("N"));
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A supertype that is a member type that cannot be loaded might declare or inherit any member
+   * type, so a search for an inherited member type does not skip it. The classpath class {@code
+   * Outer} declares a member type {@code N}, whose class file is missing. The stub class {@code
+   * Outer.Inner} extends {@code N} and implements the stub interface {@code I}, which declares
+   * {@code Target}. The converter must not resolve {@code Target}, written in the body of {@code
+   * Inner}, to {@code I.Target}.
+   */
+  @Test
+  public void testInheritedMemberTypeSearchStopsAtUnloadableMemberTypeSupertype() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadablesupertype";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(packageDir, pkg, "class Outer { public static class N {} }", "Outer");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class Outer {",
+              "  static class Inner extends N implements I {",
+              "    void m(Target x) {}",
+              "  }",
+              "}",
+              "interface I {",
+              "  class Target {}",
+              "}");
+      String pkgPath = pkg.replace('.', '/');
+      assertNoMethod(jaif, "Outer$Inner", "m(L" + pkgPath + "/I$Target;)V");
+      assertMethod(jaif, "Outer$Inner", "m(LTarget;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A supertype whose name an import on demand makes available, but which the converter cannot
+   * determine, might declare or inherit any member type, so a search for an inherited member type
+   * does not skip it. The classpath class {@code Owner} declares a member type {@code N}, which
+   * cannot be loaded because its superclass is not on the classpath. The stub class {@code C}
+   * extends {@code Owner.N}, via {@code import ...*;}, and implements the stub interface {@code
+   * I}, which declares {@code Target}. The converter must not resolve {@code Target}, written in
+   * the body of {@code C}, to {@code I.Target}.
+   */
+  @Test
+  public void testInheritedMemberTypeSearchStopsAtUndeterminedImportedSupertype()
+      throws Exception {
+    String pkg = "org.checkerframework.framework.stub.undeterminedsupertype";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} class Owner { public static class N extends Missing {} }",
+          "Owner",
+          "Owner$N");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "import " + pkg + ".*;",
+              "class C extends Owner.N implements I {",
+              "  void m(Target x) {}",
+              "}",
+              "interface I {",
+              "  class Target {}",
+              "}");
+      String pkgPath = pkg.replace('.', '/');
+      assertNoMethod(jaif, "C", "m(L" + pkgPath + "/I$Target;)V");
+      assertMethod(jaif, "C", "m(LTarget;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * The converter resolves a name to a member type that a classpath class declares even if another
    * member type of that class cannot be loaded. The stub class {@code C} extends the classpath
    * class {@code B}, whose member type {@code X} declares member types {@code Y} and {@code N}. The
