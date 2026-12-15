@@ -126,7 +126,9 @@ each of them.  The referenced method's purity is given by its purity
 annotations, together with any purity that a command-line option assumes of
 it, such as \<-AassumeSideEffectFree> for every method or
 \<-AassumePureGetters> for a getter method
-(Section~\ref{purity-suppress-warnings}).  An array constructor reference,
+(Section~\ref{purity-suppress-warnings}).  A side-effect-free method that
+returns \<void> is also deterministic, even without \<@Deterministic>,
+because a call to it returns no value.  An array constructor reference,
 such as \<String[]::new>, refers to no method that can be annotated.  It is
 side-effect-free, because creating an array modifies no existing object, but
 it is not deterministic (unless a command-line option assumes so), because
