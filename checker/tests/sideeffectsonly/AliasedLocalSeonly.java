@@ -231,9 +231,11 @@ public class AliasedLocalSeonly {
   @SideEffectsOnly("this")
   void arrayElementWriteKeepsAlias() {
     // Assigning to an element of `alias` does not assign to `alias` itself, so `alias` remains an
-    // alias of `this.coveredArray`.
+    // alias of `this.coveredArray`, and the store is permitted.  But `modifyArray` might modify
+    // the objects that are reached through `alias`, which include `uncoveredObject`.
     Object[] alias = this.coveredArray;
     alias[0] = uncoveredObject;
+    // :: error: (purity.incorrect.sideeffectsonly)
     modifyArray(alias);
   }
 
@@ -486,12 +488,14 @@ public class AliasedLocalSeonly {
   @SideEffectsOnly("this")
   void storeInLambdaBody(Cell n) {
     Cell[] a = {new Cell()};
-    // The lambda body does not run here; a call to `run` would be checked where it appears.
+    // The lambda body might run during this method, if the method passes the lambda somewhere, and
+    // then it stores `n` into the array that `a` holds.
     Action unused =
         () -> {
           Cell[] b = a;
           b[0] = n;
         };
+    // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(a);
   }
 
@@ -836,11 +840,14 @@ public class AliasedLocalSeonly {
   }
 
   // One operand carries both the fresh array and a permitted object, into which the callee might
-  // store the array.  The aliasing that `publish` might create is not considered.
+  // store the array.  The aliasing that `publish` might create is not considered.  But `publish`
+  // might modify `n`, which the method stores into an object that is reached through
+  // `this.arrayHolder`.
   @SideEffectsOnly("this")
   void publicationWithinOneOperand(Cell n) {
     Cell[] a = {new Cell()};
     Cell[] b = a;
+    // :: error: (purity.incorrect.sideeffectsonly)
     publish(new Object[] {a, this.arrayHolder});
     this.arrayHolder.saved[0] = n;
     modifyFirstElement(b);
@@ -852,12 +859,15 @@ public class AliasedLocalSeonly {
   }
 
   // `dest` is a fresh array, but it holds a pre-existing object, into which the callee might store
-  // the array that `b` holds.  The aliasing that `publishInto` might create is not considered.
+  // the array that `b` holds.  The aliasing that `publishInto` might create is not considered.  But
+  // `publishInto` might modify `n`, which the method stores into an object that is reached through
+  // `this.arrayHolder`.
   @SideEffectsOnly("this")
   void publicationIntoPermittedObjectInFreshArray(Cell n) {
     ArrayHolder[] dest = {this.arrayHolder};
     Cell[] a = {new Cell()};
     Cell[] b = a;
+    // :: error: (purity.incorrect.sideeffectsonly)
     publishInto(b, dest);
     this.arrayHolder.saved[0] = n;
     modifyFirstElement(b);
@@ -1210,7 +1220,8 @@ public class AliasedLocalSeonly {
 
   // `close()` receives a resource that reaches both a pre-existing object and the array that `a`
   // and `b` hold, so it might publish the array.  The aliasing that `close()` might create is not
-  // considered.
+  // considered.  But `close()` might modify `n`, which the method stores into an object that is
+  // reached through `r.holder`.
   @SideEffectsOnly("this")
   void closePublishesFreshArray(Cell n) {
     Cell[] a = {new Cell()};
@@ -1218,6 +1229,7 @@ public class AliasedLocalSeonly {
     ArrayResource r = new ArrayResource();
     r.holder = this.arrayHolder;
     r.array = a;
+    // :: error: (purity.incorrect.sideeffectsonly)
     try (r) {}
     this.arrayHolder.saved[0] = n;
     modifyFirstElement(b);
