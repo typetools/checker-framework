@@ -105,7 +105,7 @@ public abstract class CFAbstractAnalysis<
   protected final Types types;
 
   /** The javac types utility, which can determine whether one type can be cast to another. */
-  private final com.sun.tools.javac.code.Types javacTypes;
+  final com.sun.tools.javac.code.Types javacTypes;
 
   /**
    * Cache for {@link #getSideEffectsOnlyExpressions}, which would otherwise re-parse the

@@ -1198,6 +1198,77 @@ public final class TypesUtils {
   }
 
   /**
+   * Returns true if every class bound of {@code a} is a subtype or a supertype of every class bound
+   * of {@code b}, where the class bounds of a type are its erased bounds (see {@link
+   * #erasedBounds}) that are class types or array types (see {@link #isClassBound}). Also returns
+   * true if {@code a} and {@code b} have the same erasure, or if either one is a wildcard that has
+   * no extends bound.
+   *
+   * <p>If this method returns false, then an expression of type {@code a} and an expression of type
+   * {@code b} never evaluate to the same object. This method is less precise than {@link
+   * #canAlias}, because it does not consider interface bounds: for example, it returns true for
+   * {@code Integer} and {@code Runnable}, though {@link #canAlias} returns false for them. Like
+   * {@link #canAlias}, it returns true for {@code Integer[]} and {@code Runnable[]}, and it returns
+   * false for {@code T[]} and {@code Thread[]}, if {@code T extends Number & Runnable}, because no
+   * class is a subclass of both {@code Number} and {@code Thread}.
+   *
+   * @param a the type of an expression
+   * @param b the type of another expression
+   * @param javacTypes the javac type utilities
+   * @return true if every class bound of {@code a} is related by subtyping to every class bound of
+   *     {@code b}
+   */
+  public static boolean classBoundsAreRelated(
+      TypeMirror a, TypeMirror b, com.sun.tools.javac.code.Types javacTypes) {
+    if (a.getKind() == TypeKind.WILDCARD) {
+      // As in `canAlias()`, do not use javac's erasure of the wildcard.
+      TypeMirror extendsBound = ((WildcardType) a).getExtendsBound();
+      return extendsBound == null || classBoundsAreRelated(extendsBound, b, javacTypes);
+    }
+    if (b.getKind() == TypeKind.WILDCARD) {
+      return classBoundsAreRelated(b, a, javacTypes);
+    }
+    // As in `canAlias()`, two types that have the same erasure can alias.
+    if (javacTypes.isSameType(javacTypes.erasure((Type) a), javacTypes.erasure((Type) b))) {
+      return true;
+    }
+    // An object that has both types has every erased bound of each.  The run-time class of the
+    // object is a subtype of each class bound (see `isClassBound()`), and the supertypes of a class
+    // that are classes are related by subtyping.  So if two class bounds are unrelated, no object
+    // has both types, even if an interface bound of one is related to a bound of the other.  For
+    // example, if `T extends Number & Runnable`, no object is both a `T[]` and a `Thread[]`, even
+    // though `Thread[]` is a subtype of `Runnable[]`.
+    List<Type> boundsA = erasedBounds((Type) a, javacTypes);
+    List<Type> boundsB = erasedBounds((Type) b, javacTypes);
+    for (Type boundA : boundsA) {
+      if (isClassBound(boundA)) {
+        for (Type boundB : boundsB) {
+          if (isClassBound(boundB)
+              && !javacTypes.isSubtype(boundA, boundB)
+              && !javacTypes.isSubtype(boundB, boundA)) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns true if the given erased bound (see {@link #erasedBounds}) is a class bound: a class
+   * type (not an interface type), or an array type. (The innermost component type of an array type
+   * that is an erased bound is never an interface type; see {@link #arrayClassBound}.) If an object
+   * has two class bounds as types, one of them is a subtype of the other.
+   *
+   * @param erasedBound an erased bound of a type
+   * @return true if {@code erasedBound} is a class type or an array type
+   */
+  private static boolean isClassBound(Type erasedBound) {
+    return erasedBound.getKind() == TypeKind.ARRAY
+        || (erasedBound.getKind() == TypeKind.DECLARED && !erasedBound.isInterface());
+  }
+
+  /**
    * Returns true if {@code classType} is a class type and {@code iface} is an interface type.
    *
    * @param classType an erased type
@@ -1261,8 +1332,8 @@ public final class TypesUtils {
    * Number & Comparable<T>} are {@code Number} and {@code Comparable}, and those of {@code
    * (IOException | SQLException)[]} are {@code Exception[]}.
    *
-   * <p>{@link #canAlias} uses the erased bounds to judge whether two expressions might evaluate to
-   * the same object.
+   * <p>{@link #canAlias} and {@link #classBoundsAreRelated} use the erased bounds to judge whether
+   * two expressions might evaluate to the same object.
    *
    * <p>Every value of the type has each of the returned types.
    *
