@@ -938,6 +938,7 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    */
   /*package-private*/ AnnotationMirror getCastResultAnnotation(
       AnnotationMirror exprAnno, TypeMirror exprType, TypeMirror castType, boolean isUnsigned) {
+    exprAnno = roundToFloat(exprAnno, exprType);
     exprAnno = saturateToInt(exprAnno, exprType, castType);
     Range range = isIntRange(exprAnno) ? getRange(exprAnno) : null;
     if (TypesUtils.isString(castType) || castType.getKind() == TypeKind.ARRAY) {
@@ -1003,6 +1004,62 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     } else {
       return exprAnno;
     }
+  }
+
+  /**
+   * Returns an annotation for the run-time values of a {@code float} expression whose annotation is
+   * {@code exprAnno}, if {@code exprType} is {@code float}; otherwise returns {@code exprAnno}.
+   *
+   * <p>An integral value that is converted to {@code float} keeps its {@link IntVal} or {@link
+   * IntRange} annotation, even if the conversion rounds it. For example, if {@code i} is
+   * {@code @IntVal(16777217)}, then after {@code float f = i;} the annotation of {@code f} is
+   * {@code @IntVal(16777217)}, but {@code f} is 16777216f, and so is {@code (double) f}. This
+   * method rounds each value of an {@link IntVal} annotation, and each bound of an {@link IntRange}
+   * annotation, to {@code float}. Rounding is monotonic, so the rounded range contains the rounded
+   * value of each value in the range. An annotation whose values are all represented exactly is
+   * returned unchanged.
+   *
+   * @param exprAnno an annotation of a value that a cast or a widening conversion converts
+   * @param exprType the type of the value that the cast or conversion converts
+   * @return an annotation for the run-time values of the expression
+   */
+  /*package-private*/ AnnotationMirror roundToFloat(
+      AnnotationMirror exprAnno, TypeMirror exprType) {
+    if (TypeKindUtils.primitiveOrBoxedToTypeKind(exprType) != TypeKind.FLOAT) {
+      return exprAnno;
+    }
+    if (isIntRange(exprAnno)) {
+      Range range = getRange(exprAnno);
+      if (range == null || range.isNothing()) {
+        return exprAnno;
+      }
+      long from = roundToFloat(range.from);
+      long to = roundToFloat(range.to);
+      if (from == range.from && to == range.to) {
+        return exprAnno;
+      }
+      return createIntRangeAnnotation(Range.create(from, to));
+    } else if (AnnotationUtils.areSameByName(exprAnno, INTVAL_NAME)) {
+      List<Long> values = getIntValues(exprAnno);
+      List<Long> rounded = CollectionsP.mapList(ValueAnnotatedTypeFactory::roundToFloat, values);
+      if (rounded.equals(values)) {
+        return exprAnno;
+      }
+      return createIntValAnnotation(rounded);
+    } else {
+      return exprAnno;
+    }
+  }
+
+  /**
+   * Returns the integer to which Java rounds {@code value} when converting it to {@code float}.
+   *
+   * @param value a value
+   * @return the value of {@code (float) value}, as a {@code long}; {@link Long#MAX_VALUE} if that
+   *     value is 2<sup>63</sup>, which is too large for a {@code long}
+   */
+  private static long roundToFloat(long value) {
+    return (long) (float) value;
   }
 
   /**

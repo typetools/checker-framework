@@ -234,10 +234,11 @@ public class SameLenTransfer extends CFTransfer {
   }
 
   /**
-   * Adds to {@code exprs} each expression that has the value of the given operand of an equality
-   * comparison when the comparison completes (see {@link #nodesWithValueOf}), and adds to {@code
-   * annos} the annotation of each such expression and of the operand itself, without the names that
-   * might change before the comparison completes (see {@link #annoWhenComparisonCompletes}).
+   * Adds to {@code exprs} each deterministic expression that has the value of the given operand of
+   * an equality comparison when the comparison completes (see {@link #nodesWithValueOf}), and adds
+   * to {@code annos} the annotation of each expression that has that value and of the operand
+   * itself, without the names that might change before the comparison completes (see {@link
+   * #annoWhenComparisonCompletes}).
    *
    * <p>The annotation of the operand is used even if a later write changes the value of the
    * operand, so that {@link #nodesWithValueOf} omits it. For example, in {@code this.a.length == (c
@@ -255,7 +256,14 @@ public class SameLenTransfer extends CFTransfer {
       Node operand, List<JavaExpression> exprs, List<AnnotationMirror> annos) {
     List<Node> nodes = nodesWithValueOf(operand);
     for (Node internal : nodes) {
-      exprs.add(JavaExpression.fromNode(internal));
+      JavaExpression expr = JavaExpression.fromNode(internal);
+      // A later evaluation of a nondeterministic expression, such as a call to a method that is not
+      // @Deterministic, might yield a sequence of a different length than the one that was
+      // compared.  So the expression must not appear in the @SameLen annotation of the other
+      // expressions.
+      if (expr.isDeterministic(atypeFactory)) {
+        exprs.add(expr);
+      }
       annos.add(annoWhenComparisonCompletes(internal));
     }
     if (!nodes.contains(withoutValuePreservingWidening(operand))) {

@@ -22,7 +22,6 @@ import org.checkerframework.framework.flow.CFAnalysis;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
-import org.checkerframework.javacutil.TypeKindUtils;
 import org.plumelib.util.CollectionsP;
 
 /**
@@ -88,7 +87,14 @@ public class LessThanTransfer extends IndexAbstractTransfer {
         if (isDoubleComparison(left, right) && mightBeRoundedToFloat(right)) {
           // Rounding `right` to a `float` does not round `left` in the same way, so the
           // monotonicity argument above does not apply to a value that was rounded to a `float`.
-          insertValueForUnroundedNodes(store, right, refinedRightAnno);
+          // Refine only the expressions that have the compared value itself.  Each expression that
+          // `nodesWithValueOf(right)` returns has that value, because the result omits the operand
+          // of a conversion that might change the value.  If the `double` `limit` is 33554432.5 and
+          // the `int` `n` is 33554433, then `limit > (f = n)` is true, because `f` is 33554432.0f,
+          // but `n` is not less than `limit`.  The result for `(f = n)` contains `f`, but not `n`.
+          // The result for `(copy = (int) f)` contains the `int` `copy`, whose value converts to
+          // `double` exactly.
+          insertValueForComparedNode(store, right, refinedRightAnno);
         } else {
           insertValueForNodesWithValueOf(store, unwidenedRight, refinedRightAnno);
         }
@@ -160,32 +166,6 @@ public class LessThanTransfer extends IndexAbstractTransfer {
       }
     }
     return result;
-  }
-
-  /**
-   * Inserts the given annotation for each expression of type {@code float} (or {@code Float}) that
-   * has the value of {@code node} when the comparison that contains {@code node} completes. {@code
-   * node} is an operand of a {@code double} comparison whose value might have been rounded to a
-   * {@code float} (see {@link #mightBeRoundedToFloat}). The comparison does not imply the fact for
-   * an expression whose value was rounded to a {@code float} to compute the value of {@code node}:
-   * the other operand is not rounded to a {@code float}. If the {@code double} {@code limit} is
-   * 33554432.5 and the {@code int} {@code n} is 33554433, then {@code limit > (f = n)} is true,
-   * because {@code f} is 33554432.0f, but {@code n} is not less than {@code limit}. A {@code float}
-   * expression has the compared value, because converting a {@code float} to a {@code double} is
-   * exact.
-   *
-   * @param store the store to modify
-   * @param node an operand of a {@code double} comparison whose value might have been rounded to a
-   *     {@code float}
-   * @param anno the annotation to insert
-   */
-  private void insertValueForUnroundedNodes(CFStore store, Node node, AnnotationMirror anno) {
-    for (Node internal : nodesWithValueOf(node)) {
-      JavaExpression expr = JavaExpression.fromNode(internal);
-      if (TypeKindUtils.primitiveOrBoxedToTypeKind(expr.getType()) == TypeKind.FLOAT) {
-        store.insertValue(expr, anno);
-      }
-    }
   }
 
   /**
