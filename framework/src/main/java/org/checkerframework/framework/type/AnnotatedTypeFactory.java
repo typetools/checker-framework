@@ -3292,10 +3292,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * type, and then uses the more specific of the two adapted values (in each hierarchy where they
    * are incomparable, the one from the value being boxed). So, a qualifier on the declared return
    * type that this method preserves can still win, if it is more specific than the qualifier that
-   * this method gives the value being boxed. This does not apply to the boxing of an enhanced for
-   * loop's element, as in {@code for (Integer x : anIntArray)}: there, dataflow adapts the element
-   * instead of the declared return type, and uses the declared return type only in a hierarchy that
-   * this method omits and for which the store has no value. An override must accept annotations
+   * this method gives the value being boxed. This also holds for the boxing of an enhanced for
+   * loop's element, as in {@code for (Integer x : anIntArray)}. An override must accept annotations
    * that are valid on the boxed primitive of {@code primitiveKind}, not just annotations that are
    * valid on {@code primitiveKind}.
    *
@@ -3409,10 +3407,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * declared return type, and then uses the more specific of the two adapted values (in each
    * hierarchy where they are incomparable, the one from the receiver). So, a qualifier on the
    * declared return type that this method preserves can still win, if it is more specific than the
-   * qualifier that this method gives the receiver. This does not hold for the unboxing of an
-   * enhanced for loop's element, as in {@code for (int x : anIntegerArray)}: there, dataflow adapts
-   * the element type instead of the declared return type, and it does not use the declared return
-   * type.
+   * qualifier that this method gives the receiver. This also holds for the unboxing of an enhanced
+   * for loop's element, as in {@code for (int x : anIntegerArray)}.
    *
    * <p>By contrast, {@link #getUnboxedType} does not compare qualifiers within a hierarchy: in each
    * hierarchy for which this method returns an annotation for the receiver, {@link #getUnboxedType}
@@ -3464,7 +3460,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * kind of {@code widenedType}.
    *
    * <p>Subclasses should override {@link #getWidenedAnnotations}, {@link #getNarrowedAnnotations},
-   * and {@link #getUnboxedType} rather than this method.
+   * and {@link #getUnboxedAnnotations} rather than this method.
    *
    * @param exprType type to possibly widen or narrow
    * @param widenedType type to possibly widen or narrow to; its annotations are ignored
@@ -3507,7 +3503,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * method unboxes the type if needed.
    *
    * <p>Subclasses should override {@link #getWidenedAnnotations}, {@link #getNarrowedAnnotations},
-   * and {@link #getUnboxedType} rather than this method.
+   * and {@link #getUnboxedAnnotations} rather than this method.
    *
    * @param exprAnnos annotations to possibly widen or narrow
    * @param exprTypeMirror type to possibly widen or narrow
