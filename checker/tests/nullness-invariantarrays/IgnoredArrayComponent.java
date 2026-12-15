@@ -28,7 +28,7 @@ public class IgnoredArrayComponent {
     between(listArrOf(nonNullU, nn), nonNullArrs);
     // B = @Nullable U.
     between(listArrOf(nonNullU, nn), nullableArrs);
-    // :: error: (argument)
+    // :: error: (type.arguments.not.inferred)
     between(listArrOf(nonNullU, nble), nonNullArrs);
   }
 
@@ -48,7 +48,7 @@ public class IgnoredArrayComponent {
     between(listArrArrOf(nonNullU, nn), nonNullArrs);
     // B = @Nullable U.
     between(listArrArrOf(nonNullU, nn), nullableArrs);
-    // :: error: (argument)
+    // :: error: (type.arguments.not.inferred)
     between(listArrArrOf(nonNullU, nble), nonNullArrs);
   }
 }

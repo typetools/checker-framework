@@ -97,7 +97,7 @@ public class WildcardBoundOfIgnoredPosition {
       Box<@Nullable U> nullableU, @NonNull U nn, @Nullable U nble) {
     List<? extends ExtendsParent<? extends List<@NonNull U>>> r1 = id(mkExtends(nullableU, nn));
     List<? extends ExtendsParent<? extends List<@Nullable U>>> r2 = id(mkExtends(nullableU, nble));
-    // :: error: (assignment)
+    // :: error: (type.arguments.not.inferred)
     List<? extends ExtendsParent<? extends List<@NonNull U>>> r3 = id(mkExtends(nullableU, nble));
   }
 
@@ -105,7 +105,7 @@ public class WildcardBoundOfIgnoredPosition {
       Box<@Nullable U> nullableU, @NonNull U nn, @Nullable U nble) {
     List<? extends SuperParent<? super ArrayList<@NonNull U>>> r1 = id(mkSuper(nullableU, nn));
     List<? extends SuperParent<? super ArrayList<@Nullable U>>> r2 = id(mkSuper(nullableU, nble));
-    // :: error: (assignment)
+    // :: error: (type.arguments.not.inferred)
     List<? extends SuperParent<? super ArrayList<@NonNull U>>> r3 = id(mkSuper(nullableU, nble));
   }
 
@@ -152,7 +152,7 @@ public class WildcardBoundOfIgnoredPosition {
     List<? extends ExtendsParent<? extends List<? extends List<@Nullable U>>>> r2 =
         id(mkNested(nullableU, nble));
     List<? extends ExtendsParent<? extends List<? extends List<@NonNull U>>>> r3 =
-        // :: error: (assignment)
+        // :: error: (type.arguments.not.inferred)
         id(mkNested(nullableU, nble));
   }
 }

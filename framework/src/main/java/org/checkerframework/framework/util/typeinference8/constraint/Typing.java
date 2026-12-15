@@ -63,6 +63,16 @@ public class Typing extends TypeConstraint {
   private final boolean qualifiersMustMatch;
 
   /**
+   * True if {@link #applyInstantiations} leaves this constraint unchanged. It is set for a
+   * constraint between the origins of two proper types (see {@link #originSubtypeConstraint}) and
+   * for each constraint that reducing such a constraint creates. Such a constraint exists to give
+   * qualifier bounds to the uses of variables in the origins; applying instantiations would make
+   * its types proper again, and reducing it would then create the same constraint between the
+   * origins, endlessly.
+   */
+  private boolean keepsVariables;
+
+  /**
    * Creates a typing constraint.
    *
    * @param parent the constraint whose reduction created this constraint, or null if no constraint
@@ -136,6 +146,7 @@ public class Typing extends TypeConstraint {
     this.kind = kind;
     this.isCovarTypeArg = covarTypeArg;
     this.qualifiersMustMatch = qualifiersMustMatch;
+    this.keepsVariables = parent instanceof Typing typing && typing.keepsVariables;
   }
 
   /**
@@ -203,6 +214,9 @@ public class Typing extends TypeConstraint {
 
   @Override
   public void applyInstantiations() {
+    if (keepsVariables) {
+      return;
+    }
     super.applyInstantiations();
     S = S.applyInstantiations();
   }
@@ -231,7 +245,8 @@ public class Typing extends TypeConstraint {
       addQualifierBoundsOfIgnoredComponents(context);
       ReductionResult isSubtype = ((ProperType) S).isSubType((ProperType) T);
       if (isSubtype == ConstraintSet.TRUE) {
-        return ConstraintSet.TRUE;
+        Typing originSubtype = originSubtypeConstraint();
+        return originSubtype == null ? ConstraintSet.TRUE : originSubtype;
       } else if (((ProperType) S).isSubTypeUnchecked((ProperType) T) == ConstraintSet.TRUE) {
         return ReductionResult.UNCHECKED_CONVERSION;
       }
@@ -272,6 +287,72 @@ public class Typing extends TypeConstraint {
       case INTERSECTION -> reduceSubtypingIntersection();
       default -> ConstraintSet.FALSE;
     };
+  }
+
+  /**
+   * Returns the subtype constraint between {@code S} and {@code T}, each replaced by its origin
+   * (see {@link ProperType#getOrigin}) if it has one; or null if neither has an origin or the
+   * primary annotations of either are ignored (see {@link AbstractType#ignoreAnnotations}). The
+   * caller requires this constraint to be a subtyping constraint between two proper types, and
+   * {@code S} to be a subtype of {@code T}.
+   *
+   * <p>An instantiation that ignores annotations, such as the one that the use {@code Box<@Nullable
+   * A>} gives a variable A, can make a type such as {@code List<A>} proper before a subtype
+   * constraint that contains it is reduced. The type hierarchy ignores the annotations of the
+   * proper type at the position of A (see {@link
+   * org.checkerframework.framework.util.typeinference8.types.IgnoredAnnotations}), so reducing the
+   * constraint between the proper types gives A no qualifier bound. For example, for {@code <S> S
+   * id(S s)}, the expression {@code id(mkList(box, nonNullString))} assigned to a {@code
+   * List<@Nullable String>} gives S the lower bound {@code List<A>} and the upper bound {@code
+   * List<@Nullable String>}. If A has already been instantiated, then incorporation of those bounds
+   * reduces a constraint between {@code List<String>}, whose type argument ignores annotations, and
+   * {@code List<@Nullable String>}. Reducing the constraint between the origin {@code List<A>} and
+   * {@code List<@Nullable String>} gives A the qualifier bounds that the position of A must
+   * satisfy, as reducing the constraint before A was instantiated would have.
+   *
+   * <p>If the primary annotations of either type are ignored, then the result is null, because the
+   * primary annotations of the origins would be compared, though they are not the annotations of
+   * the types.
+   *
+   * <p>If either type is a type variable or an intersection type, then the result is null, because
+   * reducing the constraint would compare more than the type hierarchy does. For example, the type
+   * hierarchy compares a type variable whose upper bound is an intersection type with an interface
+   * type by the primary annotations of the intersection's components alone, but reducing the
+   * constraint compares the type arguments of the component whose class is that interface.
+   *
+   * @return the subtype constraint between the origins of {@code S} and {@code T}, or null
+   */
+  private @Nullable Typing originSubtypeConstraint() {
+    InferenceType sOrigin = S.getOrigin();
+    InferenceType tOrigin = T.getOrigin();
+    if ((sOrigin == null && tOrigin == null)
+        || S.ignoreAnnotations
+        || T.ignoreAnnotations
+        || isTypeVariableOrIntersection(S)
+        || isTypeVariableOrIntersection(T)) {
+      return null;
+    }
+    Typing result =
+        new Typing(
+            this,
+            sOrigin != null ? sOrigin : S,
+            tOrigin != null ? tOrigin : T,
+            Kind.SUBTYPE,
+            isCovarTypeArg,
+            qualifiersMustMatch);
+    result.keepsVariables = true;
+    return result;
+  }
+
+  /**
+   * Returns true if {@code type} is a type variable or an intersection type.
+   *
+   * @param type a type
+   * @return true if {@code type} is a type variable or an intersection type
+   */
+  private static boolean isTypeVariableOrIntersection(AbstractType type) {
+    TypeKind kind = type.getTypeKind();
+    return kind == TypeKind.TYPEVAR || kind == TypeKind.INTERSECTION;
   }
 
   /**
