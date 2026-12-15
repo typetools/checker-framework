@@ -10,6 +10,10 @@ import org.checkerframework.checker.testchecker.ainfer.qual.AinferSibling1;
 // Inference must discard the annotation on `field`, as the goal file shows.  If inference instead
 // resolves the name to `EnumMemberTypeShadows.EnumDesc`, then it writes the annotation.
 //
+// Inference must also infer no postcondition about `field` on `assignField`.  That decision
+// uses javac's resolution of the name rather than inference's own, so it does not depend on how
+// inference resolves names.
+//
 // Writing `@AinferSibling1` on a `java.lang.Enum.EnumDesc` is itself a relevance violation, which
 // this test suppresses because the warning would appear in both passes of the test and the
 // annotated copy of this file contains no expected diagnostics.
@@ -19,7 +23,7 @@ public class EnumMemberTypeShadows {
     abstract static class EnumDesc implements CharSequence {
     }
 
-    static @org.checkerframework.checker.testchecker.ainfer.qual.AinferDefaultType Object anonymous = new Object() {
+    static Object anonymous = new Object() {
 
         enum Nested {
 
@@ -27,7 +31,6 @@ public class EnumMemberTypeShadows {
 
             EnumDesc field;
 
-            @org.checkerframework.framework.qual.EnsuresQualifier(expression = { "this.field" }, qualifier = org.checkerframework.checker.testchecker.ainfer.qual.AinferSibling1.class)
             @org.checkerframework.dataflow.qual.Impure
             void assignField() {
                 field = getSibling1();
@@ -39,11 +42,11 @@ public class EnumMemberTypeShadows {
             }
 
             @org.checkerframework.dataflow.qual.SideEffectFree
-            void expectsSibling1(@org.checkerframework.checker.testchecker.ainfer.qual.AinferTop Nested this, EnumDesc f) {
+            void expectsSibling1(EnumDesc f) {
             }
 
             @org.checkerframework.dataflow.qual.Pure
-            EnumDesc getSibling1(@org.checkerframework.checker.testchecker.ainfer.qual.AinferTop Nested this) {
+            EnumDesc getSibling1() {
                 return null;
             }
         }

@@ -18,7 +18,7 @@ import org.checkerframework.framework.util.AtmCombo;
 
 /**
  * EquivalentAtmComboScanner is an AtmComboVisitor that accepts combinations that are identical in
- * TypeMirror structure but might differ in contained AnnotationMirrors. This method will scan the
+ * TypeMirror structure but might differ in contained AnnotationMirrors. This class will scan the
  * individual components of the visited type pairs together.
  */
 public abstract class EquivalentAtmComboScanner<RETURN_TYPE, PARAM>
@@ -35,8 +35,8 @@ public abstract class EquivalentAtmComboScanner<RETURN_TYPE, PARAM>
   }
 
   /**
-   * In an AnnotatedTypeScanner a null type is encounter than null is returned. A user may want to
-   * customize the behavior of this scanner depending on whether or not one or both types is null.
+   * In an AnnotatedTypeScanner, if a null type is encountered, then null is returned. A user might
+   * want to customize the behavior of this scanner depending on whether one or both types are null.
    *
    * @param type1 a nullable AnnotatedTypeMirror
    * @param type2 a nullable AnnotatedTypeMirror
@@ -54,21 +54,31 @@ public abstract class EquivalentAtmComboScanner<RETURN_TYPE, PARAM>
     return AtmCombo.accept(type1, type2, param, this);
   }
 
+  /**
+   * Returns the results of scanning each pair of corresponding elements of {@code types1} and
+   * {@code types2}, combined with {@link #reduce}. If one iterable is longer, its extra elements
+   * are not scanned.
+   *
+   * @param types1 a sequence of types
+   * @param types2 a sequence of types
+   * @param param the visitor param
+   * @return null if there are no such pairs; otherwise, the results of scanning each pair of
+   *     corresponding elements, combined with {@link #reduce} (the combination can be null)
+   */
   protected RETURN_TYPE scan(
       Iterable<? extends AnnotatedTypeMirror> types1,
       Iterable<? extends AnnotatedTypeMirror> types2,
       PARAM param) {
     RETURN_TYPE r = null;
-    boolean first = true;
 
     Iterator<? extends AnnotatedTypeMirror> tIter1 = types1.iterator();
     Iterator<? extends AnnotatedTypeMirror> tIter2 = types2.iterator();
 
-    while (tIter1.hasNext() && tIter2.hasNext()) {
-      AnnotatedTypeMirror type1 = tIter1.next();
-      AnnotatedTypeMirror type2 = tIter2.next();
-
-      r = first ? scan(type1, type2, param) : scanAndReduce(type1, type2, param, r);
+    if (tIter1.hasNext() && tIter2.hasNext()) {
+      r = scan(tIter1.next(), tIter2.next(), param);
+      while (tIter1.hasNext() && tIter2.hasNext()) {
+        r = scanAndReduce(tIter1.next(), tIter2.next(), param, r);
+      }
     }
 
     return r;
@@ -227,7 +237,7 @@ public abstract class EquivalentAtmComboScanner<RETURN_TYPE, PARAM>
     }
 
     /**
-     * Add a new pair to the history.
+     * Adds a new pair to the history.
      *
      * @param type1 the first type
      * @param type2 the second type

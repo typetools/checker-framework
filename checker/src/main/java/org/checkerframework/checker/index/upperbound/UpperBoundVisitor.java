@@ -18,6 +18,7 @@ import org.checkerframework.checker.index.qual.HasSubsequence;
 import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.samelen.SameLenAnnotatedTypeFactory;
 import org.checkerframework.checker.index.upperbound.UBQualifier.LessThanLengthOf;
+import org.checkerframework.checker.index.upperbound.UBQualifier.UpperBoundLiteralQualifier;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
@@ -63,8 +64,8 @@ public class UpperBoundVisitor extends BaseTypeVisitor<UpperBoundAnnotatedTypeFa
    * LTLengthOf(arr) is safe to access arr. If that fails, it checks if the access is still safe. To
    * do so, it checks if the Value Checker knows the minimum length of arr by querying the Value
    * Annotated Type Factory. If the minimum length of the array is known, the visitor can check if
-   * the index is less than that minimum length. If so, then the access is still safe. Otherwise,
-   * report a potential unsafe access.
+   * the index is less than that minimum length. If so, then the access is still safe. Otherwise, it
+   * reports a potentially unsafe access.
    */
   @Override
   public Void visitArrayAccess(ArrayAccessTree tree, Void type) {
@@ -284,7 +285,7 @@ public class UpperBoundVisitor extends BaseTypeVisitor<UpperBoundAnnotatedTypeFa
    * Returns true if the assignment is legal based on the relaxed assignment rules.
    *
    * <p>The relaxed assignment rules are the following: Assuming the varType (left-hand side) is
-   * less than the length of some array given some offset
+   * less than the length of some array given some offset.
    *
    * <p>1. If both the offset and the value expression (rhs) are ints known at compile time, and if
    * the min length of the array is greater than offset + value, then the assignment is legal. (This
@@ -301,8 +302,8 @@ public class UpperBoundVisitor extends BaseTypeVisitor<UpperBoundAnnotatedTypeFa
    * true if the relaxed rules above apply for each array.
    *
    * <p>If the varType is an array type and the value expression is an array initializer, then the
-   * above rules are applied for expression in the initializer where the varType is the component
-   * type of the array.
+   * above rules are applied for each expression in the initializer where the varType is the
+   * component type of the array.
    *
    * @param varType the type of the left-hand side (the variable in the assignment)
    * @param valueExp the right-hand side (the expression in the assignment)
@@ -381,14 +382,31 @@ public class UpperBoundVisitor extends BaseTypeVisitor<UpperBoundAnnotatedTypeFa
     return result;
   }
 
-  /*
-   *  Queries the Value Checker to determine if the maximum possible value of indexTree
-   *  is less than the minimum possible length of arrTree, and returns true if so.
+  /**
+   * Returns true if the maximum possible value of indexTree is less than the minimum possible
+   * length of arrTree. The maximum value comes from the Value Checker and from an
+   * {@code @UpperBoundLiteral} qualifier on indexTree. The latter matters when the Value Checker
+   * knows nothing about indexTree, such as for an expression whose type is a type variable bounded
+   * by an {@code @UpperBoundLiteral} type.
+   *
+   * @param indexTree the array index
+   * @param arrTree the array
+   * @return true if the maximum possible value of indexTree is less than the minimum possible
+   *     length of arrTree
    */
   private boolean checkMinLen(ExpressionTree indexTree, ExpressionTree arrTree) {
     int minLen = ValueCheckerUtils.getMinLen(arrTree, atypeFactory.getValueAnnotatedTypeFactory());
     Long valMax =
         ValueCheckerUtils.getMaxValue(indexTree, atypeFactory.getValueAnnotatedTypeFactory());
+    UBQualifier indexQual =
+        UBQualifier.createUBQualifier(
+            atypeFactory.getAnnotatedType(indexTree),
+            atypeFactory.UNKNOWN,
+            (UpperBoundChecker) checker);
+    if (indexQual.isLiteral()) {
+      long literal = ((UpperBoundLiteralQualifier) indexQual).getValue();
+      valMax = valMax == null ? literal : Math.min(valMax, literal);
+    }
     return valMax != null && valMax < minLen;
   }
 
@@ -409,12 +427,12 @@ public class UpperBoundVisitor extends BaseTypeVisitor<UpperBoundAnnotatedTypeFa
 
     UBQualifier lessThanQual = atypeFactory.fromLessThan(valueExp, getCurrentPath());
     if (lessThanQual != null) {
-      expQual = expQual.glb(lessThanQual);
+      expQual = expQual.combineFacts(lessThanQual);
     }
 
     UBQualifier lessThanOrEqualQual = atypeFactory.fromLessThanOrEqual(valueExp, getCurrentPath());
     if (lessThanOrEqualQual != null) {
-      expQual = expQual.glb(lessThanOrEqualQual);
+      expQual = expQual.combineFacts(lessThanOrEqualQual);
     }
     if (expQual.isSubtype(varLtlQual)) {
       return true;
@@ -521,7 +539,7 @@ public class UpperBoundVisitor extends BaseTypeVisitor<UpperBoundAnnotatedTypeFa
   }
 
   /**
-   * Tests a constant value (value) against the minlen (minlens) of an array (arrayName) with a
+   * Tests a constant value (value) against the minlen (minLen) of an array (arrayName) with a
    * qualifier (varQual).
    */
   private boolean testMinLen(Long value, int minLen, String arrayName, LessThanLengthOf varQual) {

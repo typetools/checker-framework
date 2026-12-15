@@ -4,6 +4,7 @@ import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
 import java.lang.annotation.Annotation;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -31,7 +32,6 @@ import org.checkerframework.common.value.qual.IntVal;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
-import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.ElementQualifierHierarchy;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
@@ -156,11 +156,10 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
    *
    * @param left the first tree to compare
    * @param right the second tree to compare
-   * @return is left less than right?
+   * @return true if left is less than right
    */
   public boolean isLessThan(Tree left, String right) {
-    AnnotatedTypeMirror leftATM = getAnnotatedType(left);
-    return isLessThan(leftATM.getPrimaryAnnotationInHierarchy(LESS_THAN_UNKNOWN), right);
+    return isLessThan(getLessThanAnnotation(left), right);
   }
 
   /**
@@ -168,7 +167,7 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
    *
    * @param left the first value to compare (an annotation)
    * @param right the second value to compare (an expression)
-   * @return is left less than right?
+   * @return true if left is less than right
    */
   public boolean isLessThan(AnnotationMirror left, String right) {
     List<String> expressions = getLessThanExpressions(left);
@@ -184,8 +183,8 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
    *
    * @param smaller the first value to compare
    * @param bigger the second value to compare
-   * @param path used to parse expressions strings
-   * @return {@code smaller < bigger}, using information from the Value Checker
+   * @param path used to parse expression strings
+   * @return true if {@code smaller < bigger}, using information from the Value Checker
    */
   public boolean isLessThanByValue(Tree smaller, String bigger, TreePath path) {
     Long smallerValue = ValueCheckerUtils.getMaxValue(smaller, getValueAnnotatedTypeFactory());
@@ -268,11 +267,10 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
    *
    * @param left the first value to compare
    * @param right the second value to compare
-   * @return is left less than or equal to right?
+   * @return true if left is less than or equal to right
    */
   public boolean isLessThanOrEqual(Tree left, String right) {
-    AnnotatedTypeMirror leftATM = getAnnotatedType(left);
-    return isLessThanOrEqual(leftATM.getPrimaryAnnotationInHierarchy(LESS_THAN_UNKNOWN), right);
+    return isLessThanOrEqual(getLessThanAnnotation(left), right);
   }
 
   /**
@@ -280,7 +278,7 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
    *
    * @param left the first value to compare
    * @param right the second value to compare
-   * @return is left less than or equal to right?
+   * @return true if left is less than or equal to right
    */
   public boolean isLessThanOrEqual(AnnotationMirror left, String right) {
     List<String> expressions = getLessThanExpressions(left);
@@ -308,9 +306,18 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
    * @return expressions that {@code expression} is less than
    */
   public @Nullable List<String> getLessThanExpressions(ExpressionTree expression) {
-    AnnotatedTypeMirror annotatedTypeMirror = getAnnotatedType(expression);
-    return getLessThanExpressions(
-        annotatedTypeMirror.getPrimaryAnnotationInHierarchy(LESS_THAN_UNKNOWN));
+    return getLessThanExpressions(getLessThanAnnotation(expression));
+  }
+
+  /**
+   * Returns the annotation in the LessThan hierarchy of the type of {@code tree}. If the type is a
+   * type variable or wildcard, returns the annotation on its upper bound.
+   *
+   * @param tree a tree
+   * @return the annotation in the LessThan hierarchy of the type of {@code tree}
+   */
+  private AnnotationMirror getLessThanAnnotation(Tree tree) {
+    return getAnnotationInHierarchyNonNull(getAnnotatedType(tree), LESS_THAN_UNKNOWN);
   }
 
   /**
@@ -340,9 +347,9 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
   }
 
   /**
-   * If the annotation is LessThan, returns a list of expressions in the annotation. If the
+   * If the annotation is LessThan, returns a new list of the expressions in the annotation. If the
    * annotation is {@link LessThanBottom}, returns null. If the annotation is {@link
-   * LessThanUnknown}, returns the empty list.
+   * LessThanUnknown}, returns a new, empty list.
    *
    * @param annotation an annotation from the same hierarchy as LessThan
    * @return the list of expressions in the annotation
@@ -353,7 +360,7 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
       return null;
     } else if (AnnotationUtils.areSameByName(
         annotation, "org.checkerframework.checker.index.qual.LessThanUnknown")) {
-      return Collections.emptyList();
+      return new ArrayList<>();
     } else {
       // The annotation is @LessThan.
       return AnnotationUtils.getElementValueArray(annotation, lessThanValueElement, String.class);

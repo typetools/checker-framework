@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.StringJoiner;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
@@ -31,7 +32,7 @@ import javax.lang.model.util.Types;
   protected final List<CatchLabel> catchLabels;
 
   /**
-   * Construct a TryCatchFrame.
+   * Constructs a TryCatchFrame.
    *
    * @param types the Types utilities
    * @param catchLabels the catch labels
@@ -55,9 +56,9 @@ import javax.lang.model.util.Types;
   }
 
   /**
-   * Given a type of thrown exception, add the set of possible control flow successor {@link Label}s
-   * to the argument set. Return true if the exception is known to be caught by one of those labels
-   * and false if it may propagate still further.
+   * Given a type of thrown exception, adds the set of possible control flow successor {@link
+   * Label}s to the argument set. Returns true if the exception is known to be caught by one of
+   * those labels and false if it might propagate still further.
    */
   @Override
   public boolean possibleLabels(TypeMirror thrown, Set<Label> labels) {
@@ -67,22 +68,37 @@ import javax.lang.model.util.Types;
     // We rely on several assumptions that seem to hold as of Java 7.
     // 1) An exception parameter in a catch block must be either a declared type or a union
     // composed of declared types, all of which are subtypes of Throwable.
-    // 2) A thrown type must either be a declared type or a variable that extends a declared
-    // type, which is a subtype of Throwable.
+    // 2) A thrown type must be a declared type, a type variable, or an intersection type, and it is
+    // a subtype of Throwable.  (A union type, the type of a rethrown multi-catch exception
+    // parameter, never reaches this method, because TryStack handles each of its alternatives
+    // separately.)  Repeatedly replacing a type variable by its upper bound and an intersection
+    // type by its first bound yields a class, the "class bound" of the thrown type.
+    // For example, the class bound of `IOException & Marker` is `IOException`, and the class bound
+    // of `F & Marker`, where `F extends Exception`, is `Exception`.
     //
-    // Under those assumptions, if the thrown type (or its bound) is a subtype of the caught
-    // type (or one of its alternatives), then the catch block must apply and none of the later
-    // ones can apply.
-    // Otherwise, if the thrown type (or its bound) is a supertype of the caught type (or one of
-    // its alternatives), then the catch block may apply, but so may later ones.
-    // Otherwise, the thrown type and the caught type are unrelated declared types, so they do
-    // not overlap on any non-null value.
+    // Under those assumptions, if the thrown type is a subtype of the caught type (or one of its
+    // alternatives), then the catch block must apply and none of the later ones can apply.
+    // Otherwise, if the caught type (or one of its alternatives) is a subtype of the class bound
+    // of the thrown type, then the catch block might apply, but so might later ones.  For example,
+    // if the thrown type is `IOException & Marker`, then a `FileNotFoundException` catch block
+    // might apply, because a subclass of `FileNotFoundException` might implement `Marker`.
+    // Otherwise, the caught type and the class bound of the thrown type are unrelated classes, so
+    // they do not overlap on any non-null value.
 
-    while (!(thrown instanceof DeclaredType declaredThrown)) {
-      assert thrown instanceof TypeVariable : "thrown type must be a variable or a declared type";
-      thrown = ((TypeVariable) thrown).getUpperBound();
+    assert thrown.getKind() != TypeKind.UNION : "union type reached a TryCatchFrame: " + thrown;
+    TypeMirror thrownClassBound = thrown;
+    while (thrownClassBound.getKind() != TypeKind.DECLARED) {
+      if (thrownClassBound.getKind() == TypeKind.INTERSECTION) {
+        // Sound, because every value of the intersection is a value of its first bound.  Only the
+        // first bound can be a class or type variable; the others are interfaces.
+        thrownClassBound = ((IntersectionType) thrownClassBound).getBounds().get(0);
+      } else {
+        assert thrownClassBound.getKind() == TypeKind.TYPEVAR
+            : "thrown type must be a declared type, a type variable, or an intersection type: "
+                + thrown;
+        thrownClassBound = ((TypeVariable) thrownClassBound).getUpperBound();
+      }
     }
-    assert thrown != null : "thrown type must be bounded by a declared type";
 
     for (CatchLabel catchLabel : catchLabels) {
       TypeMirror caught = catchLabel.caughtType();
@@ -90,11 +106,11 @@ import javax.lang.model.util.Types;
 
       if (caught.getKind() == TypeKind.DECLARED) {
         DeclaredType declaredCaught = (DeclaredType) caught;
-        if (types.isSubtype(declaredThrown, declaredCaught)) {
+        if (types.isSubtype(thrown, declaredCaught)) {
           // No later catch blocks can apply.
           labels.add(catchLabel.label());
           return true;
-        } else if (types.isSubtype(declaredCaught, declaredThrown)) {
+        } else if (types.isSubtype(declaredCaught, thrownClassBound)) {
           canApply = true;
         }
       } else {
@@ -105,11 +121,11 @@ import javax.lang.model.util.Types;
           assert alternative.getKind() == TypeKind.DECLARED
               : "alternatives of an caught union type must be declared types";
           DeclaredType declaredAlt = (DeclaredType) alternative;
-          if (types.isSubtype(declaredThrown, declaredAlt)) {
+          if (types.isSubtype(thrown, declaredAlt)) {
             // No later catch blocks can apply.
             labels.add(catchLabel.label());
             return true;
-          } else if (types.isSubtype(declaredAlt, declaredThrown)) {
+          } else if (types.isSubtype(declaredAlt, thrownClassBound)) {
             canApply = true;
           }
         }

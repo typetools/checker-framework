@@ -16,8 +16,8 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror;
 
 /**
  * Implements the actual checks to make sure that array accesses aren't too low. Will issue a
- * warning if a variable that can't be proved to be either "NonNegative" (i.e. &ge; 0) or "Positive"
- * (i.e. &ge; 1) is used as an array index.
+ * warning if a variable that can't be proved to be either "NonNegative" (i.e., &ge; 0) or
+ * "Positive" (i.e., &ge; 1) is used as an array index.
  */
 public class LowerBoundVisitor extends BaseTypeVisitor<LowerBoundAnnotatedTypeFactory> {
 
@@ -37,8 +37,7 @@ public class LowerBoundVisitor extends BaseTypeVisitor<LowerBoundAnnotatedTypeFa
     ExpressionTree index = tree.getIndex();
     String arrName = tree.getExpression().toString();
     AnnotatedTypeMirror indexType = atypeFactory.getAnnotatedType(index);
-    if (!(indexType.hasPrimaryAnnotation(NonNegative.class)
-        || indexType.hasPrimaryAnnotation(Positive.class))) {
+    if (!(indexType.hasAnnotation(NonNegative.class) || indexType.hasAnnotation(Positive.class))) {
       checker.reportError(index, LOWER_BOUND, indexType.toString(), arrName);
     }
 
@@ -50,8 +49,7 @@ public class LowerBoundVisitor extends BaseTypeVisitor<LowerBoundAnnotatedTypeFa
     if (!tree.getDimensions().isEmpty()) {
       for (ExpressionTree dim : tree.getDimensions()) {
         AnnotatedTypeMirror dimType = atypeFactory.getAnnotatedType(dim);
-        if (!(dimType.hasPrimaryAnnotation(NonNegative.class)
-            || dimType.hasPrimaryAnnotation(Positive.class))) {
+        if (!(dimType.hasAnnotation(NonNegative.class) || dimType.hasAnnotation(Positive.class))) {
           checker.reportError(dim, NEGATIVE_ARRAY, dimType.toString());
         }
       }

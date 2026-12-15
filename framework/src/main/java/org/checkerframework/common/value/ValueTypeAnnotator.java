@@ -5,13 +5,11 @@ import java.util.List;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 import javax.lang.model.element.AnnotationMirror;
-import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.common.value.util.Range;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.typeannotator.TypeAnnotator;
 import org.checkerframework.javacutil.AnnotationUtils;
-import org.checkerframework.javacutil.TypeKindUtils;
 import org.checkerframework.javacutil.TypesUtils;
 
 /**
@@ -25,7 +23,7 @@ class ValueTypeAnnotator extends TypeAnnotator {
   protected final ValueAnnotatedTypeFactory typeFactory;
 
   /**
-   * Construct a new ValueTypeAnnotator.
+   * Constructs a new ValueTypeAnnotator.
    *
    * @param typeFactory the type factory to use
    */
@@ -49,7 +47,7 @@ class ValueTypeAnnotator extends TypeAnnotator {
    * ValueVisitor#visitAnnotation(com.sun.source.tree.AnnotationTree, Void)} which issues warnings
    * to users in these cases.
    *
-   * <p>If any @IntRange or @ArrayLenRange annotation has incorrect parameters, e.g. the value
+   * <p>If any @IntRange or @ArrayLenRange annotation has incorrect parameters, e.g., the value
    * "from" is greater than the value "to", replaces the annotation by {@code @BottomVal}. The
    * {@link ValueVisitor#visitAnnotation(com.sun.source.tree.AnnotationTree, Void)} raises an error
    * to users if the annotation was user-written.
@@ -61,7 +59,9 @@ class ValueTypeAnnotator extends TypeAnnotator {
    * <p>If a user only writes one side of an {@code IntRange} annotation, this method also computes
    * an appropriate default based on the underlying type for the other side of the range. For
    * instance, if the user writes {@code @IntRange(from = 1) short x;} then this method will
-   * translate the annotation to {@code @IntRange(from = 1, to = Short.MAX_VALUE}.
+   * translate the annotation to {@code @IntRange(from = 1, to = Short.MAX_VALUE)}.
+   *
+   * @param atm the type whose annotation is replaced, if it is one of the special cases
    */
   private void replaceWithNewAnnoInSpecialCases(AnnotatedTypeMirror atm) {
     AnnotationMirror anno = atm.getPrimaryAnnotationInHierarchy(typeFactory.UNKNOWNVAL);
@@ -85,12 +85,9 @@ class ValueTypeAnnotator extends TypeAnnotator {
       }
     } else if (AnnotationUtils.areSameByName(anno, ValueAnnotatedTypeFactory.INTRANGE_NAME)) {
       TypeMirror underlyingType = atm.getUnderlyingType();
-      // If the underlying type is neither a primitive integral type nor boxed integral type,
-      // return without making changes. TypesUtils.isIntegralPrimitiveOrBoxed fails if passed
-      // a non-primitive type that is not a declared type, so it cannot be called directly.
-      if (!TypeKindUtils.isIntegral(underlyingType.getKind())
-          && (underlyingType.getKind() != TypeKind.DECLARED
-              || !TypesUtils.isIntegralPrimitiveOrBoxed(underlyingType))) {
+      // If the underlying type is not an integral type, possibly boxed, return without making
+      // changes.
+      if (!TypesUtils.isIntegralPrimitiveOrBoxed(underlyingType)) {
         return;
       }
 

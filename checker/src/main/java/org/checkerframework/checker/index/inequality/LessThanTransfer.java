@@ -9,6 +9,7 @@ import org.checkerframework.common.value.ValueAnnotatedTypeFactory;
 import org.checkerframework.common.value.ValueCheckerUtils;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
+import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
@@ -25,11 +26,12 @@ import org.plumelib.util.CollectionsP;
  *
  * <ul>
  *   <li>1. if left &gt; right, right has type {@code @LessThan("left")}
- *   <li>2. if left &ge; right, right has type {@code @LessThan("left + 1")}
+ *   <li>2. if left &ge; right, right has type {@code @LessThan("left + 1")}, unless the comparison
+ *       is a floating-point comparison (see {@link #isFloatingPointComparison})
  *   <li>3. if {@code 0 < right}, {@code left - right} has type {@code @LessThan("left")}
  * </ul>
  *
- * These are implemented generally, so they also apply to e.g. &lt; and &le; comparisons.
+ * These are implemented generally, so they also apply to e.g., &lt; and &le; comparisons.
  */
 public class LessThanTransfer extends IndexAbstractTransfer {
 
@@ -80,9 +82,9 @@ public class LessThanTransfer extends IndexAbstractTransfer {
       TransferInput<CFValue, CFStore> in) {
     // left >= right so right is less than left
     // Refine right to @LessThan("left + 1")
-
-    // left > right so right is less than left
-    // Refine right to @LessThan("left")
+    if (isFloatingPointComparison(left, right)) {
+      return;
+    }
     JavaExpression leftJe = JavaExpression.fromNode(left);
     if (leftJe != null && !leftJe.isAssignableByOtherCode()) {
       if (isDoubleOrFloatLiteral(leftJe)) {
@@ -127,6 +129,25 @@ public class LessThanTransfer extends IndexAbstractTransfer {
         AnnotationMirror refine = factory.createLessThanQualifier(expressions);
         return recreateTransferResult(refine, result);
       }
+    }
+    return result;
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>If the operand is a subtraction whose narrowed result might wrap around, as in {@code --c}
+   * for a {@code char c}, then the result is {@code @LessThanUnknown}, because a result that wraps
+   * around to a large value is not less than the minuend.
+   */
+  @Override
+  public TransferResult<CFValue, CFStore> visitNarrowingConversion(
+      NarrowingConversionNode n, TransferInput<CFValue, CFStore> in) {
+    TransferResult<CFValue, CFStore> result = super.visitNarrowingConversion(n, in);
+    LessThanAnnotatedTypeFactory factory = (LessThanAnnotatedTypeFactory) analysis.getTypeFactory();
+    if (narrowedSubtractionMightWrap(n, factory.getValueAnnotatedTypeFactory())) {
+      result.setResultValue(
+          analysis.createSingleAnnotationValue(factory.LESS_THAN_UNKNOWN, n.getType()));
     }
     return result;
   }

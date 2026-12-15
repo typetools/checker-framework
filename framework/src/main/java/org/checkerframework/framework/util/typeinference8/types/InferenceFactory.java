@@ -20,6 +20,7 @@ import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.code.Types;
 import com.sun.tools.javac.processing.JavacProcessingEnvironment;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -47,6 +48,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutab
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
+import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.type.TypeVariableSubstitutor;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.typeinference8.constraint.ConstraintSet;
@@ -55,6 +57,7 @@ import org.checkerframework.framework.util.typeinference8.constraint.Typing;
 import org.checkerframework.framework.util.typeinference8.util.CheckedExceptionsUtil;
 import org.checkerframework.framework.util.typeinference8.util.CheckedExceptionsUtil.ThrownCheckedException;
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext;
+import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext.ReplacedTypes;
 import org.checkerframework.framework.util.typeinference8.util.Theta;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
@@ -120,12 +123,12 @@ public class InferenceFactory {
 
   /**
    * Creates a {@link Variable} for {@code typeMirror}'s type parameters and for the type parameters
-   * of every type lexically enclosing {@code typeMirror} (e.g. for {@code Outer<A>.Inner<B>}, both
+   * of every type lexically enclosing {@code typeMirror} (e.g., for {@code Outer<A>.Inner<B>}, both
    * {@code A} and {@code B}), adding each to {@code map} and to {@code classTypeArgVars}. Enclosing
    * types are added before {@code typeMirror}'s own type parameters, so that the order of {@code
    * classTypeArgVars} matches the order produced by {@link #addCapturedTypeArguments}.
    *
-   * @param typeMirror a possibly-nested declared type, e.g. the qualifier type of a raw or
+   * @param typeMirror a possibly-nested declared type, e.g., the qualifier type of a raw or
    *     diamond-instantiated method reference
    * @param type the annotated version of {@code typeMirror}
    * @param memRef the method reference for which {@code typeMirror} is the qualifier type
@@ -185,7 +188,7 @@ public class InferenceFactory {
   }
 
   /**
-   * Gets the target type for the expression for which type arguments are being inferred.
+   * Returns the target type for the expression for which type arguments are being inferred.
    *
    * @return target type for the expression for which type arguments are being inferred
    */
@@ -292,7 +295,7 @@ public class InferenceFactory {
   }
 
   /**
-   * If the variable's type is a type variable, return getAnnotatedTypeLhsNoTypeVarDefault(tree).
+   * If the variable's type is a type variable, returns getAnnotatedTypeLhsNoTypeVarDefault(tree).
    * Rationale:
    *
    * <p>For example:
@@ -307,11 +310,11 @@ public class InferenceFactory {
    * }</pre>
    *
    * During type argument inference of {@code bar}, the assignment context is {@code local}. If the
-   * local variable default is used, then the type of assignment context type is {@code @Nullable T}
-   * and the type argument inferred for {@code bar()} is {@code @Nullable T}. And an incompatible
-   * types in return error is issued.
+   * local variable default is used, then the assignment context type is {@code @Nullable T} and the
+   * type argument inferred for {@code bar()} is {@code @Nullable T}. And an incompatible types in
+   * return error is issued.
    *
-   * <p>If instead, the local variable default is not applied, then the assignment context type is
+   * <p>If, instead, the local variable default is not applied, then the assignment context type is
    * {@code T} (with lower bound {@code @NonNull Void} and upper bound {@code @Nullable Object}) and
    * the type argument inferred for {@code bar()} is {@code T}. During dataflow, the type of {@code
    * local} is refined to {@code T} and the return is legal.
@@ -333,7 +336,7 @@ public class InferenceFactory {
    *
    * @param atypeFactory AnnotatedTypeFactory
    * @param assignmentContext VariableTree
-   * @return AnnotatedTypeMirror of Assignment context
+   * @return AnnotatedTypeMirror of assignment context
    */
   public static AnnotatedTypeMirror assignedToVariable(
       AnnotatedTypeFactory atypeFactory, Tree assignmentContext) {
@@ -349,7 +352,7 @@ public class InferenceFactory {
    *
    * @param path path to the argument
    * @param invocation a method or constructor invocation
-   * @param arguments the argument expression tress
+   * @param arguments the argument expression trees
    * @param paramTypes the types of the formal parameters of the method or constructor that
    *     correspond to {@code arguments}; see {@link TreeUtils#parametersForArguments}
    * @return the rhs of the assignment of an argument and its formal parameter
@@ -394,9 +397,9 @@ public class InferenceFactory {
   /**
    * Returns true if argumentTree is the tree at the leaf of path. If tree is a conditional
    * expression, isArgument is called recursively on the true and false expressions. If tree is a
-   * switch expression isArgument is called recursively on all yielded expressions.
+   * switch expression, isArgument is called recursively on all yielded expressions.
    *
-   * @param path tree path might contain {@code argumentTree}
+   * @param path a tree path that might contain {@code argumentTree}
    * @param argumentTree an expression tree that might be in {@code path}
    * @return true if argumentTree is the tree at the leaf of path
    */
@@ -419,11 +422,11 @@ public class InferenceFactory {
   }
 
   /**
-   * Returns the type of the receiver of {@code tree} or null if {@code tree} does not have a
+   * Returns the type of the receiver of {@code tree}, or null if {@code tree} does not have a
    * receiver.
    *
    * @param tree an expression tree
-   * @return the type of the receiver of {@code tree} or null if {@code tree} does not have a
+   * @return the type of the receiver of {@code tree}, or null if {@code tree} does not have a
    *     receiver
    */
   private static @Nullable DeclaredType getReceiverType(ExpressionTree tree) {
@@ -583,7 +586,7 @@ public class InferenceFactory {
   }
 
   /**
-   * If a mapping, theta, for {@code invocation} doesn't exist create it by:
+   * If a mapping, theta, for {@code invocation} doesn't exist, creates it by:
    *
    * <p>Creates inference variables for the type parameters to {@code executableType} for a
    * particular {@code invocation}. Initializes the bounds of the variables. Returns a mapping from
@@ -651,7 +654,7 @@ public class InferenceFactory {
   }
 
   /**
-   * If a mapping, theta, for {@code memRef} doesn't exist create it by:
+   * If a mapping, theta, for {@code memRef} doesn't exist, creates it by:
    *
    * <p>Creates inference variables for the type parameters to {@code compileTimeDecl} for a
    * particular method reference. Initializes the bounds of the variables. Returns a mapping from
@@ -733,9 +736,9 @@ public class InferenceFactory {
   }
 
   /**
-   * If a mapping, theta, for {@code lambda} doesn't exist create it by:
+   * If a mapping, theta, for {@code lambda} doesn't exist, creates it by:
    *
-   * <p>Creates inference variables for the type parameters to the functional inference of the
+   * <p>Creates inference variables for the type parameters to the functional interface of the
    * lambda. Initializes the bounds of the variables. Returns a mapping from type variables to newly
    * created variables.
    *
@@ -770,7 +773,7 @@ public class InferenceFactory {
   }
 
   /**
-   * Creates capture variables for variables introduced by a capture bounds. The new variables
+   * Creates capture variables for variables introduced by a capture bound. The new variables
    * correspond to the type parameters of {@code capturedType}.
    *
    * @param tree invocation tree that created the capture bound
@@ -800,7 +803,7 @@ public class InferenceFactory {
 
   /**
    * Returns the type of the method or constructor invocation adapted to its arguments. This type
-   * may include inference variables.
+   * might include inference variables.
    *
    * @param invocation method or constructor invocation
    * @return the type of the method or constructor invocation adapted to its arguments
@@ -828,7 +831,7 @@ public class InferenceFactory {
    * <p>The type of a member reference is a functional interface. The function type of a member
    * reference is the type of the single abstract method declared by the functional interface. The
    * compile-time declaration type is the type of the actual method referenced by the method
-   * reference, i.e. the method that is actually being referenced.
+   * reference, i.e., the method that is actually being referenced.
    *
    * <p>For example,
    *
@@ -840,8 +843,8 @@ public class InferenceFactory {
    * Comparator<MyClass> func = MyClass::compareByField;
    * }</pre>
    *
-   * <p>The function type is {@code compare(Comparator<MyClass> this, MyClass o1, MyClass o2)} where
-   * as the compile-time declaration type is {@code compareByField(MyClass a, MyClass b)}.
+   * <p>The function type is {@code compare(Comparator<MyClass> this, MyClass o1, MyClass o2)}
+   * whereas the compile-time declaration type is {@code compareByField(MyClass a, MyClass b)}.
    *
    * @param memRef method reference tree
    * @return the compile-time declaration of the method reference
@@ -978,9 +981,9 @@ public class InferenceFactory {
   }
 
   /**
-   * Returns the proper type for object.
+   * Returns the proper type for Object.
    *
-   * @return the proper type for object
+   * @return the proper type for Object
    */
   public ProperType getObject() {
     TypeMirror objectTypeMirror =
@@ -994,55 +997,138 @@ public class InferenceFactory {
   /**
    * Returns the least upper bounds of {@code properTypes}, or null if {@code properTypes} is empty.
    *
-   * <p>The result may share its {@link AnnotatedTypeMirror} with an element of {@code properTypes};
-   * in particular, it does when {@code properTypes} has one element. A caller must not mutate the
-   * result's annotated type in place, because an element of {@code properTypes} may be stored in a
-   * hash set of bounds, whose hash code would change.
+   * <p>The result might share its {@link AnnotatedTypeMirror} with an element of {@code
+   * properTypes}; in particular, it does when {@code properTypes} has one element. A caller must
+   * not mutate the result's annotated type in place, because an element of {@code properTypes}
+   * might be stored in a hash set of bounds, whose hash code would change.
    *
    * @param properTypes types to lub
    * @return the least upper bounds of {@code properTypes}, or null
    */
   public @Nullable ProperType lub(Set<ProperType> properTypes) {
-    if (properTypes.isEmpty()) {
+    ProperType lub = null;
+    for (ProperType properType : properTypes) {
+      lub = (lub == null) ? properType : lub(lub, properType);
+    }
+    return lub;
+  }
+
+  /**
+   * Returns the least upper bound of {@code a} and {@code b}. The result ignores annotations (see
+   * {@link AbstractType#ignoreAnnotations}) only if both {@code a} and {@code b} do.
+   *
+   * <p>As with {@link #lub(Set)}, the result might share its {@link AnnotatedTypeMirror} with
+   * {@code a} or {@code b}, so a caller must not mutate the result's annotated type in place.
+   *
+   * @param a type to lub
+   * @param b type to lub
+   * @return the least upper bound of {@code a} and {@code b}
+   */
+  private ProperType lub(ProperType a, ProperType b) {
+    QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
+    TypeMirror lubTM = lub(context.env, a.getJavaType(), b.getJavaType());
+    ReplacedTypes combined =
+        IgnoredAnnotations.replaceIgnoredForLubOrGlb(a, b, lubTM, qh, context.modelTypes);
+    AnnotatedTypeMirror aAtm = combined.type1();
+    AnnotatedTypeMirror bAtm = combined.type2();
+    if (a.ignoreAnnotations != b.ignoreAnnotations) {
+      // Make the ignored primary annotations bottom, so that they do not change the lub.
+      if (a.ignoreAnnotations) {
+        aAtm = aAtm.deepCopy();
+        aAtm.replaceAnnotations(qh.getBottomAnnotations());
+      } else {
+        bAtm = bAtm.deepCopy();
+        bAtm.replaceAnnotations(qh.getBottomAnnotations());
+      }
+    }
+    AnnotatedTypeMirror lubATM = AnnotatedTypes.leastUpperBound(typeFactory, aAtm, bAtm, lubTM);
+    boolean ignoreAnnotations = a.ignoreAnnotations && b.ignoreAnnotations;
+    ProperType withOrigin = withOriginOf(a, b, lubTM, lubATM, ignoreAnnotations);
+    if (withOrigin == null) {
+      withOrigin = withOriginOf(b, a, lubTM, lubATM, ignoreAnnotations);
+    }
+    return withOrigin != null ? withOrigin : new ProperType(lubATM, context, ignoreAnnotations);
+  }
+
+  /**
+   * Returns {@code result}, the least upper bound or greatest lower bound of {@code input} and
+   * {@code other}, as a proper type with the origin of {@code input} (see {@link
+   * ProperType#getOrigin}). Returns null if {@code result} cannot have that origin, which is the
+   * usual case, because most types have no origin. It can have that origin if all of these hold:
+   *
+   * <ul>
+   *   <li>{@code input} is a proper type with an origin,
+   *   <li>{@code result} has the Java type of {@code input},
+   *   <li>{@code result} has the annotations of {@code input}, except possibly its primary
+   *       annotations and the annotations at its ignored positions, and
+   *   <li>each ignored position of {@code input} is ignored in {@code result} too: no position of
+   *       {@code other} whose annotations are not ignored corresponds to it (see {@link
+   *       IgnoredAnnotations#ignoredPositionsCorrespondToIgnored}). At such a position, {@code
+   *       result} has the annotations of {@code other}; see {@link
+   *       IgnoredAnnotations#replaceIgnoredForLubOrGlb}.
+   * </ul>
+   *
+   * @param input an input to a least upper bound or greatest lower bound
+   * @param other the other input
+   * @param javaType the Java type of {@code result}
+   * @param result the annotated type of the least upper bound or greatest lower bound of {@code
+   *     input} and {@code other}
+   * @param ignoreAnnotations true if the primary annotations of the result should be ignored
+   * @return {@code result} as a proper type with the origin of {@code input}, or null
+   */
+  private @Nullable ProperType withOriginOf(
+      AbstractType input,
+      AbstractType other,
+      TypeMirror javaType,
+      AnnotatedTypeMirror result,
+      boolean ignoreAnnotations) {
+    if (!(input instanceof ProperType properInput)
+        || properInput.getOrigin() == null
+        || !context.types.isSameType((Type) properInput.getJavaType(), (Type) javaType)) {
       return null;
     }
-
-    Iterator<ProperType> iter = properTypes.iterator();
-    ProperType first = iter.next();
-    TypeMirror lubTM = first.getJavaType();
-    AnnotatedTypeMirror lubATM = first.getAnnotatedType();
-    boolean ignoreAnnotations = first.ignoreAnnotations;
-    while (iter.hasNext()) {
-      ProperType properType = iter.next();
-      AnnotatedTypeMirror atm = properType.getAnnotatedType();
-      TypeMirror tm = properType.getJavaType();
-      lubTM = lub(context.env, lubTM, tm);
-      if (properType.ignoreAnnotations == ignoreAnnotations) {
-        lubATM = AnnotatedTypes.leastUpperBound(typeFactory, lubATM, atm, lubTM);
-      } else if (properType.ignoreAnnotations) {
-        // Only `lubATM`'s annotations are meaningful, so keep them.
-        lubATM =
-            AnnotatedTypes.asSuper(
-                typeFactory, lubATM, AnnotatedTypeMirror.createType(lubTM, typeFactory, false));
-      } else {
-        // Only `atm`'s annotations are meaningful, so keep them.
-        lubATM =
-            AnnotatedTypes.asSuper(
-                typeFactory, atm, AnnotatedTypeMirror.createType(lubTM, typeFactory, false));
-      }
-      // The annotations of a type that ignores annotations put no constraint on the result, so
-      // the result ignores annotations only if every type does.  This is the same rule as in
-      // `glb`.
-      ignoreAnnotations = ignoreAnnotations && properType.ignoreAnnotations;
+    QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
+    // `input` with the primary annotations of `result`, so that only the other annotations are
+    // compared.
+    AnnotatedTypeMirror inputWithResultPrimaries = properInput.getAnnotatedType().deepCopy();
+    IgnoredAnnotations.copyPrimaryAnnotations(result, inputWithResultPrimaries);
+    ReplacedTypes compared =
+        IgnoredAnnotations.replaceIgnoredForEquality(
+            properInput.withAnnotatedType(inputWithResultPrimaries, false),
+            new ProperType(result, context),
+            qh);
+    if (!context.areMutualSubtypes(compared.type1(), compared.type2())
+        || !IgnoredAnnotations.enclosingTypesAreMutualSubtypes(
+            compared.type1(), compared.type2(), context)) {
+      return null;
     }
-    return new ProperType(lubATM, context, ignoreAnnotations);
+    // Keeping the origin at a position that is not ignored in `result` would make later
+    // comparisons ignore its annotations, and applying instantiations again would overwrite them.
+    // TODO: Keep the origin at the positions that are ignored in `result`, rather than discarding
+    // it, when the ignored positions of each input include some that are not ignored positions of
+    // the other input.
+    //
+    // TODO: When a position is an ignored position of `other` too, keeping the origin of `input`
+    // alone is unsound: applying instantiations to that origin gives the position the
+    // instantiation from `input` only, discarding that from `other`.  For example, the lub of
+    // `arrOf(nonNullU, nn)` and `arrOf(nonNullU, nble)` gets component type `@NonNull U` rather
+    // than `@Nullable U`; see checker/tests/nullness/LubOfIgnoredPosition.java.  Discarding the
+    // origin in that case is wrong too: the ignored positions would become real annotations, and
+    // would not be updated when Resolution#resolveIgnoredAnnotations replaces the instantiations
+    // that ignore annotations.  Fixing this requires an origin that combines the ignored positions
+    // of several inputs.
+    if (!IgnoredAnnotations.ignoredPositionsCorrespondToIgnored(
+        properInput, other, javaType, qh, context.modelTypes)) {
+      return null;
+    }
+    return properInput.withAnnotatedType(result, ignoreAnnotations);
   }
 
   /**
    * Returns the greatest lower bound of {@code abstractTypes}, or null if {@code abstractTypes} is
    * empty.
    *
-   * <p>As with {@link #lub(Set)}, the result may share its {@link AnnotatedTypeMirror} with an
+   * <p>As with {@link #lub(Set)}, the result might share its {@link AnnotatedTypeMirror} with an
    * element of {@code abstractTypes} -- it returns the element itself when {@code abstractTypes}
    * has one element -- so a caller must not mutate the result's annotated type in place.
    *
@@ -1070,8 +1156,22 @@ public class InferenceFactory {
     Type bJavaType = (Type) b.getJavaType();
     TypeMirror glb = TypesUtils.greatestLowerBound(aJavaType, bJavaType, context.env);
 
-    AnnotatedTypeMirror aAtm = a.getAnnotatedType();
-    AnnotatedTypeMirror bAtm = b.getAnnotatedType();
+    // The annotations of an ignored position put no constraint on the result, so they are replaced
+    // by those at the corresponding position of the other type; see
+    // IgnoredAnnotations#replaceIgnoredForLubOrGlb.
+    //
+    // TODO: Nothing is replaced if `a` and `b` are of different classes, such as `Child<T>` and
+    // `Parent<T>`.  AnnotatedTypes#annotatedGLB then takes all but the primary annotations from the
+    // narrower one, so an ignored position of the narrower one keeps its annotations, even where
+    // the
+    // corresponding position of the other one has annotations that are not ignored.  The ignored
+    // positions of the narrower one should get the annotations of the corresponding positions of
+    // the other one viewed as the narrower one's supertype.
+    ReplacedTypes combined =
+        IgnoredAnnotations.replaceIgnoredForLubOrGlb(
+            a, b, glb, typeFactory.getQualifierHierarchy(), context.modelTypes);
+    AnnotatedTypeMirror aAtm = combined.type1();
+    AnnotatedTypeMirror bAtm = combined.type2();
     AnnotatedTypeMirror glbATM = AnnotatedTypes.annotatedGLB(typeFactory, aAtm, bAtm);
     if (glb.getKind() == TypeKind.ERROR) {
       // Javac cannot express the greatest lower bound; this happens for two type variables whose
@@ -1097,6 +1197,13 @@ public class InferenceFactory {
     // The annotations of a type that ignores annotations put no constraint on the result, so the
     // result ignores annotations only if both types do.  This is the same rule as in `lub`.
     boolean ignoreAnnotations = a.ignoreAnnotations && b.ignoreAnnotations;
+    ProperType withOrigin = withOriginOf(a, b, glb, glbATM, ignoreAnnotations);
+    if (withOrigin == null) {
+      withOrigin = withOriginOf(b, a, glb, glbATM, ignoreAnnotations);
+    }
+    if (withOrigin != null) {
+      return withOrigin;
+    }
     if (context.types.isSameType(aJavaType, (Type) glb)) {
       return a.create(glbATM, ignoreAnnotations);
     }
@@ -1256,11 +1363,11 @@ public class InferenceFactory {
    * of bounds.
    *
    * @param lowerBound a proper type or null
-   * @param lowerBoundAnnos annotations to use if {@code lowerBound} is null; a hierarchy that it
-   *     does not mention gets the default qualifier for an implicit lower bound
+   * @param lowerBoundAnnos annotations to use if {@code lowerBound} is null; a hierarchy in which
+   *     it has no annotation gets the default qualifier for an implicit lower bound
    * @param upperBound an abstract type or null
-   * @param upperBoundAnnos annotations to use if {@code upperBound} is null; a hierarchy that it
-   *     does not mention gets the default qualifier for an implicit upper bound
+   * @param upperBoundAnnos annotations to use if {@code upperBound} is null; a hierarchy in which
+   *     it has no annotation gets the default qualifier for an implicit upper bound
    * @return a fresh type variable with the provided upper and lower bounds
    */
   public AbstractType createFreshTypeVariable(
@@ -1294,8 +1401,8 @@ public class InferenceFactory {
     }
     // Each bound of the fresh type variable must have an annotation in every hierarchy; otherwise a
     // later comparison against the bound crashes.  A bound that the caller did not supply is
-    // `Object` or the null type, for which the caller's annotations might mention no hierarchy at
-    // all, so fill in the defaults for the hierarchies that are still missing.
+    // `Object` or the null type, for which the caller's annotations might lack some hierarchies or
+    // be empty, so fill in the defaults for the hierarchies that are still missing.
     typeFactory.addDefaultAnnotations(typeVariable);
     context.typeFactory.capturedTypeVarSubstitutor.substitute(
         typeVariable, Collections.singletonMap(typeVariable.getUnderlyingType(), typeVariable));
@@ -1308,25 +1415,42 @@ public class InferenceFactory {
 
   /**
    * Returns {@code typeArgs}, in which every use of a variable in {@code variables} has been
-   * replaced by the corresponding element of {@code typeArgs}. An instantiation may mention another
-   * variable that is being resolved at the same time, so the instantiations are not final until
-   * this substitution has been performed.
+   * replaced by the corresponding element of {@code typeArgs}, and every use of a variable in
+   * {@code instantiated} has been replaced by its instantiation. An instantiation might contain
+   * another variable that is being resolved at the same time, so the instantiations are not final
+   * until this substitution has been performed.
+   *
+   * <p>This method replaces the bounds of each fresh type variable in {@code typeArgs} in place, in
+   * both its annotated type and its Java type.
    *
    * <p>{@code typeArgs} and {@code variables} are parallel lists: {@code typeArgs.get(i)} is the
    * instantiation of {@code variables.get(i)}.
    *
    * @param typeArgs the instantiations of {@code variables}
    * @param variables the variables that {@code typeArgs} instantiates
-   * @return {@code typeArgs}, with uses of {@code variables} replaced by their instantiations
+   * @param instantiated variables, not in {@code variables}, each of which has an instantiation
+   * @return {@code typeArgs}, with uses of {@code variables} and {@code instantiated} replaced by
+   *     their instantiations
    */
-  public List<AbstractType> getSubsTypeArgs(List<AbstractType> typeArgs, List<Variable> variables) {
+  public List<AbstractType> getSubsTypeArgs(
+      List<AbstractType> typeArgs, List<Variable> variables, Collection<Variable> instantiated) {
     Map<TypeVariable, AnnotatedTypeMirror> map = new HashMap<>();
     for (int i = 0; i < typeArgs.size(); i++) {
       map.put(variables.get(i).getJavaType(), typeArgs.get(i).getAnnotatedType());
     }
+    // Uses of `instantiated` are replaced first, by a substitution that copies and that applies the
+    // primary annotations on each use.  Uses of `variables` are then replaced without copying, so
+    // that the bound of a fresh type variable can refer to that same type variable.
+    Map<TypeVariable, AnnotatedTypeMirror> instantiatedMap = new HashMap<>();
+    for (Variable variable : instantiated) {
+      ProperType instantiation = variable.getInstantiation();
+      assert instantiation != null
+          : "@AssumeAssertion(nullness): every variable in `instantiated` has an instantiation";
+      instantiatedMap.put(variable.getJavaType(), instantiation.getAnnotatedType());
+    }
 
-    // TODO: If the instantiation of a variable mentions that same variable, then substitution does
-    // not terminate the mention: the result still refers to the variable, because such a recursive
+    // TODO: If the instantiation of a variable contains that same variable, then substitution does
+    // not eliminate the variable: the result still contains the variable, because such a recursive
     // type cannot be written as a Java type.
     List<AbstractType> subsTypeArgs = new ArrayList<>();
     for (AbstractType typeArg : typeArgs) {
@@ -1337,18 +1461,43 @@ public class InferenceFactory {
         AnnotatedTypeVariable capTypeVar = (AnnotatedTypeVariable) type;
         AnnotatedTypeMirror upperBound =
             typeVarSubstitutor.substituteWithoutCopyingTypeArguments(
-                map, capTypeVar.getUpperBound());
+                map, substituteIfNonEmpty(instantiatedMap, capTypeVar.getUpperBound()));
         AnnotatedTypeMirror lowerBound =
             typeVarSubstitutor.substituteWithoutCopyingTypeArguments(
-                map, capTypeVar.getLowerBound());
+                map, substituteIfNonEmpty(instantiatedMap, capTypeVar.getLowerBound()));
         capTypeVar.setUpperBound(upperBound);
         capTypeVar.setLowerBound(lowerBound);
+        // The Java type of the fresh type variable has the bounds that createFreshTypeVariable
+        // gave it, which still mention the type variables of `variables`.  Give it the substituted
+        // bounds too, because the subtype and assignability checks of ProperType compare Java
+        // types.
+        TypesUtils.setFreshTypeVariableBounds(
+            capTypeVar.getUnderlyingType(),
+            upperBound.getUnderlyingType(),
+            lowerBound.getUnderlyingType(),
+            context.env);
         subs = capTypeVar;
       } else {
-        subs = typeVarSubstitutor.substituteWithoutCopyingTypeArguments(map, type);
+        subs =
+            typeVarSubstitutor.substituteWithoutCopyingTypeArguments(
+                map, substituteIfNonEmpty(instantiatedMap, type));
       }
       subsTypeArgs.add(new ProperType(subs, context));
     }
     return subsTypeArgs;
+  }
+
+  /**
+   * Returns a copy of {@code type} in which each use of a type variable in {@code map} is replaced
+   * by its value in {@code map}, with the primary annotations of the use applied; or {@code type}
+   * itself if {@code map} is empty.
+   *
+   * @param map a map from type variables to their replacements
+   * @param type a type
+   * @return {@code type} with the type variables in {@code map} replaced, or {@code type} itself
+   */
+  private AnnotatedTypeMirror substituteIfNonEmpty(
+      Map<TypeVariable, AnnotatedTypeMirror> map, AnnotatedTypeMirror type) {
+    return map.isEmpty() ? type : typeFactory.getTypeVarSubstitutor().substitute(map, type);
   }
 }

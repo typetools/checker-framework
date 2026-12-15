@@ -31,6 +31,7 @@ import org.checkerframework.framework.type.AnnotatedTypeParameterBounds;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.typeinference8.constraint.ConstraintSet;
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext;
+import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext.ReplacedTypes;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TypesUtils;
 
@@ -67,7 +68,24 @@ public abstract class AbstractType {
   protected final AnnotatedTypeFactory typeFactory;
 
   /**
-   * True if the annotations on this type should be ignored.
+   * True if the primary annotations of this type should be ignored during inference, because they
+   * do not constrain any inference variable's annotations. For a type variable or a wildcard, the
+   * primary annotations of its bounds are also ignored. It does not include annotations nested in
+   * this type, such as those of its type arguments or its component type.
+   *
+   * <p>For example, this field is true for a bound that {@link UseOfVariable#addBound} creates from
+   * a use of an inference variable that has a primary annotation, such as {@code @Nullable T}. That
+   * annotation overrides {@code T}'s, so the constraint {@code @Nullable T <: @Nullable String}
+   * relates only the Java types of {@code T} and {@code String}. This field is also true for a type
+   * derived from such a bound.
+   *
+   * <p>A proper {@code EQUAL} bound whose field is true, such as {@code T = @NonNull U} from the
+   * constraint {@code @NonNull T = @NonNull U}, can become a variable's instantiation. It then
+   * gives only the variable's Java type; its annotations come from the variable's other bounds (see
+   * {@link
+   * org.checkerframework.framework.util.typeinference8.util.Resolution#resolveIgnoredAnnotations}).
+   * A position where applying instantiations put such an instantiation is an ignored position; see
+   * {@link ProperType#getOrigin}.
    *
    * <p>This field applies to every qualifier hierarchy at once, even when it was set because of a
    * primary annotation that appears in only some of the hierarchies. TODO: Make this per-hierarchy,
@@ -177,13 +195,23 @@ public abstract class AbstractType {
   public abstract Collection<Variable> getInferenceVariables();
 
   /**
-   * Returns a new type that is the same as this one except the variables in {@code instantiations}
-   * have been replaced by their instantiation.
+   * Returns this type with each use of an inference variable that has an instantiation replaced by
+   * that instantiation (see {@link Variable#getInstantiation}). The result may be this type itself.
    *
-   * @return a new type that is the same as this one except the variables in {@code instantiations}
-   *     have been replaced by their instantiation
+   * @return this type with the instantiations of its inference variables applied
    */
   public abstract AbstractType applyInstantiations();
+
+  /**
+   * Returns the type that this type was made from by applying instantiations, if this is a proper
+   * type made that way and at least one of those instantiations ignores annotations; otherwise,
+   * null. See {@link ProperType#getOrigin}.
+   *
+   * @return the type that this type was made from, or null
+   */
+  @Nullable InferenceType getOrigin() {
+    return null;
+  }
 
   /**
    * Returns true if this type is java.lang.Object.
@@ -194,8 +222,8 @@ public abstract class AbstractType {
 
   /**
    * Assuming the type is a declared type, this method returns the upper bounds of its type
-   * parameters. (A type parameter of a declared type, can't refer to any type being inferred, so
-   * they are proper types.)
+   * parameters. (A type parameter of a declared type can't refer to any type being inferred, so the
+   * bounds are proper types.)
    *
    * <p>This implementation always returns a list. The return type is {@code @Nullable} only because
    * {@link UseOfVariable#getTypeParameterBounds()} returns null.
@@ -208,7 +236,7 @@ public abstract class AbstractType {
     List<AnnotatedTypeParameterBounds> typeVars =
         typeFactory.typeVariablesFromUse((AnnotatedDeclaredType) getAnnotatedType(), typeelem);
     for (AnnotatedTypeParameterBounds bound : typeVars) {
-      bounds.add(new ProperType(bound.getUpperBound(), context, ignoreAnnotations));
+      bounds.add(new ProperType(bound.getUpperBound(), context, false));
     }
     return bounds;
   }
@@ -226,11 +254,11 @@ public abstract class AbstractType {
   }
 
   /**
-   * If {@code superType} is a super type of this type, then this method returns the super type of
-   * this type that is the same class as {@code superType}. Otherwise, it returns null
+   * If {@code superType} is a supertype of this type, then this method returns the supertype of
+   * this type that is the same class as {@code superType}. Otherwise, it returns null.
    *
-   * @param superType a type, need not be a super type of this type
-   * @return super type of this type that is the same class as {@code superType} or null if one
+   * @param superType a type; need not be a supertype of this type
+   * @return supertype of this type that is the same class as {@code superType}, or null if one
    *     doesn't exist
    */
   public @Nullable AbstractType asSuper(TypeMirror superType) {
@@ -276,8 +304,8 @@ public abstract class AbstractType {
    * If this {@link AbstractType} is a functional interface type, then its function type is
    * returned. Otherwise, returns null.
    *
-   * @return this {@link AbstractType} is a functional interface type, then its function type is
-   *     returned; otherwise, returns null
+   * @return the function type of this {@link AbstractType} if it is a functional interface type;
+   *     otherwise, null
    */
   @Nullable AnnotatedExecutableType getFunctionType() {
     if (functionType == null && TypesUtils.isFunctionalInterface(getJavaType(), context.env)) {
@@ -351,7 +379,7 @@ public abstract class AbstractType {
       if (returnType.getKind() == TypeKind.VOID || returnType.getKind() == TypeKind.NONE) {
         return null;
       }
-      return create(returnType, ignoreAnnotations);
+      return create(returnType, false);
     } else {
       return null;
     }
@@ -361,9 +389,9 @@ public abstract class AbstractType {
    * If this type is a functional interface, then this method returns the parameter types of the
    * function type of that functional interface. Otherwise, it returns null.
    *
-   * <p>Each call returns a new list, which the caller may modify.
+   * <p>Each call returns a new list, which the caller can modify.
    *
-   * @return the parameter types of the function type of this type or null if no function type
+   * @return the parameter types of the function type of this type, or null if no function type
    *     exists
    */
   public @Nullable List<AbstractType> getFunctionTypeParameterTypes() {
@@ -372,7 +400,7 @@ public abstract class AbstractType {
       assert functionType != null : "@AssumeAssertion(nullness): this is a functional interface";
       List<AbstractType> params = new ArrayList<>();
       for (AnnotatedTypeMirror param : functionType.getParameterTypes()) {
-        params.add(create(param, ignoreAnnotations));
+        params.add(create(param, false));
       }
       return params;
     } else {
@@ -381,9 +409,9 @@ public abstract class AbstractType {
   }
 
   /**
-   * Make {@code type} ground, which is basically changing any wildcards to their bounds. <a
+   * Makes {@code type} ground, which basically changes any wildcards to their bounds. See <a
    * href="https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27.3">JLS section
-   * 15.27.3</a>
+   * 15.27.3</a>.
    *
    * <p>This method implements the non-wildcard parameterization of <a
    * href="https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.9">JLS section
@@ -480,10 +508,10 @@ public abstract class AbstractType {
   }
 
   /**
-   * Returns the most specific array type that is a super type of this type or null if one doesn't
+   * Returns the most specific array type that is a supertype of this type, or null if one doesn't
    * exist.
    *
-   * @return the most specific array type that is a super type of this type or null if one doesn't
+   * @return the most specific array type that is a supertype of this type, or null if one doesn't
    *     exist
    */
   public @Nullable AbstractType getMostSpecificArrayType() {
@@ -501,7 +529,7 @@ public abstract class AbstractType {
   }
 
   /**
-   * Returns the most specific array type, that is the first super type of {@code type} that is an
+   * Returns the most specific array type, that is, the first supertype of {@code type} that is an
    * array.
    *
    * @param type annotated type mirror
@@ -534,30 +562,28 @@ public abstract class AbstractType {
   }
 
   /**
-   * Returns assuming type is an intersection type, this method returns the bounds in this type.
+   * Assuming this type is an intersection type, returns the bounds in this type.
    *
-   * @return assuming type is an intersection type, this method returns the bounds in this type
+   * @return the bounds in this type, assuming it is an intersection type
    */
   public List<AbstractType> getIntersectionBounds() {
     return create(getAnnotatedType().directSupertypes(), ignoreAnnotations);
   }
 
   /**
-   * Returns assuming this type is a type variable, this method returns the upper bound of this
-   * type.
+   * Assuming this type is a type variable, returns the upper bound of this type.
    *
-   * @return assuming this type is a type variable, this method returns the upper bound of this type
+   * @return the upper bound of this type, assuming it is a type variable
    */
   public AbstractType getTypeVarUpperBound() {
     return create(((AnnotatedTypeVariable) getAnnotatedType()).getUpperBound(), ignoreAnnotations);
   }
 
   /**
-   * Returns assuming this type is a type variable that has a lower bound, this method returns the
-   * lower bound of this type.
+   * Assuming this type is a type variable that has a lower bound, returns the lower bound of this
+   * type.
    *
-   * @return assuming this type is a type variable that has a lower bound, this method returns the
-   *     lower bound of this type
+   * @return the lower bound of this type, assuming it is a type variable that has a lower bound
    */
   public AbstractType getTypeVarLowerBound() {
     return create(((AnnotatedTypeVariable) getAnnotatedType()).getLowerBound(), ignoreAnnotations);
@@ -584,11 +610,11 @@ public abstract class AbstractType {
   }
 
   /**
-   * Returns this type's type arguments or null if this type isn't a declared type. For an inner
+   * Returns this type's type arguments, or null if this type isn't a declared type. For an inner
    * class type such as {@code Outer<String>.Inner}, the result does not include the type arguments
    * of the enclosing type; use {@link #getEnclosingType} to reach those.
    *
-   * @return this type's type arguments or null if this type isn't a declared type
+   * @return this type's type arguments, or null if this type isn't a declared type
    */
   public @Nullable List<AbstractType> getTypeArguments() {
     AnnotatedTypeMirror atm = getAnnotatedType();
@@ -596,7 +622,7 @@ public abstract class AbstractType {
       if (annotatedDeclaredType.isUnderlyingTypeRaw()) {
         return Collections.emptyList();
       }
-      return create(annotatedDeclaredType.getTypeArguments(), ignoreAnnotations);
+      return create(annotatedDeclaredType.getTypeArguments(), false);
     } else {
       return null;
     }
@@ -607,7 +633,7 @@ public abstract class AbstractType {
    * nested class type has no enclosing type, in the sense of JLS 4.5.)
    *
    * <p>The type arguments of an inner class type do not include those of its enclosing type, so a
-   * client that reasons about all the type arguments that a type mentions -- as JLS 18.2.3 and
+   * client that reasons about all the type arguments that a type contains -- as JLS 18.2.3 and
    * 18.2.4 do -- must recurse through this method as well as through {@link #getTypeArguments}.
    *
    * @return this type's enclosing type, or null if this type is not an inner class type
@@ -617,7 +643,7 @@ public abstract class AbstractType {
     if (atm instanceof AnnotatedDeclaredType annotatedDeclaredType) {
       AnnotatedDeclaredType enclosing = annotatedDeclaredType.getEnclosingType();
       if (enclosing != null) {
-        return create(enclosing, ignoreAnnotations);
+        return create(enclosing, false);
       }
     }
     return null;
@@ -680,7 +706,7 @@ public abstract class AbstractType {
   }
 
   /**
-   * Returns new type whose Java type is the erasure of this type.
+   * Returns a new type whose Java type is the erasure of this type.
    *
    * @return a new type whose Java type is the erasure of this type
    */
@@ -689,14 +715,13 @@ public abstract class AbstractType {
   }
 
   /**
-   * Returns the array component type of this type or null if one does not exist.
+   * Returns the array component type of this type, or null if one does not exist.
    *
-   * @return the array component type of this type or null if one does not exist
+   * @return the array component type of this type, or null if one does not exist
    */
-  public final @Nullable AbstractType getComponentType() {
+  public @Nullable AbstractType getComponentType() {
     if (getJavaType().getKind() == TypeKind.ARRAY) {
-      return create(
-          ((AnnotatedArrayType) getAnnotatedType()).getComponentType(), ignoreAnnotations);
+      return create(((AnnotatedArrayType) getAnnotatedType()).getComponentType(), false);
     } else {
       return null;
     }
@@ -710,22 +735,25 @@ public abstract class AbstractType {
   public abstract Set<AbstractQualifier> getQualifiers();
 
   /**
-   * Checks whether the annotations of {@code this} are a subtype of those of {@code superType},
-   * assuming that their underlying Java types have already been found to be in the required
-   * relationship. If either type is marked as having annotations that should be ignored, then the
-   * annotations are not compared.
+   * Returns {@link ConstraintSet#TRUE} if the annotations of {@code this} are a subtype of those of
+   * {@code superType}, except at positions where either type's annotations are ignored (see {@link
+   * IgnoredAnnotations#replaceIgnoredForSubtype}); otherwise, returns {@link
+   * ConstraintSet#TRUE_ANNO_FAIL}.
    *
-   * @param superType the potential supertype
-   * @return {@link ConstraintSet#TRUE} if the annotations are ignored or if the annotations of
-   *     {@code this} are a subtype of those of {@code superType}; otherwise {@link
-   *     ConstraintSet#TRUE_ANNO_FAIL}
+   * @param superType the potential supertype; the Java type of {@code this} must be a subtype of,
+   *     or assignable to, that of {@code superType}
+   * @return {@link ConstraintSet#TRUE} if the non-ignored annotations of {@code this} are a subtype
+   *     of those of {@code superType}; otherwise {@link ConstraintSet#TRUE_ANNO_FAIL}
    */
   protected final ConstraintSet checkAnnotationSubtype(ProperType superType) {
-    if (ignoreAnnotations || superType.ignoreAnnotations) {
+    if (IgnoredAnnotations.noAnnotationsToCompare(this, superType)) {
       return ConstraintSet.TRUE;
     }
-    AnnotatedTypeMirror subATM = getAnnotatedType();
-    AnnotatedTypeMirror superATM = superType.getAnnotatedType();
+    ReplacedTypes compared =
+        IgnoredAnnotations.replaceIgnoredForSubtype(
+            this, superType, typeFactory.getQualifierHierarchy(), context.modelTypes);
+    AnnotatedTypeMirror subATM = compared.type1();
+    AnnotatedTypeMirror superATM = compared.type2();
     if (typeFactory.getTypeHierarchy().isSubtype(subATM, superATM)) {
       return ConstraintSet.TRUE;
     } else {

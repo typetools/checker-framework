@@ -16,7 +16,7 @@ public class ArrayAccess extends JavaExpression {
   protected final JavaExpression index;
 
   /**
-   * Create a new ArrayAccess.
+   * Creates a new ArrayAccess.
    *
    * @param type the type of the array access
    * @param array the array being accessed
@@ -114,7 +114,7 @@ public class ArrayAccess extends JavaExpression {
   @Override
   public String toString() {
     StringBuilder result = new StringBuilder();
-    result.append(array.toString());
+    result.append(array.toStringAsPostfixOperand());
     result.append('[');
     result.append(index.toString());
     result.append(']');

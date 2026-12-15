@@ -160,12 +160,12 @@ public final class ElementUtils {
    * Returns the "parent" package element for the given package element. For package "A.B" it gives
    * "A". For package "A" it gives the default package. For the default package it returns null.
    *
-   * <p>Note that packages are not enclosed within each other, we have to manually climb the
+   * <p>Note that packages are not enclosed within each other; we have to manually climb the
    * namespaces. Calling "enclosingPackage" on a package element returns the package element itself
    * again.
    *
    * @param elem the package to start from
-   * @param elements the element
+   * @param elements the element utilities
    * @return the parent package element or {@code null}
    */
   public static @Nullable PackageElement parentPackage(PackageElement elem, Elements elements) {
@@ -184,8 +184,8 @@ public final class ElementUtils {
   }
 
   /**
-   * Returns true if the element is a static element: whether it is a static field, static method,
-   * or static class.
+   * Returns true if the element is a static element: a static field, static method, or static
+   * class.
    *
    * @return true if element is static
    */
@@ -203,14 +203,15 @@ public final class ElementUtils {
   }
 
   /**
-   * Returns true if the element is a effectively final element.
+   * Returns true if the element is an effectively final element. A parameter of an abstract or
+   * native method is effectively final, because the method has no body that could reassign it.
    *
    * @return true if the element is effectively final
    */
   public static boolean isEffectivelyFinal(Element element) {
     Symbol sym = (Symbol) element;
     if (sym.getEnclosingElement().getKind() == ElementKind.METHOD
-        && (sym.getEnclosingElement().flags() & Flags.ABSTRACT) != 0) {
+        && (sym.getEnclosingElement().flags() & (Flags.ABSTRACT | Flags.NATIVE)) != 0) {
       return true;
     }
     return (sym.flags() & (Flags.FINAL | Flags.EFFECTIVELY_FINAL)) != 0;
@@ -357,7 +358,7 @@ public final class ElementUtils {
   }
 
   /**
-   * Check if the element is an element for 'java.lang.Object'
+   * Returns true if the element is an element for 'java.lang.Object'.
    *
    * @param element the type element
    * @return true iff the element is java.lang.Object element
@@ -367,7 +368,7 @@ public final class ElementUtils {
   }
 
   /**
-   * Check if the element is an element for 'java.lang.String'
+   * Returns true if the element is an element for 'java.lang.String'.
    *
    * @param element the type element
    * @return true iff the element is java.lang.String element
@@ -427,7 +428,7 @@ public final class ElementUtils {
   }
 
   /**
-   * Returns true if the element is declared in ByteCode. Always return false if elt is a package.
+   * Returns true if the element is declared in ByteCode. Always returns false if elt is a package.
    *
    * @param elt some element
    * @return true if the element is declared in ByteCode
@@ -565,8 +566,8 @@ public final class ElementUtils {
   }
 
   /**
-   * Does the given element need a receiver for accesses? For example, an access to a local variable
-   * does not require a receiver.
+   * Returns true if the given element needs a receiver for accesses. For example, an access to a
+   * local variable does not require a receiver.
    *
    * @param element the element to test
    * @return true if the element requires a receiver for accesses
@@ -593,7 +594,7 @@ public final class ElementUtils {
   }
 
   /**
-   * Returns a type's superclass, or null if it does not have a superclass (it is object or an
+   * Returns a type's superclass, or null if it does not have a superclass (it is Object or an
    * interface, or the superclass is not on the classpath).
    *
    * @param typeElt a type element
@@ -617,8 +618,8 @@ public final class ElementUtils {
   }
 
   /**
-   * Determine all type elements for the supertypes of the given type element. This is the
-   * transitive closure of the extends and implements clauses.
+   * Returns all type elements for the supertypes of the given type element. This is the transitive
+   * closure of the extends and implements clauses.
    *
    * <p>TODO: can we learn from the implementation of
    * com.sun.tools.javac.model.JavacElements.getAllMembers(TypeElement)?
@@ -672,7 +673,7 @@ public final class ElementUtils {
   }
 
   /**
-   * Determine all type elements for the direct supertypes of the given type element. This is the
+   * Returns all type elements for the direct supertypes of the given type element. This is the
    * union of the extends and implements clauses.
    *
    * @param type the type whose supertypes to return
@@ -802,10 +803,11 @@ public final class ElementUtils {
   }
 
   /**
-   * Is the given element kind a type, i.e., a class, enum, interface, or annotation type.
+   * Returns true if the given element is a type, i.e., a class, enum, interface, or annotation
+   * type.
    *
    * @param element the element to test
-   * @return true, iff the given kind is a class kind
+   * @return true iff the kind of the given element is a type kind
    */
   public static boolean isTypeElement(Element element) {
     return typeElementKinds().contains(element.getKind());
@@ -826,10 +828,12 @@ public final class ElementUtils {
       EnumSet.of(
           ElementKind.LOCAL_VARIABLE,
           ElementKind.RESOURCE_VARIABLE,
-          ElementKind.EXCEPTION_PARAMETER);
+          ElementKind.EXCEPTION_PARAMETER,
+          ElementKind.BINDING_VARIABLE);
 
   /**
-   * Returns true if the element is a local variable.
+   * Returns true if the element is a local variable. This method treats resource variables,
+   * exception parameters, and binding variables as local variables.
    *
    * @param elt the element to test
    * @return true if the argument is a local variable
@@ -900,7 +904,7 @@ public final class ElementUtils {
   }
 
   /**
-   * Check that a method Element matches a signature.
+   * Returns true if a method Element matches a signature.
    *
    * <p>Note: Matching the receiver type must be done elsewhere as the Element receiver type is only
    * populated when annotated.
@@ -950,7 +954,7 @@ public final class ElementUtils {
   }
 
   /**
-   * Given an annotation name, return true if the element has the annotation of that name.
+   * Given an annotation name, returns true if the element has the annotation of that name.
    *
    * <p>It is more efficient to use {@code Element#getAnnotation(Class)}, but note that both methods
    * ignore types from annotation files, such as stub or ajava files.
@@ -1009,7 +1013,7 @@ public final class ElementUtils {
    *
    * <p>This is compile-time resolution (JLS 15.12.3). It resolves overloading, not overriding. The
    * result is the most specific declaration among {@code receiverType} and its supertypes, but at
-   * run time the call may dispatch to an overriding method in a subtype of {@code receiverType}.
+   * run time the call might dispatch to an overriding method in a subtype of {@code receiverType}.
    *
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
@@ -1138,7 +1142,7 @@ public final class ElementUtils {
   }
 
   /**
-   * Check if the given element is a compact canonical record constructor.
+   * Returns true if the given element is a compact canonical record constructor.
    *
    * @param elt the element to check
    * @return true if the element is a compact canonical constructor of a record
@@ -1151,7 +1155,7 @@ public final class ElementUtils {
   /**
    * Returns true iff the given element is a resource variable.
    *
-   * @param elt an element; may be null, in which case this method always returns false
+   * @param elt an element; might be null, in which case this method always returns false
    * @return true iff the given element represents a resource variable
    */
   public static boolean isResourceVariable(@Nullable Element elt) {

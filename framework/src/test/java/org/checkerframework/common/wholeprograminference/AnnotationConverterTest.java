@@ -44,7 +44,7 @@ public class AnnotationConverterTest {
 
   /**
    * The compilation unit that the tests analyze. {@code MyAnno} declares an element of every type
-   * that an annotation element may have, and {@code Annotated} is annotated with every element
+   * that an annotation element can have, and {@code Annotated} is annotated with every element
    * whose value {@link AnnotationConverter} can convert in both directions.
    */
   private static final String SOURCE =
@@ -110,29 +110,28 @@ public class AnnotationConverterTest {
   /** Tests {@link AnnotationConverter#getAnnotationFieldType} for every kind of element. */
   @Test
   public void getAnnotationFieldType() {
-    withProcessingEnvironment(
-        env -> {
-          Map<String, ExecutableElement> elements = annotationElements(env, "testpkg.MyAnno");
-          assertFieldType("boolean", elements, "booleanElement");
-          assertFieldType("byte", elements, "byteElement");
-          assertFieldType("char", elements, "charElement");
-          assertFieldType("double", elements, "doubleElement");
-          assertFieldType("float", elements, "floatElement");
-          assertFieldType("int", elements, "intElement");
-          assertFieldType("long", elements, "longElement");
-          assertFieldType("short", elements, "shortElement");
-          assertFieldType("String", elements, "stringElement");
-          assertFieldType("Class", elements, "classElement");
-          assertFieldType("enum testpkg.MyEnum", elements, "enumElement");
-          assertFieldType("enum java.lang.annotation.RetentionPolicy", elements, "policyElement");
-          assertFieldType("String[]", elements, "stringArrayElement");
-          assertFieldType("int[]", elements, "intArrayElement");
-          assertFieldType("enum testpkg.MyEnum[]", elements, "enumArrayElement");
-          assertFieldType(
-              "enum java.lang.annotation.RetentionPolicy[]", elements, "policyArrayElement");
-          assertFieldType("annotation-field testpkg.MyNested", elements, "nestedElement");
-          assertFieldType("annotation-field testpkg.MyNested[]", elements, "nestedArrayElement");
-        });
+    withProcessingEnvironment(env -> {
+      Map<String, ExecutableElement> elements = annotationElements(env, "testpkg.MyAnno");
+      assertFieldType("boolean", elements, "booleanElement");
+      assertFieldType("byte", elements, "byteElement");
+      assertFieldType("char", elements, "charElement");
+      assertFieldType("double", elements, "doubleElement");
+      assertFieldType("float", elements, "floatElement");
+      assertFieldType("int", elements, "intElement");
+      assertFieldType("long", elements, "longElement");
+      assertFieldType("short", elements, "shortElement");
+      assertFieldType("String", elements, "stringElement");
+      assertFieldType("Class", elements, "classElement");
+      assertFieldType("enum testpkg.MyEnum", elements, "enumElement");
+      assertFieldType("enum java.lang.annotation.RetentionPolicy", elements, "policyElement");
+      assertFieldType("String[]", elements, "stringArrayElement");
+      assertFieldType("int[]", elements, "intArrayElement");
+      assertFieldType("enum testpkg.MyEnum[]", elements, "enumArrayElement");
+      assertFieldType(
+          "enum java.lang.annotation.RetentionPolicy[]", elements, "policyArrayElement");
+      assertFieldType("annotation-field testpkg.MyNested", elements, "nestedElement");
+      assertFieldType("annotation-field testpkg.MyNested[]", elements, "nestedArrayElement");
+    });
   }
 
   /**
@@ -141,17 +140,16 @@ public class AnnotationConverterTest {
    */
   @Test
   public void typeMirrorToAnnotationFieldTypeOfUnexpectedType() {
-    withProcessingEnvironment(
-        env -> {
-          TypeMirror voidType = env.getTypeUtils().getNoType(TypeKind.VOID);
-          try {
-            AnnotationConverter.typeMirrorToAnnotationFieldType(voidType);
-            Assert.fail("No exception for " + voidType);
-          } catch (BugInCF e) {
-            Assert.assertTrue(
-                e.getMessage(), e.getMessage().contains("typeMirrorToAnnotationFieldType"));
-          }
-        });
+    withProcessingEnvironment(env -> {
+      TypeMirror voidType = env.getTypeUtils().getNoType(TypeKind.VOID);
+      try {
+        AnnotationConverter.typeMirrorToAnnotationFieldType(voidType);
+        Assert.fail("No exception for " + voidType);
+      } catch (BugInCF e) {
+        Assert.assertTrue(
+            e.getMessage(), e.getMessage().contains("typeMirrorToAnnotationFieldType"));
+      }
+    });
   }
 
   /**
@@ -161,19 +159,16 @@ public class AnnotationConverterTest {
    */
   @Test
   public void annotationRoundTrip() {
-    withProcessingEnvironment(
-        env -> {
-          TypeElement annotated = env.getElementUtils().getTypeElement("testpkg.Annotated");
-          Assert.assertNotNull("no element for testpkg.Annotated", annotated);
-          Assert.assertEquals(1, annotated.getAnnotationMirrors().size());
-          AnnotationMirror am = annotated.getAnnotationMirrors().get(0);
-          Annotation anno = AnnotationConverter.annotationMirrorToAnnotation(am);
-          AnnotationMirror roundTripped =
-              AnnotationConverter.annotationToAnnotationMirror(anno, env);
-          Assert.assertTrue(
-              "expected " + am + " but got " + roundTripped,
-              AnnotationUtils.areSame(am, roundTripped));
-        });
+    withProcessingEnvironment(env -> {
+      TypeElement annotated = env.getElementUtils().getTypeElement("testpkg.Annotated");
+      Assert.assertNotNull("no element for testpkg.Annotated", annotated);
+      Assert.assertEquals(1, annotated.getAnnotationMirrors().size());
+      AnnotationMirror am = annotated.getAnnotationMirrors().get(0);
+      Annotation anno = AnnotationConverter.annotationMirrorToAnnotation(am);
+      AnnotationMirror roundTripped = AnnotationConverter.annotationToAnnotationMirror(anno, env);
+      Assert.assertTrue(
+          "expected " + am + " but got " + roundTripped, AnnotationUtils.areSame(am, roundTripped));
+    });
   }
 
   /**
@@ -181,76 +176,75 @@ public class AnnotationConverterTest {
    */
   @Test
   public void addFieldToAnnotationBuilderForEveryType() {
-    withProcessingEnvironment(
-        env -> {
-          VariableElement enumA = enumConstant(env, "testpkg.MyEnum", "A");
-          VariableElement enumB = enumConstant(env, "testpkg.MyEnum", "B");
-          TypeMirror stringType = typeElement(env, "java.lang.String").asType();
-          AnnotationMirror nested =
-              new AnnotationBuilder(env, "testpkg.MyNested").setValue("value", 12).build();
-          Annotation sceneNested = AnnotationConverter.annotationMirrorToAnnotation(nested);
+    withProcessingEnvironment(env -> {
+      VariableElement enumA = enumConstant(env, "testpkg.MyEnum", "A");
+      VariableElement enumB = enumConstant(env, "testpkg.MyEnum", "B");
+      TypeMirror stringType = typeElement(env, "java.lang.String").asType();
+      AnnotationMirror nested =
+          new AnnotationBuilder(env, "testpkg.MyNested").setValue("value", 12).build();
+      Annotation sceneNested = AnnotationConverter.annotationMirrorToAnnotation(nested);
 
-          // One value per branch, in the order in which addFieldToAnnotationBuilder tests them.
-          // List
-          assertFieldValue(env, "{\"a\", \"b\"}", "stringArrayElement", Arrays.asList("a", "b"));
-          // String
-          assertFieldValue(env, "\"seven\"", "stringElement", "seven");
-          // Integer
-          assertFieldValue(env, "4", "intElement", 4);
-          // Float
-          assertFieldValue(env, "3.0", "floatElement", 3.0f);
-          // Long
-          assertFieldValue(env, "5", "longElement", 5L);
-          // Boolean
-          assertFieldValue(env, "true", "booleanElement", true);
-          // Character
-          assertFieldValue(env, "'c'", "charElement", 'c');
-          // Class
-          assertFieldValue(env, "java.lang.String.class", "classElement", String.class);
-          // Double
-          assertFieldValue(env, "2.0", "doubleElement", 2.0);
-          // Enum
-          assertFieldValue(
-              env,
-              "java.lang.annotation.RetentionPolicy.RUNTIME",
-              "policyElement",
-              RetentionPolicy.RUNTIME);
-          // Enum[]
-          assertFieldValue(
-              env,
-              "{java.lang.annotation.RetentionPolicy.RUNTIME,"
-                  + " java.lang.annotation.RetentionPolicy.SOURCE}",
-              "policyArrayElement",
-              new RetentionPolicy[] {RetentionPolicy.RUNTIME, RetentionPolicy.SOURCE});
-          // AnnotationMirror
-          assertFieldValue(env, "@testpkg.MyNested(12)", "nestedElement", nested);
-          // Object[]
-          assertFieldValue(env, "{10, 11}", "intArrayElement", new Integer[] {10, 11});
-          // TypeMirror
-          assertFieldValue(env, "java.lang.String.class", "classElement", stringType);
-          // Short
-          assertFieldValue(env, "6", "shortElement", (short) 6);
-          // Byte
-          assertFieldValue(env, "1", "byteElement", (byte) 1);
-          // Annotation
-          assertFieldValue(env, "@testpkg.MyNested(12)", "nestedElement", sceneNested);
-          // A List of Annotation, which the List branch handles.
-          assertFieldValue(
-              env,
-              "{@testpkg.MyNested(12), @testpkg.MyNested(12)}",
-              "nestedArrayElement",
-              Arrays.asList(sceneNested, sceneNested));
-          // VariableElement
-          assertFieldValue(env, "testpkg.MyEnum.A", "enumElement", enumA);
-          // The VariableElement[] branch is unreachable, because a VariableElement[] is an
-          // Object[] and the Object[] branch precedes it.  This assertion shows that the Object[]
-          // branch handles a VariableElement[] correctly anyway.
-          assertFieldValue(
-              env,
-              "{testpkg.MyEnum.A, testpkg.MyEnum.B}",
-              "enumArrayElement",
-              new VariableElement[] {enumA, enumB});
-        });
+      // One value per branch, in the order in which addFieldToAnnotationBuilder tests them.
+      // List
+      assertFieldValue(env, "{\"a\", \"b\"}", "stringArrayElement", Arrays.asList("a", "b"));
+      // String
+      assertFieldValue(env, "\"seven\"", "stringElement", "seven");
+      // Integer
+      assertFieldValue(env, "4", "intElement", 4);
+      // Float
+      assertFieldValue(env, "3.0", "floatElement", 3.0f);
+      // Long
+      assertFieldValue(env, "5", "longElement", 5L);
+      // Boolean
+      assertFieldValue(env, "true", "booleanElement", true);
+      // Character
+      assertFieldValue(env, "'c'", "charElement", 'c');
+      // Class
+      assertFieldValue(env, "java.lang.String.class", "classElement", String.class);
+      // Double
+      assertFieldValue(env, "2.0", "doubleElement", 2.0);
+      // Enum
+      assertFieldValue(
+          env,
+          "java.lang.annotation.RetentionPolicy.RUNTIME",
+          "policyElement",
+          RetentionPolicy.RUNTIME);
+      // Enum[]
+      assertFieldValue(
+          env,
+          "{java.lang.annotation.RetentionPolicy.RUNTIME,"
+              + " java.lang.annotation.RetentionPolicy.SOURCE}",
+          "policyArrayElement",
+          new RetentionPolicy[] {RetentionPolicy.RUNTIME, RetentionPolicy.SOURCE});
+      // AnnotationMirror
+      assertFieldValue(env, "@testpkg.MyNested(12)", "nestedElement", nested);
+      // Object[]
+      assertFieldValue(env, "{10, 11}", "intArrayElement", new Integer[] {10, 11});
+      // TypeMirror
+      assertFieldValue(env, "java.lang.String.class", "classElement", stringType);
+      // Short
+      assertFieldValue(env, "6", "shortElement", (short) 6);
+      // Byte
+      assertFieldValue(env, "1", "byteElement", (byte) 1);
+      // Annotation
+      assertFieldValue(env, "@testpkg.MyNested(12)", "nestedElement", sceneNested);
+      // A List of Annotation, which the List branch handles.
+      assertFieldValue(
+          env,
+          "{@testpkg.MyNested(12), @testpkg.MyNested(12)}",
+          "nestedArrayElement",
+          Arrays.asList(sceneNested, sceneNested));
+      // VariableElement
+      assertFieldValue(env, "testpkg.MyEnum.A", "enumElement", enumA);
+      // The VariableElement[] branch is unreachable, because a VariableElement[] is an
+      // Object[] and the Object[] branch precedes it.  This assertion shows that the Object[]
+      // branch handles a VariableElement[] correctly anyway.
+      assertFieldValue(
+          env,
+          "{testpkg.MyEnum.A, testpkg.MyEnum.B}",
+          "enumArrayElement",
+          new VariableElement[] {enumA, enumB});
+    });
   }
 
   /**
@@ -260,17 +254,16 @@ public class AnnotationConverterTest {
    */
   @Test
   public void addFieldToAnnotationBuilderForUnhandledType() {
-    withProcessingEnvironment(
-        env -> {
-          AnnotationBuilder builder = new AnnotationBuilder(env, "testpkg.MyAnno");
-          try {
-            AnnotationConverter.addFieldToAnnotationBuilder(
-                "byteElement", new StringBuilder("1"), builder, env);
-            Assert.fail("No exception for a StringBuilder value");
-          } catch (BugInCF e) {
-            Assert.assertTrue(e.getMessage(), e.getMessage().contains("Unrecognized type"));
-          }
-        });
+    withProcessingEnvironment(env -> {
+      AnnotationBuilder builder = new AnnotationBuilder(env, "testpkg.MyAnno");
+      try {
+        AnnotationConverter.addFieldToAnnotationBuilder(
+            "byteElement", new StringBuilder("1"), builder, env);
+        Assert.fail("No exception for a StringBuilder value");
+      } catch (BugInCF e) {
+        Assert.assertTrue(e.getMessage(), e.getMessage().contains("Unrecognized type"));
+      }
+    });
   }
 
   /**
@@ -282,24 +275,23 @@ public class AnnotationConverterTest {
    */
   @Test
   public void sourceIsComputedOnlyOnDemand() {
-    withProcessingEnvironment(
-        env -> {
-          CountingAnnotationMirror am = new CountingAnnotationMirror(theAnnotationMirror(env));
-          Annotation converted = AnnotationConverter.annotationMirrorToAnnotation(am);
-          AnnotationDef def = converted.def();
-          Assert.assertNull(
-              "annotationMirrorToAnnotation computed the source eagerly", computedSource(def));
-          Assert.assertEquals(
-              "annotationMirrorToAnnotation stringified its argument", 0, am.toStringCount);
-          String source = def.getSource();
-          String secondSource = def.getSource();
-          Assert.assertTrue(source, source.startsWith("annotationMirrorToAnnotation "));
-          Assert.assertTrue(source, source.contains("java.lang.Deprecated"));
-          // Reference equality, because getSource() caches its result rather than recomputing it.
-          Assert.assertSame(source, secondSource);
-          Assert.assertSame("getSource() did not cache its result", source, computedSource(def));
-          Assert.assertEquals("getSource() stringified the AnnotationMirror", 0, am.toStringCount);
-        });
+    withProcessingEnvironment(env -> {
+      CountingAnnotationMirror am = new CountingAnnotationMirror(theAnnotationMirror(env));
+      Annotation converted = AnnotationConverter.annotationMirrorToAnnotation(am);
+      AnnotationDef def = converted.def();
+      Assert.assertNull(
+          "annotationMirrorToAnnotation computed the source eagerly", computedSource(def));
+      Assert.assertEquals(
+          "annotationMirrorToAnnotation stringified its argument", 0, am.toStringCount);
+      String source = def.getSource();
+      String secondSource = def.getSource();
+      Assert.assertTrue(source, source.startsWith("annotationMirrorToAnnotation "));
+      Assert.assertTrue(source, source.contains("java.lang.Deprecated"));
+      // Reference equality, because getSource() caches its result rather than recomputing it.
+      Assert.assertSame(source, secondSource);
+      Assert.assertSame("getSource() did not cache its result", source, computedSource(def));
+      Assert.assertEquals("getSource() stringified the AnnotationMirror", 0, am.toStringCount);
+    });
   }
 
   /**

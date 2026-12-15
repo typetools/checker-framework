@@ -26,7 +26,7 @@ import org.checkerframework.javacutil.AnnotationUtils;
  * <pre><code>
  * Map&lt;T, Object&gt; map = ...;
  * &lt;T&gt; T method(T param) {
- *   if (map.contains(param)) {
+ *   if (map.containsKey(param)) {
  *    &nbsp;@NonNull Object o = map.get(param);
  *     return param;
  *   }
@@ -40,8 +40,8 @@ import org.checkerframework.javacutil.AnnotationUtils;
  */
 public class KeyForValue extends CFAbstractValue<KeyForValue> {
   /**
-   * If the underlying type is a type variable or a wildcard, then this is the possibly-empty set of
-   * maps for which this value is a key. Otherwise, it's null.
+   * The possibly-empty set of maps for which this value is a key, or null. See {@link
+   * #getKeyForMaps} for when this set is non-null.
    */
   private final @Nullable Set<String> keyForMaps;
 
@@ -93,10 +93,15 @@ public class KeyForValue extends CFAbstractValue<KeyForValue> {
   }
 
   /**
-   * Returns the maps for which this value is a key.
+   * Returns the maps for which this value is a key. Code that reads this value uses the set only if
+   * the annotations include no {@code @KeyFor} annotation.
    *
-   * @return if the underlying type is a type variable or a wildcard, then the possibly-empty set of
-   *     maps for which this value is a key; otherwise, null
+   * <p>The public constructor makes the set non-null if and only if the underlying type is a type
+   * variable or a wildcard. Combining two values, as {@link #mostSpecific}, {@link
+   * #greatestLowerBound}, and {@link #leastUpperBound(CFAbstractValue)} do, can also make the set
+   * non-null for a value whose underlying type is not a type variable or a wildcard.
+   *
+   * @return the possibly-empty set of maps for which this value is a key, or null
    */
   public @Nullable Set<String> getKeyForMaps() {
     return keyForMaps;
@@ -119,14 +124,62 @@ public class KeyForValue extends CFAbstractValue<KeyForValue> {
       @Nullable KeyForValue other, TypeMirror upperBoundTypeMirror, boolean shouldWiden) {
     KeyForValue upperBound = super.upperBound(other, upperBoundTypeMirror, shouldWiden);
 
-    if (other == null || other.keyForMaps == null || this.keyForMaps == null) {
+    if (other == null || (other.keyForMaps == null && this.keyForMaps == null)) {
       return upperBound;
     }
-    // Lub the keyForMaps by intersecting the sets.
-    Set<String> lubKeyForMaps = new LinkedHashSet<>(this.keyForMaps);
-    lubKeyForMaps.retainAll(other.keyForMaps);
-    return new KeyForValue(
-        analysis, upperBound.getAnnotations(), upperBound.getUnderlyingType(), lubKeyForMaps);
+    KeyForAnnotatedTypeFactory atypeFactory =
+        (KeyForAnnotatedTypeFactory) analysis.getTypeFactory();
+    // A bottom value is a key for every map, so it is the identity for lub.
+    boolean thisIsBottom = this.getAnnotations().contains(atypeFactory.KEYFORBOTTOM);
+    boolean otherIsBottom = other.getAnnotations().contains(atypeFactory.KEYFORBOTTOM);
+    Set<String> lubKeyForMaps;
+    if (thisIsBottom && otherIsBottom) {
+      return upperBound;
+    } else if (thisIsBottom) {
+      lubKeyForMaps = other.allKeyForMaps();
+    } else if (otherIsBottom) {
+      lubKeyForMaps = this.allKeyForMaps();
+    } else {
+      // Lub the maps for which each operand is a key, in its annotation or in its set, by
+      // intersecting them.  An operand that has neither is a key for no map.
+      Set<String> thisAllKeyForMaps = this.allKeyForMaps();
+      Set<String> otherAllKeyForMaps = other.allKeyForMaps();
+      lubKeyForMaps = new LinkedHashSet<>();
+      if (thisAllKeyForMaps != null && otherAllKeyForMaps != null) {
+        lubKeyForMaps.addAll(thisAllKeyForMaps);
+        lubKeyForMaps.retainAll(otherAllKeyForMaps);
+      }
+    }
+    if (lubKeyForMaps == null) {
+      return upperBound;
+    }
+    // The maps in the lub's own annotation, if any, are also ones for which it is a key.
+    Set<String> lubAnnotationMaps = upperBound.allKeyForMaps();
+    if (lubAnnotationMaps != null) {
+      lubKeyForMaps.addAll(lubAnnotationMaps);
+    }
+
+    // Type-checking uses the annotation rather than the set, so refine the lub's annotation to
+    // include the maps.  If the lub has no annotation (it is an unannotated type variable), adding
+    // one might not be a refinement.  Only @UnknownKeyFor and @KeyFor are refined.
+    AnnotationMirrorSet lubAnnotations = upperBound.getAnnotations();
+    AnnotationMirror lubAnno =
+        qualHierarchy.findAnnotationInHierarchy(lubAnnotations, atypeFactory.UNKNOWNKEYFOR);
+    if (lubAnno != null
+        && !lubKeyForMaps.isEmpty()
+        && (AnnotationUtils.areSame(lubAnno, atypeFactory.UNKNOWNKEYFOR)
+            || atypeFactory.areSameByClass(lubAnno, KeyFor.class))) {
+      AnnotationMirror keyfor = atypeFactory.createKeyForAnnotationMirrorWithValue(lubKeyForMaps);
+      AnnotationMirror refinedAnno =
+          qualHierarchy.greatestLowerBoundShallow(
+              lubAnno, upperBoundTypeMirror, keyfor, upperBoundTypeMirror);
+      if (refinedAnno != null && !AnnotationUtils.areSame(refinedAnno, lubAnno)) {
+        lubAnnotations = new AnnotationMirrorSet(lubAnnotations);
+        lubAnnotations.remove(lubAnno);
+        lubAnnotations.add(refinedAnno);
+      }
+    }
+    return new KeyForValue(analysis, lubAnnotations, upperBound.getUnderlyingType(), lubKeyForMaps);
   }
 
   @Override
@@ -150,6 +203,49 @@ public class KeyForValue extends CFAbstractValue<KeyForValue> {
     }
 
     return mostSpecific.withKeyFor(this.keyForMaps, other == null ? null : other.keyForMaps);
+  }
+
+  @Override
+  public KeyForValue greatestLowerBound(@Nullable KeyForValue other) {
+    KeyForValue glb = super.greatestLowerBound(other);
+    if (other == null) {
+      return glb;
+    }
+    // If the glb is a type variable or wildcard, its primary annotation might have been dropped.
+    // If an operand has a set, then the glb might lack a @KeyFor annotation, so code that reads
+    // the glb uses its set.  In either case, the glb's set must contain the maps in each
+    // operand's @KeyFor annotation.
+    TypeKind glbKind = glb.getUnderlyingType().getKind();
+    if (glbKind != TypeKind.TYPEVAR
+        && glbKind != TypeKind.WILDCARD
+        && this.keyForMaps == null
+        && other.keyForMaps == null) {
+      return glb;
+    }
+    return glb.withKeyFor(this.allKeyForMaps(), other.allKeyForMaps());
+  }
+
+  /**
+   * Returns the maps for which this value is a key: those in {@link #keyForMaps} and those in this
+   * value's {@code @KeyFor} annotation, if any. Does not side-effect this value.
+   *
+   * @return a fresh set of the maps for which this value is a key, or null if none are known
+   */
+  private @Nullable Set<String> allKeyForMaps() {
+    KeyForAnnotatedTypeFactory atypeFactory =
+        (KeyForAnnotatedTypeFactory) analysis.getTypeFactory();
+    AnnotationMirror keyfor = atypeFactory.getAnnotationByClass(getAnnotations(), KeyFor.class);
+    if (keyfor == null) {
+      return keyForMaps == null ? null : new LinkedHashSet<>(keyForMaps);
+    }
+    Set<String> result = new LinkedHashSet<>();
+    if (keyForMaps != null) {
+      result.addAll(keyForMaps);
+    }
+    result.addAll(
+        AnnotationUtils.getElementValueArray(
+            keyfor, atypeFactory.keyForValueElement, String.class));
+    return result;
   }
 
   /**

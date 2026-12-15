@@ -67,7 +67,7 @@ public class TreeBuilder {
   /** The javac {@link Symtab} object. */
   protected final Symtab symtab;
 
-  /** The javac {@link ProcessingEnvironment} */
+  /** The javac {@link ProcessingEnvironment}. */
   protected final ProcessingEnvironment env;
 
   /**
@@ -112,9 +112,22 @@ public class TreeBuilder {
 
     Type.MethodType methodType = (Type.MethodType) iteratorMethod.asType();
     Symbol.TypeSymbol methodClass = methodType.asElement();
-    DeclaredType iteratorType = (DeclaredType) methodType.getReturnType();
-    iteratorType =
-        (DeclaredType) javacTypes.asSuper((Type) iteratorType, symtab.iteratorType.asElement());
+    // The return type of iterator() as a member of the iterable type, such as Iterator<T> for
+    // List<T>.  It need not be a declared type:  it might be a type variable, as in
+    // `class C<I extends Iterator<String>> implements Iterable<String> { I iterator(); }`.
+    // asSuper() handles a type variable by using its upper bound.
+    // This method captures exprType, so that a wildcard type argument becomes a captured type
+    // variable, which asSuper() can handle.  javac captures the type of the iterable expression,
+    // but not the declared bound of a type variable, which TypesUtils.upperBound() returns, as for
+    // `T extends StringIterable<?>`.
+    Type iteratorReturnType =
+        javacTypes.memberType(javacTypes.capture((Type) exprType), iteratorMethod).getReturnType();
+    Type iteratorSuper = javacTypes.asSuper(iteratorReturnType, symtab.iteratorType.asElement());
+    if (iteratorSuper == null) {
+      throw new BugInCF(
+          "return type %s of %s is not an Iterator", iteratorReturnType, iteratorMethod);
+    }
+    DeclaredType iteratorType = (DeclaredType) iteratorSuper;
 
     int numIterTypeArgs = iteratorType.getTypeArguments().size();
     assert numIterTypeArgs <= 1 : "expected at most one type argument for Iterator";
@@ -148,7 +161,7 @@ public class TreeBuilder {
   }
 
   /**
-   * Build a {@link MemberSelectTree} for accessing the {@code close} method of an expression that
+   * Builds a {@link MemberSelectTree} for accessing the {@code close} method of an expression that
    * implements {@link AutoCloseable}. This method is used when desugaring try-with-resources
    * statements during CFG construction.
    *
@@ -228,6 +241,13 @@ public class TreeBuilder {
       elementType = symtab.objectType;
     } else {
       elementType = (Type) exprType.getTypeArguments().get(0);
+      // The type argument might be a wildcard, such as `? extends Integer`:
+      // buildIteratorMethodAccess replaces a captured type variable by its wildcard.  The value
+      // that next() returns has the wildcard's upper bound, such as Integer, which assignment
+      // conversion to a primitive loop variable, such as `long`, unboxes and widens.
+      if (elementType.hasTag(TypeTag.WILDCARD)) {
+        elementType = javacTypes.wildUpperBound(elementType);
+      }
     }
 
     // Replace the next method's generic return type with
@@ -423,7 +443,7 @@ public class TreeBuilder {
   }
 
   /**
-   * Builds an AST Tree to access the valueOf() method of boxed type such as Short or Float.
+   * Builds an AST Tree to access the valueOf() method of a boxed type such as Short or Float.
    *
    * @param expr an expression whose type is a boxed type
    * @return a MemberSelectTree that accesses the valueOf() method of the expression
@@ -471,14 +491,18 @@ public class TreeBuilder {
    * Builds an AST Tree to access the *Value() method of a boxed type such as Short or Float, where
    * * is the corresponding primitive type (i.e. shortValue or floatValue).
    *
-   * @param expr an expression whose type is a boxed type
+   * @param expr an expression to whose type unboxing conversion applies (see {@link
+   *     TypesUtils#boxedPrimitiveForUnboxing})
    * @return a MemberSelectTree that accesses the *Value() method of the expression
    */
   public MemberSelectTree buildPrimValueMethodAccess(Tree expr) {
-    TypeMirror boxedType = TreeUtils.typeOf(expr);
+    TypeMirror exprType = TreeUtils.typeOf(expr);
+    TypeMirror boxedType = TypesUtils.boxedPrimitiveForUnboxing(exprType, modelTypes);
+    if (boxedType == null) {
+      throw new BugInCF("Cannot unbox %s of type %s", expr, exprType);
+    }
     TypeElement boxedElement = (TypeElement) ((DeclaredType) boxedType).asElement();
 
-    assert TypesUtils.isBoxedPrimitive(boxedType);
     TypeMirror unboxedType = modelTypes.unboxedType(boxedType);
 
     // Find the *Value() method of the boxed type
@@ -502,7 +526,12 @@ public class TreeBuilder {
     return primValueAccess;
   }
 
-  /** Map public AST Tree.Kinds to internal javac JCTree.Tags. */
+  /**
+   * Maps public AST Tree.Kinds to internal javac JCTree.Tags.
+   *
+   * @param kind a tree kind
+   * @return the javac tag that corresponds to the tree kind
+   */
   public JCTree.Tag kindToTag(Tree.Kind kind) {
     return switch (kind) {
       case AND -> JCTree.Tag.BITAND;
@@ -593,7 +622,7 @@ public class TreeBuilder {
    * @param op an AST Tree operator
    * @param left the left operand tree
    * @param right the right operand tree
-   * @return a Tree representing "left &lt; right"
+   * @return a Tree representing "left op right"
    */
   public BinaryTree buildBinary(
       TypeMirror type, Tree.Kind op, ExpressionTree left, ExpressionTree right) {

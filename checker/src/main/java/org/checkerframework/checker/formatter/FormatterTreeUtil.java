@@ -7,6 +7,7 @@ import java.util.IllegalFormatException;
 import java.util.List;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.type.NullType;
 import javax.lang.model.type.TypeKind;
@@ -65,7 +66,7 @@ public class FormatterTreeUtil {
      */
   }
 
-  /** Describes the ways a format method may be invoked. */
+  /** Describes the ways a format method can be invoked. */
   public enum InvocationType {
     /**
      * The parameters are passed as varargs. For example:
@@ -81,7 +82,7 @@ public class FormatterTreeUtil {
     VARARG,
 
     /**
-     * The parameters are passed as array. For example:
+     * The parameters are passed as an array. For example:
      *
      * <blockquote>
      *
@@ -187,7 +188,10 @@ public class FormatterTreeUtil {
     ConversionCategory[] res = new ConversionCategory[convs.size()];
     for (int i = 0; i < convs.size(); ++i) {
       Node conv = convs.get(i);
-      if (conv instanceof FieldAccessNode fan) {
+      // Only an enum constant, such as `ConversionCategory.INT`, names a conversion category.  An
+      // ordinary field whose type is (or is bounded by) ConversionCategory does not.
+      if (conv instanceof FieldAccessNode fan
+          && fan.getElement().getKind() == ElementKind.ENUM_CONSTANT) {
         Class<? extends Object> clazz = TypesUtils.getClassFromType(fan.getType());
         if (clazz == ConversionCategory.class) {
           res[i] = ConversionCategory.valueOf(fan.getFieldName());
@@ -269,7 +273,7 @@ public class FormatterTreeUtil {
     private final AnnotatedTypeFactory atypeFactory;
 
     /**
-     * Create a new FormatCall object.
+     * Creates a new FormatCall object.
      *
      * @param invocationTree the call itself
      * @param formatStringTree the format string argument
@@ -354,7 +358,7 @@ public class FormatterTreeUtil {
     }
 
     /**
-     * Checks if the type of an argument returned from {@link #getArgTypes()} is valid for the
+     * Returns true if the type of an argument returned from {@link #getArgTypes()} is valid for the
      * passed ConversionCategory.
      *
      * @param formatCat a format specifier
@@ -370,7 +374,8 @@ public class FormatterTreeUtil {
     }
 
     /**
-     * Checks if the argument returned from {@link #getArgTypes()} is a {@code null} expression.
+     * Returns true if the argument returned from {@link #getArgTypes()} is a {@code null}
+     * expression.
      *
      * @param type a type
      * @return true if the argument is a {@code null} expression
@@ -422,9 +427,12 @@ public class FormatterTreeUtil {
   }
 
   /**
-   * Takes an exception that describes an invalid formatter string and, returns a syntax trees
-   * element that represents a {@link InvalidFormat} annotation with the exception's error message
-   * as value.
+   * Takes an exception that describes an invalid formatter string, and returns a syntax tree
+   * element that represents an {@link InvalidFormat} annotation with the exception's error message
+   * as its value.
+   *
+   * @param ex an exception that describes an invalid formatter string
+   * @return an {@link InvalidFormat} annotation whose value is the exception's error message
    */
   public AnnotationMirror exceptionToInvalidFormatAnnotation(IllegalFormatException ex) {
     return stringToInvalidFormatAnnotation(ex.getMessage());
@@ -453,8 +461,8 @@ public class FormatterTreeUtil {
   }
 
   /**
-   * Takes a syntax tree element that represents a {@link InvalidFormat} annotation, and returns its
-   * value.
+   * Takes a syntax tree element that represents an {@link InvalidFormat} annotation, and returns
+   * its value.
    *
    * @param anno an InvalidFormat annotation
    * @return its value() element/field

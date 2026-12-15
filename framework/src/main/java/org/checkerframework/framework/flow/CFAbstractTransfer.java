@@ -7,6 +7,7 @@ import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
@@ -120,16 +121,16 @@ public abstract class CFAbstractTransfer<
   protected final CFAbstractAnalysis<V, S, T> analysis;
 
   /**
-   * Should the analysis use sequential Java semantics (i.e., assume that only one thread is running
-   * at all times)?
+   * True if the analysis should use sequential Java semantics (i.e., assume that only one thread is
+   * running at all times).
    */
   protected final boolean sequentialSemantics;
 
-  /** Indicates that the whole-program inference is on. */
+  /** True if whole-program inference is on. */
   private final boolean infer;
 
   /**
-   * Create a CFAbstractTransfer.
+   * Creates a CFAbstractTransfer.
    *
    * @param analysis the analysis used by this transfer function
    */
@@ -238,9 +239,9 @@ public abstract class CFAbstractTransfer<
   private @Nullable S fixedInitialStore = null;
 
   /**
-   * Set a fixed initial Store.
+   * Sets a fixed initial store.
    *
-   * @param s initial store; possible null
+   * @param s initial store; possibly null
    */
   public void setFixedInitialStore(@Nullable S s) {
     fixedInitialStore = s;
@@ -403,7 +404,8 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns true if a given lambda expression may be leaked outside the method in which it appears.
+   * Returns true if a given lambda expression might be leaked outside the method in which it
+   * appears.
    *
    * <p>Currently, a lambda is considered leaked unless it is an argument to a method whose
    * corresponding formal parameter is annotated as @{@link NonLeaked}. The @{@link NonLeaked}
@@ -426,7 +428,7 @@ public abstract class CFAbstractTransfer<
    *
    * @param lambda the lambda
    * @param aTypeFactory an annotated type factory
-   * @return true if the lambda may be leaked
+   * @return true if the lambda might be leaked
    */
   private boolean doesLambdaLeak(CFGLambda lambda, AnnotatedTypeFactory aTypeFactory) {
     LambdaExpressionTree lambdaTree = lambda.getLambdaTree();
@@ -489,7 +491,7 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Add field values to the initial store before {@code methodTree}.
+   * Adds field values to the initial store before {@code methodTree}.
    *
    * <p>The initializer value is inserted into {@code store} if the field is final and the field
    * type is immutable, as defined by {@link AnnotatedTypeFactory#isImmutable(TypeMirror)}.
@@ -504,7 +506,7 @@ public abstract class CFAbstractTransfer<
    *       determined by {@link #isNotFullyInitializedReceiver(MethodTree)}.
    * </ul>
    *
-   * @param store initial store into which field values are inserted; it may not be empty
+   * @param store initial store into which field values are inserted; it might not be empty
    * @param classTree the class that contains {@code methodTree}
    * @param methodTree the method or constructor tree
    */
@@ -541,7 +543,7 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Adds information about effectively final variables (from outer scopes)
+   * Adds information about effectively final variables (from outer scopes).
    *
    * @param store the store to add to
    * @param enclosingElement the enclosing element of the code we are analyzing
@@ -602,7 +604,7 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Add the information from all the preconditions of a method to the initial store in the method
+   * Adds the information from all the preconditions of a method to the initial store in the method
    * body.
    *
    * @param initialStore the initial store for the method body
@@ -693,7 +695,7 @@ public abstract class CFAbstractTransfer<
    * @param tm the type for the result value
    * @param in the transfer input
    * @return the input information, as a TransferResult
-   * @see #createTransferResult(CFAbstractValue value, TransferInput in) {
+   * @see #createTransferResult(CFAbstractValue, TransferInput)
    */
   @SideEffectFree
   protected TransferResult<V, S> createTransferResult(
@@ -782,7 +784,7 @@ public abstract class CFAbstractTransfer<
     return new RegularTransferResult<>(finishValue(value, store), store);
   }
 
-  /** Use the most specific type information available according to the store. */
+  /** Uses the most specific type information available according to the store. */
   @Override
   public TransferResult<V, S> visitLocalVariable(LocalVariableNode n, TransferInput<V, S> in) {
     S store = in.getRegularStore();
@@ -842,7 +844,7 @@ public abstract class CFAbstractTransfer<
     return visitLocalVariable(n.getSwitchExpressionVar(), vsTransferInput);
   }
 
-  /** Reverse the role of the 'thenStore' and 'elseStore'. */
+  /** Reverses the roles of the 'thenStore' and 'elseStore'. */
   @Override
   public TransferResult<V, S> visitConditionalNot(ConditionalNotNode n, TransferInput<V, S> p) {
     TransferResult<V, S> result = super.visitConditionalNot(n, p);
@@ -901,8 +903,8 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Refine the annotation of {@code secondNode} if the annotation {@code secondValue} is less
-   * precise than {@code firstValue}. This is possible, if {@code secondNode} is an expression that
+   * Refines the annotation of {@code secondNode} if the annotation {@code secondValue} is less
+   * precise than {@code firstValue}. This is possible if {@code secondNode} is an expression that
    * is tracked by the store (e.g., a local variable or a field). Clients usually call this twice
    * with {@code firstNode} and {@code secondNode} reversed, to refine each of them.
    *
@@ -961,7 +963,7 @@ public abstract class CFAbstractTransfer<
    *
    * @param node possibly an assignment node
    * @return a list containing all the right- and left-hand sides in the given assignment node; it
-   *     contains just the node itself if it is not an assignment)
+   *     contains just the node itself if it is not an assignment
    */
   @SideEffectFree
   protected List<Node> splitAssignments(Node node) {
@@ -1054,7 +1056,7 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Determine abstract value of right-hand side and update the store accordingly.
+   * Determines the abstract value of the right-hand side and updates the store accordingly.
    *
    * @param in the store(s) before the assignment
    * @param lhs the left-hand side of the assignment
@@ -1148,32 +1150,54 @@ public abstract class CFAbstractTransfer<
   @Override
   public TransferResult<V, S> visitInstanceOf(InstanceOfNode node, TransferInput<V, S> in) {
     TransferResult<V, S> result = super.visitInstanceOf(node, in);
-    // If `in` has a then-store and an else-store, each call to `in.getRegularStore()` returns a
-    // new store, so call it just once.
+    // If `in` has a then-store and an else-store, they describe the operand, such as a method call
+    // with a conditional postcondition, not this instanceof, so this method merges them.  In that
+    // case, each call to `in.getRegularStore()` returns a new store, so call it just once.
     S store = in.getRegularStore();
-    AnnotatedTypeMirror expType =
-        analysis.atypeFactory.getAnnotatedType(node.getTree().getExpression());
-    for (LocalVariableNode bindingVar : node.getBindingVariables()) {
-      JavaExpression expr = JavaExpression.fromNode(bindingVar);
-      for (AnnotationMirror anno : expType.getAnnotations()) {
-        store.insertOrRefine(expr, anno);
+    // This method refines only the variable of a top-level binding pattern by the expression's
+    // type.  The binding variables of a deconstruction (record) pattern hold record components, not
+    // the value that `node` tests, so their types can be unrelated to the expression's type.
+    LocalVariableNode bindingVar = node.getBindingPatternVariable();
+
+    if (bindingVar == null) {
+      // Without a binding variable, only a qualifier written on the reference type can refine the
+      // expression.  For a qualified parameterized type such as "java.util.@A List<?>", the
+      // annotation is within the ParameterizedTypeTree.
+      Tree refTypeTree = node.getTree().getType();
+      Tree unparameterizedRefTypeTree =
+          refTypeTree instanceof ParameterizedTypeTree parameterizedTypeTree
+              ? parameterizedTypeTree.getType()
+              : refTypeTree;
+      if (!(unparameterizedRefTypeTree instanceof AnnotatedTypeTree)) {
+        return new RegularTransferResult<>(result.getResultValue(), store);
       }
     }
 
-    // The "reference type" is the type after "instanceof".
-    Tree refTypeTree = node.getTree().getType();
-    if (refTypeTree != null && refTypeTree instanceof AnnotatedTypeTree) {
-      AnnotatedTypeMirror refType = analysis.atypeFactory.getAnnotatedType(refTypeTree);
-      if (analysis.atypeFactory.getTypeHierarchy().isSubtype(refType, expType)
-          && !refType.getPrimaryAnnotations().equals(expType.getPrimaryAnnotations())
-          && !expType.getPrimaryAnnotations().isEmpty()) {
-        JavaExpression expr = JavaExpression.fromTree(node.getTree().getExpression());
-        for (AnnotationMirror anno : refType.getPrimaryAnnotations()) {
-          store.insertOrRefine(expr, anno);
-        }
+    AnnotatedTypeMirror expType =
+        analysis.atypeFactory.getAnnotatedType(node.getTree().getExpression());
+    // The annotations to which the binding variable is refined.
+    AnnotationMirrorSet bindingVarAnnos =
+        bindingVar == null ? AnnotationMirrorSet.emptySet() : expType.getAnnotations();
+    // The annotations to which the expression is refined.
+    AnnotationMirrorSet expAnnos =
+        analysis.atypeFactory.getInstanceOfRefinement(node.getTree(), expType);
+    if (bindingVarAnnos.isEmpty() && expAnnos.isEmpty()) {
+      return new RegularTransferResult<>(result.getResultValue(), store);
+    }
+
+    // The facts below hold only when the instanceof is true.
+    S thenStore = store;
+    S elseStore = store.copy();
+    if (bindingVar != null && !bindingVarAnnos.isEmpty()) {
+      refineBindingVariable(thenStore, JavaExpression.fromNode(bindingVar), expType);
+    }
+    if (!expAnnos.isEmpty()) {
+      JavaExpression expr = JavaExpression.fromNode(node.getOperand());
+      for (AnnotationMirror anno : expAnnos) {
+        thenStore.insertOrRefine(expr, anno);
       }
     }
-    return new RegularTransferResult<>(result.getResultValue(), store);
+    return new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
   }
 
   /**
@@ -1181,7 +1205,7 @@ public abstract class CFAbstractTransfer<
    * a @SuppressWarnings, then this method returns false.
    *
    * @param tree a tree
-   * @return true if to perform whole-program inference on the tree
+   * @return true if whole-program inference should be performed on the tree
    */
   protected boolean shouldPerformWholeProgramInference(Tree tree) {
     // Test `infer` first: computing the path is expensive, and it is needed only if WPI is on.
@@ -1198,7 +1222,7 @@ public abstract class CFAbstractTransfer<
    *
    * @param expressionTree the right-hand side of an assignment
    * @param lhsTree the left-hand side of an assignment
-   * @return true if to perform whole-program inference
+   * @return true if whole-program inference should be performed
    */
   protected boolean shouldPerformWholeProgramInference(Tree expressionTree, Tree lhsTree) {
     // Check that infer is true and the tree isn't in scope of a @SuppressWarnings
@@ -1216,7 +1240,7 @@ public abstract class CFAbstractTransfer<
    *
    * @param tree a tree
    * @param elt its element
-   * @return true if to perform whole-program inference
+   * @return true if whole-program inference should be performed
    */
   private boolean shouldPerformWholeProgramInference(Tree tree, Element elt) {
     return shouldPerformWholeProgramInference(tree)
@@ -1224,7 +1248,7 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Add information from the postconditions of a method to the store after an invocation.
+   * Adds information from the postconditions of a method to the store after an invocation.
    *
    * @param invocationNode a method call or an object creation
    * @param store a store; is side-effected by this method
@@ -1243,7 +1267,7 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Add information from the conditional postconditions of a method to the stores after an
+   * Adds information from the conditional postconditions of a method to the stores after an
    * invocation.
    *
    * @param invocationNode a method call
@@ -1266,7 +1290,7 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Add information from the postconditions and conditional postconditions of a method to the
+   * Adds information from the postconditions and conditional postconditions of a method to the
    * stores after an invocation.
    *
    * @param invocationNode a method call node or an object creation node
@@ -1337,7 +1361,9 @@ public abstract class CFAbstractTransfer<
     }
   }
 
-  /** A case produces no value, but it may imply some facts about switch selector expression. */
+  /**
+   * A case produces no value, but it might imply some facts about the switch selector expression.
+   */
   @Override
   public TransferResult<V, S> visitCase(CaseNode n, TransferInput<V, S> in) {
     S store = in.getRegularStore();
@@ -1440,7 +1466,37 @@ public abstract class CFAbstractTransfer<
       S store, VariableTree varTree, ExpressionTree selector) {
     JavaExpression bindingExpr = JavaExpression.fromVariableTree(varTree);
     AnnotatedTypeMirror selectorType = analysis.atypeFactory.getAnnotatedType(selector);
-    for (AnnotationMirror anno : selectorType.getAnnotations()) {
+    refineBindingVariable(store, bindingExpr, selectorType);
+  }
+
+  /**
+   * Refines the binding variable {@code bindingExpr} of a type pattern by the qualifiers of {@code
+   * matchedType}, the type of the value that the pattern is matched against. For example, in
+   *
+   * <pre>{@code
+   * if (o instanceof String s) ...
+   * switch (o) { case String s -> ... }
+   * }</pre>
+   *
+   * {@code bindingExpr} is {@code s} and {@code matchedType} is the type of {@code o}. This method
+   * refines {@code s} as if it were assigned a cast of {@code o}, as in {@code String s = (String)
+   * o;}: {@code s} gets each qualifier of the type of {@code o}, except that a qualifier that is
+   * not a subtype of the qualifier upper bound of {@code String} is replaced by that bound. For
+   * example, in the Interning Checker every {@code Class} is {@code @Interned}, so in {@code o
+   * instanceof Class<?> c}, {@code c} is {@code @Interned} even if {@code o} is not.
+   *
+   * @param store the store to refine; side-effected by this method
+   * @param bindingExpr the binding variable of a type pattern
+   * @param matchedType the type of the value that the type pattern is matched against
+   */
+  protected void refineBindingVariable(
+      S store, JavaExpression bindingExpr, AnnotatedTypeMirror matchedType) {
+    AnnotationMirrorSet limitedAnnos =
+        analysis
+            .atypeFactory
+            .getQualifierUpperBounds()
+            .limitToBound(bindingExpr.getType(), matchedType.getAnnotations());
+    for (AnnotationMirror anno : limitedAnnos) {
       store.insertOrRefine(bindingExpr, anno);
     }
   }
@@ -1555,8 +1611,8 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Inserts newAnno as the value into all stores (conditional or not) in the result for node. This
-   * is a utility method for subclasses.
+   * Inserts newAnno as the value into all stores (conditional or not) in the result for target.
+   * This is a utility method for subclasses.
    *
    * @param result the TransferResult holding the stores to modify
    * @param target the receiver whose value should be modified

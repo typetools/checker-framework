@@ -20,6 +20,7 @@ import javax.lang.model.type.TypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.QualifierHierarchy;
+import org.checkerframework.framework.type.TypeHierarchy;
 import org.checkerframework.framework.type.visitor.DoubleAnnotatedTypeScanner;
 import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
 import org.checkerframework.framework.util.typeinference8.InvocationTypeInference;
@@ -61,7 +62,7 @@ public class Java8InferenceContext {
   public final DeclaredType enclosingType;
 
   /**
-   * Store previously created type variable to inference variable maps as a map from invocation
+   * Previously created type variable to inference variable maps, stored as a map from invocation
    * expression to Theta.
    */
   public final Map<ExpressionTree, Theta> maps;
@@ -135,7 +136,7 @@ public class Java8InferenceContext {
    * that declares it, and the parameter's index in the lambda's parameter list.
    *
    * <p>The lambda's target type is stored rather than the parameter's own type because, when this
-   * is recorded, the target type may still mention inference variables.
+   * is recorded, the target type might still contain inference variables.
    *
    * @param lambdaTargetType the target type of the lambda that declares the parameter
    * @param index the index of the parameter in the lambda's parameter list
@@ -264,6 +265,20 @@ public class Java8InferenceContext {
   }
 
   /**
+   * Returns true if each of {@code type1} and {@code type2} is a subtype of the other. Unlike
+   * {@link AnnotatedTypeMirror#equals}, this does not require the underlying Java types to be the
+   * same object, so it can compare types made by applying instantiations separately.
+   *
+   * @param type1 an annotated type
+   * @param type2 an annotated type
+   * @return true if each of {@code type1} and {@code type2} is a subtype of the other
+   */
+  public boolean areMutualSubtypes(AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
+    TypeHierarchy typeHierarchy = typeFactory.getTypeHierarchy();
+    return typeHierarchy.isSubtype(type1, type2) && typeHierarchy.isSubtype(type2, type1);
+  }
+
+  /**
    * Returns copies of {@code type1} and {@code type2} in which each polymorphic primary annotation
    * has been replaced by the annotation at the same position and in the same qualifier hierarchy in
    * the other type. A comparison of the copies therefore succeeds wherever a polymorphic qualifier
@@ -286,10 +301,13 @@ public class Java8InferenceContext {
   }
 
   /**
-   * Copies of two types, as returned by {@link #replacePolymorphicQualifiers}.
+   * A pair of annotated types computed from two input types, such as by {@link
+   * #replacePolymorphicQualifiers}. Each element is a modified copy of the corresponding input or,
+   * if the method that returns the pair did not need to modify that input, the input itself. A
+   * caller does not know which, so it must not mutate either element.
    *
-   * @param type1 a copy of the first type
-   * @param type2 a copy of the second type
+   * @param type1 the first input, or a modified copy of it
+   * @param type2 the second input, or a modified copy of it
    */
   public record ReplacedTypes(AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {}
 

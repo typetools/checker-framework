@@ -1,17 +1,24 @@
 package org.checkerframework.checker.index;
 
+import com.sun.source.tree.Tree;
 import javax.lang.model.element.AnnotationMirror;
+import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.common.value.ValueAnnotatedTypeFactory;
+import org.checkerframework.common.value.ValueCheckerUtils;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.GreaterThanNode;
 import org.checkerframework.dataflow.cfg.node.GreaterThanOrEqualNode;
 import org.checkerframework.dataflow.cfg.node.LessThanNode;
 import org.checkerframework.dataflow.cfg.node.LessThanOrEqualNode;
+import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
 import org.checkerframework.framework.flow.CFAnalysis;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFTransfer;
 import org.checkerframework.framework.flow.CFValue;
+import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * This class provides methods shared by the Index Checker's internal checkers in their transfer
@@ -36,8 +43,11 @@ public abstract class IndexAbstractTransfer extends CFTransfer {
     // Refine the then branch.
     refineGT(rfi.left, rfi.leftAnno, rfi.right, rfi.rightAnno, rfi.thenStore, in);
 
-    // Refine the else branch, which is the inverse of the then branch.
-    refineGTE(rfi.right, rfi.rightAnno, rfi.left, rfi.leftAnno, rfi.elseStore, in);
+    // Refine the else branch, which is the inverse of the then branch, unless an operand might be
+    // NaN.
+    if (!isFloatingPointComparison(rfi.left, rfi.right)) {
+      refineGTE(rfi.right, rfi.rightAnno, rfi.left, rfi.leftAnno, rfi.elseStore, in);
+    }
 
     return rfi.newResult;
   }
@@ -55,8 +65,10 @@ public abstract class IndexAbstractTransfer extends CFTransfer {
     // Refine the then branch.
     refineGTE(rfi.left, rfi.leftAnno, rfi.right, rfi.rightAnno, rfi.thenStore, in);
 
-    // Refine the else branch.
-    refineGT(rfi.right, rfi.rightAnno, rfi.left, rfi.leftAnno, rfi.elseStore, in);
+    // Refine the else branch, unless an operand might be NaN.
+    if (!isFloatingPointComparison(rfi.left, rfi.right)) {
+      refineGT(rfi.right, rfi.rightAnno, rfi.left, rfi.leftAnno, rfi.elseStore, in);
+    }
 
     return rfi.newResult;
   }
@@ -74,8 +86,10 @@ public abstract class IndexAbstractTransfer extends CFTransfer {
     // Refine the then branch. A <= is just a flipped >=.
     refineGTE(rfi.right, rfi.rightAnno, rfi.left, rfi.leftAnno, rfi.thenStore, in);
 
-    // Refine the else branch.
-    refineGT(rfi.left, rfi.leftAnno, rfi.right, rfi.rightAnno, rfi.elseStore, in);
+    // Refine the else branch, unless an operand might be NaN.
+    if (!isFloatingPointComparison(rfi.left, rfi.right)) {
+      refineGT(rfi.left, rfi.leftAnno, rfi.right, rfi.rightAnno, rfi.elseStore, in);
+    }
     return rfi.newResult;
   }
 
@@ -92,11 +106,102 @@ public abstract class IndexAbstractTransfer extends CFTransfer {
     // Refine the then branch. A < is just a flipped >.
     refineGT(rfi.right, rfi.rightAnno, rfi.left, rfi.leftAnno, rfi.thenStore, in);
 
-    // Refine the else branch.
-    refineGTE(rfi.left, rfi.leftAnno, rfi.right, rfi.rightAnno, rfi.elseStore, in);
+    // Refine the else branch, unless an operand might be NaN.
+    if (!isFloatingPointComparison(rfi.left, rfi.right)) {
+      refineGTE(rfi.left, rfi.leftAnno, rfi.right, rfi.rightAnno, rfi.elseStore, in);
+    }
     return rfi.newResult;
   }
 
+  /**
+   * Returns true if the comparison of the given operands is a floating-point comparison: that is,
+   * if an operand has a floating-point type, primitive or boxed. Such a comparison differs from an
+   * integral comparison in two ways.
+   *
+   * <ul>
+   *   <li>An operand of such a comparison might be NaN. Every comparison with NaN is false, so the
+   *       else branch of such a comparison does not imply the inverse comparison: if {@code d} is
+   *       NaN, then both {@code i > d} and {@code i <= d} are false.
+   *   <li>The comparison converts an integral operand to a floating-point type, which might round
+   *       it. If the {@code float} {@code f} is 16777216.0f and the {@code int} {@code i} is
+   *       16777217, then {@code f >= i} is true, because {@code i} rounds to 16777216.0f, but
+   *       {@code i < f + 1} is false. A strict comparison is not affected, because rounding is
+   *       monotonic: if {@code f > i} is true, then so is {@code i < f}.
+   * </ul>
+   *
+   * @param left the left operand of a numerical comparison
+   * @param right the right operand of the comparison
+   * @return true if the comparison of {@code left} and {@code right} is a floating-point comparison
+   */
+  protected static boolean isFloatingPointComparison(Node left, Node right) {
+    return TypesUtils.isFloatingPoint(left.getType())
+        || TypesUtils.isFloatingPoint(right.getType());
+  }
+
+  /**
+   * Returns true if {@code n} narrows the result of a subtraction to {@code byte}, {@code short},
+   * or {@code char}, and the narrowed result might wrap around to a large value. That is, the
+   * minimum of the minuend (according to {@link #getMinValue}) minus the maximum of the subtrahend
+   * (according to the Value Checker) might be less than the minimum value of the narrowed type, or
+   * one of them is unknown. For example, the CFG represents {@code --c}, for a {@code char c}, as a
+   * narrowing conversion of {@code c - 1}, which is 65535 if {@code c} is 0.
+   *
+   * @param n a narrowing conversion
+   * @param valueFactory the Value Checker's type factory
+   * @return true if {@code n} narrows the result of a subtraction, and the narrowed result might
+   *     wrap around
+   */
+  protected boolean narrowedSubtractionMightWrap(
+      NarrowingConversionNode n, ValueAnnotatedTypeFactory valueFactory) {
+    if (!(n.getOperand() instanceof NumericalSubtractionNode subtraction)) {
+      return false;
+    }
+    long minValue;
+    switch (n.getType().getKind()) {
+      case BYTE -> minValue = Byte.MIN_VALUE;
+      case SHORT -> minValue = Short.MIN_VALUE;
+      case CHAR -> minValue = Character.MIN_VALUE;
+      default -> {
+        return false;
+      }
+    }
+    Long leftMin = getMinValue(subtraction.getLeftOperand(), valueFactory);
+    Tree rightTree = subtraction.getRightOperand().getTree();
+    Long rightMax =
+        rightTree == null ? null : ValueCheckerUtils.getMaxValue(rightTree, valueFactory);
+    if (leftMin == null || rightMax == null) {
+      return true;
+    }
+    try {
+      return Math.subtractExact(leftMin, rightMax) < minValue;
+    } catch (ArithmeticException e) {
+      return true;
+    }
+  }
+
+  /**
+   * Returns the minimum value of {@code node}, or null if it is unknown. This implementation uses
+   * the Value Checker; an override can use other information too.
+   *
+   * @param node a node of numeric type
+   * @param valueFactory the Value Checker's type factory
+   * @return the minimum value of {@code node}, or null if it is unknown
+   */
+  protected @Nullable Long getMinValue(Node node, ValueAnnotatedTypeFactory valueFactory) {
+    Tree tree = node.getTree();
+    return tree == null ? null : ValueCheckerUtils.getMinValue(tree, valueFactory);
+  }
+
+  /**
+   * Refines the given store, given that {@code left > right} holds in it.
+   *
+   * @param left the greater operand of a comparison
+   * @param leftAnno the annotation on the type of {@code left}
+   * @param right the lesser operand of the comparison
+   * @param rightAnno the annotation on the type of {@code right}
+   * @param store the store to refine, in which {@code left > right} holds
+   * @param in the input to the transfer function for the comparison
+   */
   protected abstract void refineGT(
       Node left,
       AnnotationMirror leftAnno,
@@ -105,6 +210,16 @@ public abstract class IndexAbstractTransfer extends CFTransfer {
       CFStore store,
       TransferInput<CFValue, CFStore> in);
 
+  /**
+   * Refines the given store, given that {@code left >= right} holds in it.
+   *
+   * @param left the greater-or-equal operand of a comparison
+   * @param leftAnno the annotation on the type of {@code left}
+   * @param right the lesser-or-equal operand of the comparison
+   * @param rightAnno the annotation on the type of {@code right}
+   * @param store the store to refine, in which {@code left >= right} holds
+   * @param in the input to the transfer function for the comparison
+   */
   protected abstract void refineGTE(
       Node left,
       AnnotationMirror leftAnno,

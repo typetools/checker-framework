@@ -10,6 +10,7 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.Tree;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
@@ -76,7 +77,7 @@ public abstract class AccumulationAnnotatedTypeFactory
   private final @MonotonicNonNull Class<? extends Annotation> predicate;
 
   /**
-   * Create an annotated type factory for an accumulation checker.
+   * Creates an annotated type factory for an accumulation checker.
    *
    * @param checker the checker
    * @param accumulator the accumulator type in the hierarchy. Must be an annotation with a single
@@ -142,7 +143,7 @@ public abstract class AccumulationAnnotatedTypeFactory
   }
 
   /**
-   * Create an annotated type factory for an accumulation checker.
+   * Creates an annotated type factory for an accumulation checker.
    *
    * @param checker the checker
    * @param accumulator the accumulator type in the hierarchy. Must be an annotation with a single
@@ -241,8 +242,8 @@ public abstract class AccumulationAnnotatedTypeFactory
   }
 
   /**
-   * Is the given annotation an accumulator annotation? Returns false if the argument is {@link
-   * #bottom}.
+   * Returns true if the given annotation is an accumulator annotation. Returns false if the
+   * argument is {@link #bottom}.
    *
    * @param anm an annotation mirror
    * @return true if the annotation mirror is an instance of this factory's accumulator annotation
@@ -280,11 +281,10 @@ public abstract class AccumulationAnnotatedTypeFactory
      * Implements rule RRA.
      *
      * <p>This implementation propagates types from the receiver to the return value, without
-     * change. Subclasses may override this method to also add additional properties, as
-     * appropriate.
+     * change. Subclasses can override this method to add additional properties, as appropriate.
      *
      * @param tree a method invocation tree
-     * @param type the type of {@code tree} (i.e. the return type of the invoked method). Is
+     * @param type the type of {@code tree} (i.e., the return type of the invoked method). Is
      *     (possibly) side-effected by this method.
      * @return nothing, works by side-effect on {@code type}
      */
@@ -334,7 +334,7 @@ public abstract class AccumulationAnnotatedTypeFactory
     List<String> values =
         AnnotationUtils.getElementValueArrayOrNull(anno, "value", String.class, false);
     if (values == null) {
-      return Collections.emptyList();
+      return new ArrayList<>();
     } else {
       return values;
     }
@@ -348,7 +348,7 @@ public abstract class AccumulationAnnotatedTypeFactory
    * directly, due to the quirks of subtyping between type variables and its interactions with the
    * qualified type system).
    *
-   * <p>The returned collection may be either a list or a set.
+   * <p>The returned collection can be either a list or a set.
    *
    * @param tree a tree
    * @return the accumulated values for the given tree, including those stored on the value
@@ -395,19 +395,21 @@ public abstract class AccumulationAnnotatedTypeFactory
    *   <li>A predicate P is a subtype of an accumulator iff after converting the accumulator into a
    *       predicate representing the conjunction of its elements, P is a subtype of that predicate
    *       according to the rule for subtyping between two predicates defined below.
-   *   <li>A predicate P is a subtype of another predicate Q iff P and Q are equal. An extension
-   *       point ({@link #isPredicateSubtype(String, String)}) is provided to allow more complex
-   *       subtyping behavior between predicates. (The "correct" subtyping rule is that P is a
-   *       subtype of Q iff P implies Q. That rule would require an SMT solver in the general case,
-   *       which is undesirable because it would require an external dependency. A user can override
-   *       {@link #isPredicateSubtype(String, String)} if they require more precise subtyping; the
-   *       check described here is overly conservative (and therefore sound), but not very precise.)
+   *   <li>A predicate P is a subtype of another predicate Q iff P and Q are equal, Q is top (the
+   *       empty string or {@code "true"}), or P is bottom ({@code "false"}). An extension point
+   *       ({@link #isPredicateSubtype(String, String)}) is provided to allow more complex subtyping
+   *       behavior between predicates. (The "correct" subtyping rule is that P is a subtype of Q
+   *       iff P implies Q. That rule would require an SMT solver in the general case, which is
+   *       undesirable because it would require an external dependency. A type system designer can
+   *       override {@link #isPredicateSubtype(String, String)} if they require more precise
+   *       subtyping; the check described here is overly conservative (and therefore sound), but not
+   *       very precise.)
    * </ul>
    */
   protected class AccumulationQualifierHierarchy extends ElementQualifierHierarchy {
 
     /**
-     * Creates a ElementQualifierHierarchy from the given classes.
+     * Creates an AccumulationQualifierHierarchy from the given classes.
      *
      * @param qualifierClasses classes of annotations that are the qualifiers for this hierarchy
      * @param elements element utils
@@ -437,10 +439,9 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (isPredicate(a1) || isPredicate(a2)) {
         String a1Pred = convertToPredicate(a1);
         String a2Pred = convertToPredicate(a2);
-        // check for top
-        if (a1Pred.isEmpty()) {
+        if (isTopPredicate(a1Pred) || isBottomPredicate(a2Pred)) {
           return a2;
-        } else if (a2Pred.isEmpty()) {
+        } else if (isTopPredicate(a2Pred) || isBottomPredicate(a1Pred)) {
           return a1;
         } else {
           return createPredicateAnnotation("(" + a1Pred + ") && (" + a2Pred + ")");
@@ -482,10 +483,9 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (isPredicate(a1) || isPredicate(a2)) {
         String a1Pred = convertToPredicate(a1);
         String a2Pred = convertToPredicate(a2);
-        // check for top
-        if (a1Pred.isEmpty()) {
+        if (isTopPredicate(a1Pred) || isBottomPredicate(a2Pred)) {
           return a1;
-        } else if (a2Pred.isEmpty()) {
+        } else if (isTopPredicate(a2Pred) || isBottomPredicate(a1Pred)) {
           return a2;
         } else {
           return createPredicateAnnotation("(" + a1Pred + ") || (" + a2Pred + ")");
@@ -512,7 +512,8 @@ public abstract class AccumulationAnnotatedTypeFactory
      */
     @Override
     public boolean isSubtypeQualifiers(AnnotationMirror subAnno, AnnotationMirror superAnno) {
-      if (AnnotationUtils.areSame(subAnno, bottom)) {
+      if (AnnotationUtils.areSame(subAnno, bottom)
+          || (isPredicate(subAnno) && isBottomPredicate(getPredicateValue(subAnno)))) {
         return true;
       } else if (AnnotationUtils.areSame(superAnno, bottom)) {
         return false;
@@ -525,7 +526,7 @@ public abstract class AccumulationAnnotatedTypeFactory
           // Use this slightly more expensive conversion here because this is a rare code
           // path and it's simpler to read than checking for both predicate and
           // non-predicate forms of top.
-          return "".equals(convertToPredicate(superAnno));
+          return isTopPredicate(convertToPredicate(superAnno));
         }
       } else if (isPolymorphicQualifier(superAnno)) {
         // Polymorphic annotations are only a supertype of other polymorphic annotations and
@@ -547,15 +548,41 @@ public abstract class AccumulationAnnotatedTypeFactory
 
   /**
    * Extension point for subtyping behavior between predicates. This implementation conservatively
-   * returns true only if the predicates are equal, or if the prospective supertype (q) is
-   * equivalent to top (that is, the empty string).
+   * returns true only if
+   *
+   * <ul>
+   *   <li>the predicates are equal,
+   *   <li>the prospective supertype (q) is top (the empty string or {@code "true"}), or
+   *   <li>the prospective subtype (p) is bottom ({@code "false"}).
+   * </ul>
    *
    * @param p a predicate
    * @param q another predicate
    * @return true if p is a subtype of q
    */
   protected boolean isPredicateSubtype(String p, String q) {
-    return "".equals(q) || p.equals(q);
+    return isTopPredicate(q) || isBottomPredicate(p) || p.equals(q);
+  }
+
+  /**
+   * Returns true if {@code pred} is the empty string or {@code "true"}, each of which is equivalent
+   * to top.
+   *
+   * @param pred a predicate
+   * @return true if {@code pred} is the empty string or {@code "true"}
+   */
+  private static boolean isTopPredicate(String pred) {
+    return pred.isEmpty() || pred.equals("true");
+  }
+
+  /**
+   * Returns true if {@code pred} is {@code "false"}, which is equivalent to bottom.
+   *
+   * @param pred a predicate
+   * @return true if {@code pred} is {@code "false"}
+   */
+  private static boolean isBottomPredicate(String pred) {
+    return pred.equals("false");
   }
 
   /**
@@ -581,7 +608,7 @@ public abstract class AccumulationAnnotatedTypeFactory
    *
    * <ul>
    *   <li>does not contain a predicate, or
-   *   <li>contains a parse-able predicate
+   *   <li>contains a parsable predicate
    * </ul>
    *
    * Used by the visitor to throw "predicate" errors; thus must be package-private.
@@ -593,11 +620,48 @@ public abstract class AccumulationAnnotatedTypeFactory
   /*package-private*/ @Nullable String isValidPredicate(AnnotationMirror anm) {
     String pred = convertToPredicate(anm);
     try {
-      evaluatePredicate(Collections.emptyList(), pred);
+      // Evaluation short-circuits, so it might not visit every node, as in "true || 123".
+      checkPredicateSyntax(StaticJavaParser.parseExpression(pred));
+    } catch (ParseProblemException p) {
+      return "unparsable predicate: " + pred + ". Parse exception: " + p;
     } catch (UserError ue) {
       return ue.getLocalizedMessage();
     }
     return null;
+  }
+
+  /**
+   * Throws UserError if {@code expression} contains a node that a predicate does not support;
+   * otherwise does nothing. A predicate supports a name, a boolean literal, parentheses, logical
+   * complement, {@code &&}, and {@code ||}.
+   *
+   * @param expression a JavaParser expression
+   * @throws UserError if {@code expression} contains an unsupported node
+   */
+  private static void checkPredicateSyntax(Expression expression) {
+    if (expression.isBooleanLiteralExpr() || expression.isNameExpr()) {
+      return;
+    } else if (expression.isBinaryExpr()) {
+      BinaryExpr.Operator op = expression.asBinaryExpr().getOperator();
+      if (op == BinaryExpr.Operator.OR || op == BinaryExpr.Operator.AND) {
+        checkPredicateSyntax(expression.asBinaryExpr().getLeft());
+        checkPredicateSyntax(expression.asBinaryExpr().getRight());
+        return;
+      }
+    } else if (expression.isEnclosedExpr()) {
+      checkPredicateSyntax(expression.asEnclosedExpr().getInner());
+      return;
+    } else if (expression.isUnaryExpr()
+        && expression.asUnaryExpr().getOperator() == UnaryExpr.Operator.LOGICAL_COMPLEMENT) {
+      checkPredicateSyntax(expression.asUnaryExpr().getExpression());
+      return;
+    }
+    throw new UserError(
+        "encountered an unexpected type of expression in a "
+            + "predicate expression: "
+            + expression
+            + " was of type "
+            + expression.getClass());
   }
 
   /**
@@ -620,15 +684,17 @@ public abstract class AccumulationAnnotatedTypeFactory
 
   /**
    * Evaluates a boolean expression, in JavaParser format, that contains only and, or, parentheses,
-   * logical complement, and boolean literal nodes.
+   * logical complement, name, and boolean literal nodes.
    *
    * @param expression a JavaParser boolean expression
    * @param trueVariables the names of the variables that should be considered "true"; all other
-   *     literals are considered "false"
+   *     names are considered "false"
    * @return the result of evaluating the expression
    */
   private boolean evaluateBooleanExpression(Expression expression, List<String> trueVariables) {
-    if (expression.isNameExpr()) {
+    if (expression.isBooleanLiteralExpr()) {
+      return expression.asBooleanLiteralExpr().getValue();
+    } else if (expression.isNameExpr()) {
       return trueVariables.contains(expression.asNameExpr().getNameAsString());
     } else if (expression.isBinaryExpr()) {
       if (expression.asBinaryExpr().getOperator() == BinaryExpr.Operator.OR) {
@@ -670,15 +736,14 @@ public abstract class AccumulationAnnotatedTypeFactory
    * Converts the given annotation mirror to a predicate.
    *
    * @param anno an annotation
-   * @return the predicate, as a String, that is equivalent to that annotation. May return the empty
+   * @return the predicate, as a String, that is equivalent to that annotation. Can be the empty
    *     string.
    */
   protected String convertToPredicate(AnnotationMirror anno) {
     if (AnnotationUtils.areSame(anno, bottom)) {
       return "false";
     } else if (isPredicate(anno)) {
-      String result = AnnotationUtils.getElementValueOrNull(anno, "value", String.class, false);
-      return result == null ? "" : result;
+      return getPredicateValue(anno);
     } else if (isAccumulatorAnnotation(anno)) {
       List<String> values = getAccumulatedValues(anno);
       StringJoiner sj = new StringJoiner(" && ");
@@ -689,6 +754,18 @@ public abstract class AccumulationAnnotatedTypeFactory
     } else {
       throw new BugInCF("annotation is not bottom, a predicate, or an accumulator: " + anno);
     }
+  }
+
+  /**
+   * Returns the predicate that {@code predAnno} holds as its "value" element.
+   *
+   * @param predAnno a predicate annotation
+   * @return the predicate in {@code predAnno}; the empty string if {@code predAnno} has no "value"
+   *     element
+   */
+  private String getPredicateValue(AnnotationMirror predAnno) {
+    String result = AnnotationUtils.getElementValueOrNull(predAnno, "value", String.class, false);
+    return result == null ? "" : result;
   }
 
   /**

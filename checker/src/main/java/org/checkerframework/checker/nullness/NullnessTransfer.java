@@ -3,6 +3,7 @@ package org.checkerframework.checker.nullness;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.VariableTree;
 import java.util.List;
 import java.util.Map;
 import javax.lang.model.element.AnnotationMirror;
@@ -22,6 +23,7 @@ import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.InstanceOfNode;
+import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -30,7 +32,6 @@ import org.checkerframework.dataflow.cfg.node.ReturnNode;
 import org.checkerframework.dataflow.cfg.node.ThrowNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
-import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
@@ -51,8 +52,9 @@ import org.checkerframework.javacutil.TypesUtils;
  *   <li>After an expression is compared with the {@code null} literal, then that expression can
  *       safely be considered {@link NonNull} if the result of the comparison is false or {@link
  *       Nullable} if the result is true.
- *   <li>If an expression is dereferenced, then it can safely be assumed to non-null in the future.
- *       If it would not be, then the dereference would have raised a {@link NullPointerException}.
+ *   <li>If an expression is dereferenced, then it can safely be assumed to be non-null in the
+ *       future. If it would not be, then the dereference would have raised a {@link
+ *       NullPointerException}.
  *   <li>Tracks whether {@link PolyNull} is known to be {@link NonNull} or {@link Nullable} (or not
  *       known to be either).
  * </ol>
@@ -89,9 +91,9 @@ public class NullnessTransfer
   private final boolean assumeKeyFor;
 
   /**
-   * True if invocationPreservesArgumentNullness flag is turned on, meaning that after a method call
-   * or constructor invocation, non-null arguments of the invocation (including the receiver) are
-   * assumed to still be non-null.
+   * True if the invocationPreservesArgumentNullness flag is turned on, meaning that after a method
+   * call or constructor invocation, non-null arguments of the invocation (including the receiver)
+   * are assumed to still be non-null.
    */
   private final boolean nonNullAssumptionAfterInvocation;
 
@@ -126,11 +128,12 @@ public class NullnessTransfer
                 nullnessTypeFactory,
                 false);
 
+    // The assumption is on if the option is supplied without a value (as in
+    // `-AinvocationPreservesArgumentNullness`) or with the value `true`.  It is off if the option
+    // is absent or its value is `false`.
     nonNullAssumptionAfterInvocation =
-        !analysis
-            .getTypeFactory()
-            .getChecker()
-            .getBooleanOption("invocationPreservesArgumentNullness", true);
+        checker.hasOption("invocationPreservesArgumentNullness")
+            && checker.getBooleanOption("invocationPreservesArgumentNullness", true);
   }
 
   /**
@@ -197,8 +200,8 @@ public class NullnessTransfer
    * other node.
    *
    * @param value a value
-   * @param isPolyNullNonNull whether {@link PolyNull} is known to be {@link NonNull}
-   * @param isPolyNullNull whether {@link PolyNull} is known to be {@link Nullable}
+   * @param isPolyNullNonNull true if {@link PolyNull} is known to be {@link NonNull}
+   * @param isPolyNullNull true if {@link PolyNull} is known to be {@link Nullable}
    * @return a value like {@code value}, but whose poly-null fields have the given values
    */
   private NullnessValue withPolyNull(
@@ -358,8 +361,23 @@ public class NullnessTransfer
     TransferResult<NullnessValue, NullnessStore> result = super.visitInstanceOf(n, p);
     NullnessStore thenStore = result.getThenStore();
     NullnessStore elseStore = result.getElseStore();
+    // `n` evaluates to true only if its operand is non-null.  So, in the then store, the operand
+    // is non-null, and so is the binding variable of `n`'s pattern, if that pattern is a type
+    // pattern.
     makeNonNull(thenStore, n.getOperand());
+    LocalVariableNode bindingVar = n.getBindingPatternVariable();
+    if (bindingVar != null) {
+      makeNonNull(thenStore, bindingVar);
+    }
     return new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
+  }
+
+  @Override
+  protected void refineCaseLabelBindingVariable(
+      NullnessStore store, VariableTree varTree, ExpressionTree selector) {
+    super.refineCaseLabelBindingVariable(store, varTree, selector);
+    // A type pattern that is a case label does not match null (JLS 14.11.1).
+    store.insertValue(JavaExpression.fromVariableTree(varTree), NONNULL);
   }
 
   @Override
@@ -402,7 +420,7 @@ public class NullnessTransfer
    * assumed to be non-null after the invocation.
    *
    * <p>When the flag is turned off, the analysis is sound: it checks that the method is
-   * SideEffectFree or the receiver is unassignable. Only if either one of the two is true, is the
+   * SideEffectFree or the receiver is unassignable. Only if either one of the two is true is the
    * receiver made non-null. Similar logic is applied to the arguments of the invocation.
    *
    * <p>The receiver of a static method invocation is never made non-null, because the invocation
@@ -421,10 +439,9 @@ public class NullnessTransfer
     TransferResult<NullnessValue, NullnessStore> result = super.visitMethodInvocation(n, in);
 
     MethodInvocationTree tree = n.getTree();
-    ExecutableElement method = TreeUtils.elementFromUse(tree);
+    ExecutableElement method = n.getTarget().getMethod();
 
-    boolean isMethodSideEffectFree =
-        atypeFactory.isSideEffectFree(method) || PurityUtils.isSideEffectFree(atypeFactory, method);
+    boolean isMethodSideEffectFree = atypeFactory.isSideEffectFree(method);
     Node receiver = n.getTarget().getReceiver();
     // A static method invocation does not dereference its receiver.
     if (!n.getTarget().isStatic()
@@ -474,10 +491,10 @@ public class NullnessTransfer
   }
 
   /**
-   * Returns true if mapType's value type (the V type argument to Map) is @Nullable.
+   * Returns true if {@code mapOrSubtype}'s value type (the V type argument to Map) is @Nullable.
    *
    * @param mapOrSubtype the Map type, or a subtype
-   * @return true if mapType's value type is @Nullable
+   * @return true if {@code mapOrSubtype}'s value type is @Nullable
    */
   private boolean isValueTypeNullable(AnnotatedTypeMirror mapOrSubtype) {
     AnnotatedDeclaredType mapType =

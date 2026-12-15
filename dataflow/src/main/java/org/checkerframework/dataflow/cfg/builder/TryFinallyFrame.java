@@ -1,30 +1,113 @@
 package org.checkerframework.dataflow.cfg.builder;
 
+import java.util.Collections;
+import java.util.Map;
 import java.util.Set;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.Types;
+import org.plumelib.util.ArrayMap;
 
-/** A TryFinallyFrame applies to exceptions of any type. */
+/**
+ * A TryFinallyFrame applies to exceptions of any type. It designates a separate label as the
+ * destination of each type of exception that reaches it. The label is the entry of a finally-block
+ * copy that rethrows that type, and possibly other types, after the copy completes normally.
+ *
+ * <p>A type reaches a TryFinallyFrame if, while the frame is on the try stack, the CFG builder
+ * creates a node that it records as possibly throwing that exact type, and no frame nearer the top
+ * of the try stack is certain to catch the type. For example, the CFG builder records a method
+ * invocation as possibly throwing each type in the method's {@code throws} clause, plus {@code
+ * java.lang.RuntimeException} and {@code java.lang.Error}. A subtype of a type that reaches the
+ * frame does not reach the frame unless some node is recorded as throwing the subtype itself. For
+ * example, if the only node in a try block is an invocation of a static method that has no {@code
+ * throws} clause, then {@code java.lang.RuntimeException} and {@code java.lang.Error} reach the
+ * frame, but {@code java.lang.NullPointerException} does not. If a node is recorded as throwing a
+ * union type, then the union type itself does not reach the frame, but each alternative of the
+ * union type does (unless no frame nearer the top of the try stack catches it).
+ */
 /*package-private*/ class TryFinallyFrame implements TryFrame {
-  /** The finally label. */
-  protected final Label finallyLabel;
+  /** The type utilities, used to give each type a single label. */
+  protected final Types types;
 
   /**
-   * Construct a TryFinallyFrame.
+   * A label for each type of exception that reaches this frame (as defined in the documentation of
+   * {@link TryFinallyFrame}). No key is a union type, and no two keys are the same type according
+   * to {@link Types#isSameType}. {@link TypeMirror#equals} is not a reliable test, because two
+   * {@code TypeMirror} objects that represent the same type can be unequal; therefore, look up a
+   * type by comparing it to each key with {@link Types#isSameType}, not with {@link Map#get}.
    *
-   * @param finallyLabel finally label
+   * <p>The keys are in a deterministic order, so the CFG is the same on every run.
+   *
+   * <p>The map contains few entries, so it is an {@link ArrayMap}. The types that reach a frame
+   * are:
+   *
+   * <ul>
+   *   <li>{@code java.lang.RuntimeException} and {@code java.lang.Error}, which every invocation is
+   *       recorded as possibly throwing;
+   *   <li>a few other unchecked types such as {@code java.lang.NullPointerException} and {@code
+   *       java.lang.ArithmeticException};
+   *   <li>the checked exceptions in the {@code throws} clauses of the invoked methods and
+   *       constructors; and
+   *   <li>the static types of the expressions in {@code throw} statements, such as {@code
+   *       java.io.IOException} for {@code throw new IOException()}, or the alternatives of such a
+   *       static type that is a union type, such as {@code ExceptionA} and {@code ExceptionB} for
+   *       {@code throw e}, where {@code e} is a multi-catch parameter of type {@code ExceptionA |
+   *       ExceptionB}, or only {@code ExceptionB} if a frame nearer the top of the try stack is
+   *       certain to catch {@code ExceptionA}.
+   * </ul>
+   *
+   * <p>The finally-block copies of nested finally blocks rethrow types of these same kinds.
    */
-  public TryFinallyFrame(Label finallyLabel) {
-    this.finallyLabel = finallyLabel;
+  private final Map<TypeMirror, Label> exceptionLabels = new ArrayMap<>();
+
+  /**
+   * Constructs a TryFinallyFrame.
+   *
+   * @param types a type utility object
+   */
+  public TryFinallyFrame(Types types) {
+    this.types = types;
   }
 
   @Override
   public String toString() {
-    return "TryFinallyFrame: finallyLabel: " + finallyLabel;
+    return "TryFinallyFrame: exceptionLabels: " + exceptionLabels;
   }
 
   @Override
   public boolean possibleLabels(TypeMirror thrown, Set<Label> labels) {
-    labels.add(finallyLabel);
+    // Giving a union type a label would be unsound:  Types.isSameType can compare a union type by
+    // its least upper bound, so the union type and its least upper bound would share a label, and
+    // if the union type got the label first, then the finally-block copy would rethrow only the
+    // union type, not every value of its least upper bound.
+    assert thrown.getKind() != TypeKind.UNION : "union type reached a TryFinallyFrame: " + thrown;
+    labels.add(labelFor(thrown));
     return true;
+  }
+
+  /**
+   * Returns the label for the given type of exception, creating a new label if the type has none.
+   *
+   * @param thrown a type of exception that reaches this frame; not a union type
+   * @return the label for {@code thrown}
+   */
+  private Label labelFor(TypeMirror thrown) {
+    for (Map.Entry<TypeMirror, Label> entry : exceptionLabels.entrySet()) {
+      if (types.isSameType(entry.getKey(), thrown)) {
+        return entry.getValue();
+      }
+    }
+    Label result = new Label();
+    exceptionLabels.put(thrown, result);
+    return result;
+  }
+
+  /**
+   * Returns a map from each type of exception that reaches this frame to its label.
+   *
+   * @return a map from each type of exception that reaches this frame to its label
+   */
+  public Map<TypeMirror, Label> getExceptionLabels() {
+    return Collections.unmodifiableMap(exceptionLabels);
   }
 }
