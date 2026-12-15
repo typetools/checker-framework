@@ -65,20 +65,35 @@ public class LubOfIgnoredPosition {
     pick2(arrOf(nonNullU, nble), arrOf(nonNullU, nn))[0].toString();
   }
 
-  static class Parent<T extends @Nullable Object> {}
+  static class Parent<T extends @Nullable Object> {
+    T get() {
+      throw new RuntimeException();
+    }
+  }
 
   static class Child<T extends @Nullable Object> extends Parent<T> {}
 
-  static <B extends @Nullable Object> Child<B>[] childArrOf(Box<@NonNull B> b, B other) {
+  static <B extends @Nullable Object> Child<B>[] childArrOfN(Box<@Nullable B> b, B other) {
+    throw new RuntimeException();
+  }
+
+  static <B extends @Nullable Object> Child<? extends B>[] wildcardChildArrOfN(
+      Box<@Nullable B> b, B other) {
     throw new RuntimeException();
   }
 
   // The component types of the arrays are of different classes, so the type argument of Child, an
-  // ignored position, corresponds to that of Parent only when Child is viewed as Parent.
+  // ignored position, corresponds to that of Parent only when Child is viewed as Parent.  The
+  // ignored position has the annotation @Nullable, and the real one is @NonNull.
   static <U extends @Nullable Object> void testArrayComponentSupertype(
-      Box<@NonNull U> nonNullU, @Nullable U nble, Parent<@NonNull U>[] nonNullParentArr) {
-    Parent<@NonNull U>[] r1 = pick2(childArrOf(nonNullU, nble), nonNullParentArr);
-    Parent<@NonNull U>[] r2 = pick2(nonNullParentArr, childArrOf(nonNullU, nble));
+      Box<@Nullable U> nullableU,
+      @NonNull U nn,
+      Parent<@NonNull U>[] nonNullParentArr,
+      Parent<? extends @NonNull U>[] wildcardNonNullParentArr) {
+    Parent<@NonNull U>[] r1 = pick2(childArrOfN(nullableU, nn), nonNullParentArr);
+    Parent<@NonNull U>[] r2 = pick2(nonNullParentArr, childArrOfN(nullableU, nn));
+    pick2(wildcardChildArrOfN(nullableU, nn), wildcardNonNullParentArr)[0].get().toString();
+    pick2(wildcardNonNullParentArr, wildcardChildArrOfN(nullableU, nn))[0].get().toString();
   }
 
   // The least upper bound of three types does not depend on their order.
