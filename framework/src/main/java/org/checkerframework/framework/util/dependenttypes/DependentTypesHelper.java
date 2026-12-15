@@ -1829,7 +1829,9 @@ public class DependentTypesHelper {
        * @param isVarargsCall true if the call is in variable-arity mode
        */
       void checkArguments(
-          ExecutableElement method, List<? extends ExpressionTree> arguments, boolean isVarargsCall) {
+          ExecutableElement method,
+          List<? extends ExpressionTree> arguments,
+          boolean isVarargsCall) {
         if (isVarargsCall) {
           found = true;
           return;
@@ -1894,7 +1896,7 @@ public class DependentTypesHelper {
         if (TreeUtils.isClassLiteral(selectTree)) {
           return null;
         }
-        check(TreeUtils.elementFromTree(selectTree));
+        check(TreeUtils.elementFromUse(selectTree));
         return super.visitMemberSelect(selectTree, p);
       }
 

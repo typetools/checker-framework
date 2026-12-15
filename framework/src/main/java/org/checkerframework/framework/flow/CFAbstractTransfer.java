@@ -611,7 +611,8 @@ public abstract class CFAbstractTransfer<
    * Caches the result of {@link #variablesAssignedIn}, by the tree that was scanned. Two trees are
    * the same only if they are the same object.
    */
-  private final Map<Tree, List<AssignedVariable>> variablesAssignedInCache = new IdentityHashMap<>();
+  private final IdentityHashMap<Tree, List<AssignedVariable>> variablesAssignedInCache =
+      new IdentityHashMap<>();
 
   /**
    * Returns {@code value}, the value of the effectively final local variable {@code variable} when
@@ -639,7 +640,8 @@ public abstract class CFAbstractTransfer<
    * @return {@code value} without the facts that might name a variable that the code in which
    *     {@code variable} is declared assigns, or null if no informative value remains
    */
-  private @Nullable V withoutFactsNamingVariablesAssignedInScope(V value, VariableElement variable) {
+  private @Nullable V withoutFactsNamingVariablesAssignedInScope(
+      V value, VariableElement variable) {
     if (!analysis.getTypeFactory().getDependentTypesHelper().hasDependentAnnotations()) {
       return value;
     }
