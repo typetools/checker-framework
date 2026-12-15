@@ -112,8 +112,9 @@ public final class TypesUtils {
   // Creating a Class<?>
 
   /**
-   * Returns the {@link Class} for a given {@link TypeMirror}. Returns {@code Object.class} if it
-   * cannot determine anything more specific.
+   * Returns the {@link Class} for a given {@link TypeMirror}. For a type variable or intersection
+   * type, returns the class of its erasure. Returns {@code Object.class} if it cannot determine
+   * anything more specific.
    *
    * @param typeMirror a TypeMirror
    * @return the class for {@code typeMirror}
@@ -143,6 +144,12 @@ public final class TypesUtils {
       case ARRAY:
         Class<?> componentClass = getClassFromType(((ArrayType) typeMirror).getComponentType());
         return componentClass.arrayType();
+
+      case TYPEVAR:
+        return getClassFromType(((TypeVariable) typeMirror).getUpperBound());
+
+      case INTERSECTION:
+        return getClassFromType(((IntersectionType) typeMirror).getBounds().get(0));
 
       case DECLARED:
         // Class.forName requires a binary name, such as "java.util.Map$Entry", not a canonical
@@ -1104,20 +1111,22 @@ public final class TypesUtils {
    * conservatively treats a component type whose erasure is an interface as {@code Object}. For
    * example, it returns false for {@code Integer[]} and {@code String[]}, and for {@code T[]} and
    * {@code Thread[]}, but true for {@code T[]} and {@code Integer[]}, and (conservatively) for
-   * {@code Runnable[]} and {@code Integer[]}. For a union type that is the component type of an
-   * array type, it uses the alternatives' least upper bound.
+   * {@code Runnable[]} and {@code Integer[]}.
    *
    * <p>This method compares a wildcard by its extends bound only. It does not use the type
    * parameter that the wildcard is a type argument for, though a value of the wildcard has that
    * type too, because a wildcard does not reliably record that type parameter (see {@link
    * #wildcardToTypeParam(WildcardType)}). A wildcard that has no extends bound can alias any type.
    *
-   * <p>This method compares every alternative of a union type, because the erasure of a union type
-   * is the erasure of the first bound of the alternatives' least upper bound, which is less
-   * precise. For example, if {@code E1}, {@code E2}, and {@code E3} are subclasses of {@code Base},
-   * then the exception parameter {@code e} of {@code catch (E1 | E2 e)} cannot be the same object
-   * as an expression of type {@code E3}, though the erasure of the type of {@code e} is {@code
-   * Base}.
+   * <p>This method compares a union type by the erased bounds of its alternatives' least upper
+   * bound, not alternative by alternative, because an expression of a union type can evaluate to an
+   * object of no alternative. For example, if {@code E1}, {@code E2}, and {@code E3} are subclasses
+   * of {@code Base}, and javac infers the type of {@code a} as {@code (E1 | E2)[]} from a
+   * multi-catch exception parameter, then the run-time class of {@code a} can be {@code Base[]},
+   * and storing an {@code E3} into it through an expression of type {@code Base[]} makes {@code
+   * a[0]}, whose type is {@code E1 | E2}, evaluate to an {@code E3}. So this method returns true
+   * for {@code E1 | E2} and {@code E3}, but false for {@code IOException | SQLException} and {@code
+   * String}.
    *
    * @param a the type of an expression
    * @param b the type of another expression
@@ -1127,17 +1136,6 @@ public final class TypesUtils {
    */
   public static boolean canAlias(
       TypeMirror a, TypeMirror b, com.sun.tools.javac.code.Types javacTypes) {
-    if (a.getKind() == TypeKind.UNION) {
-      for (TypeMirror alternative : ((UnionType) a).getAlternatives()) {
-        if (canAlias(alternative, b, javacTypes)) {
-          return true;
-        }
-      }
-      return false;
-    }
-    if (b.getKind() == TypeKind.UNION) {
-      return canAlias(b, a, javacTypes);
-    }
     if (a.getKind() == TypeKind.WILDCARD) {
       // Do not use javac's erasure of the wildcard: for a wildcard without an extends bound, it is
       // the erasure of the upper bound of the wildcard's `bound` field, which might be a type
@@ -1262,12 +1260,11 @@ public final class TypesUtils {
         return result;
       }
       case UNION -> {
-        // A value of a union type has the erased bounds of at least one alternative, but not
-        // necessarily of every alternative, so the alternatives' erased bounds are not erased
-        // bounds of the union type.  (`canAlias()` considers each alternative of a top-level union
-        // type separately, but a union type can also be nested, as in an array whose component
-        // type javac inferred from a multi-catch exception parameter.)  Use the erased bounds of
-        // the alternatives' least upper bound, which every value of the union type has.
+        // A value of a union type need not have the erased bounds of any alternative:  an element
+        // of an array whose component type javac inferred from a multi-catch exception parameter
+        // can be an object of a sibling class of the alternatives (see `canAlias()`).  Use the
+        // erased bounds of the alternatives' least upper bound, which every value of the union
+        // type has.
         if (type instanceof Type.UnionClassType unionType) {
           return erasedBounds(unionType.getLub(), javacTypes);
         }
