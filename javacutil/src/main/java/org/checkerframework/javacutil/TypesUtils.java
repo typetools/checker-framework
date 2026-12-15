@@ -1124,11 +1124,12 @@ public final class TypesUtils {
    * <p>This method compares a union type by the erased bounds of its alternatives' least upper
    * bound, not alternative by alternative, because an expression of a union type can evaluate to an
    * object of no alternative. For example, if {@code E1}, {@code E2}, and {@code E3} are subclasses
-   * of {@code Base}, and javac infers the type of {@code a} as {@code (E1 | E2)[]} from a multi-catch
-   * exception parameter, then the run-time class of {@code a} can be {@code Base[]}, and storing an
-   * {@code E3} into it through an expression of type {@code Base[]} makes {@code a[0]}, whose type
-   * is {@code E1 | E2}, evaluate to an {@code E3}. So this method returns true for {@code E1 | E2}
-   * and {@code E3}, but false for {@code IOException | SQLException} and {@code String}.
+   * of {@code Base}, and javac infers the type of {@code a} as {@code (E1 | E2)[]} from a
+   * multi-catch exception parameter, then the run-time class of {@code a} can be {@code Base[]},
+   * and storing an {@code E3} into it through an expression of type {@code Base[]} makes {@code
+   * a[0]}, whose type is {@code E1 | E2}, evaluate to an {@code E3}. So this method returns true
+   * for {@code E1 | E2} and {@code E3}, but false for {@code IOException | SQLException} and {@code
+   * String}.
    *
    * @param a the type of an expression
    * @param b the type of another expression
