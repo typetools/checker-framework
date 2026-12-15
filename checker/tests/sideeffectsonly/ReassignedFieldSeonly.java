@@ -122,6 +122,28 @@ public class ReassignedFieldSeonly {
     }
   }
 
+  // A copy of a local variable that always holds null also always holds null.
+  @SideEffectsOnly("#1.next")
+  static void reassignNullCopyThenWriteThroughField(Node p, boolean clear) {
+    Node nil = null;
+    Node copy = nil;
+    if (clear) {
+      p.next = copy;
+    }
+    if (p.next != null) {
+      p.next.next.value++;
+    }
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void reassignNullAssignmentThenWriteThroughField(Node p) {
+    Node nil;
+    p.next = (nil = null);
+    if (p.next != null) {
+      p.next.next.value++;
+    }
+  }
+
   // The check is flow-insensitive, so the order of the statements does not matter.
   @SideEffectsOnly("#1.next")
   static void writeThenReassign(Node p) {
@@ -368,6 +390,55 @@ public class ReassignedFieldSeonly {
     a.next = q;
     // :: error: (purity.incorrect.sideeffectsonly)
     a.value = 1;
+  }
+
+  // A field of a local variable that always holds the listed expression's receiver is the listed
+  // expression.
+  @SideEffectsOnly("#1.next")
+  static void writeThroughListedFieldOfAlias(Node p) {
+    Node alias = p;
+    alias.next.value = 1;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void reassignThenWriteThroughListedFieldOfAlias(Node p) {
+    Node alias = p;
+    p.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.next.value = 1;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void writeThroughUnlistedFieldOfAlias(Node p) {
+    Node alias = p;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.children[0].value = 1;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void assignListedThroughSharedAlternatives(Node p, Node q, boolean flag) {
+    Node a = p;
+    Node b = flag ? a : a;
+    b.next = q;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void assignListedThroughSelfCopiedAlias(Node p, Node q, boolean flag) {
+    Node a = p;
+    if (flag) {
+      a = a;
+    }
+    a.next = q;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void assignListedThroughSelfCopiedPossibleAlias(Node p, Node q, boolean flag) {
+    Node a = flag ? p : q;
+    if (flag) {
+      a = a;
+    }
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a.next = q;
   }
 
   @SideEffectsOnly("#1.next")
@@ -853,6 +924,14 @@ public class ReassignedFieldSeonly {
     void assignThisInheritedThenWriteThroughRight(Right right) {
       this.next = SHARED;
       right.next.value++;
+    }
+
+    // Likewise for a write through an alias of `right.next`.
+    @SideEffectsOnly({"this.next", "#1.next"})
+    void assignInheritedThenWriteThroughAliasOfRight(Right right, Node replacement) {
+      next = replacement;
+      Node a = right.next;
+      a.value++;
     }
 
     @SideEffectsOnly({"this", "#1"})
