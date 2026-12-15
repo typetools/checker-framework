@@ -199,8 +199,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * True if the code being checked is a constructor whose object under construction does not
-   * escape: no expression that is reached through an object that existed before the call can
-   * denote it. See {@link LocalAssignmentScanner#thisMightEscape}. A constructor of a class whose
+   * escape: no expression that is reached through an object that existed before the call can denote
+   * it. See {@link LocalAssignmentScanner#thisMightEscape}. A constructor of a class whose
    * superclass is not {@code Object} is treated as letting {@code this} escape, because the
    * superclass constructor, which might be implicit, is passed {@code this}.
    */
@@ -1818,10 +1818,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @return {@code tree}, with {@code this} replaced by {@code receiver}, or null
    */
   private static @Nullable JavaExpression fieldChain(
-      ExpressionTree tree,
-      JavaExpression receiver,
-      TypeElement declaringClass,
-      MethodTree method) {
+      ExpressionTree tree, JavaExpression receiver, TypeElement declaringClass, MethodTree method) {
     ExpressionTree t = TreeUtils.withoutParens(tree);
     JavaExpression fieldReceiver;
     VariableElement field;
@@ -2645,10 +2642,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     private final ArrayDeque<TypeElement> nestedClasses = new ArrayDeque<>(1);
 
     /**
-     * True if the code being checked might make its {@code this} reachable from other code, or
-     * from an object other than {@code this} itself. False only if every use of {@code this} in the
-     * code being checked, explicit or implicit, is as the receiver of a field access. A use of
-     * {@code this} in any other way escapes it, as do a method call whose implicit receiver is an
+     * True if the code being checked might make its {@code this} reachable from other code, or from
+     * an object other than {@code this} itself. False only if every use of {@code this} in the code
+     * being checked, explicit or implicit, is as the receiver of a field access. A use of {@code
+     * this} in any other way escapes it, as do a method call whose implicit receiver is an
      * instance, a constructor call other than to the constructor of {@code Object}, an object of a
      * class that has an enclosing instance, a lambda expression, and a method reference. This is
      * conservative: for example, it treats a qualified {@code this}, which might denote an
@@ -2684,8 +2681,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     public Void visitMemberSelect(MemberSelectTree node, Void aVoid) {
       ExpressionTree receiver = TreeUtils.withoutParensOrReferenceCasts(node.getExpression());
       if (isThisOrSuper(receiver)) {
-        Element element = TreeUtils.elementFromTree(node);
-        if (element != null && element.getKind() == ElementKind.FIELD) {
+        Element element = TreeUtils.elementFromUse(node);
+        if (element.getKind() == ElementKind.FIELD) {
           // A field access does not pass `this` to any code.
           return null;
         }
