@@ -297,10 +297,12 @@ public class Reassignment {
 
   // An operand of an equality test reassigns `k`, which the other operand `rows[k]` names.  The
   // equality compares the row that `rows[k]` denoted before the reassignment, so it must not give
-  // `rows[k]`, which afterward denotes a different row, the same length as `b`.
+  // `rows[k]`, which afterward denotes a different row, the same length as `b`.  For example, if
+  // `saved` is `rows[0]`, `k` is 0, and `rows[1]` is empty, then the equality is true, but
+  // afterward `rows[k]` is the empty `rows[1]`.
   void equalityReassignsSelectorOfSequence(
-      int @MinLen(2) [][] rows, @IntRange(from = 0, to = 1) int k, int[] b, int i) {
-    if (rows[k] == (b = rows[k = 1 - k])) {
+      int @MinLen(2) [][] rows, @IntRange(from = 0, to = 1) int k, int[] b, int[] saved, int i) {
+    if (rows[k] == (b = pickSecond(k = 1 - k, saved))) {
       if (i >= 0 && i < b.length) {
         // :: error: [array.access.unsafe.high]
         rows[k][i] = 0;
@@ -854,10 +856,12 @@ public class Reassignment {
   static final int ONE = 1;
 
   // The argument `value = ONE` of an annotation in an operand of an equality test is not an
-  // assignment of a variable.
-  void annotationArgumentInEquality(int @MinLen(1) [] a, int @MinLen(1) [] b) {
-    if (a == (int @MinLen(value = ONE) []) b) {
-      a[0] = 0;
+  // assignment of a variable, so the equality gives `b` the same length as `a`.
+  void annotationArgumentInEquality(int[] a, int[] b, int @MinLen(1) [] c, int i) {
+    if (a == (b = (int @MinLen(value = ONE) []) c)) {
+      if (i >= 0 && i < a.length) {
+        b[i] = 0;
+      }
     }
   }
 
@@ -892,16 +896,31 @@ public class Reassignment {
     }
   }
 
+  // The method reassigns the field `f`, which the refined type of the captured variable `j` names,
+  // so the lambda body must not use that refined type:  it describes the old array.
+  void lambdaCapturesFactAboutReassignedField(int i) {
+    if (i >= 0 && i < f.length) {
+      final int j = i;
+      f = new int[0];
+      Runnable r =
+          () -> {
+            // :: error: [array.access.unsafe.high.range]
+            f[j] = 1;
+          };
+    }
+  }
+
   // If `holder` is `boxes[0]` and its array is empty, then the assignment writes `boxes[0].arr`,
   // but afterward `boxes[holder.arr.length]` denotes `boxes[2]`, so the assignment must not give
   // `boxes[holder.arr.length].arr` a length.
   void fieldWriteChangesItsOwnSelector(Holder @MinLen(3) [] boxes, Holder holder, int n) {
     if (holder.arr.length == 0 && n >= 0) {
       boxes[holder.arr.length].arr = new int[n + 1];
+      // :: error: [assignment]
+      @LTLengthOf("boxes[holder.arr.length].arr") int bound = n;
       // The assignment discards the refinement of `holder.arr.length` as well.
       // :: error: [array.access.unsafe.high]
-      // :: error: [array.access.unsafe.high]
-      boxes[holder.arr.length].arr[n] = 0;
+      Holder box = boxes[holder.arr.length];
     }
   }
 
@@ -959,6 +978,232 @@ public class Reassignment {
       if (i < a.length) {
         length = 3;
         @LessThan("a.length") int j = i;
+      }
+    }
+  }
+
+  // The operand `sizes[box.n + (box = other).width]` of the dimension reads `box.n` before it
+  // reassigns `box`, so afterward `sizes[box.n + Box.width]` might denote a different element than
+  // the one that determined the length of `out`.  The allocation must not give that element a
+  // bound.
+  void dimensionOperandReassignsVariableInItsOwnKey(
+      @NonNegative int @MinLen(21) [] sizes, Box box, Box other) {
+    int[] out = new int[sizes[box.n + (box = other).width] + 1];
+    // :: error: [assignment]
+    @LTLengthOf("out") int k = sizes[box.n + Box.width];
+  }
+
+  // The second dimension reassigns `n` after the first dimension reads it, so the first dimension
+  // no longer denotes the length of `a`.  But the second dimension does not change `m`, and `n` was
+  // positive when the first dimension read it, so `m` is less than the length of `a`.
+  void laterDimensionReassignsSiblingOperand(
+      @IntRange(from = 0, to = 100) int m, @IntRange(from = 1, to = 100) int n) {
+    int[][] a = new int[m + n][n = 1];
+    @LTLengthOf("a") int index = m;
+  }
+
+  // A pure method that might choose a holder based on the value of its argument.
+  @org.checkerframework.dataflow.qual.Pure
+  SharedHolder pickByName(String key) {
+    return SharedHolder.shared;
+  }
+
+  // Each `"" + token` calls `token.toString()`, which might return a different string each time,
+  // so the two calls to `pickByName` might return different holders, and the assignment is not a
+  // self-assignment.
+  void stringConversionInReceiverIsNotSelfAssignment(Object token, int i, int j) {
+    if (i >= 0 && i < pickByName("" + token).arr.length) {
+      if (i == (j = first(i, pickByName("" + token).arr = pickByName("" + token).arr))) {
+        // :: error: [array.access.unsafe.high.range]
+        pickByName("" + token).arr[j] = 0;
+      }
+    }
+  }
+
+  // Each `"" + name` creates a different string, so the two calls to `pickByName` might return
+  // different holders, if `pickByName` chooses a holder by the identity of its argument.  The
+  // assignment is not a self-assignment.
+  void stringConcatenationInReceiverIsNotSelfAssignment(String name, int i, int j) {
+    if (i >= 0 && i < pickByName("" + name).arr.length) {
+      if (i == (j = first(i, pickByName("" + name).arr = pickByName("" + name).arr))) {
+        // :: error: [array.access.unsafe.high.range]
+        pickByName("" + name).arr[j] = 0;
+      }
+    }
+  }
+
+  static final String PREFIX = "p";
+
+  // A string concatenation that is a compile-time constant always yields the same string, so the
+  // assignment is a self-assignment.
+  void constantConcatenationSelfAssignmentKeepsRefinement(int i, int j) {
+    if (i >= 0 && i < pickByName(PREFIX + "x").arr.length) {
+      if (i == (j = first(i, pickByName(PREFIX + "x").arr = pickByName(PREFIX + "x").arr))) {
+        pickByName(PREFIX + "x").arr[j] = 0;
+      }
+    }
+  }
+
+  // A pure method that might choose a holder based on the identity of its argument.
+  @org.checkerframework.dataflow.qual.Pure
+  SharedHolder pickBoxed(Integer key) {
+    return SharedHolder.shared;
+  }
+
+  // Each call of `pickBoxed(n)` boxes `n`, which might create a different `Integer`, so the two
+  // calls might return different holders, and the assignment is not a self-assignment.
+  void boxingInReceiverIsNotSelfAssignment(int n, int i, int j) {
+    if (i >= 0 && i < pickBoxed(n).arr.length) {
+      if (i == (j = first(i, pickBoxed(n).arr = pickBoxed(n).arr))) {
+        // :: error: [array.access.unsafe.high.range]
+        pickBoxed(n).arr[j] = 0;
+      }
+    }
+  }
+
+  // A pure method that might choose a holder based on the value of its first argument.
+  @org.checkerframework.dataflow.qual.Pure
+  SharedHolder pickWith(int key, SharedHolder unused) {
+    return SharedHolder.shared;
+  }
+
+  // Reading `Init.trigger` might initialize `Init`, whose initializer might change a variable that
+  // the left-hand side has already read, so the assignment is not a self-assignment.
+  void staticFieldReadInArgumentIsNotSelfAssignment(int key, int i, int j) {
+    if (i >= 0 && i < pickWith(key, Init.trigger).arr.length) {
+      if (i == (j = first(i, pickWith(key, Init.trigger).arr = pickWith(key, Init.trigger).arr))) {
+        // :: error: [array.access.unsafe.high.range]
+        pickWith(key, Init.trigger).arr[j] = 0;
+      }
+    }
+  }
+
+  static class Lazy {
+    static {
+      SharedHolder.shared = new SharedHolder();
+    }
+
+    @org.checkerframework.dataflow.qual.Pure
+    static int constant() {
+      return 0;
+    }
+  }
+
+  // Calling `Lazy.constant()` might initialize `Lazy`, whose initializer changes
+  // `SharedHolder.shared`, so the assignment is not a self-assignment.
+  void staticMethodCallInReceiverIsNotSelfAssignment(int i, int j) {
+    if (i >= 0 && i < at(Lazy.constant()).arr.length) {
+      if (i == (j = first(i, at(Lazy.constant()).arr = at(Lazy.constant()).arr))) {
+        // :: error: [array.access.unsafe.high.range]
+        at(Lazy.constant()).arr[j] = 0;
+      }
+    }
+  }
+
+  // A pure method that might choose a holder based on the value of its second argument.
+  @org.checkerframework.dataflow.qual.Pure
+  SharedHolder pickWithClass(SharedHolder h, Class<?> c) {
+    return h;
+  }
+
+  // A class literal is not evaluated like a qualifying expression, and it initializes no class, so
+  // the assignment is a self-assignment.
+  void classLiteralInReceiverKeepsRefinement(SharedHolder h, int i) {
+    if (i >= 0 && i < pickWithClass(h, String[].class).arr.length) {
+      pickWithClass(h, String[].class).arr = pickWithClass(h, String[].class).arr;
+      pickWithClass(h, String[].class).arr[i] = 0;
+    }
+  }
+
+  // The instance initializer of an anonymous class in an operand of an equality test assigns a
+  // field `length`, which is not the length of the array `a`, so the equality gives `j` the refined
+  // type of `i`.
+  void anonymousClassInitializerWritesUnrelatedLengthField(
+      int[] a, HasLengthField holder, int i, int j) {
+    if (i < a.length) {
+      if (i
+          == (j =
+              first(
+                  i,
+                  new Object() {
+                    {
+                      holder.length = 0;
+                    }
+                  }))) {
+        @LessThan("a.length") int k = j;
+      }
+    }
+  }
+
+  // The instance initializer of an anonymous class in an operand of an equality test assigns its
+  // own local variable `end`, not the parameter `end`, so the equality gives `j` the refined type
+  // of `i`.
+  void anonymousClassInitializerAssignsShadowingLocal(@LessThan("#2") int i, int end, int j) {
+    if (i
+        == (j =
+            first(
+                i,
+                new Object() {
+                  {
+                    int end = 1;
+                    end = 0;
+                  }
+                }))) {
+      @LessThan("end") int k = j;
+    }
+  }
+
+  static class ArrayAndLengthField {
+    final int[] a = new int[0];
+
+    int length;
+
+    // The field `length` is not the length of the array `this.a`.  The class has no enclosing
+    // instance, so "this.a" denotes the field `a` of this class.
+    void unrelatedLengthFieldKeepsArrayLengthRefinement(int i) {
+      if (i < this.a.length) {
+        this.length = 3;
+        @LessThan("this.a.length") int j = i;
+      }
+    }
+  }
+
+  // The target's index reads `box.n` before it reassigns `box`, so afterward
+  // `rows[box.n + Box.width]` might denote a different element than the one that was assigned.  The
+  // allocation must not give `n` a bound in terms of that element.
+  void targetIndexReassignsVariableThatTargetNames(
+      int @MinLen(21) [][] rows, Box box, Box other, int n) {
+    if (n >= 0) {
+      rows[box.n + (box = other).width] = new int[n + 1];
+      // :: error: [assignment]
+      @LTLengthOf("rows[box.n + Box.width]") int k = n;
+    }
+  }
+
+  static class HolderA {
+    int[] f = new int[0];
+  }
+
+  static class HolderB {
+    int[] f = new int[0];
+  }
+
+  static class OuterWithHolder {
+    HolderA h = new HolderA();
+
+    class InnerWithHidingHolder {
+      HolderB h = new HolderB();
+
+      // The refined type of `i` names `OuterWithHolder.this.h.f`, which is printed as "this.h.f".
+      // The inner class declares its own field `h`, of a different class, so "this.h.f" parses as
+      // an access of the field `f` of `HolderB`.  But the assignment must still discard the
+      // refined type.
+      void outerChainWriteDiscardsRefinement(int i) {
+        if (i >= 0 && i < OuterWithHolder.this.h.f.length) {
+          OuterWithHolder.this.h.f = new int[0];
+          // :: error: [array.access.unsafe.high.range]
+          OuterWithHolder.this.h.f[i] = 0;
+        }
       }
     }
   }

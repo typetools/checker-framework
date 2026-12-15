@@ -276,8 +276,8 @@ public class SameLenTransfer extends CFTransfer {
    * index of an array access. Java evaluates those before the right-hand side {@code value} of the
    * assignment, so if {@code value} reassigns one of them, then afterward {@code target} denotes a
    * different variable or element than the one that was assigned. For example, in {@code (rows[k] =
-   * ((k = 1) == 1 ? saved : saved)) == saved}, the assignment writes {@code rows[0]} if {@code k} is
-   * initially 0, but afterward {@code rows[k]} denotes {@code rows[1]}. Assigning the element
+   * ((k = 1) == 1 ? saved : saved)) == saved}, the assignment writes {@code rows[0]} if {@code k}
+   * is initially 0, but afterward {@code rows[k]} denotes {@code rows[1]}. Assigning the element
    * itself, as in {@code (rows[0] = new int[1]) == saved} or {@code (cube[0][0] = incoming) ==
    * saved}, does not change which element the target denotes, so the caller passes only the
    * right-hand side as {@code value}, not the whole assignment, when nothing else is evaluated
