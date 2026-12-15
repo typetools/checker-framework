@@ -198,8 +198,10 @@ public class AccumulationValue extends CFAbstractValue<AccumulationValue> {
         }
       }
     }
-    if (lub == this || lub == other) {
-      // super.upperBound may return an operand, which must not be side-effected.
+    // super.upperBound may return an operand, which must not be side-effected.
+    @SuppressWarnings("interning:not.interned") // checking for identity with an operand
+    boolean lubIsOperand = lub == this || lub == other;
+    if (lubIsOperand) {
       if (Objects.equals(lub.accumulatedValues, lubAccumulatedValues)) {
         return lub;
       }
