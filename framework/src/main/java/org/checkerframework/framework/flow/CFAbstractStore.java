@@ -537,7 +537,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <p>If {@code seOnlyExpr} is an array creation, then the array that it yields is fresh, so it is
    * not the same object as any object that {@code receiver} denotes. But the call might reach, and
    * side-effect, an object that an initializer of the array creation supplies, so this method
-   * checks each initializer in place of the array creation (see {@link #mayBeSameObject}).
+   * checks each initializer in place of the array creation (see {@link #mayBeSameObject}). As for
+   * any {@code seOnlyExpr} (see {@link #mayChangeValue}), this is unsound for an object that is
+   * reached from an initializer, such as the array that {@code h.array} refers to for {@code new
+   * Holder[] {h}}, when {@code receiver} does not access it through an object that might be the
+   * same object as the initializer.
    *
    * @param analysis the analysis, which determines which expressions can alias
    * @param receiver the receiver of a field access or the array of an array access
@@ -594,8 +598,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * Returns true if {@code seOnlyExpr} is a field access and {@code expr} contains, as a
    * subexpression, an access of the same field (the same element, not merely the same name) whose
    * receiver might be the same object as the receiver of {@code seOnlyExpr}, as {@link
-   * CFAbstractAnalysis#canAlias} determines. Accesses of different fields never match, even if one
-   * field hides the other.
+   * CFAbstractAnalysis#canAlias} determines, or that is a static field. Accesses of different
+   * fields never match, even if one field hides the other.
    *
    * @param analysis the analysis, which determines which expressions can alias
    * @param expr an expression whose value is stored in a store
@@ -614,8 +618,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     new JavaExpressionScanner<Void>() {
       @Override
       protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+        // A static field is the same location regardless of the receiver.
         if (fieldAccess.getField().equals(seOnlyField)
-            && analysis.canAlias(fieldAccess.getReceiver(), seOnlyReceiver)) {
+            && (fieldAccess.isStatic()
+                || analysis.canAlias(fieldAccess.getReceiver(), seOnlyReceiver))) {
           found[0] = true;
         }
         return super.visitFieldAccess(fieldAccess, unused);
@@ -1404,7 +1410,13 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   protected void updateForArrayAssignment(ArrayAccess arrayAccess, @Nullable V val) {
     removeConflicting(arrayAccess, val);
-    if (!arrayAccess.containsUnknown() && val != null) {
+    // An element of a fresh array, as in `(new int[1])[0] = x`, denotes an element of a different
+    // array at each evaluation, so a value for it in the store describes the initial contents of
+    // each such array.  The assignment writes the element of only the array that this evaluation
+    // created.
+    if (!arrayAccess.containsUnknown()
+        && val != null
+        && !(arrayAccess.getArray() instanceof ArrayCreation)) {
       // Only store information about final fields (where the receiver is
       // also fixed) if concurrent semantics are enabled.
       if (sequentialSemantics) {
@@ -1437,10 +1449,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <ol>
    *   <li value="1">Update the abstract value of other field accesses <em>b.g</em> where the field
    *                 is equal (that is, <em>f=g</em>), and the receiver <em>b</em> might alias the
-   *                 receiver of {@code fieldAccess}, <em>a</em>. This update will raise the
-   *                 abstract value for such field accesses to at least {@code val} (or the old
-   *                 value, if that was less precise). However, this is only necessary if the field
-   *                 <em>g</em> is not final.
+   *                 receiver of {@code fieldAccess}, <em>a</em>, or the field is static. This
+   *                 update will raise the abstract value for such field accesses to at least {@code
+   *                 val} (or the old value, if that was less precise). However, this is only
+   *                 necessary if the field <em>g</em> is not final.
    *   <li value="2">Remove any abstract values for field accesses <em>b.g</em> where {@code
    *                 fieldAccess} might alias any expression in the receiver <em>b</em>.
    *   <li value="3">Remove any information about method calls, including about iterated collection
@@ -1466,7 +1478,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       }
       // case 1:
       else if (fieldAccess.getField().equals(otherFieldAccess.getField())) {
-        if (canAlias(fieldAccess.getReceiver(), otherFieldAccess.getReceiver())) {
+        // A static field is the same location regardless of the receiver, whose type might not be
+        // related to the other receiver's type, as for `Left.f` and `Right.f` where `Left` and
+        // `Right` inherit `f`, or for a receiver whose type is a union type.
+        if (fieldAccess.isStatic()
+            || canAlias(fieldAccess.getReceiver(), otherFieldAccess.getReceiver())) {
           if (!otherFieldAccess.isFinal()) {
             if (val != null) {
               V newVal = val.leastUpperBound(otherVal);
