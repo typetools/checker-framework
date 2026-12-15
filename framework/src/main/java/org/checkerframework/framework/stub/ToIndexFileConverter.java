@@ -430,6 +430,24 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       inheritedMemberTypesCycleCache = new IdentityHashMap<>();
 
   /**
+   * The number of results that {@link #inheritedMemberType} has computed, during the current
+   * outermost call, and that cyclic inheritance cut short. {@link #inheritedMemberType} resets it
+   * when an outermost call starts.
+   */
+  private int inheritanceCycleCutCount = 0;
+
+  /**
+   * The maximum number of results, cut short by cyclic inheritance, that {@link
+   * #inheritedMemberType} computes during one outermost call. A result that is cut short can be
+   * reused only when the same types are in progress (see {@link #isReusable(CycleCutResult)}), and
+   * many paths through a cyclic hierarchy can reach a type, each with different types in progress,
+   * so the number of such results can be exponential in the size of the hierarchy. Once this many
+   * have been computed, the search gives up, and the member type that it seeks is undetermined.
+   * Cyclic inheritance is illegal, so a well-formed stub file never reaches this limit.
+   */
+  private static final int MAX_CYCLE_CUT_RESULTS = 1000;
+
+  /**
    * A result of {@link #inheritedMemberType} that cyclic inheritance cut short.
    *
    * @param cached the result, together with the type declarations whose inherited member types
@@ -2498,6 +2516,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       return cached.value();
     }
+    boolean outermost = inheritanceVisiting.isEmpty();
+    if (outermost) {
+      inheritanceCycleCutCount = 0;
+    } else if (inheritanceCycleCutCount >= MAX_CYCLE_CUT_RESULTS) {
+      // Cyclic inheritance has cut too many searches short; see MAX_CYCLE_CUT_RESULTS.  Give up,
+      // and treat the result as cut short, so that no cache outlives the outermost call with it.
+      inheritanceCycleCut = true;
+      return UndeterminedMemberType.INSTANCE;
+    }
     Map<InheritedMemberTypeKey, List<CycleCutResult>> cycleCache =
         inheritedMemberTypesCycleCache.get(declaration);
     List<CycleCutResult> cycleCuts = cycleCache == null ? null : cycleCache.get(key);
@@ -2513,7 +2540,6 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         }
       }
     }
-    boolean outermost = inheritanceVisiting.isEmpty();
     boolean enclosingCycleCut = inheritanceCycleCut;
     inheritanceCycleCut = false;
     Set<Visited> enclosingVisited = inheritanceVisited;
@@ -2538,6 +2564,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         // Keep the results for other sets of types whose search is in progress, rather than
         // replacing them.  A search that returns to this type with each of those sets in turn
         // would otherwise recompute the result for each set every time.
+        inheritanceCycleCutCount++;
         inheritedMemberTypesCycleCache
             .computeIfAbsent(declaration, d -> new HashMap<>())
             .computeIfAbsent(key, k -> new ArrayList<>())
