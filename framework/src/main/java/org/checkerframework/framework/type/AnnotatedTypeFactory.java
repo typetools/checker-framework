@@ -575,7 +575,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   private static final EqualityAtmComparer ANNOTATION_EQUALITY_COMPARER =
       new EqualityAtmComparer() {
         @Override
-        protected boolean compare(AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
+        protected boolean compare(
+            @Nullable AnnotatedTypeMirror type1, @Nullable AnnotatedTypeMirror type2) {
+          if (type1 == null || type2 == null) {
+            // A declared type that is not nested has a null enclosing type.
+            return type1 == null && type2 == null;
+          }
           return arePrimaryAnnosEqual(type1, type2);
         }
 

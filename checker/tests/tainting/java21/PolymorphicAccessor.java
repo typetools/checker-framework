@@ -84,14 +84,14 @@ public class PolymorphicAccessor {
 
   record ListHolder<T>(List<T> items) {
     @SuppressWarnings("tainting") // the field's type is not @PolyTainted
-    public List<T> items(@PolyTainted ListHolder<T> this) {
+    public @PolyTainted List<T> items(@PolyTainted ListHolder<T> this) {
       return items;
     }
   }
 
   // Resolving the accessor's polymorphic receiver qualifier does not change a @PolyTainted type
   // argument of the matched type.
-  void polyTypeArgument(@Untainted ListHolder<@PolyTainted String> h) {
+  void polyTypeArgument(@Tainted ListHolder<@PolyTainted String> h) {
     List<@PolyTainted String> fromAccessor = h.items();
     if (h instanceof ListHolder(var x)) {
       List<@PolyTainted String> fromVar = x;
