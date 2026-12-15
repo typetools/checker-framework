@@ -3269,8 +3269,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * return type and the adapted store value (in each hierarchy where they are incomparable, the
    * adapted declared return type), and then the more specific of that and the adapted value being
    * boxed (in each hierarchy where they are incomparable, the adapted value being boxed). So, a
-   * qualifier on the declared return type or in the store that this method preserves can still
-   * win, if it is more specific than the qualifier that this method gives the value being boxed.
+   * qualifier on the declared return type or in the store that this method preserves can still win,
+   * if it is more specific than the qualifier that this method gives the value being boxed.
    *
    * <p>Dataflow limits each adapted value to the qualifier upper bound of the boxed primitive type
    * before comparing them (see {@link QualifierUpperBounds#limitToBound}), so the result might

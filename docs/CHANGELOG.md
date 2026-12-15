@@ -11,6 +11,11 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+`CFAbstractStore.canAlias()` is now final.  It calls the new method
+`CFAbstractAnalysis.canAlias()`, which calls the new method
+`TypesUtils.canAlias()`.  To change the aliasing judgment, override
+`CFAbstractAnalysis.canAlias()`.
+
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
 unboxing conversion.  A type system that adapts qualifiers at boxing or
@@ -38,9 +43,9 @@ variable) and the adaptation method returns none, it falls back to the
 declared return type of the unboxing method, such as `Integer.intValue()`.
 For an element whose type is a type variable, such as `T` for `T extends @Odd
 Integer`, dataflow passes the qualifier of the bound, such as `@Odd`, to the
-adaptation method, which might preserve it.  Dataflow analysis limits the result to the
-qualifier upper bound of the result type, so the result might differ from the
-qualifier that the adaptation method returns.
+adaptation method, which might preserve it.  Dataflow analysis limits the
+result to the qualifier upper bound of the result type, so the result might
+differ from the qualifier that the adaptation method returns.
 
 New methods in `JavaExpression`:
 
