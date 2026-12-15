@@ -22,14 +22,19 @@ the value of `y.g`.  As a result, when `CFAbstractStore` processes an assignment
 to `y.g`, it retains its refined types for `x.f` (and for other field accesses
 whose receiver is `x`, except for one that might denote the assigned location,
 such as `x.g` if `x` and `y` might be the same object) rather than discarding
-them, so a checker issues fewer false positive warnings.  The default implementation returns true; a subclass
-of `JavaExpression` that overrides it must adopt the new meaning.  A method call
-is treated as reading every field and array element.
+them, so a checker issues fewer false positive warnings.  The default
+implementation returns true; a subclass of `JavaExpression` that overrides it
+must adopt the new meaning.  A method call is treated as reading every field
+and array element.
 
 `CFAbstractStore.canAlias()` is now final.  It calls the new method
 `CFAbstractAnalysis.canAlias()`, which calls the new method
 `TypesUtils.canAlias()`.  To change the aliasing judgment, override
 `CFAbstractAnalysis.canAlias()`.
+
+New method `Store.canAliasConservatively()` returns a conservative aliasing
+judgment, even when `Store.canAlias()` does not.  `CFAbstractStore` implements
+it by calling the new method `TypesUtils.classBoundsAreRelated()`.
 
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
@@ -43,8 +48,8 @@ New methods in `JavaExpression`:
   receiver and arguments of the invocation before viewpoint-adapting.
 * `superToThisIncludingOverridableCalls()` replaces every use of `super` by
   `this`; it does not replace `C.super` for a class `C`, which might denote an
-  enclosing instance.  `superToThis()` now retains `super` as the receiver of a call to a
-  method that is neither final nor private.
+  enclosing instance.  `superToThis()` now retains `super` as the receiver of a
+  call to a method that is neither final nor private.
 * `superToThisForCallSite()` rewrites an expression from a method's annotation
   so that it can be viewpoint-adapted to a call site.
 * `isDefinitelyReachedThrough(AnnotationProvider, List)` returns true if an
