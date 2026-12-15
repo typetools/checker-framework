@@ -3,6 +3,7 @@
 // make any array access with the value type-check.
 
 import org.checkerframework.checker.index.qual.IndexFor;
+import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.LessThan;
 import org.checkerframework.checker.index.qual.NonNegative;
 import org.checkerframework.checker.index.qual.PolyUpperBound;
@@ -74,6 +75,13 @@ public class PolyUpperBoundComparison {
     a[p & i] = 0;
     // :: error: [array.access.unsafe.high]
     c[p & i] = 0;
+  }
+
+  // The negated offset, 2147483648, is not representable as an int.  The checker must not crash.
+  void lessThanPolyWithMinIntOffset(
+      int[] a, @PolyUpperBound int p, @NonNegative @LessThan("#2 + -2147483648") int x) {
+    // :: error: [assignment]
+    @LTLengthOf("a") int q = x;
   }
 
   void conditional(
