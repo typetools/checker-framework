@@ -24,8 +24,7 @@ public class InvariantArraysLock {
   // `firstPlain`.
   void test(@LockHeld Object[] held, @LockHeld Object o) {
     // The use of T in the type of `a` has a primary annotation, so inference adds no qualifier
-    // bound
-    // to T.  Inference succeeds, and the type-checker reports the mismatch.
+    // bound to T.  Inference succeeds, and the type-checker reports the mismatch.
     // :: error: (argument)
     @LockPossiblyHeld Object x = first(held);
     // :: error: (type.arguments.not.inferred)
