@@ -41,6 +41,29 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  // An equality comparison of two `double`s converts neither operand, so it does not round.
+  void equalDoubles(int[] a, @LTLengthOf("#1") double limit, double d) {
+    if (limit == d) {
+      @LTLengthOf("a") double e = d;
+    }
+  }
+
+  // An equality comparison of two `Double`s compares their identities.
+  void equalBoxedDoubles(int[] a, @LTLengthOf("#1") Double limit, Double d) {
+    if (limit == d) {
+      @LTLengthOf("a") Double e = d;
+    }
+  }
+
+  // Converting `l` to `double` might round it.
+  void equalDoubleAndConvertedLong(int[] a, @LTLengthOf("#1") double limit, long l) {
+    double d;
+    if (limit == (d = l)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") long m = l;
+    }
+  }
+
   void equalInt(int[] a, int i) {
     int k;
     if ((k = i) == a.length) {
@@ -53,6 +76,25 @@ public class FloatingPointUpperBoundRounding {
     if ((k = i) <= a.length) {
       @LTEqLengthOf("a") int j = i;
     }
+  }
+
+  // Copying a `float` does not round it, so the copy keeps its bound.
+  void copyFloat(int[] a, @LTLengthOf("#1") float bounded) {
+    float copy = bounded;
+    @LTLengthOf("a") float use = copy;
+  }
+
+  // Converting `n` to `float` might round it up, so `f` does not keep its bound.
+  void convertIntToFloat(int[] a, @LTLengthOf("#1") int n) {
+    float f = n;
+    // :: error: (assignment)
+    @LTLengthOf("a") float use = f;
+  }
+
+  // Converting `s` to `float` is exact, so `f` keeps its bound.
+  void convertShortToFloat(int[] a, @LTLengthOf("#1") short s) {
+    float f = s;
+    @LTLengthOf("a") float use = f;
   }
 
   // A strict comparison holds for the unrounded operands too, because rounding is monotonic.
@@ -119,6 +161,17 @@ public class FloatingPointUpperBoundRounding {
     double e;
     if (d > (e = i)) {
       // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // Converting `n` to `float` and then to `double` is exact, so `d` has the value and the bound of
+  // `n`.
+  void greaterThanExactFloatInDoubleVariable(int[] a, @LTLengthOf("#1") short n, int i) {
+    float f = n;
+    double d = f;
+    double e;
+    if (d > (e = i)) {
       @LTLengthOf("a") int j = i;
     }
   }

@@ -1,4 +1,5 @@
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
@@ -82,6 +83,19 @@ public class SideEffectsOnlyWholeObjectAlias {
     }
   }
 
+  @Pure
+  @Nullable Object readBoxItem() {
+    return box.item;
+  }
+
+  // A call that side-effects only null writes nothing, so it does not change the result of a pure
+  // method.
+  void methodResultUnchangedByNullArgument(Object witness) {
+    if (readBoxItem() == clearNullableAndGet(null, witness)) {
+      readBoxItem().toString();
+    }
+  }
+
   // A nullable argument might be `a`.
   void fieldOfNullableAlias(Box a, @Nullable Box b) {
     if (a.item != null) {
@@ -109,6 +123,28 @@ public class SideEffectsOnlyWholeObjectAlias {
     if (a.item == clearAndGet(holder.box, witness)) {
       // :: error: (dereference.of.nullable)
       a.item.toString();
+    }
+  }
+
+  static class NullableBoxHolder {
+    @Nullable Box box;
+  }
+
+  // The call might modify the object that `q.box` refers to, but it does not reassign `q.box` or
+  // `p.box`, even if `p` is `q`.  No object is both a NullableBoxHolder and a Box.
+  void fieldHoldingSideEffectedObjectInComparison(
+      NullableBoxHolder p, NullableBoxHolder q, Object witness) {
+    if (p.box == clearNullableAndGet(q.box, witness)) {
+      p.box.toString();
+    }
+  }
+
+  // The call might modify the object that `q[0]` refers to, but it does not reassign `q[0]` or
+  // `p[0]`, even if `p` is `q`.  No object is both a Box[] and a Box.
+  void elementHoldingSideEffectedObjectInComparison(
+      @Nullable Box[] p, @Nullable Box[] q, Object witness) {
+    if (p[0] == clearNullableAndGet(q[0], witness)) {
+      p[0].toString();
     }
   }
 
@@ -212,6 +248,15 @@ public class SideEffectsOnlyWholeObjectAlias {
   void elementOfFreshArray(@Nullable Object[] a) {
     if (a[0] != null) {
       clearElement(new Object[1]);
+      a[0].toString();
+    }
+  }
+
+  // The call might side-effect `b`, which the fresh array holds and which might be `a`.
+  void elementOfArrayInFreshArray(@Nullable Object[] a, @Nullable Object[] b) {
+    if (a[0] != null) {
+      clearElement(new Object[][] {b});
+      // :: error: (dereference.of.nullable)
       a[0].toString();
     }
   }
