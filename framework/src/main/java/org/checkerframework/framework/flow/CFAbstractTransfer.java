@@ -1312,9 +1312,9 @@ public abstract class CFAbstractTransfer<
    * Returns the given expression, with its index replaced by a literal if the expression is an
    * array access whose index is a constant expression that the expression does not represent as a
    * literal, such as {@code (byte) 1} or {@code 0 + 0}. Otherwise returns the expression itself.
-   * {@link WrittenLocations} recognizes distinct elements of the same array only by literal
-   * indices, so it uses this method for both the array elements that are written and those that are
-   * read.
+   * {@link CFAbstractTransfer.WrittenLocations} recognizes distinct elements of the same array only
+   * by literal indices, so it uses this method for both the array elements that are written and
+   * those that are read.
    *
    * @param expr an expression
    * @param tree the tree for {@code expr}, or null if there is none
@@ -1480,10 +1480,9 @@ public abstract class CFAbstractTransfer<
     }
     // The writes that `rhs` itself performs, such as those of the call in `y = echo(x)`. As in
     // `computeNodesWithValueOf()`, they precede the value of `rhs`, so they matter for `rhs` only
-    // if
-    // they change an operand of `rhs` (see `WrittenLocations.operandMayChange()`). But they follow
-    // the evaluation of the receivers and indices of the targets, so they are added to `written`
-    // before the targets are checked.
+    // if they change an operand of `rhs` (see `WrittenLocations.operandMayChange()`). But they
+    // follow the evaluation of the receivers and indices of the targets, so they are added to
+    // `written` before the targets are checked.
     WrittenLocations rhsOwnWrites = new WrittenLocations();
     JavaExpression rhsExpr = JavaExpression.fromNode(rhs);
     boolean rhsIsStaticFieldAccess = rhsExpr instanceof FieldAccess fa && fa.isStatic();
