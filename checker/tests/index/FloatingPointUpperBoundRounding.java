@@ -48,6 +48,25 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  // A non-strict comparison of two `double`s converts neither operand, so it does not round.
+  void lessThanOrEqualDoubles(int[] a, @LTLengthOf("#1") double limit, double d) {
+    if (d <= limit) {
+      @LTLengthOf("a") double e = d;
+    }
+    if (limit >= d) {
+      @LTLengthOf("a") double e = d;
+    }
+  }
+
+  // Floating-point subtraction rounds, so a non-strict comparison of a difference of `double`s
+  // does not refine the operands of the subtraction.
+  void lessThanOrEqualDoubleSubtraction(int[] a, @LTLengthOf("#1") double limit, double d, int z) {
+    if (d - z <= limit) {
+      // :: error: (assignment)
+      @LTLengthOf(value = "a", offset = "-z") double e = d;
+    }
+  }
+
   // An equality comparison of two `Double`s compares their identities.
   void equalBoxedDoubles(int[] a, @LTLengthOf("#1") Double limit, Double d) {
     if (limit == d) {

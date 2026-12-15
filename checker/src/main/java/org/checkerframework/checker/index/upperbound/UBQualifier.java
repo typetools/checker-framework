@@ -1227,7 +1227,10 @@ public abstract class UBQualifier {
      * <p>Omits each (sequence, offset) pair whose new integer part is not an int. Under {@code
      * LTLengthOf}, a larger offset is a stronger bound, so an integer part that wrapped around
      * could record a bound that does not hold. For example, adding -2147483647 to the offset -2
-     * would yield 2147483647.
+     * would yield 2147483647. Also omits each pair whose new integer part is {@code
+     * Integer.MIN_VALUE}, as elsewhere in the Upper Bound Checker: that value has no {@code int}
+     * negation, so {@link OffsetEquation#toString} would print the offset {@code z} plus {@code
+     * Integer.MIN_VALUE} as {@code z - -2147483648}, which does not parse back to the same offset.
      *
      * @param newOffset the offset to add to this
      * @return a new qualifier, which is this qualifier plus the given offset
@@ -1236,7 +1239,7 @@ public abstract class UBQualifier {
       OffsetEquationFunction addOffsetFunc =
           eq -> {
             long intPart = (long) eq.getIntPart() + newOffset.getIntPart();
-            if (intPart < Integer.MIN_VALUE || intPart > Integer.MAX_VALUE) {
+            if (intPart <= Integer.MIN_VALUE || intPart > Integer.MAX_VALUE) {
               return null;
             }
             return eq.copyAdd('+', newOffset);

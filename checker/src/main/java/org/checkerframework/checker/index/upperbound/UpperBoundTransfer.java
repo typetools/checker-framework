@@ -687,10 +687,16 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * Case 9: if x &le; y, and y has a type that is related to the length of an array, then x has the
    * same type.
    *
-   * <p>Does nothing for a floating-point comparison (see {@link #isFloatingPointComparison}), which
-   * might hold only because it rounds an integral operand. If {@code f} is a {@code float}, {@code
-   * i} is 16777217, and {@code a.length} is 16777216, then {@code (f = i) <= a.length} is true,
-   * because both operands round to 16777216.0f, but {@code i} is greater than {@code a.length}.
+   * <p>Does nothing for a comparison that might hold only because it rounds an operand (see {@link
+   * #comparisonMightRound}). If {@code f} is a {@code float}, {@code i} is 16777217, and {@code
+   * a.length} is 16777216, then {@code (f = i) <= a.length} is true, because both operands round to
+   * 16777216.0f, but {@code i} is greater than {@code a.length}.
+   *
+   * <p>For any other floating-point comparison (see {@link #isFloatingPointComparison}), such as
+   * {@code d <= limit} where {@code d} and {@code limit} are {@code double}s, refines only {@code
+   * right} itself, not the operands of an arithmetic operation in {@code left} or {@code right}:
+   * floating-point arithmetic rounds its result, and the facts that relate the operands of such an
+   * operation, such as that a positive operand is at least 1, hold only for integral values.
    */
   @Override
   protected void refineGTE(
@@ -700,7 +706,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       AnnotationMirror rightAnno,
       CFStore store,
       TransferInput<CFValue, CFStore> in) {
-    if (isFloatingPointComparison(left, right)) {
+    if (comparisonMightRound(left, right)) {
       return;
     }
     UBQualifier leftQualifier =
@@ -715,6 +721,15 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         leftQualifier.isLiteral() || leftQualifier.isPoly()
             ? rightQualifier
             : rightQualifier.combineFacts(leftQualifier);
+
+    if (isFloatingPointComparison(left, right)) {
+      // As in `refineGT`, a bound of a value that might have been rounded to a `float` might not
+      // hold for that value.
+      if (!mightBeRoundedToFloat(left)) {
+        insertRefinedQualifierForComparedNode(store, right, refinedRight);
+      }
+      return;
+    }
 
     if (leftQualifier.isLessThanLengthQualifier()) {
       propagateToOperands((LessThanLengthOf) leftQualifier, right, in, store);
@@ -765,7 +780,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * Implements case 11.
    *
    * <p>For a comparison that might hold only because it rounds an operand (see {@link
-   * #equalityMightRound}), does not call the superclass method, which copies the type of one
+   * #comparisonMightRound}), does not call the superclass method, which copies the type of one
    * operand to the other. Like {@link #refineEq}, that is unsound for such a comparison.
    */
   @Override
@@ -777,7 +792,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       CFValue secondValue,
       boolean notEqualTo) {
     TransferResult<CFValue, CFStore> result =
-        equalityMightRound(firstNode, secondNode)
+        comparisonMightRound(firstNode, secondNode)
             ? res
             : super.strengthenAnnotationOfEqualTo(
                 res, firstNode, secondNode, firstValue, secondValue, notEqualTo);
@@ -801,7 +816,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * annotations that {@link UBQualifier#combineFacts} computes.
    *
    * <p>Does nothing for a comparison that might hold only because it rounds an operand (see {@link
-   * #equalityMightRound}). If {@code f} is a {@code float}, {@code i} is 16777217, and {@code
+   * #comparisonMightRound}). If {@code f} is a {@code float}, {@code i} is 16777217, and {@code
    * a.length} is 16777216, then {@code (f = i) == a.length} is true, because both operands round to
    * 16777216.0f, but {@code i} is greater than {@code a.length}.
    *
@@ -813,7 +828,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    */
   private void refineEq(
       Node left, AnnotationMirror leftAnno, Node right, AnnotationMirror rightAnno, CFStore store) {
-    if (equalityMightRound(left, right)) {
+    if (comparisonMightRound(left, right)) {
       return;
     }
     UBQualifier leftQualifier =
@@ -827,20 +842,22 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Returns true if an equality comparison of the given operands might hold only because a
-   * conversion rounds an operand. That is the case for a floating-point comparison (see {@link
-   * #isFloatingPointComparison}), unless both operands are references, which the comparison
-   * compares by identity, or both operands have the same primitive type and neither converts a
-   * value (see {@link #convertsValue}). For example, this method returns false for {@code limit ==
-   * d} where {@code limit} and {@code d} are {@code double}s, and for {@code x == y} where {@code
-   * x} and {@code y} are {@code Double}s, but returns true for {@code (f = i) == a.length} and for
-   * {@code d == (double) l}.
+   * Returns true if a comparison of the given operands might hold only because a conversion rounds
+   * an operand. That is the case for a floating-point comparison (see {@link
+   * #isFloatingPointComparison}), unless both operands are references, which an equality
+   * comparison compares by identity, or both operands have the same primitive type and neither
+   * converts a value (see {@link #convertsValue}). For example, this method returns false for
+   * {@code limit == d} and {@code d <= limit} where {@code limit} and {@code d} are {@code
+   * double}s, and for {@code x == y} where {@code x} and {@code y} are {@code Double}s, but returns
+   * true for {@code (f = i) == a.length}, for {@code (f = i) <= a.length}, and for {@code d ==
+   * (double) l}. (The operands of a numerical comparison such as {@code <=} are primitive, because
+   * the control flow graph unboxes them.)
    *
-   * @param left the left operand of an equality comparison
+   * @param left the left operand of a comparison
    * @param right the right operand of the comparison
    * @return true if the comparison might hold only because a conversion rounds an operand
    */
-  private static boolean equalityMightRound(Node left, Node right) {
+  private static boolean comparisonMightRound(Node left, Node right) {
     if (!isFloatingPointComparison(left, right)) {
       return false;
     }
