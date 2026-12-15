@@ -260,8 +260,8 @@ public class Test {
   }
 
   // As a member of GenericResource<T>, close() throws T, which is checked.
-  public <T extends Exception & Marker>
-      void closeThrowingCheckedTypeVariableWithIntersectionBound(GenericResource<T> resource) {
+  public <T extends Exception & Marker> void closeThrowingCheckedTypeVariableWithIntersectionBound(
+      GenericResource<T> resource) {
     try (GenericResource<T> r = resource) {
     } catch (Exception e) {
     }
