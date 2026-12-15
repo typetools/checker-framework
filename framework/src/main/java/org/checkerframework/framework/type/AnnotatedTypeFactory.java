@@ -570,13 +570,28 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Compares two types by their primary annotations and the primary annotations of the types nested
-   * in them (type arguments, array component types, and bounds), but not by their underlying types.
+   * in them (type arguments, enclosing types, array component types, and bounds), but not by their
+   * underlying types.
    */
   private static final EqualityAtmComparer ANNOTATION_EQUALITY_COMPARER =
       new EqualityAtmComparer() {
         @Override
-        protected boolean compare(AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
+        protected boolean compare(
+            @Nullable AnnotatedTypeMirror type1, @Nullable AnnotatedTypeMirror type2) {
+          if (type1 == null || type2 == null) {
+            // A declared type that is not nested has a null enclosing type.
+            return type1 == null && type2 == null;
+          }
           return arePrimaryAnnosEqual(type1, type2);
+        }
+
+        @Override
+        public Boolean visitDeclared_Declared(
+            AnnotatedDeclaredType type1, AnnotatedDeclaredType type2, Void v) {
+          // `EquivalentAtmComboScanner` does not scan enclosing types.
+          return reduce(
+              super.visitDeclared_Declared(type1, type2, v),
+              scan(type1.getEnclosingType(), type2.getEnclosingType(), v));
         }
       };
 
@@ -5671,7 +5686,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   private RecordPatternTypeInference.Result inferRecordPatternType(TreePath path) {
     Tree recordPattern = path.getLeaf();
-    AnnotatedTypeMirror matchedType = getTypeMatchedAgainstPattern(path);
+    AnnotatedTypeMirror matchedType = recordPatternMatchedType(getTypeMatchedAgainstPattern(path));
     if (shouldCache && recordPatternTypeInferenceCache != null) {
       RecordPatternTypeInference.Result cached = recordPatternTypeInferenceCache.get(recordPattern);
       if (cached != null && isSameTypeAndAnnotations(cached.matchedType(), matchedType)) {
@@ -5687,6 +5702,22 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       recordPatternTypeInferenceCache.put(recordPattern, result);
     }
     return result;
+  }
+
+  /**
+   * Returns the type of the values of {@code matchedType} that a record pattern can match. The
+   * record pattern invokes the accessors of the record class on such a value, so the result
+   * determines how the accessors' polymorphic qualifiers are resolved.
+   *
+   * <p>This implementation returns {@code matchedType} itself. A subclass overrides this method if
+   * a record pattern rejects some values whatever their Java type; for example, a record pattern
+   * does not match null (JLS 14.30.2).
+   *
+   * @param matchedType the type of the values that are matched against a record pattern
+   * @return the type of the values of {@code matchedType} that a record pattern can match
+   */
+  protected AnnotatedTypeMirror recordPatternMatchedType(AnnotatedTypeMirror matchedType) {
+    return matchedType;
   }
 
   /**
@@ -5723,9 +5754,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       ExecutableElement accessor = component.getAccessor();
       AnnotatedExecutableType accessorType =
           applyRecordTypesToAccessors(accessor, getAnnotatedType(accessor));
-      // As in `methodFromUse`, resolve polymorphic qualifiers before substituting the record's
-      // type arguments, so that a polymorphic qualifier in a type argument is not confused with
-      // one in the accessor's declaration.
+      // As `methodFromUse` does, resolve polymorphic qualifiers before substituting the type
+      // arguments of `receiverType`, so that resolution does not change qualifiers in those type
+      // arguments.
       resolvePolymorphicQualifiersWithReceiver(receiverType, accessorType);
       AnnotatedExecutableType memberType =
           AnnotatedTypes.asMemberOf(types, this, receiverType, accessor, accessorType);

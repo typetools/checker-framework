@@ -43,17 +43,25 @@ public class RecordPatternNullableComponent {
   }
 
   // The pattern's explicit type arguments make javac give `x` the Java type
-  // List<? extends CharSequence>, a Java supertype of the inferred List<@Nullable String>.  `x`
-  // should have javac's Java type with the inferred qualifiers,
-  // List<? extends @Nullable CharSequence>, but `x` has the type List<@Nullable String>.  See the
-  // TODO in `TypeFromMemberVisitor.varPatternType`.
-  void varPatternLosesJavacWildcard(Supplier<List<@Nullable String>> s) {
+  // List<? extends CharSequence>, a Java supertype of the inferred List<@Nullable String>.  `x` has
+  // javac's Java type with the inferred qualifiers, List<? extends @Nullable CharSequence>.
+  void varPatternKeepsJavacWildcard(Supplier<List<@Nullable String>> s) {
     if (s instanceof Box<? extends List<? extends CharSequence>>(var x)) {
       // :: error: [dereference.of.nullable]
       x.get(0).length();
-      // TODO: false positive.
-      // :: error: [assignment]
+      List<? extends @Nullable CharSequence> y = x;
       x = new ArrayList<StringBuilder>();
+      x = new ArrayList<@Nullable StringBuilder>();
+    }
+  }
+
+  // `x` has the type List<? extends @NonNull CharSequence>.
+  void varPatternKeepsJavacWildcardNonNull(Supplier<List<String>> s) {
+    if (s instanceof Box<? extends List<? extends CharSequence>>(var x)) {
+      x.get(0).length();
+      x = new ArrayList<StringBuilder>();
+      // :: error: [assignment]
+      x = new ArrayList<@Nullable StringBuilder>();
     }
   }
 

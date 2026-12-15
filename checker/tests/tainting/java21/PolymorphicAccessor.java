@@ -97,4 +97,13 @@ public class PolymorphicAccessor {
       @Untainted List<@PolyTainted String> fromVar = xs;
     }
   }
+
+  // Resolving the accessor's polymorphic receiver qualifier does not change a @PolyTainted type
+  // argument of the matched type.
+  void polyTypeArgument(@Tainted ListHolder<@PolyTainted String> h) {
+    List<@PolyTainted String> fromAccessor = h.data();
+    if (h instanceof ListHolder(var x)) {
+      List<@PolyTainted String> fromVar = x;
+    }
+  }
 }
