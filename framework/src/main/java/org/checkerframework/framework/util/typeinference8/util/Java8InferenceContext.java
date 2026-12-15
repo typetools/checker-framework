@@ -314,16 +314,15 @@ public class Java8InferenceContext {
    * enclosing types, so {@link #areMutualSubtypes} alone does not notice that {@code Outer<@NonNull
    * String>.Inner} and {@code Outer<@Nullable String>.Inner} differ.
    *
-   * <p>The lower bounds of each pair of corresponding wildcards within them, including {@code
-   * type1} and {@code type2} themselves, must be mutual subtypes too. The type hierarchy compares
-   * two wildcards by their extends bounds, so {@link #areMutualSubtypes} alone does not notice that
+   * <p>The bounds of each pair of corresponding wildcards within them, including {@code type1} and
+   * {@code type2} themselves, must be mutual subtypes too. The type hierarchy compares two
+   * wildcards by their extends bounds, so {@link #areMutualSubtypes} alone does not notice that
    * {@code ? super @NonNull String} and {@code ? super @Nullable String} differ. Nor does it notice
-   * that {@code Box<? super @NonNull String>[]} and {@code Box<? super @Nullable String>[]} differ
-   * when the {@code -AinvariantArrays} command-line option is given: it then compares the component
-   * types for equality, which compares wildcard type arguments by their erased upper bounds. For
-   * the same reason, the extends bounds of each pair of corresponding wildcards must be mutual
-   * subtypes too, so that {@code Box<? extends List<@NonNull String>>[]} and {@code Box<? extends
-   * List<@Nullable String>>[]} differ.
+   * that {@code Box<? super @NonNull String>[]} and {@code Box<? super @Nullable String>[]} differ,
+   * or that {@code Box<? extends List<@NonNull String>>[]} and {@code Box<? extends List<@Nullable
+   * String>>[]} do, when the {@code -AinvariantArrays} command-line option is given: it then
+   * compares the component types for equality, which compares wildcard type arguments by the
+   * erasures of their captured upper bounds.
    *
    * <p>Use this method to decide whether two types that should be interchangeable have the same
    * annotations everywhere, rather than to check a constraint.
@@ -331,7 +330,7 @@ public class Java8InferenceContext {
    * @param type1 an annotated type
    * @param type2 an annotated type
    * @return true if {@code type1} and {@code type2} are mutual subtypes and so are their
-   *     corresponding enclosing types and the lower bounds of their corresponding wildcards
+   *     corresponding enclosing types and the bounds of their corresponding wildcards
    */
   public boolean areMutualSubtypesIncludingEnclosingTypes(
       AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
@@ -367,14 +366,13 @@ public class Java8InferenceContext {
    * bounds. A bound of one intersection type corresponds to the bound of the other that has the
    * same erasure, wherever it appears in the list of bounds.
    *
-   * <p>If {@code compareWildcardLowerBounds} is true, then the lower bounds and the extends bounds
-   * of each pair of corresponding wildcards must be mutual subtypes too. They must be within
-   * enclosing types regardless of {@code compareWildcardLowerBounds}.
+   * <p>If {@code compareWildcardBounds} is true, then the upper bounds and the lower bounds of each
+   * pair of corresponding wildcards must be mutual subtypes too. They must be within enclosing
+   * types regardless of {@code compareWildcardBounds}.
    *
    * @param type1 an annotated type
    * @param type2 an annotated type
-   * @param compareWildcardLowerBounds true if the lower bounds of corresponding wildcards are
-   *     compared too
+   * @param compareWildcardBounds true if the bounds of corresponding wildcards are compared too
    * @param visitedWildcards maps each wildcard of {@code type1} that this comparison has visited to
    *     the wildcards of {@code type2} that it has been compared against. The type argument of a
    *     raw type can be a wildcard that is reachable from its own bound, so stopping at a pair of
@@ -384,13 +382,12 @@ public class Java8InferenceContext {
    *     false} result ends the whole comparison. A wildcard of {@code type1} is still compared
    *     against each distinct wildcard of {@code type2}.
    * @return true if each pair of corresponding enclosing types are mutual subtypes and, if {@code
-   *     compareWildcardLowerBounds} is true, so are the lower bounds of each pair of corresponding
-   *     wildcards
+   *     compareWildcardBounds} is true, so are the bounds of each pair of corresponding wildcards
    */
   private boolean enclosingTypesAreMutualSubtypes(
       AnnotatedTypeMirror type1,
       AnnotatedTypeMirror type2,
-      boolean compareWildcardLowerBounds,
+      boolean compareWildcardBounds,
       IdentityHashMap<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards) {
     if (type1.getKind() != type2.getKind()) {
       return true;
@@ -408,7 +405,7 @@ public class Java8InferenceContext {
         // wildcards:  with -AinvariantArrays, areMutualSubtypes compares wildcard type arguments
         // within array component types by their erased upper bounds only, so it does not notice
         // that `Outer<Box<? super @NonNull String>[]>` and `Outer<Box<? super @Nullable String>[]>`
-        // differ.  A pair of wildcards visited without comparing lower bounds has not been fully
+        // differ.  A pair of wildcards visited without comparing their bounds has not been fully
         // compared, so do not share such pairs with this comparison.
         if (enclosing1 != null
             && enclosing2 != null
@@ -417,7 +414,7 @@ public class Java8InferenceContext {
                     enclosing1,
                     enclosing2,
                     true,
-                    compareWildcardLowerBounds ? visitedWildcards : new IdentityHashMap<>()))) {
+                    compareWildcardBounds ? visitedWildcards : new IdentityHashMap<>()))) {
           return false;
         }
         if (TypesUtils.isClass(dt1.getUnderlyingType())) {
@@ -432,7 +429,7 @@ public class Java8InferenceContext {
         }
         for (int i = 0; i < args1.size(); i++) {
           if (!enclosingTypesAreMutualSubtypes(
-              args1.get(i), args2.get(i), compareWildcardLowerBounds, visitedWildcards)) {
+              args1.get(i), args2.get(i), compareWildcardBounds, visitedWildcards)) {
             return false;
           }
         }
@@ -442,7 +439,7 @@ public class Java8InferenceContext {
         return enclosingTypesAreMutualSubtypes(
             ((AnnotatedArrayType) type1).getComponentType(),
             ((AnnotatedArrayType) type2).getComponentType(),
-            compareWildcardLowerBounds,
+            compareWildcardBounds,
             visitedWildcards);
       }
       case WILDCARD -> {
@@ -456,25 +453,21 @@ public class Java8InferenceContext {
         }
         AnnotatedWildcardType wt1 = (AnnotatedWildcardType) type1;
         AnnotatedWildcardType wt2 = (AnnotatedWildcardType) type2;
-        // The type hierarchy compares two wildcards by their extends bounds only.  With
-        // -AinvariantArrays, it compares the wildcard type arguments of array component types by
-        // their erased upper bounds only, which drops the type arguments of the extends bounds, so
-        // compare the full extends bounds too.
-        if (compareWildcardLowerBounds
-            && !(areMutualSubtypes(wt1.getSuperBound(), wt2.getSuperBound())
-                && areMutualSubtypes(wt1.getExtendsBound(), wt2.getExtendsBound()))) {
+        // The type hierarchy compares two wildcards by their extends bounds only, and when it
+        // compares them for equality, as within an array component type under -AinvariantArrays,
+        // only by the erasures of their captured extends bounds.
+        if (compareWildcardBounds
+            && !(areMutualSubtypes(wt1.getExtendsBound(), wt2.getExtendsBound())
+                && areMutualSubtypes(wt1.getSuperBound(), wt2.getSuperBound()))) {
           return false;
         }
         return enclosingTypesAreMutualSubtypes(
                 wt1.getExtendsBound(),
                 wt2.getExtendsBound(),
-                compareWildcardLowerBounds,
+                compareWildcardBounds,
                 visitedWildcards)
             && enclosingTypesAreMutualSubtypes(
-                wt1.getSuperBound(),
-                wt2.getSuperBound(),
-                compareWildcardLowerBounds,
-                visitedWildcards);
+                wt1.getSuperBound(), wt2.getSuperBound(), compareWildcardBounds, visitedWildcards);
       }
       case INTERSECTION -> {
         List<AnnotatedTypeMirror> bounds1 = ((AnnotatedIntersectionType) type1).getBounds();
@@ -489,7 +482,7 @@ public class Java8InferenceContext {
           // bounds themselves are compared by areMutualSubtypes, where needed.
           if (bound2 != null
               && !enclosingTypesAreMutualSubtypes(
-                  bound1, bound2, compareWildcardLowerBounds, visitedWildcards)) {
+                  bound1, bound2, compareWildcardBounds, visitedWildcards)) {
             return false;
           }
         }
