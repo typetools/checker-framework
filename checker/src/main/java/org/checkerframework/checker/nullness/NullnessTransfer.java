@@ -60,6 +60,7 @@ import org.checkerframework.dataflow.cfg.node.SuperNode;
 import org.checkerframework.dataflow.cfg.node.ThisNode;
 import org.checkerframework.dataflow.cfg.node.ThrowNode;
 import org.checkerframework.dataflow.expression.ArrayAccess;
+import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.JavaExpressionScanner;
@@ -496,9 +497,14 @@ public class NullnessTransfer
    * models the path on which the assertion fails by an {@code AssertionErrorNode} for the
    * invocation, followed by a synthetic {@code ThrowNode}; that path bypasses the invocation's
    * {@code MethodInvocationNode}. On that path, the method was invoked, so its receiver is
-   * non-null. This method refines the receiver as {@link #visitMethodInvocation} does after normal
-   * completion. A {@code NullPointerException} for a null receiver is thrown by the {@code
-   * AssertionErrorNode} itself, so its exceptional successor gets the unrefined store.
+   * non-null. This method refines the receiver as {@link #visitMethodInvocation} does on the
+   * exceptional successors of an invocation: if the receiver is refined after normal completion, or
+   * if the store's handling of the method's side effects (such as a {@link
+   * org.checkerframework.dataflow.qual.SideEffectsOnly} annotation) determines that the method
+   * cannot change the receiver expression. The method's postconditions, which hold only after
+   * normal completion, are not used. A {@code NullPointerException} for a null receiver is thrown
+   * by the {@code AssertionErrorNode} itself, so its exceptional successor gets the unrefined
+   * store.
    */
   @Override
   public TransferResult<NullnessValue, NullnessStore> visitAssertionError(
@@ -526,7 +532,8 @@ public class NullnessTransfer
     if (nonNullAssumptionAfterInvocation
         || atypeFactory.isSideEffectFree(method)
         || atypeFactory.hasDoesNotUnrefineReceiver(method)
-        || !mayChangeByOtherCode(receiverExpr)) {
+        || !mayChangeByOtherCode(receiverExpr)
+        || sideEffectsPreserveNonNullReceiver(tree, in.getRegularStore())) {
       if (result.containsTwoStores()) {
         result.getThenStore().insertValue(receiverExpr, NONNULL);
         result.getElseStore().insertValue(receiverExpr, NONNULL);
@@ -616,13 +623,14 @@ public class NullnessTransfer
     if (receiverMayBeRefined
         && !refineReceiver
         && storeTracksChangesTo(receiverExpr)
-        && !sideEffectsOnlyMayChangeArrayElement(n, receiverExpr)) {
+        && !sideEffectsOnlyMayChangeUnnoticed(n, receiverExpr)) {
       // The invoked method might make the receiver expression null.  Refine the receiver in the
       // store before the invocation, so that super.visitMethodInvocation discards the refinement
       // exactly if the store's side-effect analysis (for example, of a @SideEffectsOnly
       // annotation) determines that the invoked method might change the receiver expression.
-      // The store's analysis is unsound for two array accesses that might denote the same element,
-      // so the receiver is not refined in that case.
+      // The store's analysis is unsound for two array accesses that might denote the same element
+      // and for a write through an object that might be the receiver of a field access, so the
+      // receiver is not refined in those cases.
       // The exceptional successors do not see this refinement, because they get the store before
       // the invocation from the analysis or from storeBeforeInvocation rather than from `in`.
       if (in.containsTwoStores()) {
@@ -757,7 +765,7 @@ public class NullnessTransfer
     JavaExpression receiverExpr = JavaExpression.fromNode(receiver);
     if (!CFAbstractStore.canInsertJavaExpression(receiverExpr)
         || !storeTracksChangesTo(receiverExpr)
-        || sideEffectsOnlyMayChangeArrayElement(n, receiverExpr)) {
+        || sideEffectsOnlyMayChangeUnnoticed(n, receiverExpr)) {
       return false;
     }
     NullnessStore store = storeBefore.copy();
@@ -768,32 +776,56 @@ public class NullnessTransfer
   }
 
   /**
+   * Returns true if the store's handling of the side effects of the invocation {@code tree} keeps a
+   * non-null receiver non-null, as {@link #sideEffectsPreserveNonNullReceiver(MethodInvocationNode,
+   * NullnessStore)} determines for the invocation's {@link MethodInvocationNode}. Returns false if
+   * the CFG has no such node.
+   *
+   * @param tree a method invocation
+   * @param storeBefore the store before the invocation; is not side-effected
+   * @return true if the side effects of {@code tree} cannot make its receiver expression null
+   */
+  private boolean sideEffectsPreserveNonNullReceiver(
+      MethodInvocationTree tree, NullnessStore storeBefore) {
+    Set<Node> nodes = analysis.getNodesForTree(tree);
+    if (nodes == null) {
+      return false;
+    }
+    for (Node node : nodes) {
+      if (node instanceof MethodInvocationNode invocation) {
+        return sideEffectsPreserveNonNullReceiver(invocation, storeBefore);
+      }
+    }
+    return false;
+  }
+
+  /**
    * Returns true if the method that {@code n} invokes is annotated {@link
-   * org.checkerframework.dataflow.qual.SideEffectsOnly} with an expression that contains an array
-   * access that {@linkplain #mayAccessSameArrayElement might denote the same element} as an array
-   * access in {@code expr}. Then the method might change the value of {@code expr}, even if the
-   * store retains its refinement: two array accesses might denote the same element, as {@code a[i]}
-   * and {@code a[0]} do when {@code i} is 0, but {@link CFAbstractStore#mayChangeValue} returns
-   * false for them.
+   * org.checkerframework.dataflow.qual.SideEffectsOnly} with an expression whose modification might
+   * change the value of {@code expr}, even if the store retains its refinement. That is the case
+   * for an expression that contains an array access that {@linkplain #mayAccessSameArrayElement
+   * might denote the same element} as an array access in {@code expr}: two array accesses might
+   * denote the same element, as {@code a[i]} and {@code a[0]} do when {@code i} is 0, but {@link
+   * CFAbstractStore#mayChangeValue} returns false for them. It is also the case for an expression
+   * that {@linkplain #mayWriteThroughAliasedBase might be the receiver of a field access} in {@code
+   * expr}, as {@code this} might be {@code other} in {@code other.f}.
    *
    * @param n a method invocation
    * @param expr an expression
-   * @return true if a {@code @SideEffectsOnly} expression of the invoked method might denote the
-   *     same array element as an array access in {@code expr}
+   * @return true if modifying a {@code @SideEffectsOnly} expression of the invoked method might
+   *     change {@code expr}, though the store does not notice
    */
-  private boolean sideEffectsOnlyMayChangeArrayElement(
-      MethodInvocationNode n, JavaExpression expr) {
-    if (!expr.containsOfClass(ArrayAccess.class)) {
-      return false;
-    }
+  private boolean sideEffectsOnlyMayChangeUnnoticed(MethodInvocationNode n, JavaExpression expr) {
     List<JavaExpression> seOnlyExprs = analysis.getSideEffectsOnlyExpressions(n);
     if (seOnlyExprs == null) {
       // The store's handling of the side effects of a method without a @SideEffectsOnly
-      // annotation is sound for array accesses.
+      // annotation is sound.
       return false;
     }
+    JavaExpression exprWithThis = JavaExpression.superToThis(expr);
     for (JavaExpression seOnlyExpr : seOnlyExprs) {
-      if (mayAccessSameArrayElement(expr, seOnlyExpr)) {
+      if (mayAccessSameArrayElement(expr, seOnlyExpr)
+          || mayWriteThroughAliasedBase(exprWithThis, seOnlyExpr)) {
         return true;
       }
     }
@@ -803,14 +835,18 @@ public class NullnessTransfer
   /**
    * Returns true if an array access in {@code expr} and an array access in {@code seOnlyExpr} might
    * denote the same array element, or might be changed by a write through such an element. Two
-   * array accesses whose indices are different constants, such as {@code a[1]} and {@code a[0]},
-   * never denote the same element, even if their arrays are the same. Every other pair of array
-   * accesses might.
+   * accesses of the same array whose indices are different constants, such as {@code a[1]} and
+   * {@code a[0]}, never denote the same element. Every other pair of array accesses might.
    *
    * <p>The different-constants shortcut applies only if the array access in {@code expr} is {@code
    * expr} itself. A method that may modify {@code a[0]} may also modify what is reachable through
    * it, and {@code a[0]} and {@code a[1]} might be the same object. So such a method might change
    * {@code a[1][1]} or {@code a[1].f}, though not {@code a[1]}.
+   *
+   * <p>The shortcut also applies only if the two array accesses are of syntactically the same
+   * array. Otherwise, the array in {@code expr} might be reachable through the element in {@code
+   * seOnlyExpr}: a method that may modify {@code a[0]} might change {@code row[1]} if {@code row}
+   * is {@code a[0]}.
    *
    * @param expr an expression
    * @param seOnlyExpr an expression that a method might modify
@@ -829,7 +865,8 @@ public class NullnessTransfer
         if (seOnlyIndex == null
             || exprIndex == null
             || seOnlyIndex.equals(exprIndex)
-            || !exprAccess.equals(expr)) {
+            || !exprAccess.equals(expr)
+            || !exprAccess.getArray().equals(seOnlyAccess.getArray())) {
           return true;
         }
       }
@@ -854,6 +891,73 @@ public class NullnessTransfer
       }
     }.scan(expr, null);
     return result;
+  }
+
+  /**
+   * Returns true if {@code expr} contains a field access or an array access whose receiver or array
+   * might be the object that {@code seOnlyExpr} denotes, as {@code CFAbstractAnalysis.canAlias}
+   * determines. Then a method that may modify {@code seOnlyExpr}, or anything reached through it,
+   * might change {@code expr}, even though {@link CFAbstractStore#mayChangeValue} returns false:
+   * for example, a method annotated {@code @SideEffectsOnly("this")} might change {@code other.f},
+   * because {@code other} might be {@code this}. Returns false if {@code seOnlyExpr} has a
+   * primitive type, because nothing is reached through it.
+   *
+   * @param expr an expression
+   * @param seOnlyExpr an expression that a method might modify
+   * @return true if a write through the object that {@code seOnlyExpr} denotes might change {@code
+   *     expr}
+   */
+  private boolean mayWriteThroughAliasedBase(JavaExpression expr, JavaExpression seOnlyExpr) {
+    if (seOnlyExpr.getType().getKind().isPrimitive()) {
+      return false;
+    }
+    boolean[] result = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+        if (!fieldAccess.isStatic() && analysis.canAlias(fieldAccess.getReceiver(), seOnlyExpr)) {
+          result[0] = true;
+        }
+        return super.visitFieldAccess(fieldAccess, unused);
+      }
+
+      @Override
+      protected Void visitArrayAccess(ArrayAccess arrayAccess, Void unused) {
+        if (analysis.canAlias(arrayAccess.getArray(), seOnlyExpr)) {
+          result[0] = true;
+        }
+        return super.visitArrayAccess(arrayAccess, unused);
+      }
+    }.scan(expr, null);
+    return result[0];
+  }
+
+  /**
+   * Returns true if {@code seOnlyExpr} is an access of a static field and {@code expr} contains an
+   * access of the same field, whatever its qualifier. A static field has one value, so modifying
+   * {@code B.f} changes {@code this.f} and {@code A.f}, even though the qualifiers are unrelated
+   * and {@link CFAbstractStore#mayChangeValue} returns false.
+   *
+   * @param expr an expression
+   * @param seOnlyExpr an expression that might be modified
+   * @return true if {@code seOnlyExpr} is a static field that {@code expr} accesses
+   */
+  private static boolean containsStaticFieldAccess(JavaExpression expr, JavaExpression seOnlyExpr) {
+    if (!(seOnlyExpr instanceof FieldAccess seOnlyFieldAccess) || !seOnlyFieldAccess.isStatic()) {
+      return false;
+    }
+    VariableElement field = seOnlyFieldAccess.getField();
+    boolean[] result = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+        if (fieldAccess.getField().equals(field)) {
+          result[0] = true;
+        }
+        return super.visitFieldAccess(fieldAccess, unused);
+      }
+    }.scan(expr, null);
+    return result[0];
   }
 
   /**
@@ -1035,11 +1139,16 @@ public class NullnessTransfer
           /*
            * Returns true if modifying the given {@code @SideEffectsOnly} expressions, which are
            * viewpoint-adapted to a call site, cannot change the receiver.  This is the test that
-           * the store uses to decide whether a call discards a refinement, with two exceptions
+           * the store uses to decide whether a call discards a refinement, with four exceptions
            * where that test is unsound.  First, a method call within the receiver might read
            * state, such as a static field, that the test does not connect to the listed
            * expressions.  Second, two array accesses might denote the same element, as {@code
-           * a[i]} and {@code a[0]} do when {@code i} is 0.  In those cases, this method returns
+           * a[i]} and {@code a[0]} do when {@code i} is 0.  Third, a listed object might be the
+           * object whose field the receiver accesses, as {@code this} might be {@code other} in
+           * {@code other.f}; see {@link #mayWriteThroughAliasedBase}.  Fourth, the receiver might
+           * access a listed static field through a different qualifier, as {@code this.f} and
+           * {@code B.f} both denote a static field {@code f} that classes {@code A} and {@code B}
+           * inherit; see {@link #containsStaticFieldAccess}.  In those cases, this method returns
            * false.
            *
            * @param seOnlyExprs the viewpoint-adapted expressions of a {@code @SideEffectsOnly}
@@ -1058,7 +1167,9 @@ public class NullnessTransfer
             JavaExpression receiverExprWithThis = JavaExpression.superToThis(receiverExpr);
             for (JavaExpression seOnlyExpr : seOnlyExprs) {
               if (store.mayChangeValue(receiverExprWithThis, seOnlyExpr)
-                  || mayAccessSameArrayElement(receiverExpr, seOnlyExpr)) {
+                  || mayAccessSameArrayElement(receiverExpr, seOnlyExpr)
+                  || mayWriteThroughAliasedBase(receiverExprWithThis, seOnlyExpr)
+                  || containsStaticFieldAccess(receiverExpr, seOnlyExpr)) {
                 return false;
               }
             }
@@ -1098,16 +1209,19 @@ public class NullnessTransfer
                   // The error is reported at the declaration.
                   return null;
                 }
-                // Viewpoint adaptation replaces the callee's `this` but not its `super`.
-                atDeclaration = JavaExpression.superToThisExceptCallReceivers(atDeclaration);
-                if (atDeclaration.containsOfClass(SuperReference.class)) {
-                  // No expression at the call site denotes a call such as `super.m()`.
-                  return null;
-                }
+                // Test for an enclosing instance before rewriting `super`:  the rewritten `super`
+                // is a `this` whose type is the superclass, which is not an enclosing instance.
                 if (containsEnclosingInstance(
                     atDeclaration, ElementUtils.enclosingTypeElement(entry.getKey()))) {
                   // Viewpoint adaptation would replace an enclosing instance, such as
                   // `Outer.this`, by the implicit receiver, which is not that instance.
+                  return null;
+                }
+                // Viewpoint adaptation replaces the callee's `this` but not its `super`.  A field
+                // access such as `super.count` keeps its field element.
+                atDeclaration = JavaExpression.superToThisExceptCallReceivers(atDeclaration);
+                if (atDeclaration.containsOfClass(SuperReference.class)) {
+                  // No expression at the call site denotes a call such as `super.m()`.
                   return null;
                 }
                 JavaExpression atCallSite =
@@ -1465,26 +1579,42 @@ public class NullnessTransfer
 
           /*
            * Returns true if, in an intersection type whose components have the given methods as
-           * members, {@code classMethod} implements or overrides {@code interfaceMethod}.  That
-           * is the case if {@code classMethod} is a public method of a class and {@code
-           * interfaceMethod} is a method of an interface, and both are non-static no-argument
-           * methods with the same name, as every method that {@link #noArgMethods} considers
-           * is.  An object of the intersection type is an instance of a subclass of the class,
-           * so the method that an invocation of either method dispatches to is {@code
-           * classMethod} or a method that overrides it.  For example, for {@code T extends
-           * PureBase & AutoCloseable}, where the class {@code PureBase} declares a public {@code
-           * close()} method, {@code PureBase.close()} implements {@code AutoCloseable.close()}.
+           * members, the contract of {@code method} makes that of {@code other} irrelevant:  the
+           * method that an invocation of either method dispatches to must obey the contract of
+           * {@code method}.  Both are non-static no-argument methods with the same name, as every
+           * method that {@link #noArgMethods} considers is.  That is the case in two situations.
            *
-           * @param classMethod a method of a component of an intersection type
-           * @param interfaceMethod a method of another component of the intersection type
-           * @return true if {@code classMethod} implements {@code interfaceMethod} in the
-           *     intersection type
+           * <p>First, {@code method} is a concrete public method of a class and {@code other} is
+           * a method of an interface.  An object of the intersection type is an instance of a
+           * subclass of the class, so the method that an invocation dispatches to is {@code
+           * method} or a method that overrides it.  For example, for {@code T extends PureBase &
+           * AutoCloseable}, where the class {@code PureBase} declares a public {@code close()}
+           * method, {@code PureBase.close()} implements {@code AutoCloseable.close()}.
+           *
+           * <p>Second, {@code method} is a method of an interface and {@code other} is an
+           * abstract public method of a class.  The abstract method has no implementation, so
+           * the method that an invocation dispatches to implements both methods, and it must
+           * obey the contract of {@code method}.  For example, for {@code T extends Base &
+           * PureClose}, where the class {@code Base} declares {@code public abstract void
+           * close()} and the interface {@code PureClose} declares a side-effect-free {@code
+           * close()}, every implementation of {@code close()} is side-effect-free.
+           *
+           * @param method a method of a component of an intersection type
+           * @param other a method of another component of the intersection type
+           * @return true if the method that an invocation of {@code other} dispatches to must
+           *     obey the contract of {@code method}
            */
           private boolean implementsInIntersection(
-              ExecutableElement classMethod, ExecutableElement interfaceMethod) {
-            return !classMethod.getEnclosingElement().getKind().isInterface()
-                && classMethod.getModifiers().contains(Modifier.PUBLIC)
-                && interfaceMethod.getEnclosingElement().getKind().isInterface();
+              ExecutableElement method, ExecutableElement other) {
+            boolean methodIsInterface = method.getEnclosingElement().getKind().isInterface();
+            boolean otherIsInterface = other.getEnclosingElement().getKind().isInterface();
+            if (methodIsInterface == otherIsInterface) {
+              return false;
+            }
+            ExecutableElement classMethod = methodIsInterface ? other : method;
+            boolean classMethodIsAbstract = classMethod.getModifiers().contains(Modifier.ABSTRACT);
+            return classMethod.getModifiers().contains(Modifier.PUBLIC)
+                && (methodIsInterface == classMethodIsAbstract);
           }
 
           /*
