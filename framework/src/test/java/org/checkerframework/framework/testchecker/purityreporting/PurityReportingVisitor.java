@@ -1,5 +1,7 @@
 package org.checkerframework.framework.testchecker.purityreporting;
 
+import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.LambdaExpressionTree;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -9,6 +11,7 @@ import org.checkerframework.dataflow.util.PurityChecker.PurityResult;
 import org.checkerframework.dataflow.util.PurityChecker.PurityResult.ImpurityReason;
 import org.checkerframework.dataflow.util.PurityKind;
 import org.checkerframework.framework.testchecker.util.FlowTestAnnotatedTypeFactory;
+import org.checkerframework.javacutil.TreePathUtil;
 
 /**
  * A visitor that overrides only the two-argument {@link #reportPurityErrors(PurityResult,
@@ -32,6 +35,21 @@ public class PurityReportingVisitor extends BaseTypeVisitor<FlowTestAnnotatedTyp
   @Override
   protected FlowTestAnnotatedTypeFactory createTypeFactory() {
     return new FlowTestAnnotatedTypeFactory(checker);
+  }
+
+  /**
+   * In a class named {@code SkippedLambdaVisit}, scans the body of a lambda without calling {@code
+   * super}, as a checker's visitor might. Then the lambda's body is checked against the purity that
+   * a callee requires of it when the invocation finishes scanning its arguments.
+   */
+  @Override
+  public Void visitLambdaExpression(LambdaExpressionTree tree, Void p) {
+    ClassTree enclosingClass = TreePathUtil.enclosingClass(getCurrentPath());
+    if (enclosingClass != null
+        && enclosingClass.getSimpleName().contentEquals("SkippedLambdaVisit")) {
+      return scan(tree.getBody(), p);
+    }
+    return super.visitLambdaExpression(tree, p);
   }
 
   @Override
