@@ -243,7 +243,7 @@ public class ComparisonCallEffects {
 
   @Pure
   static @Nullable Object lookup(int i) {
-    return null;
+    return i == 2 ? null : "";
   }
 
   @Pure
@@ -306,7 +306,7 @@ public class ComparisonCallEffects {
 
   // The right operand changes an initializer of the array in the left operand.
   void freshArrayElementChangedInitializer(int n) {
-    if (lookup(new int[] {n}[0]) == nonNull(n = 1)) {
+    if (lookup(new int[] {n}[0]) == nonNull(n = 2)) {
       // :: error: [dereference.of.nullable]
       lookup(new int[] {n}[0]).toString();
     }
@@ -314,7 +314,7 @@ public class ComparisonCallEffects {
 
   // The right operand changes the dimension of the array in the left operand.
   void freshArrayLengthChangedDimension(int n) {
-    if (lookup(new int[n].length) == nonNull(n = 1)) {
+    if (lookup(new int[n].length) == nonNull(n = 2)) {
       // :: error: [dereference.of.nullable]
       lookup(new int[n].length).toString();
     }
@@ -329,7 +329,7 @@ public class ComparisonCallEffects {
 
   // The right operand changes the dimension of the array in the left operand.
   void freshArrayGetLengthChangedDimension(int n) {
-    if (lookup(Array.getLength(new int[n])) == nonNull(n = 1)) {
+    if (lookup(Array.getLength(new int[n])) == nonNull(n = 2)) {
       // :: error: [dereference.of.nullable]
       lookup(Array.getLength(new int[n])).toString();
     }

@@ -537,7 +537,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <p>If {@code seOnlyExpr} is an array creation, then the array that it yields is fresh, so it is
    * not the same object as any object that {@code receiver} denotes. But the call might reach, and
    * side-effect, an object that an initializer of the array creation supplies, so this method
-   * checks each initializer in place of the array creation (see {@link #mayBeSameObject}).
+   * checks each initializer in place of the array creation (see {@link #mayBeSameObject}). As for
+   * any {@code seOnlyExpr} (see {@link #mayChangeValue}), this is unsound for an object that is
+   * reached from an initializer, such as the array that {@code h.array} refers to for {@code new
+   * Holder[] {h}}, when {@code receiver} does not access it through an object that might be the
+   * same object as the initializer.
    *
    * @param analysis the analysis, which determines which expressions can alias
    * @param receiver the receiver of a field access or the array of an array access
