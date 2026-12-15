@@ -2942,7 +2942,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // but is declared differently, such as a top-level class `p.Outer$Inner` for a member type
       // `p.Outer.Inner`, is not among them.  It is an identity set because a class is unique.
       Set<Class<?>> namedClasspathSupertypes = Collections.newSetFromMap(new IdentityHashMap<>());
-      // The simple names of the supertypes that `declaration` names but that were not resolved.
+      // The names, as written with their qualifiers, of the supertypes that `declaration` names but
+      // that were not resolved.
       Set<String> unresolvedSupertypes = new HashSet<>();
       for (ClassOrInterfaceType supertype : supertypes(declaration)) {
         Object superDecl = resolveSupertype(supertype);
@@ -2969,7 +2970,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
             return nestedType;
           }
         } else {
-          unresolvedSupertypes.add(supertype.getNameAsString());
+          unresolvedSupertypes.add(supertype.getNameWithScope());
         }
       }
       if (declaration instanceof EnumDeclaration) {
@@ -2983,7 +2984,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // A stub file often omits some supertypes of a type that is on the classpath.  Search the
       // supertypes of the classpath type that the stub declaration does not name, after the ones
       // that it names, so that the stub file's declarations take precedence.  If a named supertype
-      // could not be resolved, it might be a classpath supertype with the same simple name, so do
+      // could not be resolved, it might be a classpath supertype that its name could denote, so do
       // not search such a classpath supertype, nor one whose simple name cannot be read.
       Class<?> classpathType = classpathClass(declaration);
       if (classpathType != null) {
@@ -2996,7 +2997,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           for (Class<?> classpathSupertype : classpathSupertypes) {
             if (namedClasspathSupertypes.contains(classpathSupertype)
                 || (!unresolvedSupertypes.isEmpty()
-                    && simpleNameMayBeIn(classpathSupertype, unresolvedSupertypes))) {
+                    && mayDenote(classpathSupertype, unresolvedSupertypes))) {
               continue;
             }
             Object nestedType =
@@ -3016,22 +3017,41 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * Returns true if the simple name of a class on the classpath is among the given simple names, or
-   * if it cannot be read.
+   * Returns true if one of the given type names, which could not be resolved, might denote a class
+   * on the classpath. A name might denote the class if its last identifier is the class's simple
+   * name and, if the name is qualified, either the class is not top-level or the qualifier is the
+   * class's package. A qualified name denotes a top-level class only via its package, but it can
+   * denote a member type via a type that declares or inherits it, such as {@code Sub.N} for a
+   * member type {@code N} that {@code Sub} inherits from {@code Base}. This method also returns
+   * true if the simple name of {@code clazz}, or whether it is top-level, cannot be read.
    *
    * @param clazz a class on the classpath
-   * @param simpleNames a set of simple names
-   * @return true if the simple name of {@code clazz} is in {@code simpleNames} or cannot be read
+   * @param names type names, such as {@code Map} or {@code missing.Map}, that could not be resolved
+   * @return true if a name in {@code names} might denote {@code clazz}, or if that cannot be
+   *     determined
    */
-  private static boolean simpleNameMayBeIn(Class<?> clazz, Set<String> simpleNames) {
+  private static boolean mayDenote(Class<?> clazz, Set<String> names) {
+    String simpleName;
+    boolean topLevel;
     try {
-      return simpleNames.contains(clazz.getSimpleName());
+      simpleName = clazz.getSimpleName();
+      topLevel = clazz.getEnclosingClass() == null;
     } catch (LinkageError | SecurityException e) {
       // The class that declares `clazz` cannot be loaded or read, such as because its class file
       // is missing or malformed, or the class files of `clazz` and of that class disagree about
       // whether `clazz` is a member type.
       return true;
     }
+    for (String name : names) {
+      int lastDot = name.lastIndexOf('.');
+      if (!name.substring(lastDot + 1).equals(simpleName)) {
+        continue;
+      }
+      if (lastDot < 0 || !topLevel || name.substring(0, lastDot).equals(clazz.getPackageName())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

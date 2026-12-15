@@ -3001,9 +3001,10 @@ public class ToIndexFileConverterTest {
     assertMethod(jaif, "C", "n(Ljava/util/Map$Extra;)V");
 
     // The stub declaration names a supertype that cannot be resolved and whose simple name is that
-    // of `Map`, so the converter does not search `Map`.  It does not search `Map` via the classpath
-    // type that the import on demand makes available either, so the name has the same binary name
-    // whether it is written via the import or fully qualified.
+    // of `Map`, but its qualifier is not the package of `Map`, which is top-level, so it cannot
+    // denote `Map`.  The converter searches `Map`, both via the classpath type that the import on
+    // demand makes available and via the fully qualified name, so the name has the same binary
+    // name whether it is written via the import or fully qualified.
     jaif =
         convert(
             "package q;",
@@ -3014,14 +3015,15 @@ public class ToIndexFileConverterTest {
             "}",
             "package java.util;",
             "public abstract class AbstractMap implements missing.Map {}");
-    assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$Entry;)V");
-    assertMethod(jaif, "C", "n(Ljava/util/AbstractMap$Entry;)V");
+    assertMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
+    assertMethod(jaif, "C", "n(Ljava/util/Map$Entry;)V");
   }
 
   /**
    * A supertype that a stub declaration names but that cannot be resolved does not prevent a search
    * of an unrelated supertype of the classpath type. It does prevent a search of a classpath
-   * supertype with the same simple name, which it might denote.
+   * supertype that it might denote. A qualified name such as {@code missing.Map} cannot denote the
+   * top-level {@code java.util.Map}, whose package is not {@code missing}.
    */
   @Test
   public void testUnresolvedSupertypeDoesNotHideUnrelatedClasspathSupertype() throws Exception {
@@ -3043,7 +3045,55 @@ public class ToIndexFileConverterTest {
             "}",
             "package java.util;",
             "public abstract class AbstractMap<K, V> implements missing.Map {}");
-    assertMethod(jaif, "C", "m(Lq/C$Entry;)V");
+    assertMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
+  }
+
+  /**
+   * A qualified name of a supertype that a stub declaration names but that cannot be resolved might
+   * denote a classpath supertype that is a member type, via a type that inherits it, so the
+   * converter does not search that classpath supertype. The classpath class {@code Base} implements
+   * the member type {@code Holder.Edge}, which declares {@code N}. The stub declaration of {@code
+   * Base} names the unresolvable {@code missing.Edge}, which might denote {@code Holder.Edge}, so
+   * the converter does not resolve {@code Base.N} to {@code Holder.Edge.N}. As a control, the stub
+   * declaration names {@code missing.Other}, whose simple name differs, and the converter does
+   * resolve {@code Base.N} to {@code Holder.Edge.N}.
+   */
+  @Test
+  public void testUnresolvedQualifiedSupertypeMayDenoteClasspathMemberType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unresolvedqualifiedsuper";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Holder { public interface Edge { class N {} } }"
+              + " class Base implements Holder.Edge {}",
+          "Holder",
+          "Holder$Edge",
+          "Holder$Edge$N",
+          "Base");
+      String pkgPath = pkg.replace('.', '/');
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class Base implements missing.Edge {}",
+              "class C {",
+              "  void m(Base.N x) {}",
+              "}");
+      assertNoMethod(jaif, "C", "m(L" + pkgPath + "/Holder$Edge$N;)V");
+      assertMethod(jaif, "C", "m(L" + pkgPath + "/Base$N;)V");
+
+      jaif =
+          convert(
+              "package " + pkg + ";",
+              "class Base implements missing.Other {}",
+              "class C {",
+              "  void m(Base.N x) {}",
+              "}");
+      assertMethod(jaif, "C", "m(L" + pkgPath + "/Holder$Edge$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
   }
 
   /**
