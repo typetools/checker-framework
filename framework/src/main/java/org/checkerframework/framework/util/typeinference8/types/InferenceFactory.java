@@ -1098,6 +1098,10 @@ public class InferenceFactory {
     }
     AnnotatedTypeMirror lubATM = AnnotatedTypes.leastUpperBound(typeFactory, aAtm, bAtm, lubTM);
     boolean ignoreAnnotations = a.ignoreAnnotations && b.ignoreAnnotations;
+    if (a.getOrigin() == null && b.getOrigin() == null) {
+      // Neither input has an origin, so neither projected input has one, and the result has none.
+      return new ProperType(lubATM, context, ignoreAnnotations);
+    }
     // The candidates for the origin of the result are the inputs projected to the class of the
     // result, so that, for example, the lub `Parent<String>` of `Left<String>` and `Right<String>`
     // keeps the ignored positions that both inputs have in `Parent<String>`.
@@ -1372,6 +1376,8 @@ public class InferenceFactory {
    *   <li>{@code javaType} is an intersection type,
    *   <li>both {@code a} and {@code b} are proper types,
    *   <li>exactly one of {@code a} and {@code b} has an origin,
+   *   <li>the other one mentions none of the type variables of the inference variables of that
+   *       origin,
    *   <li>each ignored position of the one that has an origin is ignored in the result too (see
    *       {@link IgnoredAnnotations#ignoredPositionsCorrespondToIgnored}, applied to {@code
    *       javaType} and to each bound of {@code a} and of {@code b}, where a type that is not an
@@ -1412,14 +1418,26 @@ public class InferenceFactory {
     InferenceType aOrigin = a.getOrigin();
     InferenceType bOrigin = b.getOrigin();
     AbstractType inputWithOrigin;
+    InferenceType inputOrigin;
     AbstractType other;
     if (aOrigin != null && bOrigin == null) {
       inputWithOrigin = a;
+      inputOrigin = aOrigin;
       other = b;
     } else if (aOrigin == null && bOrigin != null) {
       inputWithOrigin = b;
+      inputOrigin = bOrigin;
       other = a;
     } else {
+      return null;
+    }
+    // The origin of the result is the greatest lower bound of `inputOrigin` and `other`, with the
+    // variables of `inputOrigin`.  The type variables of `inputOrigin` are those of a method's
+    // declaration, so in a recursive call `other` can mention them, as uses of the enclosing
+    // method's type parameters.  Applying the instantiations to the origin would then rewrite those
+    // uses in `other` too.
+    if (ContainsInferenceVariable.hasAnyTypeVariable(
+        inputOrigin.getMap().getTypeVariables(), other.getJavaType())) {
       return null;
     }
     // As in #withOriginOf, the origin is kept only if each ignored position of the input that has
@@ -1443,7 +1461,7 @@ public class InferenceFactory {
         return null;
       }
     }
-    AbstractType originGlb = aOrigin != null ? glb(aOrigin, b) : glb(a, bOrigin);
+    AbstractType originGlb = aOrigin != null ? glb(inputOrigin, b) : glb(a, inputOrigin);
     if (!(originGlb instanceof InferenceType origin)
         || originGlb.getTypeKind() != TypeKind.INTERSECTION
         || atm.getKind() != TypeKind.INTERSECTION) {

@@ -32,6 +32,10 @@ public class InferInvariantArrayComponent {
     throw new RuntimeException();
   }
 
+  static <L extends @Nullable Object> List<? super @Nullable L>[] lowerArrOf(L l) {
+    throw new RuntimeException();
+  }
+
   static <U extends @Nullable Object> void sameComponent(U[] a, U b) {}
 
   static void test(
@@ -75,6 +79,12 @@ public class InferInvariantArrayComponent {
     List<? extends @NonNull String>[] a2 = wildcardArrOf(s);
     // :: error: (assignment) :: error: (type.arguments.not.inferred)
     List<? extends @NonNull String>[] a3 = wildcardArrOf(ns);
+  }
+
+  // The type hierarchy's equality check ignores the lower bounds of wildcards, so inference does
+  // not require them to match.
+  static void wildcardLowerBound(@NonNull String s) {
+    List<? super @NonNull String>[] a1 = lowerArrOf(s);
   }
 
   // The argument's component type is a type variable without a primary annotation.  No U is valid:

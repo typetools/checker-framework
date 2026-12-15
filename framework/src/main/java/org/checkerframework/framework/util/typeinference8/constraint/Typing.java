@@ -389,6 +389,10 @@ public class Typing extends TypeConstraint {
    *
    * <p>This method adds no bound from a component type that ignores annotations.
    *
+   * <p>For multidimensional arrays, it does the same at each pair of corresponding component types
+   * that are themselves arrays: for example, if the origin of {@code S} is {@code B[][]}, then it
+   * adds the qualifiers of the innermost component type of {@code T} as a lower bound of {@code B}.
+   *
    * <p>An instantiation that ignores annotations, such as the one that the use {@code Box<@NonNull
    * B>} gives a variable B, can make an array type such as {@code B[]} proper before this
    * constraint is reduced, so {@link #reduceSubtypeArray} never sees the use of B. The annotations
@@ -403,30 +407,48 @@ public class Typing extends TypeConstraint {
         || !context.typeFactory.getChecker().hasOption("invariantArrays")) {
       return;
     }
-    AbstractType sComponentType = S.getComponentType();
-    AbstractType tComponentType = T.getComponentType();
-    if (sComponentType == null || tComponentType == null) {
-      return;
-    }
+    // The type hierarchy compares the component types of the arrays for equality, and so, for a
+    // multidimensional array, every pair of corresponding component types.  So walk the
+    // corresponding dimensions of S, T, and their origins, such as the use of a variable B in an
+    // origin `B[][]`.
+    AbstractType s = S;
+    AbstractType t = T;
     AbstractType sOrigin = S.getOrigin();
-    AbstractType sOriginComponent = sOrigin == null ? null : sOrigin.getComponentType();
-    if (sOriginComponent != null
-        && sOriginComponent.isUseOfVariable()
-        && !tComponentType.ignoreAnnotations) {
-      ((UseOfVariable) sOriginComponent)
-          .addQualifierBound(
-              BoundKind.LOWER,
-              AbstractQualifier.removeUnsolvedPolymorphic(tComponentType.getQualifiers()));
-    }
     AbstractType tOrigin = T.getOrigin();
-    AbstractType tOriginComponent = tOrigin == null ? null : tOrigin.getComponentType();
-    if (tOriginComponent != null
-        && tOriginComponent.isUseOfVariable()
-        && !sComponentType.ignoreAnnotations) {
-      ((UseOfVariable) tOriginComponent)
-          .addQualifierBound(
-              BoundKind.UPPER,
-              AbstractQualifier.removeUnsolvedPolymorphic(sComponentType.getQualifiers()));
+    while (s.getTypeKind() == TypeKind.ARRAY && t.getTypeKind() == TypeKind.ARRAY) {
+      AbstractType sComponentType = s.getComponentType();
+      AbstractType tComponentType = t.getComponentType();
+      if (sComponentType == null || tComponentType == null) {
+        return;
+      }
+      AbstractType sOriginComponent =
+          sOrigin == null || sOrigin.getTypeKind() != TypeKind.ARRAY
+              ? null
+              : sOrigin.getComponentType();
+      if (sOriginComponent != null
+          && sOriginComponent.isUseOfVariable()
+          && !tComponentType.ignoreAnnotations) {
+        ((UseOfVariable) sOriginComponent)
+            .addQualifierBound(
+                BoundKind.LOWER,
+                AbstractQualifier.removeUnsolvedPolymorphic(tComponentType.getQualifiers()));
+      }
+      AbstractType tOriginComponent =
+          tOrigin == null || tOrigin.getTypeKind() != TypeKind.ARRAY
+              ? null
+              : tOrigin.getComponentType();
+      if (tOriginComponent != null
+          && tOriginComponent.isUseOfVariable()
+          && !sComponentType.ignoreAnnotations) {
+        ((UseOfVariable) tOriginComponent)
+            .addQualifierBound(
+                BoundKind.UPPER,
+                AbstractQualifier.removeUnsolvedPolymorphic(sComponentType.getQualifiers()));
+      }
+      s = sComponentType;
+      t = tComponentType;
+      sOrigin = sOriginComponent;
+      tOrigin = tOriginComponent;
     }
   }
 
@@ -469,10 +491,10 @@ public class Typing extends TypeConstraint {
   /**
    * Adds constraints and qualifier bounds that require the qualifiers of {@code sup} to be subtypes
    * of those of {@code sub} at each corresponding position: at the types themselves and,
-   * recursively, at corresponding array component types, type arguments, and wildcard bounds. At a
-   * lower bound of a wildcard, the direction is reversed. Together with the subtype constraint
-   * {@code sub <: sup}, which relates the qualifiers in the other direction, this requires the
-   * qualifiers at each position to be equal.
+   * recursively, at corresponding array component types, type arguments, and wildcard upper bounds.
+   * It relates no wildcard lower bounds, which the type hierarchy's equality check ignores.
+   * Together with the subtype constraint {@code sub <: sup}, which relates the qualifiers in the
+   * other direction, this requires the qualifiers at each position to be equal.
    *
    * <p>At each position, this method adds to {@code set} a {@link Kind#QUALIFIER_SUBTYPE}
    * constraint from each qualifier of {@code sup} to each qualifier of {@code sub} in the same
@@ -552,15 +574,16 @@ public class Typing extends TypeConstraint {
       boolean supIsWildcard = supArg.getTypeKind() == TypeKind.WILDCARD;
       if (!subIsWildcard && !supIsWildcard) {
         addInvariantQualifierConstraints(set, subArg, supArg);
-      } else if (subIsWildcard && supIsWildcard) {
-        if (subArg.isLowerBoundedWildcard() && supArg.isLowerBoundedWildcard()) {
-          // A lower bound is contravariant: the bound of `sup` is a subtype of that of `sub`.
-          addInvariantQualifierConstraints(
-              set, supArg.getWildcardLowerBound(), subArg.getWildcardLowerBound());
-        } else if (!subArg.isLowerBoundedWildcard() && !supArg.isLowerBoundedWildcard()) {
-          addInvariantQualifierConstraints(
-              set, subArg.getWildcardUpperBound(), supArg.getWildcardUpperBound());
-        }
+      } else if (subIsWildcard
+          && supIsWildcard
+          && !subArg.isLowerBoundedWildcard()
+          && !supArg.isLowerBoundedWildcard()) {
+        // Relate only upper bounds.  The type hierarchy's equality check compares two wildcard
+        // type arguments through their captured upper bounds (see
+        // StructuralEqualityComparer#visitDeclared_Declared), so it ignores a difference between
+        // their lower bounds.
+        addInvariantQualifierConstraints(
+            set, subArg.getWildcardUpperBound(), supArg.getWildcardUpperBound());
       }
     }
   }

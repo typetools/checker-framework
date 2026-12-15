@@ -250,6 +250,15 @@ public final class Resolution {
     // The variables to which this method has added a bound, or whose instantiation it has changed,
     // since it last incorporated the bound set.
     Set<Variable> changed = new HashSet<>();
+    // TODO: Within a cycle of variables that depend on each other (see ignoringInDependencyOrder),
+    // the member processed first computes its new instantiation from the instantiations of the
+    // other members before they are replaced, so it can keep an annotation at an ignored position
+    // of one of them.  If that new instantiation has no origin, then incorporation never refreshes
+    // it, and a variable that depends on the cycle reads it.  Processing the cycle again does not
+    // help, because that member's instantiation no longer ignores annotations, and a bound set
+    // cannot replace the EQUAL bound that this method added.  Fixing this requires computing the
+    // new instantiations of a cycle's members together, or removing and recomputing the bounds
+    // that this method added for the cycle until they reach a fixed point.
     for (Map.Entry<Variable, Set<Variable>> entry : ignoringInDependencyOrder(vars).entrySet()) {
       Variable var = entry.getKey();
       if (!Collections.disjoint(entry.getValue(), changed)) {
@@ -884,9 +893,9 @@ public final class Resolution {
       // `lub` may return a type that shares its AnnotatedTypeMirror with one of `lowerBounds`,
       // which is still stored in a hash set of bounds.  Replacing annotations in place would
       // change that bound's hash code while it is in the set, so copy before mutating.  Only the
-      // primary annotations are changed below, or those of a type variable's lower bound, so the
-      // copy keeps the origin.  ProperType#applyInstantiations keeps both kinds of change when it
-      // rebuilds the type from its origin (see IgnoredAnnotations#copyPrimaryAnnotations).
+      // primary annotations are changed below, so the copy keeps the origin.
+      // ProperType#applyInstantiations keeps that change when it rebuilds the type from its origin
+      // (see IgnoredAnnotations#copyPrimaryAnnotations).
       lubProperType = lubProperType.copy();
       if (lubProperType.getAnnotatedType().getKind() != TypeKind.TYPEVAR) {
         // A proper lower bound's primary annotations say nothing about `variable`'s only in the
