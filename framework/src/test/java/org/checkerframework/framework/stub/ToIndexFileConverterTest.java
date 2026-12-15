@@ -2064,6 +2064,55 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * As in {@link #testInheritedMemberTypeOfClassWithUnloadableMemberType}, but the class file of
+   * the member type {@code N} is too new for this JVM, so reading the member types of {@code B}
+   * throws an {@link UnsupportedClassVersionError}. The converter loads {@code B$X} by its binary
+   * name instead. If the class file of {@code B$X} is too new as well, then the converter cannot
+   * tell whether {@code B} declares {@code X}, so it must not resolve {@code X} to {@code I.X}, a
+   * member type of another supertype of {@code C}. (Each case uses its own package, because the JVM
+   * does not reload a class that it has loaded.)
+   */
+  @Test
+  public void testInheritedMemberTypeOfClassWithTooNewMemberType() throws Exception {
+    for (boolean xTooNew : new boolean[] {false, true}) {
+      String pkg = "org.checkerframework.framework.stub.toonewsibling" + (xTooNew ? "x" : "");
+      Path packageDir = testClassesDirectory(pkg);
+      try {
+        writeClassFiles(
+            packageDir,
+            pkg,
+            "class B { public static class X {} public static class N {} }"
+                + " interface I { class X {} }",
+            "B",
+            "B$X",
+            "B$N",
+            "I",
+            "I$X");
+        makeClassFileVersionUnsupported(packageDir.resolve("B$N.class"));
+        if (xTooNew) {
+          makeClassFileVersionUnsupported(packageDir.resolve("B$X.class"));
+        }
+        String jaif =
+            convert(
+                "package " + pkg + ";", //
+                "import " + pkg + ".*;",
+                "class C extends B implements I {",
+                "  void m(X x) {}",
+                "}");
+        String pkgPath = pkg.replace('.', '/');
+        if (xTooNew) {
+          assertNoMethod(jaif, "C", "m(L" + pkgPath + "/B$X;)V");
+          assertNoMethod(jaif, "C", "m(L" + pkgPath + "/I$X;)V");
+        } else {
+          assertMethod(jaif, "C", "m(L" + pkgPath + "/B$X;)V");
+        }
+      } finally {
+        deleteRecursively(packageDir);
+      }
+    }
+  }
+
+  /**
    * The converter does not resolve a name to a top-level class whose name contains {@code $} when
    * it cannot read the member types of a classpath class. The stub class {@code C} extends the
    * classpath class {@code B}, whose member type {@code X} implements {@code I}, which declares a

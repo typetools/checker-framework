@@ -2131,22 +2131,23 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param clazz a class on the classpath
    * @param identifier the simple name of a member type
    * @return the member type named {@code identifier} that {@code clazz} declares, or null if there
-   *     is none or it cannot be loaded
+   *     is none or it cannot be loaded or read
    */
   @SuppressWarnings("signature") // the name of a non-array class, `$`, and an identifier
   private static @Nullable Class<?> declaredMemberTypeByName(
       Class<?> clazz, @Identifier String identifier) {
-    Class<?> candidate = loadClass(clazz.getName() + "$" + identifier);
-    if (candidate == null) {
-      return null;
-    }
     try {
+      Class<?> candidate = loadClass(clazz.getName() + "$" + identifier);
+      if (candidate == null) {
+        return null;
+      }
       return candidate.getDeclaringClass() == clazz && candidate.getSimpleName().equals(identifier)
           ? candidate
           : null;
-    } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
-      // The class files of `clazz` and `candidate` disagree about whether `clazz` declares
-      // `candidate`.
+    } catch (LinkageError | SecurityException e) {
+      // The class file of the candidate cannot be read, such as because its version is too new
+      // for this JVM, or the class files of `clazz` and the candidate disagree about whether
+      // `clazz` declares it.
       return null;
     }
   }
@@ -2222,9 +2223,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         Class<?> nestedType;
         try {
           nestedType = declaredMemberType(c, identifier);
-        } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
-          // A member type of `c` cannot be loaded, so the member types of `c` cannot be read.  The
-          // one named `identifier` might load by its binary name nonetheless.
+        } catch (LinkageError | SecurityException e) {
+          // A member type of `c` cannot be loaded or read, such as because its class file's version
+          // is too new for this JVM, or the class files of `c` and its member types disagree, so
+          // the member types of `c` cannot be read.  The one named `identifier` might load by its
+          // binary name nonetheless.
           nestedType = declaredMemberTypeByName(c, identifier);
           if (nestedType == null) {
             // `c` might declare a member type named `identifier` that cannot be loaded.
@@ -2250,8 +2253,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           worklist.add(iface);
           pathPackages.add(nextPathPackage);
         }
-      } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
-        // A class that `c` depends on cannot be loaded, so the supertypes of `c` cannot be read.
+      } catch (LinkageError | SecurityException e) {
+        // A class that `c` depends on cannot be loaded or read, so the supertypes of `c` cannot be
+        // read.
         // The result cannot be determined, because `c` might inherit a member type named
         // `identifier`.  Continuing the search with the other types in `worklist` could therefore
         // return a member type that is not the one that `identifier` names.
@@ -2269,9 +2273,17 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param identifier the simple name of a member type
    * @return the member type named {@code identifier} that {@code c} declares, or null if there is
    *     none
+   * @throws IncompatibleClassChangeError if a member type of {@code c} names a different class as
+   *     its declaring class, so that the member types of {@code c} cannot be determined
    */
   private static @Nullable Class<?> declaredMemberType(Class<?> c, @Identifier String identifier) {
     for (Class<?> nestedType : c.getDeclaredClasses()) {
+      if (nestedType.getDeclaringClass() != c) {
+        // The class files of `c` and `nestedType` are inconsistent, such as because one of them
+        // was replaced by the class file of an unrelated class with the same binary name.
+        throw new IncompatibleClassChangeError(
+            nestedType.getName() + " is not a member type of " + c.getName());
+      }
       if (nestedType.getSimpleName().equals(identifier)) {
         return nestedType;
       }
