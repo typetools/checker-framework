@@ -420,10 +420,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * search is in progress, among those that its computation visited, are the same as when it was
    * computed (see {@link #isReusable(CycleCutResult)}); then a fresh search would yield the same
    * result. Reusing it ensures that {@link #inheritedMemberType} does not search a type repeatedly
-   * when many paths lead from it back to the same types whose search is in progress. {@link
-   * #inheritedMemberType} clears this map when the outermost call completes.
+   * when many paths lead from it back to the same types whose search is in progress. A type and
+   * arguments can have several results, one for each set of types whose search was in progress
+   * when it was computed. {@link #inheritedMemberType} clears this map when the outermost call
+   * completes.
    */
-  private final IdentityHashMap<TypeDeclaration<?>, Map<InheritedMemberTypeKey, CycleCutResult>>
+  private final IdentityHashMap<
+          TypeDeclaration<?>, Map<InheritedMemberTypeKey, List<CycleCutResult>>>
       inheritedMemberTypesCycleCache = new IdentityHashMap<>();
 
   /**
@@ -2495,16 +2498,20 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       return cached.value();
     }
-    Map<InheritedMemberTypeKey, CycleCutResult> cycleCache =
+    Map<InheritedMemberTypeKey, List<CycleCutResult>> cycleCache =
         inheritedMemberTypesCycleCache.get(declaration);
-    CycleCutResult cycleCut = cycleCache == null ? null : cycleCache.get(key);
-    if (cycleCut != null && isReusable(cycleCut)) {
-      // Cyclic inheritance cut that result short, so it cuts the caller's result short too.
-      inheritanceCycleCut = true;
-      if (inheritanceVisited != null) {
-        inheritanceVisited.add(cycleCut.cached().visited());
+    List<CycleCutResult> cycleCuts = cycleCache == null ? null : cycleCache.get(key);
+    if (cycleCuts != null) {
+      for (CycleCutResult cycleCut : cycleCuts) {
+        if (isReusable(cycleCut)) {
+          // Cyclic inheritance cut that result short, so it cuts the caller's result short too.
+          inheritanceCycleCut = true;
+          if (inheritanceVisited != null) {
+            inheritanceVisited.add(cycleCut.cached().visited());
+          }
+          return cycleCut.cached().value();
+        }
       }
-      return cycleCut.cached().value();
     }
     boolean outermost = inheritanceVisiting.isEmpty();
     boolean enclosingCycleCut = inheritanceCycleCut;
@@ -2528,10 +2535,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       if (!inheritanceCycleCut) {
         cache.put(key, new Cached<>(result, node));
       } else if (!outermost) {
+        // Keep the results for other sets of types whose search is in progress, rather than
+        // replacing them.  A search that returns to this type with each of those sets in turn
+        // would otherwise recompute the result for each set every time.
         inheritedMemberTypesCycleCache
             .computeIfAbsent(declaration, d -> new HashMap<>())
-            .put(
-                key,
+            .computeIfAbsent(key, k -> new ArrayList<>())
+            .add(
                 new CycleCutResult(
                     new Cached<>(result, node), node.declarationsIn(inheritanceVisiting)));
       }
