@@ -31,6 +31,19 @@ public class CovariantLowerBoundedWildcard {
   @Covariant(0)
   interface Pair<A, B> {}
 
+  // The first type argument is covariant and the second is invariant.  The result of the covariant
+  // comparison must not be reused for the structurally equal invariant comparison.
+  void mixed(Pair<@Untainted String, @Untainted String> p) {
+    // :: error: [assignment]
+    Pair<? super @Tainted String, ? super @Tainted String> q = p;
+  }
+
+  void mixedInvariantFirst(Pair<@Untainted String, @Untainted String> p) {
+    // :: error: [assignment]
+    Pair<@Untainted String, ? super @Tainted String> q = p;
+    Pair<? super @Tainted String, @Untainted String> r = p;
+  }
+
   // The checker compares the same pair of type arguments covariantly in the first slot and
   // invariantly in the second slot.  The result for the first slot does not apply to the second.
   void sameArgumentsInBothSlots(Pair<@Untainted String, @Untainted String> untainted) {

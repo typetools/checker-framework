@@ -223,4 +223,41 @@ public class CovariantCast {
     // :: warning: [cast.unsafe]
     ViewB<X> b = (ViewB<X>) v;
   }
+
+  // The subtype check ignores the type arguments of Class, so the type argument of View does not
+  // vary.
+  void classOfWildcard(View<@Untainted Class<? extends @Tainted String>> v) {
+    ViewB<@Untainted Class<? extends @Tainted String>> b =
+        (ViewB<@Untainted Class<? extends @Tainted String>>) v;
+  }
+
+  @Covariant(0)
+  static class CovOuter<T> {
+    class Parent {}
+
+    class Child extends Parent {}
+  }
+
+  // The type argument of the enclosing type is covariant, so a `CovOuter<@Untainted String>.Child`
+  // is also a `CovOuter<@Tainted String>.Child`.
+  void covariantEnclosingType(CovOuter<@Untainted String>.Parent p) {
+    CovOuter<@Tainted String>.Child c = (CovOuter<@Tainted String>.Child) p;
+  }
+
+  void unsafeCovariantEnclosingType(CovOuter<@Tainted String>.Parent p) {
+    // :: warning: [cast.unsafe]
+    CovOuter<@Untainted String>.Child c = (CovOuter<@Untainted String>.Child) p;
+  }
+
+  static class InvOuter<T> {
+    class Parent {}
+
+    class Child extends Parent {}
+  }
+
+  // The type argument of the enclosing type is invariant.
+  void invariantEnclosingType(InvOuter<@Untainted String>.Parent p) {
+    // :: warning: [cast.unsafe]
+    InvOuter<@Tainted String>.Child c = (InvOuter<@Tainted String>.Child) p;
+  }
 }
