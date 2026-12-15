@@ -255,7 +255,7 @@ public class SideEffectsOnlyWholeObjectAlias {
   // The call might side-effect `b`, which the fresh array holds and which might be `a`.
   void elementOfArrayInFreshArray(@Nullable Object[] a, @Nullable Object[] b) {
     if (a[0] != null) {
-      clearElement(new Object[][] {b});
+      clearElement(new @Nullable Object[][] {b});
       // :: error: (dereference.of.nullable)
       a[0].toString();
     }
