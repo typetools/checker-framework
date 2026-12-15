@@ -1,0 +1,9 @@
+import java.util.Set;
+import org.checkerframework.checker.mustcall.qual.MustCall;
+
+package java.util;
+
+class Properties {
+    // The JDK declares the result as `Set<String>`, whose elements have no obligation.
+    Set<@MustCall("close") String> stringPropertyNames();
+}

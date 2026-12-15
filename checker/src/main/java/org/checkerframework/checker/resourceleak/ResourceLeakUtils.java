@@ -127,11 +127,14 @@ public final class ResourceLeakUtils {
 
   /**
    * Returns true if one of {@code trees} assigns to the variable or field that {@code expr} reads,
-   * other than by a self-assignment such as {@code x = x}.
+   * or to a receiver of it, other than by a self-assignment such as {@code x = x}. For example, for
+   * the expression {@code holder.items}, an assignment to {@code holder.items} or to {@code holder}
+   * counts.
    *
    * @param expr an expression
    * @param trees trees that are evaluated after {@code expr}
-   * @return true if one of {@code trees} assigns to the variable or field that {@code expr} reads
+   * @return true if one of {@code trees} assigns to the variable or field that {@code expr} reads,
+   *     or to a receiver of it
    */
   private static boolean isAssignedByAnyOf(
       ExpressionTree expr, List<? extends ExpressionTree> trees) {
@@ -144,9 +147,12 @@ public final class ResourceLeakUtils {
         new TreeScanner<Boolean, Void>() {
           @Override
           public Boolean visitAssignment(AssignmentTree tree, Void p) {
-            // A self-assignment such as `x = x` does not change what the variable refers to.
-            if (exprJE.equals(JavaExpression.fromTree(tree.getVariable()))
-                && !exprJE.equals(
+            // An assignment to `holder` changes what `holder.items` refers to, so check the
+            // receivers of `expr` as well as `expr` itself.  A self-assignment such as `x = x`
+            // does not change what the variable refers to.
+            JavaExpression assignedJE = JavaExpression.fromTree(tree.getVariable());
+            if (exprJE.containsSyntacticEqualJavaExpression(assignedJE)
+                && !assignedJE.equals(
                     JavaExpression.fromTree(
                         TreeUtils.withoutParensOrCasts(tree.getExpression())))) {
               return true;

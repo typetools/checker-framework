@@ -2026,12 +2026,19 @@ public class MustCallConsistencyAnalyzer {
             || TreeUtils.isThisConstructorCall(methodInvokeTree))) {
       List<Node> mustCallAliasArguments = getMustCallAliasArgumentNodes(node);
       // If there is a MustCallAlias argument that is also in the set of Obligations, then
-      // remove it; its must-call obligation has been fulfilled by being passed on to the
-      // MustCallAlias constructor (because a this/super constructor call can only occur in
-      // the body of another constructor).
+      // remove its ordinary Obligations; its must-call obligation has been fulfilled by being
+      // passed on to the MustCallAlias constructor (because a this/super constructor call can only
+      // occur in the body of another constructor).  The CollectionObligations of its elements
+      // remain:  @MustCallAlias concerns only the object itself, and only an @OwningCollection
+      // parameter takes ownership of the elements (see
+      // removeObligationsAtOwnershipTransferToParameters).
       for (Node mustCallAliasArgument : mustCallAliasArguments) {
         if (mustCallAliasArgument instanceof LocalVariableNode lvn) {
-          removeObligationsContainingVar(obligations, lvn);
+          for (Obligation obligation : getObligationsForVar(obligations, lvn)) {
+            if (!(obligation instanceof CollectionObligation)) {
+              obligations.remove(obligation);
+            }
+          }
         }
       }
       return false;
@@ -3877,16 +3884,14 @@ public class MustCallConsistencyAnalyzer {
             if (ResourceLeakUtils.isIterable(paramElement.asType(), cmAtf.getProcessingEnv())) {
               for (String mustCallMethod : mustCallValues) {
                 // The method takes ownership only if it returns normally; if it throws, the caller
-                // still owns the collection.
+                // still owns the collection.  The obligations of the elements are independent of
+                // @MustCallAlias, which concerns only the collection itself.
                 result.add(
                     new CollectionObligation(
                         mustCallMethod,
                         ImmutableSet.of(
                             new ResourceAlias(
-                                new LocalVariable(paramElement),
-                                paramElement,
-                                param,
-                                hasMustCallAlias)),
+                                new LocalVariable(paramElement), paramElement, param, false)),
                         MethodExitKind.ONLY_NORMAL_RETURN));
               }
             }
