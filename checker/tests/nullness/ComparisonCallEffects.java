@@ -171,6 +171,22 @@ public class ComparisonCallEffects {
     }
   }
 
+  @Pure
+  static @Nullable Object staticEcho(@Nullable Object o) {
+    return o;
+  }
+
+  // The qualifier of a static method call is evaluated before the arguments, so its write to an
+  // argument does not change the value of the call.
+  void assignedStaticCallWithQualifierThatWritesArgument(
+      @Nullable ComparisonCallEffects arg, ComparisonCallEffects replacement) {
+    Object y;
+    if (null != (y = (arg = replacement).staticEcho(arg))) {
+      ComparisonCallEffects.staticEcho(arg).toString();
+      y.toString();
+    }
+  }
+
   // The right operand is evaluated after the static field is read.
   void staticFieldWithImpureRightOperand() {
     if (staticItem == qualify()) {
