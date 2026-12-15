@@ -320,9 +320,9 @@ public class Java8InferenceContext {
    * {@code ? super @NonNull String} and {@code ? super @Nullable String} differ. Nor does it notice
    * that {@code Box<? super @NonNull String>[]} and {@code Box<? super @Nullable String>[]} differ
    * when the {@code -AinvariantArrays} command-line option is given: it then compares the component
-   * types for equality, which compares wildcard type arguments by their erased upper bounds. For the
-   * same reason, the extends bounds of each pair of corresponding wildcards must be mutual subtypes
-   * too, so that {@code Box<? extends List<@NonNull String>>[]} and {@code Box<? extends
+   * types for equality, which compares wildcard type arguments by their erased upper bounds. For
+   * the same reason, the extends bounds of each pair of corresponding wildcards must be mutual
+   * subtypes too, so that {@code Box<? extends List<@NonNull String>>[]} and {@code Box<? extends
    * List<@Nullable String>>[]} differ.
    *
    * <p>Use this method to decide whether two types that should be interchangeable have the same

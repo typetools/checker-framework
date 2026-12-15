@@ -302,10 +302,10 @@ final class IgnoredAnnotations {
    *       types, viewed as the component type of {@code resultType}, as in these steps, and replace
    *       the primary annotations of the arrays and of their component types as in the last step
    *       (see {@link #replaceIgnoredInArraysForLubOrGlb}).
-   *   <li>Otherwise, find the supertype whose class is that of {@code resultType} (see {@link #asSuper}) of
-   *       each type, or of its upper bound if it is a type variable. If the two supertypes are of
-   *       different classes, then their positions do not correspond, so return the types' own
-   *       annotated types.
+   *   <li>Otherwise, find the supertype whose class is that of {@code resultType} (see {@link
+   *       #asSuper}) of each type, or of its upper bound if it is a type variable. If the two
+   *       supertypes are of different classes, then their positions do not correspond, so return
+   *       the types' own annotated types.
    *   <li>Otherwise, return copies of the two supertypes in which each ignored position of one gets
    *       the annotations of the corresponding position of the other, in each hierarchy in which
    *       the annotations of only one of the two positions are ignored (see {@link
@@ -364,12 +364,7 @@ final class IgnoredAnnotations {
         && resultType.getKind() == TypeKind.ARRAY) {
       ReplacedTypes arrays =
           replaceIgnoredInArraysForLubOrGlb(
-              upToDate1,
-              upToDate2,
-              ((ArrayType) resultType).getComponentType(),
-              forGlb,
-              qh,
-              types);
+              upToDate1, upToDate2, ((ArrayType) resultType).getComponentType(), forGlb, qh, types);
       if (arrays != null) {
         return arrays;
       }
