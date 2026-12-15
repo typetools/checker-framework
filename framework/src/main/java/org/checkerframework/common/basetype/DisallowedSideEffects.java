@@ -849,6 +849,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return;
     }
 
+    // The receiver, for `normalizeCalleeSideEffectsOnlyExpression`, as in
+    // `calleeSideEffectedExpressions`.
+    JavaExpression normalizationReceiver = receiver;
+    if (receiver == null
+        || isFreshlyAllocated(receiver)
+        || (!receiverIsCallersOwn
+            && (receiver instanceof ThisReference || receiver instanceof SuperReference))) {
+      // A receiver that is the `this` of an enclosing class, such as `Outer.this`, is
+      // indistinguishable from the caller's own `this`, so it cannot stand for what it reaches.
+      normalizationReceiver = null;
+    }
     for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
       // The method whose `@SideEffectsOnly` annotation contains the expressions.  It is the
       // invoked method, unless the invoked method inherits the annotation.
@@ -871,7 +882,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             normalizeCalleeSideEffectsOnlyExpression(
                 atDeclaration,
                 declaringMethod,
-                receiver == null || isFreshlyAllocated(receiver) ? null : receiver,
+                normalizationReceiver,
                 receiver != null && receiverIsCallersOwn,
                 node,
                 invokedElem);

@@ -33,8 +33,10 @@ and array element.
 `CFAbstractAnalysis.canAlias()`.
 
 New method `Store.canAliasConservatively()` returns a conservative aliasing
-judgment, even when `Store.canAlias()` does not.  `CFAbstractStore` implements
-it by calling the new method `TypesUtils.classBoundsAreRelated()`.
+judgment, even when `Store.canAlias()` does not.  Its default implementation
+calls `Store.canAlias()`, so a store whose `canAlias()` is not conservative
+must override it.  `CFAbstractStore` overrides it to call the new method
+`TypesUtils.classBoundsAreRelated()`.
 
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
@@ -49,7 +51,9 @@ New methods in `JavaExpression`:
 * `superToThisIncludingOverridableCalls()` replaces every use of `super` by
   `this`; it does not replace `C.super` for a class `C`, which might denote an
   enclosing instance.  `superToThis()` now retains `super` as the receiver of a
-  call to a method that is neither final nor private.
+  call to a method that is neither final nor private; to replace every use of
+  `super`, as `superToThis()` formerly did, call
+  `superToThisIncludingOverridableCalls()`.
 * `superToThisForCallSite()` rewrites an expression from a method's annotation
   so that it can be viewpoint-adapted to a call site.
 * `isDefinitelyReachedThrough(AnnotationProvider, List)` returns true if an
