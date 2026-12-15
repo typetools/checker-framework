@@ -1564,6 +1564,8 @@ public abstract class CFAbstractTransfer<
     V switchValue = store.getValue(JavaExpression.fromNode(assign.getTarget()));
     // The value that this case matches, which refines the binding variable of a type pattern.
     V matchedValue = computeMatchedValue(n, store, getTestedReferenceValue(assign, switchValue));
+    List<Node> selectorPartsToRefine =
+        getSelectorPartsToRefine(n, assign.getExpression(), refineSelectorExpression);
     for (Node caseOperand : n.getCaseOperands()) {
       S matchStore = inThenStore.copy();
       V caseValue = in.getValueOfSubNode(caseOperand);
@@ -1591,12 +1593,10 @@ public abstract class CFAbstractTransfer<
       // Refine each part of the selector expression that still denotes the value that the switch
       // tests.  For example, in `switch (field = saved)`, a guard might assign `field` but cannot
       // assign the local variable `saved`.
-      for (Node selectorPart : splitAssignments(assign.getExpression())) {
-        if (refineSelectorExpression || selectorPartDenotesSwitchValue(n, selectorPart)) {
-          result =
-              strengthenAnnotationOfEqualTo(
-                  result, caseOperand, selectorPart, caseValue, switchValue, false);
-        }
+      for (Node selectorPartToRefine : selectorPartsToRefine) {
+        result =
+            strengthenAnnotationOfEqualTo(
+                result, caseOperand, selectorPartToRefine, caseValue, switchValue, false);
       }
       // Update value of switch temporary variable
       result =
@@ -1797,6 +1797,81 @@ public abstract class CFAbstractTransfer<
       }
       return new TransferInput<>(node, analysis, store);
     }
+  }
+
+  /**
+   * Returns the nodes that {@link #visitCase} passes to {@link #strengthenAnnotationOfEqualTo} to
+   * refine the parts of the switch selector expression (see {@link #splitAssignments}) that still
+   * denote the value that the switch tests.
+   *
+   * <p>Each returned node is readable: none is the target of an assignment, because {@link
+   * #strengthenAnnotationOfEqualTo} and its overrides may look up the value of the node, which
+   * fails for an assignment target. For example, for {@code switch (x = (y = z))}, if every part
+   * denotes the tested value, the result is the whole selector expression, whose value is the value
+   * of all its parts and which {@link #strengthenAnnotationOfEqualTo} splits into {@code x}, {@code
+   * y}, and {@code z}. If a guard might reassign {@code z} but not the local variables {@code x}
+   * and {@code y}, then the whole selector expression and {@code y = z} would also refine {@code
+   * z}, so the result contains, for each of {@code x} and {@code y}, a new node that reads it.
+   *
+   * @param n a case node
+   * @param selector the switch selector expression of {@code n}
+   * @param refineSelectorExpression true if the whole selector expression denotes the tested value
+   * @return readable nodes whose parts are the parts of {@code selector} to refine
+   */
+  private List<Node> getSelectorPartsToRefine(
+      CaseNode n, Node selector, boolean refineSelectorExpression) {
+    // The assignments in the selector expression, outermost first, and the final right-hand side.
+    List<AssignmentNode> assignments = new ArrayList<>();
+    Node rhs = selector;
+    while (rhs instanceof AssignmentNode assignment) {
+      assignments.add(assignment);
+      rhs = assignment.getExpression();
+    }
+    boolean refineRhs = refineSelectorExpression || selectorPartDenotesSwitchValue(n, rhs);
+    // The assignments at index `firstWhole` and later denote the tested value, together with all
+    // their parts.
+    int firstWhole = assignments.size();
+    while (refineRhs
+        && firstWhole > 0
+        && (refineSelectorExpression
+            || selectorPartDenotesSwitchValue(n, assignments.get(firstWhole - 1).getTarget()))) {
+      firstWhole--;
+    }
+    List<Node> result = new ArrayList<>(firstWhole + 1);
+    for (int i = 0; i < firstWhole; i++) {
+      Node target = assignments.get(i).getTarget();
+      if (selectorPartDenotesSwitchValue(n, target)) {
+        Node readable = readableCopyOfTarget(target);
+        if (readable != null) {
+          result.add(readable);
+        }
+      }
+    }
+    if (refineRhs) {
+      result.add(firstWhole < assignments.size() ? assignments.get(firstWhole) : rhs);
+    }
+    return result;
+  }
+
+  /**
+   * Returns a new node that reads the variable that {@code target} assigns, or null if this method
+   * does not support the kind of {@code target}. The new node is not an lvalue, and the analysis
+   * has no value for it.
+   *
+   * @param target the target of an assignment
+   * @return a new node that reads the variable that {@code target} assigns, or null
+   */
+  private @Nullable Node readableCopyOfTarget(Node target) {
+    Node result;
+    if (target instanceof LocalVariableNode local) {
+      result = new LocalVariableNode(local.getTree(), local.getReceiver());
+    } else if (target instanceof FieldAccessNode field) {
+      result = new FieldAccessNode(field.getTree(), field.getReceiver());
+    } else {
+      return null;
+    }
+    result.setInSource(target.getInSource());
+    return result;
   }
 
   /**

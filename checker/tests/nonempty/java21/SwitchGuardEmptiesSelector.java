@@ -437,6 +437,9 @@ public class SwitchGuardEmptiesSelector {
 
   // `clearOnly(saved)` empties the list, and then `ensure(xs)` makes it non-empty again.
   void postconditionAfterSideEffectsOnlyAliasLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
     List<String> saved;
     switch (saved = xs) {
       case List<String> first when clearOnly(saved) || ensure(xs) -> {}
