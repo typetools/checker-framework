@@ -1095,6 +1095,35 @@ public class AliasedLocalSeonly {
     modifyFirstElement(a);
   }
 
+  // A read through a conditional expression from `box`'s object might be the array that `a` and
+  // `b` hold.
+  @SideEffectsOnly("this")
+  void readRowThroughConditional(Cell n, boolean flag) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    Cell[][] box = {a};
+    Cell[] row = (flag ? box : box)[0];
+    // :: error: (purity.incorrect.sideeffectsonly)
+    row[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  // A pattern binding that tests an element of `box`'s object might be the array that `a` and `b`
+  // hold.
+  @SideEffectsOnly("this")
+  void bindRowFromElement(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    Object[] box = {a};
+    if (box[0] instanceof Cell[] row) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      row[0] = n;
+    }
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
   interface ArrayFactory {
     @SideEffectFree
     Cell[] get();
@@ -1532,7 +1561,7 @@ public class AliasedLocalSeonly {
   // The constructor reference creates objects that retain `a`, and the constructor reference
   // escapes.
   @SideEffectsOnly("this")
-  void constructorReferenceRetainsCaptures() {
+  void constructorReferenceRetainsCaptures(Cell n) {
     Cell[] a = {new Cell()};
     Cell[] b = a;
     class Local extends RowBase {
@@ -1543,6 +1572,7 @@ public class AliasedLocalSeonly {
     }
     LocalFactory<Local> f = Local::new;
     this.savedFactory = f;
+    this.saved[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
   }
