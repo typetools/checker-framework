@@ -151,6 +151,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected final Set<VariableElement> localsWithNonFreshContents;
 
   /**
+   * The values that each {@code new} expression for an object of a local or anonymous class
+   * captures; see {@link LocalAssignmentScanner#capturedValues}.
+   */
+  private final Map<NewClassTree, CapturedValues> capturedValues;
+
+  /**
    * The local variables that always hold the value of an expression that the {@link
    * SideEffectsOnly} annotation permits to be side-effected, such as {@code List<T> list =
    * this.list;} when the annotation lists {@code this}. Assignments are the only aliasing that
@@ -208,6 +214,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     for (Tree tree : checkedCode) {
       localAssignments.scan(tree, null);
     }
+    this.capturedValues = localAssignments.capturedValues;
     this.freshLocals = freshLocals(localAssignments);
     // Use the expressions with `super` replaced by `this`, because `expressionFromTree` so rewrites
     // the values that are assigned to local variables.
@@ -869,7 +876,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param value an expression tree
    * @return true if {@code value} is fresh or permitted
    * @see #isFreshOrPermittedContent(ExpressionTree, Set, Set, List, List, AnnotatedTypeFactory,
-   *     TypeMirror, boolean, Map)
+   *     TypeMirror, boolean, Map, Map)
    */
   private boolean isFreshOrPermittedContent(ExpressionTree value) {
     return isFreshOrPermittedContent(
@@ -881,7 +888,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         checker.getTypeFactory(),
         thisType,
         thisCoversEnclosingInstances,
-        representatives);
+        representatives,
+        capturedValues);
   }
 
   // An enhanced `for` loop and a try-with-resources statement contain calls that appear only after
@@ -2719,6 +2727,23 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     for (VariableElement local : localAssignments.unknownContents) {
       sets.addUnpermitted(local);
     }
+    for (IPair<VariableElement, CapturedValues> pair : localAssignments.capturedContents) {
+      // At this point, no local variable is known to hold non-fresh contents.  If one that the
+      // object captures turns out to, then `contentAliasPairs` makes the fixed point below add
+      // `pair.first`.
+      if (!areFreshOrPermitted(
+          pair.second,
+          freshLocals,
+          Collections.emptySet(),
+          seOnlyExpressions,
+          sideEffectsOnlyLocals,
+          atypeFactory,
+          thisType,
+          thisCoversEnclosingInstances,
+          representatives)) {
+        sets.addUnpermitted(pair.first);
+      }
+    }
     for (IPair<VariableElement, TypeMirror> pair : localAssignments.enclosingInstanceContents) {
       if (!permitsModification(
           new ThisReference(pair.second),
@@ -2798,7 +2823,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                 atypeFactory,
                 thisType,
                 thisCoversEnclosingInstances,
-                representatives);
+                representatives,
+                localAssignments.capturedValues);
       }
       if (publishedContentsUnknown) {
         for (VariableElement local : published) {
@@ -2819,7 +2845,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                   atypeFactory,
                   thisType,
                   thisCoversEnclosingInstances,
-                  representatives)) {
+                  representatives,
+                  localAssignments.capturedValues)) {
             changed |= sets.addUnpermitted(local);
           }
         }
@@ -2838,7 +2865,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                   atypeFactory,
                   thisType,
                   thisCoversEnclosingInstances,
-                  representatives)) {
+                  representatives,
+                  localAssignments.capturedValues)) {
             changed |= sets.addDeepUnpermitted(local);
           }
         }
@@ -3226,12 +3254,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *       predicate, or an element of such an array, as in {@code (new Node[] {n})[0]},
    *   <li>a {@code new} expression for an object whose arguments and enclosing instance (if any)
    *       satisfy this predicate, and that {@linkplain
-   *       LocalAssignmentScanner#mightRetainCapturedValues retains no captured variable}; the
-   *       constructor might store its arguments in the new object. An implicit enclosing instance
-   *       satisfies this predicate if it {@linkplain
-   *       LocalAssignmentScanner#implicitEnclosingInstanceType can be determined}, as {@code this}
-   *       or as an enclosing instance such as {@code Outer.this}, and {@code seOnlyExpressions}
-   *       permits its modification.
+   *       LocalAssignmentScanner#mightRetainCapturedValues retains no captured value} or retains
+   *       only {@linkplain #areFreshOrPermitted fresh or permitted} ones; the constructor might
+   *       store its arguments in the new object. An implicit enclosing instance satisfies this
+   *       predicate if it {@linkplain LocalAssignmentScanner#implicitEnclosingInstanceType can be
+   *       determined}, as {@code this} or as an enclosing instance such as {@code Outer.this}, and
+   *       {@code seOnlyExpressions} permits its modification.
    *   <li>a local variable in {@code freshLocals} but not in {@code nonFreshContentsLocals} (unless
    *       it {@linkplain #holdsNoObjects cannot hold an object}, as an {@code int[]} cannot), or an
    *       element of the array that such a local variable holds, as in {@code a[0]} or {@code
@@ -3258,6 +3286,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param thisCoversEnclosingInstances true if a permitted {@code this} also permits modification
    *     of each enclosing instance
    * @param representatives a cache for {@link #canonicalize}
+   * @param capturedValues what each {@code new} expression for an object of a local or anonymous
+   *     class captures; see {@link LocalAssignmentScanner#capturedValues}
    * @return true if storing {@code value} into the contents of a fresh object keeps the object free
    *     of pre-existing objects whose modification is not permitted
    */
@@ -3270,7 +3300,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       AnnotatedTypeFactory atypeFactory,
       TypeMirror thisType,
       boolean thisCoversEnclosingInstances,
-      Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives) {
+      Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives,
+      Map<NewClassTree, CapturedValues> capturedValues) {
     ExpressionTree stripped = TreeUtils.withoutParensOrReferenceCasts(value);
     if (TypesUtils.isImmutableTypeInJdk(TreeUtils.typeOf(stripped))) {
       return true;
@@ -3287,7 +3318,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       List<? extends ExpressionTree> initializers = newArray.getInitializers();
       parts = initializers == null ? Collections.emptyList() : initializers;
     } else if (stripped instanceof NewClassTree newClass) {
-      if (LocalAssignmentScanner.mightRetainCapturedValues(newClass)) {
+      if (LocalAssignmentScanner.mightRetainCapturedValues(newClass)
+          && !areFreshOrPermitted(
+              capturedValues.get(newClass),
+              freshLocals,
+              nonFreshContentsLocals,
+              seOnlyExpressions,
+              sideEffectsOnlyLocals,
+              atypeFactory,
+              thisType,
+              thisCoversEnclosingInstances,
+              representatives)) {
         return false;
       }
       if (LocalAssignmentScanner.hasImplicitEnclosingInstance(newClass)) {
@@ -3332,7 +3373,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                   atypeFactory,
                   thisType,
                   thisCoversEnclosingInstances,
-                  representatives);
+                  representatives,
+                  capturedValues);
       for (JavaExpression alternative : alternatives) {
         JavaExpression array = alternative;
         while (array instanceof ArrayAccess arrayAccess) {
@@ -3371,6 +3413,76 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           atypeFactory,
           thisType,
           thisCoversEnclosingInstances,
+          representatives,
+          capturedValues)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns true if every value that an object of a local or anonymous class captures is fresh or
+   * permitted, in the sense of {@link #isFreshOrPermittedContent(ExpressionTree, Set, Set, List,
+   * List, AnnotatedTypeFactory, TypeMirror, boolean, Map, Map)}: each captured variable cannot hold
+   * an object that can be modified, is in {@code freshLocals} but not in {@code
+   * nonFreshContentsLocals}, or is one whose modification is permitted; and modification of {@code
+   * this}, and of every enclosing instance, is permitted if the object might use an enclosing
+   * instance.
+   *
+   * @param captured what the object captures, or null if that is unknown
+   * @param freshLocals the local variables that always hold an object that the code being checked
+   *     created
+   * @param nonFreshContentsLocals the local variables currently known to hold an object that might
+   *     hold a pre-existing object whose modification is not permitted
+   * @param seOnlyExpressions expressions from a {@link SideEffectsOnly} annotation
+   * @param sideEffectsOnlyLocals local variables that always hold the value of an expression that
+   *     {@code seOnlyExpressions} permits to be side-effected
+   * @param atypeFactory the type factory, for determining which methods are side-effect-free
+   * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param thisCoversEnclosingInstances true if a permitted {@code this} also permits modification
+   *     of each enclosing instance
+   * @param representatives a cache for {@link #canonicalize}
+   * @return true if every captured value is fresh or permitted; false if {@code captured} is null
+   */
+  private static boolean areFreshOrPermitted(
+      @Nullable CapturedValues captured,
+      Set<VariableElement> freshLocals,
+      Set<VariableElement> nonFreshContentsLocals,
+      List<JavaExpression> seOnlyExpressions,
+      List<LocalVariable> sideEffectsOnlyLocals,
+      AnnotatedTypeFactory atypeFactory,
+      TypeMirror thisType,
+      boolean thisCoversEnclosingInstances,
+      Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives) {
+    if (captured == null) {
+      return false;
+    }
+    if (captured.enclosingInstance()
+        && !(thisCoversEnclosingInstances
+            && permitsModification(
+                new ThisReference(thisType),
+                seOnlyExpressions,
+                sideEffectsOnlyLocals,
+                atypeFactory,
+                thisType,
+                thisCoversEnclosingInstances,
+                representatives))) {
+      return false;
+    }
+    for (VariableElement local : captured.locals()) {
+      if (TypesUtils.isImmutableTypeInJdk(local.asType())
+          || (freshLocals.contains(local)
+              && (!nonFreshContentsLocals.contains(local) || holdsNoObjects(local)))) {
+        continue;
+      }
+      if (!permitsModification(
+          new LocalVariable(local),
+          seOnlyExpressions,
+          sideEffectsOnlyLocals,
+          atypeFactory,
+          thisType,
+          thisCoversEnclosingInstances,
           representatives)) {
         return false;
       }
@@ -3382,8 +3494,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * Returns true if every array that the given array expression might evaluate to and that is
    * written inline as a {@code new} expression holds only {@linkplain
    * #isFreshOrPermittedContent(ExpressionTree, Set, Set, List, List, AnnotatedTypeFactory,
-   * TypeMirror, boolean, Map) fresh or permitted} values, at any depth. The arrays are found as
-   * {@link #addPossibleValues} finds them: through the branches of a conditional expression, the
+   * TypeMirror, boolean, Map, Map) fresh or permitted} values, at any depth. The arrays are found
+   * as {@link #addPossibleValues} finds them: through the branches of a conditional expression, the
    * right-hand side of an assignment, the results of a {@code switch} expression, and the array of
    * an array access. Other arrays, such as {@code this.cells} in {@code (flag ? new Cell[] {c} :
    * this.cells)}, are not examined.
@@ -3401,6 +3513,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param thisCoversEnclosingInstances true if a permitted {@code this} also permits modification
    *     of each enclosing instance
    * @param representatives a cache for {@link #canonicalize}
+   * @param capturedValues what each {@code new} expression for an object of a local or anonymous
+   *     class captures; see {@link LocalAssignmentScanner#capturedValues}
    * @return true if every inline array that {@code arrayTree} might evaluate to holds only fresh or
    *     permitted values
    */
@@ -3413,7 +3527,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       AnnotatedTypeFactory atypeFactory,
       TypeMirror thisType,
       boolean thisCoversEnclosingInstances,
-      Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives) {
+      Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives,
+      Map<NewClassTree, CapturedValues> capturedValues) {
     ExpressionTree stripped = TreeUtils.withoutParensOrReferenceCasts(arrayTree);
     List<? extends ExpressionTree> parts;
     if (stripped instanceof ConditionalExpressionTree conditional) {
@@ -3434,7 +3549,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           atypeFactory,
           thisType,
           thisCoversEnclosingInstances,
-          representatives);
+          representatives,
+          capturedValues);
     } else {
       return true;
     }
@@ -3448,7 +3564,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           atypeFactory,
           thisType,
           thisCoversEnclosingInstances,
-          representatives)) {
+          representatives,
+          capturedValues)) {
         return false;
       }
     }
@@ -3480,6 +3597,29 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         locals.add(local);
       }
     }
+  }
+
+  /**
+   * The values that a local or anonymous class captures. Each object of the class might hold them,
+   * though no call site writes them.
+   *
+   * @param locals the local variables, including formal parameters, that the class captures
+   * @param enclosingInstance true if an object of the class might use {@code this} or an enclosing
+   *     instance, such as {@code Outer.this}, of the code that contains the class
+   */
+  private record CapturedValues(Set<VariableElement> locals, boolean enclosingInstance) {}
+
+  /**
+   * How an object of a local or anonymous class uses the instances that enclose the class. Each
+   * constant subsumes the preceding ones.
+   */
+  private enum EnclosingInstanceUse {
+    /** The object uses no enclosing instance. */
+    NONE,
+    /** The object might use an enclosing instance. */
+    USED,
+    /** The values that the object captures cannot be determined. */
+    UNKNOWN
   }
 
   /**
@@ -3567,11 +3707,24 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
     /**
      * The local variables that are assigned a new object that might hold a value that the code does
-     * not show being stored into it, such as a variable that an anonymous or local class captures,
-     * or an implicit enclosing instance of an inner class that cannot be determined. See {@link
+     * not show being stored into it and that cannot be determined: a value that an anonymous or
+     * local class captures, or an implicit enclosing instance of an inner class. See {@link
      * #recordInitialContents}.
      */
     final Set<VariableElement> unknownContents = new HashSet<>(2);
+
+    /**
+     * Pairs of a local variable that is assigned a new object of a local or anonymous class and the
+     * values that the class captures, which the object might hold.
+     */
+    final List<IPair<VariableElement, CapturedValues>> capturedContents = new ArrayList<>(1);
+
+    /**
+     * Maps each {@code new} expression in the code being checked for an object of a local or
+     * anonymous class to the values that the class captures. An expression is absent if those
+     * values cannot be determined.
+     */
+    final Map<NewClassTree, CapturedValues> capturedValues = new HashMap<>(1);
 
     /**
      * Pairs of a local variable that is assigned a new object of an inner member class and the type
@@ -3658,6 +3811,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * store them into the object.
      */
     private final Map<TypeElement, Set<VariableElement>> localClassCaptures = new HashMap<>(1);
+
+    /**
+     * For each named local class that is declared in the code being checked, how its objects use an
+     * enclosing instance.
+     */
+    private final Map<TypeElement, EnclosingInstanceUse> localClassEnclosingInstanceUses =
+        new HashMap<>(1);
 
     /** The type of {@code this} in the code being checked: the class that contains it. */
     private final TypeMirror thisType;
@@ -3887,6 +4047,202 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
 
     /**
+     * Returns the values that the class of the object that the given {@code new} expression creates
+     * captures, or null if they cannot be determined. They can be determined if the class is an
+     * anonymous class, or is a named local class that is declared in the code being checked.
+     *
+     * @param newClass a {@code new} expression for which {@link #mightRetainCapturedValues} is true
+     * @return the values that the new object's class captures, or null if they are unknown
+     */
+    private @Nullable CapturedValues capturedValues(NewClassTree newClass) {
+      ClassTree body = newClass.getClassBody();
+      EnclosingInstanceUse use =
+          body != null
+              ? enclosingInstanceUse(body)
+              : localClassEnclosingInstanceUses.get(
+                  TreeUtils.elementFromUse(newClass).getEnclosingElement());
+      if (use == null || use == EnclosingInstanceUse.UNKNOWN) {
+        return null;
+      }
+      return new CapturedValues(capturedLocals(newClass), use == EnclosingInstanceUse.USED);
+    }
+
+    /**
+     * Returns how an object of the given local or anonymous class uses the instances that enclose
+     * the class: {@code this} in the code being checked, and its enclosing instances. The object
+     * uses one if the class's body mentions it, explicitly or as the implicit receiver of a field,
+     * method, or {@code new} expression, or if a superclass has an enclosing instance.
+     *
+     * @param classTree the declaration of a local class, or an anonymous class body
+     * @return how an object of the class uses an enclosing instance
+     */
+    private EnclosingInstanceUse enclosingInstanceUse(ClassTree classTree) {
+      EnclosingInstanceUseScanner scanner = new EnclosingInstanceUseScanner();
+      scanner.scan(classTree, null);
+      return scanner.use;
+    }
+
+    /** Computes the result of {@link #enclosingInstanceUse}. */
+    private class EnclosingInstanceUseScanner extends TreeScanner<Void, Void> {
+
+      /** The result, for the code that has been scanned. */
+      EnclosingInstanceUse use = EnclosingInstanceUse.NONE;
+
+      /**
+       * The classes whose bodies are being scanned, innermost first. The last one is the class to
+       * which the result applies.
+       */
+      private final ArrayDeque<TypeElement> classes = new ArrayDeque<>(2);
+
+      /** Creates an EnclosingInstanceUseScanner. */
+      EnclosingInstanceUseScanner() {}
+
+      /**
+       * Incorporates a use into the result.
+       *
+       * @param newUse how the code uses an enclosing instance
+       */
+      private void add(EnclosingInstanceUse newUse) {
+        if (newUse.compareTo(use) > 0) {
+          use = newUse;
+        }
+      }
+
+      /**
+       * Incorporates a use of a non-static member without a qualifier.
+       *
+       * @param member a field, method, or member class
+       */
+      private void addUnqualifiedMember(Element member) {
+        for (TypeElement c : classes) {
+          if (isMemberOf(member, c)) {
+            // The receiver is an object of a class that is being scanned.
+            return;
+          }
+        }
+        add(EnclosingInstanceUse.USED);
+      }
+
+      /**
+       * Incorporates the enclosing instance of an object of the given class, or of an object of a
+       * subclass, when the source code does not write that enclosing instance.
+       *
+       * @param classElt a class that is instantiated or extended
+       */
+      private void addClass(TypeElement classElt) {
+        for (TypeElement c = classElt; c != null; ) {
+          if (classes.contains(c)) {
+            // The scan covers the body and the superclasses of `c`.
+            return;
+          }
+          switch (c.getNestingKind()) {
+            case LOCAL -> {
+              // The recorded use covers the superclasses of `c`.
+              add(localClassEnclosingInstanceUses.getOrDefault(c, EnclosingInstanceUse.UNKNOWN));
+              return;
+            }
+            case ANONYMOUS -> {
+              add(EnclosingInstanceUse.UNKNOWN);
+              return;
+            }
+            case MEMBER -> {
+              if (!ElementUtils.isStatic(c)) {
+                addUnqualifiedMember(c);
+              }
+              for (Element e = c.getEnclosingElement(); e != null; e = e.getEnclosingElement()) {
+                if (e instanceof TypeElement enclosing
+                    && enclosing.getNestingKind() != NestingKind.MEMBER
+                    && enclosing.getNestingKind() != NestingKind.TOP_LEVEL
+                    && !classes.contains(enclosing)) {
+                  // `c` is a member of a local or anonymous class, which might capture values.
+                  add(EnclosingInstanceUse.UNKNOWN);
+                  return;
+                }
+              }
+            }
+            case TOP_LEVEL -> {}
+          }
+          c = TypesUtils.getTypeElement(c.getSuperclass());
+        }
+      }
+
+      @Override
+      public Void visitClass(ClassTree node, Void aVoid) {
+        TypeElement classElt = TreeUtils.elementFromDeclaration(node);
+        if (classElt == null) {
+          add(EnclosingInstanceUse.UNKNOWN);
+          return null;
+        }
+        TypeElement superclass = TypesUtils.getTypeElement(classElt.getSuperclass());
+        if (superclass != null) {
+          addClass(superclass);
+        }
+        classes.push(classElt);
+        try {
+          return super.visitClass(node, aVoid);
+        } finally {
+          classes.pop();
+        }
+      }
+
+      @Override
+      public Void visitAnnotation(AnnotationTree node, Void aVoid) {
+        // An annotation is not code that runs.
+        return null;
+      }
+
+      @Override
+      public Void visitIdentifier(IdentifierTree node, Void aVoid) {
+        // An unqualified `this` or `super` denotes an object of the innermost class.
+        if (!node.getName().contentEquals("this") && !node.getName().contentEquals("super")) {
+          Element element = TreeUtils.elementFromUse(node);
+          if (element != null
+              && (element.getKind() == ElementKind.FIELD || element.getKind() == ElementKind.METHOD)
+              && !ElementUtils.isStatic(element)) {
+            addUnqualifiedMember(element);
+          }
+        }
+        return super.visitIdentifier(node, aVoid);
+      }
+
+      @Override
+      public Void visitMemberSelect(MemberSelectTree node, Void aVoid) {
+        if (node.getIdentifier().contentEquals("this")
+            || node.getIdentifier().contentEquals("super")) {
+          TypeElement qualifier = TypesUtils.getTypeElement(TreeUtils.typeOf(node.getExpression()));
+          // In `Iface.super.m()`, the qualifier is a supertype of the innermost class.  It is
+          // treated as an enclosing instance, which is an overapproximation.
+          if (qualifier == null || !classes.contains(qualifier)) {
+            add(EnclosingInstanceUse.USED);
+          }
+          return null;
+        }
+        return super.visitMemberSelect(node, aVoid);
+      }
+
+      @Override
+      public Void visitNewClass(NewClassTree node, Void aVoid) {
+        if (node.getClassBody() == null && node.getEnclosingExpression() == null) {
+          addClass((TypeElement) TreeUtils.elementFromUse(node).getEnclosingElement());
+        }
+        // `visitClass` handles the superclass of an anonymous class.
+        return super.visitNewClass(node, aVoid);
+      }
+
+      @Override
+      public Void visitMemberReference(MemberReferenceTree node, Void aVoid) {
+        if (node.getMode() == MemberReferenceTree.ReferenceMode.NEW) {
+          TypeElement created =
+              TypesUtils.getTypeElement(TreeUtils.typeOf(node.getQualifierExpression()));
+          if (created != null) {
+            addClass(created);
+          }
+        }
+        return super.visitMemberReference(node, aVoid);
+      }
+    }
+
+    /**
      * Returns true if the given {@code new} expression passes the constructor an enclosing instance
      * that the call site does not write, as {@code new Inner()} does for an inner member class
      * {@code Inner}. See {@link #implicitEnclosingInstanceType}.
@@ -3977,8 +4333,20 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       TypeElement classElt = TreeUtils.elementFromDeclaration(node);
       if (classElt != null && classElt.getNestingKind() == NestingKind.LOCAL) {
         localClassCaptures.put(classElt, capturedLocals(node));
+        localClassEnclosingInstanceUses.put(classElt, enclosingInstanceUse(node));
       }
       return null;
+    }
+
+    @Override
+    public Void visitNewClass(NewClassTree node, Void aVoid) {
+      if (mightRetainCapturedValues(node)) {
+        CapturedValues captured = capturedValues(node);
+        if (captured != null) {
+          capturedValues.put(node, captured);
+        }
+      }
+      return super.visitNewClass(node, aVoid);
     }
 
     @Override
@@ -4752,12 +5120,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      *       elements instead.
      *   <li>the enclosing instance (if written) and the arguments of a {@code new} expression for
      *       an object, as in {@code Holder a = new Holder(n);}, which the constructor might store
-     *       into the new object. If the new object might also hold a variable that an anonymous or
-     *       local class captures, then the local variable is added to {@link #unknownContents}, and
-     *       the captured local variables are recorded in {@link #contentAliasPairs}. If it might
-     *       hold an implicit enclosing instance, then the local variable and the instance's type
-     *       are added to {@link #enclosingInstanceContents} if that type can be determined, and the
-     *       local variable is added to {@link #unknownContents} otherwise.
+     *       into the new object. If the new object might also hold a value that an anonymous or
+     *       local class captures, then the local variable and the captured values are added to
+     *       {@link #capturedContents} if those values can be determined, the local variable is
+     *       added to {@link #unknownContents} otherwise, and the captured local variables are
+     *       recorded in {@link #contentAliasPairs}. If it might hold an implicit enclosing
+     *       instance, then the local variable and the instance's type are added to {@link
+     *       #enclosingInstanceContents} if that type can be determined, and the local variable is
+     *       added to {@link #unknownContents} otherwise.
      *   <li>the local variables that a lambda captures, as in {@code Factory f = () -> a;}, the
      *       receiver of a bound method reference, as in {@code Factory f = h::getRow;}, and the
      *       local variables that the class of a constructor reference captures, as in {@code
@@ -4798,10 +5168,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
       } else if (stripped instanceof NewClassTree newClass) {
         if (mightRetainCapturedValues(newClass)) {
-          unknownContents.add(local);
+          CapturedValues captured = capturedValues(newClass);
+          if (captured == null) {
+            unknownContents.add(local);
+          } else {
+            capturedContents.add(IPair.of(local, captured));
+          }
           // The constructor might store a captured variable into the new object.
-          for (VariableElement captured : capturedLocals(newClass)) {
-            contentAliasPairs.add(IPair.of(local, captured));
+          for (VariableElement capturedLocal : capturedLocals(newClass)) {
+            contentAliasPairs.add(IPair.of(local, capturedLocal));
           }
         } else if (hasImplicitEnclosingInstance(newClass)) {
           TypeMirror enclosingInstanceType = implicitEnclosingInstanceType(newClass, thisType);
