@@ -1677,7 +1677,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * likewise for an array access, the element of each value that the array might evaluate to; for
    * the {@code null} literal, nothing; and otherwise the tree itself, without enclosing parentheses
    * and reference casts, and without reference casts on the arrays and receivers that it accesses
-   * (see {@link #locationFromTree}).
+   * (see {@link #expressionFromTree}).
    *
    * <p>The {@code null} literal is omitted because {@code null} has no state to modify: a write
    * through a variable that holds {@code null} throws an exception before it modifies anything. So
@@ -1725,7 +1725,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         values.add(new ArrayAccess(elementType, array, index));
       }
     } else if (stripped.getKind() != Tree.Kind.NULL_LITERAL) {
-      values.add(locationFromTree(stripped, thisType));
+      values.add(expressionFromTree(stripped, thisType));
     }
   }
 
