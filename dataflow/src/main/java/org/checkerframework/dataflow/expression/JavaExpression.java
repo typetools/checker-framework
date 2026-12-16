@@ -18,6 +18,7 @@ import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
@@ -451,28 +452,7 @@ public abstract class JavaExpression {
    */
   public final JavaExpression atMethodInvocation(
       MethodInvocationTree methodInvocationTree, UnaryOperator<JavaExpression> normalizer) {
-    return atMethodInvocation(
-        methodInvocationTree, normalizer.apply(getReceiver(methodInvocationTree)), normalizer);
-  }
-
-  /**
-   * Returns the viewpoint adaptation of this expression to {@code methodInvocationTree}, using the
-   * given receiver and applying {@code normalizer} to each argument of the invocation.
-   *
-   * <p>This is useful when the caller knows the receiver more precisely than {@link #getReceiver}
-   * does. For an invocation that has no explicit receiver, {@link #getReceiver} returns a {@link
-   * ThisReference} whose type is the class that declares the method, which is not necessarily the
-   * type of {@code this} at the invocation site.
-   *
-   * @param methodInvocationTree a method invocation
-   * @param receiverJe the receiver of {@code methodInvocationTree}
-   * @param normalizer a function to apply to each argument of {@code methodInvocationTree}
-   * @return the viewpoint adaptation of this expression to {@code methodInvocationTree}
-   */
-  public final JavaExpression atMethodInvocation(
-      MethodInvocationTree methodInvocationTree,
-      JavaExpression receiverJe,
-      UnaryOperator<JavaExpression> normalizer) {
+    JavaExpression receiverJe = normalizer.apply(getReceiver(methodInvocationTree));
     List<JavaExpression> argumentsJe =
         CollectionsP.mapList(
             normalizer,
@@ -1040,17 +1020,34 @@ public abstract class JavaExpression {
       ExecutableElement method,
       ExpressionTree invocation,
       List<? extends ExpressionTree> argTrees) {
+    return argumentTreesToJavaExpressions(method, invocation, argTrees, JavaExpression::fromTree);
+  }
+
+  /**
+   * Converts method or constructor arguments from Trees to JavaExpressions, accounting for varargs.
+   *
+   * @param method the method or constructor being invoked
+   * @param invocation the method or constructor invocation
+   * @param argTrees the arguments to the method or constructor
+   * @param converter converts one argument; for example, {@link #fromTree}
+   * @return the arguments, as JavaExpressions
+   */
+  public static List<JavaExpression> argumentTreesToJavaExpressions(
+      ExecutableElement method,
+      ExpressionTree invocation,
+      List<? extends ExpressionTree> argTrees,
+      Function<? super ExpressionTree, ? extends JavaExpression> converter) {
     // A call that passes an array to the varargs parameter is not a varargs call.
     if (method.isVarArgs() && TreeUtils.isVarargsCall(invocation)) {
       List<JavaExpression> result = new ArrayList<>(method.getParameters().size());
       for (int i = 0; i < method.getParameters().size() - 1; i++) {
-        result.add(fromTree(argTrees.get(i)));
+        result.add(converter.apply(argTrees.get(i)));
       }
 
       List<JavaExpression> varargArgs =
           new ArrayList<>(argTrees.size() - method.getParameters().size() + 1);
       for (int i = method.getParameters().size() - 1; i < argTrees.size(); i++) {
-        varargArgs.add(fromTree(argTrees.get(i)));
+        varargArgs.add(converter.apply(argTrees.get(i)));
       }
       Element varargsElement = method.getParameters().get(method.getParameters().size() - 1);
       TypeMirror tm = ElementUtils.getType(varargsElement);
@@ -1059,6 +1056,6 @@ public abstract class JavaExpression {
       return result;
     }
 
-    return CollectionsP.mapList(JavaExpression::fromTree, argTrees);
+    return CollectionsP.mapList(converter, argTrees);
   }
 }
