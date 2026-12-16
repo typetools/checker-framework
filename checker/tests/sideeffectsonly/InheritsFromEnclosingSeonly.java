@@ -1,6 +1,8 @@
 // An inner class that extends its enclosing class has two objects of the enclosing class's type:
 // `this` and the enclosing instance.  `@SideEffectsOnly` checking distinguishes them.
 
+import java.util.ArrayList;
+import java.util.List;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
@@ -18,6 +20,35 @@ public class InheritsFromEnclosingSeonly {
 
   Cell cell;
 
+  Cell[] cells = new Cell[1];
+
+  List<String> list = new ArrayList<>();
+
+  @SideEffectFree
+  InheritsFromEnclosingSeonly() {}
+
+  @SideEffectsOnly("this")
+  InheritsFromEnclosingSeonly(int i) {
+    counter = i;
+  }
+
+  @Pure
+  Cell getCell() {
+    return cell;
+  }
+
+  @SideEffectsOnly("#1")
+  static void bumpCell(Cell c) {
+    c.val++;
+  }
+
+  static class CellBumper {
+    @SideEffectsOnly("#1")
+    CellBumper(Cell c) {
+      c.val++;
+    }
+  }
+
   @SideEffectsOnly("this")
   void bumpOuter() {
     counter++;
@@ -29,6 +60,15 @@ public class InheritsFromEnclosingSeonly {
   }
 
   class Inner extends InheritsFromEnclosingSeonly {
+    @SideEffectFree
+    Inner() {}
+
+    // `super(i)` modifies the object under construction, not the enclosing instance.
+    @SideEffectsOnly("this")
+    Inner(int i) {
+      super(i);
+    }
+
     // `counter` is inherited, so it is a field of `this`, not of the enclosing instance.
     @SideEffectsOnly("this")
     void bumpInherited() {
@@ -119,6 +159,64 @@ public class InheritsFromEnclosingSeonly {
     void bumpThisPermittingEnclosing() {
       // :: error: (purity.incorrect.sideeffectsonly)
       this.counter++;
+    }
+
+    // An unqualified inherited field is a field of `this`, wherever it appears.
+    @SideEffectsOnly("this.list")
+    void inheritedFieldAsReceiver() {
+      list.add("x");
+      this.list.add("x");
+      super.list.add("x");
+      // :: error: (purity.incorrect.sideeffectsonly)
+      InheritsFromEnclosingSeonly.this.list.add("x");
+    }
+
+    @SideEffectsOnly("InheritsFromEnclosingSeonly.this.list")
+    void inheritedFieldAsReceiverPermittingEnclosing() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      list.add("x");
+      InheritsFromEnclosingSeonly.this.list.add("x");
+    }
+
+    @SideEffectsOnly("this.cell")
+    void inheritedFieldAsArgument() {
+      bumpCell(cell);
+      new CellBumper(cell);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpCell(InheritsFromEnclosingSeonly.this.cell);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      new CellBumper(InheritsFromEnclosingSeonly.this.cell);
+    }
+
+    @SideEffectsOnly("InheritsFromEnclosingSeonly.this.cell")
+    void inheritedFieldAsArgumentPermittingEnclosing() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpCell(cell);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      new CellBumper(cell);
+    }
+
+    @SideEffectsOnly("this.cells")
+    void elementOfInheritedFieldAsArgument() {
+      bumpCell(cells[0]);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpCell(InheritsFromEnclosingSeonly.this.cells[0]);
+    }
+
+    // An unqualified call to an inherited method is a call on `this`, wherever it appears.
+    @SideEffectsOnly("this.getCell()")
+    void inheritedCallAsArgument() {
+      bumpCell(getCell());
+      getCell().val++;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpCell(InheritsFromEnclosingSeonly.this.getCell());
+    }
+
+    @SideEffectsOnly("this.pick(this)")
+    void inheritedCallWithArguments() {
+      bumpCell(pick(this));
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpCell(pick(InheritsFromEnclosingSeonly.this));
     }
   }
 }
