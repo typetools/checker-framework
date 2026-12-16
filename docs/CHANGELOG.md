@@ -3,9 +3,76 @@
 <!-- markdownlint-disable no-duplicate-heading -->
 <!-- pyml disable no-duplicate-heading -->
 
-## Version 4.4.1 (2026-12-01)
+## Version 4.5.1 (2027-01-04)
 
 ### User-visible changes
+
+The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
+
+### Changes for type system implementers
+
+`CFAbstractStore.canAlias()` is now final.  It calls the new method
+`CFAbstractAnalysis.canAlias()`, which calls the new method
+`TypesUtils.canAlias()`.  To change the aliasing judgment, override
+`CFAbstractAnalysis.canAlias()`.
+
+New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
+`AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
+unboxing conversion.  A type system that adapts qualifiers at boxing or
+unboxing should override those methods rather than `getBoxedType()` and
+`getUnboxedType()`.
+
+New methods in `JavaExpression`:
+
+* `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
+  receiver and arguments of the invocation before viewpoint-adapting.
+* `superToThisExceptCallReceivers()` is like `superToThis()`, but it retains
+  `super` as the receiver of a method call.
+
+Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
+`TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
+variable or intersection type whose upper bound unboxes to a numeric primitive,
+such as `T extends Integer`.
+
+New overridable methods `BaseTypeVisitor.checkInstanceofSafety()` and
+`BaseTypeVisitor.checkCaseLabelPattern()` check the reference type of an
+`instanceof`, and the binding variable of a type pattern in an `instanceof` or a
+case label.  A subclass can override the new method
+`BaseTypeVisitor.typeTestMatchedType()` to exclude values that `instanceof` or a
+type pattern never matches, such as null.
+
+New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
+pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
+returns true for a pattern variable nested in a record pattern.
+
+Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
+`isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
+applies the referenced method in variable-arity mode.
+
+New methods `SourceChecker.reportErrorOnce()` and
+`SourceChecker.reportWarningOnce()` report a diagnostic that every checker of a
+compound checker computes, such as a purity diagnostic, only once.
+
+New method `TreeUtils.withoutParensOrReferenceCasts()` removes enclosing
+parentheses and casts between reference types, but not casts that involve a
+primitive type.
+
+### Closed issues
+
+## Version 4.5.0 (2026-12-01)
+
+### User-visible changes
+
+The `-AinvocationPreservesArgumentNullness` command-line option now works.
+
+The CFG now preserves the types of the exceptions that propagate out of a
+`finally` block, so the Resource Leak Checker reports leaks on exceptional
+paths that it formerly missed.  It still ignores the exception types that
+`-AresourceLeakIgnoredExceptions` specifies, which by default include exactly
+`RuntimeException` and exactly `Error`.  It can report a false positive for a
+`finally` block that closes a resource only if a boolean variable records that
+the `try` block did not complete; the Resource Leak Checker manual gives a
+workaround.
 
 ### Changes for type system implementers
 
@@ -50,6 +117,8 @@ Deprecated methods:
 * `TypesUtils.isNumeric()` => `isNumericPrimitive()`
 
 ### Closed issues
+
+\#3677, #8461, #8551, #8568, #8578.
 
 ## Version 4.4.0 (2026-11-02)
 

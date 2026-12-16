@@ -12,7 +12,7 @@ public class Issue5064 {
   void m() {
     List<? extends @NonNull String> list = new ArrayList<>(Arrays.asList("bla"));
     Stream<? extends @NonNull String> stream = list.stream();
-    Predicate<@Nullable Object> filter = (obj) -> true;
+    Predicate<@Nullable Object> filter = obj -> true;
     Predicate<? super @NonNull String> filter2 = filter;
     long count = stream.filter(filter2).count();
   }

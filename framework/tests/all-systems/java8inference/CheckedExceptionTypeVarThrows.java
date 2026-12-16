@@ -26,10 +26,9 @@ class CheckedExceptionTypeVarThrows {
   // substitution.
   static void twoThrownTypes() throws Exception {
     String s =
-        call(
-            () -> {
-              CheckedExceptionTypeVarThrows.<RuntimeException>mayThrow();
-              return throwsCheckedException();
-            });
+        call(() -> {
+          CheckedExceptionTypeVarThrows.<RuntimeException>mayThrow();
+          return throwsCheckedException();
+        });
   }
 }

@@ -7,6 +7,7 @@ import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
@@ -1149,32 +1150,54 @@ public abstract class CFAbstractTransfer<
   @Override
   public TransferResult<V, S> visitInstanceOf(InstanceOfNode node, TransferInput<V, S> in) {
     TransferResult<V, S> result = super.visitInstanceOf(node, in);
-    // If `in` has a then-store and an else-store, each call to `in.getRegularStore()` returns a
-    // new store, so call it just once.
+    // If `in` has a then-store and an else-store, they describe the operand, such as a method call
+    // with a conditional postcondition, not this instanceof, so this method merges them.  In that
+    // case, each call to `in.getRegularStore()` returns a new store, so call it just once.
     S store = in.getRegularStore();
-    AnnotatedTypeMirror expType =
-        analysis.atypeFactory.getAnnotatedType(node.getTree().getExpression());
-    for (LocalVariableNode bindingVar : node.getBindingVariables()) {
-      JavaExpression expr = JavaExpression.fromNode(bindingVar);
-      for (AnnotationMirror anno : expType.getAnnotations()) {
-        store.insertOrRefine(expr, anno);
+    // This method refines only the variable of a top-level binding pattern by the expression's
+    // type.  The binding variables of a deconstruction (record) pattern hold record components, not
+    // the value that `node` tests, so their types can be unrelated to the expression's type.
+    LocalVariableNode bindingVar = node.getBindingPatternVariable();
+
+    if (bindingVar == null) {
+      // Without a binding variable, only a qualifier written on the reference type can refine the
+      // expression.  For a qualified parameterized type such as "java.util.@A List<?>", the
+      // annotation is within the ParameterizedTypeTree.
+      Tree refTypeTree = node.getTree().getType();
+      Tree unparameterizedRefTypeTree =
+          refTypeTree instanceof ParameterizedTypeTree parameterizedTypeTree
+              ? parameterizedTypeTree.getType()
+              : refTypeTree;
+      if (!(unparameterizedRefTypeTree instanceof AnnotatedTypeTree)) {
+        return new RegularTransferResult<>(result.getResultValue(), store);
       }
     }
 
-    // The "reference type" is the type after "instanceof".
-    Tree refTypeTree = node.getTree().getType();
-    if (refTypeTree != null && refTypeTree instanceof AnnotatedTypeTree) {
-      AnnotatedTypeMirror refType = analysis.atypeFactory.getAnnotatedType(refTypeTree);
-      if (analysis.atypeFactory.getTypeHierarchy().isSubtype(refType, expType)
-          && !refType.getPrimaryAnnotations().equals(expType.getPrimaryAnnotations())
-          && !expType.getPrimaryAnnotations().isEmpty()) {
-        JavaExpression expr = JavaExpression.fromNode(node.getOperand());
-        for (AnnotationMirror anno : refType.getPrimaryAnnotations()) {
-          store.insertOrRefine(expr, anno);
-        }
+    AnnotatedTypeMirror expType =
+        analysis.atypeFactory.getAnnotatedType(node.getTree().getExpression());
+    // The annotations to which the binding variable is refined.
+    AnnotationMirrorSet bindingVarAnnos =
+        bindingVar == null ? AnnotationMirrorSet.emptySet() : expType.getAnnotations();
+    // The annotations to which the expression is refined.
+    AnnotationMirrorSet expAnnos =
+        analysis.atypeFactory.getInstanceOfRefinement(node.getTree(), expType);
+    if (bindingVarAnnos.isEmpty() && expAnnos.isEmpty()) {
+      return new RegularTransferResult<>(result.getResultValue(), store);
+    }
+
+    // The facts below hold only when the instanceof is true.
+    S thenStore = store;
+    S elseStore = store.copy();
+    if (bindingVar != null && !bindingVarAnnos.isEmpty()) {
+      refineBindingVariable(thenStore, JavaExpression.fromNode(bindingVar), expType);
+    }
+    if (!expAnnos.isEmpty()) {
+      JavaExpression expr = JavaExpression.fromNode(node.getOperand());
+      for (AnnotationMirror anno : expAnnos) {
+        thenStore.insertOrRefine(expr, anno);
       }
     }
-    return new RegularTransferResult<>(result.getResultValue(), store);
+    return new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
   }
 
   /**
@@ -1443,7 +1466,37 @@ public abstract class CFAbstractTransfer<
       S store, VariableTree varTree, ExpressionTree selector) {
     JavaExpression bindingExpr = JavaExpression.fromVariableTree(varTree);
     AnnotatedTypeMirror selectorType = analysis.atypeFactory.getAnnotatedType(selector);
-    for (AnnotationMirror anno : selectorType.getAnnotations()) {
+    refineBindingVariable(store, bindingExpr, selectorType);
+  }
+
+  /**
+   * Refines the binding variable {@code bindingExpr} of a type pattern by the qualifiers of {@code
+   * matchedType}, the type of the value that the pattern is matched against. For example, in
+   *
+   * <pre>{@code
+   * if (o instanceof String s) ...
+   * switch (o) { case String s -> ... }
+   * }</pre>
+   *
+   * {@code bindingExpr} is {@code s} and {@code matchedType} is the type of {@code o}. This method
+   * refines {@code s} as if it were assigned a cast of {@code o}, as in {@code String s = (String)
+   * o;}: {@code s} gets each qualifier of the type of {@code o}, except that a qualifier that is
+   * not a subtype of the qualifier upper bound of {@code String} is replaced by that bound. For
+   * example, in the Interning Checker every {@code Class} is {@code @Interned}, so in {@code o
+   * instanceof Class<?> c}, {@code c} is {@code @Interned} even if {@code o} is not.
+   *
+   * @param store the store to refine; side-effected by this method
+   * @param bindingExpr the binding variable of a type pattern
+   * @param matchedType the type of the value that the type pattern is matched against
+   */
+  protected void refineBindingVariable(
+      S store, JavaExpression bindingExpr, AnnotatedTypeMirror matchedType) {
+    AnnotationMirrorSet limitedAnnos =
+        analysis
+            .atypeFactory
+            .getQualifierUpperBounds()
+            .limitToBound(bindingExpr.getType(), matchedType.getAnnotations());
+    for (AnnotationMirror anno : limitedAnnos) {
       store.insertOrRefine(bindingExpr, anno);
     }
   }

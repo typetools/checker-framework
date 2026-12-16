@@ -34,14 +34,13 @@ public class ReferenceInfoUtil {
   /** Adds to {@code annos} the runtime-visible declaration annotations on {@code m}. */
   private static void findAnnotations(MethodModel m, List<Annotation> annos) {
     m.findAttribute(Attributes.runtimeVisibleAnnotations())
-        .ifPresent(
-            attr -> {
-              for (Annotation an : attr.annotations()) {
-                if (!containsName(annos, an)) {
-                  annos.add(an);
-                }
-              }
-            });
+        .ifPresent(attr -> {
+          for (Annotation an : attr.annotations()) {
+            if (!containsName(annos, an)) {
+              annos.add(an);
+            }
+          }
+        });
   }
 
   private static Annotation findAnnotation(String name, List<Annotation> annotations) {

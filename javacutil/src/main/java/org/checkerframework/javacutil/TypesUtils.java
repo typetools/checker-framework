@@ -14,6 +14,7 @@ import com.sun.tools.javac.code.Types.FunctionDescriptorLookupError;
 import com.sun.tools.javac.model.JavacTypes;
 import com.sun.tools.javac.processing.JavacProcessingEnvironment;
 import com.sun.tools.javac.util.Context;
+import com.sun.tools.javac.util.ListBuffer;
 import com.sun.tools.javac.util.Names;
 import com.sun.tools.javac.util.Warner;
 import java.util.ArrayList;
@@ -49,7 +50,6 @@ import org.checkerframework.checker.interning.qual.EqualsMethod;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.BinaryName;
 import org.checkerframework.checker.signature.qual.CanonicalNameOrEmpty;
-import org.checkerframework.checker.signature.qual.DotSeparatedIdentifiers;
 import org.checkerframework.checker.signature.qual.FullyQualifiedName;
 import org.plumelib.util.CollectionsP;
 import org.plumelib.util.ImmutableTypes;
@@ -112,8 +112,9 @@ public final class TypesUtils {
   // Creating a Class<?>
 
   /**
-   * Returns the {@link Class} for a given {@link TypeMirror}. Returns {@code Object.class} if it
-   * cannot determine anything more specific.
+   * Returns the {@link Class} for a given {@link TypeMirror}. For a type variable or intersection
+   * type, returns the class of its erasure. Returns {@code Object.class} if it cannot determine
+   * anything more specific.
    *
    * @param typeMirror a TypeMirror
    * @return the class for {@code typeMirror}
@@ -144,11 +145,16 @@ public final class TypesUtils {
         Class<?> componentClass = getClassFromType(((ArrayType) typeMirror).getComponentType());
         return componentClass.arrayType();
 
+      case TYPEVAR:
+        return getClassFromType(((TypeVariable) typeMirror).getUpperBound());
+
+      case INTERSECTION:
+        return getClassFromType(((IntersectionType) typeMirror).getBounds().get(0));
+
       case DECLARED:
-        // BUG: need to compute a @ClassGetName, but this code computes a
-        // @CanonicalNameOrEmpty.  They are different for inner classes.
-        @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for Names.toString
-        @DotSeparatedIdentifiers String typeString = getQualifiedName((DeclaredType) typeMirror);
+        // Class.forName requires a binary name, such as "java.util.Map$Entry", not a canonical
+        // name, such as "java.util.Map.Entry".
+        @BinaryName String typeString = binaryName(typeMirror);
         if (typeString.equals("<nulltype>")) {
           return void.class;
         }
@@ -425,6 +431,83 @@ public final class TypesUtils {
   }
 
   /**
+   * Returns the boxed primitive type that unboxing conversion (JLS 5.1.8) unboxes when applied to
+   * the given type, or null if unboxing conversion does not apply to the given type. The result is
+   * the given type itself if it is a boxed primitive, or the erasure of the given type if it is a
+   * type variable or intersection type whose erasure is a boxed primitive.
+   *
+   * <p>Javac's unboxing API accepts wrapper classes, such as {@code Integer}, but rejects type
+   * variables. For example, erasing {@code T} when {@code T extends Integer} produces {@code
+   * Integer}, which the API can unbox to {@code int}. Erasure handles both ordinary and captured
+   * type variables.
+   *
+   * <p>This agrees with javac's own rule ({@code com.sun.tools.javac.code.Types.unboxedType}),
+   * which unboxes any type that has a boxed primitive as a supertype. Every boxed primitive is a
+   * final class, and a class bound of a type variable or intersection type precedes its interface
+   * bounds, so the erasure is the boxed primitive whenever any bound is.
+   *
+   * @param type a type
+   * @param types the type utilities
+   * @return the boxed primitive type that unboxing conversion unboxes, or null
+   */
+  public static @Nullable TypeMirror boxedPrimitiveForUnboxing(TypeMirror type, Types types) {
+    TypeKind kind = type.getKind();
+    if (kind == TypeKind.TYPEVAR || kind == TypeKind.INTERSECTION) {
+      type = types.erasure(type);
+    }
+    return isBoxedPrimitive(type) ? type : null;
+  }
+
+  /**
+   * Returns true if unboxing conversion (JLS 5.1.8) applies to the given type. See {@link
+   * #boxedPrimitiveForUnboxing} for the types to which unboxing conversion applies.
+   *
+   * @param type a type
+   * @param types the type utilities
+   * @return true if unboxing conversion applies to the given type
+   */
+  public static boolean isUnboxable(TypeMirror type, Types types) {
+    return boxedPrimitiveForUnboxing(type, types) != null;
+  }
+
+  /**
+   * If unboxing conversion (JLS 5.1.8) applies to the given type, returns the resulting primitive
+   * type; otherwise returns the given type.
+   *
+   * @param type a type
+   * @param types the type utilities
+   * @return the unboxed version of the given type, or the given type itself
+   */
+  public static TypeMirror unboxedTypeOrSelf(TypeMirror type, Types types) {
+    TypeMirror boxed = boxedPrimitiveForUnboxing(type, types);
+    return boxed == null ? type : types.unboxedType(boxed);
+  }
+
+  /**
+   * Returns true if the given type is a numeric primitive, or if unboxing conversion (JLS 5.1.8)
+   * converts it to a numeric primitive.
+   *
+   * @param type a type
+   * @param types the type utilities
+   * @return true if the given type is a numeric primitive or can be unboxed to one
+   */
+  public static boolean isNumericAfterUnboxing(TypeMirror type, Types types) {
+    return isNumericPrimitive(unboxedTypeOrSelf(type, types));
+  }
+
+  /**
+   * Returns true if the given type is boolean, or if unboxing conversion (JLS 5.1.8) converts it to
+   * boolean.
+   *
+   * @param type a type
+   * @param types the type utilities
+   * @return true if the given type is boolean or can be unboxed to boolean
+   */
+  public static boolean isBooleanAfterUnboxing(TypeMirror type, Types types) {
+    return isBooleanType(unboxedTypeOrSelf(type, types));
+  }
+
+  /**
    * Returns true if this is an immutable type in the JDK.
    *
    * <p>This does not use immutability annotations and always returns false for user-defined
@@ -508,7 +591,7 @@ public final class TypesUtils {
    * @return true if the argument is a primitive numeric type
    * @deprecated use {@link #isNumericPrimitive}
    */
-  @Deprecated(forRemoval = true, since = "4.4.1") // 2026-11-22
+  @Deprecated(forRemoval = true, since = "4.5.0") // 2026-11-22
   public static boolean isNumeric(TypeMirror type) {
     return isNumericPrimitive(type);
   }
@@ -991,6 +1074,272 @@ public final class TypesUtils {
   }
 
   /**
+   * Returns true if an expression of type {@code a} and an expression of type {@code b} might
+   * evaluate to the same object, judging by the types: that is, true if some erased bound of {@code
+   * a} is a subtype or a supertype of some erased bound of {@code b}, and every class bound of
+   * {@code a} is a subtype or a supertype of every class bound of {@code b} (see {@link
+   * #isClassBound}). It returns true even for a final class that does not implement an interface
+   * bound of the other type, because a generic array creation can make an expression whose type is
+   * a type variable, or an array of a type variable, evaluate to an object of such a class. For a
+   * union type, this method considers each alternative separately; for a union type that is nested
+   * in another type, such as the component type of an array type, it uses the alternatives' least
+   * upper bound.
+   *
+   * <p>This method compares the erasures of the types, because two parameterizations of a generic
+   * type, such as {@code List<? extends Number>} and {@code List<? super Integer>}, can denote the
+   * same object even if neither is a subtype of the other. For example, an object of type {@code
+   * List<Integer>} has both of those types, so the method returns true for them. Their erasures are
+   * both {@code List}.
+   *
+   * <p>See {@link #erasedBounds} for the definition of erased bounds.
+   *
+   * <p>The answer is not conservative when an interface type is involved. This method returns false
+   * for two types if no erased bound of one is related by subtyping to an erased bound of the
+   * other, but one object can have two such types if at least one of them is an interface type. For
+   * example, this method returns false for {@code Number} and {@code Comparable}, but an object of
+   * type {@code Integer} is both a {@code Number} and a {@code Comparable}. Likewise, it returns
+   * false for {@code Runnable} and {@code Serializable}, but an object of a class that implements
+   * both interfaces has both types. The same holds for arrays whose component types are such types:
+   * it returns false for {@code Number[]} and {@code Comparable[]}, but one {@code Integer[]} is
+   * both. See https://github.com/typetools/checker-framework/issues/8558.
+   *
+   * <p>This method compares the bounds of the type parameter that a wildcard is a type argument
+   * for, because a value of the wildcard has those types too. For example, if {@code Box} is
+   * declared as {@code class Box<T extends Number & Runnable>} and {@code TaskNumber} is declared
+   * as {@code abstract class TaskNumber extends Number implements Runnable}, then the {@code ?} in
+   * {@code Box<?>} or in {@code Box<? super TaskNumber>} can be the same object as a {@code
+   * Runnable}. It determines that type parameter as {@link #wildcardToTypeParam(Type.WildcardType)}
+   * does, so if javac has substituted the wildcard for a type parameter {@code U} of another class,
+   * this method uses the bounds of {@code U} instead. When javac performs that substitution while
+   * type-checking well-formed code, the result can be false for types that can denote the same
+   * object, but only because of an interface type, as described above. The reason is that the type
+   * parameter that the wildcard is a type argument for is then a subtype of every bound of {@code
+   * U}. If a bound of {@code U} is a class, then the type parameter's class bound is a subclass of
+   * that bound, so any class that is related to the type parameter's class bound is also related to
+   * that bound of {@code U}. An unrestricted substitution, such as by {@link #substitute}, can
+   * substitute a wildcard for a type parameter {@code U} whose bounds the wildcard's type parameter
+   * does not satisfy, as when it substitutes the {@code ?} of {@code Box<?>}, where {@code Box}'s
+   * type parameter is bounded by {@code Object}, for {@code U extends Number}. Then the result can
+   * be false for types that can denote the same object even if no interface type is involved.
+   *
+   * @param a the type of an expression
+   * @param b the type of another expression
+   * @param types the type utilities
+   * @return true if an expression of type {@code a} and an expression of type {@code b} might
+   *     evaluate to the same object
+   */
+  public static boolean canAlias(TypeMirror a, TypeMirror b, Types types) {
+    if (hasOneErasedBound(a) && hasOneErasedBound(b)) {
+      // This is the common case. It is equivalent to the general case below, but faster.
+      TypeMirror erasureA = types.erasure(a);
+      TypeMirror erasureB = types.erasure(b);
+      return types.isSubtype(erasureA, erasureB) || types.isSubtype(erasureB, erasureA);
+    }
+
+    // Use `erasedBounds()` rather than `erasure()`, because the `erasure()` of a type is the
+    // erasure of only its first bound (for a type variable, wildcard, or intersection type, or an
+    // array of such a type), or of the alternatives' least upper bound (for a union type).
+    //
+    // For a type variable, wildcard, or intersection type, using `erasure()` would make this
+    // method unsound: it would return false for some types that can denote the same object. For
+    // example, a `T[]` where `T extends Number & Comparable<T>` can be the same array as a
+    // `Comparable<T>[]`, though `Number[]` and `Comparable[]` are unrelated.
+    //
+    // For a union type, using `erasure()` would make this method imprecise: it would return true
+    // for some types that cannot denote the same object. For example, if `E1`, `E2`, and `E3` are
+    // unrelated subclasses of `Base`, then the exception parameter `e` of `catch (E1 | E2 e)`
+    // cannot be the same object as an expression of type `E3`, though the erasure of the type of
+    // `e` is `Base`. When the alternatives' least upper bound is an intersection type, using
+    // `erasure()` would also make this method unsound, as for an intersection type. For example,
+    // the erasure of `Integer | Long` is `Number`, which is unrelated to `Comparable`, but a value
+    // of type `Integer | Long` is a `Comparable`.
+    //
+    // A value of a union type has the erased bounds of at least one alternative, whereas a value of
+    // any other type has every erased bound of the type.  So consider each alternative separately.
+    if (a.getKind() == TypeKind.UNION) {
+      for (TypeMirror alternative : ((UnionType) a).getAlternatives()) {
+        if (canAlias(alternative, b, types)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (b.getKind() == TypeKind.UNION) {
+      return canAlias(b, a, types);
+    }
+    List<TypeMirror> boundsA = erasedBounds(a, types);
+    List<TypeMirror> boundsB = erasedBounds(b, types);
+    // An object that has both types has every erased bound of each.  The run-time class of the
+    // object is a subtype of each class bound (see `isClassBound()`), and the supertypes of a class
+    // that are classes are related by subtyping.  So if two class bounds are unrelated, no object
+    // has both types, even if an interface bound of one is related to a bound of the other.  For
+    // example, if `T extends Number & Runnable`, no object is both a `T[]` and a `Thread[]`, even
+    // though `Thread[]` is a subtype of `Runnable[]`.
+    for (TypeMirror boundA : boundsA) {
+      if (isClassBound(boundA)) {
+        for (TypeMirror boundB : boundsB) {
+          if (isClassBound(boundB)
+              && !types.isSubtype(boundA, boundB)
+              && !types.isSubtype(boundB, boundA)) {
+            return false;
+          }
+        }
+      }
+    }
+    // Do not reject two types merely because a final class bound of one does not satisfy an
+    // interface bound of the other.  A generic array creation, such as for a varargs parameter of
+    // type `U...`, creates an array whose run-time class is the erasure of the array type, and the
+    // run-time class of that erasure need not implement the interface bounds of `U`.  For example,
+    // if `T extends Number & Runnable` and `U extends Integer & Runnable`, then a `U[]` is a `T[]`
+    // whose run-time class is `Integer[]`, though `Integer` is not a `Runnable`.  Storing an
+    // `Integer` into that array through an expression of type `Integer[]` makes an element of the
+    // `T[]` an `Integer`, so even an expression of type `T` can evaluate to an `Integer`.
+    for (TypeMirror boundA : boundsA) {
+      for (TypeMirror boundB : boundsB) {
+        if (types.isSubtype(boundA, boundB) || types.isSubtype(boundB, boundA)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if the given erased bound (see {@link #erasedBounds}) is a class bound: a class
+   * type (not an interface type), or an array type whose component type is a primitive type or a
+   * class bound. If an object has two class bounds as types, one of them is a subtype of the other.
+   *
+   * @param erasedBound an erased bound of a type
+   * @return true if {@code erasedBound} is a class type, or an array of primitives or of a class
+   *     bound
+   */
+  private static boolean isClassBound(TypeMirror erasedBound) {
+    switch (erasedBound.getKind()) {
+      case DECLARED -> {
+        return !((DeclaredType) erasedBound).asElement().getKind().isInterface();
+      }
+      case ARRAY -> {
+        TypeMirror componentType = ((ArrayType) erasedBound).getComponentType();
+        return componentType.getKind().isPrimitive() || isClassBound(componentType);
+      }
+      default -> {
+        return false;
+      }
+    }
+  }
+
+  /**
+   * Returns the erased bounds of the given type. The erased bounds of a type variable are those of
+   * its upper bound; of a wildcard, those of its extends bound and those of the type parameter that
+   * it is a type argument for (or {@code Object}, if neither is known); of an intersection type,
+   * those of each of its bounds; of a union type, those of the least upper bound of its
+   * alternatives; of an array type, an array of each erased bound of its component type; and of any
+   * other type, its erasure. For example, the erased bounds of {@code Number & Comparable<T>} are
+   * {@code Number} and {@code Comparable}, and those of {@code (IOException | SQLException)[]} are
+   * {@code Exception[]}.
+   *
+   * <p>{@link #canAlias} uses the erased bounds to judge whether two expressions might evaluate to
+   * the same object.
+   *
+   * <p>Every value of the type has each of the returned types.
+   *
+   * @param type a type
+   * @param types the type utilities
+   * @return the erased bounds of {@code type}
+   */
+  private static List<TypeMirror> erasedBounds(TypeMirror type, Types types) {
+    switch (type.getKind()) {
+      case TYPEVAR -> {
+        TypeMirror upperBound = ((TypeVariable) type).getUpperBound();
+        if (upperBound == null) {
+          return List.of(types.erasure(type));
+        }
+        return erasedBounds(upperBound, types);
+      }
+      case WILDCARD -> {
+        List<TypeMirror> result = new ArrayList<>();
+        TypeMirror extendsBound = ((WildcardType) type).getExtendsBound();
+        if (extendsBound != null) {
+          result.addAll(erasedBounds(extendsBound, types));
+        }
+        // The type parameter is null if the wildcard is from bytecode. It may be a type parameter
+        // of a class other than the one that the wildcard is a type argument of; see
+        // `wildcardToTypeParam()`. A wildcard has no reference to the declared type that it is a
+        // type argument of, so this method cannot do better. The expression types that clients
+        // pass to `canAlias()` are not wildcards (javac captures them), so this rarely matters.
+        // When it does, `canAlias()` can miss an alias; see its Javadoc for when that happens.
+        TypeVariable typeParameter = ((Type.WildcardType) type).bound;
+        if (typeParameter != null) {
+          result.addAll(erasedBounds(typeParameter, types));
+        }
+        if (result.isEmpty()) {
+          result.add(types.erasure(type));
+        }
+        return result;
+      }
+      case INTERSECTION -> {
+        List<TypeMirror> result = new ArrayList<>();
+        for (TypeMirror bound : ((IntersectionType) type).getBounds()) {
+          result.addAll(erasedBounds(bound, types));
+        }
+        return result;
+      }
+      case UNION -> {
+        // A value of a union type has the erased bounds of at least one alternative, but not
+        // necessarily of every alternative, so the alternatives' erased bounds are not erased
+        // bounds of the union type.  (`canAlias()` considers each alternative of a top-level union
+        // type separately, but a union type can also be nested, as in an array whose component
+        // type javac inferred from a multi-catch exception parameter.)  Use the erased bounds of
+        // the alternatives' least upper bound, which every value of the union type has.
+        if (type instanceof Type.UnionClassType unionType) {
+          return erasedBounds(unionType.getLub(), types);
+        }
+        return List.of(types.erasure(type));
+      }
+      case ARRAY -> {
+        List<TypeMirror> componentBounds =
+            erasedBounds(((ArrayType) type).getComponentType(), types);
+        List<TypeMirror> result = new ArrayList<>(componentBounds.size());
+        for (TypeMirror componentBound : componentBounds) {
+          result.add(types.getArrayType(componentBound));
+        }
+        return result;
+      }
+      default -> {
+        return List.of(types.erasure(type));
+      }
+    }
+  }
+
+  /**
+   * Returns true if {@link #erasedBounds} returns a singleton list containing only the erasure of
+   * the given type. A false result means that it might return something else.
+   *
+   * @param type a type
+   * @return true if {@link #erasedBounds} returns only the erasure of {@code type}
+   */
+  private static boolean hasOneErasedBound(TypeMirror type) {
+    while (true) {
+      switch (type.getKind()) {
+        case TYPEVAR -> {
+          TypeMirror upperBound = ((TypeVariable) type).getUpperBound();
+          if (upperBound == null) {
+            return true;
+          }
+          type = upperBound;
+        }
+        case ARRAY -> type = ((ArrayType) type).getComponentType();
+        case WILDCARD, INTERSECTION, UNION -> {
+          return false;
+        }
+        default -> {
+          return true;
+        }
+      }
+    }
+  }
+
+  /**
    * Returns true if unchecked conversion is necessary for {@code source} to be compatible with
    * {@code target} in a loose invocation context (JLS 5.3). Ignores annotations.
    *
@@ -1008,6 +1357,85 @@ public final class TypesUtils {
     Warner lintRecorder = new Warner();
     javacTypes.isConvertible((Type) source, (Type) target, lintRecorder);
     return lintRecorder.hasNonSilentLint(LintCategory.UNCHECKED);
+  }
+
+  /**
+   * Returns true if the javac that runs the Checker Framework accepts a cast from {@code exprType}
+   * to {@code castType} and records non-silent {@code UNCHECKED} lint for it. This is javac's lint
+   * result, which usually coincides with the JLS's classification of the cast as unchecked (JLS
+   * 5.1.6.2), but not always. For example, for {@code T extends List<String> & Runnable}, JDK 17's
+   * javac records unchecked lint for a cast from {@code T} to {@code List<String>}, even though
+   * {@code List<String>} is a bound of {@code T}. Ignores annotations. Returns false if the cast is
+   * not legal.
+   *
+   * <p>This method asks javac about {@code castType} with each type argument {@code ? extends
+   * Object} replaced by {@code ?}, which is equivalent to it (JLS 4.5.1). Otherwise, the result
+   * would depend on the JDK: JDK 17's javac records unchecked lint for a cast from {@code Runnable}
+   * to {@code List<? extends Object>}, but not for a cast to {@code List<?>}, and JDK 21's javac
+   * records it for neither. The replacement covers the type arguments of {@code castType}, of its
+   * enclosing types, and of its innermost array component type, but not those nested within type
+   * arguments: in {@code List<List<? extends Object>>}, the inner wildcard is not replaced.
+   *
+   * @param exprType the type of an expression that is cast
+   * @param castType the type that the expression is cast to
+   * @param processingEnv the processing environment
+   * @return true if javac accepts a cast from {@code exprType} to {@code castType} and records
+   *     non-silent unchecked lint for it
+   */
+  public static boolean isUncheckedCast(
+      TypeMirror exprType, TypeMirror castType, ProcessingEnvironment processingEnv) {
+    Context context = InternalUtils.getJavacContext(processingEnv);
+    com.sun.tools.javac.code.Types javacTypes = com.sun.tools.javac.code.Types.instance(context);
+    Type castTypeWithUnboundedWildcards =
+        replaceExtendsObjectWildcards((Type) castType, Symtab.instance(context));
+    // isCastable records, in the javac Warner, any lint warnings that the cast would need.
+    Warner lintRecorder = new Warner();
+    return javacTypes.isCastable((Type) exprType, castTypeWithUnboundedWildcards, lintRecorder)
+        && lintRecorder.hasNonSilentLint(LintCategory.UNCHECKED);
+  }
+
+  /**
+   * Returns {@code type}, with each type argument {@code ? extends Object} replaced by the
+   * unbounded wildcard {@code ?}, which is equivalent to it (JLS 4.5.1). This method replaces the
+   * type arguments of {@code type}, of its enclosing types, and of its innermost array component
+   * type, but not those that are nested within type arguments. It returns {@code type} itself if it
+   * replaces nothing.
+   *
+   * @param type a type
+   * @param syms the javac symbol table
+   * @return {@code type}, with each type argument {@code ? extends Object} replaced by {@code ?}
+   */
+  @SuppressWarnings({
+    "interning:not.interned", // tests whether a call replaced anything
+    "TypeEquals"
+  })
+  private static Type replaceExtendsObjectWildcards(Type type, Symtab syms) {
+    if (type.hasTag(TypeTag.ARRAY)) {
+      Type.ArrayType arrayType = (Type.ArrayType) type;
+      Type component = replaceExtendsObjectWildcards(arrayType.elemtype, syms);
+      return component == arrayType.elemtype ? type : new Type.ArrayType(component, type.tsym);
+    }
+    if (!type.hasTag(TypeTag.CLASS)) {
+      return type;
+    }
+    ClassType classType = (ClassType) type;
+    Type enclosingType = replaceExtendsObjectWildcards(classType.getEnclosingType(), syms);
+    boolean changed = enclosingType != classType.getEnclosingType();
+    ListBuffer<Type> typeArgs = new ListBuffer<>();
+    for (Type typeArg : classType.getTypeArguments()) {
+      if (typeArg.hasTag(TypeTag.WILDCARD)) {
+        Type.WildcardType wildcard = (Type.WildcardType) typeArg;
+        if (wildcard.kind == BoundKind.EXTENDS && wildcard.type.tsym == syms.objectType.tsym) {
+          typeArgs.append(
+              new Type.WildcardType(
+                  syms.objectType, BoundKind.UNBOUND, wildcard.tsym, wildcard.bound));
+          changed = true;
+          continue;
+        }
+      }
+      typeArgs.append(typeArg);
+    }
+    return changed ? new ClassType(enclosingType, typeArgs.toList(), classType.tsym) : type;
   }
 
   /**
@@ -1392,20 +1820,7 @@ public final class TypesUtils {
     Names names = Names.instance(javacEnv.getContext());
     Symtab syms = Symtab.instance(javacEnv.getContext());
     com.sun.tools.javac.util.Name capturedName = names.fromString("<captured wildcard>");
-    WildcardType wildcardType;
-    if (lower != null
-        && (lower.getKind() == TypeKind.ARRAY
-            || lower.getKind() == TypeKind.DECLARED
-            || lower.getKind() == TypeKind.TYPEVAR)) {
-      wildcardType = env.getTypeUtils().getWildcardType(null, lower);
-    } else if (upper != null
-        && (upper.getKind() == TypeKind.ARRAY
-            || upper.getKind() == TypeKind.DECLARED
-            || upper.getKind() == TypeKind.TYPEVAR)) {
-      wildcardType = env.getTypeUtils().getWildcardType(upper, null);
-    } else {
-      wildcardType = env.getTypeUtils().getWildcardType(null, null);
-    }
+    WildcardType wildcardType = wildcardForBounds(upper, lower, env);
     if (lower == null) {
       lower = syms.botType;
     }
@@ -1414,6 +1829,53 @@ public final class TypesUtils {
     }
     return new CapturedType(
         capturedName, syms.noSymbol, (Type) upper, (Type) lower, (Type.WildcardType) wildcardType);
+  }
+
+  /**
+   * Sets the bounds of {@code typeVariable} to {@code upper} and {@code lower}, and sets the
+   * wildcard that {@code typeVariable} captures to one with the same bound that {@link
+   * #freshTypeVariable(TypeMirror, TypeMirror, ProcessingEnvironment)} would give it.
+   *
+   * @param typeVariable a type variable that {@link #freshTypeVariable(TypeMirror, TypeMirror,
+   *     ProcessingEnvironment)} created
+   * @param upper the new upper bound of {@code typeVariable}
+   * @param lower the new lower bound of {@code typeVariable}
+   * @param env processing environment
+   */
+  public static void setFreshTypeVariableBounds(
+      TypeMirror typeVariable, TypeMirror upper, TypeMirror lower, ProcessingEnvironment env) {
+    CapturedType capturedType = (CapturedType) TypeAnnotationUtils.unannotatedType(typeVariable);
+    capturedType.setUpperBound((Type) upper);
+    capturedType.lower = (Type) lower;
+    capturedType.wildcard = (Type.WildcardType) wildcardForBounds(upper, lower, env);
+  }
+
+  /**
+   * Returns the wildcard that a fresh type variable with bounds {@code upper} and {@code lower}
+   * captures: {@code ? super lower} if {@code lower} is an array, declared, or type variable type;
+   * otherwise {@code ? extends upper} if {@code upper} is one; otherwise {@code ?}.
+   *
+   * @param upper the upper bound of the fresh type variable, or null for {@code Object}
+   * @param lower the lower bound of the fresh type variable, or null for the null type
+   * @param env processing environment
+   * @return the wildcard that a fresh type variable with bounds {@code upper} and {@code lower}
+   *     captures
+   */
+  private static WildcardType wildcardForBounds(
+      @Nullable TypeMirror upper, @Nullable TypeMirror lower, ProcessingEnvironment env) {
+    if (lower != null
+        && (lower.getKind() == TypeKind.ARRAY
+            || lower.getKind() == TypeKind.DECLARED
+            || lower.getKind() == TypeKind.TYPEVAR)) {
+      return env.getTypeUtils().getWildcardType(null, lower);
+    } else if (upper != null
+        && (upper.getKind() == TypeKind.ARRAY
+            || upper.getKind() == TypeKind.DECLARED
+            || upper.getKind() == TypeKind.TYPEVAR)) {
+      return env.getTypeUtils().getWildcardType(upper, null);
+    } else {
+      return env.getTypeUtils().getWildcardType(null, null);
+    }
   }
 
   /**
@@ -1654,7 +2116,7 @@ public final class TypesUtils {
    * @param outer a type declaration
    * @return true if an instance of {@code inner} has an enclosing instance of type {@code outer}
    */
-  private static boolean hasEnclosingInstanceOfType(TypeElement inner, Element outer) {
+  public static boolean hasEnclosingInstanceOfType(TypeElement inner, Element outer) {
     for (Element enclosing = inner;
         enclosing != null;
         enclosing = enclosing.getEnclosingElement()) {
@@ -1747,16 +2209,16 @@ public final class TypesUtils {
   }
 
   /**
-   * Returns true if the type is byte, short, char, Byte, Short, or Character. All other narrowings
-   * require a cast. See JLS 5.1.3.
+   * Returns true if the type is byte, short, or char, or a type that unboxing conversion converts
+   * to one of them, such as Short or {@code T extends Short} (see {@link
+   * #boxedPrimitiveForUnboxing}). All other narrowings require a cast. See JLS 5.1.3.
    *
    * @param type a type
    * @param types the type utilities
    * @return true if assignment to the type might be a narrowing
    */
   public static boolean canBeNarrowingPrimitiveConversion(TypeMirror type, Types types) {
-    TypeMirror unboxedType = isBoxedPrimitive(type) ? types.unboxedType(type) : type;
-    TypeKind unboxedKind = unboxedType.getKind();
+    TypeKind unboxedKind = unboxedTypeOrSelf(type, types).getKind();
     return unboxedKind == TypeKind.BYTE
         || unboxedKind == TypeKind.SHORT
         || unboxedKind == TypeKind.CHAR;
@@ -1955,8 +2417,14 @@ public final class TypesUtils {
 
   /**
    * Returns true if the two type variables are the same type variable, meaning that they have the
-   * same name and the same enclosing element. Unlike {@link Types#isSameType(TypeMirror,
-   * TypeMirror)}, they do not have to be the same object.
+   * same element, or that neither is a captured type variable and they have the same name and the
+   * same enclosing element. Unlike {@link Types#isSameType(TypeMirror, TypeMirror)}, they do not
+   * have to be the same object.
+   *
+   * <p>Every captured type variable (including each fresh type variable that the Checker
+   * Framework's type inference creates) has the same name and enclosing element as every other
+   * captured type variable, so two captured type variables are the same only if they have the same
+   * element.
    *
    * <p>This method is needed when a type has gone through type variable substitution, but only some
    * of the type variables were substituted. Also, a new {@link TypeVariable} object is created as
@@ -1972,11 +2440,19 @@ public final class TypesUtils {
     if (typeVariable1 == typeVariable2) {
       return true;
     }
-    Name otherName = typeVariable2.asElement().getSimpleName();
-    Element otherEnclosingElement = typeVariable2.asElement().getEnclosingElement();
-
-    return typeVariable1.asElement().getSimpleName().contentEquals(otherName)
-        && otherEnclosingElement.equals(typeVariable1.asElement().getEnclosingElement());
+    Element element1 = typeVariable1.asElement();
+    Element element2 = typeVariable2.asElement();
+    if (element1.equals(element2)) {
+      return true;
+    }
+    if (!element1.getSimpleName().contentEquals(element2.getSimpleName())
+        || !element2.getEnclosingElement().equals(element1.getEnclosingElement())) {
+      return false;
+    }
+    // The type variables have the same name and enclosing element, but different elements.  This
+    // method tests for captured type variables only here, because areSame is called often.
+    return !hasCapturedTypeVariableElement(typeVariable1)
+        && !hasCapturedTypeVariableElement(typeVariable2);
   }
 
   /**
@@ -1992,10 +2468,24 @@ public final class TypesUtils {
    * @return a hash code consistent with {@code areSame}
    */
   public static int hashCodeForAreSame(TypeVariable typeVariable) {
+    Element element = typeVariable.asElement();
+    if (hasCapturedTypeVariableElement(typeVariable)) {
+      return System.identityHashCode(element);
+    }
     // areSame compares asElement()'s getSimpleName() and getEnclosingElement().  The name is
     // converted to a String because areSame compares names with Name.contentEquals, and Name does
     // not specify that its hashCode is consistent with contentEquals.
-    Element element = typeVariable.asElement();
     return Objects.hash(element.getSimpleName().toString(), element.getEnclosingElement());
+  }
+
+  /**
+   * Returns true if the element of {@code typeVariable} is the element of a captured type variable.
+   *
+   * @param typeVariable a type variable
+   * @return true if the element of {@code typeVariable} is the element of a captured type variable
+   */
+  private static boolean hasCapturedTypeVariableElement(TypeVariable typeVariable) {
+    // `typeVariable` need not be a javac type, but its element's type is.
+    return isCapturedTypeVariable(typeVariable.asElement().asType());
   }
 }

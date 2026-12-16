@@ -28,6 +28,20 @@ public class ThrowNullInTry {
     return s;
   }
 
+  String catchNullPointerExceptionReachable() {
+    @Nullable String s = null;
+    try {
+      s = "hello";
+      // :: error: [throwing.nullable]
+      throw null;
+    } catch (IllegalStateException e) {
+    } catch (NullPointerException e) {
+      s = null;
+    }
+    // :: error: [return]
+    return s;
+  }
+
   String catchNullPointerExceptionInOuterTry() {
     @Nullable String s = null;
     try {
