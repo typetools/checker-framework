@@ -535,14 +535,15 @@ public class Typing extends TypeConstraint {
     if (sub.ignoreAnnotations || sup.ignoreAnnotations) {
       return;
     }
-    // The requirement is glb(sup, declaredBound) <: glb(sub, declaredBound).  It holds whatever sup
-    // is, in a hierarchy where declaredBound <: sub.  Otherwise, glb(sup, declaredBound) <: sub
-    // suffices, and so does sup <: sub.
+    // The requirement is glb(sup, declaredBound) <: glb(sub, declaredBound), which is equivalent to
+    // glb(sup, declaredBound) <: sub.  If inference does not yet know the qualifier of sup, then
+    // this method cannot compute the greatest lower bound.  In that case, this method relates sup
+    // to sub only in a hierarchy where declaredBound is top, so that the greatest lower bound is
+    // sup.  In another hierarchy, requiring sup <: sub would be too strong:  it would reject a
+    // valid sup that is incomparable to declaredBound.  Omitting the requirement does not hide an
+    // error, because the type-checker compares the captured upper bounds after inference.
     Set<? extends AbstractQualifier> subQualifiers =
-        removeAboveDeclaredBound(
-            AbstractQualifier.removeUnsolvedPolymorphic(sub.getQualifiers()),
-            declaredBound,
-            context);
+        AbstractQualifier.removeUnsolvedPolymorphic(sub.getQualifiers());
     Set<? extends AbstractQualifier> supQualifiers =
         glbWithDeclaredBound(
             AbstractQualifier.removeUnsolvedPolymorphic(sup.getQualifiers()),
@@ -552,7 +553,10 @@ public class Typing extends TypeConstraint {
       ((UseOfVariable) sub).addQualifierBound(BoundKind.LOWER, supQualifiers);
     }
     if (sup.isUseOfVariable()) {
-      ((UseOfVariable) sup).addQualifierBound(BoundKind.UPPER, subQualifiers);
+      ((UseOfVariable) sup)
+          .addQualifierBound(
+              BoundKind.UPPER,
+              removeIfDeclaredBoundIsNotTop(subQualifiers, declaredBound, context));
     }
     if (sub.isUseOfVariable() || sup.isUseOfVariable()) {
       return;
@@ -572,19 +576,16 @@ public class Typing extends TypeConstraint {
   }
 
   /**
-   * Returns the declared-bound qualifier in the same hierarchy as {@code qual}, if both it and
-   * {@code qual} are concrete qualifiers rather than qualifier variables; otherwise returns null.
+   * Returns the annotation of the qualifier in {@code declaredBound} that is in the same hierarchy
+   * as {@code qual}, or null if {@code declaredBound} contains no such concrete qualifier.
    *
    * @param qual a qualifier
    * @param declaredBound the primary qualifiers of a declared bound of a type parameter
-   * @return the annotation of the qualifier in {@code declaredBound} in the same hierarchy as
-   *     {@code qual}, or null if there is none or if either is not a concrete qualifier
+   * @return the annotation of the concrete qualifier in {@code declaredBound} in the same hierarchy
+   *     as {@code qual}, or null if there is none
    */
   private static @Nullable AnnotationMirror declaredBoundAnnotation(
       AbstractQualifier qual, Set<? extends AbstractQualifier> declaredBound) {
-    if (!(qual instanceof Qualifier)) {
-      return null;
-    }
     for (AbstractQualifier d : declaredBound) {
       if (d instanceof Qualifier dQual && d.sameHierarchy(qual)) {
         return dQual.getAnnotation();
@@ -596,8 +597,12 @@ public class Typing extends TypeConstraint {
   /**
    * Returns the qualifiers that result from combining each qualifier in {@code quals} with the
    * qualifier in {@code declaredBound} in the same hierarchy by greatest lower bound, as capture
-   * conversion does to the upper bound of a wildcard. A qualifier that is a qualifier variable, or
-   * that has no counterpart in {@code declaredBound}, is returned unchanged.
+   * conversion does to the upper bound of a wildcard.
+   *
+   * <p>The result contains unchanged each qualifier that has no counterpart in {@code
+   * declaredBound}. The result omits each {@link QualifierVar} whose counterpart is not the top
+   * qualifier, because the greatest lower bound depends on the instantiation of the {@link
+   * QualifierVar}.
    *
    * @param quals a set of qualifiers
    * @param declaredBound the primary qualifiers of a declared bound of a type parameter, or the
@@ -617,12 +622,11 @@ public class Typing extends TypeConstraint {
     AnnotationMirrorSet glbs = new AnnotationMirrorSet();
     for (AbstractQualifier qual : quals) {
       AnnotationMirror boundAnno = declaredBoundAnnotation(qual, declaredBound);
-      if (boundAnno == null) {
+      if (boundAnno == null || qualHierarchy.isTop(boundAnno)) {
         result.add(qual);
-      } else {
+      } else if (qual instanceof Qualifier concreteQual) {
         AnnotationMirror glb =
-            qualHierarchy.greatestLowerBoundQualifiersOnly(
-                ((Qualifier) qual).getAnnotation(), boundAnno);
+            qualHierarchy.greatestLowerBoundQualifiersOnly(concreteQual.getAnnotation(), boundAnno);
         assert glb != null : "@AssumeAssertion(nullness): the qualifiers are in the same hierarchy";
         glbs.add(glb);
       }
@@ -632,17 +636,17 @@ public class Typing extends TypeConstraint {
   }
 
   /**
-   * Returns the qualifiers in {@code quals} other than each one that is a supertype of the
-   * qualifier in {@code declaredBound} in the same hierarchy. The greatest lower bound of such a
-   * qualifier and the declared bound is the declared bound itself.
+   * Returns the qualifiers in {@code quals} other than each one whose counterpart in {@code
+   * declaredBound}, which is the qualifier in the same hierarchy, is not the top qualifier.
    *
    * @param quals a set of qualifiers
    * @param declaredBound the primary qualifiers of a declared bound of a type parameter, or the
    *     empty set
    * @param context the context
-   * @return the qualifiers in {@code quals} that are not supertypes of the declared bound
+   * @return the qualifiers in {@code quals} whose counterpart in {@code declaredBound} is top or
+   *     does not exist
    */
-  private static Set<? extends AbstractQualifier> removeAboveDeclaredBound(
+  private static Set<? extends AbstractQualifier> removeIfDeclaredBoundIsNotTop(
       Set<? extends AbstractQualifier> quals,
       Set<? extends AbstractQualifier> declaredBound,
       Java8InferenceContext context) {
@@ -653,9 +657,7 @@ public class Typing extends TypeConstraint {
     Set<AbstractQualifier> result = new LinkedHashSet<>();
     for (AbstractQualifier qual : quals) {
       AnnotationMirror boundAnno = declaredBoundAnnotation(qual, declaredBound);
-      if (boundAnno == null
-          || !qualHierarchy.isSubtypeQualifiersOnly(
-              boundAnno, ((Qualifier) qual).getAnnotation())) {
+      if (boundAnno == null || qualHierarchy.isTop(boundAnno)) {
         result.add(qual);
       }
     }
