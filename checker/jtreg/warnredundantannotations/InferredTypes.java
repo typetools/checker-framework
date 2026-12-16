@@ -9,6 +9,7 @@
  * @compile/ref=InferredTypes.goal -XDrawDiagnostics -processor org.checkerframework.checker.nullness.NullnessChecker -AwarnRedundantAnnotations InferredTypes.java
  */
 
+import java.io.IOException;
 import java.util.function.Predicate;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -42,6 +43,12 @@ public class InferredTypes extends Base {
       result += foo.hashCode();
     }
     return result;
+  }
+
+  int varTryWithResources() throws IOException {
+    try (var reader = getReader()) {
+      return reader.read();
+    }
   }
 
   // The annotations written in source code are still reported.
