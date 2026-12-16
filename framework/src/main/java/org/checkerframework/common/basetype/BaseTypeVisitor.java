@@ -455,8 +455,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (getCurrentPath() != null) {
       this.atypeFactory.setVisitorTreePath(new TreePath(getCurrentPath(), tree));
     }
-    // For tree types added after JDK 17, the tree classes do not exist at compile time on JDK 17,
-    // so we cannot override the visitXyz methods directly.
     if (TreeUtils.isDeconstructionPatternTree(tree)) {
       visitDeconstructionPattern21(tree, p);
     }
