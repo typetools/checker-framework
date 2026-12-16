@@ -376,9 +376,9 @@ public class Typing extends TypeConstraint {
   }
 
   /**
-   * With the {@code -AinvariantArrays} command-line option, if {@code S} and {@code T} are proper
-   * array types, adds the qualifier bounds that {@link #reduceSubtypeArray} adds to a use of a
-   * variable as a component type:
+   * If array subtyping is invariant (see {@link TypeHierarchy#hasInvariantArrayComponents}) and
+   * {@code S} and {@code T} are proper array types, adds the qualifier bounds that {@link
+   * #reduceSubtypeArray} adds to a use of a variable as a component type:
    *
    * <ul>
    *   <li>If the origin of {@code S} (see {@link ProperType#getOrigin}) is an array type whose
@@ -404,7 +404,7 @@ public class Typing extends TypeConstraint {
    * @param context the context
    */
   private void addQualifierBoundsOfIgnoredComponents(Java8InferenceContext context) {
-    if (!context.typeFactory.getChecker().hasOption("invariantArrays")) {
+    if (!context.typeFactory.getTypeHierarchy().hasInvariantArrayComponents()) {
       return;
     }
     addQualifierBoundsOfIgnoredComponents(S, T);

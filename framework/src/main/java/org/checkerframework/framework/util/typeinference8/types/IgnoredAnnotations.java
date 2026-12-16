@@ -136,7 +136,7 @@ final class IgnoredAnnotations {
           // Replace within the component types, so that each is viewed as the class of the other
           // as below.  With -AinvariantArrays, the type hierarchy compares the component types
           // for equality rather than for subtyping, so replace as for equality.
-          boolean invariantArrays = atypeFactory.getChecker().hasOption("invariantArrays");
+          boolean invariantArrays = atypeFactory.getTypeHierarchy().hasInvariantArrayComponents();
           boolean sameComponentType =
               types.isSameType(subComponent.getJavaType(), supComponent.getJavaType());
           ReplacedTypes components =
