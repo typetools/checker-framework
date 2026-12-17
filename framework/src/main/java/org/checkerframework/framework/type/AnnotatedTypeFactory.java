@@ -1784,8 +1784,14 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     lambdaParamTypes.put(param, type.deepCopy());
     if (shouldCache) {
       // A request made before inference finished may have cached a type computed from a target
-      // type that was not yet known.
+      // type that was not yet known, or, during inference, a type that does not account for the
+      // other function types of the lambda (see TypeFromMemberVisitor).  Such a request caches the
+      // type both by element and by declaration tree.
       elementCache.remove(param);
+      Tree paramTree = declarationFromElement(param);
+      if (paramTree != null) {
+        fromMemberTreeCache.remove(paramTree);
+      }
     }
   }
 
