@@ -1131,7 +1131,7 @@ public abstract class AbstractType {
    */
   private @Nullable ConstraintSet checkAnnotationSubtypeOfArrayByComponents(
       ProperType superType, @Nullable AnnotationMirror top) {
-    if (typeFactory.getChecker().hasOption("invariantArrays")) {
+    if (typeFactory.getTypeHierarchy().hasInvariantArrayComponents()) {
       return null;
     }
     AbstractType component = getComponentType();

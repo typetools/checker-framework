@@ -427,7 +427,7 @@ final class IgnoredAnnotations {
         ignoredHierarchies(ignoredPositions(sub, subArray, qh), subArray.getComponentType());
     AnnotationMirrorSet supComponentIgnored =
         ignoredHierarchies(ignoredPositions(sup, supArray, qh), supArray.getComponentType());
-    boolean invariantArrays = sub.typeFactory.getChecker().hasOption("invariantArrays");
+    boolean invariantArrays = sub.typeFactory.getTypeHierarchy().hasInvariantArrayComponents();
     ReplacedTypes components;
     if (invariantArrays) {
       // DefaultTypeHierarchy compares invariant components for equality.  Bottom or top would
@@ -497,7 +497,7 @@ final class IgnoredAnnotations {
     if (!types.isSameType(types.erasure(sub), types.erasure(sup))) {
       return true;
     }
-    if (atypeFactory.getChecker().hasOption("invariantArrays")) {
+    if (atypeFactory.getTypeHierarchy().hasInvariantArrayComponents()) {
       return false;
     }
     TypeMirror subComponent = sub;
@@ -1009,7 +1009,7 @@ final class IgnoredAnnotations {
    * @return true if array component types are covariant
    */
   private static boolean arrayComponentsAreCovariant(AnnotatedTypeFactory atypeFactory) {
-    return !atypeFactory.getChecker().hasOption("invariantArrays");
+    return !atypeFactory.getTypeHierarchy().hasInvariantArrayComponents();
   }
 
   /**
