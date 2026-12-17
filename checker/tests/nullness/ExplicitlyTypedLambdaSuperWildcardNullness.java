@@ -479,7 +479,10 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     // TODO: false positive.  Grounding does not consider the lambda's result, so it cannot tell
     // that the lower bound would also be a valid ground type argument.  Preferring the lower bound
     // whenever the lambda's parameter accepts it would instead reject lambdas such as
-    // `(@Nullable Object x) -> x` whose target is `UnaryOperator<? super String>`.
+    // `(@Nullable Object x) -> x` whose target is `UnaryOperator<? super String>`.  This matches
+    // javac, which grounds the target from the lambda's parameter types alone (JLS 18.5.3):  javac
+    // rejects `Factory<? super String> f = (CharSequence x) -> result`, because the ground type
+    // argument is `CharSequence` and `InvariantBox<String>` is not an `InvariantBox<CharSequence>`.
     // :: error: [return]
     return (@Nullable String x) -> result;
   }
