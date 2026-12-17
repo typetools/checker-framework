@@ -810,8 +810,10 @@ public class MustCallConsistencyAnalyzer {
     // For an artificial invocation, such as the invocation of iterator() that an enhanced for loop
     // desugars to, this is the path to the source code construct that the invocation implements.
     TreePath currentPath = node.getTreePath();
-    List<JavaExpression> cmcfExpressions = createsMustCallForTargetsAtInvocation(node);
-    List<JavaExpression> missing = new ArrayList<>(0);
+    List<JavaExpression> unmatchableTargets = new ArrayList<>(0);
+    List<JavaExpression> cmcfExpressions =
+        createsMustCallForTargetsAtInvocation(node, unmatchableTargets);
+    List<JavaExpression> missing = new ArrayList<>(unmatchableTargets);
     for (JavaExpression cmcfExpression : cmcfExpressions) {
       JavaExpression expression = superToThisOfEnclosingClass(cmcfExpression, currentPath);
       if (!isValidCreatesMustCallForExpression(
@@ -828,8 +830,9 @@ public class MustCallConsistencyAnalyzer {
     // Special case for invocations of CreatesMustCallFor("this") methods on the object under
     // construction, in a constructor, a field initializer, or an initializer block.  There can be
     // more than one such object, as for "this" and "Outer.this" in an initializer of an anonymous
-    // class that a constructor of Outer instantiates.
-    boolean allMissingAreUnderConstruction = true;
+    // class that a constructor of Outer instantiates.  An unmatchable target need not be an object
+    // under construction, even if its class is.
+    boolean allMissingAreUnderConstruction = unmatchableTargets.isEmpty();
     for (JavaExpression m : missing) {
       if (!(m instanceof ThisReference thisReference
           && isUnderConstruction(
@@ -869,33 +872,41 @@ public class MustCallConsistencyAnalyzer {
    * that the code around the invocation runs on or one of its enclosing objects, so a qualified
    * {@code Outer.this} target denotes the same object at the invocation as at the declaration of
    * the invoked method. This method retains such a target unadapted, so that it is not mistaken for
-   * the receiver. It adapts the targets of an inherited method, such as one that the receiver
-   * {@code super} invokes, because a qualified superclass constructor invocation such as {@code
-   * other.super()} can give the superclass a different enclosing object than the subclass. For
-   * example, an initializer of an anonymous class does not construct the {@code Outer.this} that a
-   * method of the anonymous class resets, unless the anonymous class is instantiated during the
-   * construction of that object.
+   * the receiver. For example, an initializer of an anonymous class does not construct the {@code
+   * Outer.this} that a method of the anonymous class resets, unless the anonymous class is
+   * instantiated during the construction of that object.
+   *
+   * <p>For an inherited method, such as one that the receiver {@code super} invokes, a qualified
+   * {@code Outer.this} target need not denote the same object at the invocation as at the
+   * declaration, because a qualified superclass constructor invocation such as {@code
+   * other.super()} can give the superclass a different enclosing object than the subclass. This
+   * method omits such a target from the result and adds it, unadapted, to {@code
+   * unmatchableTargets}: no rule can validate the reset of it.
    *
    * @param node a method invocation
+   * @param unmatchableTargets a list to which this method adds the qualified {@code Outer.this}
+   *     targets of an inherited method that a {@code this} or {@code super} receiver invokes
    * @return the targets of the {@code @CreatesMustCallFor} annotations of the method that {@code
-   *     node} invokes, viewpoint-adapted to the invocation
+   *     node} invokes, viewpoint-adapted to the invocation, other than the ones that this method
+   *     adds to {@code unmatchableTargets}
    */
-  private List<JavaExpression> createsMustCallForTargetsAtInvocation(MethodInvocationNode node) {
+  private List<JavaExpression> createsMustCallForTargetsAtInvocation(
+      MethodInvocationNode node, List<JavaExpression> unmatchableTargets) {
     List<JavaExpression> adaptedTargets =
         CreatesMustCallForToJavaExpression.getCreatesMustCallForExpressionsAtInvocation(
             node, cmAtf, cmAtf);
     JavaExpression receiver = JavaExpression.fromNode(node.getTarget().getReceiver());
-    if (!(receiver instanceof ThisReference)) {
+    if (!(receiver instanceof ThisReference || receiver instanceof SuperReference)) {
       return adaptedTargets;
     }
     ExecutableElement method = node.getTarget().getMethod();
     TypeElement declaringClass = ElementUtils.enclosingTypeElement(method);
-    if (!Objects.equals(TypesUtils.getTypeElement(receiver.getType()), declaringClass)) {
-      // The method is inherited.  The enclosing objects of the receiver can differ from those of
-      // the part of the receiver that the declaring class constructs, as for a subclass whose
-      // constructor invokes `other.super()`.
-      return adaptedTargets;
-    }
+    // If the method is inherited, then the enclosing objects of the receiver can differ from those
+    // of the part of the receiver that the declaring class constructs, as for a subclass whose
+    // constructor invokes `other.super()`.  A `super` receiver always invokes an inherited method.
+    boolean isInherited =
+        receiver instanceof SuperReference
+            || !Objects.equals(TypesUtils.getTypeElement(receiver.getType()), declaringClass);
     MustCallAnnotatedTypeFactory mcAtf = cmAtf.getTypeFactoryOfSubchecker(MustCallChecker.class);
     List<JavaExpression> result = new ArrayList<>(adaptedTargets.size());
     for (String targetString :
@@ -915,6 +926,13 @@ public class MustCallConsistencyAnalyzer {
       boolean isQualifiedOuterThis =
           target instanceof ThisReference
               && !Objects.equals(TypesUtils.getTypeElement(target.getType()), declaringClass);
+      if (isQualifiedOuterThis && isInherited) {
+        // The target is an enclosing object of the part of the receiver that the declaring class
+        // constructs.  The code around the invocation cannot name that object, so no rule can
+        // validate the reset of it.
+        unmatchableTargets.add(target);
+        continue;
+      }
       if (!isQualifiedOuterThis) {
         target = target.atMethodInvocation(node);
       }
