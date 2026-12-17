@@ -1103,7 +1103,9 @@ public final class TypesUtils {
    * creates an {@code Integer[]}, which can be passed as a {@code T[]}. Storing an {@code Integer}
    * into that array through an expression of type {@code Integer[]} makes an element of the {@code
    * T[]} an {@code Integer}, though {@code Integer} is not a {@code Runnable}. So this method
-   * returns true for {@code T} and {@code Integer}.
+   * returns true for {@code T} and {@code Integer}. For the same reason, this method does not
+   * reject two types merely because two interface bounds cannot be cast to each other, if either
+   * one is not the erasure of its type.
    *
    * <p>For two array types, this method does not compare every erased bound of the component types,
    * because a generic array creation, such as for a varargs parameter, creates an array whose
@@ -1182,6 +1184,13 @@ public final class TypesUtils {
     // `T[]` an `Integer`, so even an expression of type `T` can evaluate to an `Integer`.  Still
     // require some other pair of bounds to be castable, so that, for example, a `Runnable` and an
     // `Integer` cannot alias.
+    //
+    // For the same reason, do not reject two types merely because two interface bounds cannot be
+    // cast to each other, unless each is the erasure of its type.  An interface bound that is not
+    // the erasure, such as `I` in `T extends Base & I`, can be discarded at run time:  a generic
+    // array creation of a `T[]` creates a `Base[]`, which can contain a `Base` that is not an `I`.
+    Type erasureA = javacTypes.erasure((Type) a);
+    Type erasureB = javacTypes.erasure((Type) b);
     List<Type> boundsA = erasedBounds((Type) a, javacTypes);
     List<Type> boundsB = erasedBounds((Type) b, javacTypes);
     boolean someBoundsCastable = false;
@@ -1189,7 +1198,10 @@ public final class TypesUtils {
       for (Type boundB : boundsB) {
         if (javacTypes.isCastable(boundA, boundB)) {
           someBoundsCastable = true;
-        } else if (!isClassAndInterface(boundA, boundB) && !isClassAndInterface(boundB, boundA)) {
+        } else if (!isClassAndInterface(boundA, boundB)
+            && !isClassAndInterface(boundB, boundA)
+            && !isDiscardableInterfaceBound(boundA, erasureA, javacTypes)
+            && !isDiscardableInterfaceBound(boundB, erasureB, javacTypes)) {
           return false;
         }
       }
@@ -1283,6 +1295,24 @@ public final class TypesUtils {
   }
 
   /**
+   * Returns true if {@code erasedBound} is an interface type that is not {@code erasure}. Such an
+   * erased bound of a type, such as {@code I} in {@code T extends Base & I}, need not be a type of
+   * every value of the type, because a generic array creation of a {@code T[]} creates an array of
+   * the erasure, such as a {@code Base[]}, which can contain a value that is not an {@code I}.
+   *
+   * @param erasedBound an erased bound of a type (see {@link #erasedBounds})
+   * @param erasure the erasure of that type
+   * @param javacTypes the javac type utilities
+   * @return true if {@code erasedBound} is an interface type that is not {@code erasure}
+   */
+  private static boolean isDiscardableInterfaceBound(
+      Type erasedBound, Type erasure, com.sun.tools.javac.code.Types javacTypes) {
+    return erasedBound.getKind() == TypeKind.DECLARED
+        && erasedBound.isInterface()
+        && !javacTypes.isSameType(erasedBound, erasure);
+  }
+
+  /**
    * Returns an erased array type that is a supertype of the run-time class of every array whose
    * type is {@code arrayType}.
    *
@@ -1312,7 +1342,10 @@ public final class TypesUtils {
         componentType = unionType.getLub();
       }
       componentBound = javacTypes.erasure(componentType);
-      if (componentBound.isInterface()) {
+      if (componentBound.getKind() == TypeKind.ARRAY) {
+        // A type variable can erase to an array of an interface, such as `I[]`.
+        componentBound = arrayClassBound(componentBound, javacTypes);
+      } else if (componentBound.isInterface()) {
         // Use `Object`, which is the root of the superclass chain of every class and interface.
         Type supertype = javacTypes.supertype(componentBound);
         while (supertype.getKind() == TypeKind.DECLARED) {
