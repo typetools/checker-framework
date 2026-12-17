@@ -14,7 +14,6 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.Deque;
 import java.util.EnumSet;
 import java.util.HashSet;
@@ -1043,11 +1042,33 @@ public final class ElementUtils {
    * @param env the processing environment
    * @return the method that the call invokes, or null if {@code receiverType} has no such method or
    *     the call invokes a private or variable-arity method
+   * @see #resolveNoArgumentCallDeclarations
    */
   public static @Nullable ExecutableElement resolveNoArgumentCall(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
     List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env);
     return methods == null ? null : methods.get(0);
+  }
+
+  /**
+   * Resolves a call {@code receiver.methodName()} as {@link #resolveNoArgumentCall} does, but
+   * returns every declaration that the invoked method might be. The first element is the result of
+   * {@link #resolveNoArgumentCall}. If {@code receiverType} inherits several abstract or default
+   * methods with the same signature, none of which overrides another, then javac chooses one of
+   * them, and the other elements are the rest of them. Every method that the call dispatches to at
+   * run time overrides each of them, so it obeys the specification of each of them. Otherwise, the
+   * result has one element.
+   *
+   * @param receiverType the type of the receiver expression
+   * @param methodName the name of the method
+   * @param env the processing environment
+   * @return the declarations that the call invokes, with javac's choice first, or the empty list if
+   *     {@link #resolveNoArgumentCall} returns null
+   */
+  public static List<ExecutableElement> resolveNoArgumentCallDeclarations(
+      TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
+    List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env);
+    return methods == null ? Collections.emptyList() : Collections.unmodifiableList(methods);
   }
 
   /**
@@ -1462,16 +1483,24 @@ public final class ElementUtils {
     // might be a wildcard, which is not a type.  Capturing here, rather than in the caller, avoids
     // creating capture variables in the common case that no merging is needed.
     Type capturedSite = javacTypes.capture(site);
-    List<MethodSymbol> inOrder = new ArrayList<>(ambiguous);
-    Collections.reverse(inOrder);
+    List<MethodSymbol> javacOrder = new ArrayList<>(ambiguous);
+    Collections.reverse(javacOrder);
     // JLS 15.12.2.5 permits choosing any of the methods that have the most specific return type.
-    // Prefer one that is not generic:  the desugared call that uses the result has no type
-    // arguments, and inferring them would require a path to the call, which does not exist.
-    // The sort is stable, so it otherwise keeps javac's order.
-    inOrder.sort(Comparator.comparing((MethodSymbol m) -> !m.getTypeParameters().isEmpty()));
-    List<Type> methodTypes = new ArrayList<>(inOrder.size());
-    for (MethodSymbol method : inOrder) {
-      methodTypes.add(javacTypes.memberType(capturedSite, method));
+    // Prefer one that is not generic as a member of the site:  the desugared call that uses the
+    // result has no type arguments, and inferring them would require a path to the call, which
+    // does not exist.  A generic method of a raw type is not generic as a member of it, because
+    // its type is erased, so it keeps its place in javac's order, and the result is javac's choice.
+    // Otherwise, too, the methods keep javac's order.
+    List<MethodSymbol> inOrder = new ArrayList<>(javacOrder.size());
+    List<Type> methodTypes = new ArrayList<>(javacOrder.size());
+    for (boolean wantGeneric : new boolean[] {false, true}) {
+      for (MethodSymbol method : javacOrder) {
+        Type methodType = javacTypes.memberType(capturedSite, method);
+        if (methodType.getTypeArguments().isEmpty() != wantGeneric) {
+          inOrder.add(method);
+          methodTypes.add(methodType);
+        }
+      }
     }
     // Like javac, choose a method whose signature is a subsignature of every other method's
     // signature (JLS 8.4.2) and whose return type is more specific.  First look for a return type

@@ -133,11 +133,30 @@ public class TreeBuilder {
       // iterator() might return a raw Iterator, even if the iterable expression's type is a
       // subtype of Iterable<X>, because an overriding method can return a raw type.  JLS 14.14.2
       // says that the iterator has type Iterator<X> in that case, too.
-      Type iterableSuper = javacTypes.asSuper((Type) exprType, symtab.iterableType.tsym);
+      // As javac does, capture exprType before projecting it to Iterable.  exprType might be the
+      // uncaptured bound of a type variable, such as C<?> for `T extends C<?>`, and projecting
+      // C<?> would yield Iterable<?>, which loses the bound of C's type parameter, such as
+      // Integer for `class C<E extends Integer> implements Iterable<E>`.
+      Type iterableSuper =
+          javacTypes.asSuper(javacTypes.capture((Type) exprType), symtab.iterableType.tsym);
       if (iterableSuper != null && !iterableSuper.getTypeArguments().isEmpty()) {
+        TypeMirror elementType = iterableSuper.getTypeArguments().get(0);
+        if (elementType instanceof Type.CapturedType capturedElementType) {
+          // The code below would replace the captured type variable by its wildcard, which might
+          // not record the bound of the type parameter.  Use a wildcard whose upper bound is the
+          // captured type variable's, which incorporates that bound, such as `? extends Integer`.
+          // getWildcardType() rejects some kinds of bounds, such as an intersection type; in that
+          // case, keep the captured type variable.
+          TypeMirror captureUpperBound = capturedElementType.getUpperBound();
+          TypeKind boundKind = captureUpperBound.getKind();
+          if (boundKind == TypeKind.DECLARED
+              || boundKind == TypeKind.ARRAY
+              || boundKind == TypeKind.TYPEVAR) {
+            elementType = modelTypes.getWildcardType(captureUpperBound, null);
+          }
+        }
         iteratorType =
-            modelTypes.getDeclaredType(
-                (TypeElement) symtab.iteratorType.tsym, iterableSuper.getTypeArguments().get(0));
+            modelTypes.getDeclaredType((TypeElement) symtab.iteratorType.tsym, elementType);
       }
     }
 

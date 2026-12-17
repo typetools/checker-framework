@@ -234,6 +234,59 @@ public class DesugaredCalls {
     for (Object o : r) {}
   }
 
+  // `BackedBoth` inherits `BackedIterator.next()` and the unrelated `NarrowNext.next()`.
+  // Resolution
+  // chooses `NarrowNext.next()` for its more specific return type, but the method that runs also
+  // overrides `BackedIterator.next()`, whose contract reveals a modification of `this.backing`,
+  // which might be an object that existed before the loop.
+  abstract static class BackedIterator implements Iterator<Object> {
+    List<Object> backing;
+
+    @Override
+    @SideEffectsOnly("this.backing")
+    public abstract Object next();
+  }
+
+  interface NarrowNext {
+    @SideEffectsOnly("this")
+    String next();
+  }
+
+  abstract static class BackedBoth extends BackedIterator implements NarrowNext {}
+
+  abstract static class BackedSource<I extends BackedIterator> implements Iterable<Object> {
+    @Override
+    @SideEffectFree
+    public abstract I iterator();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverBackedBoth(BackedSource<BackedBoth> r) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // `MergedIterable` inherits `SideEffectFreeIterableBase.iterator()` and the unrelated
+  // `PlainIterable.iterator()`, which have the same return type.  Whichever one resolution chooses,
+  // the method that runs overrides both, so it obeys the `@SideEffectFree` contract.
+  abstract static class SideEffectFreeIterableBase implements Iterable<String> {
+    @Override
+    @SideEffectFree
+    public abstract Iterator<String> iterator();
+  }
+
+  interface PlainIterable {
+    Iterator<String> iterator();
+  }
+
+  abstract static class MergedIterable extends SideEffectFreeIterableBase
+      implements PlainIterable {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverMergedIterable(MergedIterable r) {
+    for (String s : r) {}
+  }
+
   // The iterator of a raw `IntersectionIterable` has the erased type `Iterator`, but it is still an
   // `I`, so the check uses `LoggingNext.next()`, which `I` inherits, not `Iterator.next()`.
   interface LoggingNext extends Iterator<String> {
@@ -344,6 +397,31 @@ public class DesugaredCalls {
     for (Object o : r) {}
   }
 
+  // `next()` of a `BlockedDefaultNext` resolves to the default `LoggingDefaultNext.next()`, whose
+  // return type is more specific than that of `PureNextBase.next()`.  But the default method never
+  // runs:  every concrete subclass must implement the abstract `PureNextBase.next()`, and that
+  // implementation overrides the default method and modifies nothing.
+  abstract static class PureNextBase {
+    @SideEffectFree
+    public abstract Object next();
+  }
+
+  interface LoggingDefaultNext {
+    @SideEffectsOnly("DesugaredCalls.log")
+    default String next() {
+      log.add("next");
+      return "";
+    }
+  }
+
+  abstract static class BlockedDefaultNext extends PureNextBase
+      implements Iterator<Object>, LoggingDefaultNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverBlockedDefaultNext(Source<BlockedDefaultNext> r) {
+    for (Object o : r) {}
+  }
+
   static class Resource implements AutoCloseable {
     @SideEffectsOnly("this")
     Resource() {}
@@ -385,6 +463,26 @@ public class DesugaredCalls {
   @SideEffectsOnly("this")
   void tryWithResourcesOnFreshResource() {
     try (SelfClosingResource r = new SelfClosingResource()) {}
+  }
+
+  // As for `MergedIterable`, the method that runs overrides both `close()` methods, so it obeys the
+  // `@SideEffectFree` contract.
+  abstract static class SideEffectFreeCloseableBase implements AutoCloseable {
+    @Override
+    @SideEffectFree
+    public abstract void close();
+  }
+
+  interface PlainCloseable {
+    void close();
+  }
+
+  abstract static class MergedCloseable extends SideEffectFreeCloseableBase
+      implements PlainCloseable {}
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnMergedCloseable(MergedCloseable c) {
+    try (MergedCloseable r = c) {}
   }
 
   @SideEffectsOnly("this")
