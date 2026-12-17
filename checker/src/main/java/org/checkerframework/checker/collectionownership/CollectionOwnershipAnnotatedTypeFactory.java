@@ -1186,10 +1186,10 @@ public class CollectionOwnershipAnnotatedTypeFactory
       }
 
       if (receiverType != null) {
-        defaultToNotOwningCollection(receiverType);
+        defaultToNotOwningCollection(receiverType, t.getElement(), -1);
       }
-      for (AnnotatedTypeMirror paramType : paramTypes) {
-        defaultToNotOwningCollection(paramType);
+      for (int i = 0; i < paramTypes.size(); i++) {
+        defaultToNotOwningCollection(paramTypes.get(i), t.getElement(), i);
       }
 
       return super.visitExecutable(t, p);
@@ -1232,12 +1232,27 @@ public class CollectionOwnershipAnnotatedTypeFactory
 
     /**
      * Makes the given receiver or parameter type {@code @NotOwningCollection} if it could be a
-     * resource collection and has no qualifier.
+     * resource collection and has no qualifier. For a parameter, the must-call type of the
+     * parameter, which includes the type annotations of a stub file, also determines whether it is
+     * a resource collection: a stub file can declare a parameter of type {@code List<Token>} to
+     * have type {@code List<@MustCall("close") Token>}.
      *
      * @param type a receiver or parameter type, which this method side-effects
+     * @param method the method whose receiver or parameter type is {@code type}
+     * @param paramIndex the index of the parameter whose type is {@code type}, or -1 if {@code type}
+     *     is the receiver type
      */
-    private void defaultToNotOwningCollection(AnnotatedTypeMirror type) {
-      if (couldBeResourceCollection(type.getUnderlyingType()) && isMissingAnnotation(type)) {
+    private void defaultToNotOwningCollection(
+        AnnotatedTypeMirror type, ExecutableElement method, int paramIndex) {
+      if (!isMissingAnnotation(type)) {
+        return;
+      }
+      TypeMirror underlying = type.getUnderlyingType();
+      if (couldBeResourceCollection(underlying)
+          || (paramIndex >= 0
+              && ResourceLeakUtils.isCollection(underlying, processingEnv)
+              && isResourceCollectionAnnotated(
+                  mcAtf.getAnnotatedType(method).getParameterTypes().get(paramIndex)))) {
         type.replaceAnnotation(NOTOWNINGCOLLECTION);
       }
     }
