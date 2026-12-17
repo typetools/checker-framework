@@ -157,9 +157,11 @@ public final class NodeUtils {
   /**
    * Returns true if the given boolean expression can evaluate to {@code value}. Returns false only
    * if the expression certainly does not evaluate to {@code value}. For example, {@code (b ^ true)
-   * & false} cannot evaluate to true, whatever the value of {@code b}.
+   * & false} cannot evaluate to true, whatever the value of {@code b}. The expression may be the
+   * boxing conversion of a boolean expression, as for {@code return false;} in a method that
+   * returns {@code Boolean}.
    *
-   * @param n a node for a boolean expression
+   * @param n a node for a boolean expression, or for its boxing conversion
    * @param value a boolean value
    * @return true if {@code n} can evaluate to {@code value}
    */
@@ -186,6 +188,10 @@ public final class NodeUtils {
     } else if (n instanceof MethodInvocationNode min && min.isUnboxing()) {
       // An unboxing call equals its receiver.
       return possibleBooleanValues(min.getTarget().getReceiver());
+    } else if (n instanceof MethodInvocationNode min && min.isBoxing()) {
+      // A boxing conversion that the CFG builder inserted, as for `return false;` in a method that
+      // returns `Boolean`, equals its argument.
+      return possibleBooleanValues(min.getArgument(0));
     } else if (n instanceof BinaryOperationNode bon
         // An operator of another type, such as `==` on two boxed operands, which Java compares by
         // reference, is not handled.

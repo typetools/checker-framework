@@ -91,7 +91,6 @@ import org.checkerframework.common.wholeprograminference.WholeProgramInference;
 import org.checkerframework.dataflow.analysis.Analysis;
 import org.checkerframework.dataflow.analysis.ReturnStatementStore;
 import org.checkerframework.dataflow.analysis.TransferResult;
-import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.ReturnNode;
 import org.checkerframework.dataflow.expression.FormalParameter;
@@ -2488,10 +2487,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       ReturnNode returnStmt = pair.returnNode();
 
       Node retValNode = returnStmt.getResult();
-      if (retValNode instanceof MethodInvocationNode boxing && boxing.isBoxing()) {
-        // In a method that returns Boolean, the returned value is boxed.
-        retValNode = boxing.getArgument(0);
-      }
 
       TransferResult<?, ?> transferResult = pair.transferResult();
       if (transferResult == null) {
@@ -2505,8 +2500,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       CFAbstractValue<?> value = exitStore.getValue(expression);
 
       // Don't check if the returned value certainly does not match `result`, as for a boolean
-      // literal or `(b ^ true) & false`.  For such an impossible outcome, the store is an arbitrary
-      // placeholder.
+      // literal or `(b ^ true) & false`, possibly boxed, as in a method that returns `Boolean`.  For
+      // such an impossible outcome, the store is an arbitrary placeholder.
       if (retValNode != null && !NodeUtils.canEvaluateTo(retValNode, result)) {
         continue;
       }

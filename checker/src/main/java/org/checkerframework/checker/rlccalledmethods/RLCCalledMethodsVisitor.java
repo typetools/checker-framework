@@ -53,12 +53,13 @@ import org.checkerframework.checker.resourceleak.ResourceLeakUtils;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.dataflow.analysis.ReturnStatementStore;
 import org.checkerframework.dataflow.analysis.TransferResult;
-import org.checkerframework.dataflow.cfg.node.BooleanLiteralNode;
+import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.qual.Pure;
+import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAbstractValue;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -520,10 +521,11 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
         // The return statement is unreachable.
         continue;
       }
-      // A return statement whose result is a boolean literal other than `result` need not satisfy
-      // the postcondition.
-      if (returnStore.returnNode().getResult() instanceof BooleanLiteralNode literal
-          && literal.getValue() != result) {
+      // A return statement whose result certainly does not match `result`, such as a boolean
+      // literal other than `result` (possibly boxed), need not satisfy the postcondition.  The
+      // superclass skips the same return statements.
+      Node retValNode = returnStore.returnNode().getResult();
+      if (retValNode != null && !NodeUtils.canEvaluateTo(retValNode, result)) {
         continue;
       }
       recordFailedPostcondition(
