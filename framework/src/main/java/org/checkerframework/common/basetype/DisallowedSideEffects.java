@@ -64,6 +64,7 @@ import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
+import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.dataflow.util.PurityChecker;
 import org.checkerframework.dataflow.util.PurityKind;
@@ -132,6 +133,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   protected final List<LocalVariable> sideEffectsOnlyLocals;
 
+  /**
+   * While a constructor is checked, the local variables that might hold the object under
+   * construction, because they are assigned {@code this} or another such local variable, as {@code
+   * alias} is in {@code Inner alias = this;}. Each is mapped to true if it always holds that object
+   * (or {@code null}), and to false if it might also hold another object. Empty if the code being
+   * checked is not a constructor. See {@link #resolveObjectUnderConstruction}.
+   */
+  private final Map<VariableElement, Boolean> objectUnderConstructionAliases;
+
   /** The checker to use. */
   protected final BaseTypeChecker checker;
 
@@ -190,8 +200,135 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             thisType,
             thisCoversEnclosingInstances,
             representatives);
+    this.objectUnderConstructionAliases =
+        thisCoversEnclosingInstances
+            ? Collections.emptyMap()
+            : objectUnderConstructionAliases(localAssignments, thisType);
     this.assumeSideEffectFree = assumeSideEffectFree;
     this.assumePureGetters = assumePureGetters;
+  }
+
+  /**
+   * Returns the local variables that might hold the object under construction, as described for
+   * {@link #objectUnderConstructionAliases}.
+   *
+   * @param localAssignments the assignments to local variables in the constructor being checked
+   * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @return each local variable that might hold the object under construction, mapped to true if it
+   *     always holds that object or {@code null}
+   */
+  private static Map<VariableElement, Boolean> objectUnderConstructionAliases(
+      LocalAssignmentScanner localAssignments, TypeMirror thisType) {
+    // The values that each local variable is assigned.  A local variable that is also assigned
+    // otherwise, such as the variable of an enhanced `for` loop, might hold any object; it is not
+    // in `sideEffectsOnlyLocals`, so a call on it is not permitted anyway.
+    Map<VariableElement, List<JavaExpression>> values = new HashMap<>(2);
+    for (Map.Entry<VariableElement, List<ExpressionTree>> entry :
+        localAssignments.assignedValues.entrySet()) {
+      if (localAssignments.otherwiseAssigned.contains(entry.getKey())) {
+        continue;
+      }
+      List<JavaExpression> localValues = new ArrayList<>(entry.getValue().size());
+      for (ExpressionTree value : entry.getValue()) {
+        addPossibleValues(value, localValues, thisType);
+      }
+      values.put(entry.getKey(), localValues);
+    }
+    // A least fixed point: the local variables that might hold the object under construction.
+    Set<VariableElement> mightHold = new HashSet<>(1);
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (Map.Entry<VariableElement, List<JavaExpression>> entry : values.entrySet()) {
+        if (mightHold.contains(entry.getKey())) {
+          continue;
+        }
+        for (JavaExpression value : entry.getValue()) {
+          if (isObjectUnderConstruction(value, thisType, mightHold)) {
+            mightHold.add(entry.getKey());
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+    // A greatest fixed point: those that hold nothing else.
+    Set<VariableElement> alwaysHold = new HashSet<>(mightHold);
+    changed = true;
+    while (changed) {
+      changed = false;
+      for (Iterator<VariableElement> iter = alwaysHold.iterator(); iter.hasNext(); ) {
+        List<JavaExpression> localValues = values.get(iter.next());
+        assert localValues != null : "@AssumeAssertion(nullness): mightHold is a subset of keys";
+        for (JavaExpression value : localValues) {
+          if (!isObjectUnderConstruction(value, thisType, alwaysHold)) {
+            iter.remove();
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+    Map<VariableElement, Boolean> result = new HashMap<>(mightHold.size());
+    for (VariableElement local : mightHold) {
+      result.put(local, alwaysHold.contains(local));
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if the given expression is {@code this}, which in a constructor is the object
+   * under construction, or one of the given local variables.
+   *
+   * @param expr an expression
+   * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param aliases local variables that hold the object under construction
+   * @return true if {@code expr} is {@code this} or one of {@code aliases}
+   */
+  private static boolean isObjectUnderConstruction(
+      JavaExpression expr, TypeMirror thisType, Set<VariableElement> aliases) {
+    if (expr instanceof ThisReference thisReference) {
+      return !isPossiblyEnclosingInstance(thisReference.getType(), thisType);
+    }
+    return expr instanceof LocalVariable localVariable
+        && aliases.contains(localVariable.getElement());
+  }
+
+  /**
+   * Returns the given receiver of a call, with a local variable that always holds the object under
+   * construction replaced by {@code this}, as {@code alias} is after {@code Inner alias = this;}.
+   *
+   * <p>A call on the object under construction may modify its enclosing instances, which existed
+   * before the call and which a constructor's implicit permission to modify {@code this} does not
+   * cover. The checking of a call distinguishes such a receiver only if it is written as {@code
+   * this}; see {@link #atCallSite}. So the alias is replaced. A local variable that might hold
+   * either the object under construction or another object is replaced by an unknown expression if
+   * that object might have an enclosing instance: no single expression stands for both objects, and
+   * the alias's permission to be modified does not extend to the enclosing instance.
+   *
+   * @param receiver the receiver of a call
+   * @return the receiver, with an alias of the object under construction resolved
+   */
+  private JavaExpression resolveObjectUnderConstruction(JavaExpression receiver) {
+    if (!(receiver instanceof LocalVariable localVariable)) {
+      return receiver;
+    }
+    Boolean always = objectUnderConstructionAliases.get(localVariable.getElement());
+    if (always == null) {
+      return receiver;
+    }
+    if (always) {
+      return new ThisReference(thisType);
+    }
+    for (TypeElement c = TypesUtils.getTypeElement(thisType);
+        c != null;
+        c = TypesUtils.getTypeElement(c.getSuperclass())) {
+      if (c.getNestingKind() != NestingKind.TOP_LEVEL && !ElementUtils.isStatic(c)) {
+        // The object under construction might have an enclosing instance.
+        return new Unknown(receiver.getType(), receiver.toString());
+      }
+    }
+    return receiver;
   }
 
   /**
@@ -609,7 +746,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // writes in an argument keeps its `super`, because it dispatches directly.
     // (`normalizeCalleeSideEffectsOnlyExpression` rejects any `super` that the callee's annotation
     // itself contains.)
-    JavaExpression receiver = callSiteReceiver(node, invokedElem, thisType);
+    JavaExpression receiver =
+        resolveObjectUnderConstruction(callSiteReceiver(node, invokedElem, thisType));
     List<JavaExpression> arguments = argumentsFromTrees(invokedElem, node, node.getArguments());
     for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
       // The method whose `@SideEffectsOnly` annotation contains the expressions.  It is the

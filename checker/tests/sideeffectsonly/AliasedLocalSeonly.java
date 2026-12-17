@@ -370,5 +370,48 @@ public class AliasedLocalSeonly {
       InnerWithAlias alias = this;
       alias.innerCounter++;
     }
+
+    @SideEffectsOnly("AliasedLocalSeonly.this")
+    void bumpEnclosing() {
+      counter++;
+    }
+
+    // The enclosing instance is reached through `this`.
+    @SideEffectsOnly("this")
+    void bumpThroughThis() {
+      AliasedLocalSeonly.this.counter++;
+    }
+
+    // A constructor's permission to modify `this` does not extend to the enclosing instance, which
+    // existed before the call, whether the receiver is written as `this` or as an alias of it.
+    @SideEffectsOnly("this")
+    InnerWithAlias(int i) {
+      InnerWithAlias alias = this;
+      alias.innerCounter++;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.bumpEnclosing();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      alias.bumpEnclosing();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.bumpThroughThis();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      alias.bumpThroughThis();
+    }
+
+    @SideEffectsOnly("AliasedLocalSeonly.this")
+    InnerWithAlias(String s) {
+      InnerWithAlias alias = this;
+      alias.bumpEnclosing();
+      alias.bumpThroughThis();
+    }
+
+    // `alias` might be the object under construction, whose enclosing instance is not reached
+    // through `p`.
+    @SideEffectsOnly("#1")
+    InnerWithAlias(InnerWithAlias p, boolean flag) {
+      InnerWithAlias alias = flag ? this : p;
+      // :: error: (purity.unknown.sideeffectsonly)
+      alias.bumpEnclosing();
+    }
   }
 }
