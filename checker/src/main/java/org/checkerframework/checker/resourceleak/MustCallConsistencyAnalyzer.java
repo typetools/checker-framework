@@ -1770,17 +1770,18 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Returns true iff the given type element has 0 or 1 @Owning fields.
+   * Returns true iff the given type element has 0 or 1 @Owning instance fields, including inherited
+   * ones. Static fields do not count, because they are not part of an instance of the class.
    *
    * @param element an element for a class
-   * @return true iff element has no more than 1 owning field
+   * @return true iff element has no more than 1 owning instance field
    */
   private boolean hasAtMostOneOwningField(TypeElement element) {
     List<VariableElement> fields = ElementUtils.getAllFieldsIn(element, cmAtf.getElementUtils());
     // Has an owning field already been encountered?
     boolean hasOwningField = false;
     for (VariableElement field : fields) {
-      if (cmAtf.hasOwning(field)) {
+      if (!ElementUtils.isStatic(field) && cmAtf.hasOwning(field)) {
         if (hasOwningField) {
           return false;
         } else {

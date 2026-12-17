@@ -49,4 +49,19 @@ class InheritedOwningFieldMCATest {
       this.f2.a();
     }
   }
+
+  // A static owning field is not part of an instance of the class, so it does not count as a
+  // second owning field, and the assignment satisfies the parameter's must-call-alias obligation.
+  @InheritableMustCall({"finish1", "finish2"})
+  static class SubWithStaticOwningField extends Base {
+    private static final @Owning Foo STATIC_FOO = new Foo();
+
+    @MustCallAlias
+    SubWithStaticOwningField(@MustCallAlias Foo g) {
+      if (this.f1 != null) {
+        throw new RuntimeException();
+      }
+      this.f1 = g;
+    }
+  }
 }
