@@ -18,6 +18,14 @@
 # * Brace alternation such as `{a,b}` works, but an empty alternative such as
 #   `{,-*}` does not; spell out every alternative, as in `{ps,ps-*}`.
 
+# `prek install` installs a git hook for each of these hook types.
+default_install_hook_types = ["pre-commit", "pre-merge-commit"]
+
+# A hook that does not set `stages` runs only before an ordinary commit.  A hook
+# that sets `stages` to include "pre-merge-commit" also runs before `git merge`
+# creates a merge commit.
+default_stages = ["pre-commit"]
+
 exclude = { glob = [
   "**/*.{diff,diff3}",
   "**/*.{goal,goal.*}",
@@ -136,11 +144,18 @@ hooks = [
 [[repos]]
 repo = "local"
 hooks = [
+  # Before a merge commit, if the merge changed a Java or Kotlin file, this hook
+  # reformats the code.  If formatting changes any file, then the hook fails, and
+  # `git merge` stops without committing.  Run `git add -u && git commit` to
+  # commit the merge, including the formatting changes.
   { id = "gradle-spotless", name = "spotless formatting", language = "unsupported", entry = "bash -c 'if [ -f ./gradlew ] ; then ./gradlew spotlessApply; fi'", files = { glob = [
     "**/*.java",
     "**/*.kt",
     "**/*.kts",
-  ] }, pass_filenames = false },
+  ] }, pass_filenames = false, stages = [
+    "pre-commit",
+    "pre-merge-commit",
+  ] },
 ]
 
 ## Makefiles
