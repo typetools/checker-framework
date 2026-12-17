@@ -2306,17 +2306,22 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Reports errors found during purity checking of a method body or a lambda body. Each error
-   * message names the methods in {@code requirements} that require the purity kind that the checked
-   * code lacks.
+   * message names the methods in {@code requirements} that require a purity kind that the reported
+   * operation violates.
+   *
+   * <p>For a lambda body, {@code requirements} holds all the purity requirements collected for the
+   * lambda, not only those that the body violates: an entry might require no purity kind, or only
+   * kinds that the body has. An overriding method should not assume that every entry caused an
+   * error.
    *
    * <p>An overriding method that delegates to the superclass for default reporting must call this
    * method, not {@link #reportPurityErrors(PurityResult, EnumSet)}, which calls this method.
    *
    * @param result the result of the purity analysis
    * @param expectedKinds the expected purity for the checked code
-   * @param requirements methods whose purity annotations require {@code expectedKinds}, or that
-   *     require them of a lambda argument, each with its purity kinds, or an empty map to name no
-   *     method; used for diagnostics
+   * @param requirements each method through which a call can run the lambda whose body is checked,
+   *     and each callee that requires purity of the lambda, with the purity kinds that it requires;
+   *     or an empty map to name no method; used for diagnostics
    */
   protected void reportPurityErrors(
       PurityResult result,
