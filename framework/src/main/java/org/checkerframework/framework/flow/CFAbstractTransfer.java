@@ -1476,8 +1476,15 @@ public abstract class CFAbstractTransfer<
   @Override
   public TransferResult<V, S> visitLambdaResultExpression(
       LambdaResultExpressionNode n, TransferInput<V, S> in) {
-    // The result is evaluated just before this node, so the input already describes it.
-    return createTransferResultKeepingStores(in.getValueOfSubNode(n.getResult()), in);
+    // The result is evaluated just before this node, so the input already describes it.  The
+    // result's value was already passed to finishValue() when the result was visited, so do not
+    // pass it to finishValue() again.
+    V value = in.getValueOfSubNode(n.getResult());
+    if (in.containsTwoStores()) {
+      return new ConditionalTransferResult<>(value, in.getThenStore(), in.getElseStore());
+    } else {
+      return new RegularTransferResult<>(value, in.getRegularStore());
+    }
   }
 
   /**
