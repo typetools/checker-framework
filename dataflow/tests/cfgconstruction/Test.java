@@ -282,6 +282,37 @@ public class Test {
     new ThrowingConstructor<RuntimeException>();
   }
 
+  // The instance initializer of the anonymous class throws IOException, so the object creation
+  // throws IOException to the catch block.
+  public void anonymousClassInitializerThrowing(boolean fail) {
+    try {
+      new Object() {
+        {
+          if (fail) {
+            throw new IOException();
+          }
+        }
+      };
+    } catch (IOException e) {
+    }
+  }
+
+  // The object creation throws the IOException of the instance initializer of the anonymous
+  // class.  As a constructor of ThrowingConstructor<RuntimeException>, the superclass constructor
+  // throws no checked exception, so the object creation does not throw its type variable E.
+  public void anonymousSubclassOfParameterizedTypeInitializerThrowing(boolean fail) {
+    try {
+      new ThrowingConstructor<RuntimeException>() {
+        {
+          if (fail) {
+            throw new IOException();
+          }
+        }
+      };
+    } catch (IOException e) {
+    }
+  }
+
   interface Marker {}
 
   // As a member of GenericResource<T>, close() throws T, whose bound is a subtype of

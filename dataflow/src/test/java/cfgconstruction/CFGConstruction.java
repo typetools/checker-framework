@@ -164,6 +164,18 @@ public class CFGConstruction {
     checkCallThrowsCheckedExceptionTo(
         cfg, "close", "java.io.IOException", "java.io.IOException", explicitCloseMethodName);
 
+    // The creation of an instance of an anonymous class also throws the checked exceptions of the
+    // class's instance initializers.
+    for (String methodName :
+        List.of(
+            "anonymousClassInitializerThrowing",
+            "anonymousSubclassOfParameterizedTypeInitializerThrowing")) {
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      checkCallThrowsCheckedExceptionTo(
+          cfg, "<init>", "java.io.IOException", "java.io.IOException", methodName);
+    }
+
     // When a union type is thrown, each of its alternatives goes through the try frames on its
     // own, so an alternative that a catch block catches does not reach an enclosing finally block.
     cfg =

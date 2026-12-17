@@ -88,6 +88,7 @@ import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.ReferenceType;
 import javax.lang.model.type.TypeKind;
+import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
@@ -3796,9 +3797,51 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         new ObjectCreationNode(tree, enclosingExprNode, constructorNode, arguments, classbody);
     // The type of the constructor, not its declaration, gives the exceptions that the object
     // creation might throw.
-    extendWithInvocationNode(node, constructor, constructorType.getThrownTypes());
+    List<? extends TypeMirror> thrownTypes = constructorType.getThrownTypes();
+    if (tree.getClassBody() != null) {
+      thrownTypes = withAnonymousInitializerThrownTypes(thrownTypes, constructor);
+    }
+    extendWithInvocationNode(node, constructor, thrownTypes);
 
     return node;
+  }
+
+  /**
+   * Returns the exceptions that the creation of an instance of an anonymous class might throw.
+   *
+   * <p>The type of the constructor at the call site gives the exceptions of the superclass
+   * constructor, but not those of the anonymous class's instance initializers. After it computes
+   * the type at the call site, javac adds the exceptions of the instance initializers to the {@code
+   * throws} clause of the anonymous class's constructor. That {@code throws} clause also contains
+   * the exceptions of the superclass constructor, but it might express them in terms of the
+   * anonymous constructor's own type parameters, which the call site has already substituted. So
+   * the result is {@code callSiteThrownTypes} plus each type in the {@code throws} clause of {@code
+   * anonymousConstructor} that is not one of its own type parameters.
+   *
+   * @param callSiteThrownTypes the exceptions in the type of the constructor at the call site
+   * @param anonymousConstructor the constructor of an anonymous class
+   * @return the exceptions that the object creation might throw
+   */
+  private List<? extends TypeMirror> withAnonymousInitializerThrownTypes(
+      List<? extends TypeMirror> callSiteThrownTypes, ExecutableElement anonymousConstructor) {
+    List<TypeMirror> result = null;
+    for (TypeMirror thrownType : anonymousConstructor.getThrownTypes()) {
+      if (thrownType.getKind() == TypeKind.TYPEVAR
+          && anonymousConstructor
+              .getTypeParameters()
+              .contains(((TypeVariable) thrownType).asElement())) {
+        continue;
+      }
+      List<? extends TypeMirror> soFar = result == null ? callSiteThrownTypes : result;
+      if (soFar.stream().anyMatch(other -> types.isSameType(other, thrownType))) {
+        continue;
+      }
+      if (result == null) {
+        result = new ArrayList<>(callSiteThrownTypes);
+      }
+      result.add(thrownType);
+    }
+    return result == null ? callSiteThrownTypes : result;
   }
 
   @Override
