@@ -2,8 +2,6 @@ package org.checkerframework.framework.util.typeinference8.types;
 
 import java.util.Collection;
 import java.util.Collections;
-import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -19,7 +17,6 @@ import org.checkerframework.framework.util.typeinference8.types.VariableBounds.B
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext;
 import org.checkerframework.javacutil.AnnotationMirrorMap;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
-import org.checkerframework.javacutil.AnnotationUtils;
 
 /**
  * A use of an inference variable. This class keeps track of whether the use of this variable has a
@@ -38,12 +35,6 @@ public class UseOfVariable extends AbstractType {
 
   /** The top annotations for each hierarchy that has a primary annotation on this use. */
   private final AnnotationMirrorSet tops;
-
-  /**
-   * The names of the top annotations of the hierarchies that have a primary annotation on this use,
-   * in the form of {@link AbstractQualifier#hierarchyName}.
-   */
-  private final Set<String> annotatedHierarchyNames;
 
   /** The annotated type variable for this use. */
   private final AnnotatedTypeVariable type;
@@ -74,13 +65,10 @@ public class UseOfVariable extends AbstractType {
     this.hasPrimaryAnno = !type.getPrimaryAnnotations().isEmpty();
     this.bots = new AnnotationMirrorSet();
     this.tops = new AnnotationMirrorSet();
-    this.annotatedHierarchyNames = new HashSet<>();
     if (hasPrimaryAnno) {
       for (AnnotationMirror anno : type.getPrimaryAnnotations()) {
         bots.add(qh.getBottomAnnotation(anno));
-        AnnotationMirror top = qh.getTopAnnotation(anno);
-        tops.add(top);
-        annotatedHierarchyNames.add(AnnotationUtils.annotationName(top));
+        tops.add(qh.getTopAnnotation(anno));
       }
     }
   }
@@ -195,11 +183,9 @@ public class UseOfVariable extends AbstractType {
   }
 
   /**
-   * Adds a qualifier bound for the variable that this is a use of, in each qualifier hierarchy in
-   * which this use does not have a primary annotation, unless this use ignores annotations. A
-   * primary annotation determines the qualifier of this use in its own hierarchy only; in every
-   * other hierarchy, the qualifier of this use is that of the variable. A use that ignores
-   * annotations relates only Java types, so no qualifier bound is added.
+   * Adds a qualifier bound for the variable that this is a use of, if this use does not have a
+   * primary annotation and does not ignore annotations. A use that ignores annotations relates only
+   * Java types, so no qualifier bound is added.
    *
    * @param kind the kind of bound
    * @param annotations the qualifiers to add
@@ -207,26 +193,13 @@ public class UseOfVariable extends AbstractType {
   public void addQualifierBound(BoundKind kind, Set<? extends AbstractQualifier> annotations) {
     if (hasVariableQualifiers()) {
       variable.getBounds().addQualifierBound(kind, annotations);
-      return;
-    }
-    if (ignoreAnnotations) {
-      return;
-    }
-    Set<AbstractQualifier> unannotatedHierarchies = new LinkedHashSet<>();
-    for (AbstractQualifier qualifier : annotations) {
-      if (!annotatedHierarchyNames.contains(qualifier.hierarchyName)) {
-        unannotatedHierarchies.add(qualifier);
-      }
-    }
-    if (!unannotatedHierarchies.isEmpty()) {
-      variable.getBounds().addQualifierBound(kind, unannotatedHierarchies);
     }
   }
 
   /**
    * Returns true if this use's primary annotations are those of the variable that this is a use of:
    * that is, if this use has no primary annotation and does not ignore annotations. Only then does
-   * a qualifier bound on this use constrain the variable in every hierarchy.
+   * a qualifier bound on this use constrain the variable.
    *
    * @return true if this use's primary annotations are those of its variable
    */

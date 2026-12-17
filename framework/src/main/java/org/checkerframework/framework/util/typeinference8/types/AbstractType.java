@@ -1110,8 +1110,8 @@ public abstract class AbstractType {
    * array types as a whole. Returns null unless, after stripping equally many array levels from
    * both types, the component type of this type is a type variable whose upper bound is an
    * intersection type, or is an intersection type, and that of {@code superType} is a declared
-   * type. Also returns null if array subtyping is invariant (the {@code -AinvariantArrays} option),
-   * or if a component type is not a proper type.
+   * type. Also returns null if array subtyping is invariant (see {@link
+   * TypeHierarchy#hasInvariantArrayComponents}), or if a component type is not a proper type.
    *
    * <p>{@link IgnoredAnnotations#replaceIgnoredForSubtype} views such an intersection type as the
    * class of the other component type through only its first bound of a subclass of that class, so
@@ -1128,7 +1128,7 @@ public abstract class AbstractType {
    */
   private @Nullable ConstraintSet checkAnnotationSubtypeOfArrayByComponents(
       ProperType superType, @Nullable AnnotationMirror top) {
-    if (typeFactory.getChecker().hasOption("invariantArrays")) {
+    if (typeFactory.getTypeHierarchy().hasInvariantArrayComponents()) {
       return null;
     }
     AbstractType component = getComponentType();
