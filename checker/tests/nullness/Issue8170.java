@@ -376,9 +376,9 @@ public class Issue8170 {
   StrictChild<@Nullable String>.@Nullable Inner badStrictChildField;
 
   // :: error: [type.argument]
-  StrictChild<@Nullable String>.@Nullable Inner[] badStrictChildArrayField;
+  StrictChild<@Nullable String>.@Nullable Inner @Nullable [] badStrictChildArrayField;
 
-  StrictChild<@NonNull String>.@Nullable Inner[] okStrictChildArrayField;
+  StrictChild<@NonNull String>.@Nullable Inner @Nullable [] okStrictChildArrayField;
 
   @SuppressWarnings("unchecked")
   void strictChildCast(Object o) {

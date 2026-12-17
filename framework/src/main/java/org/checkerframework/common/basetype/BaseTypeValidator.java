@@ -412,8 +412,10 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    * <p>Returns null if {@code type} has no enclosing type; if {@code tree} does not contain a
    * member select that writes {@code type}, as for {@code Inner}, whose enclosing type is implicit;
    * if the prefix (the part before the last dot) is not the enclosing type (see {@link
-   * TreeUtils#prefixIsEnclosingType}), as for {@code java.util} in {@code java.util.List}; or if
-   * the member select is a field access rather than a type, as is {@code new Outer().value}.
+   * TreeUtils#prefixIsEnclosingType}), as for {@code java.util} in {@code java.util.List}; if the
+   * member select is a field access rather than a type, as is {@code new Outer().value}; or if
+   * {@code tree} is a class instance creation, as is {@code new Outer<String>.Inner()} (see {@link
+   * #otherDeclaredPrefixTree}).
    *
    * @param type a declared type
    * @param tree the tree of {@code type}, such as a variable declaration, a type cast, or a type
@@ -423,7 +425,7 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    */
   private @Nullable ExpressionTree enclosingTypeTree(AnnotatedDeclaredType type, Tree tree) {
     AnnotatedDeclaredType enclosingType = type.getEnclosingType();
-    if (enclosingType == null) {
+    if (enclosingType == null || tree instanceof NewClassTree) {
       return null;
     }
     MemberSelectTree memberSelectTree = memberSelectWriting(type, tree);
@@ -446,6 +448,11 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    * type of {@code Inner} is the supertype of {@code Sub<@Nullable String>} that is an instance of
    * {@code Super}, so {@link #enclosingTypeTree} returns null.
    *
+   * <p>If {@code tree} is a class instance creation without an enclosing expression, as is {@code
+   * new Outer<@Nullable String>.Inner()}, this method returns the prefix even if it names the class
+   * of the enclosing type, because the enclosing type of the instantiated type is the type of the
+   * implicit receiver, such as {@code this}, not the type that the prefix writes.
+   *
    * @param type a declared type
    * @param tree the tree of {@code type}, as for {@link #enclosingTypeTree}
    * @return the prefix that writes a declared type other than the enclosing type of {@code type},
@@ -467,7 +474,8 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
       return null;
     }
     AnnotatedDeclaredType enclosingType = type.getEnclosingType();
-    if (enclosingType != null
+    if (!(tree instanceof NewClassTree)
+        && enclosingType != null
         && TreeUtils.prefixIsEnclosingType(
             prefixTree, enclosingType.getUnderlyingType(), atypeFactory.types)) {
       return null;

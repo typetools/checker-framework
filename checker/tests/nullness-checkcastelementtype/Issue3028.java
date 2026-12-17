@@ -1036,13 +1036,28 @@ public class Issue3028 {
     T get();
   }
 
-  // The declaration fixes the qualifier of the first type argument of View2, and the subtype check
-  // does not compare the type argument of the enclosing type Outer<T>, so nothing checks T.  The
-  // value of `v` can be a `FixedFirstEnclosingOnly<@Nullable String>`.
+  // The declaration fixes the qualifier of the first type argument of View2, so only the type
+  // argument of the enclosing type Outer<T> checks T.  It shows that the value of `v` is a
+  // `FixedFirstEnclosingOnly<@Nullable String>`.
   void unsafeFixedQualifierDowncastDeterminedOnlyByEnclosingType(
       View2<@Nullable String, Outer<@Nullable String>.Inner> v) {
     // :: warning: [cast.unsafe]
     FixedFirstEnclosingOnly<@NonNull String> f = (FixedFirstEnclosingOnly<@NonNull String>) v;
+  }
+
+  interface EnclosingOnlyInvariant<T> extends View2<String, Outer<T>.Inner> {
+    T get();
+  }
+
+  // TypeHierarchy#isSubtype does not compare the type argument of the enclosing type Outer<T>, but
+  // the cast check does, so it checks T.
+  void downcastCheckedOnlyByNestedEnclosingType(
+      View2<String, Outer<@NonNull String>.Inner> v,
+      View2<String, Outer<@Nullable String>.Inner> v2) {
+    EnclosingOnlyInvariant<@NonNull String> e = (EnclosingOnlyInvariant<@NonNull String>) v;
+    EnclosingOnlyInvariant<@NonNull String> e2 =
+        // :: warning: [cast.unsafe]
+        (EnclosingOnlyInvariant<@NonNull String>) v2;
   }
 
   interface FixedFirstInvariantSecond<T> extends View2<@NonNull T, T> {
@@ -1299,6 +1314,46 @@ public class Issue3028 {
   void downcastThroughEnclosingType(Outer<@NonNull String>.Inner inner) {
     // The enclosing type Outer<T> of Outer<T>.Inner determines the qualifier of T.
     EnclosingTypeChild<@NonNull String> c = (EnclosingTypeChild<@NonNull String>) inner;
+  }
+
+  static class InvariantOuterOfCovariant<X> {
+    @Covariant(0)
+    class CovariantInner<Y> {}
+  }
+
+  static class BothLevels<T> extends InvariantOuterOfCovariant<T>.CovariantInner<T> {
+    BothLevels(InvariantOuterOfCovariant<T> outer) {
+      outer.super();
+    }
+  }
+
+  // The invariant type argument of the enclosing type determines T, so every BothLevels that is an
+  // `InvariantOuterOfCovariant<@Nullable String>.CovariantInner<@Nullable String>` is a
+  // `BothLevels<@Nullable String>`, even though the covariant type argument of CovariantInner is
+  // only an upper bound.
+  void covariantDowncastDeterminedByEnclosingTypeArgument(
+      InvariantOuterOfCovariant<@Nullable String>.CovariantInner<@Nullable String> inner) {
+    BothLevels<@Nullable String> b = (BothLevels<@Nullable String>) inner;
+  }
+
+  @Covariant(0)
+  static class CovariantOuterOfCovariant<X> {
+    @Covariant(0)
+    class CovariantInner<Y> {}
+  }
+
+  static class BothCovariantLevels<T> extends CovariantOuterOfCovariant<T>.CovariantInner<T> {
+    BothCovariantLevels(CovariantOuterOfCovariant<T> outer) {
+      outer.super();
+    }
+  }
+
+  // The type argument of the enclosing type is covariant too, so nothing determines T, and the
+  // value of `inner` can be a `BothCovariantLevels<@NonNull String>`.
+  void covariantDowncastNotDeterminedByCovariantEnclosingTypeArgument(
+      CovariantOuterOfCovariant<@Nullable String>.CovariantInner<@Nullable String> inner) {
+    // :: warning: [cast.unsafe]
+    BothCovariantLevels<@Nullable String> b = (BothCovariantLevels<@Nullable String>) inner;
   }
 
   @SuppressWarnings("unchecked")
