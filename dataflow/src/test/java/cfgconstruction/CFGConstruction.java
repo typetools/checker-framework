@@ -158,7 +158,8 @@ public class CFGConstruction {
     // returns a type variable, if the element type is a wildcard such as `? extends Integer`, and
     // if the element type is a wildcard such as `? extends N` where N is a type variable whose
     // upper bound is Integer, and if iterator() returns a raw Iterator and the element type is the
-    // capture of a wildcard whose type parameter's upper bound is Integer.
+    // capture of a wildcard whose type parameter's upper bound is Integer or `Integer &
+    // Serializable`.
     for (String methodName :
         List.of(
             "enhancedForUnboxing",
@@ -166,7 +167,8 @@ public class CFGConstruction {
             "enhancedForUnboxingWildcard",
             "enhancedForUnboxingTypeVariableWildcard",
             "enhancedForUnboxingRawIterator",
-            "enhancedForUnboxingRawIteratorTypeVariable")) {
+            "enhancedForUnboxingRawIteratorTypeVariable",
+            "enhancedForUnboxingRawIteratorIntersectionBound")) {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
       if (!hasMethodAccess(cfg, "intValue")) {
