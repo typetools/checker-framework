@@ -96,7 +96,8 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
    * subtype of the wildcard's upper bound, regardless of the wildcard's lower bound. A result for a
    * covariant type argument must not be reused for an invariant one.
    */
-  protected final StructuralEqualityVisitHistory covariantContainmentVisitHistory;
+  protected final StructuralEqualityVisitHistory covariantContainmentVisitHistory =
+      new StructuralEqualityVisitHistory();
 
   /** The Covariant.value field/element. */
   final ExecutableElement covariantValueElement;
@@ -128,7 +129,6 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
     this.qualHierarchy = qualHierarchy;
     this.isSubtypeVisitHistory = new SubtypeVisitHistory();
     this.areEqualVisitHistory = new StructuralEqualityVisitHistory();
-    this.covariantContainmentVisitHistory = new StructuralEqualityVisitHistory();
     this.equalityComparer = createEqualityComparer();
 
     this.ignoreRawTypes = ignoreRawTypes;
@@ -492,8 +492,7 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
    * variance.
    *
    * @param canBeCovariant true if the type argument is covariant
-   * @return the history that stores containment results for a type argument with the given
-   *     variance
+   * @return the history that stores containment results for a type argument with the given variance
    */
   private StructuralEqualityVisitHistory getContainmentVisitHistory(boolean canBeCovariant) {
     return canBeCovariant ? covariantContainmentVisitHistory : areEqualVisitHistory;
@@ -727,8 +726,7 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
       // Some types need to be captured first, so ignore crashes.
       for (int i = 0; i < supertypeTypeArgs.size(); i++) {
         getContainmentVisitHistory(covariantArgIndexes.contains(i))
-            .remove(
-                subtypeAsSuper.getTypeArguments().get(i), supertypeTypeArgs.get(i), currentTop);
+            .remove(subtypeAsSuper.getTypeArguments().get(i), supertypeTypeArgs.get(i), currentTop);
       }
     }
     // 5th paragraph:
