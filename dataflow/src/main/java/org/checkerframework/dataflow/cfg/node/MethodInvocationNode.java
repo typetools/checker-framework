@@ -66,8 +66,9 @@ public class MethodInvocationNode extends Node {
   protected @Nullable EnhancedForLoopTree enhancedForLoop;
 
   /**
-   * Whether a method invocation is a boxing or unboxing conversion that the CFG builder inserted
-   * for an implicit conversion in the source code.
+   * Whether a method invocation is a boxing conversion that the CFG builder inserted for an
+   * implicit conversion in the source code, or an unboxing call, which the CFG builder inserted or
+   * which is written explicitly in the source code.
    */
   public enum BoxingConversion {
     /**
@@ -93,7 +94,8 @@ public class MethodInvocationNode extends Node {
   }
 
   /**
-   * The implicit boxing or unboxing conversion that this MethodInvocationNode represents, if any.
+   * Whether this MethodInvocationNode is a boxing conversion that the CFG builder inserted, or an
+   * unboxing call, which the CFG builder inserted or which is written explicitly.
    */
   protected final BoxingConversion boxingConversion;
 
