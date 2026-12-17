@@ -1644,43 +1644,41 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns the qualifiers to which an instanceof refines the variable of its binding pattern, such
-   * as {@code v} in {@code e instanceof T v}, where the instanceof is true. The variable holds the
-   * value of the expression, and it also has the qualifiers that are explicitly written on its
-   * declared type. So, in each hierarchy, the result is the greatest lower bound of the
-   * expression's qualifier and the variable's written qualifier, or the expression's qualifier if
-   * no qualifier is written in that hierarchy.
+   * Returns the qualifiers to which a type pattern refines its binding variable {@code varTree},
+   * such as {@code v} in {@code e instanceof T v}, where the pattern matches a value of type {@code
+   * matchedType}. The binding variable is treated as if it were assigned a cast of the value to its
+   * declared type, such as {@code T v = (T) e;}. So, for each effective qualifier of {@code
+   * matchedType}, the result contains that qualifier if it is a subtype of the qualifier of the
+   * variable's declared type in the same hierarchy (or if the declared type has no primary
+   * qualifier in that hierarchy), and otherwise contains the declared qualifier.
    *
-   * <p>Defaulted qualifiers of the variable play no role, because the default for a binding
-   * variable need not be a supertype of the expression's qualifier.
-   *
-   * @param tree an instanceof tree
-   * @param expType the type of the expression that {@code tree} tests
-   * @return the qualifiers to which {@code tree} refines the variable of its binding pattern where
-   *     it is true, or the empty set if {@code tree} has no binding pattern
+   * @param varTree the binding variable of a type pattern
+   * @param matchedType the type of the value that the type pattern matches
+   * @return the qualifiers to which the type pattern refines {@code varTree} where it matches
    */
   public AnnotationMirrorSet getBindingVariableRefinement(
-      InstanceOfTree tree, AnnotatedTypeMirror expType) {
-    if (!(tree.getPattern() instanceof BindingPatternTree bindingPatternTree)) {
-      return AnnotationMirrorSet.emptySet();
-    }
-    // The declared type of the binding variable, with only its explicitly-written qualifiers.
-    AnnotatedTypeMirror declaredType = fromMember(bindingPatternTree.getVariable());
+      VariableTree varTree, AnnotatedTypeMirror matchedType) {
+    // The declared type includes defaults, because a type pattern, like a cast, checks the
+    // matched value against the defaulted type; see BaseTypeVisitor.checkInstanceofSafety.
+    AnnotatedTypeMirror declaredType = getAnnotatedType(varTree);
     AnnotationMirrorSet result = new AnnotationMirrorSet();
-    for (AnnotationMirror expAnno : expType.getAnnotations()) {
-      AnnotationMirror declaredAnno = declaredType.getPrimaryAnnotationInHierarchy(expAnno);
-      if (declaredAnno == null) {
-        result.add(expAnno);
-        continue;
+    // Use the effective qualifiers, so that a value whose type is a type variable or wildcard
+    // without a primary qualifier refines the binding variable by its upper bound.
+    for (AnnotationMirror matchedAnno : matchedType.getAnnotations()) {
+      AnnotationMirror declaredAnno = declaredType.getPrimaryAnnotationInHierarchy(matchedAnno);
+      if (declaredAnno == null
+          || qualHierarchy.isSubtypeShallow(
+              matchedAnno,
+              matchedType.getUnderlyingType(),
+              declaredAnno,
+              declaredType.getUnderlyingType())) {
+        result.add(matchedAnno);
+      } else {
+        // Like the result of a cast, use the declared qualifier, even if it is incomparable to
+        // the matched value's qualifier.  The greatest lower bound would be wrong:  if the two
+        // are incomparable, it is bottom, which makes every use of the variable type-check.
+        result.add(declaredAnno);
       }
-      AnnotationMirror glb =
-          qualHierarchy.greatestLowerBoundShallow(
-              expAnno, expType.getUnderlyingType(), declaredAnno, declaredType.getUnderlyingType());
-      if (glb == null) {
-        // Unreachable:  expAnno and declaredAnno are in the same hierarchy.
-        throw new BugInCF("No GLB for %s and %s", expAnno, declaredAnno);
-      }
-      result.add(glb);
     }
     return result;
   }

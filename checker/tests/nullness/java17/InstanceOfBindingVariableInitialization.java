@@ -2,9 +2,8 @@
 import org.checkerframework.checker.initialization.qual.Initialized;
 import org.checkerframework.checker.initialization.qual.UnderInitialization;
 
-// A binding variable is not refined to bottom, even if the variable's default qualifier
-// (@Initialized) and the tested expression's qualifier (@UnderInitialization) have no common
-// subtype other than bottom.
+// A binding variable with no written qualifier has the tested expression's qualifier
+// (@UnderInitialization), not bottom.
 public class InstanceOfBindingVariableInitialization {
 
   static class Sub extends InstanceOfBindingVariableInitialization {}
@@ -13,8 +12,8 @@ public class InstanceOfBindingVariableInitialization {
 
   InstanceOfBindingVariableInitialization() {
     if (this instanceof Sub s) {
-      // Neither @Initialized nor @UnderInitialization(Object.class) is a subtype of the declared
-      // type of `q`; only bottom is.
+      // `s` is @UnderInitialization(Object.class), which is not a subtype of the declared type of
+      // `q`.
       // :: error: [assignment]
       @UnderInitialization(Sub.class) Object q = s;
       // `s` is the receiver, which is not yet initialized, so `s` is not @Initialized.  This also

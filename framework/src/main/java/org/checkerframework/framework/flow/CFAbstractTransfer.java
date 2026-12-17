@@ -1177,7 +1177,10 @@ public abstract class CFAbstractTransfer<
         analysis.atypeFactory.getAnnotatedType(node.getTree().getExpression());
     // The annotations to which the binding variable is refined.
     AnnotationMirrorSet bindingVarAnnos =
-        analysis.atypeFactory.getBindingVariableRefinement(node.getTree(), expType);
+        bindingVar == null
+            ? AnnotationMirrorSet.emptySet()
+            : analysis.atypeFactory.getBindingVariableRefinement(
+                (VariableTree) bindingVar.getTree(), expType);
     // The annotations to which the expression is refined.
     AnnotationMirrorSet expAnnos =
         analysis.atypeFactory.getInstanceOfRefinement(node.getTree(), expType);
@@ -1497,8 +1500,7 @@ public abstract class CFAbstractTransfer<
   /**
    * Refines the binding variable {@code bindingExpr} of a type pattern to {@code annos}, except
    * that a qualifier that is not a subtype of the qualifier upper bound of the binding variable's
-   * type is replaced by that bound. See {@link #refineBindingVariable(CFAbstractStore,
-   * JavaExpression, AnnotatedTypeMirror)}.
+   * type is replaced by that bound.
    *
    * @param store the store to refine; side-effected by this method
    * @param bindingExpr the binding variable of a type pattern

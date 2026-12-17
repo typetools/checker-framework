@@ -1,8 +1,8 @@
 // @below-java17-jdk-skip-test
 import org.checkerframework.checker.calledmethods.qual.CalledMethods;
 
-// The binding variable of an instanceof has both the tested expression's type and its own declared
-// type.
+// The binding variable of an instanceof has the more specific of the tested expression's type and
+// its own declared type.
 class InstanceOfBindingVariable {
 
   void a() {}
