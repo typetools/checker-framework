@@ -187,12 +187,22 @@ final class IgnoredAnnotations {
     AnnotatedTypeMirror subATM = subAsSuper.getAnnotatedType().deepCopy();
     AnnotatedTypeMirror supATM = upToDateSup.getAnnotatedType().deepCopy();
     if (mayHaveIgnoredPositions) {
+      // The type hierarchy compares a covariant type argument of `supATM` by subtyping, so the
+      // annotation of the corresponding position of `subATM` need only be below it.
+      Set<AnnotatedTypeMirror> covariantSup =
+          supATM instanceof AnnotatedDeclaredType supDT
+              ? covariantTypeArguments(
+                  supDT,
+                  atypeFactory.getTypeHierarchy(),
+                  arrayComponentsAreCovariant(atypeFactory))
+              : Collections.emptySet();
       replaceIgnoredWithCorresponding(
           subATM,
           supATM,
           ignoredPositions(subAsSuper, subATM, qh),
           ignoredPositions(upToDateSup, supATM, qh),
           false,
+          covariantSup,
           atypeFactory,
           types);
     }
@@ -343,6 +353,17 @@ final class IgnoredAnnotations {
    * nested to any depth, and recursively the covariant type arguments of the innermost component
    * type if it is a declared type.
    *
+   * <p>The type hierarchy compares a type argument of {@code type} that is a wildcard with only an
+   * upper bound by containment, which compares the corresponding type with that bound by subtyping,
+   * and so compares the covariant type arguments of the bound by subtyping too. So this method also
+   * adds, recursively, the covariant type arguments of such a bound if it is a declared type (or,
+   * if array component types are covariant, an array of one). For example, given {@code
+   * Pair<@NonNull String, @Nullable String>}, where {@code Pair} is {@code @Covariant({0, 1})},
+   * this method adds both type arguments of {@code Pair} for {@code List<? extends Pair<@NonNull
+   * String, @Nullable String>>}. It does not descend into a lower bound, which the type hierarchy
+   * compares in the other direction, or into a type argument that is neither covariant nor a
+   * wildcard, which it compares for equality.
+   *
    * @param type a declared type
    * @param typeHierarchy the type hierarchy
    * @param covariantArrays true if the type hierarchy compares array component types covariantly
@@ -354,26 +375,32 @@ final class IgnoredAnnotations {
       boolean covariantArrays,
       Set<AnnotatedTypeMirror> result) {
     List<Integer> indexes = typeHierarchy.getCovariantArgIndexes(type);
-    if (indexes.isEmpty()) {
-      return;
-    }
     List<? extends AnnotatedTypeMirror> args = type.getTypeArguments();
     // Test membership for each index of `args`, as DefaultTypeHierarchy#isContainedMany does, so
     // that an out-of-range index in a @Covariant annotation is ignored rather than dereferenced.
     for (int i = 0; i < args.size(); i++) {
+      AnnotatedTypeMirror arg = args.get(i);
+      AnnotatedTypeMirror inner;
       if (indexes.contains(i)) {
-        AnnotatedTypeMirror arg = args.get(i);
         if (!result.add(arg)) {
           continue;
         }
-        AnnotatedTypeMirror inner = arg;
+        inner = arg;
         while (covariantArrays && inner instanceof AnnotatedArrayType array) {
           inner = array.getComponentType();
           result.add(inner);
         }
-        if (inner instanceof AnnotatedDeclaredType declaredInner) {
-          addCovariantTypeArguments(declaredInner, typeHierarchy, covariantArrays, result);
+      } else if (arg instanceof AnnotatedWildcardType wildcard
+          && wildcard.getSuperBound().getKind() == TypeKind.NULL) {
+        inner = wildcard.getExtendsBound();
+        while (covariantArrays && inner instanceof AnnotatedArrayType array) {
+          inner = array.getComponentType();
         }
+      } else {
+        continue;
+      }
+      if (inner instanceof AnnotatedDeclaredType declaredInner) {
+        addCovariantTypeArguments(declaredInner, typeHierarchy, covariantArrays, result);
       }
     }
   }
@@ -586,6 +613,7 @@ final class IgnoredAnnotations {
           ignoredPositions(upToDate1, atm1, qh),
           ignoredPositions(upToDate2, atm2, qh),
           false,
+          Collections.emptySet(),
           upToDate1.typeFactory,
           types);
     }
@@ -1648,6 +1676,10 @@ final class IgnoredAnnotations {
    *     least upper bound or greatest lower bound, which should combine both annotations. If false,
    *     both positions get the annotation of {@code atm2}, which is appropriate for an equality or
    *     subtype check.
+   * @param covariant2 positions of {@code atm2} that the type hierarchy compares by subtyping
+   *     rather than for equality, because {@code atm1} is compared as a subtype of {@code atm2} and
+   *     they are covariant type arguments (see {@link #covariantTypeArguments}); compared by
+   *     identity. Empty unless {@code atm1} is compared as a subtype of {@code atm2}.
    * @param atypeFactory the type factory
    * @param types the type utilities
    */
@@ -1657,11 +1689,12 @@ final class IgnoredAnnotations {
       Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored1,
       Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored2,
       boolean keepBothIgnored,
+      Set<AnnotatedTypeMirror> covariant2,
       AnnotatedTypeFactory atypeFactory,
       Types types) {
     Replacements replacements =
         new Replacements(keepBothIgnored, false, arrayComponentsAreCovariant(atypeFactory));
-    replacements.collect(atm1, atm2, ignored1, ignored2, types);
+    replacements.collect(atm1, atm2, ignored1, ignored2, covariant2, types);
     replacements.apply(atypeFactory);
   }
 
@@ -2611,8 +2644,9 @@ final class IgnoredAnnotations {
    * @param pattern part of the subclass's declaration of its supertype
    * @param superPart the corresponding part of the supertype being compared
    * @param intoPart how the type that {@code pattern} describes must relate to the bound of {@code
-   *     superPart}, if {@code superPart} is a wildcard; {@link Direction#EQUAL} if {@code
-   *     superPart} is not a wildcard
+   *     superPart}, if {@code superPart} is a wildcard, or to {@code superPart}, if the type
+   *     hierarchy compares them by subtyping, as it does covariant array component types; {@link
+   *     Direction#EQUAL} if the type hierarchy compares them for equality
    * @param sub the type arguments of the subclass
    * @param test the test to apply to each pair of corresponding positions; it might side-effect
    *     them
@@ -2649,8 +2683,7 @@ final class IgnoredAnnotations {
         AnnotatedDeclaredType partDT = (AnnotatedDeclaredType) part;
         if (!types.isSameType(
             types.erasure(patternDT), types.erasure(partDT.getUnderlyingType()))) {
-          if (!(superPart instanceof AnnotatedWildcardType wildcard)
-              || intoPart == Direction.EQUAL) {
+          if (intoPart == Direction.EQUAL) {
             // The type hierarchy requires a type argument that is not a wildcard to have the class
             // of the other type argument.
             return true;
@@ -2658,21 +2691,20 @@ final class IgnoredAnnotations {
           TypeElement partElement = (TypeElement) partDT.getUnderlyingType().asElement();
           if (intoPart == Direction.BELOW) {
             DeclaredType patternAsPart = supertypeOfClass(patternDT, partElement, types);
-            // Pass the wildcard rather than its bound, so that the type arguments of
-            // `patternAsPart` are known to be compared for containment.
+            // Pass `superPart` rather than `part`, so that if `superPart` is a wildcard, the type
+            // arguments of `patternAsPart` are known to be compared for containment.
             return patternAsPart == null
                 || occurrencesMatch(
-                    patternAsPart, wildcard, intoPart, sub, test, visitedWildcards, types);
+                    patternAsPart, superPart, intoPart, sub, test, visitedWildcards, types);
           }
           return lowerBoundOccurrencesMatch(patternDT, partDT, sub, test, visitedWildcards, types);
         }
-        // The type hierarchy compares the type arguments for containment if `part` is the bound of
-        // a wildcard, and for equality if `part` is not a wildcard's bound.  If the type that
-        // `pattern` describes must be below `part`, then each wildcard type argument of `pattern`
-        // is contained in that of `part`; if it must be above `part`, then each contains that of
-        // `part`.
-        Direction containment =
-            superPart instanceof AnnotatedWildcardType ? intoPart : Direction.EQUAL;
+        // The type hierarchy compares the type arguments for containment if it compares `pattern`
+        // and `part` by subtyping (as when `part` is the bound of a wildcard), and for equality
+        // otherwise.  If the type that `pattern` describes must be below `part`, then each wildcard
+        // type argument of `pattern` is contained in that of `part`; if it must be above `part`,
+        // then each contains that of `part`.
+        Direction containment = intoPart;
         List<? extends TypeMirror> patternArgs = patternDT.getTypeArguments();
         List<? extends AnnotatedTypeMirror> partArgs = partDT.getTypeArguments();
         if (patternArgs.size() == partArgs.size()) {
@@ -2709,9 +2741,7 @@ final class IgnoredAnnotations {
         }
         TypeMirror patternComponent = ((ArrayType) pattern).getComponentType();
         AnnotatedTypeMirror partComponent = ((AnnotatedArrayType) part).getComponentType();
-        if (superPart instanceof AnnotatedWildcardType
-            && intoPart != Direction.EQUAL
-            && test.arrayComponentsAreCovariant()) {
+        if (intoPart != Direction.EQUAL && test.arrayComponentsAreCovariant()) {
           return covariantComponentOccurrencesMatch(
               patternComponent, partComponent, intoPart, sub, test, visitedWildcards, types);
         }
@@ -2741,8 +2771,12 @@ final class IgnoredAnnotations {
    * <p>If {@code patternComponent} is a use of the subclass's type parameter whose type argument is
    * not a wildcard, then that type argument corresponds to {@code partComponent} in that direction.
    * If both are arrays, their component types are compared the same way. Otherwise, the two are
-   * matched as by {@link #occurrencesMatch}: positions nested in a declared component type are
-   * invariant.
+   * matched as by {@link #occurrencesMatch}, in direction {@code intoPattern}: the type hierarchy
+   * compares declared component types by subtyping, so it compares their wildcard type arguments
+   * for containment in that direction, and their other type arguments for equality. For example,
+   * given {@code class Wrap<X> implements Parent<List<? super X>[]>}, in {@code Wrap<@A String>}
+   * and {@code Parent<? extends List<? super @B String>[]>}, the type hierarchy requires only that
+   * {@code @A} be above {@code @B}.
    *
    * @param patternComponent the component type of an array in the subclass's declaration of its
    *     supertype
@@ -2782,7 +2816,11 @@ final class IgnoredAnnotations {
                 partComponent, subArg, intoPattern.converse(), test, visitedWildcards, types);
       }
     }
-    return occurrencesMatch(patternComponent, partComponent, sub, test, visitedWildcards, types);
+    // The type hierarchy compares the component types by subtyping in direction `intoPattern`, so
+    // if they are declared types, it compares their wildcard type arguments for containment in that
+    // direction.
+    return occurrencesMatch(
+        patternComponent, partComponent, intoPattern, sub, test, visitedWildcards, types);
   }
 
   /**
@@ -3046,9 +3084,11 @@ final class IgnoredAnnotations {
     // The type arguments of the class of `lowerBound` are on the other side of the comparison
     // from those of the subclass.
     SubclassArguments lowerBoundSub = SubclassArguments.of(lowerBound, !sub.isFirst());
+    // The type that `pattern` describes must be above the lower bound.
     return patternsMatch(
         pattern,
         lowerBoundPattern,
+        Direction.ABOVE,
         sub,
         lowerBoundSub,
         annotatedSupertypeOfClass(lowerBound, patternElement, types),
@@ -3072,8 +3112,22 @@ final class IgnoredAnnotations {
    * those of {@code projected2}, the annotated type that {@code pattern2} describes; then the type
    * argument corresponds to the part of {@code projected2} at the same position.
    *
+   * <p>If the type hierarchy compares the two types by subtyping, as {@code into} says, then it
+   * compares their wildcard type arguments for containment in the same direction, and the bounds of
+   * two wildcards in the direction that containment implies. Where one pattern has a wildcard and
+   * the other uses a type parameter whose type argument is a wildcard, the two wildcards are
+   * matched in that direction too (see {@link #wildcardOccurrencesMatch}). For example, given
+   * {@code class Derived<E> extends Base<E>}, {@code Base<? super X>} must be above {@code
+   * Derived<? super @B String>}, so {@code ? super @B String} must be contained in {@code ? super
+   * X}, which requires only that {@code X} be below {@code @B}.
+   *
    * @param pattern1 a type written in terms of the type parameters of {@code args1}
    * @param pattern2 a type written in terms of the type parameters of {@code args2}
+   * @param into how the type that {@code pattern1} describes must relate to the type that {@code
+   *     pattern2} describes: {@link Direction#BELOW} or {@link Direction#ABOVE} if the type
+   *     hierarchy compares them by subtyping (if they are declared or array types) or by
+   *     containment (if they are wildcards), or {@link Direction#EQUAL} if it compares them for
+   *     equality
    * @param args1 the type arguments for the type parameters that {@code pattern1} uses
    * @param args2 the type arguments for the type parameters that {@code pattern2} uses
    * @param projected2 the annotated type that {@code pattern2} describes, or null if it is not
@@ -3090,6 +3144,7 @@ final class IgnoredAnnotations {
   private static boolean patternsMatch(
       TypeMirror pattern1,
       TypeMirror pattern2,
+      Direction into,
       SubclassArguments args1,
       SubclassArguments args2,
       @Nullable AnnotatedTypeMirror projected2,
@@ -3105,10 +3160,26 @@ final class IgnoredAnnotations {
       }
       // TODO: Where `pattern2` uses a type parameter of `args2` in some parts and not in others,
       // such as `Map<E, String>`, match the other parts against `projected2` too.
+      if (pattern2.getKind() == TypeKind.WILDCARD && into != Direction.EQUAL) {
+        // If the type argument `arg1` must be contained in `pattern2`, then `pattern2` must
+        // contain it, and vice versa.
+        return wildcardOccurrencesMatch(
+            (WildcardType) pattern2,
+            arg1,
+            into.converse(),
+            args2,
+            test,
+            visitedWildcards,
+            types);
+      }
       return occurrencesMatch(pattern2, arg1, args2, test, visitedWildcards, types);
     }
     AnnotatedTypeMirror arg2 = argumentFor(pattern2, args2, types);
     if (arg2 != null) {
+      if (pattern1.getKind() == TypeKind.WILDCARD && into != Direction.EQUAL) {
+        return wildcardOccurrencesMatch(
+            (WildcardType) pattern1, arg2, into, args1, test, visitedWildcards, types);
+      }
       return occurrencesMatch(pattern1, arg2, args1, test, visitedWildcards, types);
     }
     if (pattern1.getKind() != pattern2.getKind()) {
@@ -3131,9 +3202,19 @@ final class IgnoredAnnotations {
                   ? projectedDT.getTypeArguments()
                   : null;
           for (int i = 0; i < typeArgs1.size(); i++) {
+            TypeMirror typeArg1 = typeArgs1.get(i);
+            TypeMirror typeArg2 = typeArgs2.get(i);
+            // The type hierarchy compares the type arguments of two types that it compares by
+            // subtyping for containment, which for type arguments that are not wildcards is
+            // equality.
+            Direction argInto =
+                typeArg1.getKind() == TypeKind.WILDCARD || typeArg2.getKind() == TypeKind.WILDCARD
+                    ? into
+                    : Direction.EQUAL;
             if (!patternsMatch(
-                typeArgs1.get(i),
-                typeArgs2.get(i),
+                typeArg1,
+                typeArg2,
+                argInto,
                 args1,
                 args2,
                 projectedArgs != null ? projectedArgs.get(i) : null,
@@ -3151,6 +3232,7 @@ final class IgnoredAnnotations {
             || patternsMatch(
                 enclosing1,
                 enclosing2,
+                Direction.EQUAL,
                 args1,
                 args2,
                 projectedDT != null ? projectedDT.getEnclosingType() : null,
@@ -3159,9 +3241,13 @@ final class IgnoredAnnotations {
                 types);
       }
       case ARRAY -> {
+        // The type hierarchy compares covariant array component types in the direction in which
+        // it compares the arrays.
+        Direction componentInto = test.arrayComponentsAreCovariant() ? into : Direction.EQUAL;
         return patternsMatch(
             ((ArrayType) pattern1).getComponentType(),
             ((ArrayType) pattern2).getComponentType(),
+            componentInto,
             args1,
             args2,
             projected2 instanceof AnnotatedArrayType aat ? aat.getComponentType() : null,
@@ -3178,11 +3264,14 @@ final class IgnoredAnnotations {
         TypeMirror super2 = wt2.getSuperBound();
         AnnotatedWildcardType projectedWT =
             projected2 instanceof AnnotatedWildcardType awt ? awt : null;
+        // A wildcard `? extends A` is contained in `? extends B` if `A` is below `B`, and `? super
+        // A` is contained in `? super B` if `A` is above `B`.
         return (extends1 == null
                 || extends2 == null
                 || patternsMatch(
                     extends1,
                     extends2,
+                    into,
                     args1,
                     args2,
                     projectedWT != null ? projectedWT.getExtendsBound() : null,
@@ -3194,6 +3283,7 @@ final class IgnoredAnnotations {
                 || patternsMatch(
                     super1,
                     super2,
+                    into.converse(),
                     args1,
                     args2,
                     projectedWT != null ? projectedWT.getSuperBound() : null,

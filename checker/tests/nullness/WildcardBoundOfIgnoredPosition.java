@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.framework.qual.Covariant;
 
 public class WildcardBoundOfIgnoredPosition {
   static class Box<T extends @Nullable Object> {}
@@ -58,6 +59,41 @@ public class WildcardBoundOfIgnoredPosition {
 
   static <A extends @Nullable Object> List<TwoSuperWrap<A>> mkTwoSuper(
       Box<@Nullable A> b, A other) {
+    throw new RuntimeException();
+  }
+
+  // As TwoSuperWrap, but the inner lower bound is of a subclass of the class in the declaration of
+  // the supertype, so its type argument is found through the subclass's declaration of its
+  // supertype.  That type argument is itself a wildcard, whose containment keeps the direction.
+  static class Base<E extends @Nullable Object> {}
+
+  static class Derived<E extends @Nullable Object> extends Base<E> {}
+
+  static class TwoSuperBaseWrap<A extends @Nullable Object>
+      extends Two<List<? super Base<? super A>>, List<? super Base<? super A>>> {}
+
+  static <A extends @Nullable Object> List<TwoSuperBaseWrap<A>> mkTwoSuperBase(
+      Box<@Nullable A> b, A other) {
+    throw new RuntimeException();
+  }
+
+  // As TwoSuperWrap, but the type arguments of Two are arrays.  Array components are covariant, so
+  // the comparison of the components keeps the direction of the nested lower bounds.
+  static class TwoSuperArrayWrap<A extends @Nullable Object>
+      extends Two<List<? super List<? super A>>[], List<? super List<? super A>>[]> {}
+
+  static <A extends @Nullable Object> List<TwoSuperArrayWrap<A>> mkTwoSuperArray(
+      Box<@Nullable A> b, A other) {
+    throw new RuntimeException();
+  }
+
+  // Both type arguments of a covariant class use the same type parameter.
+  @Covariant({0, 1})
+  static class CovariantPair<X extends @Nullable Object, Y extends @Nullable Object> {}
+
+  static class Repeat<A extends @Nullable Object> extends CovariantPair<A, A> {}
+
+  static <A extends @Nullable Object> List<Repeat<A>> mkRepeat(Box<@Nullable A> b, A other) {
     throw new RuntimeException();
   }
 
@@ -132,6 +168,34 @@ public class WildcardBoundOfIgnoredPosition {
                     ? extends List<? super List<? super @NonNull U>>,
                     ? extends List<? super List<? super @Nullable U>>>>
         r1 = id(mkTwoSuper(nullableU, nn));
+  }
+
+  static <U extends @Nullable Object> void directionOfNestedLowerBoundsOfSubclass(
+      Box<@Nullable U> nullableU, @NonNull U nn) {
+    List<
+            ? extends
+                Two<
+                    ? extends List<? super Derived<? super @NonNull U>>,
+                    ? extends List<? super Derived<? super @Nullable U>>>>
+        r1 = id(mkTwoSuperBase(nullableU, nn));
+  }
+
+  static <U extends @Nullable Object> void directionOfNestedLowerBoundsInArrays(
+      Box<@Nullable U> nullableU, @NonNull U nn) {
+    List<
+            ? extends
+                Two<
+                    ? extends List<? super List<? super @NonNull U>>[],
+                    ? extends List<? super List<? super @Nullable U>>[]>>
+        r1 = id(mkTwoSuperArray(nullableU, nn));
+  }
+
+  static <U extends @Nullable Object> void covariantArgumentsInWildcardBound(
+      Box<@Nullable U> nullableU, @NonNull U nn, @Nullable U nble) {
+    List<? extends CovariantPair<@NonNull U, @Nullable U>> r1 = id(mkRepeat(nullableU, nn));
+    List<? extends CovariantPair<@NonNull U, @Nullable U>> r2 =
+        // :: error: (type.arguments.not.inferred)
+        id(mkRepeat(nullableU, nble));
   }
 
   static <U extends @Nullable Object> void directionOfArrayWildcardBounds(
