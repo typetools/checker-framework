@@ -15,7 +15,8 @@ class InheritedOwningFieldMCATest {
     void a() {}
   }
 
-  @InheritableMustCall("finish1")
+  // Base declares finish2 so that the must-call type of Sub is a subtype of that of Base.
+  @InheritableMustCall({"finish1", "finish2"})
   static class Base {
     protected @Owning Foo f1;
 
@@ -23,6 +24,8 @@ class InheritedOwningFieldMCATest {
     void finish1() {
       this.f1.a();
     }
+
+    void finish2() {}
   }
 
   @InheritableMustCall({"finish1", "finish2"})
@@ -32,16 +35,33 @@ class InheritedOwningFieldMCATest {
     @MustCallAlias
     // :: error: mustcallalias.out.of.scope
     Sub(@MustCallAlias Foo g) {
-      if (this.f1 == null) {
-        this.f1 = g;
-      } else {
-        g.a();
+      // The check avoids a required.method.not.called error for an overwritten value of f1.  The
+      // checker ignores the thrown RuntimeException, so the diagnostic below comes only from the
+      // assignment.
+      if (this.f1 != null) {
+        throw new RuntimeException();
       }
+      this.f1 = g;
     }
 
     @EnsuresCalledMethods(value = "this.f2", methods = "a")
     void finish2() {
       this.f2.a();
+    }
+  }
+
+  // A static owning field is not part of an instance of the class, so it does not count as a
+  // second owning field, and the assignment satisfies the parameter's must-call-alias obligation.
+  @InheritableMustCall({"finish1", "finish2"})
+  static class SubWithStaticOwningField extends Base {
+    private static final @Owning Foo STATIC_FOO = new Foo();
+
+    @MustCallAlias
+    SubWithStaticOwningField(@MustCallAlias Foo g) {
+      if (this.f1 != null) {
+        throw new RuntimeException();
+      }
+      this.f1 = g;
     }
   }
 }
