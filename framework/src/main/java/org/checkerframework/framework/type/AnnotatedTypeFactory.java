@@ -3290,16 +3290,25 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * <p>{@code annos} might instead be the annotations of a boxed primitive, such as those of the
    * declared return type of the boxing method {@code Integer.valueOf(int)}. At a boxing conversion,
-   * dataflow adapts both the annotations of the value being boxed and those of the declared return
-   * type, and then uses the more specific of the two adapted values (in each hierarchy where they
-   * are incomparable, the one from the value being boxed). So, a qualifier on the declared return
-   * type that this method preserves can still win, if it is more specific than the qualifier that
-   * this method gives the value being boxed. This does not apply to the boxing of an enhanced for
-   * loop's element, as in {@code for (Integer x : anIntArray)}: there, dataflow adapts the element
-   * instead of the declared return type, and uses the declared return type only in a hierarchy that
-   * this method omits and for which the store has no value. An override must accept annotations
-   * that are valid on the boxed primitive of {@code primitiveKind}, not just annotations that are
-   * valid on {@code primitiveKind}.
+   * dataflow adapts three values: the value being boxed, the declared return type, and the store's
+   * value for the boxing call (which has the same key in the store as an explicit call such as
+   * {@code Integer.valueOf(x)}). Dataflow first takes the more specific of the adapted declared
+   * return type and the adapted store value (in each hierarchy where they are incomparable, the
+   * adapted declared return type), and then the more specific of that and the adapted value being
+   * boxed (in each hierarchy where they are incomparable, the adapted value being boxed). So, a
+   * qualifier on the declared return type or in the store that this method preserves can still win,
+   * if it is more specific than the qualifier that this method gives the value being boxed.
+   *
+   * <p>Dataflow limits each adapted value to the qualifier upper bound of the boxed primitive type
+   * before comparing them (see {@link QualifierUpperBounds#limitToBound}), so the result might
+   * differ from what this method returns.
+   *
+   * <p>At the boxing of an enhanced for loop's element, as in {@code for (Integer x : anIntArray)},
+   * dataflow adapts the element instead of the declared return type, and uses the declared return
+   * type only in a hierarchy that this method omits and for which the store has no value.
+   *
+   * <p>An override must accept annotations that are valid on the boxed primitive of {@code
+   * primitiveKind}, not just annotations that are valid on {@code primitiveKind}.
    *
    * @param annos annotations to box, usually from a primitive of type {@code primitiveKind}; this
    *     method does not side-effect {@code annos}
@@ -3407,11 +3416,19 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * <p>{@code annos} might instead be the annotations of a primitive value, such as those of the
    * declared return type of the unboxing method {@code Integer.intValue()}. At an unboxing
-   * conversion other than of an enhanced for loop's element, dataflow adapts both the annotations
-   * of the receiver being unboxed and those of the declared return type, and then uses the more
-   * specific of the two adapted values (in each hierarchy where they are incomparable, the one from
-   * the receiver). So, a qualifier on the declared return type that this method preserves can still
-   * win, if it is more specific than the qualifier that this method gives the receiver.
+   * conversion, dataflow adapts three values: the receiver being unboxed, the declared return type,
+   * and the store's value for the unboxing call (which has the same key in the store as an explicit
+   * call such as {@code x.intValue()}). Dataflow first takes the more specific of the adapted
+   * declared return type and the adapted store value (in each hierarchy where they are
+   * incomparable, the adapted declared return type), and then the more specific of that and the
+   * adapted receiver (in each hierarchy where they are incomparable, the adapted receiver). So, a
+   * qualifier on the declared return type or in the store that this method preserves can still win,
+   * if it is more specific than the qualifier that this method gives the receiver.
+   *
+   * <p>Dataflow limits each adapted value to the qualifier upper bound of the primitive type before
+   * comparing them (see {@link QualifierUpperBounds#limitToBound}), so the result might differ from
+   * what this method returns. For example, the Lock Checker unboxes a {@code @GuardedBy("lock")}
+   * value to a {@code @GuardedBy({}) int}, even if this method returns {@code @GuardedBy("lock")}.
    *
    * <p>At the unboxing of an enhanced for loop's element, as in {@code for (int x :
    * anIntegerArray)}, dataflow instead adapts the annotations of the element, and it does not adapt
