@@ -1545,6 +1545,14 @@ public abstract class CFAbstractTransfer<
     // look up the call's value in the store (if possible)
     V storeValue = store.getValue(n);
     V resValue = moreSpecificValue(factoryValue, storeValue);
+    // For a boxing conversion, do not store the adapted value that is computed below:  a later
+    // conversion of the same value would read it from the store and adapt it again, and a later
+    // explicit call such as `Integer.valueOf(x)` would get the adapted value.  Instead, store the
+    // unadapted value, so that a postcondition about the call, such as one about
+    // `Integer.valueOf(#1)`, can read it.  For the boxing of an enhanced for loop's element,
+    // `factoryValue` is the element before the conversion, which is not the call's value, so keep
+    // just the store's value.  (visitUnboxingCall does the same for an unboxing conversion.)
+    V unadaptedValue = (n.isBoxing() && n.getIterableExpression() != null) ? storeValue : resValue;
     if (n.isBoxing()) {
       // For a boxing call such as `Integer.valueOf(x)`, `factoryValue` comes from the declared
       // return type of `valueOf()`, which lacks the qualifiers of `x`.  So also use the qualifiers
@@ -1579,11 +1587,6 @@ public abstract class CFAbstractTransfer<
       resValue = moreSpecificValue(getBoxedValue(n.getType(), operandValue, resValue), resValue);
     }
 
-    // For a boxing conversion, do not store the adapted value `resValue`:  a later conversion of
-    // the same value would read it from the store and adapt it again, and a later explicit call
-    // such as `Integer.valueOf(x)` would get the adapted value.  Keep the store's unadapted value
-    // instead.  (visitUnboxingCall does the same for an unboxing conversion.)
-    V unadaptedValue = n.isBoxing() ? storeValue : resValue;
     store.updateForMethodCall(n, unadaptedValue);
 
     // add new information based on postcondition
