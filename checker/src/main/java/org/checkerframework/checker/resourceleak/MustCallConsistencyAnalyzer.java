@@ -865,10 +865,13 @@ public class MustCallConsistencyAnalyzer {
    * <p>Viewpoint adaptation replaces every {@code this} reference in a target with the receiver of
    * the invocation, even a qualified {@code Outer.this} that denotes an enclosing object of the
    * receiver rather than the receiver itself. When the receiver is a (possibly implicit or
-   * qualified) {@code this} or {@code super}, the receiver is the object that the code around the
-   * invocation runs on or one of its enclosing objects, so a qualified {@code Outer.this} target
-   * denotes the same object at the invocation as at the declaration of the invoked method. This
-   * method retains such a target unadapted, so that it is not mistaken for the receiver. For
+   * qualified) {@code this} whose class declares the invoked method, the receiver is the object
+   * that the code around the invocation runs on or one of its enclosing objects, so a qualified
+   * {@code Outer.this} target denotes the same object at the invocation as at the declaration of
+   * the invoked method. This method retains such a target unadapted, so that it is not mistaken for
+   * the receiver. It adapts the targets of an inherited method, such as one that the receiver
+   * {@code super} invokes, because a qualified superclass constructor invocation such as {@code
+   * other.super()} can give the superclass a different enclosing object than the subclass. For
    * example, an initializer of an anonymous class does not construct the {@code Outer.this} that a
    * method of the anonymous class resets, unless the anonymous class is instantiated during the
    * construction of that object.
@@ -882,11 +885,17 @@ public class MustCallConsistencyAnalyzer {
         CreatesMustCallForToJavaExpression.getCreatesMustCallForExpressionsAtInvocation(
             node, cmAtf, cmAtf);
     JavaExpression receiver = JavaExpression.fromNode(node.getTarget().getReceiver());
-    if (!(receiver instanceof ThisReference || receiver instanceof SuperReference)) {
+    if (!(receiver instanceof ThisReference)) {
       return adaptedTargets;
     }
     ExecutableElement method = node.getTarget().getMethod();
-    @Nullable TypeElement declaringClass = ElementUtils.enclosingTypeElement(method);
+    TypeElement declaringClass = ElementUtils.enclosingTypeElement(method);
+    if (!Objects.equals(TypesUtils.getTypeElement(receiver.getType()), declaringClass)) {
+      // The method is inherited.  The enclosing objects of the receiver can differ from those of
+      // the part of the receiver that the declaring class constructs, as for a subclass whose
+      // constructor invokes `other.super()`.
+      return adaptedTargets;
+    }
     MustCallAnnotatedTypeFactory mcAtf = cmAtf.getTypeFactoryOfSubchecker(MustCallChecker.class);
     List<JavaExpression> result = new ArrayList<>(adaptedTargets.size());
     for (String targetString :
@@ -1655,7 +1664,11 @@ public class MustCallConsistencyAnalyzer {
   private void updateObligationsForAssignment(
       Set<Obligation> obligations, AssignmentNode assignmentNode) {
     Node lhs = assignmentNode.getTarget();
-    Element lhsElement = TreeUtils.elementFromTree(lhs.getTree());
+    Tree lhsTree = lhs.getTree();
+    if (lhsTree == null) {
+      return;
+    }
+    Element lhsElement = TreeUtils.elementFromTree(lhsTree);
     if (lhsElement == null) {
       return;
     }
@@ -1697,7 +1710,7 @@ public class MustCallConsistencyAnalyzer {
         TreePath assignmentPath = pathToAssignment(assignmentNode);
         // The class whose `this` the receiver denotes, or null if the receiver is not a (possibly
         // qualified) `this` or `super`, or if the field is static.
-        @Nullable TypeElement receiverThisClass =
+        TypeElement receiverThisClass =
             lhs instanceof FieldAccessNode lhsFan && !ElementUtils.isStatic(lhsElement)
                 ? thisClassOfReceiver(lhsFan.getReceiver(), assignmentPath)
                 : null;
@@ -1712,11 +1725,11 @@ public class MustCallConsistencyAnalyzer {
         // qualified) `this` or `super`, then it is the class whose `this` the receiver denotes,
         // which can be a subclass of the class that declares the field, as for `super.field`.
         // The subclass can declare additional owning fields.
-        @Nullable TypeElement enclosingType;
+        TypeElement enclosingType;
         if (receiverThisClass != null) {
           enclosingType = receiverThisClass;
         } else {
-          @Nullable Element enclosingElem = lhsElement.getEnclosingElement();
+          Element enclosingElem = lhsElement.getEnclosingElement();
           enclosingType =
               enclosingElem != null ? ElementUtils.enclosingTypeElement(enclosingElem) : null;
         }
@@ -1729,7 +1742,7 @@ public class MustCallConsistencyAnalyzer {
         // constructor (but the other owning fields might not actually have had their
         // obligations fulfilled). See test cases checker/tests/resourceleak/TwoOwningMCATest.java
         // and checker/tests/resourceleak/SuperFieldAssignmentInConstructor.java for examples.
-        if (hasAtMostOneOwningField(enclosingType)) {
+        if (enclosingType != null && hasAtMostOneOwningField(enclosingType)) {
           removeObligationsContainingVar(
               obligations, rhsVar, MustCallAliasHandling.NO_SPECIAL_HANDLING, toClear);
         } else {
@@ -2338,8 +2351,8 @@ public class MustCallConsistencyAnalyzer {
    * Returns true if the code at the leaf of {@code path} runs only while the innermost enclosing
    * method runs. That is the case if no lambda and no named class lies between the leaf and that
    * method. A lambda body can run after the method returns, and so can an initializer of a local
-   * class that the method declares, since code can instantiate the local class later, as through
-   * a constructor reference {@code Local::new}. A program instantiates an anonymous class where it
+   * class that the method declares, since code can instantiate the local class later, as through a
+   * constructor reference {@code Local::new}. A program instantiates an anonymous class where it
    * declares the class, so the initializers of an anonymous class run while the method runs.
    *
    * @param path a path
@@ -2379,7 +2392,8 @@ public class MustCallConsistencyAnalyzer {
     if (path != null) {
       return path;
     }
-    TreePath lhsPath = cmAtf.getPath(node.getTarget().getTree());
+    Tree lhsTree = node.getTarget().getTree();
+    TreePath lhsPath = lhsTree == null ? null : cmAtf.getPath(lhsTree);
     if (lhsPath == null) {
       throw new BugInCF("no path to the left-hand side of " + node);
     }
