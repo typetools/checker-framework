@@ -9,9 +9,6 @@ import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.Tree.Kind;
 import com.sun.source.util.TreePath;
-import com.sun.tools.javac.code.Type;
-import com.sun.tools.javac.code.Types;
-import com.sun.tools.javac.processing.JavacProcessingEnvironment;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -26,15 +23,13 @@ import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
-import org.checkerframework.checker.interning.qual.EqualsMethod;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
-import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
-import org.checkerframework.framework.type.EqualityAtmComparer;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
+import org.checkerframework.framework.type.SameTypeAtmComparer;
 import org.checkerframework.framework.util.typeinference8.types.ContainsInferenceVariable;
 import org.checkerframework.framework.util.typeinference8.types.Variable;
 import org.checkerframework.framework.util.typeinference8.util.Theta;
@@ -59,7 +54,7 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
    * of its key. The type factory clears this cache whenever it records a changed type for such a
    * parameter; see {@link AnnotatedTypeFactory#recordLambdaParameterType}.
    */
-  private final Map<CacheKey, CacheEntry> inferenceCache;
+  private final Map<CacheKey, InferenceResult> inferenceCache;
 
   /**
    * A key in {@link #inferenceCache}: an inference problem.
@@ -129,85 +124,8 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
     }
   }
 
-  /**
-   * Compares annotated types like {@link AnnotatedTypeMirror#equals}, except that underlying types
-   * are compared with javac's {@link Types#isSameType} rather than by reference, and that type
-   * variables other than captured type variables are compared with {@link
-   * TypesUtils#areSame(TypeVariable, TypeVariable)}. (Substitution can create a new copy of a
-   * method's type variable. The bounds of type variables are compared separately, as component
-   * types.) Primary annotations are compared on every component type, so annotated types that
-   * differ in any qualifier are not the same.
-   */
-  private static final class SameTypeAtmComparer extends EqualityAtmComparer {
-    /** The javac type utilities. */
-    private final Types types;
-
-    /**
-     * Creates a SameTypeAtmComparer.
-     *
-     * @param env the processing environment
-     */
-    SameTypeAtmComparer(ProcessingEnvironment env) {
-      this.types = Types.instance(((JavacProcessingEnvironment) env).getContext());
-    }
-
-    @Override
-    @EqualsMethod // to make Interning Checker permit the == comparison
-    protected boolean compare(AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
-      if (type1 == type2) {
-        return true;
-      }
-      if (type1 == null || type2 == null) {
-        return false;
-      }
-      TypeMirror underlying1 = type1.getUnderlyingType();
-      TypeMirror underlying2 = type2.getUnderlyingType();
-      boolean sameUnderlyingType;
-      if (underlying1 instanceof TypeVariable typeVar1
-          && underlying2 instanceof TypeVariable typeVar2
-          && !TypesUtils.isCapturedTypeVariable(typeVar1)
-          && !TypesUtils.isCapturedTypeVariable(typeVar2)) {
-        sameUnderlyingType = TypesUtils.areSame(typeVar1, typeVar2);
-      } else {
-        sameUnderlyingType = types.isSameType((Type) underlying1, (Type) underlying2);
-      }
-      return sameUnderlyingType && arePrimaryAnnosEqual(type1, type2);
-    }
-
-    /**
-     * Compares the type arguments and also the enclosing types of two declared types. The
-     * superclass does not compare enclosing types, whose primary annotations can differ.
-     */
-    @Override
-    @SuppressWarnings({
-      "nullness:return", // like the superclass, returns null for a pair whose visit is in progress
-      "nullness:argument" // scan() accepts a null type, such as an absent enclosing type
-    })
-    public Boolean visitDeclared_Declared(
-        AnnotatedDeclaredType type1, AnnotatedDeclaredType type2, Void v) {
-      if (visited.contains(type1, type2)) {
-        return visited.getResult(type1, type2);
-      }
-      Boolean r = super.visitDeclared_Declared(type1, type2, v);
-      // scan() treats two absent enclosing types as equal.
-      return scanAndReduce(type1.getEnclosingType(), type2.getEnclosingType(), v, r);
-    }
-  }
-
   /** The comparer for outer method types in {@link #inferenceCache}; created on first use. */
   private @MonotonicNonNull SameTypeAtmComparer sameTypeComparer = null;
-
-  /**
-   * A value in {@link #inferenceCache}: the result of solving an inference problem.
-   *
-   * @param result the result of solving the inference problem, before {@link
-   *     InferenceResult#swapTypeVariables} is applied
-   * @param lambdaParameterTypes the types that solving the inference problem recorded on the type
-   *     factory for implicitly typed lambda parameters. A cache hit records them again, because
-   *     solving another inference problem with the same outermost tree can have replaced them.
-   */
-  private record CacheEntry(
-      InferenceResult result, Map<VariableElement, AnnotatedTypeMirror> lambdaParameterTypes) {}
 
   /**
    * Creates a DefaultTypeArgumentInference whose cache has the default size, {@link
@@ -297,16 +215,14 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
       if (sameTypeComparer == null) {
         sameTypeComparer = new SameTypeAtmComparer(typeFactory.getProcessingEnv());
       }
-      CacheEntry cached =
+      InferenceResult cached =
           inferenceCache.get(new CacheKey(outerTree, outerMethodType, sameTypeComparer));
       // A member reference that the cached result has no type arguments for needs another
       // inference, below, that reuses the inference problem.  Do not use the cache for it.
       if (cached != null
-          && (cached.result().getResults().containsKey(expressionTree)
+          && (cached.getResults().containsKey(expressionTree)
               || !(expressionTree instanceof MemberReferenceTree))) {
-        cached.lambdaParameterTypes().forEach(typeFactory::recordLambdaParameterType);
         return cached
-            .result()
             .copyForExpression(expressionTree)
             .swapTypeVariables(executableType, expressionTree);
       }
@@ -358,9 +274,9 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
         if (useCache) {
           assert outerMethodTypeCopy != null && sameTypeComparer != null
               : "@AssumeAssertion(nullness): useCache is true";
+          // The cached result is the one before swapTypeVariables is applied.
           inferenceCache.put(
-              new CacheKey(outerTree, outerMethodTypeCopy, sameTypeComparer),
-              new CacheEntry(result, java8Inference.getRecordedLambdaParameterTypes()));
+              new CacheKey(outerTree, outerMethodTypeCopy, sameTypeComparer), result);
           // Do not let swapTypeVariables or the caller modify the cached result.
           result = result.copyForExpression(expressionTree);
         }
