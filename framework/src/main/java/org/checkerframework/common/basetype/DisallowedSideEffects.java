@@ -5442,7 +5442,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (captured.enclosingInstance()
         && (permitsNothing
             || !thisCoversEnclosingInstances
-            || !sideEffectsOnlyPermitsModificationImpl(new ThisReference(thisType), false, null))) {
+            || !sideEffectsOnlyPermitsModificationImpl(
+                new ThisReference(thisType), false, -1, null))) {
       return false;
     }
     for (VariableElement local : captured.locals()) {
@@ -5452,7 +5453,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         continue;
       }
       if (permitsNothing
-          || !sideEffectsOnlyPermitsModificationImpl(new LocalVariable(local), false, null)) {
+          || !sideEffectsOnlyPermitsModificationImpl(new LocalVariable(local), false, -1, null)) {
         return false;
       }
     }
