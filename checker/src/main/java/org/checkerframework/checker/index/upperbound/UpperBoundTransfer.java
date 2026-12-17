@@ -43,13 +43,10 @@ import org.checkerframework.dataflow.cfg.node.NumericalMultiplicationNode;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
 import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.expression.ArrayAccess;
-import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
-import org.checkerframework.dataflow.expression.SuperReference;
-import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAnalysis;
@@ -186,25 +183,21 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // True of each expression that might name a variable that a dimension assigns.  The
       // assignments in the dimensions are collected once, rather than once per expression.
       Predicate<String> namesAssignedInDims = mightNameVariableAssignedIn(dims);
-      if (!denotesFixedVariable(arrayExpr)
-          && (namesAssignedInDims.test(arrayExpr.toString())
-              || mightNameVariableAssignedIn(node.getTarget()).test(arrayExpr.toString()))) {
-        // The target was evaluated before the dimensions, so if a dimension reassigns a variable in
-        // the target, as `k = 1` does in `arrs[k] = new int[n][k = 1]`, then afterward the target's
-        // text no longer denotes the array that was assigned.  Likewise if the target itself
-        // reassigns a variable in its text after reading it, as `rows[box.n + (box = other).width]`
-        // reassigns `box` after reading `box.n`; its text is `rows[box.n + Box.width]`, because a
-        // Java expression omits the qualifier `(box = other)` of the static field `Box.width`.  A
-        // target such as `a` always denotes the same variable, which holds the new array even if a
-        // dimension reassigns it, as in `a = new int[one(a = b) + n]`; the filters below remove the
-        // facts about its old value.
-        return result;
-      }
-      if (selectorMightName(arrayExpr, namesTarget)) {
-        // The target was evaluated before the assignment, so if the assignment itself changes a
-        // variable that selects the target, as the write to `f` does in
-        // `boxes[holder.f.length].f = new int[n + 1]` when `holder` is `boxes[0]`, then afterward
-        // the target's text no longer denotes the array that was assigned.
+      if (selectorMightName(
+          arrayExpr,
+          namesTarget.or(namesAssignedInDims).or(mightNameVariableAssignedIn(node.getTarget())))) {
+        // The target was evaluated before the dimensions and before the assignment, so if
+        // evaluating the dimensions, the target, or the assignment reassigns a variable that
+        // selects the target, then afterward the target's text no longer denotes the array that was
+        // assigned.  For example, `k = 1` reassigns `k` in `arrs[k] = new int[n][k = 1]`.  The
+        // target itself reassigns `box` after reading `box.n` in
+        // `rows[box.n + (box = other).width]`; its text is `rows[box.n + Box.width]`, because a
+        // Java expression omits the qualifier `(box = other)` of the static field `Box.width`.  The
+        // assignment itself changes `f` in `boxes[holder.f.length].f = new int[n + 1]` when
+        // `holder` is `boxes[0]`.  A dimension that reassigns the target's variable but not its
+        // selector, as in `h.arr = new int[one(h.arr = b) + n]`, does not change which variable the
+        // target denotes; that variable holds the new array, and the filters below remove the facts
+        // about its old value.
         return result;
       }
       JavaExpression dimExpr = JavaExpression.fromNode(dim);
@@ -251,23 +244,6 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
           namesTarget.or(namesAssignedInLaterDims));
     }
     return result;
-  }
-
-  /**
-   * Returns true if {@code target} denotes the same variable regardless of the values of variables:
-   * it is a local variable, or a field whose receiver is {@code this}, {@code super}, or a class
-   * name. Evaluating such an assignment target reads no variable, so reassigning a variable cannot
-   * change which variable the target denotes.
-   *
-   * @param target the Java expression for the left-hand side of an assignment
-   * @return true if {@code target} denotes the same variable regardless of the values of variables
-   */
-  private static boolean denotesFixedVariable(JavaExpression target) {
-    return target instanceof LocalVariable
-        || (target instanceof FieldAccess fieldAccess
-            && (fieldAccess.getReceiver() instanceof ThisReference
-                || fieldAccess.getReceiver() instanceof SuperReference
-                || fieldAccess.getReceiver() instanceof ClassName));
   }
 
   /**
