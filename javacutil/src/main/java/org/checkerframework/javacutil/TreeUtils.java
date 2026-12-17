@@ -69,6 +69,7 @@ import com.sun.tools.javac.tree.TreeInfo;
 import com.sun.tools.javac.tree.TreeMaker;
 import com.sun.tools.javac.util.Context;
 import com.sun.tools.javac.util.Position;
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -138,6 +139,13 @@ public final class TreeUtils {
    */
   private static final @Nullable Method TREEMAKER_SELECT;
 
+  /**
+   * The field {@code JCVariableDecl.startPos}, or null if javac has no such field. On JDK 25 and
+   * earlier, javac sets that field to a value other than {@link Position#NOPOS} exactly for a
+   * variable that is declared using {@code var}. JDK 26 and later have no such field.
+   */
+  private static final @Nullable Field JCVARIABLEDECL_STARTPOS = getJCVariableDeclStartPosField();
+
   /** Tree kinds that represent a binary comparison. */
   private static final Set<Tree.Kind> BINARY_COMPARISON_TREE_KINDS =
       EnumSet.of(
@@ -155,6 +163,19 @@ public final class TreeUtils {
       Error err = new AssertionError("Unexpected error in TreeUtils static initializer");
       err.initCause(e);
       throw err;
+    }
+  }
+
+  /**
+   * Returns the field {@code JCVariableDecl.startPos}, or null if javac has no such field.
+   *
+   * @return the field {@code JCVariableDecl.startPos}, or null if javac has no such field
+   */
+  private static @Nullable Field getJCVariableDeclStartPosField() {
+    try {
+      return JCVariableDecl.class.getField("startPos");
+    } catch (NoSuchFieldException e) {
+      return null;
     }
   }
 
@@ -2486,9 +2507,19 @@ public final class TreeUtils {
     if (variableDecl.declaredUsingVar()) {
       return true;
     }
+    // On JDK 25 and earlier, `declaredUsingVar()` returns false for a binding variable that a
+    // record pattern declares using `var`, such as `v` in `o instanceof R(var v)`. On those JDK
+    // versions, javac sets `startPos` for every variable that is declared using `var`.
+    if (JCVARIABLEDECL_STARTPOS != null) {
+      try {
+        if (JCVARIABLEDECL_STARTPOS.getInt(variableDecl) != Position.NOPOS) {
+          return true;
+        }
+      } catch (IllegalAccessException e) {
+        throw new BugInCF(e);
+      }
+    }
     JCExpression type = variableDecl.vartype;
-    // On JDK 21, javac sets no type for a binding variable that a record pattern declares using
-    // `var`, such as `v` in `o instanceof R(var v)`, and `declaredUsingVar()` returns false for it.
     return type == null || type.pos == Position.NOPOS;
   }
 
