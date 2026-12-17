@@ -181,7 +181,7 @@ final class IgnoredAnnotations {
           // correspond, and viewing one as the class of the other would replace its class, which
           // the equality check compares.  So keep both component types unchanged, apart from the
           // primary annotations replaced below.
-          boolean invariantArrays = atypeFactory.getChecker().hasOption("invariantArrays");
+          boolean invariantArrays = atypeFactory.getTypeHierarchy().hasInvariantArrayComponents();
           ReplacedTypes components;
           if (!invariantArrays) {
             components =
