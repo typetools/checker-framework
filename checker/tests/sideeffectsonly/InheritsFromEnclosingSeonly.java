@@ -54,6 +54,11 @@ public class InheritsFromEnclosingSeonly {
     counter++;
   }
 
+  @SideEffectsOnly("this.cell")
+  void editCell() {
+    cell.val++;
+  }
+
   @Pure
   Cell pick(InheritsFromEnclosingSeonly o) {
     return o.cell;
@@ -67,6 +72,15 @@ public class InheritsFromEnclosingSeonly {
     @SideEffectsOnly("this")
     Inner(int i) {
       super(i);
+    }
+
+    // The inherited annotation's `this` is the receiver of this method, not the enclosing instance.
+    @Override
+    void editCell() {
+      this.cell.val++;
+      cell.val++;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      InheritsFromEnclosingSeonly.this.cell.val++;
     }
 
     // `counter` is inherited, so it is a field of `this`, not of the enclosing instance.
