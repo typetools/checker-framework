@@ -699,7 +699,8 @@ public abstract class AccumulationAnnotatedTypeFactory
    * receiver, if that is known. For example, if {@code h} has declared type {@code
    * Box<@CalledMethodsPredicate("a && !b") Req>} and field {@code f} of {@code Box<T>} has type
    * {@code T}, then the declared type of {@code h.f} is {@code @CalledMethodsPredicate("a && !b")
-   * Req}.
+   * Req}. Likewise if the declared type of {@code h} is a type variable whose upper bound is {@code
+   * Box<@CalledMethodsPredicate("a && !b") Req>}.
    *
    * @param expr an expression
    * @return the declared type of {@code expr}, or null if it is not known
@@ -714,7 +715,10 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (!fieldAccess.isStatic()
           && (fieldKind == TypeKind.TYPEVAR || fieldKind == TypeKind.WILDCARD)) {
         AnnotatedTypeMirror receiverType = declaredType(fieldAccess.getReceiver());
-        if (receiverType != null && receiverType.getKind() == TypeKind.DECLARED) {
+        // For a receiver whose type is a type variable, asMemberOf uses its upper bound.
+        if (receiverType != null
+            && (receiverType.getKind() == TypeKind.DECLARED
+                || receiverType.getKind() == TypeKind.TYPEVAR)) {
           return AnnotatedTypes.asMemberOf(types, this, receiverType, field);
         }
       }
@@ -802,7 +806,8 @@ public abstract class AccumulationAnnotatedTypeFactory
     if (expr.findAll(UnaryExpr.class).isEmpty()) {
       return predicateAnno;
     }
-    Set<String> required = requiredNames(expr);
+    // Fold literals, so that for "(a || false) && !b", the result requires a.
+    Set<String> required = requiredNames(simplifyBooleanExpression(expr));
     return createPredicateAnnotation(required.isEmpty() ? "true" : String.join(" && ", required));
   }
 
@@ -810,7 +815,8 @@ public abstract class AccumulationAnnotatedTypeFactory
    * Returns names that the predicate {@code predicateAnno} requires to have been accumulated. The
    * result is computed syntactically: a conjunction requires the names that either operand
    * requires, and a disjunction requires the names that both operands require. For example, for
-   * {@code "a && (b && c || b && d) && !e"}, the result is {@code a} and {@code b}.
+   * {@code "a && (b && c || b && d) && !e"}, the result is {@code a} and {@code b}. Boolean
+   * literals are folded first, so for {@code "a || false"}, the result is {@code a}.
    *
    * @param predicateAnno a predicate annotation
    * @return names that every value that {@code predicateAnno} describes has accumulated
@@ -827,7 +833,7 @@ public abstract class AccumulationAnnotatedTypeFactory
       // The visitor reports the unparsable predicate.
       return Collections.emptySet();
     }
-    return requiredNames(expr);
+    return requiredNames(simplifyBooleanExpression(expr));
   }
 
   /**
@@ -1107,10 +1113,13 @@ public abstract class AccumulationAnnotatedTypeFactory
         return bottom;
       }
 
-      // If either is a predicate, then both should be converted to predicates and and-ed.
+      // If either is a predicate, then both should be converted to predicates and and-ed.  An
+      // accumulated value that cannot be represented as a name, such as "a || b", is omitted
+      // rather than being interpreted as predicate syntax, which would claim that a or b has been
+      // accumulated.  Omitting it yields a weaker result, which is sound.
       if (isPredicate(a1) || isPredicate(a2)) {
-        String a1Pred = convertToPredicate(a1);
-        String a2Pred = convertToPredicate(a2);
+        String a1Pred = convertToPredicateForLub(a1);
+        String a2Pred = convertToPredicateForLub(a2);
         if (isTopPredicate(a1Pred) || isBottomPredicate(a2Pred)) {
           return a2;
         } else if (isTopPredicate(a2Pred) || isBottomPredicate(a1Pred)) {
@@ -1219,10 +1228,12 @@ public abstract class AccumulationAnnotatedTypeFactory
     }
 
     /**
-     * Converts the given annotation to a predicate, for use in a lub. If {@code anno} is an
-     * accumulator, then its values that cannot be represented as names in a predicate, such as
+     * Converts the given annotation to a predicate, for use in a lub or a glb. If {@code anno} is
+     * an accumulator, then its values that cannot be represented as names in a predicate, such as
      * {@code "true"} or {@code "a || b"}, are omitted, rather than being interpreted as predicate
-     * syntax. Omitting them yields a weaker predicate, which is sound for a lub.
+     * syntax. Omitting them yields a weaker predicate, which is sound for a lub. For a glb, the
+     * result is weaker than the greatest lower bound, which is sound for a refinement: it retains
+     * fewer facts.
      *
      * @param anno an annotation
      * @return a predicate that {@code anno} implies; can be the empty string, which is top
@@ -1299,6 +1310,12 @@ public abstract class AccumulationAnnotatedTypeFactory
    * the second, {@link #isPredicateSubtype} could not decide that either predicate implies the
    * disjunction, so neither would be a subtype of the result.
    *
+   * <p>The result is also {@code "true"} if {@link #isPredicateSubtype} does not consider each
+   * predicate a subtype of their disjunction, because a predicate contains an unsatisfiable
+   * operand, such as {@code "a && !a"} or {@code "!true"}. Otherwise, the result would not be an
+   * upper bound, and repeated joins with such a predicate, as at the head of a loop, would create
+   * ever-larger disjunctions.
+   *
    * @param p1 a non-empty predicate
    * @param p2 a non-empty predicate
    * @return a predicate annotation that is a supertype of both {@code p1} and {@code p2}
@@ -1316,7 +1333,15 @@ public abstract class AccumulationAnnotatedTypeFactory
     if (e1.findAll(NameExpr.class).size() + e2.findAll(NameExpr.class).size()
             <= MAX_NAME_OCCURRENCES_FOR_ACCUMULATION
         && isUsableByImplication(e1, e2)) {
-      return createPredicateAnnotation("(" + p1 + ") || (" + p2 + ")");
+      String disjunction = "(" + p1 + ") || (" + p2 + ")";
+      if (isPredicateSubtype(p1, disjunction) && isPredicateSubtype(p2, disjunction)) {
+        return createPredicateAnnotation(disjunction);
+      }
+      // An operand, or an operand of a binary operator in it, is unsatisfiable, as in "a && !a" or
+      // "!true", so isPredicateSubtype does not consider it a subtype of the disjunction.  The
+      // disjunction would not be an upper bound, and a sequence of joins with such an operand,
+      // as at the head of a loop, would create ever-larger disjunctions.
+      return createPredicateAnnotation("true");
     }
     Set<String> required = new LinkedHashSet<>(requiredNames(e1));
     required.retainAll(requiredNames(e2));
@@ -1741,6 +1766,7 @@ public abstract class AccumulationAnnotatedTypeFactory
    *
    * <p>If the predicate requires every element of {@code values} that is a name, then the result is
    * {@code predicateAnno} itself, because accumulating those values does not change the value.
+   * Likewise if the predicate is {@code "false"}, which is bottom.
    *
    * <p>If the computation would create a large expression, then the result is the conjunction of
    * {@code values} and of names that the predicate requires, which is sound but imprecise. The
@@ -1762,6 +1788,12 @@ public abstract class AccumulationAnnotatedTypeFactory
     String pred = convertToPredicate(predicateAnno);
     if (pred.isEmpty()) {
       return createAccumulatorAnnotation(valuesList);
+    }
+    if (isBottomPredicate(pred)) {
+      // The predicate "false" is bottom, which describes no value, so it remains bottom.  Combining
+      // it with the values would yield a predicate such as "m && (false)", which isPredicateSubtype
+      // does not treat as bottom.
+      return predicateAnno;
     }
     // An accumulator would claim that no other value has been accumulated, so the result must be a
     // predicate.  Values that are not names cannot appear in a predicate.  Dropping them is sound.
@@ -1878,8 +1910,8 @@ public abstract class AccumulationAnnotatedTypeFactory
    * "(!a || !b) && b"} yields {@code "b"} rather than {@code "((!b) && b) || (b)"}: the
    * unsatisfiable cofactor describes no value, and {@link #isPredicateSubtype} would reject the
    * result because of it. If both cofactors are unsatisfiable, then {@code expr} already contained
-   * a contradiction, and the result retains it. Likewise, each cofactor omits a disjunct that the
-   * substitution made unsatisfiable (see {@link #cofactor}).
+   * a contradiction, and the result retains it. Likewise, each cofactor folds to {@code false} an
+   * operand that the substitution made unsatisfiable (see {@link #cofactor}).
    *
    * @param expr a JavaParser boolean expression
    * @param name a name that might appear in {@code expr}
@@ -1915,20 +1947,22 @@ public abstract class AccumulationAnnotatedTypeFactory
   }
 
   /**
-   * Returns {@code expr[name:=value]}, simplified by {@link #simplifyBooleanExpression}, and
-   * without a disjunct that the substitution made unsatisfiable. For example, for {@code "((a || b)
-   * && !b) || c"}, {@code a}, and {@code false}, the result is {@code "c"} rather than {@code "(b
-   * && !b) || c"}: the disjunct {@code "(b && !b)"} describes no value, and {@link
-   * #isPredicateSubtype} would reject the result because of it. A disjunct that was already
-   * unsatisfiable before the substitution, such as one that does not contain {@code name}, is
-   * retained, as is any contradiction in a predicate that a user wrote. Does not side-effect {@code
-   * expr}.
+   * Returns {@code expr[name:=value]}, simplified by {@link #simplifyBooleanExpression}, and with
+   * each operand that the substitution made unsatisfiable folded to {@code false} (see {@link
+   * #cofactorOfOperand}). For example, for {@code "((a || b) && !b) || c"}, {@code a}, and {@code
+   * false}, the result is {@code "c"} rather than {@code "(b && !b) || c"}: the disjunct {@code "(b
+   * && !b)"} describes no value, and {@link #isPredicateSubtype} would reject the result because of
+   * it. Likewise, an unsatisfiable operand of a conjunction makes the conjunction {@code false},
+   * and an unsatisfiable operand of a negation makes the negation {@code true}. An operand that was
+   * already unsatisfiable before the substitution, such as one that does not contain {@code name},
+   * is retained, as is any contradiction in a predicate that a user wrote. Does not side-effect
+   * {@code expr}.
    *
    * @param expr a JavaParser boolean expression
    * @param name a name
    * @param value the literal value to replace {@code name} with
-   * @return {@code expr[name:=value]}, simplified, without a disjunct that the substitution made
-   *     unsatisfiable
+   * @return {@code expr[name:=value]}, simplified, with each operand that the substitution made
+   *     unsatisfiable folded to {@code false}
    */
   private Expression cofactor(Expression expr, String name, boolean value) {
     if (!containsName(expr, name)) {
@@ -1944,26 +1978,39 @@ public abstract class AccumulationAnnotatedTypeFactory
         && expr.asUnaryExpr().getOperator() == UnaryExpr.Operator.LOGICAL_COMPLEMENT) {
       return simplifyBooleanExpression(
           new UnaryExpr(
-              cofactor(expr.asUnaryExpr().getExpression(), name, value),
+              cofactorOfOperand(expr.asUnaryExpr().getExpression(), name, value),
               UnaryExpr.Operator.LOGICAL_COMPLEMENT));
     } else if (expr.isBinaryExpr()) {
       BinaryExpr binary = expr.asBinaryExpr();
       BinaryExpr.Operator op = binary.getOperator();
       if (op == BinaryExpr.Operator.AND || op == BinaryExpr.Operator.OR) {
-        Expression left = cofactor(binary.getLeft(), name, value);
-        Expression right = cofactor(binary.getRight(), name, value);
-        if (op == BinaryExpr.Operator.OR) {
-          if (becameUnsatisfiable(binary.getLeft(), left, name)) {
-            return right;
-          }
-          if (becameUnsatisfiable(binary.getRight(), right, name)) {
-            return left;
-          }
-        }
+        // Folding an operand that became unsatisfiable to false removes it from a disjunction and
+        // makes a conjunction false.
+        Expression left = cofactorOfOperand(binary.getLeft(), name, value);
+        Expression right = cofactorOfOperand(binary.getRight(), name, value);
         return simplifyBooleanExpression(new BinaryExpr(left, right, op));
       }
     }
     return simplifyBooleanExpression(substituteName(expr, name, value));
+  }
+
+  /**
+   * Returns the result of {@link #cofactor} on {@code operand}, or the literal {@code false} if the
+   * substitution made {@code operand} unsatisfiable. {@code operand} is an operand of an operator
+   * in an expression whose cofactor is being computed. Folding it to {@code false} lets the
+   * enclosing expression be simplified, even below a negation. For example, the cofactor of {@code
+   * "!(((a || b) && !b) && c)"} for {@code a:=false} is {@code "true"}, rather than {@code "!((b &&
+   * !b) && c)"}, an operand of which {@link #isPredicateSubtype} would reject as unsatisfiable.
+   *
+   * @param operand an operand of an operator
+   * @param name a name
+   * @param value the literal value to replace {@code name} with
+   * @return the cofactor of {@code operand}, or {@code false} if the substitution made {@code
+   *     operand} unsatisfiable
+   */
+  private Expression cofactorOfOperand(Expression operand, String name, boolean value) {
+    Expression result = cofactor(operand, name, value);
+    return becameUnsatisfiable(operand, result, name) ? new BooleanLiteralExpr(false) : result;
   }
 
   /**

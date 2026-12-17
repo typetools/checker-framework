@@ -76,6 +76,15 @@ public class PredicateImplication {
     requiresA(r);
   }
 
+  void callAWithContradictionInNegatedCofactor(
+      @CalledMethodsPredicate("!(((a || b) && !b) && c)") Req r) {
+    // When the checker forgets what the predicate says about a, the cofactor for a=false contains
+    // "b && !b" below a negation.  The checker folds that contradiction to false, rather than
+    // retaining it in the type of r.
+    r.a();
+    requiresA(r);
+  }
+
   static void requiresNotB(@CalledMethodsPredicate("!b") Req r) {}
 
   void callBThenNotB(@CalledMethodsPredicate("a && !b") Req r) {
@@ -335,6 +344,33 @@ public class PredicateImplication {
     requiresA(f.b());
   }
 
+  static class FluentWithLiteralReturnType {
+    void a() {}
+
+    @This @CalledMethodsPredicate("a || false") FluentWithLiteralReturnType m() {
+      a();
+      return this;
+    }
+
+    // The method never returns normally, so it vacuously satisfies the return type "false".
+    @This @CalledMethodsPredicate("false") FluentWithLiteralReturnType fail() {
+      throw new RuntimeException();
+    }
+  }
+
+  static void requiresA(@CalledMethodsPredicate("a") FluentWithLiteralReturnType f) {}
+
+  void fluentWithLiteralReturnType(FluentWithLiteralReturnType f) {
+    // The return type "a || false" requires a, so after the call, a has been called on f.
+    f.m();
+    requiresA(f);
+  }
+
+  void fluentWithFalseReturnType(FluentWithLiteralReturnType f) {
+    // The return type "false" is bottom, and it remains bottom after fail is accumulated into it.
+    requiresA(f.fail());
+  }
+
   static void requiresB(@CalledMethodsPredicate("b") Req r) {}
 
   void manyNamesThenCallB(
@@ -378,6 +414,28 @@ public class PredicateImplication {
 
   void genericFieldPostcondition(GenericBox<@CalledMethodsPredicate("a && !b") Req> h) {
     // The type of h.f, adapted to the type of h, is "a && !b".  The checker accumulates b into it.
+    callB(h.f);
+    requiresA(h.f);
+    requiresB(h.f);
+    // :: error: argument
+    requiresNotB(h.f);
+  }
+
+  <B extends GenericBox<@CalledMethodsPredicate("a && !b") Req>> void typeVarGenericFieldCallB(
+      B h) {
+    // The type of h.f, adapted to the upper bound of the type of h, is "a && !b".  The checker
+    // accumulates b into it.
+    h.f.b();
+    requiresA(h.f);
+    requiresB(h.f);
+    // :: error: argument
+    requiresNotB(h.f);
+  }
+
+  <B extends GenericBox<@CalledMethodsPredicate("a && !b") Req>> void typeVarFieldPostcondition(
+      B h) {
+    // The type of h.f, adapted to the upper bound of the type of h, is "a && !b".  The checker
+    // accumulates b into it.
     callB(h.f);
     requiresA(h.f);
     requiresB(h.f);

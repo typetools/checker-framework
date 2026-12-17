@@ -11,17 +11,24 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.expression.FormalParameter;
 import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.JavaExpressionScanner;
+import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAbstractTransfer;
 import org.checkerframework.framework.type.QualifierHierarchy;
+import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.TreeUtils;
@@ -581,45 +588,77 @@ public class AccumulationTransfer
    * <p>A postcondition is about the values of the receiver and arguments when the method was
    * invoked, but every other part of it, such as a field access, is evaluated when the method
    * returns, after the arguments have been evaluated. Therefore, this implementation returns true
-   * if {@code expr} contains the receiver or an argument, and an argument that is evaluated after
-   * that receiver or argument contains an assignment that might change its value. For example, in
-   * {@code r.b(r = s)}, a postcondition about {@code this} describes the original value of {@code
-   * r}; and in {@code ensureB(r, r = s)}, a postcondition about {@code #1} describes the original
-   * value of {@code r}. By contrast, in {@code ensureB(r = s, r)}, a postcondition about {@code #2}
-   * describes the value of {@code r} after the assignment, which {@code r} still denotes; and in
-   * {@code h.b(h.f = s)}, a postcondition about {@code this.f} describes the value of {@code h.f}
-   * when {@code b} returns, which is the value of {@code s}. An assignment to a receiver or
-   * argument that {@code expr} does not contain is irrelevant, as {@code r = t} is to a
-   * postcondition about {@code this.f} in {@code h.b(r, r = t)}. Like {@link
+   * if the postcondition's expression, as written at the declaration of the invoked method,
+   * contains {@code this} or a formal parameter such as {@code #1}, and an argument that is
+   * evaluated after the corresponding receiver or argument contains an assignment that might change
+   * its value. For example, in {@code r.b(r = s)}, a postcondition about {@code this} describes the
+   * original value of {@code r}; and in {@code ensureB(r, r = s)}, a postcondition about {@code #1}
+   * describes the original value of {@code r}. By contrast, in {@code ensureB(r = s, r)}, a
+   * postcondition about {@code #2} describes the value of {@code r} after the assignment, which
+   * {@code r} still denotes; and in {@code h.b(h.f = s)}, a postcondition about {@code this.f}
+   * describes the value of {@code h.f} when {@code b} returns, which is the value of {@code s}. An
+   * assignment to a receiver or argument that the postcondition does not refer to is irrelevant,
+   * even if it is syntactically part of {@code expr}: {@code r = t} is irrelevant to a
+   * postcondition about {@code this.f} in {@code h.b(r, r = t)}, and {@code h.f = s} is irrelevant
+   * to a postcondition about {@code this.f} in {@code h.b(h.f, h.f = s)}. Like {@link
    * #mightHaveBeenReassigned}, this method does not consider whether a method invocation in an
    * argument might change the value of a field.
    */
   @Override
   protected boolean postconditionExpressionMightHaveBeenReassigned(
-      JavaExpression expr, @Nullable ExpressionTree invocationTree) {
+      JavaExpression expr, String expressionString, @Nullable ExpressionTree invocationTree) {
     List<? extends ExpressionTree> arguments;
     ExpressionTree receiver;
+    ExecutableElement method;
     if (invocationTree instanceof MethodInvocationTree invocation) {
       arguments = invocation.getArguments();
       receiver = TreeUtils.getReceiverTree(invocation.getMethodSelect());
+      method = TreeUtils.elementFromUse(invocation);
     } else if (invocationTree instanceof NewClassTree newClass) {
       arguments = newClass.getArguments();
       receiver = null;
+      // For an anonymous class, the contract is written on the super constructor.
+      method = TreeUtils.getSuperConstructor(newClass);
     } else {
       return false;
     }
     if (!atypeFactory.mightAssignTo(expr, arguments)) {
       return false;
     }
+    // The postcondition's expression as written at the declaration of the invoked method.  It says
+    // which parts of expr come from the receiver and from which arguments.
+    JavaExpression declaredExpr;
+    try {
+      declaredExpr =
+          StringToJavaExpression.atMethodDecl(expressionString, method, atypeFactory.getChecker());
+    } catch (JavaExpressionParseException e) {
+      // The parse at the call site succeeded, so this should not happen.  Be conservative.
+      return true;
+    }
     // The receiver is evaluated before every argument.
-    if (receiver != null && capturedValueMightChange(expr, receiver, arguments)) {
+    if (receiver != null
+        && (declaredExpr.containsOfClass(ThisReference.class)
+            || declaredExpr.containsOfClass(SuperReference.class))
+        && capturedValueMightChange(receiver, arguments)) {
       return true;
     }
     // The value of an argument is captured when its evaluation completes, before the later
     // arguments are evaluated.
-    for (int i = 0; i < arguments.size(); i++) {
+    boolean isVarargsCall = TreeUtils.isVarargsCall(invocationTree);
+    int numParams = method.getParameters().size();
+    for (int index : formalParameterIndices(declaredExpr)) {
+      // A formal parameter's index is 1-based.
+      int argIndex = index - 1;
+      if (argIndex < 0 || argIndex >= arguments.size()) {
+        continue;
+      }
+      if (isVarargsCall && argIndex >= numParams - 1) {
+        // The formal parameter is the varargs array, which is created after its elements are
+        // evaluated, and which no argument can reassign.
+        continue;
+      }
       if (capturedValueMightChange(
-          expr, arguments.get(i), arguments.subList(i + 1, arguments.size()))) {
+          arguments.get(argIndex), arguments.subList(argIndex + 1, arguments.size()))) {
         return true;
       }
     }
@@ -627,25 +666,37 @@ public class AccumulationTransfer
   }
 
   /**
-   * Returns true if {@code expr} contains the expression {@code capturedTree} and evaluating {@code
-   * laterTrees} might change the value of {@code capturedTree}.
+   * Returns the indices of the formal parameters that {@code expr} contains.
    *
-   * @param expr a postcondition's expression, viewpoint-adapted to the call site
+   * @param expr an expression, parsed at a method declaration
+   * @return the 1-based indices of the formal parameters, such as {@code #1}, in {@code expr}
+   */
+  private static Set<Integer> formalParameterIndices(JavaExpression expr) {
+    Set<Integer> result = new TreeSet<>();
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitFormalParameter(FormalParameter parameterExpr, Void unused) {
+        result.add(parameterExpr.getIndex());
+        return super.visitFormalParameter(parameterExpr, unused);
+      }
+    }.scan(expr, null);
+    return result;
+  }
+
+  /**
+   * Returns true if evaluating {@code laterTrees} might change the value of {@code capturedTree}.
+   *
    * @param capturedTree the receiver or an argument of an invocation
    * @param laterTrees the arguments of the invocation that are evaluated after {@code capturedTree}
-   * @return true if {@code expr} contains {@code capturedTree} and evaluating {@code laterTrees}
-   *     might change its value
+   * @return true if evaluating {@code laterTrees} might change the value of {@code capturedTree}
    */
   private boolean capturedValueMightChange(
-      JavaExpression expr,
-      ExpressionTree capturedTree,
-      List<? extends ExpressionTree> laterTrees) {
+      ExpressionTree capturedTree, List<? extends ExpressionTree> laterTrees) {
     if (laterTrees.isEmpty()) {
       return false;
     }
     JavaExpression captured = JavaExpression.fromTree(capturedTree);
-    return expr.containsSyntacticEqualJavaExpression(captured)
-        && atypeFactory.mightAssignTo(captured, laterTrees);
+    return atypeFactory.mightAssignTo(captured, laterTrees);
   }
 
   /**
@@ -720,7 +771,18 @@ public class AccumulationTransfer
           if (accumulatedValues != null) {
             valuesAsList = CollectionsP.concatenate(valuesAsList, accumulatedValues);
           }
-          store.replaceValue(target, atypeFactory.accumulateIntoPredicate(anno, valuesAsList));
+          AnnotationMirror newPredicate = atypeFactory.accumulateIntoPredicate(anno, valuesAsList);
+          if (target.isDeterministic(atypeFactory)) {
+            store.replaceValue(target, newPredicate);
+          } else {
+            // replaceValue would clear the estimate but then decline to insert the new one, for a
+            // nondeterministic expression such as an invocation of a method that is not
+            // deterministic.  The store has an estimate for it only because a postcondition,
+            // which describes the same evaluation of the expression, permitted nondeterminism.
+            // Replacing that estimate does not extend it to other evaluations.
+            store.clearValue(target);
+            store.insertValuePermitNondeterministic(target, newPredicate);
+          }
           return;
         }
       }

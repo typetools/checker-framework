@@ -1299,12 +1299,15 @@ public abstract class CFAbstractTransfer<
    * <p>This implementation returns false. Subclasses can override it.
    *
    * @param expr a postcondition's expression, viewpoint-adapted to the call site
+   * @param expressionString the postcondition's expression, as written at the declaration of the
+   *     invoked method or constructor; it says which parts of {@code expr} come from the receiver
+   *     ({@code this}) and from the arguments ({@code #1}, {@code #2}, etc.)
    * @param invocationTree the tree for the method call or for the object creation, or null if the
    *     invocation has no tree
    * @return true if the postcondition about {@code expr} should not be added to the store
    */
   protected boolean postconditionExpressionMightHaveBeenReassigned(
-      JavaExpression expr, @Nullable ExpressionTree invocationTree) {
+      JavaExpression expr, String expressionString, @Nullable ExpressionTree invocationTree) {
     return false;
   }
 
@@ -1351,7 +1354,9 @@ public abstract class CFAbstractTransfer<
       try {
         JavaExpression je = stringToJavaExpr.toJavaExpression(expressionString);
 
-        if (je == null || postconditionExpressionMightHaveBeenReassigned(je, invocationTree)) {
+        if (je == null
+            || postconditionExpressionMightHaveBeenReassigned(
+                je, expressionString, invocationTree)) {
           continue;
         }
 

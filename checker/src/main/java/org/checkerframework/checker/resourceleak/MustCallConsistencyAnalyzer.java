@@ -1684,7 +1684,9 @@ public class MustCallConsistencyAnalyzer {
         // return, since on exception the object becomes inaccessible.  This includes an
         // assignment in an initializer of an anonymous class that a constructor instantiates, to
         // a field of the object that the constructor constructs.  An assignment to a field of an
-        // already-constructed object clears them on all exits.
+        // already-constructed object, or to a static field, clears them on all exits.  A static
+        // field is not part of the object under construction, even if it is accessed through
+        // `this` or `super`.
         //
         // The checker analyzes an initializer of an anonymous class separately from the
         // constructor that instantiates the class, so it does not know the constructor's outcome.
@@ -1693,26 +1695,40 @@ public class MustCallConsistencyAnalyzer {
         // constructor then throws (a missed leak).  Fixing either requires tracking obligations
         // from the initializer into the constructor.
         TreePath assignmentPath = pathToAssignment(assignmentNode);
+        // The class whose `this` the receiver denotes, or null if the receiver is not a (possibly
+        // qualified) `this` or `super`, or if the field is static.
+        @Nullable TypeElement receiverThisClass =
+            lhs instanceof FieldAccessNode lhsFan && !ElementUtils.isStatic(lhsElement)
+                ? thisClassOfReceiver(lhsFan.getReceiver(), assignmentPath)
+                : null;
         Set<MethodExitKind> toClear;
-        if (lhs instanceof FieldAccessNode lhsFan
-            && isUnderConstruction(
-                thisClassOfReceiver(lhsFan.getReceiver(), assignmentPath), assignmentPath)) {
+        if (isUnderConstruction(receiverThisClass, assignmentPath)) {
           toClear = Collections.singleton(MethodExitKind.NORMAL_RETURN);
         } else {
           toClear = MethodExitKind.ALL;
         }
 
-        @Nullable Element enclosingElem = lhsElement.getEnclosingElement();
-        @Nullable TypeElement enclosingType =
-            enclosingElem != null ? ElementUtils.enclosingTypeElement(enclosingElem) : null;
+        // The class of the object whose field is assigned.  If the receiver is a (possibly
+        // qualified) `this` or `super`, then it is the class whose `this` the receiver denotes,
+        // which can be a subclass of the class that declares the field, as for `super.field`.
+        // The subclass can declare additional owning fields.
+        @Nullable TypeElement enclosingType;
+        if (receiverThisClass != null) {
+          enclosingType = receiverThisClass;
+        } else {
+          @Nullable Element enclosingElem = lhsElement.getEnclosingElement();
+          enclosingType =
+              enclosingElem != null ? ElementUtils.enclosingTypeElement(enclosingElem) : null;
+        }
 
         // Assigning to an owning field is sufficient to clear a must-call alias obligation
-        // in a constructor, if the enclosing class has at most one @Owning field. If the
-        // class had multiple owning fields, then a soundness bug would occur: the must call
-        // alias relationship would allow the whole class' obligation to be fulfilled by
-        // closing only one of the parameters passed to the constructor (but the other
-        // owning fields might not actually have had their obligations fulfilled). See test
-        // case checker/tests/resourceleak/TwoOwningMCATest.java for an example.
+        // in a constructor, if the class of the object has at most one @Owning field,
+        // including inherited ones. If the class had multiple owning fields, then a soundness
+        // bug would occur: the must call alias relationship would allow the whole class'
+        // obligation to be fulfilled by closing only one of the parameters passed to the
+        // constructor (but the other owning fields might not actually have had their
+        // obligations fulfilled). See test cases checker/tests/resourceleak/TwoOwningMCATest.java
+        // and checker/tests/resourceleak/SuperFieldAssignmentInConstructor.java for examples.
         if (hasAtMostOneOwningField(enclosingType)) {
           removeObligationsContainingVar(
               obligations, rhsVar, MustCallAliasHandling.NO_SPECIAL_HANDLING, toClear);
@@ -2322,8 +2338,8 @@ public class MustCallConsistencyAnalyzer {
    * Returns true if the code at the leaf of {@code path} runs only while the innermost enclosing
    * method runs. That is the case if no lambda and no named class lies between the leaf and that
    * method. A lambda body can run after the method returns, and so can an initializer of a local
-   * class that the method declares, since code can instantiate the local class later, as through
-   * a constructor reference {@code Local::new}. A program instantiates an anonymous class where it
+   * class that the method declares, since code can instantiate the local class later, as through a
+   * constructor reference {@code Local::new}. A program instantiates an anonymous class where it
    * declares the class, so the initializers of an anonymous class run while the method runs.
    *
    * @param path a path
