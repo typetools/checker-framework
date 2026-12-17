@@ -87,6 +87,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.type.QualifierUpperBounds;
@@ -1718,10 +1719,12 @@ public abstract class CFAbstractTransfer<
   /**
    * Returns the annotations of {@code value}. If the type of {@code value} is a type variable, the
    * result also contains, in each hierarchy in which {@code value} lacks an annotation, the
-   * effective annotation of the type variable's upper bound. A value whose type is a type variable
-   * lacks an annotation in a hierarchy when its qualifier in that hierarchy is that of the type
-   * variable. For example, for {@code T extends @IntVal(1) Integer}, the result for a value of type
-   * {@code T} without annotations is {@code @IntVal(1)}.
+   * annotation of the nearest of the type variable's (transitive) upper bounds that has one in that
+   * hierarchy. A value whose type is a type variable lacks an annotation in a hierarchy when its
+   * qualifier in that hierarchy is that of the type variable. For example, the result for a value
+   * of type {@code T} without annotations is {@code @IntVal(1)} for {@code T extends @IntVal(1)
+   * Integer}. For {@code U extends @IntVal(1) T} and {@code T extends @IntVal({1, 2}) Integer}, the
+   * result for a value of type {@code U} without annotations is also {@code @IntVal(1)}.
    *
    * <p>If the type of {@code value} is a wildcard or a captured type variable, such as {@code ?
    * extends T} or its capture, this method uses the type variable that bounds it, such as {@code
@@ -1756,13 +1759,48 @@ public abstract class CFAbstractTransfer<
         (AnnotatedTypeVariable)
             analysis.atypeFactory.getAnnotatedType(((TypeVariable) type).asElement());
     AnnotationMirrorSet result = new AnnotationMirrorSet(annos);
-    for (AnnotationMirror boundAnno :
-        AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, typeVar)) {
-      if (qualHierarchy.findAnnotationInSameHierarchy(annos, boundAnno) == null) {
-        result.add(boundAnno);
+    // Search the bounds outward from the type variable, and take each missing annotation from the
+    // nearest bound that has one in its hierarchy.  For example, for `U extends @IntVal(1) T` and
+    // `T extends @IntVal({1, 2}) Integer`, the result for `U` is `@IntVal(1)`.
+    // AnnotatedTypes.findEffectiveAnnotations would skip the annotation on the bound `T`.
+    int numHierarchies = qualHierarchy.getTopAnnotations().size();
+    AnnotatedTypeMirror bound = typeVar.getUpperBound();
+    while (result.size() < numHierarchies) {
+      switch (bound.getKind()) {
+        case TYPEVAR -> {
+          addMissingAnnotations(result, bound.getPrimaryAnnotations(), qualHierarchy);
+          bound = ((AnnotatedTypeVariable) bound).getUpperBound();
+        }
+        case WILDCARD -> {
+          addMissingAnnotations(result, bound.getPrimaryAnnotations(), qualHierarchy);
+          bound = ((AnnotatedWildcardType) bound).getExtendsBound();
+        }
+        default -> {
+          // A declared type or an intersection type ends the search.
+          addMissingAnnotations(
+              result, AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, bound), qualHierarchy);
+          return result;
+        }
       }
     }
     return result;
+  }
+
+  /**
+   * Adds to {@code result} each annotation in {@code annos} for whose hierarchy {@code result} has
+   * no annotation.
+   *
+   * @param result the set to add to
+   * @param annos the annotations to add if their hierarchies are missing from {@code result}
+   * @param qualHierarchy the qualifier hierarchy
+   */
+  private static void addMissingAnnotations(
+      AnnotationMirrorSet result, AnnotationMirrorSet annos, QualifierHierarchy qualHierarchy) {
+    for (AnnotationMirror anno : annos) {
+      if (qualHierarchy.findAnnotationInSameHierarchy(result, anno) == null) {
+        result.add(anno);
+      }
+    }
   }
 
   /**
