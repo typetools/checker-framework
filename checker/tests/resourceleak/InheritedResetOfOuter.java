@@ -48,5 +48,27 @@ class InheritedResetOfOuter {
       // :: error: [reset.not.owning]
       resetOuter();
     }
+
+    // resetOuter() resets an InheritedResetOfOuter, not this Child.
+    @CreatesMustCallFor("this")
+    void resetOuterThroughSuperAsThis() {
+      // :: error: [reset.not.owning]
+      super.resetOuter();
+    }
+
+    @CreatesMustCallFor("this")
+    void resetOuterThroughThisAsThis() {
+      // :: error: [reset.not.owning]
+      resetOuter();
+    }
+
+    // The construction exemption covers only the object under construction, which is this Child.
+    Child(InheritedResetOfOuter other, boolean b) {
+      other.super();
+      // :: error: [reset.not.owning]
+      super.resetOuter();
+      // :: error: [reset.not.owning]
+      resetOuter();
+    }
   }
 }
