@@ -1090,8 +1090,11 @@ public final class ElementUtils {
    * If {@link #resolveNoArgumentCallDeclarations} returns several declarations, then the result is
    * the intersection of their {@code throws} clauses, as members of {@code receiverType}, as javac
    * computes it (JLS 15.12.2.5): an exception type is in the result if it is a subtype of a type in
-   * the {@code throws} clause of every declaration. That can be narrower than the {@code throws}
-   * clause of {@link #resolveNoArgumentCall}'s result.
+   * the {@code throws} clause of every declaration. Before the intersection, each {@code throws}
+   * clause is adapted to that of {@link #resolveNoArgumentCall}'s result, as javac does: it is
+   * erased if that result is not generic but some declaration is, and its method type parameters
+   * are replaced by those of that result if both are generic. The intersection can be narrower than
+   * the {@code throws} clause of {@link #resolveNoArgumentCall}'s result.
    *
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
@@ -1111,12 +1114,31 @@ public final class ElementUtils {
     com.sun.tools.javac.code.Types javacTypes =
         com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
     Type site = javacTypes.capture((Type) TypesUtils.upperBoundForMemberLookup(receiverType));
-    List<Type> result = null;
+    // Adapt each other declaration's throws clause to the first declaration's, as javac's
+    // Types.mergeAbstracts does:  if the first declaration is generic, substitute its type
+    // parameters for the other's; otherwise, if any declaration is generic, erase the other's.
+    boolean anyGeneric = false;
     for (MethodSymbol method : methods) {
-      List<Type> thrown = javacTypes.memberType(site, method).getThrownTypes();
-      result = result == null ? thrown : intersectThrownTypes(result, thrown, javacTypes);
+      if (method.type.hasTag(TypeTag.FORALL)) {
+        anyGeneric = true;
+        break;
+      }
     }
-    assert result != null : "@AssumeAssertion(nullness): `methods` is non-empty";
+    Type firstType = javacTypes.memberType(site, methods.get(0));
+    List<Type> result = firstType.getThrownTypes();
+    for (MethodSymbol method : methods.subList(1, methods.size())) {
+      Type methodType = javacTypes.memberType(site, method);
+      com.sun.tools.javac.util.List<Type> thrown = methodType.getThrownTypes();
+      if (firstType.hasTag(TypeTag.FORALL)) {
+        if (methodType.hasTag(TypeTag.FORALL)) {
+          thrown =
+              javacTypes.subst(thrown, methodType.getTypeArguments(), firstType.getTypeArguments());
+        }
+      } else if (anyGeneric) {
+        thrown = javacTypes.erasure(thrown);
+      }
+      result = intersectThrownTypes(result, thrown, javacTypes);
+    }
     return Collections.unmodifiableList(result);
   }
 
