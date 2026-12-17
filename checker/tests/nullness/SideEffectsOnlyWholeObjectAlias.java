@@ -204,11 +204,64 @@ public class SideEffectsOnlyWholeObjectAlias {
     @Nullable Box box;
   }
 
-  // A call that side-effects the object that `holder.box` holds does not reassign `holder.box`, so
-  // `holder.box` is the non-null result of the call.
+  // A call that side-effects the object that `holder.box` holds might reassign `holder.box`:
+  // `holder.box.item` might refer back to `holder`, through which the call might set `holder.box`
+  // to null, even though no object is both a Box and a NullableHolder.
   void slotOfSideEffectedObject(NullableHolder holder) {
     if (holder.box == touch(holder.box)) {
+      // :: error: (dereference.of.nullable)
       holder.box.toString();
+    }
+  }
+
+  static class OwnedHolder {
+    @Nullable Owned owned;
+  }
+
+  static class Owned {
+    final OwnedHolder owner;
+
+    @SideEffectFree
+    Owned(OwnedHolder owner) {
+      this.owner = owner;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static Owned clearOwner(@Nullable Owned o, Owned fallback) {
+    if (o == null) {
+      return fallback;
+    }
+    o.owner.owned = null;
+    return o;
+  }
+
+  // If `holder.owned.owner` is `holder`, then the call sets `holder.owned` to null and returns the
+  // non-null value that it held before the call.
+  void slotOfSideEffectedObjectWithBacklink(OwnedHolder holder, Owned fallback) {
+    if (holder.owned == clearOwner(holder.owned, fallback)) {
+      // :: error: (dereference.of.nullable)
+      holder.owned.toString();
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static int[] touchInts(int @Nullable [] a) {
+    if (a != null && a.length > 0) {
+      a[0] = 0;
+    }
+    return new int[1];
+  }
+
+  static class NullableIntsHolder {
+    int @Nullable [] ints;
+  }
+
+  // An int[] reaches no other object, so a call that side-effects the array that `holder.ints`
+  // holds does not reassign `holder.ints`, and `holder.ints` is the non-null result of the call.
+  void slotOfSideEffectedIntArray(NullableIntsHolder holder) {
+    if (holder.ints == touchInts(holder.ints)) {
+      holder.ints.toString();
     }
   }
 
@@ -220,10 +273,18 @@ public class SideEffectsOnlyWholeObjectAlias {
     }
   }
 
-  // Likewise for an array element.
+  // The call might reassign `boxes[0]`:  `boxes[0].item` might refer to `boxes`.
   void elementOfSideEffectedObject(@Nullable Box[] boxes) {
     if (boxes[0] == touch(boxes[0])) {
+      // :: error: (dereference.of.nullable)
       boxes[0].toString();
+    }
+  }
+
+  // An int[] reaches no other object, so the call does not reassign `rows[0]`.
+  void elementOfSideEffectedIntArray(int[] @Nullable [] rows) {
+    if (rows[0] == touchInts(rows[0])) {
+      rows[0].toString();
     }
   }
 
