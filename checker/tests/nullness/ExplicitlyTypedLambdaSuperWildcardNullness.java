@@ -466,7 +466,8 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
 
   // The type variable occurs at an invariant position in the functional method's return type.  The
   // ground type argument is the lambda parameter's type, `@Nullable String`, even though the lower
-  // bound, `String`, is also accepted by the lambda's parameter and would accept the lambda's result.
+  // bound, `String`, is also accepted by the lambda's parameter and would accept the lambda's
+  // result.
 
   interface Factory<T extends @Nullable Object> {
     InvariantBox<T> make(T x);
