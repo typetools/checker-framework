@@ -1,0 +1,243 @@
+// An inner class that extends its enclosing class has two objects of the enclosing class's type:
+// `this` and the enclosing instance.  `@SideEffectsOnly` checking distinguishes them.
+
+import java.util.ArrayList;
+import java.util.List;
+import org.checkerframework.dataflow.qual.Pure;
+import org.checkerframework.dataflow.qual.SideEffectFree;
+import org.checkerframework.dataflow.qual.SideEffectsOnly;
+
+public class InheritsFromEnclosingSeonly {
+
+  static class Cell {
+    int val;
+
+    @SideEffectFree
+    Cell() {}
+  }
+
+  int counter;
+
+  Cell cell;
+
+  Cell[] cells = new Cell[1];
+
+  List<String> list = new ArrayList<>();
+
+  @SideEffectFree
+  InheritsFromEnclosingSeonly() {}
+
+  @SideEffectsOnly("this")
+  InheritsFromEnclosingSeonly(int i) {
+    counter = i;
+  }
+
+  @Pure
+  Cell getCell() {
+    return cell;
+  }
+
+  @SideEffectsOnly("#1")
+  static void bumpCell(Cell c) {
+    c.val++;
+  }
+
+  static class CellBumper {
+    @SideEffectsOnly("#1")
+    CellBumper(Cell c) {
+      c.val++;
+    }
+  }
+
+  @SideEffectsOnly("this")
+  void bumpOuter() {
+    counter++;
+  }
+
+  @Pure
+  Cell pick(InheritsFromEnclosingSeonly o) {
+    return o.cell;
+  }
+
+  class Inner extends InheritsFromEnclosingSeonly {
+    @SideEffectFree
+    Inner() {}
+
+    // `super(i)` modifies the object under construction, not the enclosing instance.
+    @SideEffectsOnly("this")
+    Inner(int i) {
+      super(i);
+    }
+
+    // `counter` is inherited, so it is a field of `this`, not of the enclosing instance.
+    @SideEffectsOnly("this")
+    void bumpInherited() {
+      counter++;
+      this.counter++;
+      super.counter++;
+    }
+
+    // An unqualified call to an inherited method is a call on `this`, not on the enclosing
+    // instance.
+    @SideEffectsOnly("this")
+    void callInherited() {
+      bumpOuter();
+      this.bumpOuter();
+    }
+
+    @SideEffectsOnly("InheritsFromEnclosingSeonly.this")
+    void callInheritedWithEnclosingInstancePermitted() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpOuter();
+      InheritsFromEnclosingSeonly.this.bumpOuter();
+    }
+
+    // A call on `super` is a call on `this`, not on the enclosing instance.
+    @SideEffectsOnly("this")
+    void callSuper() {
+      super.bumpOuter();
+    }
+
+    @SideEffectsOnly("InheritsFromEnclosingSeonly.this")
+    void callSuperWithEnclosingInstancePermitted() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      super.bumpOuter();
+    }
+
+    // `super.counter` in the annotation is a field of `this`, not of the enclosing instance.
+    @SideEffectsOnly("super.counter")
+    void bumpSuperCounter() {
+      counter++;
+      this.counter++;
+      super.counter++;
+    }
+
+    @SideEffectsOnly("super.counter")
+    void bumpEnclosingCounterWithSuperCounterPermitted() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      InheritsFromEnclosingSeonly.this.counter++;
+    }
+
+    @SideEffectsOnly("InheritsFromEnclosingSeonly.this.counter")
+    void bumpSuperCounterWithEnclosingCounterPermitted() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      super.counter++;
+    }
+
+    // A local variable that holds the enclosing instance does not hold `this`.
+    @SideEffectsOnly("this.counter")
+    void assignEnclosingCounterThroughAlias() {
+      InheritsFromEnclosingSeonly target = InheritsFromEnclosingSeonly.this;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      target.counter = 1;
+    }
+
+    @SideEffectsOnly("this.counter")
+    void assignCounterThroughAliasOfThis() {
+      InheritsFromEnclosingSeonly target = this;
+      target.counter = 1;
+    }
+
+    @SideEffectsOnly("this.pick(InheritsFromEnclosingSeonly.this)")
+    void pickEnclosingInstance() {
+      this.pick(InheritsFromEnclosingSeonly.this).val++;
+    }
+
+    @SideEffectsOnly("this.pick(InheritsFromEnclosingSeonly.this)")
+    void aliasOfPickEnclosingInstance() {
+      Cell a = this.pick(InheritsFromEnclosingSeonly.this);
+      a.val++;
+    }
+
+    @SideEffectsOnly("this.pick(InheritsFromEnclosingSeonly.this)")
+    void aliasOfPickThis() {
+      Cell a = this.pick(this);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      a.val++;
+    }
+
+    // `this.pick(this)` might be a different cell than the one that the annotation lists.
+    @SideEffectsOnly("this.pick(InheritsFromEnclosingSeonly.this)")
+    void pickThis() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.pick(this).val++;
+    }
+
+    // The enclosing instance is reached through `this`.
+    @SideEffectsOnly("this")
+    void bumpEnclosing() {
+      InheritsFromEnclosingSeonly.this.counter++;
+    }
+
+    @SideEffectsOnly("InheritsFromEnclosingSeonly.this")
+    void bumpThisPermittingEnclosing() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.counter++;
+    }
+
+    // An unqualified inherited field is a field of `this`, wherever it appears.
+    @SideEffectsOnly("this.list")
+    void inheritedFieldAsReceiver() {
+      list.add("x");
+      this.list.add("x");
+      super.list.add("x");
+      // :: error: (purity.incorrect.sideeffectsonly)
+      InheritsFromEnclosingSeonly.this.list.add("x");
+    }
+
+    @SideEffectsOnly("InheritsFromEnclosingSeonly.this.list")
+    void inheritedFieldAsReceiverPermittingEnclosing() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      list.add("x");
+      InheritsFromEnclosingSeonly.this.list.add("x");
+    }
+
+    @SideEffectsOnly("this.cell")
+    void inheritedFieldAsArgument() {
+      bumpCell(cell);
+      new CellBumper(cell);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpCell(InheritsFromEnclosingSeonly.this.cell);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      new CellBumper(InheritsFromEnclosingSeonly.this.cell);
+    }
+
+    @SideEffectsOnly("InheritsFromEnclosingSeonly.this.cell")
+    void inheritedFieldAsArgumentPermittingEnclosing() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpCell(cell);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      new CellBumper(cell);
+    }
+
+    @SideEffectsOnly("this.cells")
+    void elementOfInheritedFieldAsArgument() {
+      bumpCell(cells[0]);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpCell(InheritsFromEnclosingSeonly.this.cells[0]);
+    }
+
+    // An unqualified call to an inherited method is a call on `this`, wherever it appears.
+    @SideEffectsOnly("this.getCell()")
+    void inheritedCallAsArgument() {
+      bumpCell(getCell());
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpCell(InheritsFromEnclosingSeonly.this.getCell());
+    }
+
+    // This is a separate method because a store such as `getCell().val++` might change the result
+    // of
+    // another call to `getCell()`.
+    @SideEffectsOnly("this.getCell()")
+    void inheritedCallInAssignmentTarget() {
+      getCell().val++;
+    }
+
+    @SideEffectsOnly("this.pick(this)")
+    void inheritedCallWithArguments() {
+      bumpCell(pick(this));
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpCell(pick(InheritsFromEnclosingSeonly.this));
+    }
+  }
+}
