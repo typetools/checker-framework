@@ -53,6 +53,29 @@ public class ReceiverRefinementInCatch {
     }
   }
 
+  static class Counter {
+    int count;
+
+    @org.checkerframework.dataflow.qual.AssertMethod
+    @org.checkerframework.dataflow.qual.SideEffectsOnly("this.count")
+    void check(boolean b) {
+      count++;
+    }
+  }
+
+  @Nullable Counter counter;
+
+  // check() modifies only the counter's count, which cannot change the field `counter`.  So the
+  // receiver is non-null in a handler for AssertionError.
+  void assertMethodFailureHandlerDisjointEffects(boolean ok) {
+    try {
+      // :: error: (dereference.of.nullable)
+      counter.check(ok);
+    } catch (AssertionError e) {
+      counter.toString();
+    }
+  }
+
   static boolean isOk(@Nullable Object o) {
     return true;
   }

@@ -1,4 +1,6 @@
+import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.sql.SQLException;
 import java.util.Iterator;
 import java.util.List;
 
@@ -242,25 +244,26 @@ public class Test {
     try (CloseThrowsExceptionAndIOExceptionBoth r = resource) {}
   }
 
-  interface CloseThrowsRuntimeAndIllegalState1 extends AutoCloseable {
+  interface CloseThrowsIllegalArgumentAndNumberFormat1 extends AutoCloseable {
     @Override
-    void close() throws RuntimeException, IllegalStateException;
+    void close() throws IllegalArgumentException, NumberFormatException;
   }
 
-  interface CloseThrowsRuntimeAndIllegalState2 extends AutoCloseable {
+  interface CloseThrowsIllegalArgumentAndNumberFormat2 extends AutoCloseable {
     @Override
-    void close() throws RuntimeException, IllegalStateException;
+    void close() throws IllegalArgumentException, NumberFormatException;
   }
 
-  interface CloseThrowsRuntimeAndIllegalStateBoth
-      extends CloseThrowsRuntimeAndIllegalState1, CloseThrowsRuntimeAndIllegalState2 {}
+  interface CloseThrowsIllegalArgumentAndNumberFormatBoth
+      extends CloseThrowsIllegalArgumentAndNumberFormat1,
+          CloseThrowsIllegalArgumentAndNumberFormat2 {}
 
-  // The resource's type inherits two abstract close() methods that both throw RuntimeException and
-  // IllegalStateException.  Each of the two types labels an exceptional edge of the implicit
-  // close() call.
+  // The resource's type inherits two abstract close() methods that both throw
+  // IllegalArgumentException and its subtype NumberFormatException.  Each of the two types labels
+  // an exceptional edge of the implicit close() call.
   public void closeMergedWithUncheckedSubtypeLabels(
-      CloseThrowsRuntimeAndIllegalStateBoth resource) {
-    try (CloseThrowsRuntimeAndIllegalStateBoth r = resource) {}
+      CloseThrowsIllegalArgumentAndNumberFormatBoth resource) {
+    try (CloseThrowsIllegalArgumentAndNumberFormatBoth r = resource) {}
   }
 
   interface CloseThrowsIllegalStateOnly extends AutoCloseable {
@@ -460,6 +463,34 @@ public class Test {
       CloseThrowsStringTagged resource) throws IOException {
     try (CloseThrowsStringTagged r = resource) {
       this.<E>throwStringTagged();
+    }
+  }
+
+  interface CloseThrowsFileNotFound extends AutoCloseable {
+    @Override
+    void close() throws FileNotFoundException;
+  }
+
+  interface CloseThrowsSQLException extends AutoCloseable {
+    @Override
+    void close() throws SQLException;
+  }
+
+  public void throwFileNotFound() throws FileNotFoundException {}
+
+  // The close() method that runs overrides the close() method of both bounds, so it cannot throw a
+  // FileNotFoundException, which SQLException does not permit.  So the addSuppressed() call for
+  // that primary exception cannot throw IllegalArgumentException.
+  public void selfSuppressionIntersectionResource(Object resource) throws Exception {
+    try (var r = (CloseThrowsFileNotFound & CloseThrowsSQLException) resource) {
+      throwFileNotFound();
+    }
+  }
+
+  // The close() method that runs might throw a FileNotFoundException, which both bounds permit.
+  public void selfSuppressionIntersectionResourceMatching(Object resource) throws Exception {
+    try (var r = (CloseThrowsFileNotFound & CloseThrowsIOException) resource) {
+      throwFileNotFound();
     }
   }
 
