@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.function.Supplier;
 import org.checkerframework.checker.nonempty.qual.EnsuresNonEmpty;
 import org.checkerframework.checker.nonempty.qual.NonEmpty;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
@@ -325,6 +326,56 @@ public class SwitchGuardEmptiesSelector {
         // :: error: (argument)
         requireNonEmpty(last);
       }
+    }
+  }
+
+  @SideEffectFree
+  static boolean isNonEmpty(@NonEmpty List<?> l) {
+    return false;
+  }
+
+  @EnsuresNonEmpty("field")
+  boolean replaceField() {
+    field = new ArrayList<>();
+    field.add("");
+    return false;
+  }
+
+  // `replaceField()` replaces `field` and refines it.  Then `clearOnly(saved)` empties the original
+  // list, which `field` no longer refers to, so it does not unrefine `field`.
+  void replaceFieldThenSideEffectsOnlyAlias() {
+    List<String> saved;
+    switch (saved = field) {
+      case List<String> first when replaceField() || clearOnly(saved) || isNonEmpty(field) -> {}
+      case List<String> last -> {}
+    }
+  }
+
+  // A method call is not a stable alias of `saved`:  it might read mutable state that the guard
+  // changed.  So the guard's postcondition about `saved` does not refine `getStaticList()`.
+
+  static List<String> staticList = new ArrayList<>();
+
+  @Pure
+  static List<String> getStaticList() {
+    return staticList;
+  }
+
+  @SideEffectsOnly({"#1", "SwitchGuardEmptiesSelector.staticList"})
+  @EnsuresNonEmpty("#1")
+  static boolean ensureOnlyAndEmptyStaticList(List<String> l) {
+    staticList = new ArrayList<>();
+    l.add("");
+    return false;
+  }
+
+  void methodCallAssignmentSelector() {
+    List<String> saved;
+    switch (saved = getStaticList()) {
+      case List<String> first
+          // :: error: (argument)
+          when ensureOnlyAndEmptyStaticList(saved) || isNonEmpty(getStaticList()) -> {}
+      case List<String> last -> {}
     }
   }
 }
