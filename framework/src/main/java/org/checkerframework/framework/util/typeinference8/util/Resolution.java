@@ -893,9 +893,9 @@ public final class Resolution {
       // `lub` may return a type that shares its AnnotatedTypeMirror with one of `lowerBounds`,
       // which is still stored in a hash set of bounds.  Replacing annotations in place would
       // change that bound's hash code while it is in the set, so copy before mutating.  Only the
-      // primary annotations are changed below, or those of a type variable's lower bound, so the
-      // copy keeps the origin.  ProperType#applyInstantiations keeps both kinds of change when it
-      // rebuilds the type from its origin (see IgnoredAnnotations#copyPrimaryAnnotations).
+      // primary annotations are changed below, so the copy keeps the origin.
+      // ProperType#applyInstantiations keeps that change when it rebuilds the type from its origin
+      // (see IgnoredAnnotations#copyPrimaryAnnotations).
       lubProperType = lubProperType.copy();
       if (lubProperType.getAnnotatedType().getKind() != TypeKind.TYPEVAR) {
         // A proper lower bound's primary annotations say nothing about `variable`'s only in the
@@ -906,10 +906,10 @@ public final class Resolution {
                 lubAnnos, lubProperType.getAnnotatedType().getPrimaryAnnotations());
         lubProperType.getAnnotatedType().replaceAnnotations(newLubAnnos);
       } else {
-        // The result keeps ignoring annotations even if `lubAnnos` covers every hierarchy.  If it
-        // did not, inference would check it against the target type, and for `U local = m(u,
-        // null)` would reject `@Nullable U` even though `local` can hold null; see
-        // InferenceFactory#assignedToVariable.
+        // If `lubProperType` ignores annotations, then the result keeps ignoring them even if
+        // `lubAnnos` covers every hierarchy.  If it did not, inference would check it against the
+        // target type, and for `U local = m(u, null)` would reject `@Nullable U` even though
+        // `local` can hold null; see InferenceFactory#assignedToVariable.
         lubWithQualifiers((AnnotatedTypeVariable) lubProperType.getAnnotatedType(), lubAnnos, qh);
       }
     }

@@ -1,4 +1,5 @@
 import java.util.List;
+import java.util.Map;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
@@ -28,10 +29,6 @@ public class InferInvariantArrayComponent {
     throw new RuntimeException();
   }
 
-  static <W extends @Nullable Object> List<? extends W>[] wildcardArrOf(W w) {
-    throw new RuntimeException();
-  }
-
   static <U extends @Nullable Object> void sameComponent(U[] a, U b) {}
 
   static void test(
@@ -41,6 +38,7 @@ public class InferInvariantArrayComponent {
       List<@NonNull Object[]> nonNullArrs) {
     // T = @Nullable String.
     @Nullable Object[] a1 = arrOf(s);
+    // T = @NonNull String.
     @NonNull Object[] a2 = arrOf(s);
     // :: error: (assignment)
     @NonNull Object[] a3 = arrOf(ns);
@@ -57,6 +55,7 @@ public class InferInvariantArrayComponent {
     // :: error: (assignment)
     @NonNull String[] a2 = nullableArrOf(s);
     @NonNull String[] a3 = nonNullArrOf(s);
+    // Inference ignores the primary annotation of the use, so inference succeeds.
     // :: error: (assignment)
     @Nullable String[] a4 = nonNullArrOf(s);
   }
@@ -69,12 +68,16 @@ public class InferInvariantArrayComponent {
     @NonNull String[][] a3 = arr2Of(ns);
   }
 
-  // The qualifier that must match is that of a wildcard bound within the component type.
-  static void wildcardBound(@NonNull String s, @Nullable String ns) {
-    List<? extends @Nullable String>[] a1 = wildcardArrOf(s);
-    List<? extends @NonNull String>[] a2 = wildcardArrOf(s);
+  static <V extends @Nullable Object> Map<@Nullable String, V>[] mapArrOf(V v) {
+    throw new RuntimeException();
+  }
+
+  // The qualifiers that differ are those of a type argument that contains no inference variable, so
+  // inference succeeds and the type-checker reports the mismatch.
+  static void concreteTypeArgument() {
+    Map<@Nullable String, String>[] a1 = mapArrOf("x");
     // :: error: (assignment)
-    List<? extends @NonNull String>[] a3 = wildcardArrOf(ns);
+    Map<@NonNull String, String>[] a2 = mapArrOf("x");
   }
 
   // The argument's component type is a type variable without a primary annotation.  No U is valid:
@@ -83,5 +86,35 @@ public class InferInvariantArrayComponent {
     sameComponent(es, e);
     // :: error: (type.arguments.not.inferred)
     sameComponent(es, ne);
+  }
+
+  // The variable is the component type of the supertype.
+  static void variableInSupertype(@NonNull String[] arr, @NonNull String s, @Nullable String ns) {
+    sameComponent(arr, s);
+    // :: error: (type.arguments.not.inferred)
+    sameComponent(arr, ns);
+  }
+
+  static <Q extends @Nullable Object> void nullableLists(@Nullable List<Q>[] a, Q q) {}
+
+  static <Q extends @Nullable Object> void nonNullLists(@NonNull List<Q>[] a, Q q) {}
+
+  static <K extends @Nullable Object> void nullableValues(Map<K, @Nullable String>[] a) {}
+
+  // The qualifiers that differ are not those of an inference variable.  Inference succeeds, so the
+  // type-checker reports the mismatch and also checks the other arguments.
+  static void concreteQualifiers(
+      @NonNull List<String>[] arr,
+      @Nullable List<String>[] narr,
+      Map<String, @NonNull String>[] maps,
+      @Nullable Object o) {
+    // :: error: (argument)
+    nullableLists(arr, "x");
+    // :: error: (argument)
+    nullableValues(maps);
+    // :: error: (argument) :: error: (dereference.of.nullable)
+    nullableLists(arr, o.toString());
+    // :: error: (argument)
+    nonNullLists(narr, "x");
   }
 }
