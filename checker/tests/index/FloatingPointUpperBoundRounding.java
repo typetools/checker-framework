@@ -254,6 +254,16 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  // Casting `s` to `float` is exact, so `f` and `d` keep the bound of `s`.
+  void castShortToFloat(int[] a, @LTLengthOf("#1") short s, @LTLengthOf("#1") char c) {
+    float f = (float) s;
+    @LTLengthOf("a") float useF = f;
+    double d = (float) s;
+    @LTLengthOf("a") double useD = d;
+    double e = (float) c;
+    @LTLengthOf("a") double useE = e;
+  }
+
   // `limit > i` does not imply `limit >= i + 1` if `limit` is fractional.  If `n` is 9, `limit` is
   // 9.5, `i` is 9, and `a.length` is 10, then `limit > i` is true, but `i + 1` is not less than
   // `a.length`.
