@@ -430,6 +430,22 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  void sideEffectsOnlyAssignmentSelectorRhsLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when clearOnly(xs) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
   // `ensure(xs)` refines `xs`, and then `clearOnly(saved)` empties the list and unrefines `saved`
   // but not its alias `xs`.  The stale refinement of `xs` must not refine the binding variable.
   void sideEffectsOnlyAliasAfterPostconditionLastCase(List<String> xs) {
@@ -445,13 +461,47 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // The same, but the two calls are in the guards of different cases.
+  void ensureThenSideEffectsOnlyInLaterCaseAssignmentSelectorLastCase(List<String> xs) {
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when ensure(xs) -> {}
+      case List<String> second when clearOnly(saved) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
   // `clearOnly(saved)` empties the list, and then `ensure(xs)` makes it non-empty again.
   void postconditionAfterSideEffectsOnlyAliasLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
     List<String> saved;
     switch (saved = xs) {
       case List<String> first when clearOnly(saved) || ensure(xs) -> {}
       case List<String> last -> {
         requireNonEmpty(xs);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The guard changes only `xs`, so it does not unrefine the switch temporary variable.  It
+  // unrefines both parts of the selector, and its postcondition refines `xs`.  That fresh
+  // refinement also applies to the alias `saved`, so it refines the binding variable.
+  void sideEffectsOnlyPostconditionAssignmentSelectorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when ensureOnly(xs) -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(saved);
         requireNonEmpty(last);
       }
     }
