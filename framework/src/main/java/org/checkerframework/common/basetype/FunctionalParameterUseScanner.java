@@ -6,6 +6,7 @@ import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.InstanceOfTree;
+import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
@@ -69,10 +70,11 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
    * {@link #parameter} itself. Such a context, such as the expression of a return statement, does
    * not call the functional method of {@link #parameter}.
    *
-   * <p>If {@code tree} is a conditional expression, possibly in parentheses, then its condition is
-   * scanned, and each of its result expressions is treated in the same way as {@code tree}: the
-   * value of the conditional expression is one of them, so the context uses it only as a reference
-   * too. For example, {@code return enabled ? f : null;} does not call {@code f}.
+   * <p>If {@code tree} is a conditional expression, possibly in parentheses or reference casts,
+   * then its condition is scanned, and each of its result expressions is treated in the same way as
+   * {@code tree}: the value of the conditional expression is one of them, so the context uses it
+   * only as a reference too. For example, neither {@code return enabled ? f : null;} nor {@code
+   * return (Object) (enabled ? f : null);} calls {@code f}.
    *
    * <p>The body might not have been attributed yet; see {@link #visitIdentifier}. In such a body,
    * {@code tree} is treated as {@link #parameter} if it is an identifier with the same name,
@@ -86,7 +88,8 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
     if (tree == null) {
       return;
     }
-    if (TreeUtils.withoutParens(tree) instanceof ConditionalExpressionTree conditional) {
+    if (TreeUtils.withoutParensOrReferenceCasts(tree)
+        instanceof ConditionalExpressionTree conditional) {
       scan(conditional.getCondition(), null);
       scanUnlessParameter(conditional.getTrueExpression());
       scanUnlessParameter(conditional.getFalseExpression());
@@ -172,6 +175,22 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
   public Void visitReturn(ReturnTree tree, Void p) {
     scanUnlessParameter(tree.getExpression());
     return null;
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>The body of an expression lambda, such as {@code () -> f}, is the value that the lambda
+   * returns, so it is treated like the expression of a return statement.
+   */
+  @Override
+  public Void visitLambdaExpression(LambdaExpressionTree tree, Void p) {
+    if (tree.getBodyKind() == LambdaExpressionTree.BodyKind.EXPRESSION) {
+      scan(tree.getParameters(), p);
+      scanUnlessParameter((ExpressionTree) tree.getBody());
+      return null;
+    }
+    return super.visitLambdaExpression(tree, p);
   }
 
   @Override
