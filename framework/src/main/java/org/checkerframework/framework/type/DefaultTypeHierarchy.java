@@ -125,6 +125,11 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
         TreeUtils.getMethod(Covariant.class, "value", 0, checker.getProcessingEnvironment());
   }
 
+  @Override
+  public boolean hasInvariantArrayComponents() {
+    return invariantArrayComponents;
+  }
+
   /**
    * Creates the equality comparer.
    *
