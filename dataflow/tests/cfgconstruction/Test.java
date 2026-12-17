@@ -219,6 +219,20 @@ public class Test {
     for (int x : iterable) {}
   }
 
+  @SuppressWarnings("rawtypes")
+  abstract static class RawIntegerSerializableIterable<E extends Integer & java.io.Serializable>
+      implements Iterable<E> {
+    @Override
+    public abstract Iterator iterator();
+  }
+
+  // The same as enhancedForUnboxingRawIterator, but the upper bound of the capture of the wildcard
+  // is the intersection type `Integer & Serializable`, not the wildcard's bound Number.
+  public void enhancedForUnboxingRawIteratorIntersectionBound(
+      RawIntegerSerializableIterable<? extends Number> iterable) {
+    for (int x : iterable) {}
+  }
+
   abstract static class NumberIterable<E extends Number> implements Iterable<E> {}
 
   // The element type is a wildcard with a lower bound.  Integer is not an upper bound of the
