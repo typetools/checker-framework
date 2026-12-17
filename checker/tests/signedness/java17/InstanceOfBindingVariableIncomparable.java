@@ -16,7 +16,7 @@ public class InstanceOfBindingVariableIncomparable {
     }
   }
 
-  void integer(@Signed Integer o) {
+  void number(@Signed Number o) {
     // :: warning: [instanceof.pattern.unsafe]
     if (o instanceof @Unsigned Integer s) {
       // :: error: [assignment]
