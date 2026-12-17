@@ -2413,7 +2413,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * description of each of them includes its parameter types, as in " (required by
    * Callback.run(String), Callback.run(Plain))". If those descriptions are still the same, because
    * distinct parameter types have the same simple name, then they use qualified names, as in
-   * "Callback.run(a.X)".
+   * "Callback.run(a.X)". If those descriptions are still the same, because distinct declaring
+   * types have the same simple name, then they also qualify the declaring type, as in
+   * "a.Callback.run(java.lang.String)".
    *
    * @param violation a purity property that the checked code was required to have, but does not
    * @param requirements methods whose purity annotations require purity properties, each with its
@@ -2440,17 +2442,49 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             i, descriptions.get(i) + parameterTypes(requiringMethods.get(i), false));
       }
     }
-    StringJoiner methods = new StringJoiner(", ", " (required by ", ")");
-    methods.setEmptyValue("");
+    List<String> withQualifiedParamTypes = new ArrayList<>(withSimpleParamTypes);
     for (int i = 0; i < withSimpleParamTypes.size(); i++) {
-      String description = withSimpleParamTypes.get(i);
       if (!isUnique(withSimpleParamTypes, i)) {
         // Distinct types can have the same simple name, as `a.X` and `b.X` do.
-        description = descriptions.get(i) + parameterTypes(requiringMethods.get(i), true);
+        withQualifiedParamTypes.set(
+            i, descriptions.get(i) + parameterTypes(requiringMethods.get(i), true));
+      }
+    }
+    StringJoiner methods = new StringJoiner(", ", " (required by ", ")");
+    methods.setEmptyValue("");
+    for (int i = 0; i < withQualifiedParamTypes.size(); i++) {
+      String description = withQualifiedParamTypes.get(i);
+      if (!isUnique(withQualifiedParamTypes, i)) {
+        // Distinct declaring types can have the same simple name, as `a.Callback` and
+        // `b.Callback` do.
+        ExecutableElement method = requiringMethods.get(i);
+        description = qualifiedDescription(method) + parameterTypes(method, true);
       }
       methods.add(description);
     }
     return methods.toString();
+  }
+
+  /**
+   * Returns a description of {@code method} like {@link ElementUtils#getSimpleDescription}, but
+   * with the qualified name of its declaring class or interface, as in "a.Callback.apply".
+   *
+   * @param method a method or constructor
+   * @return a description of {@code method} that uses the qualified name of its declaring type
+   */
+  private static String qualifiedDescription(ExecutableElement method) {
+    TypeElement enclosing = (TypeElement) method.getEnclosingElement();
+    Name qualifiedTypeName = enclosing.getQualifiedName();
+    if (qualifiedTypeName.isEmpty()) {
+      // An anonymous class has no qualified name.
+      return ElementUtils.getSimpleDescription(method).toString();
+    }
+    Name methodName = method.getSimpleName();
+    return switch (methodName.toString()) {
+      case "<init>" -> qualifiedTypeName + " constructor";
+      case "<clinit>" -> "class initializer for " + qualifiedTypeName;
+      default -> qualifiedTypeName + "." + methodName;
+    };
   }
 
   /**
@@ -3888,16 +3922,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * depends on a type variable of {@code method}'s class. Such a parameter's type is a type
    * variable of the class, or a type variable of {@code method} whose upper bound is, directly or
    * through other type variables, a type variable of the class. A type variable of the class whose
-   * bound is a final class that does not hold code, as in {@code T extends String}, does not count,
-   * because an overrider can specialize it only to that class. It is also true where {@code method}
-   * has a parameter whose type is a type variable of {@code method} whose upper bound is, directly
-   * or through other type variables, an intersection type whose erasure is a functional-interface
-   * type that holds code (see {@link PurityChecker#functionalMethodOfType}), as in {@code <T
-   * extends Callback & Extra> int run(T f)}: an overrider can take the erasure of the bound, as in
-   * {@code int run(Callback f)}. An intersection type whose erasure is a class, as in {@code <T
-   * extends Number & Comparable<T>> int put(T n)}, does not count, because an overrider's parameter
-   * of type {@code Number} does not hold code. An overrider's other parameter types are the same as
-   * {@code method}'s.
+   * bound's erasure is a class other than {@code Object}, as in {@code T extends Number}, does not
+   * count, because an overrider can specialize it only to a subclass, which is not a functional
+   * interface. It is also true where {@code method} has a parameter whose type is a type variable
+   * of {@code method} whose upper bound is, directly or through other type variables, an
+   * intersection type whose erasure is a functional-interface type that holds code (see {@link
+   * PurityChecker#functionalMethodOfType}), as in {@code <T extends Callback & Extra> int run(T
+   * f)}: an overrider can take the erasure of the bound, as in {@code int run(Callback f)}. An
+   * intersection type whose erasure is a class, as in {@code <T extends Number & Comparable<T>> int
+   * put(T n)}, does not count, because an overrider's parameter of type {@code Number} does not
+   * hold code. An overrider's other parameter types are the same as {@code method}'s.
    *
    * @param method a method
    * @return true if {@code method} can be overridden and has a parameter whose type is, or is
@@ -3916,7 +3950,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       TypeMirror type = param.asType();
       while (type instanceof TypeVariable typeVar) {
         if (!(typeVar.asElement().getEnclosingElement() instanceof ExecutableElement)
-            && !hasFinalNonFunctionalBound(typeVar)) {
+            && !hasNonObjectClassBound(typeVar)) {
           // A type variable of a class, which an overrider can specialize to a functional type.
           return true;
         }
@@ -3938,27 +3972,30 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns true if the upper bound of {@code typeVar}, after following any type variables, is a
-   * final class that does not hold code (see {@link PurityChecker#functionalMethodOfType}), as for
-   * {@code T extends String}. Then {@code typeVar} can stand only for that class, so an overrider
-   * that specializes {@code typeVar} cannot have a functional-interface parameter in its place.
+   * Returns true if the erasure of the upper bound of {@code typeVar}, after following any type
+   * variables, is a class other than {@code Object}, as for {@code T extends Number} or {@code T
+   * extends Number & Runnable}. Then {@code typeVar} can stand only for a subclass of that class,
+   * which is not a functional interface, so an overrider that specializes {@code typeVar} cannot
+   * have a functional-interface parameter in its place. A bound of {@code Object} or of an
+   * interface, by contrast, permits a specialization such as {@code Runnable}.
    *
    * @param typeVar a type variable
-   * @return true if the upper bound of {@code typeVar} is a final class that does not hold code
+   * @return true if the erasure of the upper bound of {@code typeVar} is a class other than {@code
+   *     Object}
    */
-  private boolean hasFinalNonFunctionalBound(TypeVariable typeVar) {
+  private boolean hasNonObjectClassBound(TypeVariable typeVar) {
     TypeMirror bound = typeVar.getUpperBound();
     while (bound instanceof TypeVariable boundVar) {
       bound = boundVar.getUpperBound();
     }
-    if (bound.getKind() != TypeKind.DECLARED) {
+    // The erasure of an intersection type is its first bound, which is its class if it has one.
+    TypeMirror erasure = types.erasure(bound);
+    if (erasure.getKind() != TypeKind.DECLARED) {
       return false;
     }
-    Element boundElement = ((DeclaredType) bound).asElement();
-    return boundElement.getModifiers().contains(Modifier.FINAL)
-        && PurityChecker.functionalMethodOfType(
-                types.erasure(bound), atypeFactory.getProcessingEnv())
-            == null;
+    Element boundElement = ((DeclaredType) erasure).asElement();
+    return boundElement.getKind().isClass()
+        && !ElementUtils.isObject((TypeElement) boundElement);
   }
 
   @Override
