@@ -865,10 +865,13 @@ public class MustCallConsistencyAnalyzer {
    * <p>Viewpoint adaptation replaces every {@code this} reference in a target with the receiver of
    * the invocation, even a qualified {@code Outer.this} that denotes an enclosing object of the
    * receiver rather than the receiver itself. When the receiver is a (possibly implicit or
-   * qualified) {@code this} or {@code super}, the receiver is the object that the code around the
-   * invocation runs on or one of its enclosing objects, so a qualified {@code Outer.this} target
-   * denotes the same object at the invocation as at the declaration of the invoked method. This
-   * method retains such a target unadapted, so that it is not mistaken for the receiver. For
+   * qualified) {@code this} whose class declares the invoked method, the receiver is the object
+   * that the code around the invocation runs on or one of its enclosing objects, so a qualified
+   * {@code Outer.this} target denotes the same object at the invocation as at the declaration of
+   * the invoked method. This method retains such a target unadapted, so that it is not mistaken for
+   * the receiver. It adapts the targets of an inherited method, such as one that the receiver
+   * {@code super} invokes, because a qualified superclass constructor invocation such as {@code
+   * other.super()} can give the superclass a different enclosing object than the subclass. For
    * example, an initializer of an anonymous class does not construct the {@code Outer.this} that a
    * method of the anonymous class resets, unless the anonymous class is instantiated during the
    * construction of that object.
@@ -882,11 +885,17 @@ public class MustCallConsistencyAnalyzer {
         CreatesMustCallForToJavaExpression.getCreatesMustCallForExpressionsAtInvocation(
             node, cmAtf, cmAtf);
     JavaExpression receiver = JavaExpression.fromNode(node.getTarget().getReceiver());
-    if (!(receiver instanceof ThisReference || receiver instanceof SuperReference)) {
+    if (!(receiver instanceof ThisReference)) {
       return adaptedTargets;
     }
     ExecutableElement method = node.getTarget().getMethod();
     TypeElement declaringClass = ElementUtils.enclosingTypeElement(method);
+    if (!Objects.equals(TypesUtils.getTypeElement(receiver.getType()), declaringClass)) {
+      // The method is inherited.  The enclosing objects of the receiver can differ from those of
+      // the part of the receiver that the declaring class constructs, as for a subclass whose
+      // constructor invokes `other.super()`.
+      return adaptedTargets;
+    }
     MustCallAnnotatedTypeFactory mcAtf = cmAtf.getTypeFactoryOfSubchecker(MustCallChecker.class);
     List<JavaExpression> result = new ArrayList<>(adaptedTargets.size());
     for (String targetString :

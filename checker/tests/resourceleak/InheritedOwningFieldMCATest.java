@@ -35,11 +35,13 @@ class InheritedOwningFieldMCATest {
     @MustCallAlias
     // :: error: mustcallalias.out.of.scope
     Sub(@MustCallAlias Foo g) {
-      if (this.f1 == null) {
-        this.f1 = g;
-      } else {
-        g.a();
+      // The check avoids a required.method.not.called error for an overwritten value of f1.  The
+      // checker ignores the thrown RuntimeException, so the diagnostic below comes only from the
+      // assignment.
+      if (this.f1 != null) {
+        throw new RuntimeException();
       }
+      this.f1 = g;
     }
 
     @EnsuresCalledMethods(value = "this.f2", methods = "a")
