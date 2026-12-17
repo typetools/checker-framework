@@ -335,8 +335,10 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
     ParameterizedTypeTree typeArgTree = p.typeTree();
     type = p.type();
 
+    boolean typeArgTreeIsWithin = false;
     if (typeArgTree == null) {
       typeArgTree = parameterizedTypeTreeWithin(type, tree);
+      typeArgTreeIsWithin = typeArgTree != null;
     }
 
     scanOtherDeclaredPrefix(type, tree);
@@ -363,9 +365,19 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
 
     visitParameterizedType(type, typeArgTree);
 
+    // Validate the enclosing type, such as `@Tainted Outer<String>` in the return type
+    // `@Tainted Outer<String>.Inner<Integer>[]`.  The scan of the type arguments below does not
+    // reach the enclosing type.
     ExpressionTree prefixTree = enclosingTypeTree(type, typeArgTree);
     if (prefixTree != null) {
       scanEnclosingType(type, prefixTree);
+    } else {
+      // No tree writes the enclosing type, because it is implicit, as in `Inner<Integer>[]`, or
+      // because the prefix is some other type, as when `Inner` is inherited.
+      AnnotatedDeclaredType enclosingType = type.getEnclosingType();
+      if (typeArgTreeIsWithin && enclosingType != null) {
+        scan(enclosingType, tree);
+      }
     }
 
     /*
