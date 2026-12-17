@@ -9,6 +9,7 @@
 import org.checkerframework.checker.index.qual.IndexFor;
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
+import org.checkerframework.checker.index.qual.LTOMLengthOf;
 import org.checkerframework.checker.index.qual.LessThan;
 import org.checkerframework.checker.index.qual.NegativeIndexFor;
 import org.checkerframework.checker.index.qual.NonNegative;
@@ -974,11 +975,69 @@ public class Reassignment {
   }
 
   // `c` might not have the same length as `a`.  Both the Search Index Checker and the Upper Bound
-  // Checker report the error.
+  // Checker report the error.  The test harness compares sets of diagnostics, so one expectation
+  // matches both; `notSameLenSearchIndexOnly` checks the Search Index Checker's error separately.
   void notSameLenSearchIndex(@SearchIndexFor("#2") int i, int[] a, int[] c) {
     // :: error: [reassignment.invalidates.type]
-    // :: error: [reassignment.invalidates.type]
     a = c;
+  }
+
+  // The refinement `i < c.length` lets the Upper Bound Checker accept `a = c`, so only the Search
+  // Index Checker reports the error.
+  void notSameLenSearchIndexOnly(@SearchIndexFor("#2") int i, int[] a, int[] c) {
+    if (i < c.length) {
+      // :: error: [reassignment.invalidates.type]
+      a = c;
+    }
+  }
+
+  // `b` has the length of `c`, which has the length of `a`, so `d` still has the same length as
+  // `a` after `a = b`.
+  void sameLenChain(
+      int[] a, int @SameLen("#1") [] c, int @SameLen("#2") [] b, int @SameLen("#1") [] d) {
+    a = b;
+  }
+
+  // The declared type of `a`, rather than that of `b`, states that they have the same length.
+  void sameLenDeclaredOnReassignedArray(@IndexFor("#2") int i, int @SameLen("#3") [] a, int[] b) {
+    a = b;
+  }
+
+  // The declared component type of `rows` states that `rows[0]` has the same length as `c`, which
+  // has the same length as `a`.
+  void sameLenArrayElement(
+      @IndexFor("#2") int i,
+      int[] a,
+      int @SameLen("#2") [] c,
+      int @MinLen(1) [] @SameLen("#3") [] rows) {
+    a = rows[0];
+  }
+
+  // The refined type of `i` is a literal, but its declared type is still an index for `a`.
+  void sameLenLiteralRefinement(int @MinLen(1) [] a, int @SameLen("#1") [] b) {
+    @IndexFor("a") int i = 0;
+    a = b;
+  }
+
+  // The bound of `i` for `a` is stronger than required, and `b` has the same length as `a`.
+  void sameLenStrongerOffset(
+      int[] a, int @SameLen("#1") [] b, @LTOMLengthOf("#1") int j) {
+    @LTLengthOf("a") int i = j;
+    a = b;
+  }
+
+  // After `a = b`, `i + x < b.length` follows from the bound for `a`, and `i + y < b.length` is
+  // already a bound for `b`.
+  void sameLenDifferentOffsets(
+      int[] a,
+      int @SameLen("#1") [] b,
+      @LTLengthOf(
+              value = {"#1", "#2"},
+              offset = {"#4", "#5"})
+          int i,
+      int x,
+      int y) {
+    a = b;
   }
 
   static final int ONE = 1;

@@ -3,12 +3,14 @@ package org.checkerframework.checker.index.searchindex;
 import com.sun.source.tree.ExpressionTree;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.VariableElement;
 import org.checkerframework.checker.index.qual.NegativeIndexFor;
 import org.checkerframework.checker.index.qual.SearchIndexFor;
 import org.checkerframework.checker.index.samelen.SameLenAnnotatedTypeFactory;
 import org.checkerframework.checker.index.samelen.SameLenChecker;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -30,7 +32,8 @@ public class SearchIndexVisitor extends BaseTypeVisitor<SearchIndexAnnotatedType
    *
    * <p>Also permits the reassignment if each sequence {@code b} in the primary annotation of {@code
    * requiredType} is in the primary annotation of {@code currentType} or has the same length as one
-   * of its sequences before the reassignment. For example, if {@code i} is
+   * of its sequences before the reassignment, possibly through a chain of {@code @SameLen} facts
+   * (see {@link SameLenAnnotatedTypeFactory#getSameLenClosure}). For example, if {@code i} is
    * {@code @SearchIndexFor("a")} and {@code b} is {@code @SameLen("a")}, then after {@code a = b},
    * {@code i} is still {@code @SearchIndexFor("a")}. This relaxation applies only to the primary
    * annotation; the rest of the type must satisfy the default check.
@@ -62,13 +65,19 @@ public class SearchIndexVisitor extends BaseTypeVisitor<SearchIndexAnnotatedType
     SameLenAnnotatedTypeFactory sameLenFactory =
         atypeFactory.getTypeFactoryOfSubchecker(SameLenChecker.class);
     List<String> currentSequences = atypeFactory.getValueElement(currentAnno);
+    @Nullable Set<String> currentClosure = null;
     for (String required : atypeFactory.getValueElement(requiredAnno)) {
       if (currentSequences.contains(required)) {
         continue;
       }
-      List<String> sameLens =
-          sameLenFactory.getSameLensFromString(required, reassignmentTree, getCurrentPath());
-      if (Collections.disjoint(sameLens, currentSequences)) {
+      if (currentClosure == null) {
+        currentClosure =
+            sameLenFactory.getSameLenClosure(currentSequences, reassignmentTree, getCurrentPath());
+      }
+      Set<String> requiredClosure =
+          sameLenFactory.getSameLenClosure(
+              Collections.singletonList(required), reassignmentTree, getCurrentPath());
+      if (Collections.disjoint(requiredClosure, currentClosure)) {
         return false;
       }
     }

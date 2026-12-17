@@ -3,7 +3,7 @@ package org.checkerframework.checker.index.samelen;
 import com.sun.source.tree.ExpressionTree;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.List;
+import java.util.Set;
 import java.util.TreeSet;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.VariableElement;
@@ -12,6 +12,7 @@ import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
 import org.checkerframework.checker.index.IndexUtil;
 import org.checkerframework.checker.index.qual.PolySameLen;
 import org.checkerframework.checker.index.qual.SameLen;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
 import org.checkerframework.dataflow.expression.JavaExpression;
@@ -73,8 +74,9 @@ public class SameLenVisitor extends BaseTypeVisitor<SameLenAnnotatedTypeFactory>
    *
    * <p>Also permits the reassignment if each sequence {@code r} in the {@code @SameLen} annotation
    * of {@code requiredType} is {@code variable} itself, is in the {@code @SameLen} annotation of
-   * {@code currentType}, or has the same length as one of those sequences before the reassignment.
-   * For example, if {@code b} is {@code @SameLen("a")} and {@code c} is {@code @SameLen("a")}, then
+   * {@code currentType}, or has the same length as one of those sequences before the reassignment,
+   * possibly through a chain of {@code @SameLen} facts (see {@link
+   * SameLenAnnotatedTypeFactory#getSameLenClosure}). For example, if {@code b} is {@code @SameLen("a")} and {@code c} is {@code @SameLen("a")}, then
    * after {@code a = c}, {@code b} is still {@code @SameLen("a")}. This relaxation applies only to
    * the primary annotation; the rest of the type, such as annotations on array components, must
    * satisfy the default check.
@@ -100,15 +102,21 @@ public class SameLenVisitor extends BaseTypeVisitor<SameLenAnnotatedTypeFactory>
           AnnotationUtils.getElementValueArray(
               currentAnno, atypeFactory.sameLenValueElement, String.class));
     }
+    @Nullable Set<String> currentClosure = null;
     for (String required :
         AnnotationUtils.getElementValueArray(
             requiredAnno, atypeFactory.sameLenValueElement, String.class)) {
       if (sameLens.contains(required)) {
         continue;
       }
-      List<String> requiredSameLens =
-          atypeFactory.getSameLensFromString(required, reassignmentTree, getCurrentPath());
-      if (Collections.disjoint(requiredSameLens, sameLens)) {
+      if (currentClosure == null) {
+        currentClosure =
+            atypeFactory.getSameLenClosure(sameLens, reassignmentTree, getCurrentPath());
+      }
+      Set<String> requiredClosure =
+          atypeFactory.getSameLenClosure(
+              Collections.singletonList(required), reassignmentTree, getCurrentPath());
+      if (Collections.disjoint(requiredClosure, currentClosure)) {
         return false;
       }
     }

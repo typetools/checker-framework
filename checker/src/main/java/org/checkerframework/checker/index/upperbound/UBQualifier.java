@@ -8,7 +8,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Function;
+import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
@@ -1283,34 +1283,60 @@ public abstract class UBQualifier {
     }
 
     /**
-     * Returns true if this qualifier implies {@code other} when each sequence of {@code other} can
-     * be replaced by a sequence that has the same length. For example, if {@code b} has the same
+     * Returns true if this qualifier implies {@code other} when the sequences of {@code other} can
+     * be replaced by sequences that have the same length. For example, if {@code b} has the same
      * length as {@code a}, then {@code @LTLengthOf("a")} implies {@code @LTLengthOf("b")}.
      *
+     * <p>Each sequence-offset pair of {@code other} is proved separately: some sequence of this
+     * qualifier that is {@code other}'s sequence or has the same length as it must have an offset
+     * that is greater than or equal to {@code other}'s offset. Different pairs can be proved by
+     * different sequences.
+     *
      * @param other a qualifier
-     * @param sameLens returns the sequences that have the same length as a sequence of {@code
-     *     other}, such as "a" for "b"
+     * @param haveSameLength returns true if its two arguments, a sequence of {@code other} and a
+     *     sequence of this qualifier, have the same length
      * @return true if this qualifier implies {@code other}, up to sequences that have the same
      *     length
      */
     public boolean impliesUpToSameLen(
-        LessThanLengthOf other, Function<String, List<String>> sameLens) {
-      for (String sequence : other.map.keySet()) {
-        if (other.isValidReplacement(sequence, sequence, this)) {
-          continue;
-        }
-        boolean found = false;
-        for (String sameLenSequence : sameLens.apply(sequence)) {
-          if (other.isValidReplacement(sequence, sameLenSequence, this)) {
-            found = true;
-            break;
+        LessThanLengthOf other, BiPredicate<String, String> haveSameLength) {
+      for (Map.Entry<String, Set<OffsetEquation>> otherEntry : other.map.entrySet()) {
+        String otherSequence = otherEntry.getKey();
+        for (OffsetEquation otherOffset : otherEntry.getValue()) {
+          Set<OffsetEquation> sameSequenceOffsets = map.get(otherSequence);
+          if (sameSequenceOffsets != null && hasOffsetAtLeast(sameSequenceOffsets, otherOffset)) {
+            continue;
           }
-        }
-        if (!found) {
-          return false;
+          boolean found = false;
+          for (Map.Entry<String, Set<OffsetEquation>> entry : map.entrySet()) {
+            if (hasOffsetAtLeast(entry.getValue(), otherOffset)
+                && haveSameLength.test(otherSequence, entry.getKey())) {
+              found = true;
+              break;
+            }
+          }
+          if (!found) {
+            return false;
+          }
         }
       }
       return true;
+    }
+
+    /**
+     * Returns true if one of {@code offsets} is greater than or equal to {@code offset}.
+     *
+     * @param offsets a set of offsets
+     * @param offset an offset
+     * @return true if one of {@code offsets} is greater than or equal to {@code offset}
+     */
+    private static boolean hasOffsetAtLeast(Set<OffsetEquation> offsets, OffsetEquation offset) {
+      for (OffsetEquation candidate : offsets) {
+        if (offset.lessThanOrEqual(candidate)) {
+          return true;
+        }
+      }
+      return false;
     }
 
     @Override

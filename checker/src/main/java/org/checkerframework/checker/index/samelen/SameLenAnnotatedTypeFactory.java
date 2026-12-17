@@ -1,18 +1,25 @@
 package org.checkerframework.checker.index.samelen;
 
+import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import java.lang.annotation.Annotation;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.BiPredicate;
+import java.util.function.Function;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.util.Elements;
@@ -366,6 +373,86 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       return Collections.emptyList();
     }
     return AnnotationUtils.getElementValueArray(sameLenAnno, sameLenValueElement, String.class);
+  }
+
+  /**
+   * The maximum number of sequences that {@link #getSameLenClosure} examines. It bounds the work
+   * for long chains of equal-length facts.
+   */
+  private static final int MAX_SAME_LEN_CLOSURE_SIZE = 100;
+
+  /**
+   * Returns {@code sequences} and the sequences that have the same length as one of them before the
+   * reassignment {@code reassignmentTree}, following chains of {@code @SameLen} facts. For example,
+   * if {@code b} is {@code @SameLen("c")} and {@code c} is {@code @SameLen("a")}, then the result
+   * for {@code b} contains {@code a}.
+   *
+   * <p>If {@code reassignmentTree} is a simple assignment, the facts about its right-hand side come
+   * from the right-hand side's type as well as from the store. That matters for an expression, such
+   * as the array access {@code rows[0]}, whose declared type the store does not hold.
+   *
+   * @param sequences Java expressions for sequences
+   * @param reassignmentTree a reassignment
+   * @param currentPath the path to {@code reassignmentTree}
+   * @return {@code sequences} and the sequences that are known to have the same length as one of
+   *     them
+   */
+  public Set<String> getSameLenClosure(
+      Collection<String> sequences, ExpressionTree reassignmentTree, TreePath currentPath) {
+    @Nullable ExpressionTree rhs =
+        reassignmentTree instanceof AssignmentTree assignment ? assignment.getExpression() : null;
+    @Nullable String rhsString = null;
+    if (rhs != null) {
+      JavaExpression rhsExpr = JavaExpression.fromTree(rhs);
+      if (mayAppearInSameLen(rhsExpr)) {
+        rhsString = rhsExpr.toString();
+      }
+    }
+    Set<String> result = new LinkedHashSet<>(sequences);
+    ArrayDeque<String> worklist = new ArrayDeque<>(sequences);
+    while (!worklist.isEmpty() && result.size() < MAX_SAME_LEN_CLOSURE_SIZE) {
+      String sequence = worklist.remove();
+      List<String> sameLens = getSameLensFromString(sequence, reassignmentTree, currentPath);
+      if (rhs != null && sequence.equals(rhsString)) {
+        AnnotationMirror rhsAnno = getAnnotatedType(rhs).getPrimaryAnnotation(SameLen.class);
+        if (rhsAnno != null) {
+          sameLens = new ArrayList<>(sameLens);
+          sameLens.addAll(
+              AnnotationUtils.getElementValueArray(rhsAnno, sameLenValueElement, String.class));
+        }
+      }
+      for (String sameLen : sameLens) {
+        if (result.add(sameLen)) {
+          worklist.add(sameLen);
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns a test of whether two sequences have the same length before the reassignment {@code
+   * reassignmentTree}. The test is symmetric, and it follows chains of {@code @SameLen} facts: it
+   * returns true if the closures (see {@link #getSameLenClosure}) of the two sequences intersect.
+   * The test caches the closures that it computes, so it should be used only for {@code
+   * reassignmentTree}.
+   *
+   * @param reassignmentTree a reassignment
+   * @param currentPath the path to {@code reassignmentTree}
+   * @return a test of whether two sequences have the same length before {@code reassignmentTree}
+   */
+  public BiPredicate<String, String> sameLengthTest(
+      ExpressionTree reassignmentTree, TreePath currentPath) {
+    Map<String, Set<String>> closures = new HashMap<>();
+    Function<String, Set<String>> closure =
+        sequence ->
+            closures.computeIfAbsent(
+                sequence,
+                s ->
+                    getSameLenClosure(Collections.singletonList(s), reassignmentTree, currentPath));
+    return (sequence1, sequence2) ->
+        sequence1.equals(sequence2)
+            || !Collections.disjoint(closure.apply(sequence1), closure.apply(sequence2));
   }
 
   //

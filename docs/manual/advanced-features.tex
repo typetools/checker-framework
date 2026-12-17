@@ -1512,6 +1512,11 @@ Checker Framework handles a reassignment as follows.
   }
 \end{Verbatim}
 
+  Subtyping is the default check, and a checker can use additional facts.
+  The first assignment is permitted not because \<@LTLengthOf("a")> is a
+  subtype of \<@LTLengthOf("b")>, which it is not, but because the Index
+  Checker also uses the fact that \<a> and \<b> have the same length.
+
   If a declared type names the reassigned variable, then an increment, a
   decrement, a compound assignment such as \<a += 2>, or an assignment
   whose right-hand side cannot be expressed as a Java expression (such as a

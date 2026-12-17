@@ -29,8 +29,9 @@ public class SubstringIndexVisitor extends BaseTypeVisitor<SubstringIndexAnnotat
    * {@inheritDoc}
    *
    * <p>Also permits the reassignment if, for each sequence {@code b} in the primary annotation of
-   * {@code requiredType}, the primary annotation of {@code currentType} has the same offsets for
-   * {@code b} or for a sequence that has the same length as {@code b} before the reassignment. For
+   * {@code requiredType}, the primary annotation of {@code currentType} has offsets at least as
+   * large for {@code b} or for a sequence that has the same length as {@code b} before the
+   * reassignment (see {@link LessThanLengthOf#impliesUpToSameLen}). For
    * example, if {@code i} is {@code @SubstringIndexFor(value = "a", offset = "-1")} and {@code b}
    * is {@code @SameLen("a")}, then after {@code a = b}, {@code i} still has that type. This
    * relaxation applies only to the primary annotation; the rest of the type must satisfy the
@@ -65,9 +66,7 @@ public class SubstringIndexVisitor extends BaseTypeVisitor<SubstringIndexAnnotat
     SameLenAnnotatedTypeFactory sameLenFactory =
         atypeFactory.getTypeFactoryOfSubchecker(SameLenChecker.class);
     if (!currentLtl.impliesUpToSameLen(
-        requiredLtl,
-        sequence ->
-            sameLenFactory.getSameLensFromString(sequence, reassignmentTree, getCurrentPath()))) {
+        requiredLtl, sameLenFactory.sameLengthTest(reassignmentTree, getCurrentPath()))) {
       return false;
     }
     // The primary annotation is valid.  Check the rest of the type without relaxation.
