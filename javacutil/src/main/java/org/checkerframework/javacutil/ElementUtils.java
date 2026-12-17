@@ -1200,10 +1200,12 @@ public final class ElementUtils {
     // It builds each list as `union(closure(itype), list)`, which orders the interfaces by rank
     // and name; if two distinct interfaces have the same rank and name, as two local interfaces
     // can, it keeps only the one in its first operand.  Finally, it searches the two lists in turn.
+    // To avoid copying the accumulated list once per interface, this method collects the closures
+    // and then computes the same unions by merging them pairwise; see unionOfClosures.
     List<MethodSymbol> candidates = new ArrayList<>();
     Set<Symbol.TypeSymbol> searched = new HashSet<>();
-    com.sun.tools.javac.util.List<Type> abstractOkInterfaces = com.sun.tools.javac.util.List.nil();
-    com.sun.tools.javac.util.List<Type> defaultOkInterfaces = com.sun.tools.javac.util.List.nil();
+    List<com.sun.tools.javac.util.List<Type>> abstractOkClosures = new ArrayList<>();
+    List<com.sun.tools.javac.util.List<Type>> defaultOkClosures = new ArrayList<>();
     boolean abstractOk = true;
     Set<Symbol.TypeSymbol> superclasses = new HashSet<>();
     Type t = (Type) upperBound;
@@ -1217,14 +1219,14 @@ public final class ElementUtils {
         abstractOk = false;
       }
       for (Type itype : javacTypes.interfaces(s.type)) {
-        if (abstractOk) {
-          abstractOkInterfaces = javacTypes.union(javacTypes.closure(itype), abstractOkInterfaces);
-        } else {
-          defaultOkInterfaces = javacTypes.union(javacTypes.closure(itype), defaultOkInterfaces);
-        }
+        (abstractOk ? abstractOkClosures : defaultOkClosures).add(javacTypes.closure(itype));
       }
       t = javacTypes.supertype(s.type);
     }
+    com.sun.tools.javac.util.List<Type> abstractOkInterfaces =
+        unionOfClosures(abstractOkClosures, 0, abstractOkClosures.size(), javacTypes);
+    com.sun.tools.javac.util.List<Type> defaultOkInterfaces =
+        unionOfClosures(defaultOkClosures, 0, defaultOkClosures.size(), javacTypes);
     for (Type itype : abstractOkInterfaces) {
       if (itype.isInterface()) {
         addNoArgumentCandidates(itype.tsym, name, origin, javacTypes, searched, candidates);
@@ -1298,6 +1300,42 @@ public final class ElementUtils {
       }
     }
     return methods;
+  }
+
+  /**
+   * Returns the list that javac's Resolve.findMethod builds from the closures {@code
+   * closures[from..to)} of the interfaces it finds, which it combines in order as {@code
+   * union(closures[to-1], ... union(closures[from+1], union(closures[from], nil)))}. When two
+   * distinct types have the same rank and name, {@code union} keeps the one in its first operand,
+   * so the result has the one in the closure with the greater index.
+   *
+   * <p>Each closure is sorted by javac's {@code TypeSymbol.precedes} and contains no two types that
+   * tie in that order, and {@code union} merges two such lists. That merge is associative, so this
+   * method merges the closures pairwise rather than one at a time. That way, it does not copy the
+   * accumulated list once per closure.
+   *
+   * @param closures the closures of the interfaces, in the order in which javac finds them
+   * @param from the index of the first closure to combine, inclusive
+   * @param to the index of the last closure to combine, exclusive
+   * @param javacTypes the javac type utilities
+   * @return the union of {@code closures[from..to)}, as javac computes it
+   */
+  private static com.sun.tools.javac.util.List<Type> unionOfClosures(
+      List<com.sun.tools.javac.util.List<Type>> closures,
+      int from,
+      int to,
+      com.sun.tools.javac.code.Types javacTypes) {
+    if (to - from == 0) {
+      return com.sun.tools.javac.util.List.nil();
+    }
+    if (to - from == 1) {
+      return closures.get(from);
+    }
+    int mid = (from + to) >>> 1;
+    // The later closures form the first operand, which wins a tie.
+    return javacTypes.union(
+        unionOfClosures(closures, mid, to, javacTypes),
+        unionOfClosures(closures, from, mid, javacTypes));
   }
 
   /**
