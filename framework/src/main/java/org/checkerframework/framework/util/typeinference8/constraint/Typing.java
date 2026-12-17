@@ -426,7 +426,7 @@ public class Typing extends TypeConstraint {
    *       {@link QualifierVar}.
    * </ul>
    *
-   * A qualifier bound is added only if the use has no primary annotation (see {@link
+   * This method adds a qualifier bound only if the use has no primary annotation (see {@link
    * UseOfVariable#addQualifierBound}). This method adds nothing if {@code sub} or {@code sup}
    * ignores annotations.
    *
