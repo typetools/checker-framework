@@ -10,6 +10,13 @@ import org.checkerframework.checker.mustcall.qual.*;
 
 @InheritableMustCall("close")
 class AnonymousClassResetsOuter {
+  // A class with a must-call method, so that "this" in a subclass is a valid
+  // @CreatesMustCallFor target.
+  @InheritableMustCall("dispose")
+  static class Resettable {
+    void dispose() {}
+  }
+
   @Owning InputStream is;
 
   @EnsuresCalledMethods(value = "this.is", methods = "close")
@@ -26,6 +33,37 @@ class AnonymousClassResetsOuter {
       @CreatesMustCallFor("AnonymousClassResetsOuter.this")
       void resetOuter() {}
     };
+  }
+
+  AnonymousClassResetsOuter(int i) {
+    Resettable r =
+        new Resettable() {
+          {
+            // Both the anonymous object and the enclosing object are under construction.
+            resetBoth();
+          }
+
+          @CreatesMustCallFor("this")
+          @CreatesMustCallFor("AnonymousClassResetsOuter.this")
+          void resetBoth() {}
+        };
+    r.dispose();
+  }
+
+  void resetBothInAnonymousClassInitializer() {
+    Resettable r =
+        new Resettable() {
+          {
+            // The anonymous object is under construction, but the enclosing object is not.
+            // :: error: [reset.not.owning]
+            resetBoth();
+          }
+
+          @CreatesMustCallFor("this")
+          @CreatesMustCallFor("AnonymousClassResetsOuter.this")
+          void resetBoth() {}
+        };
+    r.dispose();
   }
 
   void resetOuterInAnonymousClassInitializer() {

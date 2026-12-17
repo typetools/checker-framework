@@ -826,10 +826,19 @@ public class MustCallConsistencyAnalyzer {
     }
 
     // Special case for invocations of CreatesMustCallFor("this") methods on the object under
-    // construction, in a constructor, a field initializer, or an initializer block.
-    if (missing.size() == 1
-        && missing.get(0) instanceof ThisReference thisReference
-        && isUnderConstruction(TypesUtils.getTypeElement(thisReference.getType()), currentPath)) {
+    // construction, in a constructor, a field initializer, or an initializer block.  There can be
+    // more than one such object, as for "this" and "Outer.this" in an initializer of an anonymous
+    // class that a constructor of Outer instantiates.
+    boolean allMissingAreUnderConstruction = true;
+    for (JavaExpression m : missing) {
+      if (!(m instanceof ThisReference thisReference
+          && isUnderConstruction(
+              TypesUtils.getTypeElement(thisReference.getType()), currentPath))) {
+        allMissingAreUnderConstruction = false;
+        break;
+      }
+    }
+    if (allMissingAreUnderConstruction) {
       return;
     }
 
@@ -856,10 +865,13 @@ public class MustCallConsistencyAnalyzer {
    * <p>Viewpoint adaptation replaces every {@code this} reference in a target with the receiver of
    * the invocation, even a qualified {@code Outer.this} that denotes an enclosing object of the
    * receiver rather than the receiver itself. When the receiver is a (possibly implicit or
-   * qualified) {@code this} or {@code super}, the receiver is the object that the code around the
-   * invocation runs on or one of its enclosing objects, so a qualified {@code Outer.this} target
-   * denotes the same object at the invocation as at the declaration of the invoked method. This
-   * method retains such a target unadapted, so that it is not mistaken for the receiver. For
+   * qualified) {@code this} whose class declares the invoked method, the receiver is the object
+   * that the code around the invocation runs on or one of its enclosing objects, so a qualified
+   * {@code Outer.this} target denotes the same object at the invocation as at the declaration of
+   * the invoked method. This method retains such a target unadapted, so that it is not mistaken for
+   * the receiver. It adapts the targets of an inherited method, such as one that the receiver
+   * {@code super} invokes, because a qualified superclass constructor invocation such as {@code
+   * other.super()} can give the superclass a different enclosing object than the subclass. For
    * example, an initializer of an anonymous class does not construct the {@code Outer.this} that a
    * method of the anonymous class resets, unless the anonymous class is instantiated during the
    * construction of that object.
@@ -873,11 +885,17 @@ public class MustCallConsistencyAnalyzer {
         CreatesMustCallForToJavaExpression.getCreatesMustCallForExpressionsAtInvocation(
             node, cmAtf, cmAtf);
     JavaExpression receiver = JavaExpression.fromNode(node.getTarget().getReceiver());
-    if (!(receiver instanceof ThisReference || receiver instanceof SuperReference)) {
+    if (!(receiver instanceof ThisReference)) {
       return adaptedTargets;
     }
     ExecutableElement method = node.getTarget().getMethod();
-    @Nullable TypeElement declaringClass = ElementUtils.enclosingTypeElement(method);
+    TypeElement declaringClass = ElementUtils.enclosingTypeElement(method);
+    if (!Objects.equals(TypesUtils.getTypeElement(receiver.getType()), declaringClass)) {
+      // The method is inherited.  The enclosing objects of the receiver can differ from those of
+      // the part of the receiver that the declaring class constructs, as for a subclass whose
+      // constructor invokes `other.super()`.
+      return adaptedTargets;
+    }
     MustCallAnnotatedTypeFactory mcAtf = cmAtf.getTypeFactoryOfSubchecker(MustCallChecker.class);
     List<JavaExpression> result = new ArrayList<>(adaptedTargets.size());
     for (String targetString :
@@ -1646,7 +1664,11 @@ public class MustCallConsistencyAnalyzer {
   private void updateObligationsForAssignment(
       Set<Obligation> obligations, AssignmentNode assignmentNode) {
     Node lhs = assignmentNode.getTarget();
-    Element lhsElement = TreeUtils.elementFromTree(lhs.getTree());
+    Tree lhsTree = lhs.getTree();
+    if (lhsTree == null) {
+      return;
+    }
+    Element lhsElement = TreeUtils.elementFromTree(lhsTree);
     if (lhsElement == null) {
       return;
     }
@@ -1675,7 +1697,9 @@ public class MustCallConsistencyAnalyzer {
         // return, since on exception the object becomes inaccessible.  This includes an
         // assignment in an initializer of an anonymous class that a constructor instantiates, to
         // a field of the object that the constructor constructs.  An assignment to a field of an
-        // already-constructed object clears them on all exits.
+        // already-constructed object, or to a static field, clears them on all exits.  A static
+        // field is not part of the object under construction, even if it is accessed through
+        // `this` or `super`.
         //
         // The checker analyzes an initializer of an anonymous class separately from the
         // constructor that instantiates the class, so it does not know the constructor's outcome.
@@ -1684,27 +1708,41 @@ public class MustCallConsistencyAnalyzer {
         // constructor then throws (a missed leak).  Fixing either requires tracking obligations
         // from the initializer into the constructor.
         TreePath assignmentPath = pathToAssignment(assignmentNode);
+        // The class whose `this` the receiver denotes, or null if the receiver is not a (possibly
+        // qualified) `this` or `super`, or if the field is static.
+        TypeElement receiverThisClass =
+            lhs instanceof FieldAccessNode lhsFan && !ElementUtils.isStatic(lhsElement)
+                ? thisClassOfReceiver(lhsFan.getReceiver(), assignmentPath)
+                : null;
         Set<MethodExitKind> toClear;
-        if (lhs instanceof FieldAccessNode lhsFan
-            && isUnderConstruction(
-                thisClassOfReceiver(lhsFan.getReceiver(), assignmentPath), assignmentPath)) {
+        if (isUnderConstruction(receiverThisClass, assignmentPath)) {
           toClear = Collections.singleton(MethodExitKind.NORMAL_RETURN);
         } else {
           toClear = MethodExitKind.ALL;
         }
 
-        @Nullable Element enclosingElem = lhsElement.getEnclosingElement();
-        @Nullable TypeElement enclosingType =
-            enclosingElem != null ? ElementUtils.enclosingTypeElement(enclosingElem) : null;
+        // The class of the object whose field is assigned.  If the receiver is a (possibly
+        // qualified) `this` or `super`, then it is the class whose `this` the receiver denotes,
+        // which can be a subclass of the class that declares the field, as for `super.field`.
+        // The subclass can declare additional owning fields.
+        TypeElement enclosingType;
+        if (receiverThisClass != null) {
+          enclosingType = receiverThisClass;
+        } else {
+          Element enclosingElem = lhsElement.getEnclosingElement();
+          enclosingType =
+              enclosingElem != null ? ElementUtils.enclosingTypeElement(enclosingElem) : null;
+        }
 
         // Assigning to an owning field is sufficient to clear a must-call alias obligation
-        // in a constructor, if the enclosing class has at most one @Owning field. If the
-        // class had multiple owning fields, then a soundness bug would occur: the must call
-        // alias relationship would allow the whole class' obligation to be fulfilled by
-        // closing only one of the parameters passed to the constructor (but the other
-        // owning fields might not actually have had their obligations fulfilled). See test
-        // case checker/tests/resourceleak/TwoOwningMCATest.java for an example.
-        if (hasAtMostOneOwningField(enclosingType)) {
+        // in a constructor, if the class of the object has at most one @Owning field,
+        // including inherited ones. If the class had multiple owning fields, then a soundness
+        // bug would occur: the must call alias relationship would allow the whole class'
+        // obligation to be fulfilled by closing only one of the parameters passed to the
+        // constructor (but the other owning fields might not actually have had their
+        // obligations fulfilled). See test cases checker/tests/resourceleak/TwoOwningMCATest.java
+        // and checker/tests/resourceleak/SuperFieldAssignmentInConstructor.java for examples.
+        if (enclosingType != null && hasAtMostOneOwningField(enclosingType)) {
           removeObligationsContainingVar(
               obligations, rhsVar, MustCallAliasHandling.NO_SPECIAL_HANDLING, toClear);
         } else {
@@ -1732,17 +1770,18 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Returns true iff the given type element has 0 or 1 @Owning fields.
+   * Returns true iff the given type element has 0 or 1 @Owning instance fields, including inherited
+   * ones. Static fields do not count, because they are not part of an instance of the class.
    *
    * @param element an element for a class
-   * @return true iff element has no more than 1 owning field
+   * @return true iff element has no more than 1 owning instance field
    */
   private boolean hasAtMostOneOwningField(TypeElement element) {
     List<VariableElement> fields = ElementUtils.getAllFieldsIn(element, cmAtf.getElementUtils());
     // Has an owning field already been encountered?
     boolean hasOwningField = false;
     for (VariableElement field : fields) {
-      if (cmAtf.hasOwning(field)) {
+      if (!ElementUtils.isStatic(field) && cmAtf.hasOwning(field)) {
         if (hasOwningField) {
           return false;
         } else {
@@ -2315,8 +2354,8 @@ public class MustCallConsistencyAnalyzer {
    * Returns true if the code at the leaf of {@code path} runs only while the innermost enclosing
    * method runs. That is the case if no lambda and no named class lies between the leaf and that
    * method. A lambda body can run after the method returns, and so can an initializer of a local
-   * class that the method declares, since code can instantiate the local class later, as through
-   * a constructor reference {@code Local::new}. A program instantiates an anonymous class where it
+   * class that the method declares, since code can instantiate the local class later, as through a
+   * constructor reference {@code Local::new}. A program instantiates an anonymous class where it
    * declares the class, so the initializers of an anonymous class run while the method runs.
    *
    * @param path a path
@@ -2356,7 +2395,8 @@ public class MustCallConsistencyAnalyzer {
     if (path != null) {
       return path;
     }
-    TreePath lhsPath = cmAtf.getPath(node.getTarget().getTree());
+    Tree lhsTree = node.getTarget().getTree();
+    TreePath lhsPath = lhsTree == null ? null : cmAtf.getPath(lhsTree);
     if (lhsPath == null) {
       throw new BugInCF("no path to the left-hand side of " + node);
     }
