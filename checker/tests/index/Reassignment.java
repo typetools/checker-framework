@@ -688,6 +688,16 @@ public class Reassignment {
     }
   }
 
+  // Reassigning `a` keeps the fact that `b` and `d` have the same length.
+  void sameLenKeepsFactNotNamingReassignedVariable(int[] a, int[] b, int[] d, int[] c) {
+    if (a.length == b.length && b.length == d.length) {
+      a = c;
+      int @SameLen("d") [] x = b;
+      // :: error: [assignment]
+      int @SameLen("a") [] y = b;
+    }
+  }
+
   // Reassigning `x` keeps the fact of the refined type of `i` that names `y`.
   void lessThanKeepsFactNotNamingReassignedVariable(int x, int y, int i) {
     if (i < x && i < y) {

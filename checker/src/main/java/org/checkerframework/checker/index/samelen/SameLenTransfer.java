@@ -9,6 +9,7 @@ import java.util.Collections;
 import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.index.IndexUtil;
 import org.checkerframework.checker.index.qual.SameLen;
@@ -176,6 +177,36 @@ public class SameLenTransfer extends CFTransfer {
       store.clearValue(je);
       store.insertValue(je, sameLenAnno);
     }
+  }
+
+  /**
+   * Returns {@code value} with each expression that might name {@code variable} removed from its
+   * {@code @SameLen} annotation. The remaining sequences still have the same length as one another,
+   * because the assignment changes none of them. For example, after {@code a = c}, a value
+   * {@code @SameLen({"a", "b", "d"})} becomes {@code @SameLen({"b", "d"})}. If fewer than two
+   * expressions remain, the result is {@code @SameLenUnknown}, because a {@code @SameLen}
+   * annotation that names one sequence conveys no information.
+   */
+  @Override
+  protected @Nullable CFValue valueNotNaming(
+      CFValue value, VariableElement variable, @Nullable TreePath path) {
+    AnnotationMirror anno =
+        atypeFactory
+            .getQualifierHierarchy()
+            .findAnnotationInHierarchy(value.getAnnotations(), UNKNOWN);
+    if (anno == null || !atypeFactory.areSameByClass(anno, SameLen.class)) {
+      return null;
+    }
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    List<String> kept = new ArrayList<>();
+    for (String expression :
+        AnnotationUtils.getElementValueArray(anno, atypeFactory.sameLenValueElement, String.class)) {
+      if (!dependentTypesHelper.mightName(expression, variable, path)) {
+        kept.add(expression);
+      }
+    }
+    AnnotationMirror result = kept.size() < 2 ? UNKNOWN : atypeFactory.createSameLen(kept);
+    return analysis.createSingleAnnotationValue(result, value.getUnderlyingType());
   }
 
   /** Returns true if node is of the form "someArray.length". */
