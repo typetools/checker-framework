@@ -9,6 +9,7 @@
 // Test that dependent-type qualifiers on a record component are viewpoint-adapted to the value that
 // a deconstruction pattern matches.
 
+import java.util.List;
 import java.util.Map;
 import org.checkerframework.checker.nullness.qual.KeyFor;
 import org.checkerframework.dataflow.qual.Pure;
@@ -26,6 +27,24 @@ public class InstanceOfDeconstructionDependentType {
       // `adaptedExplicitType` methods test the qualifier when the matched value is a KeyedMap.
       // :: error: [unboxing.of.nullable]
       int i = m.get(k);
+    }
+  }
+
+  record KeyList(Map<String, Integer> m, List<@KeyFor("m") String> keys) {}
+
+  void nestedQualifierObjectReceiver(Object o) {
+    // The type of `keys` is List<@KeyFor("o.m") String>, which cannot be written in source code
+    // because `o` has type Object.  Unlike the top-level qualifier of `k` in `dependentType`, this
+    // qualifier is retained on the binding variable, and it must not be parsed in the scope of the
+    // binding variable.
+    if (o instanceof KeyList(var mm, var keys)) {}
+  }
+
+  void nestedQualifier(KeyList kl) {
+    if (kl instanceof KeyList(var mm, var keys)) {
+      List<@KeyFor("kl.m") String> keys2 = keys;
+      // :: error: [assignment]
+      List<@KeyFor("m") String> keys3 = keys;
     }
   }
 
