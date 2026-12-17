@@ -1022,4 +1022,30 @@ public class PredicateImplication {
     // :: error: argument
     requiresNotA(x);
   }
+
+  static class NondeterministicReq {
+    void a() {}
+
+    @EnsuresCalledMethods(value = "this", methods = "a")
+    void m() {
+      a();
+    }
+
+    // Each invocation might return a different object.
+    @org.checkerframework.dataflow.qual.SideEffectFree
+    static @CalledMethodsPredicate("!b") NondeterministicReq choose() {
+      return new NondeterministicReq();
+    }
+  }
+
+  static void requiresM(@CalledMethodsPredicate("m") NondeterministicReq r) {}
+
+  void nondeterministicReceiver() {
+    // The store's estimate for choose() comes from the postcondition of m(), which describes the
+    // object that the first invocation of choose() returns.  The second invocation might return a
+    // different object, on which m() has not been called.
+    choose().m();
+    // :: error: argument
+    requiresM(choose());
+  }
 }
