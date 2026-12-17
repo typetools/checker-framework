@@ -40,6 +40,7 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
@@ -2718,14 +2719,23 @@ public abstract class CFAbstractTransfer<
      * (see {@link CFAbstractStore#sideEffectsOnlyMayChangeValue}). If {@code seOnlyExpr} designates
      * an object, as {@code h.box} does for {@code #1} at a call {@code touch(h.box)}, the call
      * might write the fields and elements of that object and of objects reached through it, but not
-     * the location that holds it (see {@link CFAbstractStore#sideEffectedObjectMayHoldLocation}).
+     * the location that holds it unless it reaches that location through the object.
+     *
+     * <p>The analysis does not determine which objects are reached through an object: for example,
+     * {@code h.box} might have a field that refers back to {@code h}, through which the call might
+     * reassign {@code h.box}. Therefore, this method treats an expression that designates an object
+     * like one that designates a location, unless the object reaches no mutable object other than
+     * itself (see {@link #reachesNoOtherMutableObject}). For such an object, the call writes only
+     * the object itself, so this method checks only whether the object might hold {@code location}
+     * (see {@link CFAbstractStore#sideEffectedObjectMayHoldLocation}).
      *
      * @param location a field access or an array access
      * @param seOnlyExpr an expression that a call side-effects
      * @return true if the call might write the location that {@code location} denotes
      */
     private boolean sideEffectsOnlyMayWrite(JavaExpression location, JavaExpression seOnlyExpr) {
-      if (analysis.designatesSideEffectedObject(seOnlyExpr)) {
+      if (analysis.designatesSideEffectedObject(seOnlyExpr)
+          && reachesNoOtherMutableObject(seOnlyExpr.getType())) {
         return CFAbstractStore.sideEffectedObjectMayHoldLocation(analysis, location, seOnlyExpr);
       }
       if (location instanceof FieldAccess fa
@@ -2740,6 +2750,27 @@ public abstract class CFAbstractTransfer<
       }
       return CFAbstractStore.sideEffectsOnlyMayChangeValue(
           analysis, location, Collections.singletonList(seOnlyExpr));
+    }
+
+    /**
+     * Returns true if a value of the given type reaches no mutable object other than itself: if it
+     * is a primitive, null, an immutable JDK type such as {@code String}, or an array whose
+     * elements are of a primitive or an immutable JDK type, such as {@code int[]}. A call that
+     * side-effects such a value cannot reach, and so cannot write, a location of any other object.
+     *
+     * <p>Returns false for every other type, including an array of arrays such as {@code int[][]},
+     * whose rows are other mutable objects, and a user-defined class, even one whose fields are all
+     * primitives: an object of a subclass might have a field that refers to any object.
+     *
+     * @param type the type of an expression that a call side-effects
+     * @return true if a value of {@code type} reaches no mutable object other than itself
+     */
+    private boolean reachesNoOtherMutableObject(TypeMirror type) {
+      if (type.getKind() == TypeKind.NULL || TypesUtils.isImmutableTypeInJdk(type)) {
+        return true;
+      }
+      return type.getKind() == TypeKind.ARRAY
+          && TypesUtils.isImmutableTypeInJdk(((ArrayType) type).getComponentType());
     }
 
     /**
