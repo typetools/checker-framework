@@ -39,10 +39,13 @@ element before conversion; boxing then falls back to the store's value, or if
 the store has none, to the declared return type of the boxing method, and
 unboxing falls back as for other conversions, except that in a hierarchy in
 which neither value has a qualifier (as for an element whose type is a type
-variable), it falls back to the declared return type of the unboxing method,
-such as `Integer.intValue()`.  Dataflow analysis limits the result to the
-qualifier upper bound of the result type, so the result might differ from the
-qualifier that the adaptation method returns.
+variable) and the adaptation method returns none, it falls back to the
+declared return type of the unboxing method, such as `Integer.intValue()`.
+For an element whose type is a type variable, such as `T` for `T extends @Odd
+Integer`, dataflow passes the qualifier of the bound, such as `@Odd`, to the
+adaptation method, which might preserve it.  Dataflow analysis limits the
+result to the qualifier upper bound of the result type, so the result might
+differ from the qualifier that the adaptation method returns.
 
 New methods in `JavaExpression`:
 
