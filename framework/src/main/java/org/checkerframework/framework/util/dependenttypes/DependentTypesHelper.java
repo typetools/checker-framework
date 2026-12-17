@@ -584,10 +584,11 @@ public class DependentTypesHelper {
     }
 
     switch (elt.getKind()) {
-      case PARAMETER, LOCAL_VARIABLE, RESOURCE_VARIABLE, EXCEPTION_PARAMETER -> {
+      case PARAMETER, LOCAL_VARIABLE, RESOURCE_VARIABLE, EXCEPTION_PARAMETER, BINDING_VARIABLE -> {
         Tree declarationTree = factory.declarationFromElement(elt);
         if (declarationTree == null) {
-          if (elt.getKind() == ElementKind.PARAMETER) {
+          if (elt.getKind() == ElementKind.PARAMETER
+              || elt.getKind() == ElementKind.BINDING_VARIABLE) {
             // The tree might be null when
             // org.checkerframework.framework.flow.CFAbstractTransfer.getValueFromFactory() gets the
             // assignment context for a pseudo assignment of an argument to a method
@@ -1334,7 +1335,7 @@ public class DependentTypesHelper {
    * @param atm a type
    * @return true if {@code atm} has any dependent type annotations
    */
-  protected boolean hasDependentType(AnnotatedTypeMirror atm) {
+  public boolean hasDependentType(AnnotatedTypeMirror atm) {
     if (atm == null) {
       return false;
     }
@@ -2673,32 +2674,79 @@ public class DependentTypesHelper {
    * <p>An expression that cannot be parsed at {@code path} is replaced by an error string (see
    * {@link DependentTypesError}), which contains the original text of the expression.
    *
+   * <p>If {@code onlyWholeExpressions} is true, then {@code from} may be replaced only where it is a
+   * whole expression of an annotation, as in {@code @KeyFor("m")}, and this method returns null if
+   * {@code from} occurs within a larger expression, as in {@code @LTLengthOf("m.f")} or {@code
+   * @KeyFor("lookup(m)")}. A caller passes true if {@code to} has a different static type than
+   * {@code from}: within a larger expression, the static type of an operand can determine which
+   * field or overloaded method the expression accesses, or the result of an arithmetic operation.
+   *
    * @param atm an annotated type whose dependent type annotations are standardized
    * @param from the expression to replace
    * @param to the expression with which to replace {@code from}
    * @param path the location at which to parse the expressions in {@code atm}
-   * @return a copy of {@code atm} in which {@code from} is replaced by {@code to}
+   * @param onlyWholeExpressions if true, return null if {@code from} occurs within a larger
+   *     expression
+   * @return a copy of {@code atm} in which {@code from} is replaced by {@code to}, or null if
+   *     {@code onlyWholeExpressions} is true and {@code from} occurs within a larger expression
    */
-  public AnnotatedTypeMirror substitute(
-      AnnotatedTypeMirror atm, JavaExpression from, JavaExpression to, TreePath path) {
+  public @Nullable AnnotatedTypeMirror substitute(
+      AnnotatedTypeMirror atm,
+      JavaExpression from,
+      JavaExpression to,
+      TreePath path,
+      boolean onlyWholeExpressions) {
     AnnotatedTypeMirror result = atm.deepCopy();
     if (!hasDependentType(result)) {
       return result;
     }
+    // True if `from` occurs within a larger expression.
+    boolean[] replacedWithin = {false};
     JavaExpressionConverter replacer =
         new JavaExpressionConverter() {
           @Override
           public JavaExpression convert(JavaExpression javaExpr) {
             if (javaExpr.syntacticEquals(from)) {
+              replacedWithin[0] = true;
               return to;
             }
             return super.convert(javaExpr);
           }
         };
     convertAnnotatedTypeMirror(
-        stringExpr ->
-            replacer.convert(StringToJavaExpression.atPath(stringExpr, path, factory.getChecker())),
+        stringExpr -> {
+          JavaExpression expr = StringToJavaExpression.atPath(stringExpr, path, factory.getChecker());
+          // A whole expression that is `from` is not within a larger expression.
+          return expr.syntacticEquals(from) ? to : replacer.convert(expr);
+        },
         result);
-    return result;
+    return onlyWholeExpressions && replacedWithin[0] ? null : result;
+  }
+
+  /**
+   * Returns true if each object reference in {@code tree} denotes the current object: that is, if
+   * {@code tree} contains no reference to an enclosing instance, such as {@code Outer.this} or the
+   * implicit receiver of a field of an enclosing class, as in {@code f} where {@code f} is a field
+   * of an enclosing class but not of the current class. A {@link JavaExpression} represents such a
+   * reference by a {@code ThisReference}, which prints as "this", so substituting such an
+   * expression into an annotation would make it denote the current object instead.
+   *
+   * @param tree an expression
+   * @return true if each object reference in {@code tree} denotes the current object; false if one
+   *     does not, or if one cannot be resolved
+   */
+  public boolean refersOnlyToCurrentObject(Tree tree) {
+    ObjectReferenceResolver resolver = new ObjectReferenceResolver(tree);
+    List<TypeElement> objects = resolver.objectsIn(tree);
+    if (objects == null) {
+      return false;
+    }
+    TypeElement currentClass = resolver.currentClass();
+    for (TypeElement object : objects) {
+      if (!object.equals(currentClass)) {
+        return false;
+      }
+    }
+    return true;
   }
 }

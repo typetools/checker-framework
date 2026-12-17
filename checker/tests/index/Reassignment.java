@@ -20,6 +20,8 @@ public class Reassignment {
 
   int[] f;
 
+  int[] g;
+
   static int[] sf;
 
   // The refined type of `i` names `arr`.
@@ -565,9 +567,10 @@ public class Reassignment {
     c.take().arr = c.take().arr;
   }
 
-  // The two sides of the assignment are textually equal, but the assignment assigns `left.arr` the
-  // value of `right.arr`, so the declared type of `i`, which names `left.arr`, might not hold
-  // afterward.
+  // The two sides of the assignment differ in the source code, but `JavaExpression` represents both
+  // as `SharedHolder.shared.arr`, discarding the qualifying expressions of the static field
+  // `shared`.  The assignment assigns `left.arr` the value of `right.arr`, so the declared type of
+  // `i`, which names `left.arr`, might not hold afterward.
   void declaredStaticFieldQualifierIsNotSelfAssignment(
       @IndexFor("#2.arr") int i, SharedHolder left, SharedHolder right) {
     // :: error: [reassignment.invalidates.type]
@@ -658,6 +661,14 @@ public class Reassignment {
     // A self-assignment of a field of the current object is not an error.
     void declaredThisFieldSelfAssignment(@IndexFor("this.f") int i) {
       this.f = this.f;
+    }
+
+    // The new value is the field `f` of the enclosing object, which `JavaExpression` prints as
+    // "this.f".  Substituting it would require only that `i` is an index for the current object's
+    // `f`, but the assignment makes `this.g` the enclosing object's `f`.
+    void declaredAssignedFromEnclosingObject(@IndexFor({"this.g", "this.f"}) int i) {
+      // :: error: [reassignment.invalidates.type]
+      this.g = Reassignment.this.f;
     }
 
     // A self-assignment of a field of the current object does not discard a refined type that
@@ -976,7 +987,8 @@ public class Reassignment {
   }
 
   // `c` might not have the same length as `a`.  Both the Search Index Checker and the Upper Bound
-  // Checker report the error.
+  // Checker report the error.  (The test harness treats the two expected diagnostics, which have the
+  // same line and key, as one, so this test passes if either checker reports the error.)
   void notSameLenSearchIndex(@SearchIndexFor("#2") int i, int[] a, int[] c) {
     // :: error: [reassignment.invalidates.type]
     // :: error: [reassignment.invalidates.type]
@@ -1428,5 +1440,75 @@ public class Reassignment {
         }
       }
     }
+  }
+
+  @org.checkerframework.dataflow.qual.TerminatesExecution
+  static void halt() {
+    throw new Error();
+  }
+
+  // A reassignment in unreachable code is not checked.
+  void unreachableReassignment(@IndexFor("#2") int i, int[] a, int[] c) {
+    halt();
+    a = c;
+  }
+
+  // `i` has no value at `a = c`.  An assignment to `i` is checked against the new array.
+  void unassignedLocal(int[] a, int[] c) {
+    @IndexFor("a") int i;
+    a = c;
+  }
+
+  // In the second iteration, `i` has the value that the first iteration assigned.
+  void unassignedLocalAssignedInLoop(int[] a, int[] c, boolean b) {
+    @IndexFor("a") int i;
+    while (b) {
+      // :: error: [reassignment.invalidates.type]
+      a = c;
+      // :: error: [assignment]
+      i = a.length - 1;
+    }
+  }
+
+  // The declared type of the pattern variable `i` names the field `f`.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void declaredPatternVariableNamesField(Object o, int[] c) {
+    if (o instanceof @IndexFor("f") Integer i) {
+      // :: error: [reassignment.invalidates.type]
+      f = c;
+    }
+  }
+
+  // The declared type of `a` names `a`.  The new array's element is an index for the old array,
+  // but not necessarily for the new one.
+  void declaredTypeNamesItself(int @MinLen(1) [] b) {
+    @SuppressWarnings("index") // the test does not verify the initial value
+    @IndexFor("a") int[] a = b;
+    // :: error: [reassignment.invalidates.type]
+    a = new @IndexFor("a") int[] {a[0]};
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  int[] find(Object key) {
+    return f;
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  int[] find(String key) {
+    return g;
+  }
+
+  // `x` and `s` have different static types, so replacing `x` by `s` in `find(x)` would call a
+  // different overload of `find`.
+  void declaredOverloadDependsOnStaticType(
+      Object x, String s, @IndexFor({"find(#1)", "find(#2)"}) int i) {
+    // :: error: [reassignment.invalidates.type]
+    x = s;
+  }
+
+  // The local variable `java` is not the package `java` in the qualified name `java.io.File`.
+  void declaredLocalNamedLikePackage(@LTLengthOf("java.io.File.separator") int i) {
+    int java = 0;
+    java = 1;
   }
 }

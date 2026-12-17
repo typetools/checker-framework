@@ -16,6 +16,7 @@ import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ConditionalExpressionTree;
+import com.sun.source.tree.DoWhileLoopTree;
 import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.ForLoopTree;
@@ -44,6 +45,7 @@ import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
+import com.sun.source.tree.WhileLoopTree;
 import com.sun.source.util.SourcePositions;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreeScanner;
@@ -3706,15 +3708,30 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * type in the store before the assignment, or its declared type) is a subtype of its declared
    * type with each occurrence of the reassigned variable replaced by {@code valueTree}, according
    * to {@link #isValidAfterReassignment}. If {@code valueTree} is null or cannot be expressed as a
-   * {@link JavaExpression}, the assignment is permitted only if no declared type in scope names the
-   * reassigned variable.
+   * deterministic {@link JavaExpression}, the assignment is permitted only if no declared type in
+   * scope names the reassigned variable. The same is true if {@code valueTree} refers to an
+   * enclosing instance, as {@code Outer.this.b} does, because a {@link JavaExpression} prints that
+   * reference as "this"; and if {@code valueTree} has a different static type than {@code
+   * variableTree} and a declared type names the reassigned variable within a larger expression, as
+   * {@code "lookup(x)"} does, because the static type can determine which overloaded method or
+   * hidden field the larger expression accesses.
+   *
+   * <p>A local variable that is definitely unassigned at the reassignment, as {@code i} is in
+   * {@code @IndexFor("a") int i; a = c; i = 0;}, is not checked: it has no value yet, and the
+   * assignment that gives it a value is checked against its declared type.
+   *
+   * <p>If the declared type of the reassigned local variable itself names the variable, as the
+   * component type of {@code a} does in {@code @IndexFor("a") int[] a}, then the new value must
+   * have that type with each occurrence of the variable replaced by the new value. The ordinary
+   * assignment check interprets the name as the old value.
    *
    * <p>Only reassignments of local variables (including formal parameters) and of fields are
    * checked, and only the declared types of local variables, formal parameters, and pattern
    * variables in scope are checked. The declared type of a field that names another field is not
    * checked. Within a local or anonymous class, the declared types of the variables of the
    * enclosing methods are also checked; a reassignment of a field that such a type might name is an
-   * error, because the type is not expressed in terms of the class's own variables.
+   * error, because the type is not expressed in terms of the class's own variables. Reassignments
+   * in unreachable code are not checked.
    *
    * @param variableTree the variable that {@code reassignmentTree} assigns, such as {@code a} in
    *     {@code a = c}
@@ -3727,7 +3744,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       @Nullable ExpressionTree valueTree,
       ExpressionTree reassignmentTree) {
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
-    if (!dependentTypesHelper.hasDependentAnnotations()) {
+    if (!dependentTypesHelper.hasDependentAnnotations()
+        || atypeFactory.isUnreachable(reassignmentTree)) {
       return;
     }
     JavaExpression target = JavaExpression.fromTree(variableTree);
@@ -3738,7 +3756,15 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (targetVariable == null) {
       return;
     }
+    TreePath path = getCurrentPath();
+    if (!mightDeclareDependentVariable(path)) {
+      return;
+    }
     JavaExpression value = null;
+    // True if the new value has the same static type as the target, so substituting it for the
+    // target within a larger expression does not change which field or method that expression
+    // accesses.
+    boolean sameType = false;
     if (valueTree != null) {
       value = JavaExpression.fromTree(valueTree);
       // A self-assignment such as `a = a` does not change the value of `a`.  `isSelfAssignment`
@@ -3748,12 +3774,19 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       if (dependentTypesHelper.isSelfAssignment(variableTree, valueTree, target, value)) {
         return;
       }
-      if (value.containsUnknown() || !value.isDeterministic(atypeFactory)) {
+      if (value.containsUnknown()
+          || !value.isDeterministic(atypeFactory)
+          // A JavaExpression prints a reference to an enclosing instance, such as `Outer.this`, as
+          // "this", which in a substituted annotation would denote the current object.
+          || !dependentTypesHelper.refersOnlyToCurrentObject(valueTree)) {
         value = null;
       }
+      sameType =
+          types.isSameType(
+              types.erasure(TreeUtils.typeOf(variableTree)),
+              types.erasure(TreeUtils.typeOf(valueTree)));
     }
 
-    TreePath path = getCurrentPath();
     @SuppressWarnings("nullness:assignment") // capture conversion of a @Nullable type variable
     CFAbstractStore<?, ?> store = atypeFactory.getStoreBefore(reassignmentTree);
     List<VariableTree> localVariables = new ArrayList<>();
@@ -3761,11 +3794,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     collectVariablesInScope(path, localVariables, capturedVariables);
     for (VariableTree declTree : localVariables) {
       VariableElement varElt = TreeUtils.variableElementFromTree(declTree);
-      if (target instanceof LocalVariable targetLocal && targetLocal.getElement().equals(varElt)) {
-        continue;
-      }
       AnnotatedTypeMirror declaredType = atypeFactory.getAnnotatedType(varElt);
       if (!dependentTypesHelper.mightName(declaredType, targetVariable, path)) {
+        continue;
+      }
+      if (target instanceof LocalVariable targetLocal && targetLocal.getElement().equals(varElt)) {
+        checkOwnDeclaredType(
+            varElt, declaredType, target, value, valueTree, sameType, path, reassignmentTree);
+        continue;
+      }
+      if (isDefinitelyUnassigned(declTree, varElt, path)) {
         continue;
       }
       AnnotatedTypeMirror currentType = declaredType.deepCopy();
@@ -3777,7 +3815,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         }
       }
       AnnotatedTypeMirror requiredType =
-          value == null ? null : dependentTypesHelper.substitute(declaredType, target, value, path);
+          value == null
+              ? null
+              : dependentTypesHelper.substitute(declaredType, target, value, path, !sameType);
       if (requiredType == null
           // The new value is expressed in terms of the old value of the target, as in `a = a.f`.
           || dependentTypesHelper.mightName(requiredType, targetVariable, path)
@@ -3811,6 +3851,266 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
     }
   }
+
+  /**
+   * Checks a reassignment of a local variable whose own declared type names the variable, as the
+   * component type of {@code a} does in {@code @IndexFor("a") int[] a}. The ordinary assignment
+   * check interprets the name as the old value of the variable, but after the assignment the type
+   * describes the new value. For example, if {@code a} is {@code {1, 1}}, then {@code a = new
+   * int[] {a[0]}} gives {@code a} a one-element array whose element is not an index for it. So the
+   * new value must have the declared type with each occurrence of the variable replaced by the new
+   * value.
+   *
+   * <p>If the new value cannot be expressed as a {@link JavaExpression}, as for {@code m = new
+   * HashMap<>()} or {@code a++}, then this method reports nothing. Reporting an error would reject
+   * common code such as resetting a map {@code m} whose declared type is {@code Map<@KeyFor("m")
+   * String, V>} to a new empty map.
+   *
+   * @param varElt the reassigned local variable
+   * @param declaredType the declared type of {@code varElt}, which names {@code varElt}
+   * @param target the Java expression for the reassigned variable
+   * @param value the Java expression for the new value, or null if it is not known
+   * @param valueTree the new value, or null if it is not given by a single expression
+   * @param sameType true if {@code valueTree} has the same static type as the variable
+   * @param path the path to the reassignment
+   * @param reassignmentTree the assignment
+   */
+  private void checkOwnDeclaredType(
+      VariableElement varElt,
+      AnnotatedTypeMirror declaredType,
+      JavaExpression target,
+      @Nullable JavaExpression value,
+      @Nullable ExpressionTree valueTree,
+      boolean sameType,
+      TreePath path,
+      ExpressionTree reassignmentTree) {
+    if (value == null || valueTree == null) {
+      return;
+    }
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    AnnotatedTypeMirror requiredType =
+        dependentTypesHelper.substitute(declaredType, target, value, path, !sameType);
+    if (requiredType == null
+        // The new value is expressed in terms of the old value of the variable, as in
+        // `a = new int[] {a[0]}`.
+        || dependentTypesHelper.mightName(requiredType, varElt, path)) {
+      checker.reportError(
+          reassignmentTree,
+          "reassignment.invalidates.type",
+          varElt.getSimpleName(),
+          target,
+          atypeFactory.getAnnotatedType(valueTree),
+          requiredType == null ? "unknown" : requiredType);
+      return;
+    }
+    commonAssignmentCheck(
+        requiredType,
+        valueTree,
+        "reassignment.invalidates.type",
+        varElt.getSimpleName(),
+        target);
+  }
+
+  /**
+   * Returns true if the local variable {@code varElt}, declared by {@code declTree}, is definitely
+   * unassigned at {@code path}: it has no value yet. For example, in {@code @IndexFor("a") int i; a
+   * = c; i = 0;}, the variable {@code i} is definitely unassigned at {@code a = c}.
+   *
+   * <p>This is a conservative approximation of the definite unassignment of the Java Language
+   * Specification: it returns true only if the declaration is a statement that has no initializer,
+   * no assignment to the variable precedes the end of the leaf of {@code path} in the source code,
+   * and no loop that encloses the leaf of {@code path} and that is in the scope of the variable
+   * assigns the variable (because the assignment might be executed in an earlier iteration).
+   *
+   * @param declTree the declaration of {@code varElt}
+   * @param varElt a local variable
+   * @param path the path to a reassignment in the scope of {@code varElt}
+   * @return true if {@code varElt} is definitely unassigned at {@code path}
+   */
+  @SuppressWarnings("interning:not.interned") // reference equality of AST nodes
+  private boolean isDefinitelyUnassigned(
+      VariableTree declTree, VariableElement varElt, TreePath path) {
+    if (declTree.getInitializer() != null || varElt.getKind() != ElementKind.LOCAL_VARIABLE) {
+      return false;
+    }
+    TreePath declPath = atypeFactory.getPath(declTree);
+    TreePath scopePath = declPath == null ? null : declPath.getParentPath();
+    if (scopePath == null) {
+      return false;
+    }
+    // The tree that contains the scope of the variable.
+    Tree scope = scopePath.getLeaf();
+    if (scope instanceof CaseTree) {
+      // A local variable declared in a case of a switch is in scope in the later cases.
+      TreePath switchPath = scopePath.getParentPath();
+      if (switchPath == null) {
+        return false;
+      }
+      scope = switchPath.getLeaf();
+    } else if (!(scope instanceof BlockTree)) {
+      return false;
+    }
+    long end = positions.getEndPosition(root, path.getLeaf());
+    if (end == Diagnostic.NOPOS) {
+      return false;
+    }
+    // A loop in the scope of the variable that encloses the leaf of `path`.
+    List<Tree> enclosingLoops = new ArrayList<>();
+    for (TreePath p = path; p != null && p.getLeaf() != scope; p = p.getParentPath()) {
+      Tree leaf = p.getLeaf();
+      if (leaf instanceof ForLoopTree
+          || leaf instanceof EnhancedForLoopTree
+          || leaf instanceof WhileLoopTree
+          || leaf instanceof DoWhileLoopTree) {
+        enclosingLoops.add(leaf);
+      }
+    }
+    boolean[] assigned = {false};
+    // The parameter is the innermost loop that encloses both the scanned tree and the
+    // reassignment, or null if there is none.
+    new TreeScanner<Void, @Nullable Tree>() {
+      @Override
+      public Void scan(@Nullable Tree tree, @Nullable Tree loop) {
+        if (tree == null || assigned[0]) {
+          return null;
+        }
+        // Within a loop that encloses the reassignment, every assignment counts; elsewhere, only
+        // one that precedes the end of the reassignment.
+        Tree innerLoop = enclosingLoops.contains(tree) ? tree : loop;
+        if (innerLoop == null && positions.getStartPosition(root, tree) > end) {
+          return null;
+        }
+        return super.scan(tree, innerLoop);
+      }
+
+      @Override
+      public Void visitAssignment(AssignmentTree tree, @Nullable Tree loop) {
+        recordIfAssigns(tree.getVariable());
+        return super.visitAssignment(tree, loop);
+      }
+
+      @Override
+      public Void visitCompoundAssignment(CompoundAssignmentTree tree, @Nullable Tree loop) {
+        recordIfAssigns(tree.getVariable());
+        return super.visitCompoundAssignment(tree, loop);
+      }
+
+      @Override
+      public Void visitUnary(UnaryTree tree, @Nullable Tree loop) {
+        Tree.Kind kind = tree.getKind();
+        if (kind == Tree.Kind.PREFIX_DECREMENT
+            || kind == Tree.Kind.PREFIX_INCREMENT
+            || kind == Tree.Kind.POSTFIX_DECREMENT
+            || kind == Tree.Kind.POSTFIX_INCREMENT) {
+          recordIfAssigns(tree.getExpression());
+        }
+        return super.visitUnary(tree, loop);
+      }
+
+      /**
+       * Records whether {@code variable} is the variable {@code varElt}.
+       *
+       * @param variable the variable that an assignment assigns
+       */
+      private void recordIfAssigns(ExpressionTree variable) {
+        if (varElt.equals(TreeUtils.elementFromTree(TreeUtils.withoutParens(variable)))) {
+          assigned[0] = true;
+        }
+      }
+    }.scan(scope, null);
+    return !assigned[0];
+  }
+
+  /**
+   * Returns true if a local variable, formal parameter, or pattern variable declared within the
+   * outermost class member that encloses {@code path} might have a declared type with a dependent
+   * type annotation. If not, no reassignment within the member can invalidate a declared type that
+   * {@link #checkDependentTypesOfReassignedVariable} checks. The result is cached for each member,
+   * so that a method with many assignments and no dependent types is scanned only once.
+   *
+   * @param path a path to a reassignment
+   * @return true if a variable declared within the outermost member that encloses {@code path}
+   *     might have a dependent type
+   */
+  @SuppressWarnings("interning:not.interned") // reference equality of AST nodes
+  private boolean mightDeclareDependentVariable(TreePath path) {
+    Tree member = null;
+    TreePath p = path;
+    for (TreePath parent = p.getParentPath(); parent != null; parent = p.getParentPath()) {
+      if (parent.getLeaf() instanceof ClassTree && !(p.getLeaf() instanceof ClassTree)) {
+        member = p.getLeaf();
+      }
+      p = parent;
+    }
+    if (member == null) {
+      return true;
+    }
+    if (dependentVariableCacheRoot != root) {
+      dependentVariableCache.clear();
+      dependentVariableCacheRoot = root;
+    }
+    Boolean cached = dependentVariableCache.get(member);
+    if (cached != null) {
+      return cached;
+    }
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    boolean[] found = {false};
+    Tree outermostMember = member;
+    new TreeScanner<Void, Void>() {
+      @Override
+      public Void scan(@Nullable Tree tree, Void p) {
+        return tree == null || found[0] ? null : super.scan(tree, p);
+      }
+
+      @Override
+      public Void visitClass(ClassTree tree, Void p) {
+        // The declared type of a field of a local or anonymous class is not checked.
+        for (Tree classMember : tree.getMembers()) {
+          if (classMember instanceof VariableTree field) {
+            scan(field.getInitializer(), p);
+          } else {
+            scan(classMember, p);
+          }
+        }
+        return null;
+      }
+
+      @Override
+      public Void visitMethod(MethodTree tree, Void p) {
+        // Do not scan the receiver parameter, which is not a variable.
+        scan(tree.getParameters(), p);
+        scan(tree.getBody(), p);
+        return null;
+      }
+
+      @Override
+      public Void visitVariable(VariableTree tree, Void p) {
+        if (tree != outermostMember) {
+          VariableElement variable = TreeUtils.elementFromDeclaration(tree);
+          if (variable == null
+              || dependentTypesHelper.hasDependentType(atypeFactory.getAnnotatedType(variable))) {
+            found[0] = true;
+            return null;
+          }
+        }
+        return super.visitVariable(tree, p);
+      }
+    }.scan(member, null);
+    dependentVariableCache.put(member, found[0]);
+    return found[0];
+  }
+
+  /**
+   * Caches the result of {@link #mightDeclareDependentVariable}, by the member that was scanned. It
+   * holds only trees of {@link #dependentVariableCacheRoot}.
+   */
+  private final IdentityHashMap<Tree, Boolean> dependentVariableCache = new IdentityHashMap<>();
+
+  /**
+   * The compilation unit whose trees {@link #dependentVariableCache} holds, or null if it holds
+   * none.
+   */
+  private @Nullable CompilationUnitTree dependentVariableCacheRoot = null;
 
   /**
    * Returns true if a variable whose type is {@code currentType} has the type {@code requiredType}
