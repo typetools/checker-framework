@@ -579,6 +579,38 @@ public class Reassignment {
     }
   }
 
+  // A dimension reassigns the field `h.arr` but not its receiver `h`, so the array creation still
+  // assigns the field that `h.arr` denotes, and a bound on the new array's length is established.
+  void dimensionReassignsFieldTargetButNotItsReceiver(Holder h, int[] b, int n) {
+    if (n >= 0 && n <= 100) {
+      h.arr = new int[positiveOf(h.arr = b) + n];
+      @LTLengthOf("h.arr") int k = n;
+    }
+  }
+
+  static class StaticArray {
+    static int[] arr = new int[0];
+  }
+
+  // Reading `StaticArray.arr` might initialize `StaticArray`, but the right-hand side does so
+  // before it reads the field, so the assignment is a self-assignment.
+  void staticFieldSelfAssignmentKeepsRefinement(int i) {
+    if (i >= 0 && i < StaticArray.arr.length) {
+      StaticArray.arr = StaticArray.arr;
+      StaticArray.arr[i] = 0;
+    }
+  }
+
+  // Both sides are the same chain of names.  Reading `SharedHolder.shared` might initialize
+  // `SharedHolder`, but each side does so before it reads the field, so the assignment is a
+  // self-assignment.
+  void staticChainSelfAssignmentKeepsRefinement(int i) {
+    if (i >= 0 && i < SharedHolder.shared.arr.length) {
+      SharedHolder.shared.arr = SharedHolder.shared.arr;
+      SharedHolder.shared.arr[i] = 0;
+    }
+  }
+
   @org.checkerframework.dataflow.qual.Pure
   SharedHolder pickLong(long key) {
     return SharedHolder.shared;
@@ -747,6 +779,55 @@ public class Reassignment {
           () -> {
             // :: error: [array.access.unsafe.high.range]
             f[j] = 1;
+          };
+    }
+  }
+
+  // The same, where the method reassigns the field after it creates the lambda expression, which
+  // might run after the reassignment.
+  void lambdaCreatedBeforeFieldReassignment(Holder h, int i) {
+    if (i >= 0 && i < h.arr.length) {
+      final int j = i;
+      Runnable r =
+          () -> {
+            // :: error: [array.access.unsafe.high.range]
+            h.arr[j] = 1;
+          };
+      h.arr = new int[0];
+      r.run();
+    }
+  }
+
+  // The same, where another lambda expression reassigns the field.  It might run before the lambda
+  // expression that uses the captured variable `j`.
+  void otherLambdaReassignsFieldThatCapturedFactNames(Holder h, int[] replacement, int i) {
+    if (i >= 0 && i < h.arr.length) {
+      final int j = i;
+      Runnable writer =
+          () -> {
+            h.arr = replacement;
+          };
+      Runnable reader =
+          () -> {
+            // :: error: [array.access.unsafe.high.range]
+            h.arr[j] = 1;
+          };
+    }
+  }
+
+  // The same, where the lambda expression that reassigns the field encloses the lambda expression
+  // that uses the captured variable `j`.
+  void enclosingLambdaReassignsFieldThatCapturedFactNames(Holder h, int[] replacement, int i) {
+    if (i >= 0 && i < h.arr.length) {
+      final int j = i;
+      Runnable outer =
+          () -> {
+            h.arr = replacement;
+            Runnable inner =
+                () -> {
+                  // :: error: [array.access.unsafe.high.range]
+                  h.arr[j] = 1;
+                };
           };
     }
   }
@@ -1044,6 +1125,38 @@ public class Reassignment {
           OuterWithHolder.this.h.f = new int[0];
           // :: error: [array.access.unsafe.high.range]
           OuterWithHolder.this.h.f[i] = 0;
+        }
+      }
+    }
+  }
+
+  static class OuterWithLength {
+    int end = 0;
+
+    OuterWithLength s = this;
+
+    @org.checkerframework.dataflow.qual.Pure
+    int length() {
+      return end;
+    }
+
+    class InnerWithStringField {
+      String s = "";
+
+      int[][] rows = new int[][] {new int[5], new int[0]};
+
+      // The refined type of `n` names `this.rows[OuterWithLength.this.s.length()]`, which is
+      // printed as "this.rows[this.s.length()]".  The inner class declares its own field `s` of
+      // type `String`, so "this.s.length()" parses as a call of `String.length()`.  But
+      // `OuterWithLength.length()` reads the field `end`, so the assignment must discard the
+      // refined type.  Nothing bounds the index `OuterWithLength.this.s.length()` itself.
+      void outerFieldWriteDiscardsRefinementThroughLength(int n) {
+        // :: error: [array.access.unsafe.low] :: error: [array.access.unsafe.high]
+        if (n >= 0 && n < this.rows[OuterWithLength.this.s.length()].length) {
+          OuterWithLength.this.end = 1;
+          // :: error: [array.access.unsafe.low] :: error: [array.access.unsafe.high]
+          // :: error: [array.access.unsafe.high.range]
+          this.rows[OuterWithLength.this.s.length()][n] = 0;
         }
       }
     }

@@ -2,6 +2,7 @@ package org.checkerframework.framework.flow;
 
 import com.sun.source.tree.AnnotatedTypeTree;
 import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
@@ -17,6 +18,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -329,6 +331,22 @@ public abstract class CFAbstractTransfer<
         // store.localVariableValues.clear();
         store.classValues.clear();
         store.arrayValues.clear();
+        // The code that declares a captured local variable might reassign a variable that the
+        // value of the captured variable names, after the lambda expression is created.  The
+        // lambda body might run after that reassignment.
+        Iterator<Map.Entry<LocalVariable, V>> localIterator =
+            store.localVariableValues.entrySet().iterator();
+        while (localIterator.hasNext()) {
+          Map.Entry<LocalVariable, V> entry = localIterator.next();
+          @Nullable V value =
+              withoutFactsNamingVariablesAssignedInScope(
+                  entry.getValue(), entry.getKey().getElement());
+          if (value == null) {
+            localIterator.remove();
+          } else {
+            entry.setValue(value);
+          }
+        }
         // If the lambda is leaked or the lambda is impure, remove any information about
         // modifiable method values from the initial store.
         TreePath lambdaBody = atypeFactory.getPath(lambda.getLambdaTree().getBody());
@@ -608,18 +626,25 @@ public abstract class CFAbstractTransfer<
   private record AssignedVariable(VariableElement variable, @Nullable TreePath path) {}
 
   /**
-   * Caches the result of {@link #variablesAssignedIn}, by the tree that was scanned. Two trees are
-   * the same only if they are the same object.
+   * Caches the result of {@link #variablesAssignedInScope}, by the tree that was scanned. Two trees
+   * are the same only if they are the same object. It holds only trees of {@link
+   * #variablesAssignedInCacheRoot}.
    */
   private final IdentityHashMap<Tree, List<AssignedVariable>> variablesAssignedInCache =
       new IdentityHashMap<>();
 
   /**
-   * Returns {@code value}, the value of the effectively final local variable {@code variable} when
-   * it was initialized, without the facts that might name a local variable or field that the code
-   * in which {@code variable} is declared assigns (see {@link
-   * DependentTypesHelper#assignsVariableThat(java.util.function.BiPredicate, Tree)}). Returns null
-   * if no informative value remains (see {@link #valueNotNaming} and {@link #isInformative}).
+   * The compilation unit whose trees {@link #variablesAssignedInCache} holds, or null if it holds
+   * none.
+   */
+  private @Nullable CompilationUnitTree variablesAssignedInCacheRoot = null;
+
+  /**
+   * Returns {@code value}, a value of the effectively final local variable {@code variable}, such
+   * as its value when it was initialized or when a lambda expression was created, without the facts
+   * that might name a local variable or field that the code in which {@code variable} is declared
+   * assigns (see {@link #variablesAssignedInScope}). Returns null if no informative value remains
+   * (see {@link #valueNotNaming} and {@link #isInformative}).
    *
    * <p>The value is used within a lambda expression or a class that is declared in that code. When
    * the lambda expression or a method of the class runs, the code might have reassigned a variable
@@ -649,7 +674,7 @@ public abstract class CFAbstractTransfer<
     if (scope == null) {
       return value;
     }
-    return withoutFactsNaming(value, variablesAssignedIn(scope));
+    return withoutFactsNaming(value, variablesAssignedInScope(scope));
   }
 
   /**
@@ -706,14 +731,26 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns the local variables and fields that evaluating {@code tree} assigns (see {@link
-   * DependentTypesHelper#assignsVariableThat(java.util.function.BiPredicate, Tree)}).
+   * Returns the local variables and fields that evaluating {@code scope}, or a lambda expression
+   * within it, assigns (see {@link
+   * DependentTypesHelper#assignsVariableThat(java.util.function.BiPredicate, Tree, boolean)}). A
+   * lambda expression within {@code scope} might run at any time while the code of {@code scope}
+   * runs, or afterward.
    *
-   * @param tree a tree
-   * @return the local variables and fields that evaluating {@code tree} assigns
+   * @param scope the body of a method, lambda expression, or initializer
+   * @return the local variables and fields that evaluating {@code scope}, or a lambda expression
+   *     within it, assigns
    */
-  private List<AssignedVariable> variablesAssignedIn(Tree tree) {
-    List<AssignedVariable> cached = variablesAssignedInCache.get(tree);
+  private List<AssignedVariable> variablesAssignedInScope(Tree scope) {
+    TreePath scopePath = analysis.getTypeFactory().getPath(scope);
+    CompilationUnitTree root = scopePath == null ? null : scopePath.getCompilationUnit();
+    if (root != variablesAssignedInCacheRoot) {
+      // The cache holds trees of another compilation unit, which this transfer function has
+      // finished.
+      variablesAssignedInCache.clear();
+      variablesAssignedInCacheRoot = root;
+    }
+    List<AssignedVariable> cached = variablesAssignedInCache.get(scope);
     if (cached != null) {
       return cached;
     }
@@ -726,8 +763,9 @@ public abstract class CFAbstractTransfer<
               result.add(new AssignedVariable(variable, path));
               return false;
             },
-            tree);
-    variablesAssignedInCache.put(tree, result);
+            scope,
+            true);
+    variablesAssignedInCache.put(scope, result);
     return result;
   }
 
