@@ -44,9 +44,11 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import javax.lang.model.util.Elements;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.ArrayAccess;
@@ -2374,8 +2376,8 @@ public class DependentTypesHelper {
    * Returns true if {@code code} contains text that might name {@code variable}. For a field, that
    * is a period followed by the field's name. For a local variable, that is its name, not preceded
    * by an identifier character or a period (which would make it a field or a part of a qualified
-   * name). In either case, the name must not be followed by an identifier character or "(" (a
-   * method call).
+   * name), and not the start of a qualified type name (see {@link #isQualifiedTypeName}). In either
+   * case, the name must not be followed by an identifier character or "(" (a method call).
    *
    * @param code a standardized Java expression, without the contents of its literals (see {@link
    *     #withoutLiteralContents})
@@ -2394,7 +2396,86 @@ public class DependentTypesHelper {
       }
       // Examine the whole code point, which might be a surrogate pair, rather than a char.
       int previous = code.codePointBefore(start);
-      if (previous != '.' && !Character.isJavaIdentifierPart(previous)) {
+      if (previous != '.'
+          && !Character.isJavaIdentifierPart(previous)
+          && !isQualifiedTypeName(code, start, matcher.end(), variable)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if the text of {@code code} that starts at {@code start}, where the name of the
+   * local variable {@code variable} appears, is the start of a qualified type name rather than a
+   * use of {@code variable}. For example, a standardized expression prints an access of the static
+   * field {@code MAP} of class {@code pkg.SomeClass} as "pkg.SomeClass.MAP", even if a local
+   * variable named {@code pkg} is in scope. That is the case if the name is followed by a sequence
+   * of "." and identifiers that, with the name, is the canonical name of a type, and the type of
+   * {@code variable} has no field with the name of the first of those identifiers (so the text
+   * cannot be an access of a field of {@code variable}).
+   *
+   * @param code a standardized Java expression, without the contents of its literals
+   * @param start the index in {@code code} at which the name of {@code variable} starts
+   * @param end the index in {@code code} at which the name of {@code variable} ends
+   * @param variable a local variable
+   * @return true if the text at {@code start} is a qualified type name, not a use of {@code
+   *     variable}
+   */
+  private boolean isQualifiedTypeName(String code, int start, int end, VariableElement variable) {
+    if (end >= code.length() || code.charAt(end) != '.') {
+      return false;
+    }
+    Elements elements = factory.getElementUtils();
+    String firstMember = null;
+    int i = end;
+    while (i < code.length() && code.charAt(i) == '.') {
+      int identifierStart = i + 1;
+      int identifierEnd = identifierStart;
+      while (identifierEnd < code.length()) {
+        int codePoint = code.codePointAt(identifierEnd);
+        if (!Character.isJavaIdentifierPart(codePoint)) {
+          break;
+        }
+        identifierEnd += Character.charCount(codePoint);
+      }
+      if (identifierEnd == identifierStart) {
+        return false;
+      }
+      if (firstMember == null) {
+        firstMember = code.substring(identifierStart, identifierEnd);
+        if (mightHaveField(variable.asType(), firstMember)) {
+          return false;
+        }
+      }
+      if (elements.getTypeElement(code.substring(start, identifierEnd)) != null) {
+        return true;
+      }
+      i = identifierEnd;
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if a value of type {@code type} might have a field named {@code name}.
+   *
+   * @param type a type
+   * @param name the name of a field
+   * @return true if a value of type {@code type} might have a field named {@code name}
+   */
+  private boolean mightHaveField(TypeMirror type, String name) {
+    if (type.getKind().isPrimitive()) {
+      return false;
+    }
+    if (type.getKind() == TypeKind.ARRAY) {
+      return name.equals("length");
+    }
+    if (type.getKind() != TypeKind.DECLARED) {
+      return true;
+    }
+    TypeElement typeElement = (TypeElement) ((DeclaredType) type).asElement();
+    for (Element member : factory.getElementUtils().getAllMembers(typeElement)) {
+      if (member.getKind().isField() && member.getSimpleName().contentEquals(name)) {
         return true;
       }
     }
