@@ -363,10 +363,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Returns true if {@code rhs}, the right-hand side of an assignment, is a conversion to {@code
    * float} of a {@code byte}, {@code short}, or {@code char}, possibly through assignments, as in
-   * {@code f = s} for a {@code short} {@code s}. Every value of those types is exactly
-   * representable as a {@code float}, so the conversion does not round the value, and the value's
-   * bound holds for the target. By contrast, a conversion of an {@code int} or {@code long} might
-   * round it.
+   * {@code f = s} or {@code f = (float) s} for a {@code short} {@code s}. Every value of those
+   * types is exactly representable as a {@code float}, so the conversion does not round the value,
+   * and the value's bound holds for the target. By contrast, a conversion of an {@code int} or
+   * {@code long} might round it.
    *
    * @param rhs the right-hand side of an assignment
    * @return true if {@code rhs} converts a {@code byte}, {@code short}, or {@code char} to {@code
@@ -377,10 +377,17 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     while (node instanceof AssignmentNode assignment) {
       node = assignment.getExpression();
     }
-    if (!(node instanceof WideningConversionNode widening)) {
+    Node operand;
+    if (node instanceof WideningConversionNode widening) {
+      operand = widening.getOperand();
+    } else if (node instanceof TypeCastNode cast && cast.getType().getKind() == TypeKind.FLOAT) {
+      // The control flow graph represents an explicit cast, as in `(float) s`, as a
+      // `TypeCastNode` rather than as a `WideningConversionNode`.
+      operand = cast.getOperand();
+    } else {
       return false;
     }
-    TypeKind operandKind = widening.getOperand().getType().getKind();
+    TypeKind operandKind = operand.getType().getKind();
     return operandKind == TypeKind.BYTE
         || operandKind == TypeKind.SHORT
         || operandKind == TypeKind.CHAR;
