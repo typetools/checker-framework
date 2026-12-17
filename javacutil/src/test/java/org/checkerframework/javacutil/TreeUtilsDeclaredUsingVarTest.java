@@ -9,7 +9,6 @@ import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import javax.lang.model.SourceVersion;
 import javax.tools.JavaCompiler;
 import javax.tools.JavaFileObject;
 import javax.tools.SimpleJavaFileObject;
@@ -108,7 +107,7 @@ public class TreeUtilsDeclaredUsingVarTest {
   @Test
   public void testVariables() throws IOException {
     // Record patterns require JDK 21.
-    Assume.assumeTrue(SourceVersion.latest().compareTo(SourceVersion.valueOf("RELEASE_21")) >= 0);
+    Assume.assumeTrue(Runtime.version().feature() >= 21);
     Map<String, boolean[]> results = results();
     for (String name :
         List.of(
