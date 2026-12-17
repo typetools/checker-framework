@@ -3787,8 +3787,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               types.erasure(TreeUtils.typeOf(valueTree)));
     }
 
-    @SuppressWarnings("nullness:assignment") // capture conversion of a @Nullable type variable
-    CFAbstractStore<?, ?> store = atypeFactory.getStoreBefore(reassignmentTree);
+    // The store before the reassignment.  It is computed only when a declared type names the
+    // target, which is rare.
+    @Nullable CFAbstractStore<?, ?> store = null;
+    boolean storeComputed = false;
     List<VariableTree> localVariables = new ArrayList<>();
     List<VariableTree> capturedVariables = new ArrayList<>();
     collectVariablesInScope(path, localVariables, capturedVariables);
@@ -3807,6 +3809,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         continue;
       }
       AnnotatedTypeMirror currentType = declaredType.deepCopy();
+      if (!storeComputed) {
+        storeComputed = true;
+        @SuppressWarnings("nullness:assignment") // capture conversion of a @Nullable type variable
+        CFAbstractStore<?, ?> storeBefore = atypeFactory.getStoreBefore(reassignmentTree);
+        store = storeBefore;
+      }
       if (store != null) {
         @SuppressWarnings("nullness:assignment") // capture conversion of a @Nullable type variable
         CFAbstractValue<?> currentValue = store.getValue(new LocalVariable(varElt));
@@ -3836,6 +3844,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (target instanceof FieldAccess) {
       for (VariableTree declTree : capturedVariables) {
         VariableElement varElt = TreeUtils.variableElementFromTree(declTree);
+        // A local or anonymous class can use only an effectively final variable of an enclosing
+        // method.
+        if (!ElementUtils.isEffectivelyFinal(varElt)) {
+          continue;
+        }
         AnnotatedTypeMirror declaredType = atypeFactory.getAnnotatedType(varElt);
         // Parse the expressions in the declared type where they were written.
         if (dependentTypesHelper.mightName(
@@ -3917,10 +3930,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * = c; i = 0;}, the variable {@code i} is definitely unassigned at {@code a = c}.
    *
    * <p>This is a conservative approximation of the definite unassignment of the Java Language
-   * Specification: it returns true only if the declaration is a statement that has no initializer,
-   * no assignment to the variable precedes the end of the leaf of {@code path} in the source code,
-   * and no loop that encloses the leaf of {@code path} and that is in the scope of the variable
-   * assigns the variable (because the assignment might be executed in an earlier iteration).
+   * Specification: it returns true only if the declaration is a statement that has no initializer
+   * or whose initializer contains the leaf of {@code path}, no assignment to the variable precedes
+   * the end of the leaf of {@code path} in the source code, and no loop that encloses the leaf of
+   * {@code path} and that is in the scope of the variable assigns the variable (because the
+   * assignment might be executed in an earlier iteration).
    *
    * @param declTree the declaration of {@code varElt}
    * @param varElt a local variable
@@ -3930,25 +3944,43 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   @SuppressWarnings("interning:not.interned") // reference equality of AST nodes
   private boolean isDefinitelyUnassigned(
       VariableTree declTree, VariableElement varElt, TreePath path) {
-    if (declTree.getInitializer() != null || varElt.getKind() != ElementKind.LOCAL_VARIABLE) {
-      return false;
-    }
-    TreePath declPath = atypeFactory.getPath(declTree);
-    TreePath scopePath = declPath == null ? null : declPath.getParentPath();
-    if (scopePath == null) {
+    if (varElt.getKind() != ElementKind.LOCAL_VARIABLE) {
       return false;
     }
     // The tree that contains the scope of the variable.
-    Tree scope = scopePath.getLeaf();
-    if (scope instanceof CaseTree) {
-      // A local variable declared in a case of a switch is in scope in the later cases.
-      TreePath switchPath = scopePath.getParentPath();
-      if (switchPath == null) {
+    Tree scope;
+    ExpressionTree initializer = declTree.getInitializer();
+    if (initializer != null) {
+      // The variable has no value within its own initializer, until an assignment within the
+      // initializer gives it one, as in `@IndexFor("a") int i = f(i = 0, a = c);`.
+      boolean inInitializer = false;
+      for (TreePath p = path; p != null; p = p.getParentPath()) {
+        if (p.getLeaf() == initializer) {
+          inInitializer = true;
+          break;
+        }
+      }
+      if (!inInitializer) {
         return false;
       }
-      scope = switchPath.getLeaf();
-    } else if (!(scope instanceof BlockTree)) {
-      return false;
+      scope = initializer;
+    } else {
+      TreePath declPath = atypeFactory.getPath(declTree);
+      TreePath scopePath = declPath == null ? null : declPath.getParentPath();
+      if (scopePath == null) {
+        return false;
+      }
+      scope = scopePath.getLeaf();
+      if (scope instanceof CaseTree) {
+        // A local variable declared in a case of a switch is in scope in the later cases.
+        TreePath switchPath = scopePath.getParentPath();
+        if (switchPath == null) {
+          return false;
+        }
+        scope = switchPath.getLeaf();
+      } else if (!(scope instanceof BlockTree)) {
+        return false;
+      }
     }
     long end = positions.getEndPosition(root, path.getLeaf());
     if (end == Diagnostic.NOPOS) {
@@ -4158,7 +4190,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     Tree child = path.getLeaf();
     for (TreePath p = path.getParentPath(); p != null; p = p.getParentPath()) {
       Tree parent = p.getLeaf();
-      if (parent instanceof ClassTree) {
+      if (parent instanceof VariableTree variableTree
+          && child == variableTree.getInitializer()
+          && TreeUtils.elementFromDeclaration(variableTree) instanceof VariableElement declared
+          && declared.getKind() == ElementKind.LOCAL_VARIABLE) {
+        // A local variable is in scope in its own initializer.  It might have a value there, as
+        // `i` does after `i = 0` in `int i = f(i = 0, a = c);`.
+        result.add(variableTree);
+      } else if (parent instanceof ClassTree) {
         // A local or anonymous class can use the effectively final local variables of the methods
         // that enclose it.
         result = capturedVariables;

@@ -213,6 +213,31 @@ public class Reassignment {
     }
   }
 
+  // `i` is not effectively final, so the anonymous class cannot use it, and the reassignment of `f`
+  // within the class cannot make its declared type false.
+  void notEffectivelyFinalIsNotCaptured(@IndexFor("f") int i, int[] c) {
+    i = i;
+    new Object() {
+      void m() {
+        f = c;
+      }
+    };
+  }
+
+  static @org.checkerframework.checker.index.qual.PolyIndex int firstIndex(
+      @org.checkerframework.checker.index.qual.PolyIndex int x, Object o) {
+    return x;
+  }
+
+  @IndexFor("this.f") int fIndex;
+
+  // Within its own initializer, `i` has a value after `i = this.fIndex`, and `this.f = c` might
+  // make its declared type false.
+  void reassignmentInOwnInitializer(int[] c) {
+    // :: error: [reassignment.invalidates.type]
+    @IndexFor("this.f") int i = firstIndex(i = this.fIndex, this.f = c);
+  }
+
   // Reassigning an array to a new array whose length is `i` does not restore the fact that `i` is
   // less than the length of the old array.
   void newArrayDimension(int[] a, int i) {
