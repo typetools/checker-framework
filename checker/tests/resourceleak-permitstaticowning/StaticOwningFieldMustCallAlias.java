@@ -53,8 +53,7 @@ class StaticOwningFieldMustCallAlias {
     private static @Owning Foo shared;
 
     // Assigning the parameter to the only owning instance field satisfies the obligation.
-    @MustCallAlias
-    InstanceOnly(@MustCallAlias Foo p) {
+    @MustCallAlias InstanceOnly(@MustCallAlias Foo p) {
       this.f1 = p;
     }
 
