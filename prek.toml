@@ -144,16 +144,26 @@ hooks = [
 [[repos]]
 repo = "local"
 hooks = [
-  # Before a merge commit, if the merge changed a Java or Kotlin file, this hook
-  # reformats the code.  If formatting changes any file, then the hook fails, and
-  # `git merge` stops without committing.  Run `git add -u && git commit` to
-  # commit the merge, including the formatting changes.
   { id = "gradle-spotless", name = "spotless formatting", language = "unsupported", entry = "bash -c 'if [ -f ./gradlew ] ; then ./gradlew spotlessApply; fi'", files = { glob = [
     "**/*.java",
     "**/*.kt",
     "**/*.kts",
+  ] }, pass_filenames = false },
+  # Before a merge commit, if the merge changed a Java or Kotlin file, this hook
+  # reformats the code.  If formatting changes any file, then the hook fails, and
+  # `git merge` stops without committing.  To commit the merge, including the
+  # formatting changes, run `git status`, `git add` each file that spotless
+  # reformatted, and run `git commit`.  That `git commit` runs every pre-commit
+  # hook on the files that the merge changed, so a hook such as
+  # `end-of-file-fixer` can change a file and stop the commit; if so, `git add`
+  # each file that the hook changed, and run `git commit` again.
+  # A failure of Gradle itself, such as a missing dependency when offline, does
+  # not stop the merge:  the hook fails only if spotless changes a file.
+  { id = "gradle-spotless-merge", name = "spotless formatting before a merge commit", language = "unsupported", entry = "bash -c 'if [ -f ./gradlew ] ; then ./gradlew spotlessApply || true; fi'", files = { glob = [
+    "**/*.java",
+    "**/*.kt",
+    "**/*.kts",
   ] }, pass_filenames = false, stages = [
-    "pre-commit",
     "pre-merge-commit",
   ] },
 ]
