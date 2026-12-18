@@ -861,6 +861,21 @@ public class AssignmentInComparison {
     }
   }
 
+  // Java does not call `close()` on a resource that is null.
+  void tryWithNullResourceInRightOperand(String value) {
+    if (f
+        == switch (value.length()) {
+          default -> {
+            try (@Nullable AutoCloseable resource = null) {
+            } catch (Exception e) {
+            }
+            yield value;
+          }
+        }) {
+      f.toString();
+    }
+  }
+
   static void annotationArgumentInRhs(
       @Nullable Object o, @Nullable Object p, Map<String, Object> m) {
     // The annotation argument `"m"` is not an assignment to a variable.
