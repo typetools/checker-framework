@@ -5,7 +5,6 @@ import java.util.Map;
 import java.util.Set;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
-import javax.lang.model.type.UnionType;
 import javax.lang.model.util.Types;
 import org.plumelib.util.ArrayMap;
 
@@ -23,8 +22,8 @@ import org.plumelib.util.ArrayMap;
  * example, if the only node in a try block is an invocation of a static method that has no {@code
  * throws} clause, then {@code java.lang.RuntimeException} and {@code java.lang.Error} reach the
  * frame, but {@code java.lang.NullPointerException} does not. If a node is recorded as throwing a
- * union type, then each alternative of the union type reaches the frame, but the union type itself
- * does not.
+ * union type, then the union type itself does not reach the frame, but each alternative of the
+ * union type does (unless no frame nearer the top of the try stack catches it).
  */
 /*package-private*/ class TryFinallyFrame implements TryFrame {
   /** The type utilities, used to give each type a single label. */
@@ -53,7 +52,8 @@ import org.plumelib.util.ArrayMap;
    *       java.io.IOException} for {@code throw new IOException()}, or the alternatives of such a
    *       static type that is a union type, such as {@code ExceptionA} and {@code ExceptionB} for
    *       {@code throw e}, where {@code e} is a multi-catch parameter of type {@code ExceptionA |
-   *       ExceptionB}.
+   *       ExceptionB}, or only {@code ExceptionB} if a frame nearer the top of the try stack is
+   *       certain to catch {@code ExceptionA}.
    * </ul>
    *
    * <p>The finally-block copies of nested finally blocks rethrow types of these same kinds.
@@ -76,18 +76,12 @@ import org.plumelib.util.ArrayMap;
 
   @Override
   public boolean possibleLabels(TypeMirror thrown, Set<Label> labels) {
-    if (thrown.getKind() == TypeKind.UNION) {
-      // Every value of the union is a value of one of its alternatives.  Giving the union type
-      // itself a label would be unsound:  Types.isSameType can compare a union type by its least
-      // upper bound, so the union type and its least upper bound would share a label, and if the
-      // union type got the label first, then the finally-block copy would rethrow only the union
-      // type, not every value of its least upper bound.
-      for (TypeMirror alternative : ((UnionType) thrown).getAlternatives()) {
-        labels.add(labelFor(alternative));
-      }
-    } else {
-      labels.add(labelFor(thrown));
-    }
+    // Giving a union type a label would be unsound:  Types.isSameType can compare a union type by
+    // its least upper bound, so the union type and its least upper bound would share a label, and
+    // if the union type got the label first, then the finally-block copy would rethrow only the
+    // union type, not every value of its least upper bound.
+    assert thrown.getKind() != TypeKind.UNION : "union type reached a TryFinallyFrame: " + thrown;
+    labels.add(labelFor(thrown));
     return true;
   }
 

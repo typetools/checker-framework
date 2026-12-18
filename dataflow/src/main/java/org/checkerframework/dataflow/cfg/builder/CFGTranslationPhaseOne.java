@@ -816,7 +816,22 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         }
       }
     }
-    if (index != -1) {
+    if (index != -1 && index == nodeList.size() - 1) {
+      // `pred` is the last node, so `n` is appended.  Avoid scanning all bindings and leaders:
+      // only a label bound to the next node, whose index is `nodeList.size()`, must move past
+      // `n`.  Every bound index is a leader (see addLabelForNextNode), so if `nodeList.size()` is
+      // not a leader, then no label is bound to it.
+      int insertionIndex = nodeList.size();
+      nodeList.add(n);
+      if (leaders.remove(insertionIndex)) {
+        leaders.add(insertionIndex + 1);
+        for (Map.Entry<Label, Integer> e : bindings.entrySet()) {
+          if (e.getValue() == insertionIndex) {
+            e.setValue(insertionIndex + 1);
+          }
+        }
+      }
+    } else if (index != -1) {
       nodeList.add(index + 1, n);
       // update bindings
       for (Map.Entry<Label, Integer> e : bindings.entrySet()) {
@@ -1168,16 +1183,18 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Returns true if the node is a compile-time constant of type byte, short, char, or int, and
-   * varType is byte, short, char, Byte, Short, or Character. Assignment conversion converts such a
-   * constant to the primitive type of varType, even by a narrowing conversion, before boxing it if
-   * varType is a boxed type (JLS 5.2), as in {@code byte b = 1;}, {@code Byte b = 'a';}, and {@code
-   * Short s = (byte) 1;}.
+   * Returns true if the node is a compile-time constant of type {@code byte}, {@code short}, {@code
+   * char}, or {@code int}, and varType is {@code byte}, {@code short}, or {@code char}, or a type
+   * that unboxing conversion converts to one of them, such as {@code Short}. Assignment conversion
+   * converts such a constant to the primitive type of varType, even by a narrowing conversion,
+   * before boxing it if varType is {@code Byte}, {@code Short}, or {@code Character} (JLS 5.2), as
+   * in {@code byte b = 1;}, {@code Byte b = 'a';}, and {@code Short s = (byte) 1;}.
    *
    * @param node a node whose value is being converted
    * @param varType the type of a variable (or general LHS) to be converted to
-   * @return true if the node is a compile-time constant of type byte, short, char, or int, and
-   *     varType is byte, short, char, Byte, Short, or Character
+   * @return true if the node is a compile-time constant of type {@code byte}, {@code short}, {@code
+   *     char}, or {@code int}, and varType is {@code byte}, {@code short}, or {@code char}, or a
+   *     type that unboxing conversion converts to one of them
    */
   protected boolean isNarrowableConstantConversion(Node node, TypeMirror varType) {
     TypeKind nodeKind = node.getType().getKind();
@@ -1193,14 +1210,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Converts the given compile-time constant to the given type, which is byte, short, char, Byte,
-   * Short, or Character, as assignment conversion does (JLS 5.2). The conversion widens or narrows
-   * the constant to the primitive type of varType, then boxes it if varType is a boxed type. For
-   * example, it boxes {@code (byte) 1} by {@code Short.valueOf()} in {@code Short s = (byte) 1;}.
+   * Converts the given compile-time constant to the given type, which is {@code byte}, {@code
+   * short}, or {@code char}, or a type that unboxing conversion converts to one of them, as
+   * assignment conversion does (JLS 5.2). The conversion widens or narrows the constant to the
+   * primitive type of varType, then, if varType is not primitive, boxes it to the wrapper class of
+   * that primitive type. For example, it boxes {@code (byte) 1} by {@code Short.valueOf()} in
+   * {@code Short s = (byte) 1;}.
    *
-   * @param node a node producing a compile-time constant of type byte, short, char, or int
-   * @param varType the type to convert the constant to: byte, short, char, Byte, Short, or
-   *     Character
+   * @param node a node producing a compile-time constant of type {@code byte}, {@code short},
+   *     {@code char}, or {@code int}
+   * @param varType the type to convert the constant to: {@code byte}, {@code short}, or {@code
+   *     char}, or a type that unboxing conversion converts to one of them, such as {@code Short}
    * @return a Node with the value converted to varType, which might be the input node
    * @see #isNarrowableConstantConversion
    */
@@ -2374,10 +2394,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      * #selectorExprAssignment}. It can later be used to refine the selector expression in case
      * bodies.
      *
-     * <p>This method unboxes a selector whose type is a primitive wrapper class such as {@code
-     * Integer}, or a type variable whose upper bound is a primitive wrapper class, unless the
-     * switch has a {@code case null} label. Such a switch does not throw {@code
-     * NullPointerException} if its selector is null.
+     * <p>This method unboxes a selector to which unboxing conversion applies, such as one whose
+     * type is {@code Integer}, a type variable such as {@code T extends Integer}, or an
+     * intersection type such as {@code Integer & Comparable<Integer>} (see {@link
+     * TypesUtils#boxedPrimitiveForUnboxing}), unless the switch has a {@code case null} label. Such
+     * a switch does not throw {@code NullPointerException} if its selector is null.
      */
     private void buildSelector() {
       // Create a synthetic variable to which the switch selector expression will be assigned
@@ -2536,7 +2557,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      *
      * <ol>
      *   <li>Builds the CFG for the switch expression result.
-     *   <li>Creates an assignment node for the assignment of {@code resultExpression} to {@code
+     *   <li>Applies assignment conversion (JLS 5.2) to the result, converting it to the type of the
+     *       switch expression by boxing, unboxing, widening, or narrowing a constant.
+     *   <li>Creates an assignment node for the assignment of the converted result to {@code
      *       switchExprVarTree}.
      *   <li>Adds an unconditional jump to {@link #yieldTargetLC} (the end of the switch expression,
      *       possibly via copies of the finally blocks of try statements that the yield leaves).
@@ -2553,7 +2576,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       switchExprVarUseNode.setInSource(false);
       extendWithNode(switchExprVarUseNode);
 
-      Node resultExprNode = scan(resultExpression, null);
+      // Convert the result to the type of the switch expression, as by boxing `1` in
+      // `Object o = switch (x) { default -> 1; };`.
+      Node resultExprNode =
+          assignConvert(scan(resultExpression, null), switchExprVarUseNode.getType());
 
       AssignmentTree assign = treeBuilder.buildAssignment(switchExprVarUseTree, resultExpression);
       handleArtificialTree(assign);
