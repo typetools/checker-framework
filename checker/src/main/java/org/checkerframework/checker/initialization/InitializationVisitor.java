@@ -238,8 +238,11 @@ public class InitializationVisitor<
       if (!expr.isDeterministic(atypeFactory)) {
         // The store might contain a refinement of a nondeterministic expression, such as one from
         // a precondition, but the receiver might evaluate to a different object at the contract
-        // point, so the refinement need not hold there.
-        return false;
+        // point, so the refinement need not hold there.  Ignore the refinement and use top, as
+        // BaseTypeVisitor does for a precondition when the store has no refinement.  Thus, a
+        // contract that requires top holds.
+        return super.checkContract(
+            expr, necessaryAnnotation, qualHierarchy.getTopAnnotation(necessaryAnnotation), store);
       }
     }
     return super.checkContract(expr, necessaryAnnotation, inferredAnnotation, store);
