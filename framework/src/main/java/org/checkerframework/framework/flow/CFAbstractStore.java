@@ -1392,13 +1392,15 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   }
 
   /**
-   * Returns true if the objects {@code a} and {@code b} can be aliases, judging by their types.
-   * This method returns the result of {@link CFAbstractAnalysis#canAlias}, which does not depend on
-   * the contents of the store. It is final so that every client gets the same answer; a checker
-   * that changes the aliasing judgment overrides {@link CFAbstractAnalysis#canAlias}.
+   * Returns true if the objects {@code a} and {@code b} can be aliases. This method returns the
+   * result of {@link CFAbstractAnalysis#canAlias}, which does not depend on the contents of the
+   * store. It is final so that every client gets the same answer; a checker that changes the
+   * aliasing judgment overrides {@link CFAbstractAnalysis#canAlias}.
    *
-   * <p>Contrary to the specification of {@link Store#canAlias}, the answer is not conservative when
-   * an interface type is involved. See https://github.com/typetools/checker-framework/issues/8558.
+   * <p>The default implementation of {@link CFAbstractAnalysis#canAlias} judges by the types of
+   * {@code a} and {@code b} alone. Contrary to the specification of {@link Store#canAlias}, its
+   * answer is not conservative when an interface type is involved. See <a
+   * href="https://github.com/typetools/checker-framework/issues/8558">issue 8558</a>.
    */
   @Override
   public final boolean canAlias(JavaExpression a, JavaExpression b) {

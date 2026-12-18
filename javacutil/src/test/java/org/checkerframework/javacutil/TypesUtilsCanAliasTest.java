@@ -11,6 +11,7 @@ import com.sun.tools.javac.processing.JavacProcessingEnvironment;
 import com.sun.tools.javac.util.Context;
 import com.sun.tools.javac.util.Names;
 import javax.annotation.processing.ProcessingEnvironment;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
 import org.junit.Assert;
@@ -113,6 +114,39 @@ public class TypesUtilsCanAliasTest {
   public void declaredTypes() {
     assertCanAlias(true, type("java.lang.Integer"), type("java.lang.Number"));
     assertCanAlias(false, type("java.lang.Integer"), type("java.lang.String"));
+  }
+
+  /**
+   * An array of primitives can alias {@code Object} and the interfaces that every array implements,
+   * but not an array of references.
+   */
+  @Test
+  public void arrayOfPrimitives() {
+    TypeMirror intArray = types.getArrayType(types.getPrimitiveType(TypeKind.INT));
+    assertCanAlias(true, intArray, type("java.lang.Object"));
+    assertCanAlias(true, intArray, type("java.io.Serializable"));
+    assertCanAlias(true, intArray, intArray);
+    assertCanAlias(false, intArray, types.getArrayType(type("java.lang.Object")));
+    assertCanAlias(false, intArray, types.getArrayType(types.getPrimitiveType(TypeKind.LONG)));
+  }
+
+  /**
+   * The answer is not conservative when an interface type is involved: {@link TypesUtils#canAlias}
+   * returns false for two types that are unrelated by subtyping, even if a class that implements an
+   * interface can have both types. See <a
+   * href="https://github.com/typetools/checker-framework/issues/8558">issue 8558</a>. A fix for
+   * that issue changes these assertions.
+   */
+  @Test
+  public void interfaceTypesAreNotConservative() {
+    // An Integer is both a Number and a Comparable.
+    assertCanAlias(false, type("java.lang.Number"), type("java.lang.Comparable"));
+    assertCanAlias(
+        false,
+        types.getArrayType(type("java.lang.Number")),
+        types.getArrayType(type("java.lang.Comparable")));
+    // A class can implement both Runnable and Serializable.
+    assertCanAlias(false, type("java.lang.Runnable"), type("java.io.Serializable"));
   }
 
   /**
