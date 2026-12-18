@@ -1016,10 +1016,26 @@ public final class ElementUtils {
    *
    * <p>This method considers only non-private methods that have no formal parameters. Therefore, it
    * is incomplete but not unsound. A non-null result that is accessible from the call site is
-   * always the method that compile-time resolution chooses, but the result is null for some legal
-   * calls: a call to a private method (legal within the top-level class that declares the method)
-   * and a call that invokes a variable-arity method such as {@code methodName(Object...)}. Thus, a
-   * null result does not imply that the call is illegal.
+   * always a method that compile-time resolution may choose, but the result is null for some legal
+   * calls: a call to a private method (legal within the top-level class that declares the method),
+   * a call that invokes a variable-arity method such as {@code methodName(Object...)}, and a call
+   * whose receiver is not of a declared type, an intersection type, a union type, or a type
+   * variable whose upper bound is one of those. For example, the result is null for {@code
+   * a.clone()} where {@code a} is an array. Thus, a null result does not imply that the call is
+   * illegal.
+   *
+   * <p>If {@code receiverType} inherits several abstract methods with the same signature, none of
+   * which overrides another, then JLS 15.12.2.5 permits choosing any of those that have the most
+   * specific return type. Among them, this method prefers one that is not generic as a member of
+   * {@code receiverType}, so the result might be a different declaration from the one that javac
+   * chooses, even when both have the same signature and return type as members of {@code
+   * receiverType}. For example, if abstract class {@code C} extends {@code Base}, which declares
+   * {@code Object get()}, and implements {@code I}, which declares {@code <U> Object get()}, then
+   * javac might choose {@code I.get()} but this method returns {@code Base.get()}. (If {@code C}
+   * implements the raw type {@code I}, then {@code I.get()} is not generic as a member of {@code
+   * C}, and this method chooses as javac does.) Therefore, a caller that reads declaration
+   * annotations must not assume that the result is javac's choice; it can use {@link
+   * #resolveNoArgumentCallDeclarations} to examine every declaration that the call might invoke.
    *
    * <p>This method does not know where the call is, so it does not check that the result is
    * accessible from the call site. For example, the result might be a package-private method that
@@ -1040,8 +1056,9 @@ public final class ElementUtils {
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
    * @param env the processing environment
-   * @return the method that the call invokes, or null if {@code receiverType} has no such method or
-   *     the call invokes a private or variable-arity method
+   * @return the method that the call invokes, or null if {@code receiverType} has no such method,
+   *     the call invokes a private or variable-arity method, or {@code receiverType} is an array
+   *     type or another kind of type that this method does not support
    * @see #resolveNoArgumentCallDeclarations
    */
   public static @Nullable ExecutableElement resolveNoArgumentCall(
@@ -1054,16 +1071,22 @@ public final class ElementUtils {
    * Resolves a call {@code receiver.methodName()} as {@link #resolveNoArgumentCall} does, but
    * returns every declaration that the invoked method might be. The first element is the result of
    * {@link #resolveNoArgumentCall}. If {@code receiverType} inherits several abstract or default
-   * methods with the same signature, none of which overrides another, then javac chooses one of
-   * them, and the other elements are the rest of them. Every method that the call dispatches to at
-   * run time overrides each of them, so it obeys the specification of each of them. Otherwise, the
-   * result has one element.
+   * methods with the same signature, none of which overrides another, then the first element is the
+   * one that {@link #resolveNoArgumentCall} chooses, and the other elements are the rest of them.
+   * Every method that the call dispatches to at run time overrides each of them, so it obeys the
+   * specification of each of them. Otherwise, the result has one element.
+   *
+   * <p>As {@link #resolveNoArgumentCall} explains, the first element might be a different
+   * declaration from the one that javac chooses, even when both have the same signature and return
+   * type as members of {@code receiverType}. A caller that reads declaration annotations must not
+   * assume that the first element is javac's choice, but javac's choice is always in the result.
    *
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
    * @param env the processing environment
-   * @return the declarations that the call invokes, with javac's choice first, or the empty list if
-   *     {@link #resolveNoArgumentCall} returns null
+   * @return the declarations that the call invokes, with the result of {@link
+   *     #resolveNoArgumentCall} first, or the empty list if {@link #resolveNoArgumentCall} returns
+   *     null
    */
   public static List<ExecutableElement> resolveNoArgumentCallDeclarations(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
@@ -1083,13 +1106,17 @@ public final class ElementUtils {
    * methods with the same signature, javac merges them into one whose throws clause is the
    * intersection of theirs (JLS 15.12.2.5). For example, if the receiver's type inherits {@code
    * void close()} and {@code void close() throws IOException}, then the call throws no checked
-   * exception. Unlike javac, this method intersects only the checked exception types: the result
-   * contains every unchecked exception type that some merged method declares. The result contains a
-   * type even if it is a subtype of another type in the result, because each type labels its own
-   * exceptional edge in a CFG, and a client might treat the labels differently. For example, if
-   * both merged methods declare {@code throws Exception, IOException}, then the result is {@code
-   * [Exception, IOException]}, and if both declare {@code throws RuntimeException,
-   * IllegalStateException}, then the result is {@code [RuntimeException, IllegalStateException]}.
+   * exception. Before the intersection, each {@code throws} clause is adapted to that of {@link
+   * #resolveNoArgumentCall}'s result, as javac does: it is erased if that result is not generic (as
+   * a member of {@code receiverType}) but some declaration is, and its method type parameters are
+   * replaced by those of that result if both are generic. Unlike javac, this method intersects only
+   * the checked exception types: the result contains every unchecked exception type that some
+   * merged method declares. The result contains a type even if it is a subtype of another type in
+   * the result, because each type labels its own exceptional edge in a CFG, and a client might
+   * treat the labels differently. For example, if both merged methods declare {@code throws
+   * Exception, IOException}, then the result is {@code [Exception, IOException]}, and if both
+   * declare {@code throws RuntimeException, IllegalStateException}, then the result is {@code
+   * [RuntimeException, IllegalStateException]}.
    *
    * <p>The result is the throws clause before method type inference. For {@code <E extends
    * Exception> void read() throws E}, the result is {@code [E]}, even though Java infers {@code
@@ -1312,10 +1339,12 @@ public final class ElementUtils {
     // It builds each list as `union(closure(itype), list)`, which orders the interfaces by rank
     // and name; if two distinct interfaces have the same rank and name, as two local interfaces
     // can, it keeps only the one in its first operand.  Finally, it searches the two lists in turn.
+    // To avoid copying the accumulated list once per interface, this method collects the closures
+    // and then computes the same unions by merging them pairwise; see unionOfClosures.
     List<MethodSymbol> candidates = new ArrayList<>();
     Set<Symbol.TypeSymbol> searched = new HashSet<>();
-    com.sun.tools.javac.util.List<Type> abstractOkInterfaces = com.sun.tools.javac.util.List.nil();
-    com.sun.tools.javac.util.List<Type> defaultOkInterfaces = com.sun.tools.javac.util.List.nil();
+    List<com.sun.tools.javac.util.List<Type>> abstractOkClosures = new ArrayList<>();
+    List<com.sun.tools.javac.util.List<Type>> defaultOkClosures = new ArrayList<>();
     boolean abstractOk = true;
     Set<Symbol.TypeSymbol> superclasses = new HashSet<>();
     Type t = (Type) upperBound;
@@ -1329,14 +1358,14 @@ public final class ElementUtils {
         abstractOk = false;
       }
       for (Type itype : javacTypes.interfaces(s.type)) {
-        if (abstractOk) {
-          abstractOkInterfaces = javacTypes.union(javacTypes.closure(itype), abstractOkInterfaces);
-        } else {
-          defaultOkInterfaces = javacTypes.union(javacTypes.closure(itype), defaultOkInterfaces);
-        }
+        (abstractOk ? abstractOkClosures : defaultOkClosures).add(javacTypes.closure(itype));
       }
       t = javacTypes.supertype(s.type);
     }
+    com.sun.tools.javac.util.List<Type> abstractOkInterfaces =
+        unionOfClosures(abstractOkClosures, 0, abstractOkClosures.size(), javacTypes);
+    com.sun.tools.javac.util.List<Type> defaultOkInterfaces =
+        unionOfClosures(defaultOkClosures, 0, defaultOkClosures.size(), javacTypes);
     for (Type itype : abstractOkInterfaces) {
       if (itype.isInterface()) {
         addNoArgumentCandidates(itype.tsym, name, origin, javacTypes, searched, candidates);
@@ -1413,6 +1442,42 @@ public final class ElementUtils {
   }
 
   /**
+   * Returns the list that javac's Resolve.findMethod builds from the closures {@code
+   * closures[from..to)} of the interfaces it finds, which it combines in order as {@code
+   * union(closures[to-1], ... union(closures[from+1], union(closures[from], nil)))}. When two
+   * distinct types have the same rank and name, {@code union} keeps the one in its first operand,
+   * so the result has the one in the closure with the greater index.
+   *
+   * <p>Each closure is sorted by javac's {@code TypeSymbol.precedes} and contains no two types that
+   * tie in that order, and {@code union} merges two such lists. That merge is associative, so this
+   * method merges the closures pairwise rather than one at a time. That way, it does not copy the
+   * accumulated list once per closure.
+   *
+   * @param closures the closures of the interfaces, in the order in which javac finds them
+   * @param from the index of the first closure to combine, inclusive
+   * @param to the index of the last closure to combine, exclusive
+   * @param javacTypes the javac type utilities
+   * @return the union of {@code closures[from..to)}, as javac computes it
+   */
+  private static com.sun.tools.javac.util.List<Type> unionOfClosures(
+      List<com.sun.tools.javac.util.List<Type>> closures,
+      int from,
+      int to,
+      com.sun.tools.javac.code.Types javacTypes) {
+    if (to - from == 0) {
+      return com.sun.tools.javac.util.List.nil();
+    }
+    if (to - from == 1) {
+      return closures.get(from);
+    }
+    int mid = (from + to) >>> 1;
+    // The later closures form the first operand, which wins a tie.
+    return javacTypes.union(
+        unionOfClosures(closures, mid, to, javacTypes),
+        unionOfClosures(closures, from, mid, javacTypes));
+  }
+
+  /**
    * Adds to {@code candidates} each method of {@code type} that a call {@code receiver.name()}
    * might invoke, where {@code receiver} is an expression whose type's class or interface is {@code
    * origin}. Does nothing if {@code searched} already contains {@code type}; otherwise adds {@code
@@ -1463,12 +1528,18 @@ public final class ElementUtils {
    * throws clauses. This method returns the chosen declaration, whose throws clause might be
    * larger; {@link #getThrownTypesOfNoArgumentCall} computes the intersection.
    *
+   * <p>Unlike javac, this method considers the methods that are not generic as members of {@code
+   * site} before those that are. So, if a generic and a non-generic method both qualify, the result
+   * is the non-generic one, even if javac chooses the generic one. A generic method of a raw type
+   * is not generic as a member of it, so it keeps its place in javac's order.
+   *
    * @param ambiguous abstract or default methods with the same signature, none of which takes
    *     precedence over another, in the order that javac stores them in a Resolve.AmbiguityError
    * @param site the upper bound of the receiver type, which inherits the methods; it might be
    *     uncaptured, as is {@code List<?>}
    * @param javacTypes the javac type utilities
-   * @return the method that javac chooses, or null if javac reports the call as ambiguous
+   * @return a method that JLS 15.12.2.5 permits javac to choose, or null if javac reports the call
+   *     as ambiguous
    */
   private static @Nullable MethodSymbol mergeAbstracts(
       List<MethodSymbol> ambiguous, Type site, com.sun.tools.javac.code.Types javacTypes) {

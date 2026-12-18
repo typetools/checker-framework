@@ -2855,6 +2855,21 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
+   * Returns the element type of {@code alternative}, one of the alternatives of the union type of
+   * {@code expression}, which is a multi-catch parameter. This is the type of {@code
+   * expression.iterator().next()} when {@code expression} is an instance of {@code alternative}.
+   *
+   * @param expression a multi-catch parameter whose type implements {@link Iterable}
+   * @param alternative one of the alternatives of the union type of {@code expression}
+   * @return the type of {@code expression.iterator().next()} when {@code expression} is an instance
+   *     of {@code alternative}
+   */
+  public AnnotatedTypeMirror getIterableElementTypeOfAlternative(
+      ExpressionTree expression, AnnotatedTypeMirror alternative) {
+    return getIterableElementType(expression, alternative);
+  }
+
+  /**
    * Returns the element type of {@code iterableType}. This is usually the type of {@code
    * expression.iterator().next()}. If {@code expression} is an array, it is the component type of
    * the array.
@@ -2864,7 +2879,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @return the type of {@code expression.iterator().next()}, or if {@code expression} is an array,
    *     the component type of the array
    */
-  public AnnotatedTypeMirror getIterableElementType(
+  protected AnnotatedTypeMirror getIterableElementType(
       ExpressionTree expression, AnnotatedTypeMirror iterableType) {
     switch (iterableType.getKind()) {
       case ARRAY -> {
