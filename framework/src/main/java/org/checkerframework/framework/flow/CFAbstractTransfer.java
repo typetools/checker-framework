@@ -37,10 +37,12 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
+import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
@@ -1370,7 +1372,7 @@ public abstract class CFAbstractTransfer<
   /**
    * Returns true if a value of the given type might be a mutable object: that is, if the type is
    * neither a primitive type, nor the null type, nor an immutable type such as {@code String} or
-   * {@code Integer} (see {@link TypesUtils#isImmutableTypeInJdk}).
+   * {@code Integer} (see {@link #isImmutableWithSubtypes}).
    *
    * @param type a type
    * @return true if a value of {@code type} might be a mutable object
@@ -1378,7 +1380,25 @@ public abstract class CFAbstractTransfer<
   private static boolean mayBeMutable(TypeMirror type) {
     return !type.getKind().isPrimitive()
         && type.getKind() != TypeKind.NULL
-        && !TypesUtils.isImmutableTypeInJdk(type);
+        && !isImmutableWithSubtypes(type);
+  }
+
+  /**
+   * Returns true if every value of the given type is immutable: if the type is a primitive type, or
+   * an immutable JDK type (see {@link TypesUtils#isImmutableTypeInJdk}) that is a final class, such
+   * as {@code String} or {@code Integer}. Returns false for an immutable JDK class that is not
+   * final, such as {@code BigInteger}: a value of that type might belong to a mutable subclass.
+   *
+   * @param type a type
+   * @return true if every value of {@code type} is immutable
+   */
+  private static boolean isImmutableWithSubtypes(TypeMirror type) {
+    if (type.getKind().isPrimitive()) {
+      return true;
+    }
+    return type.getKind() == TypeKind.DECLARED
+        && TypesUtils.isImmutableTypeInJdk(type)
+        && ((DeclaredType) type).asElement().getModifiers().contains(Modifier.FINAL);
   }
 
   /**
@@ -1598,29 +1618,34 @@ public abstract class CFAbstractTransfer<
   /**
    * Returns the given expression, with its index replaced by a literal if the expression is an
    * array access whose index is a constant expression that the expression does not represent as a
-   * literal, such as {@code (byte) 1} or {@code 0 + 0}. Otherwise returns the expression itself.
-   * {@link CFAbstractTransfer.WrittenLocations} recognizes distinct elements of the same array only
-   * by literal indices, so it uses this method for both the array elements that are written and
-   * those that are read.
+   * literal, such as {@code (byte) 1} or {@code 0 + 0}. Does the same for the array of an array
+   * access, so that the result for {@code a[0 + 0][i]} is {@code a[0][i]}. Otherwise returns the
+   * expression itself. {@link CFAbstractTransfer.WrittenLocations} recognizes distinct elements of
+   * the same array only by literal indices, so it uses this method for both the array elements that
+   * are written and those that are read.
    *
    * @param expr an expression
    * @param tree the tree for {@code expr}, or null if there is none
-   * @return {@code expr}, with a constant index replaced by a literal
+   * @return {@code expr}, with each constant index replaced by a literal
    */
   private static JavaExpression withConstantIndex(JavaExpression expr, @Nullable Tree tree) {
-    if (expr instanceof ArrayAccess arrayAccess
-        && !(arrayAccess.getIndex() instanceof ValueLiteral)
-        && tree instanceof ExpressionTree expressionTree
-        && TreeUtils.withoutParens(expressionTree) instanceof ArrayAccessTree accessTree) {
-      ExpressionTree indexTree = accessTree.getIndex();
-      Type indexType = (Type) TreeUtils.typeOf(indexTree);
+    if (!(expr instanceof ArrayAccess arrayAccess)
+        || !(tree instanceof ExpressionTree expressionTree)
+        || !(TreeUtils.withoutParens(expressionTree) instanceof ArrayAccessTree accessTree)) {
+      return expr;
+    }
+    JavaExpression array = withConstantIndex(arrayAccess.getArray(), accessTree.getExpression());
+    boolean changed = !array.equals(arrayAccess.getArray());
+    JavaExpression index = arrayAccess.getIndex();
+    if (!(index instanceof ValueLiteral)) {
+      Type indexType = (Type) TreeUtils.typeOf(accessTree.getIndex());
       Object constant = indexType == null ? null : indexType.constValue();
       if (constant != null) {
-        return new ArrayAccess(
-            arrayAccess.getType(), arrayAccess.getArray(), new ValueLiteral(indexType, constant));
+        index = new ValueLiteral(indexType, constant);
+        changed = true;
       }
     }
-    return expr;
+    return changed ? new ArrayAccess(arrayAccess.getType(), array, index) : expr;
   }
 
   /**
@@ -3040,23 +3065,25 @@ public abstract class CFAbstractTransfer<
 
     /**
      * Returns true if a value of the given type reaches no mutable object other than itself: if it
-     * is a primitive, null, an immutable JDK type such as {@code String}, or an array whose
-     * elements are of a primitive or an immutable JDK type, such as {@code int[]}. A call that
-     * side-effects such a value cannot reach, and so cannot write, a location of any other object.
+     * is a primitive, null, an immutable final JDK type such as {@code String}, or an array whose
+     * elements are of a primitive or an immutable final JDK type, such as {@code int[]} (see {@link
+     * CFAbstractTransfer#isImmutableWithSubtypes}). A call that side-effects such a value cannot
+     * reach, and so cannot write, a location of any other object.
      *
      * <p>Returns false for every other type, including an array of arrays such as {@code int[][]},
-     * whose rows are other mutable objects, and a user-defined class, even one whose fields are all
-     * primitives: an object of a subclass might have a field that refers to any object.
+     * whose rows are other mutable objects, a non-final immutable JDK class such as {@code
+     * BigInteger}, and a user-defined class, even one whose fields are all primitives: an object of
+     * a subclass might have a field that refers to any object.
      *
      * @param type the type of an expression that a call side-effects
      * @return true if a value of {@code type} reaches no mutable object other than itself
      */
     private boolean reachesNoOtherMutableObject(TypeMirror type) {
-      if (type.getKind() == TypeKind.NULL || TypesUtils.isImmutableTypeInJdk(type)) {
+      if (type.getKind() == TypeKind.NULL || isImmutableWithSubtypes(type)) {
         return true;
       }
       return type.getKind() == TypeKind.ARRAY
-          && TypesUtils.isImmutableTypeInJdk(((ArrayType) type).getComponentType());
+          && isImmutableWithSubtypes(((ArrayType) type).getComponentType());
     }
 
     /**
