@@ -143,6 +143,8 @@ public class SuperMethodCallSeonly {
     void callsSuperGetCalleeOnThis() {
       annotatedWithSuperGet();
       this.annotatedWithSuperGet();
+      // A cast does not change the receiver.
+      ((Sub) this).annotatedWithSuperGet();
     }
 
     @SideEffectsOnly("this.get()")

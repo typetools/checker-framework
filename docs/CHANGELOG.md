@@ -27,14 +27,49 @@ implementation returns true; a subclass of `JavaExpression` that overrides it
 must adopt the new meaning.  A method call is treated as reading every field
 and array element.
 
+New method `TreeUtils.isVariableTypeInferred()` returns true if a
+variable's type is not written in source code.  On JDK 22 and later,
+`AnnotatedTypeMirror.getExplicitAnnotations()` can return annotations that are
+not written in source code for such a variable, so a check that uses
+`getExplicitAnnotations()` to find the type annotations written on a variable
+declaration should skip such a variable.  Such a variable can still have
+declaration annotations written in source code, such as `@A var x = 1;`.
+
+`CFAbstractTransfer.createTransferResult()` now merges the input's then-store
+and else-store:  the result's then-store and else-store are both their least
+upper bound.  Use it when the input's then-store and else-store describe an
+earlier node, such as an operand.  New method
+`CFAbstractTransfer.createTransferResultKeepingStores()` keeps the input's
+then-store and else-store; use it when they describe the current node, as for a
+cast.
+
+These methods of `CFAbstractTransfer` no longer call `visitNode()`:
+`visitConditionalAnd()`, `visitConditionalNot()`, `visitConditionalOr()`,
+`visitMarker()`, `visitReturn()`, `visitTernaryExpression()`,
+`visitTypeCast()`; for boolean operands, `visitBitwiseAnd()`,
+`visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`, and
+`visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
+`visitNode()` when both operands are boxed `Boolean`s, which Java compares by
+reference); and, for a boolean literal that is the right operand of `==`, `!=`,
+`&`, `|`, or `^` (possibly within parentheses, `!` operators, and casts), when
+the input has a then-store and an else-store, `visitValueLiteral()`.  A subclass
+that overrides `visitNode()` must also override these methods to keep its
+behavior for them.
+
+`CFAbstractTransfer.visitLambdaResultExpression()` no longer calls the transfer
+function of the lambda's result node; it uses the value that the result node
+already computed.
+
 `CFAbstractStore.canAlias()` is now final.  It calls the new method
 `CFAbstractAnalysis.canAlias()`, which calls the new method
 `TypesUtils.canAlias()`.  To change the aliasing judgment, override
 `CFAbstractAnalysis.canAlias()`.
 
 New method `Store.canAliasConservatively()` returns a conservative aliasing
-judgment, even when `Store.canAlias()` does not.  `CFAbstractStore` implements
-it by calling the new method `TypesUtils.classBoundsAreRelated()`.
+judgment, even when `Store.canAlias()` does not.  Its default implementation
+calls `Store.canAlias()`, so a store whose `canAlias()` is not conservative
+must override it.  `CFAbstractStore` overrides it to call the new method
+`TypesUtils.classBoundsAreRelated()`.
 
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
@@ -49,7 +84,9 @@ New methods in `JavaExpression`:
 * `superToThisIncludingOverridableCalls()` replaces every use of `super` by
   `this`; it does not replace `C.super` for a class `C`, which might denote an
   enclosing instance.  `superToThis()` now retains `super` as the receiver of a
-  call to a method that is neither final nor private.
+  call to a method that is neither final nor private; to replace every use of
+  `super`, as `superToThis()` formerly did, call
+  `superToThisIncludingOverridableCalls()`.
 * `superToThisForCallSite()` rewrites an expression from a method's annotation
   so that it can be viewpoint-adapted to a call site.
 * `isDefinitelyReachedThrough(AnnotationProvider, List)` returns true if an

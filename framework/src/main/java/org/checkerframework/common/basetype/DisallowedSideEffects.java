@@ -582,8 +582,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             normalizeCalleeSideEffectsOnlyExpression(
                 atDeclaration, declaringMethod, receiver, receiverIsCallersOwn, node, invokedElem);
         if (atDeclaration == null) {
-          // The error has been reported.
-          return Collections.emptyList();
+          // The error has been reported.  Continue with the other expressions, whose effects are
+          // known, so that the order of the annotation's elements does not determine which
+          // violations are reported.
+          continue;
         }
         ExpressionTree denotedTree =
             callSiteTree(atDeclaration, invokedElem, receiverTree, node.getArguments());
@@ -849,6 +851,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return;
     }
 
+    // The receiver, for `normalizeCalleeSideEffectsOnlyExpression`, as in
+    // `calleeSideEffectedExpressions`.
+    JavaExpression normalizationReceiver = receiver;
+    if (receiver == null
+        || isFreshlyAllocated(receiver)
+        || (!receiverIsCallersOwn
+            && (receiver instanceof ThisReference || receiver instanceof SuperReference))) {
+      // A receiver that is the `this` of an enclosing class, such as `Outer.this`, is
+      // indistinguishable from the caller's own `this`, so it cannot stand for what it reaches.
+      normalizationReceiver = null;
+    }
     for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
       // The method whose `@SideEffectsOnly` annotation contains the expressions.  It is the
       // invoked method, unless the invoked method inherits the annotation.
@@ -871,13 +884,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             normalizeCalleeSideEffectsOnlyExpression(
                 atDeclaration,
                 declaringMethod,
-                receiver == null || isFreshlyAllocated(receiver) ? null : receiver,
+                normalizationReceiver,
                 receiver != null && receiverIsCallersOwn,
                 node,
                 invokedElem);
         if (atDeclaration == null) {
-          // The error has been reported.
-          return;
+          // The error has been reported.  Continue with the other expressions, as in
+          // `calleeSideEffectedExpressions`.
+          continue;
         }
         JavaExpression atCallSite;
         if (receiver == null) {
@@ -895,7 +909,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                 node,
                 "purity.unknown.sideeffectsonly",
                 ElementUtils.getSimpleDescription(invokedElem));
-            return;
+            continue;
           }
           // The expression mentions no `this`, so viewpoint adaptation would not change it.
           atCallSite = atDeclaration;
@@ -1026,8 +1040,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           normalizeCalleeSideEffectsOnlyExpression(
               atDeclaration, constructorElt, null, false, node, constructorElt);
       if (atDeclaration == null) {
-        // The error has been reported.
-        return Collections.emptyList();
+        // The error has been reported.  Continue with the other expressions, as in
+        // `calleeSideEffectedExpressions`.
+        continue;
       }
       if (atDeclaration instanceof ThisReference) {
         // The expression is the object under construction, which no caller can refer to, so
@@ -1043,7 +1058,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             node,
             "purity.unknown.sideeffectsonly",
             ElementUtils.getSimpleDescription(constructorElt));
-        return Collections.emptyList();
+        continue;
       }
       // The receiver is null because the code above has already handled every expression that
       // mentions the constructor's `this`.
