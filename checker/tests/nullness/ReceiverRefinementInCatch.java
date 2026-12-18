@@ -61,6 +61,12 @@ public class ReceiverRefinementInCatch {
     void check(boolean b) {
       count++;
     }
+
+    @org.checkerframework.dataflow.qual.AssertMethod
+    @org.checkerframework.dataflow.qual.SideEffectsOnly("this.count")
+    int checkAndCount(boolean b) {
+      return ++count;
+    }
   }
 
   @Nullable Counter counter;
@@ -71,6 +77,16 @@ public class ReceiverRefinementInCatch {
     try {
       // :: error: (dereference.of.nullable)
       counter.check(ok);
+    } catch (AssertionError e) {
+      counter.toString();
+    }
+  }
+
+  // As above, but the result of the call is widened from int to long.
+  void assertMethodFailureHandlerDisjointEffectsWidened(boolean ok) {
+    try {
+      // :: error: (dereference.of.nullable)
+      long n = counter.checkAndCount(ok);
     } catch (AssertionError e) {
       counter.toString();
     }

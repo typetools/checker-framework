@@ -7,7 +7,8 @@ import org.checkerframework.dataflow.qual.SideEffectsOnly;
 // receiver expression null.  A @SideEffectsOnly annotation limits what the call might change.
 public class ReceiverRefinementSideEffectsOnly {
 
-  static class Counter {
+  // Counter is final and has only a scalar field, so no other object is reachable from a Counter.
+  static final class Counter {
     int count;
 
     @SideEffectsOnly("this.count")
@@ -47,11 +48,53 @@ public class ReceiverRefinementSideEffectsOnly {
       }
     }
 
+    @SideEffectsOnly("#1")
+    void clearChildFOrThrow(Holder holder) throws IOException {
+      Child child = holder.child;
+      if (child != null) {
+        child.f = null;
+      }
+      if (count > 10) {
+        throw new IOException();
+      }
+    }
+
     @SideEffectFree
     void sefAccept(int i) {}
 
     @SideEffectFree
     void sefAcceptLong(long l) {}
+
+    @SideEffectFree
+    void sefAcceptObject(@Nullable Object o) {}
+  }
+
+  static class Child {
+    @Nullable Counter f;
+  }
+
+  static class Holder {
+    @Nullable Child child;
+  }
+
+  // `other` might be `holder.child`, which is reachable from `holder`, so the call might make its
+  // receiver null, though the types of `other` and `holder` are unrelated.
+  void sideEffectsOnlyReceiverReachableFromArgument(Child other, Holder holder)
+      throws IOException {
+    // :: error: (dereference.of.nullable)
+    other.f.clearChildFOrThrow(holder);
+    // :: error: (dereference.of.nullable)
+    other.f.toString();
+  }
+
+  void sideEffectsOnlyReceiverReachableFromArgumentInHandler(Child other, Holder holder) {
+    try {
+      // :: error: (dereference.of.nullable)
+      other.f.clearChildFOrThrow(holder);
+    } catch (IOException e) {
+      // :: error: (dereference.of.nullable)
+      other.f.toString();
+    }
   }
 
   // `a[i]` and `a[0]` are the same element if `i` is 0, so the call might make its receiver null.
@@ -261,6 +304,17 @@ public class ReceiverRefinementSideEffectsOnly {
     // :: error: (dereference.of.nullable)
     other.f.sefAccept(clearThisF());
     // :: error: (dereference.of.nullable)
+    other.f.toString();
+  }
+
+  @Nullable ReceiverRefinementSideEffectsOnly child;
+
+  // Assigning `child` replaces the reference that it holds without writing through the object
+  // that it held, which might be `other`.  So the assignment cannot change `other.f`.
+  void argumentAssignsFieldOfSameType(
+      ReceiverRefinementSideEffectsOnly other, ReceiverRefinementSideEffectsOnly replacement) {
+    // :: error: (dereference.of.nullable)
+    other.f.sefAcceptObject(child = replacement);
     other.f.toString();
   }
 
