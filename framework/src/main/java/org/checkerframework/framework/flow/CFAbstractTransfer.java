@@ -1688,7 +1688,12 @@ public abstract class CFAbstractTransfer<
           moreSpecificValue(
               getUnboxedValue(n.getType(), factoryValue, fallback),
               getUnboxedValue(n.getType(), storeValue, fallback));
-      resValue = moreSpecificValue(getUnboxedValue(n.getType(), receiverValue, resValue), resValue);
+      // If the adapted `factoryValue` and `storeValue` exist, their qualifiers complete the adapted
+      // receiver value.  Otherwise, as for a call without a tree in a custom CFG, `fallback` does.
+      resValue =
+          moreSpecificValue(
+              getUnboxedValue(n.getType(), receiverValue, resValue != null ? resValue : fallback),
+              resValue);
     }
 
     // Do not store the adapted value `resValue`:  a later conversion of the same value would read
@@ -1907,8 +1912,11 @@ public abstract class CFAbstractTransfer<
    * @param invocationNode a method call node or an object creation node
    * @param executableElement the method or constructor whose contracts are {@code postconditions}
    * @param invocationTree the tree for the method call or for the object creation; may be null for
-   *     a method call in a custom CFG. It is used only as the location of diagnostics; if it is
-   *     null, diagnostics are reported at {@code executableElement}.
+   *     a method call in a custom CFG. It is passed to {@link
+   *     #postconditionExpressionMightHaveBeenReassigned}, which a subclass can override to reject a
+   *     postcondition whose expression an argument or the receiver reassigns; a subclass might skip
+   *     that check if the tree is null. It is also the location of diagnostics; if it is null,
+   *     diagnostics are reported at {@code executableElement}.
    * @param thenStore the "then" store; is side-effected by this method
    * @param elseStore the "else" store; is side-effected by this method
    * @param postconditions the postconditions
