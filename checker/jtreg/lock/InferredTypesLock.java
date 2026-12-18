@@ -56,6 +56,12 @@ public class InferredTypesLock extends InferredTypesLockBase {
         (@GuardedBy({}) String s) -> s.isEmpty());
   }
 
+  boolean annotatedVarLambda() {
+    return any(
+        strings,
+        (@GuardedBy({}) var s) -> s.isEmpty());
+  }
+
   int explicitLocal() {
     @GuardedBy({}) String s = getString();
     return s.length();

@@ -1,3 +1,4 @@
 InferredTypesLock.java:56:32: compiler.err.proc.messager: [immutable.type.guardedby] immutable types need not be annotated with any qualifier from the @GuardedBy hierarchy
-InferredTypesLock.java:60:27: compiler.err.proc.messager: [immutable.type.guardedby] immutable types need not be annotated with any qualifier from the @GuardedBy hierarchy
-2 errors
+InferredTypesLock.java:62:29: compiler.err.proc.messager: [immutable.type.guardedby] immutable types need not be annotated with any qualifier from the @GuardedBy hierarchy
+InferredTypesLock.java:66:27: compiler.err.proc.messager: [immutable.type.guardedby] immutable types need not be annotated with any qualifier from the @GuardedBy hierarchy
+3 errors
