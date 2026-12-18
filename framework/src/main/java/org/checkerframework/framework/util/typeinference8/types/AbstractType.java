@@ -321,6 +321,14 @@ public abstract class AbstractType {
    * type, but the bounds can differ in their annotations, and the type hierarchy accepts the
    * intersection type as a subtype of {@code superType} if some bound is one.
    *
+   * <p>TODO: If several bounds' views agree with {@code superType}, then this returns the first
+   * one, although the views can differ at a type argument that is not a proper type. The caller
+   * reduces the constraint using that view alone, so its type argument there becomes a bound of the
+   * inference variable, and a later constraint that only another agreeing view satisfies makes
+   * inference fail. Fixing this requires keeping every agreeing view until the other constraints on
+   * the inference variables are known, which the constraint reduction of JLS 18.2 has no way to
+   * express.
+   *
    * @param superType a parameterized declared type, which need not be a proper type
    * @return the supertype of this type that is the class of {@code superType}, viewed through a
    *     bound whose view agrees with the proper type arguments of {@code superType}, or null

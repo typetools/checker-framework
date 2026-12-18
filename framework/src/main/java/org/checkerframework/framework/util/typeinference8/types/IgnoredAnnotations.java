@@ -167,7 +167,7 @@ final class IgnoredAnnotations {
           // not all hierarchies ignores its primary annotations in every hierarchy (see
           // ProperType#withPrimaryAnnotationsReplaced).  The ignored positions of the arrays record
           // the hierarchies precisely, so use them for the primary annotations of the component
-          // types instead.
+          // types instead.  Compute them before viewing a component type as another class below.
           AnnotationMirrorSet subComponentIgnored =
               ignoredHierarchies(
                   ignoredPositions(upToDateSub, subArray, qh), subArray.getComponentType());
@@ -177,12 +177,20 @@ final class IgnoredAnnotations {
           // Replace within the component types, so that each is viewed as the class of the other
           // as below.  With -AinvariantArrays, the type hierarchy compares the component types
           // for equality rather than for subtyping, so replace as for equality.  If their Java
-          // types differ, then their positions other than the primary annotations do not
-          // correspond, and viewing one as the class of the other would replace its class, which
-          // the equality check compares.  So keep both component types unchanged, apart from the
-          // primary annotations replaced below.
+          // types differ, then the type hierarchy views a declared sub component type as the class
+          // of the sup component type, as in Child<X>[] and Parent<X>[], and compares that view
+          // with the sup component type in both directions, which for proper types is the same as
+          // comparing them for equality.  So replace as for equality between that view and the
+          // sup component type.  If no such view has the Java type of the sup component type, then
+          // the positions other than the primary annotations do not correspond, so keep both
+          // component types unchanged, apart from the primary annotations replaced below.
           boolean invariantArrays = atypeFactory.getTypeHierarchy().hasInvariantArrayComponents();
           ReplacedTypes components;
+          AbstractType subComponentAsSuper =
+              invariantArrays
+                  ? asSuper(
+                      withoutIgnoreAnnotations(subComponent), supComponent.getJavaType(), types)
+                  : subComponent;
           if (!invariantArrays) {
             components =
                 replaceIgnoredForSubtype(
@@ -196,6 +204,11 @@ final class IgnoredAnnotations {
                     withoutIgnoreAnnotations(subComponent),
                     withoutIgnoreAnnotations(supComponent),
                     qh);
+          } else if (subComponentAsSuper.getTypeKind() == TypeKind.DECLARED
+              && types.isSameType(subComponentAsSuper.getJavaType(), supComponent.getJavaType())) {
+            components =
+                replaceIgnoredForEquality(
+                    subComponentAsSuper, withoutIgnoreAnnotations(supComponent), qh);
           } else {
             components =
                 new ReplacedTypes(
