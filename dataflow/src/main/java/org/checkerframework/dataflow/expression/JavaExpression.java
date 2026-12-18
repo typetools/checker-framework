@@ -350,10 +350,13 @@ public abstract class JavaExpression {
   }
 
   /**
-   * Returns the given expression with every use of {@code super} replaced by {@code this}. Unlike
-   * {@link #superToThis}, this method also replaces the receiver of a call {@code super.m()} that
-   * might invoke a different method than {@code this.m()} does. So the result does not necessarily
-   * denote what the argument does: it conflates {@code super.m()} with {@code this.m()}.
+   * Returns the given expression with every use of {@code super} replaced by {@code this}. A {@code
+   * super} that is qualified by a class, such as {@code Outer.super}, might denote an enclosing
+   * instance, so it is not a {@link SuperReference}, and this method does not replace it; by
+   * contrast, {@code I.super} for an interface {@code I} is a {@link SuperReference}. Unlike {@link
+   * #superToThis}, this method also replaces the receiver of a call {@code super.m()} that might
+   * invoke a different method than {@code this.m()} does. So the result does not necessarily denote
+   * what the argument does: it conflates {@code super.m()} with {@code this.m()}.
    *
    * <p>A client that over-approximates the expressions that a call might change, such as the
    * expressions that a {@code @SideEffectsOnly} annotation permits a callee to modify, can rewrite
@@ -362,7 +365,7 @@ public abstract class JavaExpression {
    * subclass overrides {@code m}, matches both.
    *
    * @param expr an expression
-   * @return the expression, with every use of {@code super} replaced by {@code this}
+   * @return the expression, with every {@link SuperReference} replaced by {@code this}
    */
   @SideEffectFree
   public static JavaExpression superToThisIncludingOverridableCalls(JavaExpression expr) {
@@ -579,9 +582,10 @@ public abstract class JavaExpression {
 
   /**
    * Returns true if {@code tree} is the {@code this} or {@code super} of {@code callerClass}, such
-   * as {@code this}, {@code super}, or {@code C.this} where {@code C} is {@code callerClass},
-   * rather than the {@code this} of a class that encloses {@code callerClass}, such as {@code
-   * Outer.this}. See {@link #isCallersOwnReceiver} for why the test is lexical.
+   * as {@code this}, {@code super}, or {@code C.this} where {@code C} is {@code callerClass}, or a
+   * reference cast of one of them, rather than the {@code this} of a class that encloses {@code
+   * callerClass}, such as {@code Outer.this}. See {@link #isCallersOwnReceiver} for why the test is
+   * lexical.
    *
    * @param tree an expression tree
    * @param callerClass the innermost class that encloses {@code tree}, or null if it is unknown
@@ -593,7 +597,9 @@ public abstract class JavaExpression {
     if (callerClass == null) {
       return false;
     }
-    ExpressionTree receiverTree = TreeUtils.withoutParens(tree);
+    // A reference cast does not change which object an expression denotes, so `((C) this)` is
+    // `this`.
+    ExpressionTree receiverTree = TreeUtils.withoutParensOrReferenceCasts(tree);
     if (receiverTree instanceof IdentifierTree identifierTree) {
       Name name = identifierTree.getName();
       return name.contentEquals("this") || name.contentEquals("super");
@@ -604,11 +610,8 @@ public abstract class JavaExpression {
         return false;
       }
       TypeMirror qualifier = TreeUtils.typeOf(memberSelectTree.getExpression());
-      if (name.contentEquals("super")
-          && qualifier.getKind() == TypeKind.DECLARED
-          && ((DeclaredType) qualifier).asElement().getKind() == ElementKind.INTERFACE) {
-        // `I.super`, for an interface `I`, is legal only if `I` is a direct superinterface of the
-        // current class, and it denotes the current object.
+      if (name.contentEquals("super") && isInterfaceType(qualifier)) {
+        // `I.super`, for an interface `I`, denotes the current object.
         return true;
       }
       return types.isSameType(types.erasure(callerClass), types.erasure(qualifier));
@@ -745,8 +748,39 @@ public abstract class JavaExpression {
    */
   public final JavaExpression atMethodInvocation(
       MethodInvocationTree methodInvocationTree, UnaryOperator<JavaExpression> normalizer) {
+    return atMethodInvocation(methodInvocationTree, normalizer, null);
+  }
+
+  /**
+   * Returns the viewpoint adaptation of this expression to {@code methodInvocationTree}, after
+   * applying {@code normalizer} to the receiver and to each argument of the invocation, as {@link
+   * #atMethodInvocation(MethodInvocationTree, UnaryOperator)} does.
+   *
+   * <p>If {@code callersThisType} is non-null, then the receiver of {@code methodInvocationTree} is
+   * the caller's own {@code this} or {@code super} (see {@link #isCallersOwnReceiver}), and the
+   * callee's {@code this} becomes a {@link ThisReference} whose type is {@code callersThisType}. A
+   * {@link ThisReference} records only a type, so this lets a client distinguish the caller's
+   * {@code this} from an enclosing instance whose type is a supertype of the caller's class. For
+   * example, suppose that a non-static class {@code Inner} is nested in {@code Outer} and extends
+   * it. Within {@code Inner}, the implicit receiver of a call of a method that {@code Inner}
+   * inherits from {@code Outer} is a {@link ThisReference} whose type is {@code Outer}, just as
+   * {@code Outer.this} is.
+   *
+   * @param methodInvocationTree a method invocation
+   * @param normalizer a function to apply to the receiver and to each argument of {@code
+   *     methodInvocationTree}
+   * @param callersThisType the class of the caller's {@code this}, if the receiver of {@code
+   *     methodInvocationTree} is the caller's own {@code this} or {@code super}; otherwise null
+   * @return the viewpoint adaptation of this expression to {@code methodInvocationTree}
+   */
+  public final JavaExpression atMethodInvocation(
+      MethodInvocationTree methodInvocationTree,
+      UnaryOperator<JavaExpression> normalizer,
+      @Nullable TypeMirror callersThisType) {
     JavaExpression receiverJe =
-        calleeThisAtCall(normalizer.apply(getReceiver(methodInvocationTree)));
+        callersThisType != null
+            ? new ThisReference(callersThisType)
+            : calleeThisAtCall(normalizer.apply(getReceiver(methodInvocationTree)));
     List<JavaExpression> argumentsJe =
         CollectionsP.mapList(
             normalizer,
@@ -915,6 +949,9 @@ public abstract class JavaExpression {
     } else if (fieldName.equals("class")) {
       // The CFG represents "className.class" as a FieldAccessNode; bit it is a class literal.
       return new ClassName(receiverNode.getType());
+    } else if (fieldName.equals("super") && isInterfaceType(receiverNode.getType())) {
+      // The CFG represents "I.super" as a FieldAccessNode, but it is the current object.
+      return new SuperReference(receiverNode.getType());
     }
     JavaExpression receiver;
     if (node.isStatic()) {
@@ -923,6 +960,20 @@ public abstract class JavaExpression {
       receiver = fromNode(receiverNode);
     }
     return new FieldAccess(receiver, node);
+  }
+
+  /**
+   * Returns true if {@code type} is an interface type. {@code I.super}, for an interface {@code I},
+   * is legal only if {@code I} is a direct superinterface of the current class, and it denotes the
+   * current object, just as an unqualified {@code super} does. By contrast, {@code C.super} for a
+   * class {@code C} might denote an enclosing instance.
+   *
+   * @param type the qualifier of a qualified {@code super}
+   * @return true if {@code type} is an interface type
+   */
+  private static boolean isInterfaceType(TypeMirror type) {
+    return type.getKind() == TypeKind.DECLARED
+        && ((DeclaredType) type).asElement().getKind() == ElementKind.INTERFACE;
   }
 
   /**
@@ -1178,7 +1229,9 @@ public abstract class JavaExpression {
     if (operand instanceof ValueLiteral literal
         && literal.getValue() == null
         && !castType.getKind().isPrimitive()) {
-      return new ValueLiteral(castType, null);
+      // The cast to Object selects the `ValueLiteral(TypeMirror, Object)` constructor rather than
+      // `ValueLiteral(TypeMirror, ValueLiteralNode)`, which would dereference its argument.
+      return new ValueLiteral(castType, (Object) null);
     }
     return null;
   }
@@ -1246,6 +1299,11 @@ public abstract class JavaExpression {
     if (TreeUtils.isExplicitThisDereference(memberSelectTree)) {
       // the identifier is "class"
       return new ThisReference(expressionType);
+    }
+    if (memberSelectTree.getIdentifier().contentEquals("super")
+        && isInterfaceType(expressionType)) {
+      // `I.super`, for an interface `I`, denotes the current object, just as `super` does.
+      return new SuperReference(expressionType);
     }
 
     assert TreeUtils.isUseOfElement(memberSelectTree) : "@AssumeAssertion(nullness): tree kind";
