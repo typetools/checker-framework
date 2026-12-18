@@ -2500,7 +2500,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       CFAbstractValue<?> value = exitStore.getValue(expression);
 
       // Don't check if the returned value certainly does not match `result`, as for a boolean
-      // literal or `(b ^ true) & false`, possibly boxed, as in a method that returns `Boolean`.  For
+      // literal or `(b ^ true) & false`, possibly boxed, as in a method that returns `Boolean`.
+      // For
       // such an impossible outcome, the store is an arbitrary placeholder.
       if (retValNode != null && !NodeUtils.canEvaluateTo(retValNode, result)) {
         continue;

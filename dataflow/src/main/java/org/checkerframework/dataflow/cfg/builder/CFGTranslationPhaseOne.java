@@ -530,7 +530,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
             extendWithNode(resultNode);
           } else {
             // The result node has the value after conversion, so like the conversion nodes, it
-            // belongs in the lookup map for implicitly converted values.  Otherwise, a lookup of the
+            // belongs in the lookup map for implicitly converted values.  Otherwise, a lookup of
+            // the
             // body tree would merge the values before and after conversion, such as `int` and
             // `Integer` for `Supplier<Integer> s = () -> 1`.
             treeToImplicitlyConvertedCfgNodes
