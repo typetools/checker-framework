@@ -1115,7 +1115,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       File ajavaFileInDir = new File(ajavaPath);
       if (ajavaFileInDir.exists()) {
         // There is a candidate ajava file in one of the root directories.
-        AnnotationFileResource ajavaFile = new FileAnnotationFileResource(ajavaFileInDir);
+        // Use the real path, so that a directory named twice (say, as "dir" and "./dir")
+        // yields one candidate rather than an ambiguity.
+        AnnotationFileResource ajavaFile =
+            new FileAnnotationFileResource(AnnotationFileUtil.realPath(ajavaFileInDir).toFile());
         candidateAjavaFiles.put(ajavaFile.getDescription(), ajavaFile);
       } else if (ajavaLocationFile.isFile()
           && AnnotationFileUtil.isArchive(ajavaLocationFile.getName())) {
@@ -1166,8 +1169,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         // ajavaEnding uses "/", but ajavaLocation uses the file system's separator.
         if (ajavaLocation.endsWith(File.separator + ajavaEnding.replace('/', File.separatorChar))) {
           // This is a candidate ajava file. If it is the only candidate, then it
-          // might be unambiguous. If not, setRoot issues a warning.
-          AnnotationFileResource ajavaFile = new FileAnnotationFileResource(ajavaLocationFile);
+          // might be unambiguous. If not, setRoot issues a warning. Use the real path, so
+          // that a file named twice (say, as "p/Foo-Checker.ajava" and
+          // "./p/Foo-Checker.ajava") yields one candidate rather than an ambiguity.
+          AnnotationFileResource ajavaFile =
+              new FileAnnotationFileResource(
+                  AnnotationFileUtil.realPath(ajavaLocationFile).toFile());
           candidateAjavaFiles.put(ajavaFile.getDescription(), ajavaFile);
         }
       }
