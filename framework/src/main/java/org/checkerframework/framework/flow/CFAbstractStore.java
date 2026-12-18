@@ -337,7 +337,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     if (analysis.atypeFactory.isSideEffectFree(method)) {
       return false;
     }
-    @Nullable JavaExpression unrefinableReceiverJe =
+    JavaExpression unrefinableReceiverJe =
         analysis.atypeFactory.hasDoesNotUnrefineReceiver(method)
             ? JavaExpression.fromNode(methodInvocationNode.getTarget().getReceiver())
             : null;
