@@ -77,16 +77,14 @@ public class TryWithResourcesMergedThrows {
           public void close() {
             throw new Error();
           }
-        }) {
-    }
+        }) {}
     // This is dead code, because close() terminates execution.
     o.toString();
   }
 
   void terminatingCloseNullable(@Nullable TerminatesAutoCloseable t) {
     @Nullable Object o = null;
-    try (TerminatesAutoCloseable r = t) {
-    }
+    try (TerminatesAutoCloseable r = t) {}
     // The resource might be null, and a null resource is not closed, so this is reachable.
     // :: error: [dereference.of.nullable]
     o.toString();

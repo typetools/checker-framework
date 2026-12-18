@@ -1019,9 +1019,10 @@ public final class ElementUtils {
    * always a method that compile-time resolution may choose, but the result is null for some legal
    * calls: a call to a private method (legal within the top-level class that declares the method),
    * a call that invokes a variable-arity method such as {@code methodName(Object...)}, and a call
-   * whose receiver is not of a declared type, an intersection type, a union type, or a type variable
-   * whose upper bound is one of those. For example, the result is null for {@code a.clone()} where
-   * {@code a} is an array. Thus, a null result does not imply that the call is illegal.
+   * whose receiver is not of a declared type, an intersection type, a union type, or a type
+   * variable whose upper bound is one of those. For example, the result is null for {@code
+   * a.clone()} where {@code a} is an array. Thus, a null result does not imply that the call is
+   * illegal.
    *
    * <p>If {@code receiverType} inherits several abstract methods with the same signature, none of
    * which overrides another, then JLS 15.12.2.5 permits choosing any of those that have the most
@@ -1063,10 +1064,10 @@ public final class ElementUtils {
    * Resolves a call {@code receiver.methodName()} as {@link #resolveNoArgumentCall} does, but
    * returns every declaration that the invoked method might be. The first element is the result of
    * {@link #resolveNoArgumentCall}. If {@code receiverType} inherits several abstract or default
-   * methods with the same signature, none of which overrides another, then the first element is
-   * the one that {@link #resolveNoArgumentCall} chooses, and the other elements are the rest of
-   * them. Every method that the call dispatches to at run time overrides each of them, so it obeys
-   * the specification of each of them. Otherwise, the result has one element.
+   * methods with the same signature, none of which overrides another, then the first element is the
+   * one that {@link #resolveNoArgumentCall} chooses, and the other elements are the rest of them.
+   * Every method that the call dispatches to at run time overrides each of them, so it obeys the
+   * specification of each of them. Otherwise, the result has one element.
    *
    * <p>As {@link #resolveNoArgumentCall} explains, the first element might be a different
    * declaration from the one that javac chooses, even when both have the same signature and return
