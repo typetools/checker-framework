@@ -1017,9 +1017,12 @@ public final class ElementUtils {
    * <p>This method considers only non-private methods that have no formal parameters. Therefore, it
    * is incomplete but not unsound. A non-null result that is accessible from the call site is
    * always a method that compile-time resolution may choose, but the result is null for some legal
-   * calls: a call to a private method (legal within the top-level class that declares the method)
-   * and a call that invokes a variable-arity method such as {@code methodName(Object...)}. Thus, a
-   * null result does not imply that the call is illegal.
+   * calls: a call to a private method (legal within the top-level class that declares the method),
+   * a call that invokes a variable-arity method such as {@code methodName(Object...)}, and a call
+   * whose receiver is not of a declared type, an intersection type, a union type, or a type
+   * variable whose upper bound is one of those. For example, the result is null for {@code
+   * a.clone()} where {@code a} is an array. Thus, a null result does not imply that the call is
+   * illegal.
    *
    * <p>If {@code receiverType} inherits several abstract methods with the same signature, none of
    * which overrides another, then JLS 15.12.2.5 permits choosing any of those that have the most
@@ -1046,8 +1049,9 @@ public final class ElementUtils {
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
    * @param env the processing environment
-   * @return the method that the call invokes, or null if {@code receiverType} has no such method or
-   *     the call invokes a private or variable-arity method
+   * @return the method that the call invokes, or null if {@code receiverType} has no such method,
+   *     the call invokes a private or variable-arity method, or {@code receiverType} is an array
+   *     type or another kind of type that this method does not support
    * @see #resolveNoArgumentCallDeclarations
    */
   public static @Nullable ExecutableElement resolveNoArgumentCall(
@@ -1060,10 +1064,10 @@ public final class ElementUtils {
    * Resolves a call {@code receiver.methodName()} as {@link #resolveNoArgumentCall} does, but
    * returns every declaration that the invoked method might be. The first element is the result of
    * {@link #resolveNoArgumentCall}. If {@code receiverType} inherits several abstract or default
-   * methods with the same signature, none of which overrides another, then the first element is
-   * the one that {@link #resolveNoArgumentCall} chooses, and the other elements are the rest of
-   * them. Every method that the call dispatches to at run time overrides each of them, so it obeys
-   * the specification of each of them. Otherwise, the result has one element.
+   * methods with the same signature, none of which overrides another, then the first element is the
+   * one that {@link #resolveNoArgumentCall} chooses, and the other elements are the rest of them.
+   * Every method that the call dispatches to at run time overrides each of them, so it obeys the
+   * specification of each of them. Otherwise, the result has one element.
    *
    * <p>As {@link #resolveNoArgumentCall} explains, the first element might be a different
    * declaration from the one that javac chooses, even when both have the same signature and return
@@ -1090,8 +1094,11 @@ public final class ElementUtils {
    * If {@link #resolveNoArgumentCallDeclarations} returns several declarations, then the result is
    * the intersection of their {@code throws} clauses, as members of {@code receiverType}, as javac
    * computes it (JLS 15.12.2.5): an exception type is in the result if it is a subtype of a type in
-   * the {@code throws} clause of every declaration. That can be narrower than the {@code throws}
-   * clause of {@link #resolveNoArgumentCall}'s result.
+   * the {@code throws} clause of every declaration. Before the intersection, each {@code throws}
+   * clause is adapted to that of {@link #resolveNoArgumentCall}'s result, as javac does: it is
+   * erased if that result is not generic but some declaration is, and its method type parameters
+   * are replaced by those of that result if both are generic. The intersection can be narrower than
+   * the {@code throws} clause of {@link #resolveNoArgumentCall}'s result.
    *
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
@@ -1111,12 +1118,31 @@ public final class ElementUtils {
     com.sun.tools.javac.code.Types javacTypes =
         com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
     Type site = javacTypes.capture((Type) TypesUtils.upperBoundForMemberLookup(receiverType));
-    List<Type> result = null;
+    // Adapt each other declaration's throws clause to the first declaration's, as javac's
+    // Types.mergeAbstracts does:  if the first declaration is generic, substitute its type
+    // parameters for the other's; otherwise, if any declaration is generic, erase the other's.
+    boolean anyGeneric = false;
     for (MethodSymbol method : methods) {
-      List<Type> thrown = javacTypes.memberType(site, method).getThrownTypes();
-      result = result == null ? thrown : intersectThrownTypes(result, thrown, javacTypes);
+      if (method.type.hasTag(TypeTag.FORALL)) {
+        anyGeneric = true;
+        break;
+      }
     }
-    assert result != null : "@AssumeAssertion(nullness): `methods` is non-empty";
+    Type firstType = javacTypes.memberType(site, methods.get(0));
+    List<Type> result = firstType.getThrownTypes();
+    for (MethodSymbol method : methods.subList(1, methods.size())) {
+      Type methodType = javacTypes.memberType(site, method);
+      com.sun.tools.javac.util.List<Type> thrown = methodType.getThrownTypes();
+      if (firstType.hasTag(TypeTag.FORALL)) {
+        if (methodType.hasTag(TypeTag.FORALL)) {
+          thrown =
+              javacTypes.subst(thrown, methodType.getTypeArguments(), firstType.getTypeArguments());
+        }
+      } else if (anyGeneric) {
+        thrown = javacTypes.erasure(thrown);
+      }
+      result = intersectThrownTypes(result, thrown, javacTypes);
+    }
     return Collections.unmodifiableList(result);
   }
 
