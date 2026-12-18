@@ -18,7 +18,6 @@ public class UpperBoundLiteralNarrowing {
   }
 
   void charOfLarge() {
-    // :: warning: [cast.unsafe]
     char c = (char) 70000;
     // c is 4464.
     // :: error: [assignment]
@@ -38,6 +37,24 @@ public class UpperBoundLiteralNarrowing {
     // s is 4464.
     // :: error: [assignment]
     @UpperBoundLiteral(70000) int notS = s;
+  }
+
+  // The parameters, unlike literals, give the Value Checker and the Lower Bound Checker no
+  // reason to warn about the casts.
+  void castToLiteralType(@UpperBoundLiteral(-1) int minusOne, @UpperBoundLiteral(5) int five) {
+    // (char) minusOne is 65535, which @UpperBoundLiteral(-1) does not describe.
+    // :: warning: [cast.unsafe]
+    char c = (@UpperBoundLiteral(-1) char) minusOne;
+    // (char) five is 5.
+    char d = (@UpperBoundLiteral(5) char) five;
+  }
+
+  void assignmentNarrowing() {
+    // An assignment narrows a constant only if the constant is representable in the target type,
+    // so the narrowing keeps the literal type.
+    char c = 5;
+    @UpperBoundLiteral(5) int i = c;
+    Character boxed = 5;
   }
 
   void unchanged() {
