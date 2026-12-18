@@ -531,9 +531,9 @@ public abstract class CFAbstractAnalysis<
    * types. See {@link TypesUtils#canAlias} for details, including the cases in which the answer is
    * not conservative.
    *
-   * <p>{@link CFAbstractStore#canAlias} calls this method, and so does code that has no store. A
-   * checker that changes the aliasing judgment overrides this method, not {@link
-   * CFAbstractStore#canAlias}.
+   * <p>{@link CFAbstractStore#canAlias} and {@link CFAbstractStore#canAliasConservatively} call
+   * this method, and so does code that has no store. A checker that changes the aliasing judgment
+   * overrides this method, not {@link CFAbstractStore#canAlias}.
    *
    * @param a an expression
    * @param b another expression

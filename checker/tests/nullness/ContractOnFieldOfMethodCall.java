@@ -5,6 +5,7 @@ import org.checkerframework.checker.nullness.qual.EnsuresNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.RequiresNonNull;
 import org.checkerframework.dataflow.qual.Pure;
+import org.checkerframework.framework.qual.RequiresQualifier;
 
 public class ContractOnFieldOfMethodCall {
 
@@ -106,6 +107,25 @@ public class ContractOnFieldOfMethodCall {
   @EnsuresNonNull("getNondeterministic().content")
   // :: error: (contracts.postcondition)
   void nondeterministicReceiver() {}
+
+  void callsNondeterministicReceiver() {
+    getNondeterministic().content = new Object();
+    // :: error: (contracts.precondition)
+    nondeterministicReceiver();
+  }
+
+  // A requirement of the top qualifier holds even for a nondeterministic expression.
+  @RequiresQualifier(expression = "getNondeterministic().content", qualifier = Nullable.class)
+  void requiresNullableNondeterministic() {}
+
+  void satisfiesNullableNondeterministicPrecondition() {
+    requiresNullableNondeterministic();
+  }
+
+  void satisfiesNullableNondeterministicPreconditionAfterRefinement() {
+    getNondeterministic().content = new Object();
+    requiresNullableNondeterministic();
+  }
 
   @Pure
   ContractOnFieldOfMethodCall self() {
