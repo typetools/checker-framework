@@ -332,7 +332,12 @@ public class SameLenTransfer extends CFTransfer {
     return analysis.createSingleAnnotationValue(result, value.getUnderlyingType());
   }
 
-  /** Returns true if node is of the form "someArray.length". */
+  /**
+   * Returns true if {@code node} is of the form "someArray.length".
+   *
+   * @param node a node
+   * @return true if {@code node} is of the form "someArray.length"
+   */
   private boolean isArrayLengthAccess(Node node) {
     return (node instanceof FieldAccessNode fan
         && fan.getFieldName().equals("length")
