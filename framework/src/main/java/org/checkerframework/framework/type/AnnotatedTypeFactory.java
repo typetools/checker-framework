@@ -28,6 +28,7 @@ import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
+import com.sun.source.util.TreeScanner;
 import com.sun.source.util.Trees;
 import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.processing.JavacProcessingEnvironment;
@@ -570,7 +571,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Compares two types by their primary annotations and the primary annotations of the types nested
-   * in them (type arguments, array component types, and bounds), but not by their underlying types.
+   * in them (type arguments, enclosing types, array component types, and bounds), but not by their
+   * underlying types.
    *
    * <p>This comparer is an instance field, not a static one, because the comparer records the types
    * that it visits; a static comparer would retain those types after a comparison and would share
@@ -581,6 +583,19 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         @Override
         protected boolean compare(AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
           return arePrimaryAnnosEqual(type1, type2);
+        }
+
+        @Override
+        public Boolean visitDeclared_Declared(
+            AnnotatedDeclaredType type1, AnnotatedDeclaredType type2, Void p) {
+          Boolean r = super.visitDeclared_Declared(type1, type2, p);
+          // The superclass does not compare enclosing types, as in `Outer<@A String>.Inner`.
+          AnnotatedDeclaredType enclosing1 = type1.getEnclosingType();
+          AnnotatedDeclaredType enclosing2 = type2.getEnclosingType();
+          if (enclosing1 == null || enclosing2 == null) {
+            return reduce(r, enclosing1 == null && enclosing2 == null);
+          }
+          return reduce(r, scan(enclosing1, enclosing2, p));
         }
       };
 
@@ -5866,21 +5881,29 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Returns the annotated type of {@code matchedExpression}, an expression that a pattern is
-   * matched against. If {@code matchedExpression} is a method invocation, this method first removes
-   * its type from {@link #fromExpressionTreeCache}. During the dataflow analysis of a loop, that
-   * cache can hold a type of the method invocation that a later iteration makes wrong (see <a
+   * matched against. This method first removes the types of {@code matchedExpression} and of its
+   * subexpressions from {@link #fromExpressionTreeCache}. During the dataflow analysis of a loop,
+   * that cache can hold a type of a method invocation, or of an expression whose type is computed
+   * from a method invocation (such as the field access {@code holder(x).value}), that a later
+   * iteration makes wrong (see <a
    * href="https://github.com/typetools/checker-framework/issues/602">issue #602</a>). Unlike an
-   * ordinary use of a method invocation's type, the type of a pattern variable is computed from the
+   * ordinary use of such an expression's type, the type of a pattern variable is computed from the
    * matched type, so a stale matched type would make the pattern variable's type wrong.
    *
    * @param matchedExpression the expression that a pattern is matched against
    * @return the annotated type of {@code matchedExpression}
    */
   private AnnotatedTypeMirror getUncachedTypeOfMatchedExpression(ExpressionTree matchedExpression) {
-    ExpressionTree withoutParens = TreeUtils.withoutParens(matchedExpression);
-    if (shouldCache && withoutParens instanceof MethodInvocationTree) {
-      fromExpressionTreeCache.remove(matchedExpression);
-      fromExpressionTreeCache.remove(withoutParens);
+    if (shouldCache) {
+      new TreeScanner<Void, Void>() {
+        @Override
+        public Void scan(@Nullable Tree tree, Void p) {
+          if (tree instanceof ExpressionTree) {
+            fromExpressionTreeCache.remove(tree);
+          }
+          return super.scan(tree, p);
+        }
+      }.scan(matchedExpression, null);
     }
     return getAnnotatedType(matchedExpression);
   }
