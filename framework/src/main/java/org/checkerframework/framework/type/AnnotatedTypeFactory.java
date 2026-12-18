@@ -587,6 +587,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   private final Map<VariableElement, AnnotatedTypeMirror> lambdaParamTypes = new HashMap<>();
 
+  /**
+   * Compares lambda parameter types. Used by {@link #recordLambdaParameterType} to decide whether a
+   * lambda parameter's type changed.
+   */
+  private final SameTypeAtmComparer lambdaParamTypeComparer;
+
   /** Mapping from a Tree to its TreePath. Shared between all instances. */
   private final TreePathCacher treePathCache;
 
@@ -635,6 +641,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     uid = ++uidCounter;
     this.processingEnv = checker.getProcessingEnvironment();
     this.checker = checker;
+    this.lambdaParamTypeComparer = new SameTypeAtmComparer(processingEnv);
     this.assumeSideEffectFree =
         checker.hasOption("assumeSideEffectFree") || checker.hasOption("assumePure");
     this.assumeDeterministic =
@@ -1779,6 +1786,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * <p>Call this only with a type from a completed inference; see {@link #lambdaParamTypes}.
    *
+   * <p>This method has two other effects. If {@code type} is not the same as the previously
+   * recorded type of {@code param} (or there is none), this method clears the type argument
+   * inference cache (see {@link TypeArgumentInference#clearCache}). If caching was enabled when
+   * this factory was constructed, this method discards the cached types of {@code param} and of its
+   * declaration.
+   *
    * @param param an implicitly typed lambda parameter
    * @param type the type that inference determined for {@code param}
    */
@@ -1789,7 +1802,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // lambda parameters each result depends on, so discard all of its results.  The inference
     // implementation may keep a cache even when this factory's caches are disabled, so notify it
     // regardless of whether they are.
-    if (!type.equals(oldType)) {
+    if (oldType == null || !lambdaParamTypeComparer.visit(type, oldType, null)) {
       typeArgumentInference.clearCache();
     }
     // The caches are null only if caching was disabled at construction.  Do not test shouldCache,
@@ -2064,8 +2077,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * Overriding methods should merely change the annotations on the supertypes, without adding or
    * removing new types.
    *
-   * <p>The default provided implementation adds {@code type} annotations to {@code supertypes}.
-   * This allows the {@code type} and its supertypes to have the qualifiers.
+   * <p>The default implementation copies the annotations of {@code type} to each supertype, so that
+   * {@code type} and its supertypes have the same qualifiers. It does not change the boxed
+   * supertype of a primitive type, whose annotations {@link #getBoxedType} computes.
    *
    * @param type the type whose supertypes are desired
    * @param supertypes the supertypes as specified by the base AnnotatedTypeFactory
@@ -2075,7 +2089,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // Use the effective annotations here to get the correct annotations
     // for type variables and wildcards.
     AnnotationMirrorSet annotations = type.getAnnotations();
+    boolean isPrimitive = type.getKind().isPrimitive();
     for (AnnotatedTypeMirror supertype : supertypes) {
+      if (isPrimitive && supertype.getKind() == TypeKind.DECLARED) {
+        // The boxed type, whose annotations getBoxedType() computes.
+        continue;
+      }
       if (!annotations.equals(supertype.getAnnotations())) {
         supertype.clearPrimaryAnnotations();
         // TODO: is this correct for type variables and wildcards?
