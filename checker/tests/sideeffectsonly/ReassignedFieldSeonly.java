@@ -338,6 +338,17 @@ public class ReassignedFieldSeonly {
     p.next = copy;
   }
 
+  // A branch that is a copy of a local variable that always holds null assigns no object.
+  @SideEffectsOnly("#1.next")
+  static void reassignConditionalNewOrCopiedNullLocalThenWrite(Node p, boolean b) {
+    Node empty = null;
+    Node copy = empty;
+    p.next = b ? new Node() : copy;
+    if (b) {
+      p.next.value = 1;
+    }
+  }
+
   // A local variable that always holds a new object is as fresh as a `new` expression.
   @SideEffectsOnly("#1.next")
   static void reassignFreshLocalThenWrite(Node p) {
@@ -778,6 +789,27 @@ public class ReassignedFieldSeonly {
   static void reassignNewPrimitiveArrayThenCall(IntHolder p) {
     p.data = new int[1];
     fill(p.data);
+  }
+
+  static class ObjectHolder {
+    Object data;
+  }
+
+  @SideEffectsOnly("#1")
+  static void fillObject(Object a) {}
+
+  // What matters is the assigned array, not the declared type of the field.
+  @SideEffectsOnly("#1")
+  static void reassignNewPrimitiveArrayToObjectFieldThenCall(ObjectHolder p) {
+    p.data = new int[1];
+    fillObject(p.data);
+  }
+
+  @SideEffectsOnly("#1")
+  static void reassignNewReferenceArrayToObjectFieldThenCall(ObjectHolder p) {
+    p.data = new Node[] {SHARED};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    fillObject(p.data);
   }
 
   @SideEffectsOnly({"#1.next", "identity(#1.next)"})
