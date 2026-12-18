@@ -221,6 +221,26 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
+  abstract class PureAbstractCloseBase implements PureCloseable {
+    @Override
+    @SideEffectFree
+    public abstract void close();
+  }
+
+  // PureAbstractCloseBase.close() overrides PureCloseable.close(), and it is side-effect-free.
+  <T extends PureAbstractCloseBase & PureCloseable>
+      void intersectionOverridingAbstractClassCloseIsPure(int tag, T resource) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
   // AbstractCloseBase.close() is abstract, and UncheckedCloseable.close() might reassign f.
   <T extends AbstractCloseBase & UncheckedCloseable>
       void intersectionAbstractClassCloseMightClearReceiver(int tag, T resource) {

@@ -107,9 +107,13 @@ public class DesugaredCalls {
 
   // A type that inherits `iterator()` from two unrelated interfaces calls the one with the more
   // specific return type, `StringIterable.iterator()`, regardless of the order of the interfaces.
+  // That return type, `LoggingIterator` (declared below), has a `next()` that modifies
+  // `DesugaredCalls.log`, so each loop below reports an error only if the check selects
+  // `StringIterable.iterator()`.  If it selected `UnannotatedIterableInterface.iterator()`, the
+  // check would use `Iterator<String>.next()`, which modifies only the new iterator.
   interface StringIterable {
     @SideEffectFree
-    StringIterator iterator();
+    LoggingIterator iterator();
   }
 
   interface UnannotatedIterableInterface extends Iterable<String> {
@@ -123,11 +127,13 @@ public class DesugaredCalls {
 
   @SideEffectsOnly("this")
   void enhancedForOverStringIterableFirst(StringIterableFirst r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
     for (String s : r) {}
   }
 
   @SideEffectsOnly("this")
   void enhancedForOverStringIterableLast(StringIterableLast r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
     for (String s : r) {}
   }
 

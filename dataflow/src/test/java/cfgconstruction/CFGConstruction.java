@@ -227,6 +227,16 @@ public class CFGConstruction {
     checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwStringTagged", "E", false);
     checkAddSuppressedThrowsIllegalArgumentException(
         cfg, "throwStringTagged", "java.lang.RuntimeException", true);
+    // Likewise if the exception that close() throws is a non-final class that implements
+    // Tag<Integer> (in selfSuppressionParameterizedPrimaryNonFinal):  no subclass of it can
+    // implement Tag<String>.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionParameterizedPrimaryNonFinal", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwStringTagged", "E", false);
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, "throwStringTagged", "java.lang.RuntimeException", true);
     // close() can throw a StringTaggedException, a final class that implements Tag<String>, which
     // might be the primary exception (in selfSuppressionParameterizedPrimaryMatching).
     cfg =
@@ -243,12 +253,30 @@ public class CFGConstruction {
     cfg.checkInvariants();
     checkAddSuppressedThrowsIllegalArgumentException(
         cfg, "throwUntagged", "Test.UntaggedException", true);
+    // Unlike in selfSuppressionIntersectionBound, the class that declares close() is final (in
+    // selfSuppressionFinalResource), so close() can throw only the substituted throws clause.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionFinalResource", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, "throwUntagged", "Test.UntaggedException", false);
     // The resource has an intersection type whose bounds declare close() with different throws
     // clauses.  The close() method that runs overrides both, so it might throw the primary
     // FileNotFoundException only if both throws clauses permit it.
     cfg =
         CFGVisualizeLauncher.generateMethodCFG(
             inputFile, "selfSuppressionIntersectionResource", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, "throwFileNotFound", "java.io.FileNotFoundException", false);
+    // Likewise if a bound that declares close() is not a subtype of AutoCloseable.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile,
+            "selfSuppressionIntersectionResourceNotAutoCloseableBound",
+            clazz,
+            /* analysis= */ null);
     cfg.checkInvariants();
     checkAddSuppressedThrowsIllegalArgumentException(
         cfg, "throwFileNotFound", "java.io.FileNotFoundException", false);
