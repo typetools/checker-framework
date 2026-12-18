@@ -675,6 +675,20 @@ public class Test {
     for (int x : iterable) {}
   }
 
+  @SuppressWarnings("rawtypes")
+  abstract static class RawIntegerSerializableIterable<E extends Integer & java.io.Serializable>
+      implements Iterable<E> {
+    @Override
+    public abstract Iterator iterator();
+  }
+
+  // The same as enhancedForUnboxingRawIterator, but the upper bound of the capture of the wildcard
+  // is the intersection type `Integer & Serializable`, not the wildcard's bound Number.
+  public void enhancedForUnboxingRawIteratorIntersectionBound(
+      RawIntegerSerializableIterable<? extends Number> iterable) {
+    for (int x : iterable) {}
+  }
+
   abstract static class NumberIterable<E extends Number> implements Iterable<E> {}
 
   // The element type is a wildcard with a lower bound.  Integer is not an upper bound of the
@@ -687,5 +701,43 @@ public class Test {
   // parameter E, which is Number.
   public void enhancedForUnboundedWildcard(NumberIterable<?> iterable) {
     for (Object o : iterable) {}
+  }
+
+  static class IteratorBase {}
+
+  interface BaseFirstIterable<I extends IteratorBase & Iterator<String>> extends Iterable<String> {
+    @Override
+    I iterator();
+  }
+
+  // The receiver is raw, so the return type of iterator() is the erasure of I, which is
+  // IteratorBase, not an Iterator.  The loop's iterator has the raw type Iterator, so next()
+  // returns Object.
+  @SuppressWarnings("rawtypes")
+  public void enhancedForErasedIteratorNotIterator(BaseFirstIterable iterable) {
+    for (Object o : iterable) {}
+  }
+
+  @SuppressWarnings({"rawtypes", "serial"})
+  abstract static class RawBaseFirstIterableException extends Exception
+      implements BaseFirstIterable {}
+
+  @SuppressWarnings("serial")
+  abstract static class RawBaseFirstIterableExceptionA extends RawBaseFirstIterableException {}
+
+  @SuppressWarnings("serial")
+  abstract static class RawBaseFirstIterableExceptionB extends RawBaseFirstIterableException {}
+
+  void mightThrowRawBaseFirstIterables()
+      throws RawBaseFirstIterableExceptionA, RawBaseFirstIterableExceptionB {}
+
+  // The same, for a multi-catch parameter, whose members are those of the least upper bound of its
+  // alternatives, which implements the raw type BaseFirstIterable.
+  public void enhancedForErasedIteratorNotIteratorMultiCatch() {
+    try {
+      mightThrowRawBaseFirstIterables();
+    } catch (RawBaseFirstIterableExceptionA | RawBaseFirstIterableExceptionB e) {
+      for (Object o : e) {}
+    }
   }
 }
