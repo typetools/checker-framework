@@ -1421,13 +1421,13 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   protected void updateForArrayAssignment(ArrayAccess arrayAccess, @Nullable V val) {
     removeConflicting(arrayAccess, val);
-    // An element of a fresh array, as in `(new int[1])[0] = x`, denotes an element of a different
-    // array at each evaluation, so a value for it in the store describes the initial contents of
-    // each such array.  The assignment writes the element of only the array that this evaluation
-    // created.
+    // An element of a fresh array, as in `(new int[1])[0] = x` or `(new int[1][1])[0][0] = x`,
+    // denotes an element of a different array at each evaluation, so a value for it in the store
+    // describes the initial contents of each such array.  The assignment writes the element of only
+    // the array that this evaluation created.
     if (!arrayAccess.containsUnknown()
         && val != null
-        && !(arrayAccess.getArray() instanceof ArrayCreation)) {
+        && !arrayAccess.getArray().containsOfClass(ArrayCreation.class)) {
       // Only store information about final fields (where the receiver is
       // also fixed) if concurrent semantics are enabled.
       if (sequentialSemantics) {
