@@ -106,6 +106,31 @@ public class AccumulationValue extends CFAbstractValue<AccumulationValue> {
     return accumulatedValues;
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>If this value has a set of accumulated values, then code that reads it uses the set instead
+   * of an annotation, so this implementation adds the values of an accumulator annotation in {@code
+   * annotations} to the set rather than adding the annotation. It does not add a predicate
+   * annotation to a value that has a set.
+   */
+  @Override
+  protected @Nullable AccumulationValue withAnnotationsInMissingHierarchies(
+      AnnotationMirrorSet annotations) {
+    if (accumulatedValues == null) {
+      return super.withAnnotationsInMissingHierarchies(annotations);
+    }
+    AccumulationAnnotatedTypeFactory typeFactory =
+        (AccumulationAnnotatedTypeFactory) analysis.getTypeFactory();
+    Set<String> annotationValues = new HashSet<>();
+    for (AnnotationMirror anm : annotations) {
+      if (typeFactory.isAccumulatorAnnotation(anm)) {
+        annotationValues.addAll(typeFactory.getAccumulatedValues(anm));
+      }
+    }
+    return withAccumulatedValues(annotationValues, null);
+  }
+
   @Override
   public boolean equals(@Nullable Object obj) {
     return super.equals(obj)

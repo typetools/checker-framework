@@ -254,9 +254,8 @@ public class LockStore extends CFAbstractStore<CFValue, LockStore> {
     return AnnotationUtils.containsSame(value.getAnnotations(), atypeFactory.LOCKPOSSIBLYHELD);
   }
 
-  // This overrides computeNewValueAndInsert rather than insertValue, because insertOrRefine (which
-  // processes postconditions such as @EnsuresLockHeld) calls computeNewValueAndInsert directly when
-  // the store already has a value for the expression.
+  // This overrides computeNewValueAndInsert, which both insertValue and insertOrRefine (which
+  // processes postconditions such as @EnsuresLockHeld) call.
   @Override
   protected void computeNewValueAndInsert(
       JavaExpression je,

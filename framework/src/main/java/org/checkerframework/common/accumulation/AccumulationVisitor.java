@@ -2,6 +2,7 @@ package org.checkerframework.common.accumulation;
 
 import com.sun.source.tree.AnnotationTree;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import org.checkerframework.common.basetype.BaseTypeChecker;
@@ -42,9 +43,10 @@ public class AccumulationVisitor extends BaseTypeVisitor<AccumulationAnnotatedTy
    * {@inheritDoc}
    *
    * <p>In addition, the contract is satisfied if the values that the store retains for {@code
-   * expr}, in {@link AccumulationValue#getAccumulatedValues()}, establish {@code
-   * necessaryAnnotation}. Such values are retained, for example, for an expression whose type is an
-   * unannotated type variable, which has no accumulator annotation.
+   * expr}, in {@link AccumulationValue#getAccumulatedValues()}, together with {@code
+   * inferredAnnotation}, establish {@code necessaryAnnotation}. Such values are retained, for
+   * example, for an expression whose type is an unannotated type variable, which has no accumulator
+   * annotation.
    */
   @Override
   protected boolean checkContract(
@@ -65,8 +67,19 @@ public class AccumulationVisitor extends BaseTypeVisitor<AccumulationAnnotatedTy
     if (accumulatedValues == null) {
       return false;
     }
-    AnnotationMirror accumulated =
-        atypeFactory.createAccumulatorAnnotation(new ArrayList<>(accumulatedValues));
+    // The retained values say only which values have been accumulated.  Combine them with the
+    // facts in the inferred annotation, so that, for example, a requirement "!c" fails if that
+    // annotation says that c has been accumulated.
+    AnnotationMirror accumulated;
+    if (inferredAnnotation != null && atypeFactory.isPredicate(inferredAnnotation)) {
+      accumulated = atypeFactory.accumulateIntoPredicate(inferredAnnotation, accumulatedValues);
+    } else {
+      List<String> values = new ArrayList<>(accumulatedValues);
+      if (inferredAnnotation != null && atypeFactory.isAccumulatorAnnotation(inferredAnnotation)) {
+        values.addAll(atypeFactory.getAccumulatedValues(inferredAnnotation));
+      }
+      accumulated = atypeFactory.createAccumulatorAnnotation(values);
+    }
     return super.checkContract(expr, necessaryAnnotation, accumulated, store);
   }
 }

@@ -1,5 +1,7 @@
 package org.checkerframework.common.accumulation;
 
+import javax.lang.model.element.AnnotationMirror;
+import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.framework.flow.CFAbstractAnalysis;
 import org.checkerframework.framework.flow.CFAbstractStore;
 
@@ -26,5 +28,84 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
    */
   protected AccumulationStore(CFAbstractStore<AccumulationValue, AccumulationStore> other) {
     super(other);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>If {@code newAnno} is an accumulator annotation and the store's value for {@code expr} is a
+   * predicate, then this implementation replaces the predicate by the result of {@link
+   * AccumulationAnnotatedTypeFactory#accumulateIntoPredicate}, rather than by the glb of the
+   * predicate and {@code newAnno}. The reason is that the predicate might describe the value before
+   * the accumulation, such as before a call to a method whose postcondition accumulates values. For
+   * example, if the predicate is {@code "a || !b"} and {@code newAnno} accumulates {@code b}, then
+   * the glb would be equivalent to {@code "a && b"}, which is unjustified.
+   *
+   * <p>Likewise, if the store has no value for {@code expr} and the declared type of {@code expr}
+   * (such as the declared type of a field) is a predicate, then this implementation accumulates
+   * {@code newAnno}'s values into what that predicate says about values having been accumulated.
+   */
+  @Override
+  protected void insertOrRefine(
+      JavaExpression expr, AnnotationMirror newAnno, boolean permitNondeterministic) {
+    AccumulationAnnotatedTypeFactory atypeFactory =
+        (AccumulationAnnotatedTypeFactory) analysis.getTypeFactory();
+    if (atypeFactory.isAccumulatorAnnotation(newAnno)
+        && canInsertJavaExpression(expr)
+        && (permitNondeterministic || expr.isDeterministic(atypeFactory))) {
+      AccumulationValue oldValue = getValue(expr);
+      if (oldValue != null) {
+        for (AnnotationMirror oldAnno : oldValue.getAnnotations()) {
+          if (atypeFactory.isPredicate(oldAnno)) {
+            replaceWithAccumulation(expr, oldAnno, newAnno, permitNondeterministic);
+            return;
+          }
+        }
+      } else {
+        // The store has no entry for expr, so the type factory uses the declared type of expr, such
+        // as the declared type of a field.  If it is a predicate, then inserting newAnno would
+        // replace it by an accumulator that might not satisfy it and that says that no other value
+        // has been accumulated.  The store might have no entry because a method invocation removed
+        // it, after values had been accumulated into expr, so the declared type might not describe
+        // expr.  Therefore, use only what the declared type says about values having been
+        // accumulated.
+        AnnotationMirror declaredAnno = atypeFactory.declaredAnnotation(expr);
+        if (declaredAnno != null && atypeFactory.isPredicate(declaredAnno)) {
+          replaceWithAccumulation(
+              expr,
+              atypeFactory.forgetNegativeFacts(declaredAnno),
+              newAnno,
+              permitNondeterministic);
+          return;
+        }
+      }
+    }
+    super.insertOrRefine(expr, newAnno, permitNondeterministic);
+  }
+
+  /**
+   * Replaces the value of {@code expr} by the result of accumulating the values in {@code
+   * accumulatorAnno} into {@code predicateAnno}.
+   *
+   * @param expr an expression
+   * @param predicateAnno a predicate that describes {@code expr} before the accumulation
+   * @param accumulatorAnno an accumulator annotation whose values are accumulated
+   * @param permitNondeterministic whether nondeterministic expressions may be inserted
+   */
+  private void replaceWithAccumulation(
+      JavaExpression expr,
+      AnnotationMirror predicateAnno,
+      AnnotationMirror accumulatorAnno,
+      boolean permitNondeterministic) {
+    AccumulationAnnotatedTypeFactory atypeFactory =
+        (AccumulationAnnotatedTypeFactory) analysis.getTypeFactory();
+    AnnotationMirror resultAnno =
+        atypeFactory.accumulateIntoPredicate(
+            predicateAnno, atypeFactory.getAccumulatedValues(accumulatorAnno));
+    clearValue(expr);
+    insertValue(
+        expr,
+        analysis.createSingleAnnotationValue(resultAnno, expr.getType()),
+        permitNondeterministic);
   }
 }

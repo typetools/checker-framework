@@ -205,6 +205,33 @@ public class KeyForValue extends CFAbstractValue<KeyForValue> {
     return mostSpecific.withKeyFor(this.keyForMaps, other == null ? null : other.keyForMaps);
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>If this value has a set of maps, then this implementation adds the maps of a {@code @KeyFor}
+   * annotation in {@code annotations} to the set rather than adding the annotation. That is because
+   * code that reads the value uses the set if the value has no {@code @KeyFor} annotation, and a
+   * {@code @KeyFor} annotation would hide the maps in the set.
+   */
+  @Override
+  protected @Nullable KeyForValue withAnnotationsInMissingHierarchies(
+      AnnotationMirrorSet annotations) {
+    if (keyForMaps == null) {
+      return super.withAnnotationsInMissingHierarchies(annotations);
+    }
+    KeyForAnnotatedTypeFactory atypeFactory =
+        (KeyForAnnotatedTypeFactory) analysis.getTypeFactory();
+    AnnotationMirror keyfor = atypeFactory.getAnnotationByClass(annotations, KeyFor.class);
+    if (keyfor == null) {
+      return this;
+    }
+    Set<String> maps =
+        new LinkedHashSet<>(
+            AnnotationUtils.getElementValueArray(
+                keyfor, atypeFactory.keyForValueElement, String.class));
+    return withKeyFor(maps, null);
+  }
+
   @Override
   public KeyForValue greatestLowerBound(@Nullable KeyForValue other) {
     KeyForValue glb = super.greatestLowerBound(other);

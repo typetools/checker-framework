@@ -261,6 +261,26 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
   }
 
   /**
+   * Returns a value that is like this one, but that also records the facts that {@code annotations}
+   * express. Each element of {@code annotations} is in a hierarchy in which this value has no
+   * annotation. Does not side-effect this value.
+   *
+   * <p>This implementation returns a value whose annotations are this value's and {@code
+   * annotations}. A subclass that adds state should override this method to retain that state. A
+   * subclass that records such facts in that state instead can return a value that records them
+   * there, or this value if it already records them.
+   *
+   * @param annotations annotations in hierarchies in which this value has no annotation
+   * @return a value like this one that also records the facts that {@code annotations} express, or
+   *     null if no such value can be created
+   */
+  protected @Nullable V withAnnotationsInMissingHierarchies(AnnotationMirrorSet annotations) {
+    AnnotationMirrorSet resultAnnotations = new AnnotationMirrorSet(this.annotations);
+    resultAnnotations.addAll(annotations);
+    return analysis.createAbstractValue(resultAnnotations, underlyingType);
+  }
+
+  /**
    * {@inheritDoc}
    *
    * <p>A subclass that adds state must override this method and {@link #hashCode} to account for
@@ -342,21 +362,7 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
       V v = (V) this;
       return v;
     }
-    Types types = analysis.getTypes();
-    TypeMirror mostSpecifTypeMirror;
-    if (types.isAssignable(this.getUnderlyingType(), other.getUnderlyingType())) {
-      mostSpecifTypeMirror = this.getUnderlyingType();
-    } else if (types.isAssignable(other.getUnderlyingType(), this.getUnderlyingType())) {
-      mostSpecifTypeMirror = other.getUnderlyingType();
-    } else if (TypesUtils.isErasedSubtype(
-        this.getUnderlyingType(), other.getUnderlyingType(), types)) {
-      mostSpecifTypeMirror = this.getUnderlyingType();
-    } else if (TypesUtils.isErasedSubtype(
-        other.getUnderlyingType(), this.getUnderlyingType(), types)) {
-      mostSpecifTypeMirror = other.getUnderlyingType();
-    } else {
-      mostSpecifTypeMirror = this.getUnderlyingType();
-    }
+    TypeMirror mostSpecifTypeMirror = mostSpecificUnderlyingType(other);
 
     MostSpecificVisitor ms = new MostSpecificVisitor(backup);
     AnnotationMirrorSet mostSpecific =
@@ -370,6 +376,59 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
       return backup;
     }
     return analysis.createAbstractValue(mostSpecific, mostSpecifTypeMirror);
+  }
+
+  /**
+   * Returns the more specific of the underlying types of {@code this} and {@code other}, or the
+   * underlying type of {@code this} if neither is more specific.
+   *
+   * @param other another value
+   * @return the more specific of the underlying types of {@code this} and {@code other}
+   */
+  private TypeMirror mostSpecificUnderlyingType(V other) {
+    Types types = analysis.getTypes();
+    TypeMirror thisType = this.getUnderlyingType();
+    TypeMirror otherType = other.getUnderlyingType();
+    if (types.isAssignable(thisType, otherType)) {
+      return thisType;
+    } else if (types.isAssignable(otherType, thisType)) {
+      return otherType;
+    } else if (TypesUtils.isErasedSubtype(thisType, otherType, types)) {
+      return thisType;
+    } else if (TypesUtils.isErasedSubtype(otherType, thisType, types)) {
+      return otherType;
+    } else {
+      return thisType;
+    }
+  }
+
+  /**
+   * Returns the more specific of the underlying types of {@code this} and {@code other}. If neither
+   * is more specific than the other, or if each is, then returns the one whose string
+   * representation is lexicographically smaller. The result does not depend on the order of the two
+   * values, which makes {@link #greatestLowerBound} commutative.
+   *
+   * @param other another value
+   * @return the more specific of the underlying types of {@code this} and {@code other}, or the one
+   *     whose string representation is smaller if neither is more specific
+   */
+  private TypeMirror moreSpecificUnderlyingTypeCommutative(V other) {
+    Types types = analysis.getTypes();
+    TypeMirror thisType = this.getUnderlyingType();
+    TypeMirror otherType = other.getUnderlyingType();
+    boolean thisIsMoreSpecific =
+        types.isAssignable(thisType, otherType)
+            || TypesUtils.isErasedSubtype(thisType, otherType, types);
+    boolean otherIsMoreSpecific =
+        types.isAssignable(otherType, thisType)
+            || TypesUtils.isErasedSubtype(otherType, thisType, types);
+    if (thisIsMoreSpecific && !otherIsMoreSpecific) {
+      return thisType;
+    } else if (otherIsMoreSpecific && !thisIsMoreSpecific) {
+      return otherType;
+    } else {
+      return thisType.toString().compareTo(otherType.toString()) <= 0 ? thisType : otherType;
+    }
   }
 
   /** Computes the most specific annotations. */
@@ -721,6 +780,10 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
     TypeMirror glbTypeMirror =
         TypesUtils.greatestLowerBound(
             this.getUnderlyingType(), other.getUnderlyingType(), processingEnv);
+    if (glbTypeMirror.getKind() == TypeKind.ERROR || glbTypeMirror.getKind() == TypeKind.NONE) {
+      // The two underlying types have no greatest lower bound, as for two unrelated classes.
+      glbTypeMirror = moreSpecificUnderlyingTypeCommutative(other);
+    }
 
     ValueGlb valueGlb = new ValueGlb();
     AnnotationMirrorSet glb =
