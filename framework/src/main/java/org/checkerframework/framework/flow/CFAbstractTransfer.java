@@ -1439,12 +1439,16 @@ public abstract class CFAbstractTransfer<
   /**
    * If the method call {@code n} is in a case label or a guard of a switch, and it might change the
    * value of one part of the switch selector expression, then removes the refinements of all the
-   * stable parts (see {@link #isStableSelectorPart}) from {@code store}. The parts of an assignment
-   * selector, such as {@code saved} and {@code xs} in {@code switch (saved = xs)}, are aliases (see
-   * {@link #splitAssignments}). The store does not know that, so after a call to a method that is
+   * stable parts (see {@link #isStableSelectorPart}) and of the switch temporary variable from
+   * {@code store}. The parts of an assignment selector, such as {@code saved} and {@code xs} in
+   * {@code switch (saved = xs)}, and the switch temporary variable are aliases (see {@link
+   * #splitAssignments}). The store does not know that, so after a call to a method that is
    * annotated as {@code @SideEffectsOnly("#1")}, such as {@code clearOnly(saved)}, it keeps the
-   * refinement of {@code xs}, which is stale. A later case's binding variable must not receive that
-   * stale refinement (see {@link #computeMatchedValue}).
+   * refinements of {@code xs} and of the switch temporary variable, which are stale. A later case's
+   * binding variable must not receive a stale refinement (see {@link #computeMatchedValue}).
+   * Conversely, after a call such as {@code ensureOnly(xs)}, whose postcondition refines {@code
+   * xs}, the switch temporary variable keeps its older, possibly weaker value, which must not weaken
+   * the fresh refinement that the binding variable receives.
    *
    * <p>This method leaves the refinement of a part that is not stable, such as a field, unless the
    * call might change it (in which case {@link CFAbstractStore#updateForMethodCall} already removed
@@ -1534,6 +1538,18 @@ public abstract class CFAbstractTransfer<
           if (isStableSelectorPart(part)) {
             store.clearValue(part);
             stableParts.add(part);
+          }
+        }
+        // The switch temporary variable is also an alias.  Its refinement might be stale, as after
+        // `clearOnly(xs)`, or weaker than the refinement that a postcondition of the call gives a
+        // part, as after `ensureOnly(xs)`.  Unrefine it, so that computeMatchedValue uses the
+        // current values of the parts.
+        Set<Node> caseNodes = analysis.getNodesForTree(caseTree);
+        if (caseNodes != null) {
+          for (Node caseNode : caseNodes) {
+            if (caseNode instanceof CaseNode cn) {
+              store.clearValue(JavaExpression.fromNode(cn.getSwitchOperand().getTarget()));
+            }
           }
         }
         result.add(stableParts);
@@ -2105,16 +2121,21 @@ public abstract class CFAbstractTransfer<
    * selector expression but not of the switch temporary variable, which is an alias of it. For
    * example, after {@code clear(xs)} in {@code case List<?> l when clear(xs)}, where {@code clear}
    * is annotated as {@code @SideEffectsOnly("#1")}, the store keeps the refinement of the temporary
-   * variable but not of {@code xs}. If the selector expression still denotes the value that the
-   * switch tests, this method returns the least upper bound of the two values, so that a stale
-   * refinement of the temporary variable does not refine the binding variable or restore the
-   * refinement of the selector expression.
+   * variable but not of {@code xs}. If the call is in a case label or a guard, then {@link
+   * #unrefineSwitchSelectorAliases} also unrefines the temporary variable. Otherwise, if the
+   * selector expression still denotes the value that the switch tests, this method returns the
+   * least upper bound of the two values, so that a stale refinement of the temporary variable does
+   * not refine the binding variable or restore the refinement of the selector expression.
    *
    * <p>If the side effect removed the value of the switch temporary variable from the store, then
    * this method returns the current value of the selector expression, if the selector expression
    * still denotes the value that the switch tests. For example, a call to an impure method that is
    * annotated {@code @EnsuresNonEmpty("#1")} might unrefine the temporary variable, but the
-   * postcondition refines the selector expression.
+   * postcondition refines the selector expression. Likewise, a call to a method that is annotated
+   * {@code @SideEffectsOnly("#1")} and {@code @EnsuresNonEmpty("#1")} unrefines the temporary
+   * variable (see {@link #unrefineSwitchSelectorAliases}), so the temporary variable's older,
+   * weaker value does not weaken the refinement that the postcondition gives the selector
+   * expression.
    *
    * <p>If the selector expression is an assignment, such as {@code switch (field = saved)}, then
    * this method reconciles with the current values of its parts that still denote the value that
@@ -2162,10 +2183,10 @@ public abstract class CFAbstractTransfer<
     // Otherwise, the side effect unrefined every alias, so each part's current refinement, such as
     // from a guard's postcondition, is fresh, and the most specific one describes the value.  A
     // later side effect that changes one part, as in a guard `ensureNonEmpty(xs) ||
-    // clearOnly(saved)`, unrefines all the parts (see unrefineSwitchSelectorAliases), so it does
-    // not leave a stale refinement on another part, and its postconditions refine all the parts
-    // that it cannot reassign (see shareFreshRefinementsAmongAliases), so the least upper bound
-    // keeps those fresh refinements.
+    // clearOnly(saved)`, unrefines all the parts and the temporary variable (see
+    // unrefineSwitchSelectorAliases), so it does not leave a stale refinement on another part, and
+    // its postconditions refine all the parts that it cannot reassign (see
+    // shareFreshRefinementsAmongAliases), so the parts' values are fresh.
     boolean partsMightBeStale = switchValue != null;
     V selectorValue = null;
     for (Node selectorPart : splitAssignments(n.getSwitchOperand().getExpression())) {
