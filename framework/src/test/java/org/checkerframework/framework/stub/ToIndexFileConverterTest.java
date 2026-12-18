@@ -2220,6 +2220,60 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A search for an inherited member type does not skip a supertype, named via an import, that
+   * cannot be determined. The classpath class {@code D} is as in {@link
+   * #testMemberTypeSearchStopsAtUnreadableClass}, so the converter cannot determine the type that
+   * {@code D.X} denotes. The stub class {@code C} extends {@code D.X} and implements the stub
+   * interface {@code J}, which declares {@code Target}. {@code D.X} might declare or inherit a
+   * {@code Target} too, so the converter must not resolve {@code Target} to {@code J.Target}. As a
+   * control, when the superclass is a type that does not exist, the converter does resolve {@code
+   * Target} to {@code J.Target}.
+   */
+  @Test
+  public void testInheritedMemberTypeSearchStopsAtUndeterminedImportedSupertype() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.undeterminedsuper";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class A { public static class X extends Missing {} }"
+              + " interface I { class X {} }"
+              + " class D extends A implements I {}",
+          "A",
+          "A$X",
+          "I",
+          "I$X",
+          "D");
+      String undetermined =
+          convert(
+              "package q;",
+              "import " + pkg + ".*;",
+              "class C extends D.X implements J {",
+              "  void m(Target x) {}",
+              "}",
+              "interface J {",
+              "  class Target {}",
+              "}");
+      assertNoMethod(undetermined, "C", "m(Lq/J$Target;)V");
+      String absent =
+          convert(
+              "package q;",
+              "import " + pkg + ".*;",
+              "class C extends Nonexistent implements J {",
+              "  void m(Target x) {}",
+              "}",
+              "interface J {",
+              "  class Target {}",
+              "}");
+      assertMethod(absent, "C", "m(Lq/J$Target;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A member type search does not skip a classpath class whose class file disagrees with the class
    * file of one of its member types. The classpath class {@code D} extends {@code Q$A} and
    * implements {@code I}, and each of {@code Q$A} and {@code I} declares a member type {@code X},

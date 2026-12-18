@@ -442,8 +442,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * reused only when the same types are in progress (see {@link #isReusable(CycleCutResult)}), and
    * many paths through a cyclic hierarchy can reach a type, each with different types in progress,
    * so the number of such results can be exponential in the size of the hierarchy. Once this many
-   * have been computed, the search gives up, and the member type that it seeks is undetermined.
-   * Cyclic inheritance is illegal, so a well-formed stub file never reaches this limit.
+   * have been computed, the search gives up, reports that on the standard error stream, and the
+   * member type that it seeks is undetermined. Cyclic inheritance is illegal, so a well-formed stub
+   * file never reaches this limit.
    */
   private static final int MAX_CYCLE_CUT_RESULTS = 1000;
 
@@ -2522,6 +2523,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     } else if (inheritanceCycleCutCount >= MAX_CYCLE_CUT_RESULTS) {
       // Cyclic inheritance has cut too many searches short; see MAX_CYCLE_CUT_RESULTS.  Give up,
       // and treat the result as cut short, so that no cache outlives the outermost call with it.
+      if (inheritanceCycleCutCount == MAX_CYCLE_CUT_RESULTS) {
+        // Report the limit once per outermost call.
+        inheritanceCycleCutCount++;
+        System.err.printf(
+            "ToIndexFileConverter: cyclic inheritance in the stub file cut short more than %d"
+                + " searches for member type %s inherited by %s; treating it as undetermined%n",
+            MAX_CYCLE_CUT_RESULTS, identifier, declaration.getNameAsString());
+      }
       inheritanceCycleCut = true;
       return UndeterminedMemberType.INSTANCE;
     }
@@ -2776,7 +2785,21 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (binaryName == null) {
       // If `declaration` is a type, then `classBinaryName` returns null only if whether an
       // identifier names a member type cannot be determined.
-      return declaration == null ? null : UndeterminedMemberType.INSTANCE;
+      if (declaration != null) {
+        return UndeterminedMemberType.INSTANCE;
+      }
+      // Otherwise, `classBinaryName` calls `resolve`, which returns null both if no type has the
+      // name and if the type that the name denotes, such as a member type of a type that an import
+      // supplies, cannot be determined.  Only in the first case is the supertype absent, so that a
+      // search for an inherited member type may continue with the next supertype.
+      try {
+        binaryName = resolveUncachedOrThrow(typeName, supertype.findCompilationUnit().orElse(null));
+      } catch (UndeterminedNameException e) {
+        return UndeterminedMemberType.INSTANCE;
+      }
+      if (binaryName == null) {
+        return null;
+      }
     }
     TypeDeclaration<?> stubDecl = stubDeclarationOfBinaryName(supertype, binaryName);
     if (stubDecl != null) {
