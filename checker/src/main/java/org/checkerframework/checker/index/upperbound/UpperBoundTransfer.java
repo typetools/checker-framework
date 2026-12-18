@@ -654,9 +654,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * expression that has the value of {@code smaller}: the comparison converts that expression and
    * an integral {@code larger} to its type in the same monotonic way, so {@code larger > smaller}
    * holds for their unrounded values too, and a floating-point {@code larger} is not rounded. For
-   * the same reason, if {@code larger} is integral and {@code smaller} is the result of converting
-   * an integral value to the type of the comparison, as {@code f = i} is for a {@code float} {@code
-   * f}, then this method refines that integral value, such as {@code i}.
+   * the same reason, if {@code smaller} is the result of converting an integral value to the type
+   * of the comparison, as {@code f = i} is for a {@code float} {@code f}, or as the comparison
+   * itself converts {@code i} in {@code limit > i} for a {@code float} {@code limit}, then this
+   * method refines that integral value, such as {@code i}.
    *
    * <p>For a floating-point comparison whose {@code larger} operand has a bound that might describe
    * a value from before rounding to a {@code float} (see {@link #boundMightPrecedeRounding}), such
@@ -723,18 +724,19 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         insertRefinedQualifier(store, expr, rightQualifier.combineFacts(bound));
       }
       // nodesWithValueOf omits an integral value that a conversion rounds, such as `i` in
-      // `(f = i) < a.length`.  If the conversion rounds it to the type of the comparison, and
-      // `larger` is integral, then the comparison rounds `larger` in the same monotonic way, so
-      // the integral value is less than `larger`.
-      if (!TypesUtils.isFloatingPoint(largerType)) {
-        Node rounded = integralValueRoundedToComparisonType(smaller, larger.getType().getKind());
-        if (rounded != null) {
-          for (Node internal : nodesWithValueOf(rounded)) {
-            insertRefinedQualifier(
-                store,
-                JavaExpression.fromNode(internal),
-                rightQualifier.combineFacts(integralBound));
-          }
+      // `(f = i) < a.length` or in `limit > i` for a `float` `limit`.  If the conversion rounds it
+      // to the type of the comparison, then the integral value is less than `larger`.  If `larger`
+      // is integral, then the comparison rounds `larger` in the same monotonic way.  If `larger`
+      // is floating-point, then its value is exactly representable in the type of the comparison,
+      // so rounding does not change it, and rounding an integral value that is at least `larger`
+      // gives a value that is at least `larger`.  (Its bound holds for its value, because
+      // `boundMightPrecedeRounding(larger)` is false.)  Then `integralBound` is the bound of
+      // `larger` itself, because `larger` might be fractional.
+      Node rounded = integralValueRoundedToComparisonType(smaller, larger.getType().getKind());
+      if (rounded != null) {
+        for (Node internal : nodesWithValueOf(rounded)) {
+          insertRefinedQualifier(
+              store, JavaExpression.fromNode(internal), rightQualifier.combineFacts(integralBound));
         }
       }
       return;
@@ -1235,8 +1237,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * Returns true if the type of {@code operand}, an operand of an equality comparison whose other
    * operand is {@code other}, holds for the value that the comparison compares. That is the case if
    * {@code operand} has the primitive type to which the comparison converts both operands, so the
-   * comparison does not convert it, and if {@code operand} does not itself convert a value (see
-   * {@link #convertsValue}), whose type might not hold for the converted value. For example, this
+   * comparison does not convert it, if {@code operand} does not itself convert a value (see {@link
+   * #convertsValue}), whose type might not hold for the converted value, and if the bound of {@code
+   * operand} does not describe a value from before rounding to a {@code float} (see {@link
+   * #boundMightPrecedeRounding}), as that of {@code b ? n : bounded} might. For example, this
    * method returns true for {@code limit} in {@code limit == (d = l)}, where {@code limit} and
    * {@code d} are {@code double}s and {@code l} is a {@code long}, but false for {@code (d = l)}.
    * If the comparison holds, then each expression that has the compared value (see {@link
@@ -1251,7 +1255,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     TypeKind kind = operand.getType().getKind();
     return kind.isPrimitive()
         && kind == TypeKindUtils.widenedNumericType(kind, other.getType().getKind())
-        && !convertsValue(operand);
+        && !convertsValue(operand)
+        && !boundMightPrecedeRounding(operand);
   }
 
   /**
