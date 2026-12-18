@@ -55,6 +55,12 @@ unboxing conversion.  A type system that adapts qualifiers at boxing or
 unboxing should override those methods rather than `getBoxedType()` and
 `getUnboxedType()`.
 
+New method `TypeHierarchy.hasInvariantArrayComponents()` returns true if one
+array type is a subtype of another only if their component types have the same
+qualifiers, as with `-AinvariantArrays`.  Type argument inference uses it.  An
+implementation of `TypeHierarchy` that does not extend `DefaultTypeHierarchy`
+must implement it, consistently with its own array subtyping.
+
 New methods in `JavaExpression`:
 
 * `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
@@ -90,6 +96,10 @@ applies the referenced method in variable-arity mode.
 New methods `SourceChecker.reportErrorOnce()` and
 `SourceChecker.reportWarningOnce()` report a diagnostic that every checker of a
 compound checker computes, such as a purity diagnostic, only once.
+
+New method `TypeHierarchy.isSubtypeInHierarchy()` compares two types in a
+single qualifier hierarchy.  An implementation of `TypeHierarchy` that does not
+extend `DefaultTypeHierarchy` must implement it.
 
 New method `TreeUtils.withoutParensOrReferenceCasts()` removes enclosing
 parentheses and casts between reference types, but not casts that involve a

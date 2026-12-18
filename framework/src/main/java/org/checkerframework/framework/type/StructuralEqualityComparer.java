@@ -212,6 +212,12 @@ public class StructuralEqualityComparer extends AbstractAtmComboVisitor<Boolean,
 
     List<AnnotatedTypeMirror> type1Args = type1.getTypeArguments();
     List<AnnotatedTypeMirror> type2Args = type2.getTypeArguments();
+    if (type1Args.size() != type2Args.size()) {
+      // The types have different classes, so their type arguments do not correspond.  Compare
+      // only their primary annotations, as for two different classes that have no type arguments.
+      // This can happen when -AinvariantArrays compares the component types of two arrays.
+      return true;
+    }
 
     // Capture the types because the wildcards are only not equal if they are provably distinct.
     // Provably distinct is computed using the captured and erased upper bounds of wildcards.
