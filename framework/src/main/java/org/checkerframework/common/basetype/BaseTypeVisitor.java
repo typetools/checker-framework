@@ -5256,7 +5256,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             (AnnotatedDeclaredType) castSuperComponent,
             castType,
             indexes);
-    if (indexes.isEmpty() && fixedHierarchies.isEmpty()) {
+    Map<Integer, AnnotatedTypeMirror> fixedPartArgs =
+        typeArgumentsWithDeclarationFixedPartsOf(
+            (AnnotatedDeclaredType) exprSuper,
+            (AnnotatedDeclaredType) castSuperComponent,
+            castType,
+            indexes);
+    if (indexes.isEmpty() && fixedHierarchies.isEmpty() && fixedPartArgs.isEmpty()) {
       return castSuper;
     }
     // Copy castSuper only if some type argument is replaced.
@@ -5271,6 +5277,79 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         (AnnotatedDeclaredType) exprSuper,
         (AnnotatedDeclaredType) resultComponent,
         fixedHierarchies);
+    if (!fixedPartArgs.isEmpty()) {
+      AnnotatedDeclaredType resultDeclared = (AnnotatedDeclaredType) resultComponent;
+      List<AnnotatedTypeMirror> newArgs = new ArrayList<>(resultDeclared.getTypeArguments());
+      for (Map.Entry<Integer, AnnotatedTypeMirror> entry : fixedPartArgs.entrySet()) {
+        newArgs.set(entry.getKey(), entry.getValue());
+      }
+      resultDeclared.setTypeArguments(newArgs);
+    }
+    return result;
+  }
+
+  /**
+   * Returns, for each covariant type argument of {@code castSuper} whose index is not in {@code
+   * excludedIndexes}, that type argument with each part that the declaration of the class of the
+   * cast fixes replaced by the corresponding part of {@code exprSuper}; see {@link
+   * #withDeclarationFixedParts}. Every value of the class of the cast has those parts, so {@link
+   * TypeHierarchy#isSubtype} need not compare them. For example, for {@code interface Child<T>
+   * extends View<Pair<@NonNull String, T>>}, where {@code View} is covariant and {@code Pair} is
+   * covariant only in its first type parameter, a {@code View<Pair<@Nullable String, @NonNull
+   * String>>} that is a {@code Child} is a {@code Child<@NonNull String>}, although the type
+   * argument {@code Pair<@Nullable String, @NonNull String>} is not a subtype of {@code
+   * Pair<@NonNull String, @NonNull String>}. The second type argument of {@code Pair} is still
+   * compared.
+   *
+   * <p>The result omits an index whose type argument has no such part.
+   *
+   * @param exprSuper the innermost component type of the casted expression, viewed as an instance
+   *     of the class of {@code castSuper}
+   * @param castSuper the innermost component type of a supertype of the type of the cast, or of
+   *     that type itself
+   * @param castType the innermost component type of the type of a cast
+   * @param excludedIndexes the indexes to omit, such as those that {@link
+   *     #determinedCovariantTypeArgumentIndexes} returns
+   * @return a map from the index of a covariant type argument of {@code castSuper} to that type
+   *     argument with the parts that the declaration fixes replaced by those of {@code exprSuper}
+   */
+  private Map<Integer, AnnotatedTypeMirror> typeArgumentsWithDeclarationFixedPartsOf(
+      AnnotatedDeclaredType exprSuper,
+      AnnotatedDeclaredType castSuper,
+      AnnotatedTypeMirror castType,
+      Set<Integer> excludedIndexes) {
+    if (exprSuper.isUnderlyingTypeRaw() || castSuper.isUnderlyingTypeRaw()) {
+      return Collections.emptyMap();
+    }
+    List<Integer> covariantIndexes = typeHierarchy.getCovariantArgIndexes(castSuper);
+    if (covariantIndexes.isEmpty()) {
+      return Collections.emptyMap();
+    }
+    @Nullable DeclaredType genericCastSuper = genericCastTypeAsSuper(castType, exprSuper);
+    if (genericCastSuper == null) {
+      return Collections.emptyMap();
+    }
+    List<AnnotatedTypeMirror> exprArgs = exprSuper.getTypeArguments();
+    List<AnnotatedTypeMirror> castArgs = castSuper.getTypeArguments();
+    List<? extends TypeMirror> genericArgs = genericCastSuper.getTypeArguments();
+    int numCastArgs = castArgs.size();
+    if (exprArgs.size() != numCastArgs || genericArgs.size() != numCastArgs) {
+      return Collections.emptyMap();
+    }
+    Map<Integer, AnnotatedTypeMirror> result = new HashMap<>();
+    for (int i : covariantIndexes) {
+      if (i < 0 || i >= numCastArgs || excludedIndexes.contains(i)) {
+        continue;
+      }
+      AnnotatedTypeMirror castArg = castArgs.get(i);
+      // withDeclarationFixedParts replaces the fixed parts of its first argument by those of its
+      // second, so pass the cast's type argument first.
+      AnnotatedTypeMirror newArg =
+          withDeclarationFixedParts(castArg, exprArgs.get(i), genericArgs.get(i));
+      if (newArg != castArg) {
+        result.put(i, newArg);
+      }
+    }
     return result;
   }
 
@@ -5489,20 +5568,55 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     @Nullable DeclaredType genericCastSuper = genericCastTypeAsSuper(castType, exprSuper);
     if (genericCastSuper == null
         || exprSuper.isUnderlyingTypeRaw()
-        || castSuper.isUnderlyingTypeRaw()) {
-      return Collections.emptySet();
-    }
-    List<Integer> covariantIndexes = typeHierarchy.getCovariantArgIndexes(castSuper);
-    if (covariantIndexes.isEmpty()) {
-      return Collections.emptySet();
-    }
-    int numCastArgs = castSuper.getTypeArguments().size();
-    List<? extends TypeMirror> genericArgs = genericCastSuper.getTypeArguments();
-    if (exprSuper.getTypeArguments().size() != numCastArgs || genericArgs.size() != numCastArgs) {
+        || castSuper.isUnderlyingTypeRaw()
+        || typeHierarchy.getCovariantArgIndexes(castSuper).isEmpty()) {
       return Collections.emptySet();
     }
     Set<Element> determined = new HashSet<>(determinedByOtherBounds);
     determined.addAll(invariantlyDeterminedCastTypeParameters(castType, exprSuper));
+    return determinedCovariantTypeArgumentIndexesAtLevel(
+        exprSuper, castSuper, genericCastSuper, determined);
+  }
+
+  /**
+   * Returns the indexes of the covariant type arguments of {@code castLevel} whose corresponding
+   * type arguments of {@code genericLevel} mention only type variables in {@code determined}. This
+   * implements {@link #determinedCovariantTypeArgumentIndexes} for one level of a type: the type
+   * itself or one of its enclosing types. For example, for {@code class Child<T> extends
+   * Outer<T>.Member<T>}, where {@code Outer} is covariant and {@code Member} is invariant, the
+   * invariant type argument of {@code Member} determines {@code T}, so it also determines the
+   * covariant type argument of the enclosing type {@code Outer<T>}.
+   *
+   * @param exprLevel the type of the casted expression, viewed as an instance of the class of
+   *     {@code castSuper}, or the enclosing type of it that corresponds to {@code castLevel}
+   * @param castLevel a supertype of the type of the cast, or that type itself, or an enclosing type
+   *     of it
+   * @param genericLevel the level of the result of {@link #genericCastTypeAsSuper} that corresponds
+   *     to {@code castLevel}, or null if it is unknown
+   * @param determined the type parameters of the class of the cast that the invariant type
+   *     arguments determine
+   * @return the indexes of the covariant type arguments of {@code castLevel} that the invariant
+   *     type arguments determine
+   */
+  private Set<Integer> determinedCovariantTypeArgumentIndexesAtLevel(
+      AnnotatedDeclaredType exprLevel,
+      AnnotatedDeclaredType castLevel,
+      @Nullable DeclaredType genericLevel,
+      Set<Element> determined) {
+    if (genericLevel == null
+        || exprLevel.isUnderlyingTypeRaw()
+        || castLevel.isUnderlyingTypeRaw()) {
+      return Collections.emptySet();
+    }
+    List<Integer> covariantIndexes = typeHierarchy.getCovariantArgIndexes(castLevel);
+    if (covariantIndexes.isEmpty()) {
+      return Collections.emptySet();
+    }
+    int numCastArgs = castLevel.getTypeArguments().size();
+    List<? extends TypeMirror> genericArgs = genericLevel.getTypeArguments();
+    if (exprLevel.getTypeArguments().size() != numCastArgs || genericArgs.size() != numCastArgs) {
+      return Collections.emptySet();
+    }
     Set<Integer> result = new HashSet<>();
     for (int i : covariantIndexes) {
       if (0 <= i && i < numCastArgs && areTypeVariablesDetermined(genericArgs.get(i), determined)) {
@@ -5574,6 +5688,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       determinedCastTypeParameters.addAll(determinedCastTypeParameters(castType, exprSuper));
     }
     boolean isInnermostLevel = true;
+    // For UPPER_BOUND, the type parameters of the class of the cast that the invariant type
+    // arguments determine; see invariantlyDeterminedCastTypeParameters.  Computed when first needed
+    // for an enclosing level.
+    @Nullable Set<Element> invariantlyDetermined = null;
     // genericLevel is the level of genericCastSuper that corresponds to castLevel.
     @Nullable DeclaredType genericLevel = genericCastSuper;
     for (AnnotatedDeclaredType exprLevel = exprSuper, castLevel = castSuper;
@@ -5595,20 +5713,31 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       castLevelCopy.replaceAnnotations(exprLevel.getPrimaryAnnotations());
       // For UPPER_BOUND, the indexes of the covariant type arguments that the declaration of the
       // class of the cast fixes or that the invariant type arguments determine.  This method does
-      // not compare them.  determinedCovariantTypeArgumentIndexes examines the supertype of the
-      // class of the cast whose class is that of exprSuper, so it applies only to the innermost
-      // level; a covariant type argument of an enclosing type is compared.
-      Set<Integer> determinedIndexes =
-          covariantComparison == CovariantTypeArgumentComparison.UPPER_BOUND
-                  && castType != null
-                  && isInnermostLevel
-              ? determinedCovariantTypeArgumentIndexes(
-                  exprLevel, castLevelCopy, castType, determinedByOtherBounds)
-              : Collections.emptySet();
+      // not compare them.  At an enclosing level, the invariant type arguments of every compared
+      // level can determine a covariant type argument:  for `class Child<T> extends
+      // Outer<T>.Member<T>`, where Outer is covariant and Member is invariant, the type argument of
+      // Member determines that of Outer.
+      Set<Integer> determinedIndexes;
+      if (covariantComparison != CovariantTypeArgumentComparison.UPPER_BOUND || castType == null) {
+        determinedIndexes = Collections.emptySet();
+      } else if (isInnermostLevel) {
+        determinedIndexes =
+            determinedCovariantTypeArgumentIndexes(
+                exprLevel, castLevelCopy, castType, determinedByOtherBounds);
+      } else {
+        if (invariantlyDetermined == null) {
+          invariantlyDetermined = new HashSet<>(determinedByOtherBounds);
+          invariantlyDetermined.addAll(
+              invariantlyDeterminedCastTypeParameters(castType, exprSuper));
+        }
+        determinedIndexes =
+            determinedCovariantTypeArgumentIndexesAtLevel(
+                exprLevel, castLevelCopy, genericLevel, invariantlyDetermined);
+      }
       replaceTypeArguments(exprLevel, castLevelCopy, determinedIndexes);
       // For UPPER_BOUND, the hierarchies in which the declaration of the class of the cast fixes
-      // the primary qualifier of a covariant type argument.  Like determinedIndexes, they apply
-      // only to the innermost level.
+      // the primary qualifier of a covariant type argument.  They apply only to the innermost
+      // level.
       Map<Integer, AnnotationMirrorSet> fixedHierarchies =
           covariantComparison == CovariantTypeArgumentComparison.UPPER_BOUND
                   && castType != null

@@ -1211,6 +1211,48 @@ public class Issue3028 {
     FixedNonNullView f = (FixedNonNullView) v;
   }
 
+  interface FixedNestedFirstView<T> extends View<View2<@NonNull String, T>> {}
+
+  // The declaration of FixedNestedFirstView fixes the first type argument of View2, so the wider
+  // first type argument within `v` does not matter.  The second type argument of View2 is
+  // invariant, so it forces T to be @NonNull String.
+  void covariantDowncastDeclarationFixedNestedTypeArgument(
+      View<View2<@Nullable String, @NonNull String>> v) {
+    Object f = (FixedNestedFirstView<@NonNull String>) v;
+  }
+
+  // The value of `v` is a FixedNestedFirstView<@Nullable String>.
+  void unsafeCovariantDowncastDeclarationFixedNestedTypeArgument(
+      View<View2<@Nullable String, @Nullable String>> v) {
+    // :: warning: [cast.unsafe]
+    Object f = (FixedNestedFirstView<@NonNull String>) v;
+  }
+
+  @Covariant(0)
+  static class CovariantOuterOfInvariant<X> {
+    class Member<Y> {}
+  }
+
+  static class MemberChild<T> extends CovariantOuterOfInvariant<T>.Member<T> {
+    MemberChild(CovariantOuterOfInvariant<T> outer) {
+      outer.super();
+    }
+  }
+
+  // The invariant type argument of Member forces T to be @NonNull String, so the value's enclosing
+  // type argument is @NonNull String too, although that of `m` is @Nullable String.
+  void covariantEnclosingTypeArgumentDeterminedByInvariantMember(
+      CovariantOuterOfInvariant<@Nullable String>.Member<@NonNull String> m) {
+    Object c = (MemberChild<@NonNull String>) m;
+  }
+
+  // The invariant type argument of Member forces T to be @Nullable String.
+  void unsafeCovariantEnclosingTypeArgumentDeterminedByInvariantMember(
+      CovariantOuterOfInvariant<@Nullable String>.Member<@Nullable String> m) {
+    // :: warning: [cast.unsafe]
+    Object c = (MemberChild<@NonNull String>) m;
+  }
+
   @Covariant(0)
   interface Box<E> {}
 
