@@ -1,5 +1,6 @@
 package org.checkerframework.checker.calledmethods;
 
+import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.Tree;
 import java.util.Arrays;
 import java.util.Collections;
@@ -133,12 +134,14 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
     handleEnsuresCalledMethodsOnException(node, method, exceptionalStores);
 
     Node receiver = node.getTarget().getReceiver();
-    if (receiver != null) {
+    MethodInvocationTree tree = node.getTree();
+    if (receiver != null && tree != null) {
       String methodName = node.getTarget().getMethod().getSimpleName().toString();
       methodName =
           ((CalledMethodsAnnotatedTypeFactory) atypeFactory)
-              .adjustMethodNameUsingValueChecker(methodName, node.getTree());
+              .adjustMethodNameUsingValueChecker(methodName, tree);
       accumulate(receiver, superResult, methodName);
+      accumulateReturnTypeIntoReceiver(node, superResult);
     }
     return new ConditionalTransferResult<>(
         superResult.getResultValue(),
@@ -161,7 +164,8 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
     JavaExpression target = JavaExpression.fromNode(node);
     if (CFAbstractStore.canInsertJavaExpression(target)
         && !mightHaveBeenReassigned(node, target, invocationIndex)) {
-      accumulateInExceptionalStores(target, result, Arrays.asList(values));
+      accumulateInExceptionalStores(
+          target, result, Arrays.asList(values), valueBeforeAccumulation(node, invocationIndex));
     }
   }
 
@@ -171,23 +175,57 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
    * throws an exception. Each exceptional store's new estimate for {@code target} is its previous
    * estimate plus {@code methodNames}.
    *
+   * <p>This method is equivalent to {@link #accumulateInExceptionalStores(JavaExpression,
+   * TransferResult, List, AccumulationValue)} with a null {@code nodeValue}. The transfer function
+   * for a method invocation calls the four-argument overload, not this one, so a subclass that
+   * customizes how exceptional stores are updated should override the four-argument overload.
+   *
    * @param target a JavaExpression for which {@code CFAbstractStore.canInsertJavaExpression}
    *     returns true
    * @param result a transfer result
    * @param methodNames names of newly called methods, such as "close"
+   * @deprecated use {@link #accumulateInExceptionalStores(JavaExpression, TransferResult, List,
+   *     AccumulationValue)}, and override it rather than this method
    */
+  @Deprecated // 2026-12-11
   protected void accumulateInExceptionalStores(
       JavaExpression target,
       TransferResult<AccumulationValue, AccumulationStore> result,
       List<String> methodNames) {
+    accumulateInExceptionalStores(target, result, methodNames, null);
+  }
+
+  /**
+   * Adds the given method names to the estimate for {@code target} in each exceptional store of
+   * {@code result}, if it has any, so that a method counts as called even on the paths where it
+   * throws an exception. Each exceptional store's new estimate for {@code target} is its previous
+   * estimate plus {@code methodNames}. If an exceptional store has no estimate for {@code target}
+   * and the declared annotation of {@code target} is a predicate, then the new estimate is the
+   * result of accumulating {@code methodNames} into that declared predicate. {@code nodeValue} is
+   * used only to determine whether the declared predicate retains its negative facts: they are
+   * retained only if {@code nodeValue}'s annotation is the declared predicate, and otherwise they
+   * are forgotten first. See {@link AccumulationTransfer#updateValueAndInsertIntoStore}.
+   *
+   * @param target a JavaExpression for which {@code CFAbstractStore.canInsertJavaExpression}
+   *     returns true
+   * @param result a transfer result
+   * @param methodNames names of newly called methods, such as "close"
+   * @param nodeValue the value of the target before the invocation, or null if it is not known
+   */
+  protected void accumulateInExceptionalStores(
+      JavaExpression target,
+      TransferResult<AccumulationValue, AccumulationStore> result,
+      List<String> methodNames,
+      @Nullable AccumulationValue nodeValue) {
     Map<TypeMirror, AccumulationStore> exceptionalStores = result.getExceptionalStores();
     if (exceptionalStores == null) {
       return;
     }
     // Do not use the estimate in the regular store:  it can contain facts that hold only on normal
-    // return, such as postconditions of the invoked method.
+    // return, such as postconditions of the invoked method.  nodeValue does not contain them,
+    // because the target is evaluated before the invocation.
     for (AccumulationStore exceptionalStore : exceptionalStores.values()) {
-      updateValueAndInsertIntoStore(exceptionalStore, target, methodNames);
+      updateValueAndInsertIntoStore(exceptionalStore, target, methodNames, nodeValue);
     }
   }
 
