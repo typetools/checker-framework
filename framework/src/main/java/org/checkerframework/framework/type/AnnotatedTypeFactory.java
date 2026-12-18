@@ -588,6 +588,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   private final Map<VariableElement, AnnotatedTypeMirror> lambdaParamTypes = new HashMap<>();
 
+  /**
+   * Compares lambda parameter types. Used by {@link #recordLambdaParameterType} to decide whether a
+   * lambda parameter's type changed.
+   */
+  private final SameTypeAtmComparer lambdaParamTypeComparer;
+
   /** Mapping from a Tree to its TreePath. Shared between all instances. */
   private final TreePathCacher treePathCache;
 
@@ -636,6 +642,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     uid = ++uidCounter;
     this.processingEnv = checker.getProcessingEnvironment();
     this.checker = checker;
+    this.lambdaParamTypeComparer = new SameTypeAtmComparer(processingEnv);
     this.assumeSideEffectFree =
         checker.hasOption("assumeSideEffectFree") || checker.hasOption("assumePure");
     this.assumeDeterministic =
@@ -1779,6 +1786,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * <p>Call this only with a type from a completed inference; see {@link #lambdaParamTypes}.
    *
+   * <p>This method has two other effects. If {@code type} is not the same as the previously
+   * recorded type of {@code param} (or there is none), this method clears the type argument
+   * inference cache (see {@link TypeArgumentInference#clearCache}). If caching was enabled when
+   * this factory was constructed, this method discards the cached types of {@code param} and of its
+   * declaration.
+   *
    * @param param an implicitly typed lambda parameter
    * @param type the type that inference determined for {@code param}
    */
@@ -1789,7 +1802,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // lambda parameters each result depends on, so discard all of its results.  The inference
     // implementation may keep a cache even when this factory's caches are disabled, so notify it
     // regardless of whether they are.
-    if (!type.equals(oldType)) {
+    if (oldType == null || !lambdaParamTypeComparer.visit(type, oldType, null)) {
       typeArgumentInference.clearCache();
     }
     // The caches are null only if caching was disabled at construction.  Do not test shouldCache,
