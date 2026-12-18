@@ -28,9 +28,11 @@ public class OrdinaryUnboxingPromotion {
 
   // The postcondition of `ensureNotPromoted` stores `@NotPromoted` for `boxed.intValue()`, and the
   // unboxing of `boxed` is a call with the same key.  The unboxing must adapt that stored value.
-  void storedCallThenUnboxing(Integer boxed) {
+  // Unlike in `explicitCallThenUnboxing`, no explicit call `boxed.intValue()` precedes the
+  // unboxing, so the store's value for that key comes only from the postcondition.  If the unboxing
+  // used the stored `@NotPromoted` without adapting it, the assignment to `y` would type-check.
+  void postconditionThenUnboxing(Integer boxed) {
     ensureNotPromoted(boxed);
-    @NotPromoted int w = boxed.intValue();
     int x = boxed;
     // :: error: [assignment]
     @NotPromoted int y = x;

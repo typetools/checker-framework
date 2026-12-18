@@ -209,10 +209,9 @@ public class DesugaredCalls {
   }
 
   // `BackedBoth` inherits `BackedIterator.next()` and the unrelated `NarrowNext.next()`.
-  // Resolution
-  // chooses `NarrowNext.next()` for its more specific return type, but the method that runs also
-  // overrides `BackedIterator.next()`, whose contract reveals a modification of `this.backing`,
-  // which might be an object that existed before the loop.
+  // Resolution chooses `NarrowNext.next()` for its more specific return type, but the method that
+  // runs also overrides `BackedIterator.next()`, whose contract reveals a modification of
+  // `this.backing`, which might be an object that existed before the loop.
   abstract static class BackedIterator implements Iterator<Object> {
     List<Object> backing;
 

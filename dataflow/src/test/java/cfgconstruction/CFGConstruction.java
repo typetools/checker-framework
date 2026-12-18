@@ -89,6 +89,17 @@ public class CFGConstruction {
 
     // The implicit close() call of a try-with-resources statement throws the checked exceptions in
     // the effective throws clause of close(), as a member of the resource's type.
+    //
+    // Each key is a method name, and each value is the label of an exceptional edge that close()
+    // in that method must have:  an unchecked exception in the throws clause of close().  The CFG
+    // adds edges for RuntimeException and Error to every call, so those do not show that the
+    // unchecked exception in the throws clause of close() is preserved.  In
+    // closeThrowingUncheckedTypeVariableWithIntersectionBound, close() throws T, whose bound is
+    // `RuntimeException & Marker`.
+    Map<String, String> expectedUncheckedLabels =
+        Map.of(
+            "closeThrowingUncheckedException", "java.lang.IllegalStateException",
+            "closeThrowingUncheckedTypeVariableWithIntersectionBound", "T");
     for (String methodName :
         List.of(
             "closeInheritedFromTwoInterfaces",
@@ -100,13 +111,15 @@ public class CFGConstruction {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
       checkCallThrowsNoCheckedException(cfg, "close", methodName);
-      // The CFG adds edges for RuntimeException and Error to every call, so those do not show that
-      // the unchecked exception in the throws clause of close() is preserved.
-      if (methodName.equals("closeThrowingUncheckedException")
-          && !closeThrowsLabels(cfg).contains("java.lang.IllegalStateException")) {
+      String expectedUncheckedLabel = expectedUncheckedLabels.get(methodName);
+      if (expectedUncheckedLabel != null
+          && !closeThrowsLabels(cfg).contains(expectedUncheckedLabel)) {
         throw new Error(
-            "Expected close() in closeThrowingUncheckedException to have an exceptional edge for"
-                + " java.lang.IllegalStateException, found "
+            "Expected close() in "
+                + methodName
+                + " to have an exceptional edge for "
+                + expectedUncheckedLabel
+                + ", found "
                 + closeThrowsLabels(cfg));
       }
     }
@@ -265,6 +278,25 @@ public class CFGConstruction {
             "Expected the enhanced for loop in "
                 + methodName
                 + " to call next() once with type java.lang.Number, found "
+                + nextTypes);
+      }
+    }
+
+    // In an enhanced for loop over a raw iterable whose iterator() returns a type variable whose
+    // erasure is not an Iterator, the loop's iterator has the raw type Iterator, so next() returns
+    // Object.
+    for (String methodName :
+        List.of(
+            "enhancedForErasedIteratorNotIterator",
+            "enhancedForErasedIteratorNotIteratorMultiCatch")) {
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      List<String> nextTypes = invocationTypes(cfg, "next");
+      if (!nextTypes.equals(List.of("java.lang.Object"))) {
+        throw new Error(
+            "Expected the enhanced for loop in "
+                + methodName
+                + " to call next() once with type java.lang.Object, found "
                 + nextTypes);
       }
     }

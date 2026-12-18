@@ -88,8 +88,8 @@ import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.ReferenceType;
 import javax.lang.model.type.TypeKind;
-import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.interning.qual.FindDistinct;
@@ -1886,9 +1886,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // Iterable (such as an exceptional successor of hasNext() or next()), the checker cannot
       // determine the iterator variable's must-call type.  If iterator() terminates execution,
       // then hasNext() and next() are unreachable, so no such merge occurs.
-      if (annotationProvider.getDeclAnnotation(
-              iteratorCallNode.getTarget().getMethod(), TerminatesExecution.class)
-          != null) {
+      if (implicitCallTerminatesExecution(iteratorCallNode, expression)) {
         extendWithImplicitMethodInvocationNode(iteratorCallNode, expression);
       } else {
         extendWithNode(iteratorCallNode);
@@ -2935,8 +2933,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     MethodInvocationNode closeCallNode =
         new MethodInvocationNode(closeCall, closeAccessNode, Collections.emptyList(), resourcePath);
     closeCallNode.setInSource(false);
-    extendWithInvocationNode(
-        closeCallNode, closeCallNode.getTarget().getMethod(), throwsClauseOfClose);
+    ExtendedNode closeExtendedNode =
+        extendWithInvocationNode(
+            closeCallNode, closeCallNode.getTarget().getMethod(), throwsClauseOfClose);
+    // The close() call terminates execution if any close() declaration that it might invoke is
+    // annotated @TerminatesExecution.
+    if (implicitCallTerminatesExecution(closeCallNode, (ExpressionTree) receiverTree)) {
+      closeExtendedNode.setTerminatesExecution(true);
+    }
 
     if (resourceMayBeNull) {
       addLabelForNextNode(afterCloseLabel);
@@ -3708,7 +3712,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * exceptions thrown by the invocation. The call may throw the exceptions of its effective throws
    * clause (see {@link ElementUtils#getThrownTypesOfNoArgumentCall}): if the receiver's type
    * inherits several declarations of the method, then the call may throw only the checked
-   * exceptions that every one of them permits.
+   * exceptions that every one of them permits, and the call terminates execution if any one of them
+   * is annotated {@link TerminatesExecution}.
    *
    * @param node an invocation that the CFG inserts
    * @param receiverTree the receiver of the invocation
@@ -3724,7 +3729,37 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (thrownTypes == null) {
       thrownTypes = method.getThrownTypes();
     }
-    extendWithInvocationNode(node, method, thrownTypes);
+    ExtendedNode extendedNode = extendWithInvocationNode(node, method, thrownTypes);
+    if (implicitCallTerminatesExecution(node, receiverTree)) {
+      extendedNode.setTerminatesExecution(true);
+    }
+  }
+
+  /**
+   * Returns true if the given no-argument call that the CFG inserts terminates execution: that is,
+   * if its method or any other declaration that {@link
+   * ElementUtils#resolveNoArgumentCallDeclarations} returns for it is annotated {@link
+   * TerminatesExecution}. Every method that the call dispatches to at run time overrides each of
+   * those declarations, so it obeys the specification of each of them.
+   *
+   * @param node an invocation that the CFG inserts
+   * @param receiverTree the receiver of the invocation
+   * @return true if the invocation terminates execution
+   */
+  private boolean implicitCallTerminatesExecution(
+      MethodInvocationNode node, ExpressionTree receiverTree) {
+    ExecutableElement method = node.getTarget().getMethod();
+    if (annotationProvider.getDeclAnnotation(method, TerminatesExecution.class) != null) {
+      return true;
+    }
+    for (ExecutableElement declaration :
+        ElementUtils.resolveNoArgumentCallDeclarations(
+            TreeUtils.typeOf(receiverTree), method.getSimpleName().toString(), env)) {
+      if (annotationProvider.getDeclAnnotation(declaration, TerminatesExecution.class) != null) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -3737,8 +3772,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param thrownTypes the checked exceptions that the invocation might throw. They might differ
    *     from the {@code throws} clause of {@code executable}'s declaration, as for a member of a
    *     parameterized type or a method that the receiver's type inherits from several interfaces.
+   * @return the extended node that contains {@code node}
    */
-  private void extendWithInvocationNode(
+  private ExtendedNode extendWithInvocationNode(
       Node node, ExecutableElement executable, List<? extends TypeMirror> thrownTypes) {
     Set<TypeMirror> thrownSet =
         ArraySet.newArraySetOrLinkedHashSet(thrownTypes.size() + uncheckedExceptionTypes.size());
@@ -3751,6 +3787,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (annotationProvider.getDeclAnnotation(executable, TerminatesExecution.class) != null) {
       extendedNode.setTerminatesExecution(true);
     }
+    return extendedNode;
   }
 
   @Override
