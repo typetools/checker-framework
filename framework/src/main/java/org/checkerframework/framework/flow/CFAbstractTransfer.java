@@ -3,6 +3,7 @@ package org.checkerframework.framework.flow;
 import com.sun.source.tree.AnnotatedTypeTree;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
+import com.sun.source.tree.BindingPatternTree;
 import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.ExpressionTree;
@@ -114,6 +115,7 @@ import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TreeUtilsAfterJava17.CaseUtils;
 import org.checkerframework.javacutil.TypesUtils;
 
 /**
@@ -1450,6 +1452,10 @@ public abstract class CFAbstractTransfer<
    * xs}, the switch temporary variable keeps its older, possibly weaker value, which must not weaken
    * the fresh refinement that the binding variable receives.
    *
+   * <p>The binding variable of a type pattern in the case whose label or guard contains {@code n},
+   * such as {@code first} in {@code case List<String> first when clearOnly(first)}, is another
+   * alias, so this method treats it like a part of the selector expression.
+   *
    * <p>This method leaves the refinement of a part that is not stable, such as a field, unless the
    * call might change it (in which case {@link CFAbstractStore#updateForMethodCall} already removed
    * it). Code that ran earlier, such as a guard of an earlier case, might have reassigned such a
@@ -1468,7 +1474,7 @@ public abstract class CFAbstractTransfer<
    * @param n a method call
    * @param store the store after {@code n}, which this method side-effects
    * @return for each switch whose selector parts this method unrefined, the list of those parts,
-   *     which are stable
+   *     which are stable, including the binding variables of type patterns
    */
   private List<List<JavaExpression>> unrefineSwitchSelectorAliases(
       MethodInvocationNode n, S store) {
@@ -1530,6 +1536,16 @@ public abstract class CFAbstractTransfer<
         } else {
           parts.add(JavaExpression.fromTree(selector));
           break;
+        }
+      }
+      // The binding variable of a type pattern, such as `first` in `case List<String> first`, is
+      // also an alias of the selector, and it is in scope in the guard.  A call such as
+      // `clearOnly(first)` changes the value that the selector parts denote.
+      for (Tree label : CaseUtils.getLabels(caseTree)) {
+        if (label instanceof BindingPatternTree bindingPattern
+            && JavaExpression.fromVariableTree(bindingPattern.getVariable())
+                instanceof LocalVariable bindingVariable) {
+          parts.add(bindingVariable);
         }
       }
       if (parts.stream().anyMatch(part -> store.isSideEffectedByMethodCall(n, part))) {
@@ -2148,10 +2164,15 @@ public abstract class CFAbstractTransfer<
    *
    * <p>If the selector expression might no longer denote the value that the switch tests, such as a
    * field that a guard might have reassigned, then its current value cannot be used to reconcile.
-   * In that case, unless a part of an assignment can be used, if side effects can unrefine aliases
-   * (see {@link GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), the refinement of the
-   * switch temporary variable might be stale, and this method returns null. The same holds if the
-   * selector expression has no current value to reconcile with, such as a binary operation.
+   * The same holds if the selector expression has no current value to reconcile with, such as a
+   * binary operation or a method call. In that case, unless a part of an assignment can be used,
+   * this method returns {@code switchValue} if the store still holds a value for the switch
+   * temporary variable, because a side effect that might change the qualifiers of the saved value
+   * unrefines the temporary variable. For example, in {@code switch (fresh())}, a guard {@code
+   * clearOnly(other)} cannot change the value that {@code fresh()} returned. Otherwise, if side
+   * effects can unrefine aliases (see {@link
+   * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), the refinement of the switch
+   * temporary variable might be stale, and this method returns null.
    *
    * @param n a case node
    * @param store the store before {@code n}
@@ -2205,9 +2226,19 @@ public abstract class CFAbstractTransfer<
     }
     if (selectorValue == null) {
       // There is no current value of the selector expression to reconcile with, as for a binary
-      // operation or a field that a guard might have reassigned.  A side effect cannot change the
-      // qualifiers of a value unless side effects unrefine aliases.
-      return analysis.atypeFactory.sideEffectsUnrefineAliases ? null : switchValue;
+      // operation, a method call, or a field that a guard might have reassigned.  A side effect
+      // cannot change the qualifiers of a value unless side effects unrefine aliases.  Even if it
+      // can, the store still holds a value for the switch temporary variable only if no side
+      // effect might have changed the qualifiers of the saved value:  a call that might change it
+      // unrefines the temporary variable, either in CFAbstractStore.updateForMethodCall or, if the
+      // call names a selector part or a binding variable, in unrefineSwitchSelectorAliases.  For
+      // example, in `switch (fresh())`, a guard `clearOnly(other)` keeps the qualifiers of the
+      // value that `fresh()` returned.
+      if (!analysis.atypeFactory.sideEffectsUnrefineAliases
+          || store.getValue(JavaExpression.fromNode(n.getSwitchOperand().getTarget())) != null) {
+        return switchValue;
+      }
+      return null;
     }
     if (switchValue == null) {
       return selectorValue;

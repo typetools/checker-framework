@@ -115,6 +115,67 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // The binding variable `first` is an alias of the selector expression.
+  void sideEffectsOnlyBindingVariableLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when clearOnly(first) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The guard empties `xs`, so the refinement of its alias `first` is stale.
+  void sideEffectsOnlySelectorThenBindingVariable(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      // :: error: (argument)
+      case List<String> first when clearOnly(xs) || isNonEmpty(first) -> {}
+      case List<String> last -> {}
+    }
+  }
+
+  // The postcondition about the binding variable `first` applies to its alias `xs`.
+  void sideEffectsOnlyPostconditionBindingVariableLastCase(List<String> xs) {
+    switch (xs) {
+      case List<String> first when ensureOnly(first) -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  static @NonEmpty List<String> fresh() {
+    List<String> result = new ArrayList<>();
+    result.add("");
+    return result;
+  }
+
+  // The guard cannot change the value that `fresh()` returned.
+  void sideEffectsOnlyOtherMethodCallSelectorLastCase(List<String> other) {
+    switch (fresh()) {
+      case List<String> first when clearOnly(other) -> {}
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  void sideEffectsOnlyBindingVariableMethodCallSelectorLastCase() {
+    switch (fresh()) {
+      case List<String> first when clearOnly(first) -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
   void sideEffectsOnlyLastCaseObject(List<String> xs) {
     if (xs.isEmpty()) {
       return;

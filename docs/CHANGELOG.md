@@ -87,8 +87,9 @@ is the value of the switch temporary variable, reconciled with the current value
 of the selector expression if code with side effects, such as a guard, might
 have invalidated it; it is null if it is unknown.  If the CFG unboxes the
 selector expression, the value that the case matches is instead the value of
-the original reference, whose qualifiers can differ from those of the switch
-temporary variable:  for example, every `int` is `@Interned`, but an `Integer`
+the original reference, narrowed as earlier cases narrowed the switch temporary
+variable.  Its qualifiers can differ from those of the switch temporary
+variable:  for example, every `int` is `@Interned`, but an `Integer`
 need not be.
 
 Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
