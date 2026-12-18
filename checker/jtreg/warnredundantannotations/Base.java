@@ -1,3 +1,4 @@
+import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -6,5 +7,9 @@ public class Base {
 
   public static Foo getFoo() {
     return new Foo();
+  }
+
+  public static StringReader getReader() {
+    return new StringReader("");
   }
 }
