@@ -357,9 +357,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   protected @Nullable AnnotationFileElementTypes currentFileAjavaTypes;
 
   /**
-   * Maps each archive named by the {@code -Aajava} command-line option to the ajava files in it for
-   * this checker, keyed by normalized entry name (see {@link AnnotationFileUtil#archiveEntries}).
-   * Each archive is read once, rather than once per compilation unit.
+   * Maps the real path (see {@link AnnotationFileUtil#realPath}) of each archive named by the
+   * {@code -Aajava} command-line option to the ajava files in it for this checker, keyed by
+   * normalized entry name (see {@link AnnotationFileUtil#archiveEntries}). Each archive is read
+   * once, rather than once per compilation unit.
    */
   private final Map<File, Map<String, List<AnnotationFileResource>>> ajavaArchiveEntries =
       new HashMap<>();
@@ -1119,15 +1120,15 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       } else if (ajavaLocationFile.isFile()
           && AnnotationFileUtil.isArchive(ajavaLocationFile.getName())) {
         // Case (3): ajavaLocation is an archive, whose root is like a directory in case (1).
-        // Use the absolute path, so that an archive named twice (say, by a relative and an
-        // absolute path) yields one candidate rather than an ambiguity, as for a directory.
+        // Use the real path, so that an archive named twice (say, as "a.zip" and "./a.zip")
+        // yields one candidate rather than an ambiguity.
         // Entries are keyed by normalized name, so an entry such as "./p/Foo-Checker.ajava"
         // matches. If several entries have the same normalized name, all are candidates, so
         // setRoot reports the ambiguity rather than silently choosing one of them.
         List<AnnotationFileResource> entries =
             ajavaArchiveEntries
                 .computeIfAbsent(
-                    ajavaLocationFile.getAbsoluteFile(),
+                    AnnotationFileUtil.realPath(ajavaLocationFile).toFile(),
                     archive -> {
                       try {
                         return AnnotationFileUtil.archiveEntries(archive, checkerAjavaEnding);

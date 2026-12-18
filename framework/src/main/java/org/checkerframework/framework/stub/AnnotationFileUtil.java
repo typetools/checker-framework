@@ -752,7 +752,7 @@ public class AnnotationFileUtil {
    * @param file a file or directory
    * @return the real path of {@code file}
    */
-  private static Path realPath(File file) {
+  public static Path realPath(File file) {
     Path path = file.toPath();
     try {
       return path.toRealPath();
