@@ -1,16 +1,19 @@
 package org.checkerframework.checker.nullness;
 
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.util.TreePath;
 import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.KeyFor;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.flow.CFAbstractAnalysis;
 import org.checkerframework.framework.flow.CFAbstractValue;
+import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
 
@@ -117,6 +120,78 @@ public class KeyForValue extends CFAbstractValue<KeyForValue> {
   @Override
   public int hashCode() {
     return Objects.hash(super.hashCode(), keyForMaps);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>This also examines the maps for which this value is a key, which need not appear in an
+   * annotation.
+   */
+  @Override
+  public boolean mightName(@Nullable VariableElement variable, @Nullable TreePath path) {
+    if (super.mightName(variable, path)) {
+      return true;
+    }
+    if (keyForMaps != null) {
+      DependentTypesHelper dependentTypesHelper =
+          analysis.getTypeFactory().getDependentTypesHelper();
+      for (String map : keyForMaps) {
+        if (dependentTypesHelper.mightName(map, variable, path)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns a value like this one, but without each map that might name {@code variable}, both in
+   * its {@code @KeyFor} annotation and in the maps for which this value is a key. For example, if
+   * this value is a key for "m" and "other", then the result for {@code m} is a key for "other"
+   * only. The result is a supertype of this value. A {@code @KeyFor} annotation all of whose maps
+   * are removed becomes {@code @UnknownKeyFor}.
+   *
+   * @param variable a local variable (including a formal parameter), a field, or null for an array
+   *     element
+   * @param path the location at which to parse the map expressions, or null to examine only their
+   *     text
+   * @return a value like this one, but without each map that might name {@code variable}
+   */
+  public KeyForValue withoutMapsNaming(
+      @Nullable VariableElement variable, @Nullable TreePath path) {
+    KeyForAnnotatedTypeFactory atypeFactory =
+        (KeyForAnnotatedTypeFactory) analysis.getTypeFactory();
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    AnnotationMirrorSet newAnnotations = new AnnotationMirrorSet();
+    for (AnnotationMirror anno : getAnnotations()) {
+      if (atypeFactory.areSameByClass(anno, KeyFor.class)) {
+        Set<String> maps = new LinkedHashSet<>();
+        for (String map :
+            AnnotationUtils.getElementValueArray(
+                anno, atypeFactory.keyForValueElement, String.class)) {
+          if (!dependentTypesHelper.mightName(map, variable, path)) {
+            maps.add(map);
+          }
+        }
+        newAnnotations.add(
+            maps.isEmpty()
+                ? atypeFactory.UNKNOWNKEYFOR
+                : atypeFactory.createKeyForAnnotationMirrorWithValue(maps));
+      } else {
+        newAnnotations.add(anno);
+      }
+    }
+    Set<String> newKeyForMaps = null;
+    if (keyForMaps != null) {
+      newKeyForMaps = new LinkedHashSet<>();
+      for (String map : keyForMaps) {
+        if (!dependentTypesHelper.mightName(map, variable, path)) {
+          newKeyForMaps.add(map);
+        }
+      }
+    }
+    return new KeyForValue(analysis, newAnnotations, getUnderlyingType(), newKeyForMaps);
   }
 
   @Override
