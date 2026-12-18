@@ -1424,16 +1424,50 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     // An element of a fresh array, as in `(new int[1])[0] = x` or `(new int[1][1])[0][0] = x`,
     // denotes an element of a different array at each evaluation, so a value for it in the store
     // describes the initial contents of each such array.  The assignment writes the element of only
-    // the array that this evaluation created.
+    // the array that this evaluation created.  By contrast, `(new int[][] {row})[0][0]` denotes
+    // `row[0]` at each evaluation.
     if (!arrayAccess.containsUnknown()
         && val != null
-        && !arrayAccess.getArray().containsOfClass(ArrayCreation.class)) {
+        && !mayDenoteDifferentArrays(arrayAccess.getArray())) {
       // Only store information about final fields (where the receiver is
       // also fixed) if concurrent semantics are enabled.
       if (sequentialSemantics) {
         arrayValues.put(arrayAccess, val);
       }
     }
+  }
+
+  /**
+   * Returns true if the given array expression might denote a different array at each evaluation,
+   * because it contains an array creation that might create the array that it denotes. That is the
+   * case for an array creation itself, as in {@code new int[1]}, and for a row of a fresh array
+   * that the creation allocates, as in {@code (new int[1][1])[0]}, or that an initializer creates,
+   * as in {@code (new int[][] {new int[1]})[0]}. It is not the case for a row of a fresh array
+   * that an initializer selects from existing arrays, as in {@code (new int[][] {row})[0]}, which
+   * denotes {@code row} at each evaluation. This method is conservative: it returns true for any
+   * other expression that contains an array creation, such as {@code id(new int[1])}.
+   *
+   * @param array the array of an array access
+   * @return true if {@code array} might denote a different array at each evaluation
+   */
+  private static boolean mayDenoteDifferentArrays(JavaExpression array) {
+    if (!array.containsOfClass(ArrayCreation.class)) {
+      return false;
+    }
+    if (array instanceof ArrayAccess rowAccess
+        && rowAccess.getArray() instanceof ArrayCreation outer
+        && outer.getDimensions().isEmpty()
+        && !rowAccess.getIndex().containsOfClass(ArrayCreation.class)) {
+      // The row is one of the initializers, none of which is evaluated again by a later
+      // evaluation of `array` unless it contains an array creation.
+      for (JavaExpression initializer : outer.getInitializers()) {
+        if (initializer.containsOfClass(ArrayCreation.class)) {
+          return true;
+        }
+      }
+      return outer.getInitializers().isEmpty();
+    }
+    return true;
   }
 
   /**

@@ -2742,13 +2742,14 @@ public abstract class CFAbstractTransfer<
      *
      * <p>This method returns false if {@code seOnlyExpr} is the null literal (as when the
      * annotation lists a formal parameter and the call passes {@code null}), which denotes no
-     * object, or if {@code seOnlyExpr} designates an object of primitive type or of an immutable
-     * type such as {@code Integer} or {@code String}, which the call cannot modify. If {@code
-     * seOnlyExpr} designates a location of such a type, the call might reassign the location, which
-     * modifies only the object that holds it (see {@link #holderMayBe}): no object for a static
-     * field, the receiver for an instance field, and the array for an array element. The values of
-     * a type variable such as {@code T extends Integer} are boxed primitives, which are immutable
-     * (see {@link TypesUtils#isUnboxable}).
+     * object, if it is a class literal, which denotes a {@code Class} object, or if {@code
+     * seOnlyExpr} designates an object of primitive type or of an immutable type such as {@code
+     * Integer} or {@code String}, which the call cannot modify. If {@code seOnlyExpr} designates a
+     * location of such a type, the call might reassign the location, which modifies only the object
+     * that holds it (see {@link #holderMayBe}): no object for a static field, the receiver for an
+     * instance field, and the array for an array element. The values of a type variable such as
+     * {@code T extends Integer} are boxed primitives, which are immutable (see {@link
+     * TypesUtils#isUnboxable}).
      *
      * @param seOnlyExpr an expression that a call might side-effect
      * @param operand an expression whose value is an object
@@ -2758,6 +2759,11 @@ public abstract class CFAbstractTransfer<
     private boolean sideEffectsOnlyMayModify(JavaExpression seOnlyExpr, JavaExpression operand) {
       TypeMirror seOnlyType = seOnlyExpr.getType();
       if (seOnlyType.getKind() == TypeKind.NULL) {
+        return false;
+      } else if (seOnlyExpr instanceof ClassName) {
+        // A class literal, such as `Box.class`, is a `ClassName` whose type is that of its operand,
+        // but it denotes a `Class` object, which is not an object of that type.  As for
+        // `CFAbstractStore`, a call that side-effects it modifies no object that `operand` denotes.
         return false;
       } else if (mayBeMutable(seOnlyType)
           && !TypesUtils.isUnboxable(seOnlyType, analysis.getTypes())) {
@@ -2876,12 +2882,23 @@ public abstract class CFAbstractTransfer<
      * Adds the writes of the call to {@code close()} that a try-with-resources statement implicitly
      * performs on the given resource. The method is resolved as the control flow graph resolves it
      * (see {@link org.checkerframework.javacutil.trees.TreeBuilder#buildCloseMethodAccess}). If it
-     * cannot be resolved, every field and array element might be written.
+     * cannot be resolved, every field and array element might be written. A variable declaration
+     * whose initializer is the null literal adds nothing, because Java does not close a null
+     * resource.
      *
      * @param resource a resource of a try-with-resources statement: a variable declaration or an
      *     expression
      */
     private void addResourceClose(Tree resource) {
+      if (resource instanceof VariableTree variableTree) {
+        ExpressionTree initializer = variableTree.getInitializer();
+        if (initializer != null
+            && TreeUtils.withoutParens(initializer).getKind() == Tree.Kind.NULL_LITERAL) {
+          // A resource that is initialized to null is not closed.  Its initializer and the body
+          // are scanned separately.
+          return;
+        }
+      }
       TypeMirror resourceType = TreeUtils.typeOf(resource);
       ExecutableElement close =
           resourceType == null
