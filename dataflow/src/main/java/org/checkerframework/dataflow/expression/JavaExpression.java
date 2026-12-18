@@ -582,9 +582,10 @@ public abstract class JavaExpression {
 
   /**
    * Returns true if {@code tree} is the {@code this} or {@code super} of {@code callerClass}, such
-   * as {@code this}, {@code super}, or {@code C.this} where {@code C} is {@code callerClass},
-   * rather than the {@code this} of a class that encloses {@code callerClass}, such as {@code
-   * Outer.this}. See {@link #isCallersOwnReceiver} for why the test is lexical.
+   * as {@code this}, {@code super}, or {@code C.this} where {@code C} is {@code callerClass}, or a
+   * reference cast of one of them, rather than the {@code this} of a class that encloses {@code
+   * callerClass}, such as {@code Outer.this}. See {@link #isCallersOwnReceiver} for why the test is
+   * lexical.
    *
    * @param tree an expression tree
    * @param callerClass the innermost class that encloses {@code tree}, or null if it is unknown
@@ -596,7 +597,9 @@ public abstract class JavaExpression {
     if (callerClass == null) {
       return false;
     }
-    ExpressionTree receiverTree = TreeUtils.withoutParens(tree);
+    // A reference cast does not change which object an expression denotes, so `((C) this)` is
+    // `this`.
+    ExpressionTree receiverTree = TreeUtils.withoutParensOrReferenceCasts(tree);
     if (receiverTree instanceof IdentifierTree identifierTree) {
       Name name = identifierTree.getName();
       return name.contentEquals("this") || name.contentEquals("super");
