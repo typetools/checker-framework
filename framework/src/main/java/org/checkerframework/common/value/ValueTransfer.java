@@ -1427,8 +1427,9 @@ public class ValueTransfer extends CFTransfer {
     // `exactBound`.
     if (mightExceedLongRange(leftNode, leftRange)
         || mightExceedLongRange(rightNode, rightRange)
-        || (mightWidenInexactly(leftNode, leftRange) && !isBelowExactBound(rightRange, leftNode))
-        || (mightWidenInexactly(rightNode, rightRange)
+        || (mightWidenInexactly(leftNode, leftAnno, leftRange)
+            && !isBelowExactBound(rightRange, leftNode))
+        || (mightWidenInexactly(rightNode, rightAnno, rightRange)
             && !isBelowExactBound(leftRange, rightNode))) {
       // Refining would be unsound.  For example, `l < Double.POSITIVE_INFINITY` is true even if `l`
       // is Long.MAX_VALUE, and `i == 16777216f` is true even if `i` is 16777217.
@@ -1658,15 +1659,19 @@ public class ValueTransfer extends CFTransfer {
    * expression has type {@code double}, as in {@code double d = (float) i;}, so this check uses the
    * precision of {@code float} for both floating-point types. The check does not apply to a
    * floating-point literal, whose annotation describes its run-time value: {@code (double)
-   * 20_000_000f} does not round.
+   * 20_000_000f} does not round. Nor does it apply to a {@link
+   * org.checkerframework.common.value.qual.DoubleVal} annotation whose integral values a {@code
+   * float} can represent exactly, because such an annotation describes run-time values: if {@code
+   * d} is {@code @DoubleVal(20_000_000.0)}, then {@code d} is 20000000.0.
    *
    * @param node a node
+   * @param anno the annotation of {@code node}'s value, or null if it is unknown
    * @param range the range of {@code node}'s value
    * @return true if {@code node} is a conversion to a floating-point type that might round a value
    *     in {@code range}, or a floating-point expression whose range contains an integer that its
    *     type cannot represent exactly
    */
-  private boolean mightWidenInexactly(Node node, Range range) {
+  private boolean mightWidenInexactly(Node node, @Nullable AnnotationMirror anno, Range range) {
     if (range.isNothing()) {
       return false;
     }
@@ -1695,44 +1700,61 @@ public class ValueTransfer extends CFTransfer {
         // range might not contain its value.  That conversion might have been to `float` even if
         // `node` is a `double`, as in `double d = (float) i;`, so use the precision of `float`.
         TypeKind kind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
-        return kind != null
-            && TypeKindUtils.isFloatingPoint(kind)
-            && mightConvertInexactly(TypeKind.LONG, TypeKind.FLOAT, range);
+        if (kind == null || !TypeKindUtils.isFloatingPoint(kind)) {
+          return false;
+        }
+        if (anno != null
+            && AnnotationUtils.areSameByName(anno, ValueAnnotatedTypeFactory.DOUBLEVAL_NAME)) {
+          // A @DoubleVal annotation is stale only if it contains an integer that a `float` cannot
+          // represent exactly, as the least upper bound for `b ? i : 2.5f` might.  Otherwise, its
+          // values are run-time values, as for `double d = 20_000_000.0;`.
+          for (Double value : atypeFactory.getDoubleValues(anno)) {
+            double v = value;
+            if (v == Math.rint(v) && (double) (float) v != v) {
+              return true;
+            }
+          }
+          return false;
+        }
+        return mightConvertInexactly(TypeKind.LONG, TypeKind.FLOAT, range);
       }
       TypeKind fromKind = TypeKindUtils.primitiveOrBoxedToTypeKind(operand.getType());
       TypeKind toKind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
-      Range operandRange = storedRange(operand);
+      AnnotationMirror operandAnno = storedAnnotation(operand);
+      Range operandRange =
+          operandAnno == null ? Range.EVERYTHING : getIntRangeFromAnnotation(operand, operandAnno);
       if (fromKind != null
           && toKind != null
           && mightConvertInexactly(fromKind, toKind, operandRange)) {
         return true;
       }
+      anno = operandAnno;
       range = operandRange;
       node = operand;
     }
   }
 
   /**
-   * Returns the range of the value of {@code node} that the analysis has computed, or {@link
-   * Range#EVERYTHING} if the analysis has not computed one or if the type of {@code node} is
+   * Returns the Value Checker annotation of the value of {@code node} that the analysis has
+   * computed, or null if the analysis has not computed one or if the type of {@code node} is
    * neither a numeric primitive type nor its boxed type.
    *
    * @param node a node
-   * @return the range of the value of {@code node} that the analysis has computed, or {@link
-   *     Range#EVERYTHING} if the analysis has not computed one or if the type of {@code node} is
+   * @return the Value Checker annotation of the value of {@code node} that the analysis has
+   *     computed, or null if the analysis has not computed one or if the type of {@code node} is
    *     neither a numeric primitive type nor its boxed type
    */
-  private Range storedRange(Node node) {
+  private @Nullable AnnotationMirror storedAnnotation(Node node) {
     TypeKind kind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
     if (kind == null || !TypeKindUtils.isNumericPrimitive(kind)) {
       // For example, the type of `list.get(0)` might be `capture of ? extends Integer`.
-      return Range.EVERYTHING;
+      return null;
     }
     CFValue value = analysis.getValue(node);
     if (value == null) {
-      return Range.EVERYTHING;
+      return null;
     }
-    return getIntRangeFromAnnotation(node, getValueAnnotation(value));
+    return getValueAnnotation(value);
   }
 
   /**
