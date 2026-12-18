@@ -316,4 +316,21 @@ public class IntelliJAnnotationParserTest {
     Assert.assertEquals(Float.valueOf(0.1f), parsePrimitive("0.1f", TypeKind.FLOAT));
     Assert.assertNull(parsePrimitive("0.1d", TypeKind.FLOAT));
   }
+
+  @Test
+  public void testParsePrimitiveLiteralFloatingGrammar() {
+    // An unsuffixed floating-point literal has type double, which is not assignable to float.
+    Assert.assertNull(parsePrimitive("0.1", TypeKind.FLOAT));
+    // 09 is neither an integral literal nor a floating-point literal.
+    Assert.assertNull(parsePrimitive("09", TypeKind.DOUBLE));
+    Assert.assertEquals(Double.valueOf(9.0), parsePrimitive("09.0", TypeKind.DOUBLE));
+    Assert.assertEquals(Float.valueOf(9.0f), parsePrimitive("09f", TypeKind.FLOAT));
+    Assert.assertEquals(Double.valueOf(1.05), parsePrimitive("1_0.5e-1", TypeKind.DOUBLE));
+    Assert.assertEquals(Double.valueOf(-2.0), parsePrimitive("-0x1p1", TypeKind.DOUBLE));
+    Assert.assertNull(parsePrimitive("1_.0", TypeKind.DOUBLE));
+    Assert.assertNull(parsePrimitive("1e", TypeKind.DOUBLE));
+    Assert.assertNull(parsePrimitive("0x1.0", TypeKind.DOUBLE));
+    Assert.assertNull(parsePrimitive("NaN", TypeKind.DOUBLE));
+    Assert.assertNull(parsePrimitive("1e999", TypeKind.DOUBLE));
+  }
 }

@@ -8,13 +8,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
-import javax.lang.model.element.AnnotationValue;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
@@ -28,6 +26,7 @@ import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import javax.lang.model.type.WildcardType;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
@@ -49,7 +48,6 @@ import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
-import org.plumelib.util.ArrayMap;
 import org.plumelib.util.ArraySet;
 import org.plumelib.util.StringsP;
 import org.w3c.dom.Document;
@@ -384,7 +382,6 @@ public final class IntelliJAnnotationParser {
       String context) {
     @SuppressWarnings("signature") // the qualified name of a TypeElement is a canonical name
     @CanonicalName String canonicalName = annoTypeElt.getQualifiedName().toString();
-    Elements elements = processingEnv.getElementUtils();
 
     AnnotationBuilder builder = new AnnotationBuilder(processingEnv, canonicalName);
     Set<String> writtenElements = new ArraySet<>(2); // most annotations have few elements
@@ -417,16 +414,11 @@ public final class IntelliJAnnotationParser {
       }
     }
 
-    // Index the values by element name, so that fromName can supply the default value of every
-    // element that the annotations.xml file does not mention.
-    Map<? extends ExecutableElement, ? extends AnnotationValue> builtValues =
-        builder.build().getElementValues();
-    Map<String, AnnotationValue> elementValues = new ArrayMap<>(builtValues.size());
-    for (Map.Entry<? extends ExecutableElement, ? extends AnnotationValue> entry :
-        builtValues.entrySet()) {
-      elementValues.put(entry.getKey().getSimpleName().toString(), entry.getValue());
-    }
-    return AnnotationBuilder.fromName(elements, canonicalName, elementValues);
+    // The mirror contains only the values that the annotations.xml file writes, as a mirror of a
+    // source-code annotation does.  Consumers resolve the default values of omitted elements.  For
+    // example, the Value Checker treats @IntRange(from = 1) on a short as having an upper bound of
+    // Short.MAX_VALUE, but only if the mirror has no value for the "to" element.
+    return builder.build();
   }
 
   /**
@@ -542,7 +534,12 @@ public final class IntelliJAnnotationParser {
         return enumConstant(unquotedVal, dtElt);
       } else if (dtElt.getQualifiedName().contentEquals("java.lang.Class")) {
         String className = unquotedVal.replaceAll("\\.class$", "");
-        return classLiteralType(className, processingEnv);
+        TypeMirror literalType = classLiteralType(className, processingEnv);
+        if (literalType == null
+            || !isClassLiteralAssignable(literalType, dt, processingEnv)) {
+          return null;
+        }
+        return literalType;
       }
     }
     return null;
@@ -584,6 +581,55 @@ public final class IntelliJAnnotationParser {
     }
     return null;
   }
+
+  /** A regular expression for a sequence of decimal digits, possibly with underscores. */
+  private static final String DECIMAL_DIGITS = "[0-9](?:[0-9_]*[0-9])?";
+
+  /** A regular expression for a sequence of hexadecimal digits, possibly with underscores. */
+  private static final String HEX_DIGITS = "[0-9a-fA-F](?:[0-9a-fA-F_]*[0-9a-fA-F])?";
+
+  /** A regular expression for the exponent of a decimal floating-point literal. */
+  private static final String DECIMAL_EXPONENT = "[eE][+-]?" + DECIMAL_DIGITS;
+
+  /**
+   * Matches a Java floating-point literal (JLS 3.10.2), possibly preceded by a sign. It does not
+   * match an integral literal, such as {@code 1} or {@code 0x1f}.
+   */
+  private static final Pattern FLOATING_LITERAL =
+      Pattern.compile(
+          "[+-]?\\s*(?:"
+              // A decimal floating-point literal.
+              + "(?:"
+              + DECIMAL_DIGITS
+              + "\\.(?:"
+              + DECIMAL_DIGITS
+              + ")?(?:"
+              + DECIMAL_EXPONENT
+              + ")?"
+              + "|\\."
+              + DECIMAL_DIGITS
+              + "(?:"
+              + DECIMAL_EXPONENT
+              + ")?"
+              + "|"
+              + DECIMAL_DIGITS
+              + DECIMAL_EXPONENT
+              + ")[fFdD]?"
+              // A decimal floating-point literal that has a suffix but no point and no exponent.
+              + "|"
+              + DECIMAL_DIGITS
+              + "[fFdD]"
+              // A hexadecimal floating-point literal, whose binary exponent is mandatory.
+              + "|0[xX](?:"
+              + HEX_DIGITS
+              + "\\.?|(?:"
+              + HEX_DIGITS
+              + ")?\\."
+              + HEX_DIGITS
+              + ")[pP][+-]?"
+              + DECIMAL_DIGITS
+              + "[fFdD]?"
+              + ")");
 
   /**
    * Parses a literal that is assignable to a primitive type. A character literal, such as {@code
@@ -648,24 +694,31 @@ public final class IntelliJAnnotationParser {
           // An int literal that is out of range, which Java rejects.
           return null;
         }
-        String digits = s.replace("_", "").trim();
-        if (kind == TypeKind.FLOAT && (digits.endsWith("d") || digits.endsWith("D"))) {
-          // A double literal is not assignable to a float element.
+        String trimmed = s.trim();
+        if (!FLOATING_LITERAL.matcher(trimmed).matches()) {
+          // Not a Java floating-point literal.  For example, 09 is neither an integral literal
+          // nor a floating-point literal.
           return null;
         }
-        if (kind == TypeKind.DOUBLE && (digits.endsWith("f") || digits.endsWith("F"))) {
-          // A float literal is rounded to float, then widened to double.
-          try {
-            return (double) Float.parseFloat(digits);
-          } catch (NumberFormatException e) {
-            return null;
-          }
+        String digits = trimmed.replace("_", "").replaceAll("^([+-])\\s*", "$1");
+        boolean isFloatLiteral = digits.endsWith("f") || digits.endsWith("F");
+        if (kind == TypeKind.FLOAT && !isFloatLiteral) {
+          // A double literal, such as 0.1 or 0.1d, is not assignable to a float element.
+          return null;
         }
         try {
           // These methods accept a trailing "f", "F", "d", or "D" and hexadecimal notation.
-          return kind == TypeKind.FLOAT
-              ? (Object) Float.parseFloat(digits)
-              : (Object) Double.parseDouble(digits);
+          // A float literal is rounded to float, then widened to double if the element is double.
+          if (isFloatLiteral) {
+            float f = Float.parseFloat(digits);
+            if (Float.isInfinite(f)) {
+              return null;
+            }
+            return kind == TypeKind.FLOAT ? (Object) f : (Object) (double) f;
+          } else {
+            double d = Double.parseDouble(digits);
+            return Double.isInfinite(d) ? null : (Object) d;
+          }
         } catch (NumberFormatException e) {
           return null;
         }
@@ -928,6 +981,58 @@ public final class IntelliJAnnotationParser {
       result = types.getArrayType(result);
     }
     return result;
+  }
+
+  /**
+   * Returns true if a class literal is assignable to an annotation element of type {@code
+   * classType}, which is {@code Class} or an instantiation of it, such as {@code Class<? extends
+   * Number>}.
+   *
+   * <p>The check uses the class literal's Java expression type. For example, the type of {@code
+   * int.class} is {@code Class<Integer>}, so {@code int.class} is assignable to {@code Class<?
+   * extends Integer>}, and the type of {@code void.class} is {@code Class<Void>}.
+   *
+   * @param literalType the type that a class literal names, as returned by {@link
+   *     #classLiteralType}
+   * @param classType the type of the annotation element
+   * @param processingEnv the processing environment
+   * @return true if the class literal is assignable to {@code classType}
+   */
+  private static boolean isClassLiteralAssignable(
+      TypeMirror literalType, DeclaredType classType, ProcessingEnvironment processingEnv) {
+    List<? extends TypeMirror> typeArgs = classType.getTypeArguments();
+    if (typeArgs.size() != 1) {
+      // The element type is raw Class, to which every class literal is assignable.
+      return true;
+    }
+    Types types = processingEnv.getTypeUtils();
+    // The type argument of the class literal's type.
+    TypeMirror literalArg;
+    if (literalType.getKind() == TypeKind.VOID) {
+      TypeElement voidElt = processingEnv.getElementUtils().getTypeElement("java.lang.Void");
+      if (voidElt == null) {
+        return false;
+      }
+      literalArg = voidElt.asType();
+    } else if (literalType.getKind().isPrimitive()) {
+      literalArg = types.boxedClass((PrimitiveType) literalType).asType();
+    } else {
+      literalArg = literalType;
+    }
+    TypeMirror typeArg = typeArgs.get(0);
+    if (typeArg.getKind() == TypeKind.WILDCARD) {
+      WildcardType wildcard = (WildcardType) typeArg;
+      TypeMirror extendsBound = wildcard.getExtendsBound();
+      TypeMirror superBound = wildcard.getSuperBound();
+      if (extendsBound != null) {
+        return types.isSubtype(literalArg, types.erasure(extendsBound));
+      } else if (superBound != null) {
+        return types.isSubtype(types.erasure(superBound), literalArg);
+      } else {
+        return true;
+      }
+    }
+    return types.isSameType(literalArg, types.erasure(typeArg));
   }
 
   /**
