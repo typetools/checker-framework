@@ -1939,7 +1939,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         // cached during dataflow analysis. See Issue #602.
         && !(tree instanceof NewClassTree)
         && !(tree instanceof NewArrayTree)
-        && !(tree instanceof ConditionalExpressionTree)) {
+        && !(tree instanceof ConditionalExpressionTree)
+        // Don't cache the type of an invocation whose type arguments are being inferred: the type
+        // lacks them. This happens when the target type of the invocation is the component type
+        // of an array creation, which depends on the types of all the array's initializers.
+        && !typeArgumentInference.isInferring(tree)) {
       fromExpressionTreeCache.put(tree, result.deepCopy());
     }
     if (debugGat) {

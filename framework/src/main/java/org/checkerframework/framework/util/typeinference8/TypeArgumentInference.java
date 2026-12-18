@@ -60,4 +60,17 @@ public interface TypeArgumentInference {
   default @Nullable AnnotatedTypeMirror getLambdaParameterType(VariableElement param) {
     return null;
   }
+
+  /**
+   * Returns true if {@code expression} is the tree for which an inference that is currently running
+   * is inferring type arguments. Until that inference finishes, the type of {@code expression}
+   * lacks the type arguments that it has not determined yet.
+   *
+   * @param expression an expression
+   * @return true if an inference that is currently running is inferring type arguments for {@code
+   *     expression}
+   */
+  default boolean isInferring(ExpressionTree expression) {
+    return false;
+  }
 }
