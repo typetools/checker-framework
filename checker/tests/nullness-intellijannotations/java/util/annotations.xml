@@ -6,4 +6,9 @@
       <val name="pure" val="true" />
     </annotation>
   </item>
+  <!-- This item annotates only the return type.  The annotated JDK's @Nullable annotation on
+       the parameter still applies. -->
+  <item name="java.util.Objects java.lang.String toString(java.lang.Object)">
+    <annotation name="org.jetbrains.annotations.NotNull" />
+  </item>
 </root>

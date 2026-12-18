@@ -3,7 +3,9 @@ package org.checkerframework.dataflow.cfg.builder;
 import java.util.ArrayDeque;
 import java.util.Set;
 import java.util.StringJoiner;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.UnionType;
 import org.plumelib.util.ArraySet;
 
 /**
@@ -50,8 +52,16 @@ import org.plumelib.util.ArraySet;
    * @return where control might transfer when {@code thrown} is thrown
    */
   public Set<Label> possibleLabels(TypeMirror thrown) {
-    // Work up from the innermost frame until the exception is known to be caught.
     Set<Label> labels = new ArraySet<>(1);
+    if (thrown.getKind() == TypeKind.UNION) {
+      // Route each alternative separately, so that an alternative that a catch block handles does
+      // not reach the enclosing frames that only the other alternatives reach.
+      for (TypeMirror alternative : ((UnionType) thrown).getAlternatives()) {
+        labels.addAll(possibleLabels(alternative));
+      }
+      return labels;
+    }
+    // Work up from the innermost frame until the exception is known to be caught.
     for (TryFrame frame : frames) {
       if (frame.possibleLabels(thrown, labels)) {
         return labels;
@@ -67,10 +77,13 @@ import org.plumelib.util.ArraySet;
    * or the exit label. If the exception reaches a finally block, then the result contains the
    * labels to which the finally block rethrows it, rather than the entry of the finally block.
    *
-   * @param thrown a type of exception, such as {@code java.io.IOException}
+   * @param thrown a type of exception, such as {@code java.io.IOException}; not a union type,
+   *     because it is a type that reaches a {@link TryFinallyFrame}
    * @return where control might transfer when {@code thrown} is thrown, other than finally blocks
    */
   public Set<Label> possibleLabelsPastFinally(TypeMirror thrown) {
+    assert thrown.getKind() != TypeKind.UNION
+        : "union type passed to possibleLabelsPastFinally: " + thrown;
     Set<Label> labels = new ArraySet<>(1);
     for (TryFrame frame : frames) {
       if (!(frame instanceof TryFinallyFrame) && frame.possibleLabels(thrown, labels)) {

@@ -22,7 +22,10 @@ public class NullnessIntellijAnnotationsBytecodeTest extends CheckerFrameworkPer
         org.checkerframework.checker.nullness.NullnessChecker.class,
         "nullness",
         "-AintellijAnnotations=tests/nullness-intellijannotations-bytecode",
-        "-AuseConservativeDefaultsForUncheckedCode=bytecode");
+        "-AuseConservativeDefaultsForUncheckedCode=bytecode",
+        // Disable the KeyFor Checker, so that an "argument" error comes only from the Nullness
+        // Checker.
+        "-AassumeKeyFor");
   }
 
   /**

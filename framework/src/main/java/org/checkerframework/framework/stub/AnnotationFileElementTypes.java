@@ -185,9 +185,6 @@ public class AnnotationFileElementTypes {
         // This preps but does not parse the JDK files (except package-info.java files).
         // The JDK source code files will be parsed later, on demand.
         prepJdkStubs();
-        // prepping the JDK parses all package-info.java files, which sets the `parsing` field
-        // to false, so re-set it to true.
-        parsing = true;
       }
 
       // 3. Stub files listed in @StubFiles annotation on the checker
@@ -381,7 +378,8 @@ public class AnnotationFileElementTypes {
           annotationFileStream,
           factory,
           factory.getProcessingEnv(),
-          annotationFileAnnos);
+          annotationFileAnnos,
+          this::maybeParseEnclosingJdkClass);
     } catch (IOException e) {
       factory
           .getChecker()
@@ -945,6 +943,8 @@ public class AnnotationFileElementTypes {
    * @param path path to file to parse
    */
   private void parseJdkStubFile(Path path) {
+    // This method can be called while an IntelliJ IDEA annotation file is being parsed.
+    boolean wasParsing = parsing;
     parsing = true;
     try (InputStream jdkStub = Files.newInputStream(path)) {
       AnnotationFileParser.parseJdkFileAsStub(
@@ -956,7 +956,7 @@ public class AnnotationFileElementTypes {
     } catch (IOException e) {
       throw new BugInCF("cannot open the jdk stub file " + path, e);
     } finally {
-      parsing = false;
+      parsing = wasParsing;
     }
   }
 
@@ -971,6 +971,8 @@ public class AnnotationFileElementTypes {
     }
 
     JarURLConnection connection = getJarURLConnectionToJdk();
+    // This method can be called while an IntelliJ IDEA annotation file is being parsed.
+    boolean wasParsing = parsing;
     parsing = true;
     try (JarFile jarFile = connection.getJarFile()) {
       try (InputStream jdkStub = jarFile.getInputStream(jarFile.getJarEntry(jarEntryName))) {
@@ -984,7 +986,7 @@ public class AnnotationFileElementTypes {
     } catch (BugInCF e) {
       throw new BugInCF("Exception while parsing " + jarEntryName + ": " + e.getMessage(), e);
     } finally {
-      parsing = false;
+      parsing = wasParsing;
     }
 
     if (stubDebug) {
@@ -1061,14 +1063,14 @@ public class AnnotationFileElementTypes {
     try (Stream<Path> walk = Files.walk(root)) {
       List<Path> paths =
           walk.filter(p -> Files.isRegularFile(p) && p.toString().endsWith(".java"))
+              .sorted()
               .collect(Collectors.toList());
-      paths.sort(Path::compareTo);
       for (Path path : paths) {
-        if (path.getFileName().toString().equals("package-info.java")) {
+        if (path.endsWith("package-info.java")) {
           parseJdkStubFile(path);
           continue;
         }
-        if (path.getFileName().toString().equals("module-info.java")) {
+        if (path.endsWith("module-info.java")) {
           // JavaParser can't parse module-info files, so skip them.
           continue;
         }
