@@ -1281,7 +1281,10 @@ public final class TypesUtils {
         componentType = unionType.getLub();
       }
       componentBound = javacTypes.erasure(componentType);
-      if (componentBound.isInterface()) {
+      if (componentBound.getKind() == TypeKind.ARRAY) {
+        // A type variable can erase to an array of an interface, such as `I[]`.
+        componentBound = arrayClassBound(componentBound, javacTypes);
+      } else if (componentBound.isInterface()) {
         // Use `Object`, which is the root of the superclass chain of every class and interface.
         Type supertype = javacTypes.supertype(componentBound);
         while (supertype.getKind() == TypeKind.DECLARED) {
