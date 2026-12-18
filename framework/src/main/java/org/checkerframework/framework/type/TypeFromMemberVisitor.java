@@ -144,15 +144,12 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * Returns the type of the binding variable declared by a {@code var} pattern. If {@code
    * bindingVariable} is not in the current compilation unit, the result is the Java type of {@code
    * bindingVariable}, without annotations. Otherwise, let P be the upward projection of the type of
-   * the record component that the pattern is matched against (JLS 14.30.1). The result is:
-   *
-   * <ul>
-   *   <li>if P has the same erasure as the Java type of {@code bindingVariable}, the Java type of
-   *       {@code bindingVariable} with the qualifiers of P, as computed by {@link #copyQualifiers};
-   *       if {@code copyQualifiers} does not handle the two types, P;
-   *   <li>otherwise, the Java type of {@code bindingVariable} with the qualifiers of P, as computed
-   *       by {@link AnnotatedTypes#asSuper}.
-   * </ul>
+   * the record component that the pattern is matched against (JLS 14.30.1). The result is the Java
+   * type of {@code bindingVariable} with the qualifiers of P, as computed by {@link
+   * #copyQualifiers}. If {@code copyQualifiers} does not handle the two types, the result is P if P
+   * has the same erasure as the Java type of {@code bindingVariable} and P is not a type variable
+   * or both types are type variables; otherwise, the result is the supertype of P that {@link
+   * AnnotatedTypes#asSuper} computes.
    *
    * @param bindingVariable a binding variable declared by a {@code var} pattern
    * @param f the annotated type factory
@@ -169,36 +166,45 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
     }
     AnnotatedTypeMirror projectedType = AnnotatedTypeProjection.upward(f, recordComponentType);
     TypeMirror javacType = TreeUtils.typeOf(bindingVariable);
-    // When the erasures are the same, the type arguments can still differ.  For `record Box<T>(T t)
-    // implements Supplier<T>`, if Box<? extends List<? extends CharSequence>>(var x) is matched
-    // against a Supplier<List<@Nullable String>>, the Java type of x is List<? extends
-    // CharSequence> and P is List<@Nullable String>.  x gets the type
-    // List<? extends @Nullable CharSequence>, so a client can assign an ArrayList<StringBuilder> to
-    // x.  (`AnnotatedTypes.asSuper` cannot compute this type: for types with the same erasure,
-    // `asSuper(type, superType)` returns `type` unchanged.)
-    if (TypesUtils.isErasedSameType(projectedType.getUnderlyingType(), javacType, f.types)) {
-      AnnotatedTypeMirror result = f.type(bindingVariable);
-      // javac does not always project the type of a `var` pattern: its type can mention a captured
-      // type variable, which `copyQualifiers` does not handle.
-      return copyQualifiers(projectedType, result, f) ? result : projectedType;
-    }
     // The qualified type that `RecordPatternTypeInference` infers for the record pattern can be
     // more specific than the record pattern's Java type, such as Box<String> for Box<? extends
     // CharSequence>(var x).  A `var` pattern matches every value of the record component, so its
     // binding variable takes the qualifiers of the type arguments of the component's type.
-    if (!isErasedSubtypeOfEachBound(projectedType.getUnderlyingType(), javacType, f.types)) {
+    boolean sameErasure =
+        TypesUtils.isErasedSameType(projectedType.getUnderlyingType(), javacType, f.types);
+    if (!sameErasure
+        && !isErasedSubtypeOfEachBound(projectedType.getUnderlyingType(), javacType, f.types)) {
       throw new BugInCF(
           "The type %s of `var` binding variable %s is not a subtype of its Java type %s",
           projectedType, TreeUtils.toStringTruncated(bindingVariable, 65), javacType);
     }
-    return AnnotatedTypes.asSuper(f, projectedType, f.type(bindingVariable));
+    // Even when the erasures are the same, the types can differ.  For `record Box<T>(T t)
+    // implements Supplier<T>`, if Box<? extends List<? extends CharSequence>>(var x) is matched
+    // against a Supplier<List<@Nullable String>>, the Java type of x is List<? extends
+    // CharSequence> and P is List<@Nullable String>.  x gets the type
+    // List<? extends @Nullable CharSequence>, so a client can assign an ArrayList<StringBuilder> to
+    // x.  (`AnnotatedTypes.asSuper` cannot compute this type: its result has the type arguments of
+    // P.)
+    AnnotatedTypeMirror result = f.type(bindingVariable);
+    if (copyQualifiers(projectedType, result, f)) {
+      return result;
+    }
+    // javac does not always project the type of a `var` pattern: its type can mention a captured
+    // type variable, which `copyQualifiers` does not handle.  A type variable is not a substitute
+    // for a declared type or an array type, even if the erasures are the same.
+    return sameErasure
+            && (projectedType.getKind() != TypeKind.TYPEVAR
+                || javacType.getKind() == TypeKind.TYPEVAR)
+        ? projectedType
+        : AnnotatedTypes.asSuper(f, projectedType, f.type(bindingVariable));
   }
 
   /**
    * Replaces the qualifiers of {@code javacType} by those of {@code projected}, without changing
-   * the Java type of {@code javacType}. The Java type of {@code projected} must have the same
-   * erasure as that of {@code javacType}, and each type argument of {@code projected} must be
-   * contained in the corresponding type argument of {@code javacType}.
+   * the Java type of {@code javacType}. The Java type of {@code projected} must be a subtype of
+   * that of {@code javacType}. If {@code projected} is a type variable or has a different erasure
+   * than {@code javacType}, this method copies the qualifiers of the supertype of {@code projected}
+   * that has the erasure of {@code javacType}.
    *
    * <p>This method returns false, after possibly side-effecting {@code javacType}, if {@code
    * javacType} has a part that this method does not handle: a wildcard with a lower bound, a
@@ -216,14 +222,26 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       f.replaceAnnotations(projected, javacType);
       return true;
     }
+    if (javacType.getKind() != TypeKind.DECLARED && javacType.getKind() != TypeKind.ARRAY) {
+      return false;
+    }
+    // `projected` can be a type variable whose erasure is that of `javacType`:  for example, V and
+    // List<? extends Number>, where V is declared as `V extends List<Integer>`.
+    if (projected.getKind() != javacType.getKind()
+        || !TypesUtils.isErasedSameType(
+            projected.getUnderlyingType(), javacType.getUnderlyingType(), f.types)) {
+      if (!isErasedSubtypeOfEachBound(
+          projected.getUnderlyingType(), javacType.getUnderlyingType(), f.types)) {
+        return false;
+      }
+      projected = AnnotatedTypes.asSuper(f, projected, javacType);
+    }
     if (projected.getKind() == TypeKind.DECLARED && javacType.getKind() == TypeKind.DECLARED) {
       AnnotatedDeclaredType projectedDeclared = (AnnotatedDeclaredType) projected;
       AnnotatedDeclaredType javacDeclared = (AnnotatedDeclaredType) javacType;
       List<AnnotatedTypeMirror> projectedArgs = projectedDeclared.getTypeArguments();
       List<AnnotatedTypeMirror> javacArgs = javacDeclared.getTypeArguments();
-      if (!TypesUtils.isErasedSameType(
-              projected.getUnderlyingType(), javacType.getUnderlyingType(), f.types)
-          || projectedArgs.size() != javacArgs.size()) {
+      if (projectedArgs.size() != javacArgs.size()) {
         return false;
       }
       AnnotatedDeclaredType projectedEnclosing = projectedDeclared.getEnclosingType();
@@ -283,10 +301,6 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
             ? ((AnnotatedWildcardType) projectedTypeArg).getExtendsBound()
             : projectedTypeArg;
     AnnotatedTypeMirror javacUpper = javacWildcard.getExtendsBound();
-    if (!TypesUtils.isErasedSameType(
-        projectedUpper.getUnderlyingType(), javacUpper.getUnderlyingType(), f.types)) {
-      projectedUpper = AnnotatedTypes.asSuper(f, projectedUpper, javacUpper);
-    }
     if (!copyQualifiers(projectedUpper, javacUpper, f)) {
       return false;
     }
