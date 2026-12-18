@@ -169,6 +169,28 @@ public class AliasedLocalSeonlyEdgeCases {
     modifyChild(b);
   }
 
+  // A lambda body does not run where the lambda is declared, so a `catch` clause that encloses the
+  // declaration cannot catch a value that the body throws.
+  @SideEffectsOnly("this")
+  void freshExceptionThrownByDormantLambda(Cell n) {
+    CellException a = new CellException();
+    a.child = new Cell[] {new Cell()};
+    CellException b = a;
+    try {
+      Runnable dormant =
+          () -> {
+            throw a;
+          };
+      throw new CellException();
+    } catch (CellException ex) {
+      this.saved = ex;
+    }
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.saved.child[0] = n;
+    modifyChild(b);
+  }
+
   // The thrown object does not escape.
   @SideEffectsOnly("this")
   void freshExceptionCaughtLocally() {

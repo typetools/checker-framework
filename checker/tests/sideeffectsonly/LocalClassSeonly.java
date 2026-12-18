@@ -134,6 +134,35 @@ public class LocalClassSeonly {
   }
 
   @SideEffectsOnly("#1")
+  static void clearFirst(Cell[] cells) {
+    cells[0] = null;
+  }
+
+  // A store into a field of an object of the local class changes only that object, so it neither
+  // modifies nor publishes the array that the class captures.
+  @SideEffectsOnly({})
+  void ownFieldStoreInLocalClass() {
+    Cell[] a = new Cell[1];
+    class Local {
+      Cell own;
+
+      @SideEffectFree
+      Local() {}
+
+      @SideEffectFree
+      int len() {
+        return a.length;
+      }
+
+      @SideEffectsOnly("this")
+      void set(Cell b) {
+        this.own = b;
+      }
+    }
+    clearFirst(a);
+  }
+
+  @SideEffectsOnly("#1")
   void capturesUnpermittedParameter(Cell permitted, Cell other) {
     class Local {
       Cell c = other;
