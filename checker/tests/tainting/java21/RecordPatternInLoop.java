@@ -4,9 +4,10 @@
 // @infer-ajava-skip-test
 // @infer-stubs-skip-test
 
-// The type of a record pattern is inferred from the type of the matched expression.  In a loop, the
-// type of a method invocation is cached during the first pass of the dataflow analysis, so a
-// pattern variable can keep a qualifier that a later iteration makes wrong:
+// The type of a record pattern is inferred from the type of the matched expression.  In a loop, a
+// later iteration of the dataflow analysis can change the type of the matched expression, and the
+// type of each pattern variable must reflect that change, even though the Checker Framework caches
+// the type of a method invocation:
 // https://github.com/typetools/checker-framework/issues/602
 
 import java.util.List;
@@ -30,7 +31,7 @@ public class RecordPatternInLoop {
     String x = u;
     while (b) {
       if (box(x) instanceof Box(var s)) {
-        // TODO: false negative; see https://github.com/typetools/checker-framework/issues/602
+        // :: error: [assignment]
         @Untainted String y = s;
       }
       x = t;
@@ -41,9 +42,23 @@ public class RecordPatternInLoop {
     String x = u;
     while (b) {
       if (boxList(x) instanceof Box(var l)) {
-        // TODO: false negative; see https://github.com/typetools/checker-framework/issues/602
+        // TODO: false negative.  The cache of expression types holds the type of the identifier
+        // `l` from the first iteration, when `l` has type `List<@Untainted String>`.  A `var`
+        // local variable has the same false negative; see `varLocalVariable` below and
+        // https://github.com/typetools/checker-framework/issues/602
         @Untainted String y = l.get(0);
       }
+      x = t;
+    }
+  }
+
+  // The type argument of the type of `l` changes between iterations.
+  void varLocalVariable(@Untainted String u, @Tainted String t, boolean b) {
+    String x = u;
+    while (b) {
+      var l = boxList(x).t();
+      // TODO: false negative; see https://github.com/typetools/checker-framework/issues/602
+      @Untainted String y = l.get(0);
       x = t;
     }
   }
