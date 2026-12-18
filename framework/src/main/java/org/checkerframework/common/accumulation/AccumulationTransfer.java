@@ -249,7 +249,10 @@ public class AccumulationTransfer
    *
    * <p>This method does not accumulate values into a receiver whose value an argument might change,
    * for example by invoking a method that assigns a field (see {@link #mightBeReplacedByArgument}):
-   * the declared return type describes the original receiver.
+   * the declared return type describes the original receiver. Like {@link #accumulate} and like the
+   * processing of a postcondition about {@code this}, this method assumes that the invoked method
+   * itself does not change the value of its receiver expression; see {@link
+   * #mightHaveBeenReassigned}.
    *
    * <p>This method does not modify the exceptional stores of {@code result}, because the declared
    * return type does not hold when the invocation throws an exception.
@@ -772,17 +775,13 @@ public class AccumulationTransfer
             valuesAsList = CollectionsP.concatenate(valuesAsList, accumulatedValues);
           }
           AnnotationMirror newPredicate = atypeFactory.accumulateIntoPredicate(anno, valuesAsList);
-          if (target.isDeterministic(atypeFactory)) {
-            store.replaceValue(target, newPredicate);
-          } else {
-            // replaceValue would clear the estimate but then decline to insert the new one, for a
-            // nondeterministic expression such as an invocation of a method that is not
-            // deterministic.  The store has an estimate for it only because a postcondition,
-            // which describes the same evaluation of the expression, permitted nondeterminism.
-            // Replacing that estimate does not extend it to other evaluations.
-            store.clearValue(target);
-            store.insertValuePermitNondeterministic(target, newPredicate);
-          }
+          // For a nondeterministic expression, such as an invocation of a method that is not
+          // deterministic, replaceValue clears the estimate and declines to insert the new one.
+          // The store has an estimate for such an expression only because a postcondition, which
+          // describes one evaluation of the expression, permitted nondeterminism.  A later
+          // evaluation of the expression reads the store, and it might yield a different object,
+          // so the estimate must not be extended with the values accumulated here.
+          store.replaceValue(target, newPredicate);
           return;
         }
       }
