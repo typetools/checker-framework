@@ -245,6 +245,25 @@ public class CFGConstruction {
                 + nextTypes);
       }
     }
+
+    // In an enhanced for loop over a raw iterable whose iterator() returns a type variable whose
+    // erasure is not an Iterator, the loop's iterator has the raw type Iterator, so next() returns
+    // Object.
+    for (String methodName :
+        List.of(
+            "enhancedForErasedIteratorNotIterator",
+            "enhancedForErasedIteratorNotIteratorMultiCatch")) {
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      List<String> nextTypes = invocationTypes(cfg, "next");
+      if (!nextTypes.equals(List.of("java.lang.Object"))) {
+        throw new Error(
+            "Expected the enhanced for loop in "
+                + methodName
+                + " to call next() once with type java.lang.Object, found "
+                + nextTypes);
+      }
+    }
   }
 
   /**

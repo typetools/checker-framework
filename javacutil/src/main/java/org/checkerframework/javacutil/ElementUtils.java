@@ -1017,10 +1017,24 @@ public final class ElementUtils {
    *
    * <p>This method considers only non-private methods that have no formal parameters. Therefore, it
    * is incomplete but not unsound. A non-null result that is accessible from the call site is
-   * always the method that compile-time resolution chooses, but the result is null for some legal
-   * calls: a call to a private method (legal within the top-level class that declares the method)
-   * and a call that invokes a variable-arity method such as {@code methodName(Object...)}. Thus, a
-   * null result does not imply that the call is illegal.
+   * always a method that compile-time resolution may choose, but the result is null for some legal
+   * calls: a call to a private method (legal within the top-level class that declares the method),
+   * a call that invokes a variable-arity method such as {@code methodName(Object...)}, and a call
+   * whose receiver is not of a declared type, an intersection type, a union type, or a type
+   * variable whose upper bound is one of those. For example, the result is null for {@code
+   * a.clone()} where {@code a} is an array. Thus, a null result does not imply that the call is
+   * illegal.
+   *
+   * <p>If {@code receiverType} inherits several abstract methods with the same signature, none of
+   * which overrides another, then JLS 15.12.2.5 permits choosing any of those that have the most
+   * specific return type. Among them, this method prefers one that is not generic, so the result
+   * might be a different declaration from the one that javac chooses, even when both have the same
+   * signature and return type as members of {@code receiverType}. For example, if abstract class
+   * {@code C} extends {@code Base}, which declares {@code Object get()}, and implements the raw
+   * type {@code I}, which declares {@code <U> Object get()}, then javac might choose {@code
+   * I.get()} but this method returns {@code Base.get()}. Therefore, a caller that reads declaration
+   * annotations must not assume that the result is javac's choice; it can use {@link
+   * #resolveNoArgumentCallDeclarations} to examine every declaration that the call might invoke.
    *
    * <p>This method does not know where the call is, so it does not check that the result is
    * accessible from the call site. For example, the result might be a package-private method that
@@ -1041,8 +1055,9 @@ public final class ElementUtils {
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
    * @param env the processing environment
-   * @return the method that the call invokes, or null if {@code receiverType} has no such method or
-   *     the call invokes a private or variable-arity method
+   * @return the method that the call invokes, or null if {@code receiverType} has no such method,
+   *     the call invokes a private or variable-arity method, or {@code receiverType} is an array
+   *     type or another kind of type that this method does not support
    * @see #resolveNoArgumentCallDeclarations
    */
   public static @Nullable ExecutableElement resolveNoArgumentCall(
@@ -1055,16 +1070,22 @@ public final class ElementUtils {
    * Resolves a call {@code receiver.methodName()} as {@link #resolveNoArgumentCall} does, but
    * returns every declaration that the invoked method might be. The first element is the result of
    * {@link #resolveNoArgumentCall}. If {@code receiverType} inherits several abstract or default
-   * methods with the same signature, none of which overrides another, then javac chooses one of
-   * them, and the other elements are the rest of them. Every method that the call dispatches to at
-   * run time overrides each of them, so it obeys the specification of each of them. Otherwise, the
-   * result has one element.
+   * methods with the same signature, none of which overrides another, then the first element is the
+   * one that {@link #resolveNoArgumentCall} chooses, and the other elements are the rest of them.
+   * Every method that the call dispatches to at run time overrides each of them, so it obeys the
+   * specification of each of them. Otherwise, the result has one element.
+   *
+   * <p>As {@link #resolveNoArgumentCall} explains, the first element might be a different
+   * declaration from the one that javac chooses, even when both have the same signature and return
+   * type as members of {@code receiverType}. A caller that reads declaration annotations must not
+   * assume that the first element is javac's choice, but javac's choice is always in the result.
    *
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
    * @param env the processing environment
-   * @return the declarations that the call invokes, with javac's choice first, or the empty list if
-   *     {@link #resolveNoArgumentCall} returns null
+   * @return the declarations that the call invokes, with the result of {@link
+   *     #resolveNoArgumentCall} first, or the empty list if {@link #resolveNoArgumentCall} returns
+   *     null
    */
   public static List<ExecutableElement> resolveNoArgumentCallDeclarations(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
@@ -1084,11 +1105,14 @@ public final class ElementUtils {
    * methods with the same signature, javac merges them into one whose throws clause is the
    * intersection of theirs (JLS 15.12.2.5). For example, if the receiver's type inherits {@code
    * void close()} and {@code void close() throws IOException}, then the call throws no checked
-   * exception. Unlike javac, this method intersects only the checked exception types: the result
-   * covers every unchecked exception type that some merged method declares. The result omits such a
-   * type if it is a subtype of another type in the result. For example, if both merged methods
-   * declare {@code throws Exception} and one also declares {@code IllegalStateException}, then the
-   * result is {@code [Exception]}.
+   * exception. Before the intersection, each throws clause is adapted to that of {@link
+   * #resolveNoArgumentCall}'s result, as javac does: it is erased if that result is not generic but
+   * some merged method is, and its method type parameters are replaced by those of that result if
+   * both are generic. Unlike javac, this method intersects only the checked exception types: the
+   * result covers every unchecked exception type that some merged method declares. The result omits
+   * such a type if it is a subtype of another type in the result. For example, if both merged
+   * methods declare {@code throws Exception} and one also declares {@code IllegalStateException},
+   * then the result is {@code [Exception]}.
    *
    * <p>The result is the throws clause before method type inference. For {@code <E extends
    * Exception> void read() throws E}, the result is {@code [E]}, even though Java infers {@code
@@ -1456,12 +1480,17 @@ public final class ElementUtils {
    * throws clauses. This method returns the chosen declaration, whose throws clause might be
    * larger; {@link #getThrownTypesOfNoArgumentCall} computes the intersection.
    *
+   * <p>Unlike javac, this method considers the methods that are not generic before those that are.
+   * So, if a generic and a non-generic method both qualify, the result is the non-generic one, even
+   * if javac chooses the generic one.
+   *
    * @param ambiguous abstract or default methods with the same signature, none of which takes
    *     precedence over another, in the order that javac stores them in a Resolve.AmbiguityError
    * @param site the upper bound of the receiver type, which inherits the methods; it might be
    *     uncaptured, as is {@code List<?>}
    * @param javacTypes the javac type utilities
-   * @return the method that javac chooses, or null if javac reports the call as ambiguous
+   * @return a method that JLS 15.12.2.5 permits javac to choose, or null if javac reports the call
+   *     as ambiguous
    */
   private static @Nullable MethodSymbol mergeAbstracts(
       List<MethodSymbol> ambiguous, Type site, com.sun.tools.javac.code.Types javacTypes) {
