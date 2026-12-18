@@ -107,9 +107,13 @@ public class DesugaredCalls {
 
   // A type that inherits `iterator()` from two unrelated interfaces calls the one with the more
   // specific return type, `StringIterable.iterator()`, regardless of the order of the interfaces.
+  // That return type, `LoggingIterator` (declared below), has a `next()` that modifies
+  // `DesugaredCalls.log`, so each loop below reports an error only if the check selects
+  // `StringIterable.iterator()`.  If it selected `UnannotatedIterableInterface.iterator()`, the
+  // check would use `Iterator<String>.next()`, which modifies only the new iterator.
   interface StringIterable {
     @SideEffectFree
-    StringIterator iterator();
+    LoggingIterator iterator();
   }
 
   interface UnannotatedIterableInterface extends Iterable<String> {
@@ -123,11 +127,13 @@ public class DesugaredCalls {
 
   @SideEffectsOnly("this")
   void enhancedForOverStringIterableFirst(StringIterableFirst r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
     for (String s : r) {}
   }
 
   @SideEffectsOnly("this")
   void enhancedForOverStringIterableLast(StringIterableLast r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
     for (String s : r) {}
   }
 
@@ -235,10 +241,9 @@ public class DesugaredCalls {
   }
 
   // `BackedBoth` inherits `BackedIterator.next()` and the unrelated `NarrowNext.next()`.
-  // Resolution
-  // chooses `NarrowNext.next()` for its more specific return type, but the method that runs also
-  // overrides `BackedIterator.next()`, whose contract reveals a modification of `this.backing`,
-  // which might be an object that existed before the loop.
+  // Resolution chooses `NarrowNext.next()` for its more specific return type, but the method that
+  // runs also overrides `BackedIterator.next()`, whose contract reveals a modification of
+  // `this.backing`, which might be an object that existed before the loop.
   abstract static class BackedIterator implements Iterator<Object> {
     List<Object> backing;
 

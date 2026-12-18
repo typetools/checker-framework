@@ -409,6 +409,22 @@ public class Test {
     }
   }
 
+  static final class FinalGenericResource<E extends IOException> implements AutoCloseable {
+    @Override
+    public void close() throws E {}
+  }
+
+  // Unlike in selfSuppressionIntersectionBound, no override of close() can exist, because its
+  // class is final.  So close() can throw only an IntegerTaggedException, never the
+  // UntaggedException that the try block throws, and the addSuppressed() call for that primary
+  // exception cannot throw IllegalArgumentException.
+  public void selfSuppressionFinalResource(
+      FinalGenericResource<IntegerTaggedException> resource) throws IOException {
+    try (FinalGenericResource<IntegerTaggedException> r = resource) {
+      throwUntagged();
+    }
+  }
+
   interface CloseThrowsUntagged extends AutoCloseable {
     @Override
     void close() throws UntaggedException;
@@ -456,6 +472,25 @@ public class Test {
     }
   }
 
+  // A non-final class that implements Tag<Integer>.  No subclass of it can implement Tag<String>,
+  // because a class cannot implement two different parameterizations of Tag.
+  static class IntegerTaggedNonFinalException extends IOException implements Tag<Integer> {}
+
+  interface CloseThrowsIntegerTaggedNonFinal extends AutoCloseable {
+    @Override
+    void close() throws IntegerTaggedNonFinalException;
+  }
+
+  // Like selfSuppressionParameterizedPrimary, but the exception that close() throws is not final.
+  // Still, no IntegerTaggedNonFinalException is a Tag<String>.  So the addSuppressed() call for
+  // that primary exception cannot throw IllegalArgumentException.
+  public <E extends IOException & Tag<String>> void selfSuppressionParameterizedPrimaryNonFinal(
+      CloseThrowsIntegerTaggedNonFinal resource) throws IOException {
+    try (CloseThrowsIntegerTaggedNonFinal r = resource) {
+      this.<E>throwStringTagged();
+    }
+  }
+
   // close() might throw the primary exception of type E that the try block throws, because a
   // StringTaggedException is a Tag<String>.  So the addSuppressed() call for that primary
   // exception might throw IllegalArgumentException.
@@ -483,6 +518,22 @@ public class Test {
   // that primary exception cannot throw IllegalArgumentException.
   public void selfSuppressionIntersectionResource(Object resource) throws Exception {
     try (var r = (CloseThrowsFileNotFound & CloseThrowsSQLException) resource) {
+      throwFileNotFound();
+    }
+  }
+
+  // Not a subtype of AutoCloseable.
+  interface CloseThrowsNothingNotAutoCloseable {
+    void close();
+  }
+
+  // javac resolves close() only in the bound that is a subtype of AutoCloseable, but the close()
+  // method that runs also overrides CloseThrowsNothingNotAutoCloseable.close(), so it cannot throw
+  // a FileNotFoundException.  So the addSuppressed() call for that primary exception cannot throw
+  // IllegalArgumentException.
+  public void selfSuppressionIntersectionResourceNotAutoCloseableBound(Object resource)
+      throws Exception {
+    try (var r = (CloseThrowsIOException & CloseThrowsNothingNotAutoCloseable) resource) {
       throwFileNotFound();
     }
   }
@@ -675,6 +726,20 @@ public class Test {
     for (int x : iterable) {}
   }
 
+  @SuppressWarnings("rawtypes")
+  abstract static class RawIntegerSerializableIterable<E extends Integer & java.io.Serializable>
+      implements Iterable<E> {
+    @Override
+    public abstract Iterator iterator();
+  }
+
+  // The same as enhancedForUnboxingRawIterator, but the upper bound of the capture of the wildcard
+  // is the intersection type `Integer & Serializable`, not the wildcard's bound Number.
+  public void enhancedForUnboxingRawIteratorIntersectionBound(
+      RawIntegerSerializableIterable<? extends Number> iterable) {
+    for (int x : iterable) {}
+  }
+
   abstract static class NumberIterable<E extends Number> implements Iterable<E> {}
 
   // The element type is a wildcard with a lower bound.  Integer is not an upper bound of the
@@ -687,5 +752,43 @@ public class Test {
   // parameter E, which is Number.
   public void enhancedForUnboundedWildcard(NumberIterable<?> iterable) {
     for (Object o : iterable) {}
+  }
+
+  static class IteratorBase {}
+
+  interface BaseFirstIterable<I extends IteratorBase & Iterator<String>> extends Iterable<String> {
+    @Override
+    I iterator();
+  }
+
+  // The receiver is raw, so the return type of iterator() is the erasure of I, which is
+  // IteratorBase, not an Iterator.  The loop's iterator has the raw type Iterator, so next()
+  // returns Object.
+  @SuppressWarnings("rawtypes")
+  public void enhancedForErasedIteratorNotIterator(BaseFirstIterable iterable) {
+    for (Object o : iterable) {}
+  }
+
+  @SuppressWarnings({"rawtypes", "serial"})
+  abstract static class RawBaseFirstIterableException extends Exception
+      implements BaseFirstIterable {}
+
+  @SuppressWarnings("serial")
+  abstract static class RawBaseFirstIterableExceptionA extends RawBaseFirstIterableException {}
+
+  @SuppressWarnings("serial")
+  abstract static class RawBaseFirstIterableExceptionB extends RawBaseFirstIterableException {}
+
+  void mightThrowRawBaseFirstIterables()
+      throws RawBaseFirstIterableExceptionA, RawBaseFirstIterableExceptionB {}
+
+  // The same, for a multi-catch parameter, whose members are those of the least upper bound of its
+  // alternatives, which implements the raw type BaseFirstIterable.
+  public void enhancedForErasedIteratorNotIteratorMultiCatch() {
+    try {
+      mightThrowRawBaseFirstIterables();
+    } catch (RawBaseFirstIterableExceptionA | RawBaseFirstIterableExceptionB e) {
+      for (Object o : e) {}
+    }
   }
 }

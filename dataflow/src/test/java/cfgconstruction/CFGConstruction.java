@@ -120,6 +120,17 @@ public class CFGConstruction {
 
     // The implicit close() call of a try-with-resources statement throws the checked exceptions in
     // the effective throws clause of close(), as a member of the resource's type.
+    //
+    // Each key is a method name, and each value is the label of an exceptional edge that close()
+    // in that method must have:  an unchecked exception in the throws clause of close().  The CFG
+    // adds edges for RuntimeException and Error to every call, so those do not show that the
+    // unchecked exception in the throws clause of close() is preserved.  In
+    // closeThrowingUncheckedTypeVariableWithIntersectionBound, close() throws T, whose bound is
+    // `RuntimeException & Marker`.
+    Map<String, String> expectedUncheckedLabels =
+        Map.of(
+            "closeThrowingUncheckedException", "java.lang.IllegalStateException",
+            "closeThrowingUncheckedTypeVariableWithIntersectionBound", "T");
     for (String methodName :
         List.of(
             "closeInheritedFromTwoInterfaces",
@@ -131,10 +142,11 @@ public class CFGConstruction {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
       checkCloseThrowsNoCheckedException(cfg);
-      if (methodName.equals("closeThrowingUncheckedException")) {
+      String expectedUncheckedLabel = expectedUncheckedLabels.get(methodName);
+      if (expectedUncheckedLabel != null) {
         // The declared unchecked exception labels an edge of each close() call, in addition to the
         // general RuntimeException edge.
-        checkEveryCloseThrows(cfg, "java.lang.IllegalStateException");
+        checkEveryCloseThrows(cfg, expectedUncheckedLabel);
       }
     }
     // If the resource's type inherits several close() methods, then each type that every one of
@@ -215,6 +227,16 @@ public class CFGConstruction {
     checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwStringTagged", "E", false);
     checkAddSuppressedThrowsIllegalArgumentException(
         cfg, "throwStringTagged", "java.lang.RuntimeException", true);
+    // Likewise if the exception that close() throws is a non-final class that implements
+    // Tag<Integer> (in selfSuppressionParameterizedPrimaryNonFinal):  no subclass of it can
+    // implement Tag<String>.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionParameterizedPrimaryNonFinal", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwStringTagged", "E", false);
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, "throwStringTagged", "java.lang.RuntimeException", true);
     // close() can throw a StringTaggedException, a final class that implements Tag<String>, which
     // might be the primary exception (in selfSuppressionParameterizedPrimaryMatching).
     cfg =
@@ -231,12 +253,30 @@ public class CFGConstruction {
     cfg.checkInvariants();
     checkAddSuppressedThrowsIllegalArgumentException(
         cfg, "throwUntagged", "Test.UntaggedException", true);
+    // Unlike in selfSuppressionIntersectionBound, the class that declares close() is final (in
+    // selfSuppressionFinalResource), so close() can throw only the substituted throws clause.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionFinalResource", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, "throwUntagged", "Test.UntaggedException", false);
     // The resource has an intersection type whose bounds declare close() with different throws
     // clauses.  The close() method that runs overrides both, so it might throw the primary
     // FileNotFoundException only if both throws clauses permit it.
     cfg =
         CFGVisualizeLauncher.generateMethodCFG(
             inputFile, "selfSuppressionIntersectionResource", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, "throwFileNotFound", "java.io.FileNotFoundException", false);
+    // Likewise if a bound that declares close() is not a subtype of AutoCloseable.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile,
+            "selfSuppressionIntersectionResourceNotAutoCloseableBound",
+            clazz,
+            /* analysis= */ null);
     cfg.checkInvariants();
     checkAddSuppressedThrowsIllegalArgumentException(
         cfg, "throwFileNotFound", "java.io.FileNotFoundException", false);
@@ -283,7 +323,8 @@ public class CFGConstruction {
     // returns a type variable, if the element type is a wildcard such as `? extends Integer`, and
     // if the element type is a wildcard such as `? extends N` where N is a type variable whose
     // upper bound is Integer, and if iterator() returns a raw Iterator and the element type is the
-    // capture of a wildcard whose type parameter's upper bound is Integer.
+    // capture of a wildcard whose type parameter's upper bound is Integer or `Integer &
+    // Serializable`.
     for (String methodName :
         List.of(
             "enhancedForUnboxing",
@@ -291,7 +332,8 @@ public class CFGConstruction {
             "enhancedForUnboxingWildcard",
             "enhancedForUnboxingTypeVariableWildcard",
             "enhancedForUnboxingRawIterator",
-            "enhancedForUnboxingRawIteratorTypeVariable")) {
+            "enhancedForUnboxingRawIteratorTypeVariable",
+            "enhancedForUnboxingRawIteratorIntersectionBound")) {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
       if (!hasMethodAccess(cfg, "intValue")) {
@@ -352,6 +394,25 @@ public class CFGConstruction {
             "Expected the enhanced for loop in "
                 + methodName
                 + " to call next() once with type java.lang.Number, found "
+                + nextTypes);
+      }
+    }
+
+    // In an enhanced for loop over a raw iterable whose iterator() returns a type variable whose
+    // erasure is not an Iterator, the loop's iterator has the raw type Iterator, so next() returns
+    // Object.
+    for (String methodName :
+        List.of(
+            "enhancedForErasedIteratorNotIterator",
+            "enhancedForErasedIteratorNotIteratorMultiCatch")) {
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      List<String> nextTypes = invocationTypes(cfg, "next");
+      if (!nextTypes.equals(List.of("java.lang.Object"))) {
+        throw new Error(
+            "Expected the enhanced for loop in "
+                + methodName
+                + " to call next() once with type java.lang.Object, found "
                 + nextTypes);
       }
     }

@@ -3003,9 +3003,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *     of the type of the resource (see {@link #throwsClauseOfClose})
    * @param suppressingExceptionTypes the possible types of an exception that suppresses any
    *     exception that the {@code close} call throws, or the empty set if there is none. If {@code
-   *     close} is annotated {@link TerminatesExecution}, these types label exceptional edges of the
-   *     call, in addition to the types of the exceptions that the call might throw (see {@link
-   *     MethodInvocationNode#getSuppressingExceptionTypes()}); otherwise, they are not used.
+   *     close} terminates execution (see {@link #implicitCallTerminatesExecution}), these types
+   *     label exceptional edges of the call, in addition to the types of the exceptions that the
+   *     call might throw (see {@link MethodInvocationNode#getSuppressingExceptionTypes()});
+   *     otherwise, they are not used.
    * @param p the value to pass to calls to {@code scan}
    */
   private void addCloseCallForResource(
@@ -3119,14 +3120,21 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         new MethodInvocationNode(closeCall, closeAccessNode, Collections.emptyList(), resourcePath);
     closeCallNode.setInSource(false);
     ExecutableElement closeMethod = closeCallNode.getTarget().getMethod();
+    // The close() call terminates execution if any close() declaration that it might invoke is
+    // annotated @TerminatesExecution.
+    boolean closeTerminatesExecution =
+        implicitCallTerminatesExecution(closeCallNode, (ExpressionTree) receiverTree);
     // The suppressing exception types label edges only if close() terminates execution (see
     // addSuppressingCloseCallForResource).
     Set<TypeMirror> extraExceptionTypes =
-        annotationProvider.getDeclAnnotation(closeMethod, TerminatesExecution.class) != null
-            ? suppressingExceptionTypes
-            : Collections.emptySet();
+        closeTerminatesExecution ? suppressingExceptionTypes : Collections.emptySet();
     closeCallNode.setSuppressingExceptionTypes(extraExceptionTypes);
-    extendWithInvocationNode(closeCallNode, closeMethod, throwsClauseOfClose, extraExceptionTypes);
+    ExtendedNode closeExtendedNode =
+        extendWithInvocationNode(
+            closeCallNode, closeMethod, throwsClauseOfClose, extraExceptionTypes);
+    if (closeTerminatesExecution) {
+      closeExtendedNode.setTerminatesExecution(true);
+    }
 
     if (resourceMayBeNull) {
       addLabelForNextNode(afterCloseLabel);
@@ -3279,7 +3287,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * throw only the checked exceptions that all of them permit. So, unlike {@link
    * #throwsClauseOfClose}, the result is the intersection of the bounds' results: if {@code I} and
    * {@code J} declare {@code void close() throws FileNotFoundException} and {@code void close()
-   * throws SQLException}, the result is empty.
+   * throws SQLException}, the result is empty. That holds even if {@code J} is not a subtype of
+   * {@code AutoCloseable}.
    *
    * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
@@ -3295,10 +3304,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Returns the thrown types of the {@code close} method of the resource that {@code
    * resourceDeclarationTree} declares or names, as {@code thrownTypesOfMember} computes them for
-   * the type of the resource, or for each bound of an intersection type that is a subtype of {@code
-   * AutoCloseable} (see {@link #throwsClauseOfClose}). For an intersection type, the result is the
-   * union of the thrown types of the bounds if {@code intersect} is false, and their intersection
-   * (as in JLS 15.12.2.5) if {@code intersect} is true.
+   * the type of the resource, or for each bound of an intersection type. For an intersection type,
+   * the result is the union of the thrown types of the bounds that are subtypes of {@code
+   * AutoCloseable} (see {@link #throwsClauseOfClose}) if {@code intersect} is false, and the
+   * intersection (as in JLS 15.12.2.5) of the thrown types of the bounds that have an instance
+   * {@code close()} method if {@code intersect} is true. A bound that is not a subtype of {@code
+   * AutoCloseable} counts in the latter case, because the {@code close} method that runs overrides
+   * its {@code close()} method too.
    *
    * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
@@ -3329,7 +3341,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     TypeMirror autoCloseable = types.erasure(getTypeMirror(AutoCloseable.class));
     List<TypeMirror> result = null;
     for (TypeMirror bound : ((IntersectionType) resourceType).getBounds()) {
-      if (!types.isSubtype(types.erasure(bound), autoCloseable)) {
+      // javac resolves close() only in the bounds that are subtypes of AutoCloseable, so those
+      // give the labels of the edges.  But the close() method that runs also overrides the
+      // instance close() method of every other bound, so it obeys that method's throws clause
+      // too.  A bound that has no such method does not constrain the result.
+      if (!intersect && !types.isSubtype(types.erasure(bound), autoCloseable)) {
         continue;
       }
       List<TypeMirror> thrownTypes = thrownTypesOfMember.apply(bound);
@@ -3440,7 +3456,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * the other type. For example, no class is a subtype of both {@code E extends IOException & Tag}
    * and a final class that extends {@code IOException} but does not implement {@code Tag}. Nor is
    * any class a subtype of both {@code Tag<String>} and a final class that implements {@code
-   * Tag<Integer>}.
+   * Tag<Integer>}, or even a non-final one, because a class cannot implement two different
+   * parameterizations of the same interface.
    *
    * @param exceptionType the type of an exception, or a bound of one
    * @param thrownType a type in a {@code throws} clause, or a bound of one
@@ -3485,6 +3502,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (isFinalClassWithoutTypeParameters(exceptionElement) && !containsTypeVariable(thrownType)) {
       return types.isSubtype(exceptionErased, thrownType);
     }
+    // A class cannot be a subtype of two different parameterizations of the same generic type
+    // (JLS 8.1.5), so no subclass of a class that implements Tag<Integer> implements Tag<String>.
+    // Erasure would discard that distinction.
+    if (haveConflictingParameterizations(exceptionType, thrownType)) {
+      return false;
+    }
     if (types.isSubtype(exceptionErased, thrownErased)
         || types.isSubtype(thrownErased, exceptionErased)) {
       return true;
@@ -3498,6 +3521,94 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     boolean exceptionIsInterface = exceptionElement.getKind().isInterface();
     return (thrownIsInterface && !exceptionElement.getModifiers().contains(Modifier.FINAL))
         || (exceptionIsInterface && !thrownElement.getModifiers().contains(Modifier.FINAL));
+  }
+
+  /**
+   * Returns true if {@code a} and {@code b} (or their supertypes) are different parameterizations
+   * of the same generic type, such as {@code Tag<String>} and {@code Tag<Integer>}. Then no class
+   * is a subtype of both (JLS 8.1.5). Only parameterizations whose type arguments contain no type
+   * variable and no wildcard are compared; for others, the result is false.
+   *
+   * @param a a type
+   * @param b a type
+   * @return true if {@code a} and {@code b} have conflicting parameterizations of a generic
+   *     supertype
+   */
+  private boolean haveConflictingParameterizations(TypeMirror a, TypeMirror b) {
+    if (a.getKind() != TypeKind.DECLARED || b.getKind() != TypeKind.DECLARED) {
+      return false;
+    }
+    Map<Element, TypeMirror> aSupertypes = parameterizedSupertypes(a);
+    if (aSupertypes.isEmpty()) {
+      return false;
+    }
+    for (TypeMirror bSupertype : parameterizedSupertypes(b).values()) {
+      TypeMirror aSupertype = aSupertypes.get(types.asElement(bSupertype));
+      if (aSupertype != null && !types.isSameType(aSupertype, bSupertype)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the parameterized supertypes of {@code type}, including {@code type} itself, whose type
+   * arguments contain no type variable and no wildcard, keyed by the element of the generic type.
+   *
+   * @param type a declared type
+   * @return the parameterized supertypes of {@code type}
+   */
+  private Map<Element, TypeMirror> parameterizedSupertypes(TypeMirror type) {
+    Map<Element, TypeMirror> result = new HashMap<>();
+    Set<Element> visited = new HashSet<>();
+    List<TypeMirror> worklist = new ArrayList<>();
+    worklist.add(type);
+    while (!worklist.isEmpty()) {
+      TypeMirror t = worklist.remove(worklist.size() - 1);
+      if (t.getKind() != TypeKind.DECLARED) {
+        continue;
+      }
+      Element element = types.asElement(t);
+      if (element == null || !visited.add(element)) {
+        continue;
+      }
+      if (!((DeclaredType) t).getTypeArguments().isEmpty()
+          && !containsTypeVariableOrWildcard(t)) {
+        result.put(element, t);
+      }
+      worklist.addAll(types.directSupertypes(t));
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if {@code type} contains a type variable or a wildcard, possibly as a type
+   * argument or a type argument of an enclosing type.
+   *
+   * @param type a type
+   * @return true if {@code type} contains a type variable or a wildcard
+   */
+  private static boolean containsTypeVariableOrWildcard(TypeMirror type) {
+    switch (type.getKind()) {
+      case TYPEVAR, WILDCARD -> {
+        return true;
+      }
+      case ARRAY -> {
+        return containsTypeVariableOrWildcard(((ArrayType) type).getComponentType());
+      }
+      case DECLARED -> {
+        DeclaredType declaredType = (DeclaredType) type;
+        for (TypeMirror typeArgument : declaredType.getTypeArguments()) {
+          if (containsTypeVariableOrWildcard(typeArgument)) {
+            return true;
+          }
+        }
+        return containsTypeVariableOrWildcard(declaredType.getEnclosingType());
+      }
+      default -> {
+        return false;
+      }
+    }
   }
 
   /**
@@ -4314,7 +4425,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * #extendWithMethodInvocationNode}, but the call may throw the exceptions of its effective throws
    * clause (see {@link ElementUtils#getThrownTypesOfNoArgumentCall}): if the receiver's type
    * inherits several declarations of the method, then the call may throw only the checked
-   * exceptions that every one of them permits.
+   * exceptions that every one of them permits, and the call terminates execution if any one of them
+   * is annotated {@link TerminatesExecution}.
    *
    * @param node an invocation that the CFG inserts
    * @param receiverTree the receiver of the invocation
@@ -4330,7 +4442,38 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (thrownTypes == null) {
       thrownTypes = method.getThrownTypes();
     }
-    extendWithInvocationNode(node, method, thrownTypes, Collections.emptySet());
+    ExtendedNode extendedNode =
+        extendWithInvocationNode(node, method, thrownTypes, Collections.emptySet());
+    if (implicitCallTerminatesExecution(node, receiverTree)) {
+      extendedNode.setTerminatesExecution(true);
+    }
+  }
+
+  /**
+   * Returns true if the given no-argument call that the CFG inserts terminates execution: that is,
+   * if its method or any other declaration that {@link
+   * ElementUtils#resolveNoArgumentCallDeclarations} returns for it is annotated {@link
+   * TerminatesExecution}. Every method that the call dispatches to at run time overrides each of
+   * those declarations, so it obeys the specification of each of them.
+   *
+   * @param node an invocation that the CFG inserts
+   * @param receiverTree the receiver of the invocation
+   * @return true if the invocation terminates execution
+   */
+  private boolean implicitCallTerminatesExecution(
+      MethodInvocationNode node, ExpressionTree receiverTree) {
+    ExecutableElement method = node.getTarget().getMethod();
+    if (annotationProvider.getDeclAnnotation(method, TerminatesExecution.class) != null) {
+      return true;
+    }
+    for (ExecutableElement declaration :
+        ElementUtils.resolveNoArgumentCallDeclarations(
+            TreeUtils.typeOf(receiverTree), method.getSimpleName().toString(), env)) {
+      if (annotationProvider.getDeclAnnotation(declaration, TerminatesExecution.class) != null) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -4345,8 +4488,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *     parameterized type or a method that the receiver's type inherits from several interfaces.
    * @param extraExceptionTypes types that label exceptional edges of {@code node}, in addition to
    *     the types of the exceptions that the invocation might throw
+   * @return the extended node that contains {@code node}
    */
-  private void extendWithInvocationNode(
+  private ExtendedNode extendWithInvocationNode(
       Node node,
       ExecutableElement executable,
       List<? extends TypeMirror> thrownTypes,
@@ -4365,6 +4509,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (annotationProvider.getDeclAnnotation(executable, TerminatesExecution.class) != null) {
       extendedNode.setTerminatesExecution(true);
     }
+    return extendedNode;
   }
 
   @Override
@@ -4407,8 +4552,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     Node node =
         new ObjectCreationNode(tree, enclosingExprNode, constructorNode, arguments, classbody);
+    // A qualified class instance creation, such as `outer.new Inner()`, throws a
+    // NullPointerException if the qualifying expression is null (JLS 15.9.4).  At run time, it
+    // throws that exception before it evaluates the arguments.  Like the edges for the unchecked
+    // exceptions that the constructor might throw, this edge leaves the object creation, after the
+    // arguments.
+    Set<TypeMirror> nullEnclosingExceptionTypes =
+        enclosingExpr != null && mayBeNull(enclosingExprNode)
+            ? Collections.singleton(nullPointerExceptionType)
+            : Collections.emptySet();
     extendWithInvocationNode(
-        node, constructor, constructor.getThrownTypes(), Collections.emptySet());
+        node, constructor, constructor.getThrownTypes(), nullEnclosingExceptionTypes);
 
     return node;
   }

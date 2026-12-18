@@ -17,8 +17,11 @@ import com.sun.source.tree.TryTree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreeScanner;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,9 +31,12 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.ArrayType;
+import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
@@ -787,7 +793,10 @@ public class NullnessTransfer
    */
   private boolean sideEffectsPreserveNonNullReceiver(
       MethodInvocationTree tree, NullnessStore storeBefore) {
-    Set<Node> nodes = analysis.getNodesForTree(tree);
+    // Use the nodes before conversion:  if the invocation's value is converted, as when an int
+    // result is widened to a long variable, getNodesForTree returns the conversion node rather
+    // than the invocation.
+    Set<Node> nodes = analysis.getUnconvertedNodesForTree(tree);
     if (nodes == null) {
       return false;
     }
@@ -895,12 +904,15 @@ public class NullnessTransfer
 
   /**
    * Returns true if {@code expr} contains a field access or an array access whose receiver or array
-   * might be the object that {@code seOnlyExpr} denotes, as {@code CFAbstractAnalysis.canAlias}
-   * determines. Then a method that may modify {@code seOnlyExpr}, or anything reached through it,
-   * might change {@code expr}, even though {@link CFAbstractStore#mayChangeValue} returns false:
-   * for example, a method annotated {@code @SideEffectsOnly("this")} might change {@code other.f},
-   * because {@code other} might be {@code this}. Returns false if {@code seOnlyExpr} has a
-   * primitive type, because nothing is reached through it.
+   * might be the object that {@code seOnlyExpr} denotes or an object that is reachable from it (see
+   * {@link #mayBeReachableFrom}). Then a method that may modify {@code seOnlyExpr}, or anything
+   * reached through it, might change {@code expr}, even though {@link
+   * CFAbstractStore#mayChangeValue} returns false: for example, a method annotated
+   * {@code @SideEffectsOnly("this")} might change {@code other.f}, because {@code other} might be
+   * {@code this}, and a method annotated {@code @SideEffectsOnly("#1")} might change {@code
+   * other.f}, because {@code other} might be {@code holder.child} for the argument {@code holder}.
+   * Returns false if {@code seOnlyExpr} has a primitive type, because nothing is reached through
+   * it.
    *
    * @param expr an expression
    * @param seOnlyExpr an expression that a method might modify
@@ -915,7 +927,7 @@ public class NullnessTransfer
     new JavaExpressionScanner<Void>() {
       @Override
       protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
-        if (!fieldAccess.isStatic() && analysis.canAlias(fieldAccess.getReceiver(), seOnlyExpr)) {
+        if (!fieldAccess.isStatic() && mayBeReachableFrom(fieldAccess.getReceiver(), seOnlyExpr)) {
           result[0] = true;
         }
         return super.visitFieldAccess(fieldAccess, unused);
@@ -923,13 +935,95 @@ public class NullnessTransfer
 
       @Override
       protected Void visitArrayAccess(ArrayAccess arrayAccess, Void unused) {
-        if (analysis.canAlias(arrayAccess.getArray(), seOnlyExpr)) {
+        if (mayBeReachableFrom(arrayAccess.getArray(), seOnlyExpr)) {
           result[0] = true;
         }
         return super.visitArrayAccess(arrayAccess, unused);
       }
     }.scan(expr, null);
     return result[0];
+  }
+
+  /**
+   * Returns true if the object that {@code base} denotes might be the object that {@code from}
+   * denotes or an object that is reachable from it through fields and array elements, judging by
+   * their types.
+   *
+   * <p>The result is true unless every object that is reachable from {@code from} has a type that
+   * is known. That is the case for a final class whose instance fields have such types, as for
+   * {@code String} and the boxed primitive types, and for an array whose elements have such types.
+   * An object of any other type might be an instance of a subclass whose fields refer to any
+   * object, and an object of an inner class refers to its enclosing instance.
+   *
+   * <p>The result is conservative, even though {@code CFAbstractAnalysis.canAlias}, which this
+   * method uses to compare types, is not conservative when an interface type is involved. This
+   * method returns false only after it has compared {@code base}'s type with types whose objects
+   * are known exactly: a final top-level or static class, or an array whose elements have such a
+   * type or a primitive type. An object of such a type has no other class type and implements no
+   * other interface, so {@code canAlias} is conservative for it. For example, if {@code from} has
+   * type {@code Cleanup}, an interface, and {@code base} has type {@code Holder}, an unrelated
+   * class, then the result is true, because the object that {@code from} denotes might be an
+   * instance of a class {@code Both extends Holder implements Cleanup}.
+   *
+   * @param base an expression
+   * @param from an expression
+   * @return true if {@code base} might be {@code from} or an object reachable from it
+   */
+  private boolean mayBeReachableFrom(JavaExpression base, JavaExpression from) {
+    if (analysis.canAlias(base, from)) {
+      return true;
+    }
+    TypeMirror baseType = base.getType();
+    javax.lang.model.util.Types types = analysis.getTypes();
+    Deque<TypeMirror> worklist = new ArrayDeque<>();
+    worklist.add(from.getType());
+    Set<TypeElement> visited = new HashSet<>();
+    while (!worklist.isEmpty()) {
+      TypeMirror type = worklist.pop();
+      if (type.getKind().isPrimitive()) {
+        continue;
+      }
+      // The objects that an object of the given type refers to directly.
+      List<TypeMirror> referencedTypes = new ArrayList<>();
+      if (type.getKind() == TypeKind.ARRAY) {
+        referencedTypes.add(((ArrayType) type).getComponentType());
+      } else if (type.getKind() == TypeKind.DECLARED) {
+        TypeElement typeElement = (TypeElement) ((DeclaredType) type).asElement();
+        if (!typeElement.getModifiers().contains(Modifier.FINAL)
+            || (typeElement.getNestingKind() != NestingKind.TOP_LEVEL
+                && !typeElement.getModifiers().contains(Modifier.STATIC))) {
+          return true;
+        }
+        if (!visited.add(typeElement)) {
+          continue;
+        }
+        for (TypeElement c = typeElement; c != null; ) {
+          for (VariableElement field : ElementFilter.fieldsIn(c.getEnclosedElements())) {
+            if (!ElementUtils.isStatic(field)) {
+              referencedTypes.add(field.asType());
+            }
+          }
+          TypeMirror superclass = c.getSuperclass();
+          c =
+              superclass.getKind() == TypeKind.DECLARED
+                  ? (TypeElement) ((DeclaredType) superclass).asElement()
+                  : null;
+        }
+      } else {
+        // A type variable, an intersection type, or another type whose objects are not known.
+        return true;
+      }
+      for (TypeMirror referencedType : referencedTypes) {
+        if (referencedType.getKind().isPrimitive()) {
+          continue;
+        }
+        if (TypesUtils.canAlias(referencedType, baseType, types)) {
+          return true;
+        }
+        worklist.add(referencedType);
+      }
+    }
+    return false;
   }
 
   /**
@@ -1151,12 +1245,33 @@ public class NullnessTransfer
            * inherit; see {@link #containsStaticFieldAccess}.  In those cases, this method returns
            * false.
            *
+           * <p>The third exception applies only to a method's effects, which may write through a
+           * listed object.  An assignment to a variable replaces the reference that the variable
+           * holds, without writing through the object that it previously held, so it is tested
+           * with {@code isAssignment} set.
+           *
            * @param seOnlyExprs the viewpoint-adapted expressions of a {@code @SideEffectsOnly}
            *     annotation, or null if the invoked method has no such annotation
            * @return true if modifying {@code seOnlyExprs} cannot reassign the receiver
            */
           private boolean seOnlyExpressionsCannotChangeReceiver(
               @Nullable List<JavaExpression> seOnlyExprs) {
+            return seOnlyExpressionsCannotChangeReceiver(seOnlyExprs, false);
+          }
+
+          /*
+           * Returns true if modifying the given expressions cannot change the receiver, as {@link
+           * #seOnlyExpressionsCannotChangeReceiver(List)} determines.
+           *
+           * @param seOnlyExprs the viewpoint-adapted expressions of a {@code @SideEffectsOnly}
+           *     annotation, or the assigned variable of an assignment, or null if the invoked
+           *     method has no such annotation
+           * @param isAssignment true if {@code seOnlyExprs} is the variable of an assignment,
+           *     which is modified by replacing its value, not by writing through that value
+           * @return true if modifying {@code seOnlyExprs} cannot reassign the receiver
+           */
+          private boolean seOnlyExpressionsCannotChangeReceiver(
+              @Nullable List<JavaExpression> seOnlyExprs, boolean isAssignment) {
             if (seOnlyExprs == null || !storeTracksChangesTo(receiverExpr)) {
               return false;
             }
@@ -1168,7 +1283,7 @@ public class NullnessTransfer
             for (JavaExpression seOnlyExpr : seOnlyExprs) {
               if (store.mayChangeValue(receiverExprWithThis, seOnlyExpr)
                   || mayAccessSameArrayElement(receiverExpr, seOnlyExpr)
-                  || mayWriteThroughAliasedBase(receiverExprWithThis, seOnlyExpr)
+                  || (!isAssignment && mayWriteThroughAliasedBase(receiverExprWithThis, seOnlyExpr))
                   || containsStaticFieldAccess(receiverExpr, seOnlyExpr)) {
                 return false;
               }
@@ -1305,10 +1420,13 @@ public class NullnessTransfer
               for (ExecutableElement iteratorMethod : iteratorMethods) {
                 TypeMirror iteratorType = returnTypeAsMemberOf(iterableType, iteratorMethod);
                 // The receiver of hasNext() and next() is the iterator, which no expression
-                // denotes.
+                // denotes.  As for a record pattern, a `@SideEffectsOnly` annotation on hasNext()
+                // or next() is used only if none of its expressions refers to the iterator, as
+                // `Counter.ticks` does not.
+                JavaExpression iterator = new Unknown(iteratorType);
                 if (implicitCallMayHaveSideEffect(iteratorMethod, iterableExpr)
-                    || noArgMethodMayHaveSideEffect(iteratorType, "hasNext", null, null)
-                    || noArgMethodMayHaveSideEffect(iteratorType, "next", null, null)) {
+                    || noArgMethodMayHaveSideEffect(iteratorType, "hasNext", null, iterator)
+                    || noArgMethodMayHaveSideEffect(iteratorType, "next", null, iterator)) {
                   return true;
                 }
               }
@@ -1341,9 +1459,11 @@ public class NullnessTransfer
            * assignment to a non-local variable might reassign a receiver that is assignable by
            * other code, unless the store shows that it cannot:  assigning the variable modifies
            * it, as a method annotated {@code @SideEffectsOnly} with the variable might, so it is
-           * handled as such a method is.  For example, assigning {@code this.count} cannot
-           * reassign {@code this.f}, but assigning {@code other.f} can, because {@code other}
-           * might be {@code this}.
+           * handled as such a method is, except that the assignment does not write through the
+           * object that the variable previously held.  For example, assigning {@code this.count}
+           * cannot reassign {@code this.f}, but assigning {@code other.f} can, because {@code
+           * other} might be {@code this}.  Assigning {@code this.child} cannot reassign {@code
+           * other.f}, even if {@code other} is the object that {@code this.child} held.
            *
            * @param variable the left-hand side of an assignment
            * @return true if assigning {@code variable} might reassign the receiver
@@ -1358,7 +1478,7 @@ public class NullnessTransfer
             }
             return assigned.containsUnknown()
                 || !seOnlyExpressionsCannotChangeReceiver(
-                    List.of(JavaExpression.superToThis(assigned)));
+                    List.of(JavaExpression.superToThis(assigned)), true);
           }
 
           /*
@@ -1564,8 +1684,14 @@ public class NullnessTransfer
                 if (otherMethod.equals(m)) {
                   continue;
                 }
+                // An actual override takes precedence over implementsInIntersection.  For
+                // example, for `T extends B & PureCloseable`, where the abstract class `B`
+                // implements `PureCloseable` and redeclares `close()` as abstract, `B.close()`
+                // overrides `PureCloseable.close()`, so it is retained.
                 if (elements.overrides(otherMethod, m, other.getValue())
-                    || (isIntersection && implementsInIntersection(otherMethod, m))) {
+                    || (isIntersection
+                        && implementsInIntersection(otherMethod, m)
+                        && !elements.overrides(m, otherMethod, candidates.get(m)))) {
                   isOverridden = true;
                   break;
                 }
