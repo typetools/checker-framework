@@ -1227,7 +1227,7 @@ public class Reassignment {
   void equalityReassignsDestination(int[] a, int i, @NonNegative int j) {
     if (i >= 0 && i < a.length) {
       if (j == same(i, j = 100)) {
-        // :: error: [array.access.unsafe.high]
+        // :: error: [array.access.unsafe.high.constant]
         a[j] = 0;
       }
     }
@@ -1239,7 +1239,7 @@ public class Reassignment {
   void fieldWriteChangesItsOwnSelectorConstantLength(Holder @MinLen(3) [] boxes, Holder holder) {
     if (holder.arr.length == 0) {
       boxes[holder.arr.length].arr = new int[2];
-      // :: error: [array.access.unsafe.high] :: error: [array.access.unsafe.high.constant]
+      // :: error: [array.access.unsafe.high.constant]
       boxes[holder.arr.length].arr[1] = 0;
     }
   }
