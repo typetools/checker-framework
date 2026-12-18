@@ -34,18 +34,7 @@ override of the three-argument method recurses infinitely.
 `JavaExpression.containsModifiableAliasOf(store, other)` returns true if
 assigning `other` might change the value of the expression:  that is, if `other`
 might denote a location (a variable, field, or array element) that the
-expression or one of its subexpressions reads.  It no longer returns true merely
-because the value of a subexpression might be the same object as the value of
-`other`.  For example, assigning `y.g` does not change the value of the local
-variable `x` or of `x.f`, even if the value of `x` might be the same object as
-the value of `y.g`.  As a result, when `CFAbstractStore` processes an assignment
-to `y.g`, it retains its refined types for `x.f` (and for other field accesses
-whose receiver is `x`, except for one that might denote the assigned location,
-such as `x.g` if `x` and `y` might be the same object) rather than discarding
-them, so a checker issues fewer false positive warnings.  The default
-implementation returns true; a subclass of `JavaExpression` that overrides it
-must adopt the new meaning.  A method call is treated as reading every field
-and array element.
+expression or one of its subexpressions reads.
 
 New method `TreeUtils.isVariableTypeInferred()` returns true if a
 variable's type is not written in source code.  On JDK 22 and later,
