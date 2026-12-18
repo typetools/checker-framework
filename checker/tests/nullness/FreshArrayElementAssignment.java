@@ -15,4 +15,16 @@ public class FreshArrayElementAssignment {
     // :: error: (dereference.of.nullable)
     (new @Nullable Object[][] {new @Nullable Object[1]})[0][0].toString();
   }
+
+  void elementOfNewlyAllocatedRow() {
+    (new @Nullable Object[1][1])[0][0] = "";
+    // :: error: (dereference.of.nullable)
+    (new @Nullable Object[1][1])[0][0].toString();
+  }
+
+  // A fresh outer array whose initializer is an existing row denotes that row at each evaluation.
+  void elementOfExistingRow(@Nullable Object[] row) {
+    (new @Nullable Object[][] {row})[0][0] = "";
+    (new @Nullable Object[][] {row})[0][0].toString();
+  }
 }
