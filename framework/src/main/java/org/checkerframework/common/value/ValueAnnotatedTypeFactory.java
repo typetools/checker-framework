@@ -1013,11 +1013,13 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * <p>An integral value that is converted to {@code float} keeps its {@link IntVal} or {@link
    * IntRange} annotation, even if the conversion rounds it. For example, if {@code i} is
    * {@code @IntVal(16777217)}, then after {@code float f = i;} the annotation of {@code f} is
-   * {@code @IntVal(16777217)}, but {@code f} is 16777216f, and so is {@code (double) f}. This
-   * method rounds each value of an {@link IntVal} annotation, and each bound of an {@link IntRange}
-   * annotation, to {@code float}. Rounding is monotonic, so the rounded range contains the rounded
-   * value of each value in the range. An annotation whose values are all represented exactly is
-   * returned unchanged.
+   * {@code @IntVal(16777217)}, but {@code f} is 16777216f, and so is {@code (double) f}. Likewise,
+   * a {@code float} expression can have a {@link DoubleVal} annotation with a value that no {@code
+   * float} has: the least upper bound for {@code b ? i : 33554432f} is {@code @DoubleVal({16777217,
+   * 33554432})}. This method rounds each value of an {@link IntVal} or {@link DoubleVal}
+   * annotation, and each bound of an {@link IntRange} annotation, to {@code float}. Rounding is
+   * monotonic, so the rounded range contains the rounded value of each value in the range. An
+   * annotation whose values are all represented exactly is returned unchanged.
    *
    * @param exprAnno an annotation of a value that a cast or a widening conversion converts
    * @param exprType the type of the value that the cast or conversion converts
@@ -1046,6 +1048,13 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
         return exprAnno;
       }
       return createIntValAnnotation(rounded);
+    } else if (AnnotationUtils.areSameByName(exprAnno, DOUBLEVAL_NAME)) {
+      List<Double> values = getDoubleValues(exprAnno);
+      List<Double> rounded = CollectionsP.mapList(v -> (double) (float) v.doubleValue(), values);
+      if (rounded.equals(values)) {
+        return exprAnno;
+      }
+      return createDoubleValAnnotation(rounded);
     } else {
       return exprAnno;
     }
