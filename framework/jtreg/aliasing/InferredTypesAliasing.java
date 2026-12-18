@@ -67,6 +67,20 @@ public class InferredTypesAliasing {
         });
   }
 
+  void implicitGenericLambdaParameter() {
+    InferredTypesAliasingBase.createList()
+        .forEach(x -> {
+          sink = x;
+        });
+  }
+
+  void varGenericLambdaParameter() {
+    InferredTypesAliasingBase.createList()
+        .forEach((var x) -> {
+          sink = x;
+        });
+  }
+
   // The annotations written in source code are still used.
 
   void explicitLocal() {

@@ -454,8 +454,11 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
    * such as {@code f} after {@code var f = create();}. The type of such a use can carry annotations
    * that are not written in source code; see {@link TreeUtils#isVariableTypeInferred}.
    *
-   * <p>A lambda parameter is not such a variable, even if its type is not written in the lambda,
-   * because its type comes from the parameter type of the functional interface method.
+   * <p>The type of an implicitly typed lambda parameter comes from the parameter type of the
+   * functional interface method. If that method declares the parameter type as {@code @Unique},
+   * then the lambda parameter is not such a variable. Otherwise, the lambda parameter is such a
+   * variable, as is {@code x} in {@code list.forEach(x -> ...)}, where {@code list} has type {@code
+   * List<@Unique StringBuilder>}.
    *
    * <p>An assignment expression such as {@code sb = create()} is treated like a use of its
    * left-hand side, because the type of an assignment expression is the type of its left-hand side.
@@ -484,13 +487,22 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
     if (declPath == null) {
       return false;
     }
-    // The type of a lambda parameter, even an implicitly typed one, comes from the parameter type
-    // of the functional interface method, whose annotations are written in source code.
-    TreePath parentPath = declPath.getParentPath();
-    if (parentPath != null && parentPath.getLeaf() instanceof LambdaExpressionTree) {
+    if (!TreeUtils.isVariableTypeInferred(declPath)) {
       return false;
     }
-    return TreeUtils.isVariableTypeInferred(declPath);
+    // An annotation on the declared parameter type of the functional interface method is written
+    // in source code. An annotation on a type argument, such as `T` in `Consumer<T>`, might be
+    // copied from a type that javac infers. The Aliasing Checker forbids `@Unique` on a type
+    // argument that is written in source code.
+    TreePath parentPath = declPath.getParentPath();
+    if (parentPath != null && parentPath.getLeaf() instanceof LambdaExpressionTree lambdaTree) {
+      ExecutableElement function =
+          TreeUtils.findFunction(lambdaTree, checker.getProcessingEnvironment());
+      int index = lambdaTree.getParameters().indexOf(decl);
+      VariableElement functionParam = function.getParameters().get(index);
+      return !atypeFactory.fromElement(functionParam).hasExplicitAnnotation(Unique.class);
+    }
+    return true;
   }
 
   /**
