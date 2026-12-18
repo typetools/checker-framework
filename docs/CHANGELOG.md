@@ -31,6 +31,14 @@ reporting, it must call the three-argument
 two-argument method calls the three-argument one, so calling it from an
 override of the three-argument method recurses infinitely.
 
+New method `TreeUtils.isVariableTypeInferred()` returns true if a
+variable's type is not written in source code.  On JDK 22 and later,
+`AnnotatedTypeMirror.getExplicitAnnotations()` can return annotations that are
+not written in source code for such a variable, so a check that uses
+`getExplicitAnnotations()` to find the type annotations written on a variable
+declaration should skip such a variable.  Such a variable can still have
+declaration annotations written in source code, such as `@A var x = 1;`.
+
 `CFAbstractTransfer.createTransferResult()` now merges the input's then-store
 and else-store:  the result's then-store and else-store are both their least
 upper bound.  Use it when the input's then-store and else-store describe an
@@ -89,6 +97,11 @@ type pattern never matches, such as null.
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
 returns true for a pattern variable nested in a record pattern.
+
+`QualifierPolymorphism.resolve(AnnotatedExecutableType, AnnotatedExecutableType)`
+takes an additional first argument, the member reference.
+
+Removed `AnnotatedTypes.expandVarargsParametersFromTypes()`.
 
 Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
 `isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
