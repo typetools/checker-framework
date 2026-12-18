@@ -1404,12 +1404,16 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   /**
    * {@inheritDoc}
    *
-   * <p>This method returns the result of {@link TypesUtils#classBoundsAreRelated}, which, unlike
-   * {@link #canAlias}, is conservative even when an interface type is involved.
+   * <p>This method returns true if {@link CFAbstractAnalysis#canAlias} or {@link
+   * TypesUtils#classBoundsAreRelated} returns true. Unlike {@link #canAlias}, the latter is
+   * conservative even when an interface type is involved. Consulting {@link
+   * CFAbstractAnalysis#canAlias} makes the answer at least as conservative as that of a checker
+   * that overrides {@link CFAbstractAnalysis#canAlias}.
    */
   @Override
   public boolean canAliasConservatively(JavaExpression a, JavaExpression b) {
-    return TypesUtils.classBoundsAreRelated(a.getType(), b.getType(), analysis.getTypes());
+    return analysis.canAlias(a, b)
+        || TypesUtils.classBoundsAreRelated(a.getType(), b.getType(), analysis.getTypes());
   }
 
   /* --------------------------------------------------------- */
