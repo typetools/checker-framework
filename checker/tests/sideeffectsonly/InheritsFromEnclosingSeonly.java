@@ -64,6 +64,11 @@ public class InheritsFromEnclosingSeonly {
     return o.cell;
   }
 
+  @Pure
+  Cell at(int i) {
+    return cells[i];
+  }
+
   class Inner extends InheritsFromEnclosingSeonly {
     @SideEffectFree
     Inner() {}
@@ -218,6 +223,23 @@ public class InheritsFromEnclosingSeonly {
       bumpCell(pick(this));
       // :: error: (purity.incorrect.sideeffectsonly)
       bumpCell(pick(InheritsFromEnclosingSeonly.this));
+    }
+
+    // An unqualified inherited field is a field of `this`, even as an operand of an operator.
+    @SideEffectsOnly("this.at(InheritsFromEnclosingSeonly.this.counter + 1)")
+    void enclosingFieldAsOperand() {
+      this.at(InheritsFromEnclosingSeonly.this.counter + 1).val++;
+    }
+
+    @SideEffectsOnly("this.at(InheritsFromEnclosingSeonly.this.counter + 1)")
+    void inheritedFieldAsOperand() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.at(counter + 1).val++;
+    }
+
+    @SideEffectsOnly("this.at(this.counter + 1)")
+    void inheritedFieldAsOperandPermittingThis() {
+      this.at(counter + 1).val++;
     }
   }
 }

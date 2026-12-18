@@ -3,6 +3,7 @@ package org.checkerframework.common.basetype;
 import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.ArrayAccessTree;
 import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ConditionalExpressionTree;
@@ -49,6 +50,7 @@ import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.ArrayCreation;
+import org.checkerframework.dataflow.expression.BinaryOperation;
 import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.FormalParameter;
@@ -60,6 +62,7 @@ import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
+import org.checkerframework.dataflow.expression.UnaryOperation;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.dataflow.util.PurityChecker;
 import org.checkerframework.dataflow.util.PurityKind;
@@ -379,14 +382,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * JavaExpression#fromTree} gives the field a {@link ThisReference} whose type is the class that
    * declares the field, which cannot be distinguished from {@code Outer.this}. This method
    * determines the receiver for each field and call that is {@code tree} itself or is an array, an
-   * index, a receiver, or an argument within it, but not for one that is an operand of an operator
-   * such as {@code +}.
+   * index, a receiver, an argument, or an operand of a unary or binary operator such as {@code +}
+   * within it. For example, the result for {@code pick(index + 1)} differs from the result for
+   * {@code pick(Outer.this.index + 1)}.
    *
-   * <p>A reference cast is removed from {@code tree} and from each such array, index, receiver, and
-   * argument, as in {@code (Node) o} or {@code ((Node) o).next}. A cast between reference types
-   * does not change which object its operand denotes, so the result denotes the same value as
-   * {@code tree} does if {@code tree} evaluates normally. ({@link JavaExpression#fromTree} would
-   * make the cast an unknown expression.)
+   * <p>A reference cast is removed from {@code tree} and from each such array, index, receiver,
+   * argument, and operand, as in {@code (Node) o} or {@code ((Node) o).next}. A cast between
+   * reference types does not change which object its operand denotes, so the result denotes the
+   * same value as {@code tree} does if {@code tree} evaluates normally. ({@link
+   * JavaExpression#fromTree} would make the cast an unknown expression.)
    *
    * @param tree an expression tree
    * @param thisType the type of {@code this} in the code that contains {@code tree}
@@ -441,6 +445,25 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       List<JavaExpression> arguments =
           CollectionsP.mapList(arg -> expressionFromTree(arg, thisType), invocation.getArguments());
       return new MethodCall(TreeUtils.typeOf(invocation), method, receiver, arguments);
+    }
+    // The operands of an operator are converted by this method, so that an implicit receiver in an
+    // operand, as in `index + 1`, is determined as it is elsewhere.
+    if (t instanceof BinaryTree binary) {
+      return new BinaryOperation(
+          TreeUtils.typeOf(binary),
+          binary.getKind(),
+          expressionFromTree(binary.getLeftOperand(), thisType),
+          expressionFromTree(binary.getRightOperand(), thisType));
+    }
+    if (t instanceof UnaryTree unary) {
+      JavaExpression operand = expressionFromTree(unary.getExpression(), thisType);
+      TypeMirror type = TreeUtils.typeOf(unary);
+      // As in `JavaExpression.fromTree`, a unary plus that does not change the type is omitted.
+      if (unary.getKind() == Tree.Kind.UNARY_PLUS
+          && type.getKind() == operand.getType().getKind()) {
+        return operand;
+      }
+      return new UnaryOperation(type, unary.getKind(), operand);
     }
     return superToThisExceptCallReceivers(JavaExpression.fromTree(t), thisType);
   }
@@ -682,8 +705,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * {@link SideEffectsOnly} expression implicitly permits the callee to modify, if the call's
    * receiver is the object under construction; otherwise, returns an empty list.
    *
-   * <p>A method whose annotation lists {@code this} may modify each enclosing instance of its class,
-   * because an enclosing instance is reached through {@code this}; see {@link
+   * <p>A method whose annotation lists {@code this} may modify each enclosing instance of its
+   * class, because an enclosing instance is reached through {@code this}; see {@link
    * #containsAsReceiverSameInstances}. When a constructor calls such a method on the object under
    * construction, as in {@code bump()} or {@code this.bump()}, the receiver is permitted to be
    * modified, but its enclosing instances are not: they existed before the call. So each enclosing
