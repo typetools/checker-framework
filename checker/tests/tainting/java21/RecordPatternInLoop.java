@@ -73,6 +73,18 @@ public class RecordPatternInLoop {
     }
   }
 
+  // The type argument of the type of `inner` differs between iterations.
+  void nestedNewClassVar(@Untainted String u, @Tainted String t, boolean b) {
+    String x = u;
+    while (b) {
+      if (new Box<>(new Box<>(x)) instanceof Box(var inner)) {
+        // :: error: [assignment]
+        @Untainted String y = inner.t();
+      }
+      x = t;
+    }
+  }
+
   // The declared type of `bx` does not depend on the dataflow analysis.
   void declaredMatchedType(@Untainted String u, @Tainted String t, boolean b) {
     String x = u;

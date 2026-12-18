@@ -1871,7 +1871,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       throw new BugInCF(
           "AnnotatedTypeFactory.fromMember: not a method or variable declaration: " + tree);
     }
-    if (shouldCache && fromMemberTreeCache.containsKey(tree)) {
+    // The type of a `var` binding variable in a record pattern depends on the flow-sensitive type
+    // of the matched expression, which can change between iterations of the dataflow analysis of a
+    // loop.  Do not cache it, lest a later iteration reuse the type from an earlier one.
+    // (`inferRecordPatternType` caches the inference, keyed on the matched type.)
+    boolean cacheable = shouldCache && !isVarBindingVariableOfRecordPattern(tree);
+    if (cacheable && fromMemberTreeCache.containsKey(tree)) {
       return fromMemberTreeCache.get(tree).deepCopy();
     }
     AnnotatedTypeMirror result = TypeFromTree.fromMember(this, tree);
@@ -1893,11 +1898,29 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
     // While the parser reads an annotation file, that file's AnnotationFileElementTypes returns no
     // annotations, so the result lacks that file's annotations for this member.
-    if (shouldCache && !isParsingAnnotationFiles()) {
+    if (cacheable && !isParsingAnnotationFiles()) {
       fromMemberTreeCache.put(tree, result.deepCopy());
     }
 
     return result;
+  }
+
+  /**
+   * Returns true if {@code tree} declares a binding variable in a record pattern without an
+   * explicit type, as in {@code Box(var x)}. The type of such a variable depends on the type of
+   * the expression that the record pattern is matched against.
+   *
+   * @param tree a method or variable declaration
+   * @return true if {@code tree} declares a {@code var} binding variable of a record pattern
+   */
+  private static boolean isVarBindingVariableOfRecordPattern(Tree tree) {
+    if (!(tree instanceof VariableTree variableTree)
+        || !(variableTree.getType() == null
+            || TreeUtils.isVariableTreeDeclaredUsingVar(variableTree))) {
+      return false;
+    }
+    Element elt = TreeUtils.elementFromDeclaration(variableTree);
+    return elt != null && elt.getKind() == ElementKind.BINDING_VARIABLE;
   }
 
   /**

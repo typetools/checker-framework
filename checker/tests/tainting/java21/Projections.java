@@ -10,6 +10,7 @@
 // record component.
 
 import java.io.Serializable;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -294,6 +295,20 @@ public class Projections {
     if (b instanceof TaintedBounded(var t)) {
       // :: error: [assignment]
       @Untainted Number n = t;
+    }
+  }
+
+  /**
+   * The type of the component is {@code List<@Untainted String>}, and the Java type of {@code x} is
+   * {@code List<? super String>}. {@code x} gets the type {@code List<? super @Untainted String>},
+   * so a client can assign to {@code x} any list that its Java type permits.
+   */
+  static void lowerBoundedWildcardVar(Supplier<List<@Untainted String>> s) {
+    if (s instanceof Box<? extends List<? super String>>(var x)) {
+      x = new ArrayList<@Tainted Object>();
+      List<? super @Untainted String> ok = x;
+      // :: error: [assignment]
+      List<? super @Tainted String> bad = x;
     }
   }
 }
