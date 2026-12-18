@@ -11,8 +11,8 @@ public class FreshArrayElementAssignment {
   }
 
   void elementOfElementOfFreshArray() {
-    (new @Nullable Object[1][1])[0][0] = "";
+    (new @Nullable Object[][] {new @Nullable Object[1]})[0][0] = "";
     // :: error: (dereference.of.nullable)
-    (new @Nullable Object[1][1])[0][0].toString();
+    (new @Nullable Object[][] {new @Nullable Object[1]})[0][0].toString();
   }
 }
