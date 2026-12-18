@@ -642,7 +642,11 @@ public class ValueTransfer extends CFTransfer {
     if (value == null || TypeKindUtils.primitiveOrBoxedToTypeKind(operandType) != TypeKind.FLOAT) {
       return result;
     }
-    AnnotationMirror anno = getValueAnnotation(value);
+    // `anno` is null if `value` has no Value Checker annotation; then there is nothing to round.
+    @Nullable AnnotationMirror anno = getValueAnnotation(value);
+    if (anno == null) {
+      return result;
+    }
     AnnotationMirror rounded = atypeFactory.roundToFloat(anno, operandType);
     if (!AnnotationUtils.areSame(rounded, anno)) {
       result.setResultValue(
