@@ -377,6 +377,14 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * {@code h.box.value}, but it does not reassign {@code h.box} unless {@code h} might be reached
    * through {@code h.box}.
    *
+   * <p>This method determines whether the holder might be reached through {@code seOnlyExpr} only
+   * syntactically, through aliasing, and through final fields (see {@link #mayChangeValue} and
+   * {@link #mayBeReachedFromAlias}). It does not account for an object that is reached through a
+   * non-final field of the object that {@code seOnlyExpr} denotes: for example, {@code h.box} might
+   * have a field that refers back to {@code h}, even if no object is both of the type of {@code h}
+   * and of the type of {@code h.box}. Therefore, a caller should use this method only when that
+   * object reaches no mutable object other than itself, such as an {@code int[]}.
+   *
    * @param analysis the analysis, which determines which expressions can alias
    * @param location a field access or an array access
    * @param seOnlyExpr an expression that a call side-effects and that designates an object
