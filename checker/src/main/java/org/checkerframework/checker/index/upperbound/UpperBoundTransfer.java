@@ -42,6 +42,7 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NumericalAdditionNode;
 import org.checkerframework.dataflow.cfg.node.NumericalMultiplicationNode;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
+import org.checkerframework.dataflow.cfg.node.TernaryExpressionNode;
 import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.FieldAccess;
@@ -313,20 +314,20 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * bound might not hold for it, which a conversion widens to {@code double}, as in {@code double d
    * = (float) n}. The explicit cast keeps the bound of {@code n}, but it might round {@code n} up.
    * The {@code double} {@code d} holds the rounded value, and a later comparison of {@code d}
-   * cannot recognize that it was rounded (see {@link #mightBeRoundedToFloat}).
+   * cannot recognize that it was rounded (see {@link #mightBeRoundedToFloat}). The same holds for a
+   * {@code double} conditional expression, an arm of which might have been rounded to {@code
+   * float}, as in {@code double d = b ? (float) n : x} (see {@link
+   * #boundOfValueMightPrecedeRounding}).
    *
    * @param node an assignment
    * @return true if {@code node} stores into a {@code float} or {@code double} a value that might
    *     have been rounded to {@code float}
    */
-  private static boolean mayRoundAssignedValue(AssignmentNode node) {
+  private boolean mayRoundAssignedValue(AssignmentNode node) {
     TypeKind targetKind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getTarget().getType());
     Node rhs = node.getExpression();
     if (targetKind == TypeKind.DOUBLE) {
-      Node floatValue = floatValueWidenedToDouble(rhs);
-      return floatValue != null
-          && !isUnroundedFloat(floatValue)
-          && !isExactConversionToFloat(floatValue);
+      return boundOfValueMightPrecedeRounding(rhs);
     }
     if (targetKind != TypeKind.FLOAT) {
       return false;
@@ -335,18 +336,38 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Returns the {@code float} value that the given value, of type {@code double}, converts, looking
-   * through widening and narrowing conversions and casts; or null if there is none. For example,
-   * returns {@code (float) n} for the widening of {@code (float) n} to {@code double}.
+   * Returns true if the bound of the given value might describe a value from before a conversion
+   * rounded it to a {@code float}. Looks through widening and narrowing conversions and casts to
+   * the first {@code float} value, and returns true if that value is neither a {@code float} whose
+   * type the Upper Bound Checker does not take from an unrounded value (see {@link
+   * #isUnroundedFloat}) nor an exact conversion to {@code float} (see {@link
+   * #isExactConversionToFloat}). For example, returns true for {@code (double) (float) n} for an
+   * {@code int} {@code n}, but false for the widening to {@code double} of a {@code float}
+   * variable. Returns false if there is no such {@code float} value, as for {@code d} or {@code
+   * (double) i} for a {@code double} {@code d} and an {@code int} {@code i}.
    *
-   * @param rhs the right-hand side of an assignment to a {@code double}
-   * @return the {@code float} value that {@code rhs} converts, or null if there is none
+   * <p>Also looks through the arms of a conditional expression, and returns true if it returns true
+   * for either arm. The Upper Bound Checker gives a conditional expression the least upper bound of
+   * the types of its arms, after converting each arm to the type of the conditional expression, so
+   * the bound of the conditional expression might describe an arm that was rounded. For example,
+   * returns true for the {@code double} conditional expression {@code b ? (c ? n : f) : d}, because
+   * the inner conditional expression, of type {@code float}, converts {@code n} to {@code float}.
+   * If {@code n} is 67108870 and has type {@code @LTLengthOf("a")}, then the inner conditional
+   * expression might be 67108872.0f, though its type is {@code @LTLengthOf("a")}.
+   *
+   * @param value a value
+   * @return true if the bound of {@code value} might describe a value from before rounding to a
+   *     {@code float}
    */
-  private static @Nullable Node floatValueWidenedToDouble(Node rhs) {
-    Node node = rhs;
+  private boolean boundOfValueMightPrecedeRounding(Node value) {
+    Node node = value;
     while (true) {
+      if (node instanceof TernaryExpressionNode ternary) {
+        return boundOfValueMightPrecedeRounding(ternary.getThenOperand())
+            || boundOfValueMightPrecedeRounding(ternary.getElseOperand());
+      }
       if (TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType()) == TypeKind.FLOAT) {
-        return node;
+        return !isUnroundedFloat(node) && !isExactConversionToFloat(node);
       }
       if (node instanceof WideningConversionNode widening) {
         node = widening.getOperand();
@@ -355,7 +376,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       } else if (node instanceof TypeCastNode cast) {
         node = cast.getOperand();
       } else {
-        return null;
+        return false;
       }
     }
   }
@@ -400,15 +421,19 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * #discardBoundOfFloat} need not discard its bound. That is the case for a read of a variable,
    * field, or array element of type {@code float} or {@code Float}, for an assignment to one, and
    * for an unboxing or boxing of such a value, possibly cast to {@code float} or {@code Float}.
-   * Their types are the declared or refined types of {@code float} locations. It is not the case
-   * for other {@code float} expressions, such as {@code b ? n : 0f} for an {@code int} {@code n},
-   * which rounds {@code n} but might have its type.
+   * Their types are the declared or refined types of {@code float} locations. It is also the case
+   * for a call to a method whose declared return type is not polymorphic: the type of such a call
+   * is the declared type of the value that the method returns, as for a {@code float} parameter. It
+   * is not the case for other {@code float} expressions, such as {@code b ? n : 0f} for an {@code
+   * int} {@code n}, which rounds {@code n} but might have its type, or a call to a method whose
+   * return type is {@code @PolyUpperBound}, which might have the type of an argument that the call
+   * rounds.
    *
    * @param rhs the right-hand side of an assignment to a {@code float} or {@code Float}
    * @return true if the value of {@code rhs} is a {@code float} whose type does not come from an
    *     unrounded value
    */
-  private static boolean isUnroundedFloat(Node rhs) {
+  private boolean isUnroundedFloat(Node rhs) {
     Node node = rhs;
     while (true) {
       if (TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType()) != TypeKind.FLOAT) {
@@ -416,10 +441,16 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       }
       if (node instanceof TypeCastNode cast) {
         node = cast.getOperand();
-      } else if (node instanceof MethodInvocationNode invocation
-          && isFloatBoxingOrUnboxing(invocation)) {
-        List<Node> arguments = invocation.getArguments();
-        node = arguments.isEmpty() ? invocation.getTarget().getReceiver() : arguments.get(0);
+      } else if (node instanceof MethodInvocationNode invocation) {
+        if (isFloatBoxingOrUnboxing(invocation)) {
+          List<Node> arguments = invocation.getArguments();
+          node = arguments.isEmpty() ? invocation.getTarget().getReceiver() : arguments.get(0);
+        } else {
+          return !atypeFactory
+              .getAnnotatedType(invocation.getTarget().getMethod())
+              .getReturnType()
+              .hasPrimaryAnnotation(atypeFactory.POLY);
+        }
       } else {
         return node instanceof LocalVariableNode
             || node instanceof FieldAccessNode
@@ -745,16 +776,21 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * a {@code float} parameter {@code limit} whose declared type is {@code @LTLengthOf("a")}, but
    * returns true for {@code (double) (f = n)}.
    *
+   * <p>Also returns true if {@code operand} is a conditional expression whose type is not {@code
+   * float}, possibly converted or cast, an arm of which might have been rounded to a {@code float}
+   * (see {@link #boundOfValueMightPrecedeRounding}), as for the {@code double} conditional
+   * expression {@code b ? (c ? n : f) : d} for an {@code int} {@code n}.
+   *
    * @param operand an operand of a numerical comparison
    * @return true if the bound of {@code operand} might describe a value from before rounding
    */
-  private static boolean boundMightPrecedeRounding(Node operand) {
-    if (!mightBeRoundedToFloat(operand)) {
-      return false;
-    }
+  private boolean boundMightPrecedeRounding(Node operand) {
     Node node = operand;
     while (node instanceof WideningConversionNode widening) {
       node = widening.getOperand();
+    }
+    if (!mightBeRoundedToFloat(operand)) {
+      return boundOfValueMightPrecedeRounding(node);
     }
     return !isUnroundedFloat(node);
   }
@@ -921,20 +957,23 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * Returns true if a comparison of the given operands might hold only because a conversion rounds
    * an operand. That is the case for a floating-point comparison (see {@link
    * #isFloatingPointComparison}), unless both operands are references, which an equality comparison
-   * compares by identity, or both operands have the same primitive type and neither converts a
-   * value (see {@link #convertsValue}). For example, this method returns false for {@code limit ==
-   * d} and {@code d <= limit} where {@code limit} and {@code d} are {@code double}s, for {@code
-   * limit == f} where {@code f} is a {@code float}, which Java widens to a {@code double} exactly,
-   * and for {@code x == y} where {@code x} and {@code y} are {@code Double}s, but returns true for
-   * {@code (f = i) == a.length}, for {@code (f = i) <= a.length}, and for {@code d == (double) l}.
-   * (The operands of a numerical comparison such as {@code <=} are primitive, because the control
-   * flow graph unboxes them.)
+   * compares by identity, or both operands have the same primitive type, neither converts a value
+   * (see {@link #convertsValue}), and the bound of neither might describe a value from before
+   * rounding to a {@code float} (see {@link #boundMightPrecedeRounding}). For example, this method
+   * returns false for {@code limit == d} and {@code d <= limit} where {@code limit} and {@code d}
+   * are {@code double}s, for {@code limit == f} where {@code f} is a {@code float}, which Java
+   * widens to a {@code double} exactly, and for {@code x == y} where {@code x} and {@code y} are
+   * {@code Double}s, but returns true for {@code (f = i) == a.length}, for {@code (f = i) <=
+   * a.length}, for {@code d == (double) l}, and for {@code x == (b ? n : bounded)} where {@code x}
+   * and {@code bounded} are {@code float}s and {@code n} is an {@code int}, because the conditional
+   * expression rounds {@code n} but might have its bound. (The operands of a numerical comparison
+   * such as {@code <=} are primitive, because the control flow graph unboxes them.)
    *
    * @param left the left operand of a comparison
    * @param right the right operand of the comparison
    * @return true if the comparison might hold only because a conversion rounds an operand
    */
-  private static boolean comparisonMightRound(Node left, Node right) {
+  private boolean comparisonMightRound(Node left, Node right) {
     if (!isFloatingPointComparison(left, right)) {
       return false;
     }
@@ -943,7 +982,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (!leftKind.isPrimitive() && !rightKind.isPrimitive()) {
       return false;
     }
-    return leftKind != rightKind || convertsValue(left) || convertsValue(right);
+    return leftKind != rightKind
+        || convertsValue(left)
+        || convertsValue(right)
+        || boundMightPrecedeRounding(left)
+        || boundMightPrecedeRounding(right);
   }
 
   /**
@@ -958,7 +1001,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @return true if the value of {@code operand} is the result of a conversion or cast that might
    *     round it
    */
-  private static boolean convertsValue(Node operand) {
+  private boolean convertsValue(Node operand) {
     Node node = operand;
     while (true) {
       if (node instanceof AssignmentNode assignment) {
@@ -986,7 +1029,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @return true if {@code widening} converts its operand exactly, and the bound of the operand
    *     holds for its value
    */
-  private static boolean isExactWidening(WideningConversionNode widening) {
+  private boolean isExactWidening(WideningConversionNode widening) {
     Node operand = widening.getOperand();
     TypeKind to = widening.getType().getKind();
     return switch (operand.getType().getKind()) {

@@ -130,20 +130,24 @@ public class SideEffectsOnlyWholeObjectAlias {
     @Nullable Box box;
   }
 
-  // The call might modify the object that `q.box` refers to, but it does not reassign `q.box` or
-  // `p.box`, even if `p` is `q`.  No object is both a NullableBoxHolder and a Box.
+  // The call might modify the object that `q.box` refers to.  No object is both a
+  // NullableBoxHolder and a Box, but `q.box.item` might refer back to `q`, through which the call
+  // might set `q.box` to null; and `p` might be `q`.
   void fieldHoldingSideEffectedObjectInComparison(
       NullableBoxHolder p, NullableBoxHolder q, Object witness) {
     if (p.box == clearNullableAndGet(q.box, witness)) {
+      // :: error: (dereference.of.nullable)
       p.box.toString();
     }
   }
 
-  // The call might modify the object that `q[0]` refers to, but it does not reassign `q[0]` or
-  // `p[0]`, even if `p` is `q`.  No object is both a Box[] and a Box.
+  // The call might modify the object that `q[0]` refers to.  No object is both a Box[] and a Box,
+  // but `q[0].item` might refer back to `q`, through which the call might set `q[0]` to null; and
+  // `p` might be `q`.
   void elementHoldingSideEffectedObjectInComparison(
       @Nullable Box[] p, @Nullable Box[] q, Object witness) {
     if (p[0] == clearNullableAndGet(q[0], witness)) {
+      // :: error: (dereference.of.nullable)
       p[0].toString();
     }
   }
