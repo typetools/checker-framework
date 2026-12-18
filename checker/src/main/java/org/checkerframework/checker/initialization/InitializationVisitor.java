@@ -235,6 +235,12 @@ public class InitializationVisitor<
         return true;
       }
 
+      if (qualHierarchy.isTop(necessaryAnnotation)) {
+        // Every value satisfies a requirement of the top qualifier, whatever object the receiver
+        // evaluates to.
+        return true;
+      }
+
       if (!expr.isDeterministic(atypeFactory)) {
         // The store might contain a refinement of a nondeterministic expression, such as one from
         // a precondition, but the receiver might evaluate to a different object at the contract
