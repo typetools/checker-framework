@@ -34,6 +34,31 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+`CFAbstractTransfer.createTransferResult()` now merges the input's then-store
+and else-store:  the result's then-store and else-store are both their least
+upper bound.  Use it when the input's then-store and else-store describe an
+earlier node, such as an operand.  New method
+`CFAbstractTransfer.createTransferResultKeepingStores()` keeps the input's
+then-store and else-store; use it when they describe the current node, as for a
+cast.
+
+These methods of `CFAbstractTransfer` no longer call `visitNode()`:
+`visitConditionalAnd()`, `visitConditionalNot()`, `visitConditionalOr()`,
+`visitMarker()`, `visitReturn()`, `visitTernaryExpression()`,
+`visitTypeCast()`; for boolean operands, `visitBitwiseAnd()`,
+`visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`, and
+`visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
+`visitNode()` when both operands are boxed `Boolean`s, which Java compares by
+reference); and, for a boolean literal that is the right operand of `==`, `!=`,
+`&`, `|`, or `^` (possibly within parentheses, `!` operators, and casts), when
+the input has a then-store and an else-store, `visitValueLiteral()`.  A subclass
+that overrides `visitNode()` must also override these methods to keep its
+behavior for them.
+
+`CFAbstractTransfer.visitLambdaResultExpression()` no longer calls the transfer
+function of the lambda's result node; it uses the value that the result node
+already computed.
+
 `CFAbstractStore.canAlias()` is now final.  It calls the new method
 `CFAbstractAnalysis.canAlias()`, which calls the new method
 `TypesUtils.canAlias()`.  To change the aliasing judgment, override
@@ -51,24 +76,34 @@ that might name the assigned variable, via the new methods
 `CFAbstractStore.removeValuesThatMightName()`, `CFAbstractValue.mightName()`,
 and `DependentTypesHelper.mightName()`.  If the result of the new method
 `CFAbstractTransfer.valueNotNaming()` for such a value is informative according
-to the new method `CFAbstractTransfer.isInformative()`, that result replaces the
-value instead.  By default, `isInformative()` returns true if the value has an
-annotation other than top.  If the assigned value itself
+to the new method `CFAbstractTransfer.isInformative()`, and if it does not
+itself name the assigned variable, that result replaces the value instead.  By
+default, `isInformative()` returns true if the value has an annotation other
+than top; an override can also consider other facts, as `KeyForTransfer` does
+for the maps of a `KeyForValue`.  If the assigned value itself
 names the assigned variable, the variable gets the value that
-`CFAbstractTransfer.valueNotNaming()` returns.  A self-assignment to a
-deterministic target, such as `m = m`, is an exception:  it neither removes nor
-replaces the values that name the variable, and the variable gets the assigned
-value even if that value names the variable.  The store is otherwise updated as
-for any assignment; for example, assigning a field removes the values of method
-calls.  `CFAbstractTransfer.processCommonAssignment()` now returns the
-value of the assignment expression, possibly null, instead of `void`; this is
-an incompatible change.  An override must return that value, which is usually
+`CFAbstractTransfer.valueNotNaming()` returns.  A self-assignment, such as
+`m = m`, is an exception:  it neither removes nor replaces the values that name
+the variable, and the variable gets the assigned value even if that value names
+the variable.  Matching text is not enough:  the two sides must perform the same
+conversions, and every part of the target must be deterministic and
+side-effect-free, so `c.take().arr = c.take().arr` is not a self-assignment if
+`take()` has side effects; see `DependentTypesHelper.isSelfAssignment()`.  The
+store is otherwise updated as for any assignment; for example, assigning a
+field removes the values of method calls.
+`CFAbstractTransfer.processCommonAssignment()` now returns the value of the
+assignment expression, possibly null, instead of `void`; this is an
+incompatible change.  An override must return that value, which is usually
 the result of its call to `super.processCommonAssignment()`.  The new method
 `DependentTypesHelper.mightNameVariableAssignedIn()` returns true if an
 annotation might name a variable that an expression, such as the operand
 `a = b` of a comparison, assigns; the new method
 `DependentTypesHelper.assignsVariableThat()` generalizes it to any test of the
-assigned variable.
+assigned variable.  The new method
+`CFAbstractTransfer.mightDenoteOtherValueAfter()` returns true if, after a
+comparison such as `x == f(x = y)`, an expression might denote a different value
+than the one that was compared; a transfer function should not refine such an
+expression.
 
 A subclass of `CFAbstractValue` that holds facts outside its annotations that
 name variables, as `KeyForValue` does, should override
