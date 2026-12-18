@@ -56,8 +56,7 @@ class InheritedOwningFieldMCATest {
   static class SubWithStaticOwningField extends Base {
     private static final @Owning Foo STATIC_FOO = new Foo();
 
-    @MustCallAlias
-    SubWithStaticOwningField(@MustCallAlias Foo g) {
+    @MustCallAlias SubWithStaticOwningField(@MustCallAlias Foo g) {
       if (this.f1 != null) {
         throw new RuntimeException();
       }

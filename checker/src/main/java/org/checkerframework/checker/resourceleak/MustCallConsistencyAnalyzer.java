@@ -1760,7 +1760,12 @@ public class MustCallConsistencyAnalyzer {
         // constructor (but the other owning fields might not actually have had their
         // obligations fulfilled). See test cases checker/tests/resourceleak/TwoOwningMCATest.java
         // and checker/tests/resourceleak/SuperFieldAssignmentInConstructor.java for examples.
-        if (enclosingType != null && hasAtMostOneOwningField(enclosingType)) {
+        // Assigning to a static field never clears a must-call alias obligation:  a static field
+        // is not part of the object, so closing the object need not close the static field.  See
+        // checker/tests/resourceleak-permitstaticowning/StaticOwningFieldMustCallAlias.java.
+        if (enclosingType != null
+            && !ElementUtils.isStatic(lhsElement)
+            && hasAtMostOneOwningField(enclosingType)) {
           removeObligationsContainingVar(
               obligations, rhsVar, MustCallAliasHandling.NO_SPECIAL_HANDLING, toClear);
         } else {
