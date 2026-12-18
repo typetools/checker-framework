@@ -294,9 +294,9 @@ final class IgnoredAnnotations {
    * position and {@code other} has no origin, then {@code ignoredPositionsCorrespondToIgnored(type,
    * other)} may be false, but {@code ignoredPositionsCorrespondToIgnored(other, type)} is true.
    *
-   * <p>If {@code type} has an origin and both types, viewed as {@code resultType}, are intersection
-   * types whose bounds do not correspond one-to-one in order, then this method returns false,
-   * because it cannot pair their positions.
+   * <p>If {@code type} has an ignored position and both types, viewed as {@code resultType}, are
+   * intersection types whose bounds do not correspond one-to-one in order, then this method returns
+   * false, because it cannot pair their positions.
    *
    * @param type a type
    * @param other a type
@@ -322,8 +322,13 @@ final class IgnoredAnnotations {
     // bound, so compare the positions of that bound.
     AbstractType otherAsSuper =
         asSuper(upperBoundIfTypeVariable(upToDate(other)), resultType, types);
-    if (!boundsCorrespondInOrder(
-        typeAsSuper.getAnnotatedType(), otherAsSuper.getAnnotatedType(), types)) {
+    AnnotatedTypeMirror atm = typeAsSuper.getAnnotatedType();
+    Set<AnnotatedTypeMirror> ignored = ignoredPositions(typeAsSuper, atm, qh);
+    if (ignored.isEmpty()) {
+      return true;
+    }
+    AnnotatedTypeMirror otherATM = otherAsSuper.getAnnotatedType();
+    if (!boundsCorrespondInOrder(atm, otherATM, types)) {
       // The positions of intersection types correspond by the index of their bounds (see
       // #allCorrespondingPositionsMatch).  If the bounds are in different orders, a bound of `type`
       // is paired with a bound of `other` of a different class, so its ignored positions would not
@@ -335,9 +340,6 @@ final class IgnoredAnnotations {
         types.erasure(typeAsSuper.getJavaType()), types.erasure(otherAsSuper.getJavaType()))) {
       return true;
     }
-    AnnotatedTypeMirror atm = typeAsSuper.getAnnotatedType();
-    AnnotatedTypeMirror otherATM = otherAsSuper.getAnnotatedType();
-    Set<AnnotatedTypeMirror> ignored = ignoredPositions(typeAsSuper, atm, qh);
     Set<AnnotatedTypeMirror> otherIgnored = ignoredPositions(otherAsSuper, otherATM, qh);
     return allCorrespondingPositionsMatch(
         atm,
