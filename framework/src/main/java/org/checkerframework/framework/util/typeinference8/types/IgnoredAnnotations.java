@@ -409,6 +409,10 @@ final class IgnoredAnnotations {
    * position and {@code other} has no origin, then {@code ignoredPositionsCorrespondToIgnored(type,
    * other)} may be false, but {@code ignoredPositionsCorrespondToIgnored(other, type)} is true.
    *
+   * <p>If {@code type} has an ignored position and both types, viewed as {@code resultType}, are
+   * intersection types whose bounds do not correspond one-to-one in order, then this method returns
+   * false, because it cannot pair their positions.
+   *
    * @param type a type
    * @param other a type
    * @param resultType the Java type of the least upper bound or greatest lower bound of {@code
@@ -434,13 +438,24 @@ final class IgnoredAnnotations {
     // bound, so compare the positions of that bound.
     AbstractType otherAsSuper =
         asSuper(upperBoundIfTypeVariable(upToDate(other)), resultType, types);
+    AnnotatedTypeMirror atm = typeAsSuper.getAnnotatedType();
+    Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored = ignoredPositions(typeAsSuper, atm, qh);
+    if (ignored.isEmpty()) {
+      return true;
+    }
+    AnnotatedTypeMirror otherATM = otherAsSuper.getAnnotatedType();
+    if (!boundsCorrespondInOrder(atm, otherATM, types)) {
+      // The positions of intersection types correspond by the index of their bounds (see
+      // #allCorrespondingPositionsMatch).  If the bounds are in different orders, a bound of `type`
+      // is paired with a bound of `other` of a different class, so its ignored positions would not
+      // be tested, although the bound of `other` of the same class has corresponding positions.
+      // TODO: Pair the bounds by class rather than by index.
+      return false;
+    }
     if (!types.isSameType(
         types.erasure(typeAsSuper.getJavaType()), types.erasure(otherAsSuper.getJavaType()))) {
       return true;
     }
-    AnnotatedTypeMirror atm = typeAsSuper.getAnnotatedType();
-    AnnotatedTypeMirror otherATM = otherAsSuper.getAnnotatedType();
-    Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored = ignoredPositions(typeAsSuper, atm, qh);
     Map<AnnotatedTypeMirror, AnnotationMirrorSet> otherIgnored =
         ignoredPositions(otherAsSuper, otherATM, qh);
     return allCorrespondingPositionsMatch(
@@ -449,6 +464,37 @@ final class IgnoredAnnotations {
         (position, otherPosition) ->
             ignoredHierarchies(otherIgnored, otherPosition)
                 .containsAll(ignoredHierarchies(ignored, position)));
+  }
+
+  /**
+   * Returns true unless {@code type1} and {@code type2} are both intersection types whose bounds do
+   * not correspond one-to-one, in order and by erasure.
+   *
+   * @param type1 a type
+   * @param type2 a type
+   * @param types the type utilities
+   * @return false if {@code type1} and {@code type2} are intersection types whose bounds do not
+   *     correspond one-to-one, in order and by erasure; true otherwise
+   */
+  private static boolean boundsCorrespondInOrder(
+      AnnotatedTypeMirror type1, AnnotatedTypeMirror type2, Types types) {
+    if (!(type1 instanceof AnnotatedIntersectionType intersection1
+        && type2 instanceof AnnotatedIntersectionType intersection2)) {
+      return true;
+    }
+    List<AnnotatedTypeMirror> bounds1 = intersection1.getBounds();
+    List<AnnotatedTypeMirror> bounds2 = intersection2.getBounds();
+    if (bounds1.size() != bounds2.size()) {
+      return false;
+    }
+    for (int i = 0; i < bounds1.size(); i++) {
+      if (!types.isSameType(
+          types.erasure(bounds1.get(i).getUnderlyingType()),
+          types.erasure(bounds2.get(i).getUnderlyingType()))) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
