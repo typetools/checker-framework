@@ -3683,9 +3683,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // does not.  A name that denotes a type ends with the type's simple name.
     if (stubDecl != null
         && stubDecl.getNameAsString().equals(identifiers[identifiers.length - 1])) {
+      // If `declaration` is null, then the name, such as a fully qualified one, does not start with
+      // a type in scope.
       Class<?> clazz =
-          namedClasspathClass(
-              declaration, identifiers, supertype.findCompilationUnit().orElse(null));
+          declaration == null
+              ? classWithCanonicalName(binaryName, typeName)
+              : namedClasspathClass(
+                  declaration, identifiers, supertype.findCompilationUnit().orElse(null));
       if (clazz != null && !isDeclaredLike(stubDecl, clazz)) {
         return clazz;
       }
@@ -3700,6 +3704,27 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return UndeterminedMemberType.INSTANCE;
     }
     return result;
+  }
+
+  /**
+   * Returns the class on the classpath with the given binary name, if its canonical name is the
+   * given name. A class whose canonical name is a fully qualified name is the class that the name
+   * denotes, if that name is not obscured. A top-level class {@code p.Outer$Inner}, whose canonical
+   * name is {@code p.Outer$Inner}, is not the class that {@code p.Outer.Inner} denotes.
+   *
+   * @param binaryName a binary name
+   * @param name a type name, such as a fully qualified one
+   * @return the class on the classpath with binary name {@code binaryName}, or null if there is
+   *     none, it cannot be loaded or read, or its canonical name is not {@code name}
+   */
+  private static @Nullable Class<?> classWithCanonicalName(
+      @BinaryName String binaryName, String name) {
+    try {
+      Class<?> clazz = loadClass(binaryName);
+      return clazz != null && name.equals(clazz.getCanonicalName()) ? clazz : null;
+    } catch (LinkageError | SecurityException e) {
+      return null;
+    }
   }
 
   /**
