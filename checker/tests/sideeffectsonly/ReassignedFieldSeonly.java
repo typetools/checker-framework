@@ -441,6 +441,76 @@ public class ReassignedFieldSeonly {
     a.next = q;
   }
 
+  // A listed target can be reached through a field of an alias.
+  @SideEffectsOnly("#1.next.value")
+  static void assignListedThroughFieldOfAlias(Node p) {
+    Node a = p;
+    a.next.value = 1;
+  }
+
+  @SideEffectsOnly("#1.next.value")
+  static void assignUnlistedThroughFieldOfAlias(Node p) {
+    Node a = p;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a.next.next = null;
+  }
+
+  // A field of a new object might be an object that existed before the call.
+  @SideEffectsOnly("#1.next.value")
+  static void assignListedThroughFieldOfPossiblyNewAlias(Node p, boolean flag) {
+    Node a = flag ? p : new Node();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a.next.value = 1;
+  }
+
+  // A field of an alias denotes what the same field of the aliased expression denotes.
+  @SideEffectsOnly("#1.next")
+  static void copyFieldOfAliasThenWrite(Node p) {
+    Node a = p;
+    Node b = a.next;
+    b.value++;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void reassignThenCopyFieldOfAliasThenWrite(Node p) {
+    p.next = SHARED;
+    Node a = p;
+    Node b = a.next;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    b.value++;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void passFieldOfAlias(Node p) {
+    Node a = p;
+    increment(a.next);
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void reassignThenPassFieldOfAlias(Node p) {
+    Node a = p;
+    a.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    increment(a.next);
+  }
+
+  // Each alternative is checked, even if another alternative checked the same alias.
+  @SideEffectsOnly("#1.next")
+  static void writeThroughListedOfSharedAlternatives(Node p, boolean flag) {
+    Node a = p;
+    Node b = flag ? a : a;
+    b.next.value = 1;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void writeThroughListedOfSelfCopiedAlias(Node p, boolean flag) {
+    Node a = p;
+    if (flag) {
+      a = a;
+    }
+    a.next.value = 1;
+  }
+
   @SideEffectsOnly("#1.next")
   static void assignListedThroughPossibleAlias(Node p, Node q, boolean flag) {
     Node a = flag ? p : q;
@@ -687,6 +757,28 @@ public class ReassignedFieldSeonly {
     Node copy = empty;
     p.next.next.value++;
     p.next = copy;
+  }
+
+  // A `switch` expression each of whose results is null assigns no object.
+  @SideEffectsOnly("#1")
+  static void writeThenReassignNullSwitch(Node p, int k) {
+    p.next.next.value++;
+    p.next =
+        switch (k) {
+          case 0 -> (Node) null;
+          default -> null;
+        };
+  }
+
+  // A branch that is a copy of a local variable that always holds null assigns no object.
+  @SideEffectsOnly("#1.next")
+  static void reassignConditionalNewOrCopiedNullLocalThenWrite(Node p, boolean b) {
+    Node empty = null;
+    Node copy = empty;
+    p.next = b ? new Node() : copy;
+    if (b) {
+      p.next.value = 1;
+    }
   }
 
   // A local variable that always holds a new object is as fresh as a `new` expression.
@@ -1137,6 +1229,27 @@ public class ReassignedFieldSeonly {
   static void reassignNewPrimitiveArrayThenCall(IntHolder p) {
     p.data = new int[1];
     fill(p.data);
+  }
+
+  static class ObjectHolder {
+    Object data;
+  }
+
+  @SideEffectsOnly("#1")
+  static void fillObject(Object a) {}
+
+  // What matters is the assigned array, not the declared type of the field.
+  @SideEffectsOnly("#1")
+  static void reassignNewPrimitiveArrayToObjectFieldThenCall(ObjectHolder p) {
+    p.data = new int[1];
+    fillObject(p.data);
+  }
+
+  @SideEffectsOnly("#1")
+  static void reassignNewReferenceArrayToObjectFieldThenCall(ObjectHolder p) {
+    p.data = new Node[] {SHARED};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    fillObject(p.data);
   }
 
   @SideEffectsOnly({"#1.next", "identity(#1.next)"})

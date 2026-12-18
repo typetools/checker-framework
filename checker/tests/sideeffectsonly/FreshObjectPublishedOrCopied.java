@@ -125,7 +125,9 @@ public class FreshObjectPublishedOrCopied {
     copy.put("x", p);
   }
 
-  // The copy holds the same elements as the original.
+  // The modified object is the result of a method call, which might be any object.  (It is in fact
+  // an element of the original, but the aliasing that a constructor or method creates between its
+  // arguments and the objects that it returns or stores is not considered.)
   @SideEffectsOnly("this")
   void modifyElementOfCopy(List<Cell> c) {
     List<Cell> l = new ArrayList<>(c);

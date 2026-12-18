@@ -2,6 +2,7 @@
 // class captures.  It is permitted to modify a new object of such a class unless the class captures
 // something whose modification is not permitted.
 
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
@@ -131,6 +132,35 @@ public class LocalClassSeonly {
     Local l = new Local();
     modify(l);
     modify(new Local[] {new Local()});
+  }
+
+  @SideEffectsOnly("#1")
+  static void clearFirst(Cell[] cells) {
+    cells[0] = null;
+  }
+
+  // A store into a field of an object of the local class changes only that object, so it neither
+  // modifies nor publishes the array that the class captures.
+  @SideEffectsOnly({})
+  void ownFieldStoreInLocalClass() {
+    Cell[] a = new Cell[1];
+    class Local {
+      Cell own;
+
+      @SideEffectFree
+      Local() {}
+
+      @SideEffectFree
+      int len() {
+        return a.length;
+      }
+
+      @SideEffectsOnly("this")
+      void set(Cell b) {
+        this.own = b;
+      }
+    }
+    clearFirst(a);
   }
 
   @SideEffectsOnly("#1")
@@ -328,5 +358,76 @@ public class LocalClassSeonly {
     // :: error: (purity.unknown.sideeffectsonly)
     Inner i = new Inner() {};
     i.increment();
+  }
+
+  // An object of a member class of a local class captures what the local class captures.
+  @SideEffectsOnly("#1")
+  void memberOfCaptureFreeLocalClass(Cell permitted) {
+    class Wrapper {
+      @SideEffectFree
+      Wrapper() {}
+
+      class Child {
+        int count;
+
+        @SideEffectFree
+        Child() {}
+
+        @SideEffectsOnly("this")
+        void increment() {
+          count++;
+        }
+      }
+    }
+    Wrapper w = new Wrapper();
+    Wrapper.Child c = w.new Child();
+    c.increment();
+  }
+
+  @SideEffectsOnly("#1")
+  void memberOfLocalClassUsesUnpermittedEnclosingField(Cell permitted) {
+    class Wrapper {
+      @SideEffectFree
+      Wrapper() {}
+
+      class Child {
+        @SideEffectFree
+        Child() {}
+
+        @SideEffectsOnly("this")
+        void increment() {
+          total++;
+        }
+      }
+    }
+    Wrapper w = new Wrapper();
+    Wrapper.Child c = w.new Child();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    c.increment();
+  }
+
+  interface Identified {
+    @Pure
+    default int id() {
+      return 0;
+    }
+  }
+
+  // `Identified.super` is the new object, not the enclosing instance.
+  @SideEffectsOnly("#1")
+  void interfaceSuperCall(Cell permitted) {
+    class Local implements Identified {
+      int count;
+
+      @SideEffectFree
+      Local() {}
+
+      @SideEffectsOnly("this")
+      void increment() {
+        count += Identified.super.id();
+      }
+    }
+    Local l = new Local();
+    l.increment();
   }
 }

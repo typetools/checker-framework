@@ -234,12 +234,15 @@ public abstract class JavaExpression {
    * the method is not deterministic. That is an assumption that the method returns a part of its
    * receiver, not a guarantee: no annotation distinguishes a side-effect-free method that returns a
    * part of its receiver from one that returns, say, one of its arguments or the value of a static
-   * field. Likewise, an access to a static field contains only itself, unless its stored receiver
-   * is a {@link ClassName}, in which case it also contains that {@link ClassName}. The stored
-   * receiver does not necessarily match how the source code is written: for {@code a.staticField},
-   * {@link #fromTree} stores the receiver {@code a}, so the result contains only itself, whereas
-   * {@link #fromNodeFieldAccess} stores the class that is the type of {@code a}, so the result
-   * contains that class.
+   * field.
+   *
+   * <p>An access to a static field contains every access to the same field, however each is
+   * qualified, and the {@link ClassName} of the class that declares the field. It does not contain
+   * its qualifier unless that is the declaring class: {@code a.staticField} does not contain {@code
+   * a}, and contains {@code C.staticField} and {@code C}, where {@code C} declares {@code
+   * staticField}. So whether two accesses match depends only on the field that they resolve to, not
+   * on the qualifier that is written or that {@link #fromTree} or {@link #fromNodeFieldAccess}
+   * stores.
    *
    * @param provider how to get annotations
    * @param receiver a JavaExpression that might be the receiver of this
