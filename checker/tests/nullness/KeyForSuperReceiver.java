@@ -17,7 +17,9 @@ public class KeyForSuperReceiver extends HashMap<String, Object> {
 
   Object superContainsThisGet(String key) {
     if (super.containsKey(key)) {
-      return this.get(key);
+      // `this.get` returns non-null regardless of its argument, so check the refinement directly.
+      @KeyFor("this") String checkedKey = key;
+      return this.get(checkedKey);
     }
     return "";
   }
