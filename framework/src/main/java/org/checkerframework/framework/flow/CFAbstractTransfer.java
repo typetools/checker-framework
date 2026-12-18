@@ -655,9 +655,10 @@ public abstract class CFAbstractTransfer<
   /**
    * Returns {@code value}, a value of the effectively final local variable {@code variable}, such
    * as its value when it was initialized or when a lambda expression was created, without the facts
-   * that might name a local variable or field that the code in which {@code variable} is declared
-   * assigns (see {@link #variablesAssignedInScope}). Returns null if no informative value remains
-   * (see {@link #valueNotNaming} and {@link #isInformative}).
+   * that might name a local variable or field that the code in which {@code variable} is declared,
+   * or code that encloses it, assigns (see {@link #declaringScopes} and {@link
+   * #variablesAssignedInScope}). Returns null if no informative value remains (see {@link
+   * #valueNotNaming} and {@link #isInformative}).
    *
    * <p>The value is used within a lambda expression or a class that is declared in that code. When
    * the lambda expression or a method of the class runs, the code might have reassigned a variable
@@ -676,18 +677,22 @@ public abstract class CFAbstractTransfer<
    * @param value the value of {@code variable} when it was initialized
    * @param variable an effectively final local variable
    * @return {@code value} without the facts that might name a variable that the code in which
-   *     {@code variable} is declared assigns, or null if no informative value remains
+   *     {@code variable} is declared, or code that encloses it, assigns, or null if no informative
+   *     value remains
    */
   private @Nullable V withoutFactsNamingVariablesAssignedInScope(
       V value, VariableElement variable) {
     if (!analysis.getTypeFactory().getDependentTypesHelper().hasDependentAnnotations()) {
       return value;
     }
-    Tree scope = declaringScope(variable);
-    if (scope == null) {
-      return value;
+    V result = value;
+    for (Tree scope : declaringScopes(variable)) {
+      result = withoutFactsNaming(result, variablesAssignedInScope(scope));
+      if (result == null) {
+        return null;
+      }
     }
-    return withoutFactsNaming(value, variablesAssignedInScope(scope));
+    return result;
   }
 
   /**
@@ -714,33 +719,46 @@ public abstract class CFAbstractTransfer<
 
   /**
    * Returns the body of the method, lambda expression, or initializer in which the local variable
-   * {@code variable} is declared, or null if it cannot be determined.
+   * {@code variable} is declared, followed by the bodies of the methods, lambda expressions, and
+   * initializers that enclose it, innermost first. Returns an empty list if they cannot be
+   * determined.
+   *
+   * <p>The enclosing code, not only the code in which {@code variable} is declared, might assign a
+   * variable before a lambda expression that captures {@code variable} runs. For example, a method
+   * might invoke a lambda expression that declares {@code variable} and creates an inner lambda
+   * expression that captures it, then assign a field, then invoke the inner lambda expression.
    *
    * @param variable a local variable
-   * @return the body of the code in which {@code variable} is declared, or null
+   * @return the bodies of the code in which {@code variable} is declared and of the code that
+   *     encloses it, innermost first
    */
-  private @Nullable Tree declaringScope(VariableElement variable) {
+  private List<Tree> declaringScopes(VariableElement variable) {
     GenericAnnotatedTypeFactory<V, S, T, ? extends CFAbstractAnalysis<V, S, T>> factory =
         analysis.getTypeFactory();
     Tree declaration = factory.declarationFromElement(variable);
     if (declaration == null) {
-      return null;
+      return Collections.emptyList();
     }
+    List<Tree> result = new ArrayList<>();
     TreePath path = factory.getPath(declaration);
     while (path != null) {
       Tree leaf = path.getLeaf();
       TreePath parent = path.getParentPath();
       if (leaf instanceof MethodTree methodTree) {
-        return methodTree.getBody();
+        if (methodTree.getBody() != null) {
+          result.add(methodTree.getBody());
+        }
       } else if (leaf instanceof LambdaExpressionTree lambdaTree) {
-        return lambdaTree.getBody();
-      } else if (parent != null && parent.getLeaf() instanceof ClassTree) {
+        result.add(lambdaTree.getBody());
+      } else if (parent != null
+          && parent.getLeaf() instanceof ClassTree
+          && !(leaf instanceof ClassTree)) {
         // `leaf` is a member of a class, such as an initializer block.
-        return leaf;
+        result.add(leaf);
       }
       path = parent;
     }
-    return null;
+    return result;
   }
 
   /**

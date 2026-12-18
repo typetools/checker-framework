@@ -305,9 +305,10 @@ public class SameLenTransfer extends CFTransfer {
    * Returns {@code value} with each expression that might name {@code variable} removed from its
    * {@code @SameLen} annotation. The remaining sequences still have the same length as one another,
    * because the assignment changes none of them. For example, after {@code a = c}, a value
-   * {@code @SameLen({"a", "b", "d"})} becomes {@code @SameLen({"b", "d"})}. If fewer than two
-   * expressions remain, the result is {@code @SameLenUnknown}, because a {@code @SameLen}
-   * annotation that names one sequence conveys no information.
+   * {@code @SameLen({"a", "b", "d"})} becomes {@code @SameLen({"b", "d"})}. If no expressions
+   * remain, the result is {@code @SameLenUnknown}. A single remaining expression is kept, because
+   * it might name a sequence other than the one whose value this is (this method does not know
+   * which expression the value belongs to).
    */
   @Override
   protected @Nullable CFValue valueNotNaming(
@@ -328,7 +329,7 @@ public class SameLenTransfer extends CFTransfer {
         kept.add(expression);
       }
     }
-    AnnotationMirror result = kept.size() < 2 ? UNKNOWN : atypeFactory.createSameLen(kept);
+    AnnotationMirror result = kept.isEmpty() ? UNKNOWN : atypeFactory.createSameLen(kept);
     return analysis.createSingleAnnotationValue(result, value.getUnderlyingType());
   }
 
