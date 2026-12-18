@@ -1413,14 +1413,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       e = fieldAccess.getReceiver();
     }
-    switch (buckets.size()) {
-      case 0:
-        return Collections.emptyList();
-      case 1:
-        return buckets.get(0);
-      default:
-        return () -> buckets.stream().flatMap(List::stream).iterator();
-    }
+    return switch (buckets.size()) {
+      case 0 -> Collections.emptyList();
+      case 1 -> buckets.get(0);
+      default -> () -> buckets.stream().flatMap(List::stream).iterator();
+    };
   }
 
   /**
