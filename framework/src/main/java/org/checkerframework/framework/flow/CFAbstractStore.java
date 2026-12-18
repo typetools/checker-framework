@@ -1251,9 +1251,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * the field that {@code fieldAccess} accesses, as {@code boxes[holder.arr.length].arr} does.
    *
    * <p>This does not examine other parts of the receiver. For example, in {@code n.next.next = v},
-   * if {@code n.next} is {@code n}, then afterward {@code n.next.next} denotes a different field than
-   * the one that was assigned. Not storing a value for such a common pattern would cause many false
-   * positive warnings.
+   * if {@code n.next} is {@code n}, then afterward {@code n.next.next} denotes a different field
+   * than the one that was assigned. Not storing a value for such a common pattern would cause many
+   * false positive warnings.
    *
    * @param fieldAccess a field access
    * @return true if an array index within the receiver of {@code fieldAccess} accesses the same

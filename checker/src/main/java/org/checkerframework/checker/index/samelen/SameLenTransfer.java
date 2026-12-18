@@ -200,7 +200,8 @@ public class SameLenTransfer extends CFTransfer {
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
     List<String> kept = new ArrayList<>();
     for (String expression :
-        AnnotationUtils.getElementValueArray(anno, atypeFactory.sameLenValueElement, String.class)) {
+        AnnotationUtils.getElementValueArray(
+            anno, atypeFactory.sameLenValueElement, String.class)) {
       if (!dependentTypesHelper.mightName(expression, variable, path)) {
         kept.add(expression);
       }
@@ -225,20 +226,20 @@ public class SameLenTransfer extends CFTransfer {
    * {@code @SameLen("a")} does in {@code b == choose(a = c, b)}: the annotation might have been
    * computed before the reassignment, so the expression would describe the old value of the
    * variable. The annotation's other expressions are kept, as are the facts about expressions that
-   * remain current. For example, in {@code b == (a = c)}, where {@code b} has the type {@code
-   * @SameLen("a")}, the refinement gives {@code b} and {@code c} the same length, but not the old
-   * value of {@code a}.
+   * remain current. For example, in {@code b == (a = c)}, where {@code b} has the type
+   * {@code @SameLen("a")}, the refinement gives {@code b} and {@code c} the same length, but not
+   * the old value of {@code a}.
    *
-   * <p>Likewise, omits an expression of {@code left} or {@code right} that might name a variable that
-   * either operand reassigns, as {@code rows[k]} does in {@code rows[k] == (b = rows[k = m])} and
-   * {@code holder.rows[0]} does in {@code holder.rows[(holder = other).zero()].length == b.length}:
-   * if the expression was evaluated before the reassignment, then afterward it denotes a different
-   * sequence than the one that was compared. This check is conservative: it also omits an
+   * <p>Likewise, omits an expression of {@code left} or {@code right} that might name a variable
+   * that either operand reassigns, as {@code rows[k]} does in {@code rows[k] == (b = rows[k = m])}
+   * and {@code holder.rows[0]} does in {@code holder.rows[(holder = other).zero()].length ==
+   * b.length}: if the expression was evaluated before the reassignment, then afterward it denotes a
+   * different sequence than the one that was compared. This check is conservative: it also omits an
    * expression that was evaluated after the reassignment, because the order of evaluation is not
-   * known. An assignment target is not omitted merely because its own operand assigns it, as
-   * {@code a} in {@code (a = saved) == b}, whose new value is the one that was compared; but it is
-   * omitted if its operand might reassign a variable that determines which element it denotes, as
-   * {@code k} does in {@code (rows[k] = ((k = 1) == 1 ? saved : saved)) == saved} (see {@link
+   * known. An assignment target is not omitted merely because its own operand assigns it, as {@code
+   * a} in {@code (a = saved) == b}, whose new value is the one that was compared; but it is omitted
+   * if its operand might reassign a variable that determines which element it denotes, as {@code k}
+   * does in {@code (rows[k] = ((k = 1) == 1 ? saved : saved)) == saved} (see {@link
    * #mightChangeAssignedTarget}). Expressions that cannot appear in a {@code @SameLen} annotation,
    * such as array creations, are not checked.
    *
@@ -312,7 +313,8 @@ public class SameLenTransfer extends CFTransfer {
     }
     List<String> kept = new ArrayList<>();
     for (String expr :
-        AnnotationUtils.getElementValueArray(anno, atypeFactory.sameLenValueElement, String.class)) {
+        AnnotationUtils.getElementValueArray(
+            anno, atypeFactory.sameLenValueElement, String.class)) {
       if (!dependentTypesHelper.mightNameVariableAssignedIn(expr, operands)) {
         kept.add(expr);
       }

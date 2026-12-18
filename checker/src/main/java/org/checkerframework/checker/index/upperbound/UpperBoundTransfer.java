@@ -718,10 +718,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (dependentTypesHelper.mightNameVariableAssignedIn(
         List.of(leftAnno, rightAnno), firstNode, secondNode)) {
       UnaryOperator<UBQualifier> withoutStaleFacts =
-          withoutFactsNaming(
-              expression ->
-                  dependentTypesHelper.mightNameVariableAssignedIn(
-                      expression, firstNode, secondNode));
+          withoutFactsNaming(expression ->
+              dependentTypesHelper.mightNameVariableAssignedIn(expression, firstNode, secondNode));
       UpperBoundChecker ubChecker = (UpperBoundChecker) atypeFactory.getChecker();
       leftAnno =
           atypeFactory.convertUBQualifierToAnnotation(

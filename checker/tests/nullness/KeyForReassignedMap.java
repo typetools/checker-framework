@@ -189,8 +189,7 @@ public class KeyForReassignedMap {
 
   // The comparison reads `x` before the right operand reassigns it, so the equality must not give
   // the new value of `x` the type of the right operand.
-  void comparisonReassignsDestination(
-      Map<String, Object> m, @KeyFor("#1") String key, String x) {
+  void comparisonReassignsDestination(Map<String, Object> m, @KeyFor("#1") String key, String x) {
     if (x == pick(m, key, x = "missing")) {
       // :: error: [dereference.of.nullable]
       m.get(x).toString();

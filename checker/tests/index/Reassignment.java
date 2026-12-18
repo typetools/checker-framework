@@ -1218,8 +1218,7 @@ public class Reassignment {
     }
   }
 
-  @org.checkerframework.checker.index.qual.PolyIndex int same(
-      @org.checkerframework.checker.index.qual.PolyIndex int x, int unused) {
+  @org.checkerframework.checker.index.qual.PolyIndex int same(@org.checkerframework.checker.index.qual.PolyIndex int x, int unused) {
     return x;
   }
 
