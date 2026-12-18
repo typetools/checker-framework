@@ -1382,6 +1382,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * quadratic number of checks in a method that has many stores. For any other {@code objectExpr},
    * this returns all of {@code stores}.
    *
+   * <p>The result is a view of the lists in {@code storesByField}, not a copy, so a caller that
+   * stops at the first matching store does not pay for copying the rest.
+   *
    * @param stores stores
    * @param storesByField the stores in {@code stores} whose targets are field accesses, indexed by
    *     field, as computed by {@link #storesByField}
@@ -1389,14 +1392,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @return the stores in {@code stores} that might change which object {@code objectExpr} denotes
    *     or its value
    */
-  private static List<Store> candidateStores(
+  private static Iterable<Store> candidateStores(
       List<Store> stores,
       Map<VariableElement, List<Store>> storesByField,
       JavaExpression objectExpr) {
     if (!isFieldChain(objectExpr)) {
       return stores;
     }
-    List<Store> result = new ArrayList<>(0);
+    // The chain is short, so this list of buckets is small.
+    List<List<Store>> buckets = new ArrayList<>(2);
     Set<VariableElement> fields = new HashSet<>(2);
     JavaExpression e = objectExpr;
     while (e instanceof FieldAccess fieldAccess) {
@@ -1404,12 +1408,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (fields.add(field)) {
         List<Store> fieldStores = storesByField.get(field);
         if (fieldStores != null) {
-          result.addAll(fieldStores);
+          buckets.add(fieldStores);
         }
       }
       e = fieldAccess.getReceiver();
     }
-    return result;
+    switch (buckets.size()) {
+      case 0:
+        return Collections.emptyList();
+      case 1:
+        return buckets.get(0);
+      default:
+        return () -> buckets.stream().flatMap(List::stream).iterator();
+    }
   }
 
   /**
@@ -2096,7 +2107,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // can change the value of an index too.
       // A plain field chain, such as `this.index`, is changed only by a store to one of its fields,
       // not by an array-element store; see `candidateStores`.
-      for (List<Store> stores :
+      for (Iterable<Store> stores :
           List.of(
               candidateStores(nonFreshAssignmentTargets, nonFreshStoresByField, indexPart),
               candidateStores(newAssignmentTargets, newStoresByField, indexPart),
