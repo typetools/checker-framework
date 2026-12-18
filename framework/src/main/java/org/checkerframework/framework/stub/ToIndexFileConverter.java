@@ -57,6 +57,7 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -209,8 +210,16 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       compilationUnitsByPackage = new HashMap<>();
 
   /**
+   * The element types of all declaration contexts: those to which an annotation interface that has
+   * no {@code @Target} meta-annotation is applicable (JLS 9.6.4.1).
+   */
+  private static final List<ElementType> DECLARATION_CONTEXTS =
+      Collections.unmodifiableList(
+          new ArrayList<>(EnumSet.complementOf(EnumSet.of(ElementType.TYPE_USE))));
+
+  /**
    * A cache for {@link #getTargets}. Maps the binary name of an annotation interface to the element
-   * types in its {@code @Target} meta-annotation, or to null if they cannot be determined.
+   * types to which it is applicable, or to null if they cannot be determined.
    */
   private final Map<@BinaryName String, @Nullable List<ElementType>> getTargetsCache =
       new HashMap<>();
@@ -927,8 +936,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param decl the scene element for the member
    * @param type the type of the record component
    * @param typeElem the scene element for the member's type
-   * @param keepUnknown if true, an annotation whose {@code @Target} cannot be determined is
-   *     recorded as a declaration annotation of the member; if false, it is omitted
+   * @param keepUnknown if true, an annotation whose annotation interface cannot be loaded, so that
+   *     its {@code @Target} cannot be determined, is recorded as a declaration annotation of the
+   *     member; if false, it is omitted
    */
   private void visitRecordComponentAnnotations(
       List<AnnotationExpr> exprs,
@@ -977,13 +987,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * Returns the element types in the {@code @Target} meta-annotation of the annotation interface
-   * that an annotation instantiates.
+   * Returns the element types to which the annotation interface that an annotation instantiates is
+   * applicable: those in its {@code @Target} meta-annotation, or, if it has no {@code @Target}, all
+   * declaration contexts (JLS 9.6.4.1).
    *
    * @param expr an annotation
-   * @return the element types in the {@code @Target} meta-annotation of {@code expr}'s annotation
-   *     interface, or null if that interface cannot be loaded or has no {@code @Target}, or if
-   *     {@code expr}'s name denotes a type parameter
+   * @return the element types to which {@code expr}'s annotation interface is applicable, or null
+   *     if that interface cannot be loaded or if {@code expr}'s name denotes a type parameter
    */
   private @Nullable List<ElementType> getTargets(AnnotationExpr expr) {
     @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameAsString
@@ -1002,8 +1012,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return getTargetsCache.get(binaryName);
     }
     Class<?> annoClass = loadClass(binaryName);
-    Target target = annoClass == null ? null : annoClass.getAnnotation(Target.class);
-    List<ElementType> result = target == null ? null : Arrays.asList(target.value());
+    List<ElementType> result;
+    if (annoClass == null) {
+      result = null;
+    } else {
+      Target target = annoClass.getAnnotation(Target.class);
+      result = target == null ? DECLARATION_CONTEXTS : Arrays.asList(target.value());
+    }
     getTargetsCache.put(binaryName, result);
     return result;
   }

@@ -347,6 +347,35 @@ public class ToIndexFileConverterTest {
         constructor.parameters.get(1).lookup("Deprecated"));
   }
 
+  /** An annotation interface that has no {@code @Target} meta-annotation. */
+  public @interface NoTarget {}
+
+  /**
+   * An annotation of a record component whose annotation interface has no {@code @Target} is
+   * applicable in all declaration contexts, so it propagates to the backing field, the implicitly
+   * declared accessor, and the implicitly declared canonical constructor's parameter, but not to
+   * their types.
+   */
+  @Test
+  public void testRecordComponentNoTarget() throws Exception {
+    // The binary name of the annotation interface, so that the converter can load it.
+    String nt = "org.checkerframework.framework.stub." + "ToIndexFileConverterTest$NoTarget";
+    AClass clazz = classOfStub("package p;", "record C(@" + nt + " int x) {", "}");
+    AField field = clazz.fields.get("x");
+    Assert.assertNotNull("@NoTarget was not recorded on the field", field.lookup(nt));
+    Assert.assertNull("@NoTarget was recorded on the field's type", field.type.lookup(nt));
+    AMethod accessor = clazz.methods.get("x()I");
+    Assert.assertNotNull("no scene element for the accessor x()", accessor);
+    Assert.assertNotNull("@NoTarget was not recorded on the accessor", accessor.lookup(nt));
+    Assert.assertNull(
+        "@NoTarget was recorded on the accessor's return type", accessor.returnType.lookup(nt));
+    AMethod constructor = clazz.methods.get("<init>(I)V");
+    Assert.assertNotNull("no scene element for the canonical constructor", constructor);
+    AField param = constructor.parameters.get(0);
+    Assert.assertNotNull("@NoTarget was not recorded on the parameter", param.lookup(nt));
+    Assert.assertNull("@NoTarget was recorded on the parameter's type", param.type.lookup(nt));
+  }
+
   /**
    * The annotations of a record component do not propagate to an explicit canonical constructor.
    */
