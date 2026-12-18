@@ -477,6 +477,15 @@ public class AssignmentInComparison {
     }
   }
 
+  // The right operand assigns row 1 of `a`, and the left operand reads row `0 + 0`, which is a
+  // constant expression whose value is 0.
+  void rowAssignmentReadAtNestedConstantExpression(
+      @Nullable Object[][] a, @Nullable Object[] replacement) {
+    if (a[0 + 0][0] == nonNull(a[1] = replacement)) {
+      a[0 + 0][0].toString();
+    }
+  }
+
   void distinctConstantIndexAssignmentInRightOperand(@Nullable Object[] a, Object value) {
     // The right operand assigns `a[1]`, which is a different element than `a[0]`.
     if (a[0] == (a[1] = value)) {

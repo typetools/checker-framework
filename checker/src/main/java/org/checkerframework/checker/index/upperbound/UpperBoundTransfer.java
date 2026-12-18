@@ -299,9 +299,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * type the Upper Bound Checker does not take from an unrounded value (see {@link
    * #isUnroundedFloat}) nor an exact conversion to {@code float} (see {@link
    * #isExactConversionToFloat}). For example, returns true for {@code (double) (float) n} for an
-   * {@code int} {@code n}, but false for the widening to {@code double} of a {@code float} variable.
-   * Returns false if there is no such {@code float} value, as for {@code d} or {@code (double) i}
-   * for a {@code double} {@code d} and an {@code int} {@code i}.
+   * {@code int} {@code n}, but false for the widening to {@code double} of a {@code float}
+   * variable. Returns false if there is no such {@code float} value, as for {@code d} or {@code
+   * (double) i} for a {@code double} {@code d} and an {@code int} {@code i}.
    *
    * <p>Also looks through the arms of a conditional expression, and returns true if it returns true
    * for either arm. The Upper Bound Checker gives a conditional expression the least upper bound of
@@ -923,9 +923,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * {@code Double}s, but returns true for {@code (f = i) == a.length}, for {@code (f = i) <=
    * a.length}, for {@code d == (double) l}, and for {@code x == (b ? n : bounded)} where {@code x}
    * and {@code bounded} are {@code float}s and {@code n} is an {@code int}, because the conditional
-   * expression rounds {@code n} but might have its bound.
-   * (The operands of a numerical comparison such as {@code <=} are primitive, because the control
-   * flow graph unboxes them.)
+   * expression rounds {@code n} but might have its bound. (The operands of a numerical comparison
+   * such as {@code <=} are primitive, because the control flow graph unboxes them.)
    *
    * @param left the left operand of a comparison
    * @param right the right operand of the comparison
