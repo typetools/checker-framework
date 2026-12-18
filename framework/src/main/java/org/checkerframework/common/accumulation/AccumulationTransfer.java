@@ -249,9 +249,9 @@ public class AccumulationTransfer
    *
    * <p>This method does not accumulate values into a receiver whose value an argument might change,
    * for example by invoking a method that assigns a field (see {@link #mightBeReplacedByArgument}):
-   * the declared return type describes the original receiver. Like {@link #accumulate} and like
-   * the processing of a postcondition about {@code this}, this method assumes that the invoked
-   * method itself does not change the value of its receiver expression; see {@link
+   * the declared return type describes the original receiver. Like {@link #accumulate} and like the
+   * processing of a postcondition about {@code this}, this method assumes that the invoked method
+   * itself does not change the value of its receiver expression; see {@link
    * #mightHaveBeenReassigned}.
    *
    * <p>This method does not modify the exceptional stores of {@code result}, because the declared
