@@ -584,8 +584,8 @@ public abstract class JavaExpression {
    * Returns true if {@code tree} is the {@code this} or {@code super} of {@code callerClass}, such
    * as {@code this}, {@code super}, or {@code C.this} where {@code C} is {@code callerClass}, or a
    * reference cast of one of them, rather than the {@code this} of a class that encloses {@code
-   * callerClass}, such as {@code Outer.this}. See {@link #isCallersOwnReceiver} for why the test
-   * is lexical.
+   * callerClass}, such as {@code Outer.this}. See {@link #isCallersOwnReceiver} for why the test is
+   * lexical.
    *
    * @param tree an expression tree
    * @param callerClass the innermost class that encloses {@code tree}, or null if it is unknown
