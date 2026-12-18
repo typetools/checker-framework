@@ -386,8 +386,8 @@ public class Typing extends TypeConstraint {
    * <p>If array subtyping is invariant (see {@link TypeHierarchy#hasInvariantArrayComponents}), the
    * component types of the two arrays must be equal in the qualifier hierarchy, not merely
    * subtypes. The subtype constraint between the component types relates their qualifiers in one
-   * direction, so this method also adds qualifier constraints and qualifier bounds that relate them
-   * in the other direction; see {@link #addInvariantQualifierConstraints}.
+   * direction, so this method also adds qualifier bounds that relate them in the other direction;
+   * see {@link #addInvariantQualifierBounds}.
    *
    * @param context an inference context
    * @return the result of reducing the constraint
@@ -404,24 +404,19 @@ public class Typing extends TypeConstraint {
       assert sComponentType != null : "@AssumeAssertion(nullness): msArrayType is an array type";
       AbstractType tComponentType = T.getComponentType();
       assert tComponentType != null : "@AssumeAssertion(nullness): T is an array type";
-      Typing componentSubtype = new Typing(this, sComponentType, tComponentType, Kind.SUBTYPE);
-      if (!context.typeFactory.getTypeHierarchy().hasInvariantArrayComponents()) {
-        return componentSubtype;
+      if (context.typeFactory.getTypeHierarchy().hasInvariantArrayComponents()) {
+        addInvariantQualifierBounds(sComponentType, tComponentType, context);
       }
-      ConstraintSet constraintSet = new ConstraintSet();
-      constraintSet.add(componentSubtype);
-      addInvariantQualifierConstraints(constraintSet, sComponentType, tComponentType, context);
-      return constraintSet;
+      return new Typing(this, sComponentType, tComponentType, Kind.SUBTYPE);
     }
   }
 
   /**
-   * Adds qualifier bounds and qualifier constraints that require the qualifiers of {@code sup} to
-   * be subtypes of those of {@code sub}, where {@code sub} and {@code sup} are the component types
-   * of two arrays. If both are parameterized types, also does so for the upper bounds of each pair
-   * of corresponding type arguments that are wildcards. Together with the subtype constraint {@code
-   * sub <: sup}, which relates the qualifiers in the other direction, this requires the qualifiers
-   * to be equal.
+   * Adds qualifier bounds that require the qualifiers of {@code sup} to be subtypes of those of
+   * {@code sub}, where {@code sub} and {@code sup} are the component types of two arrays. If both
+   * are parameterized types, also does so for the upper bounds of each pair of corresponding type
+   * arguments that are wildcards. Together with the subtype constraint {@code sub <: sup}, which
+   * relates the qualifiers in the other direction, this requires the qualifiers to be equal.
    *
    * <p>This method adds nothing for the other parts of the component types:
    *
@@ -434,14 +429,13 @@ public class Typing extends TypeConstraint {
    *       upper bounds of wildcards, when it compares two types for equality.
    * </ul>
    *
-   * @param set the constraint set to add to
    * @param sub a type whose Java type is a subtype of that of {@code sup}
    * @param sup a type whose Java type is a supertype of that of {@code sub}
    * @param context the context
    */
-  private static void addInvariantQualifierConstraints(
-      ConstraintSet set, AbstractType sub, AbstractType sup, Java8InferenceContext context) {
-    addReverseQualifierConstraints(set, sub, sup, Collections.emptySet(), context);
+  private static void addInvariantQualifierBounds(
+      AbstractType sub, AbstractType sup, Java8InferenceContext context) {
+    addReverseQualifierBounds(sub, sup, Collections.emptySet(), context);
 
     if (sub.ignoreAnnotations
         || sup.ignoreAnnotations
@@ -477,8 +471,7 @@ public class Typing extends TypeConstraint {
           && supArg.getTypeKind() == TypeKind.WILDCARD
           && !subArg.isLowerBoundedWildcard()
           && !supArg.isLowerBoundedWildcard()) {
-        addReverseQualifierConstraints(
-            set,
+        addReverseQualifierBounds(
             subArg.getWildcardUpperBound(),
             supArg.getWildcardUpperBound(),
             AbstractQualifier.removeUnsolvedPolymorphic(typeParameterBounds.get(i).getQualifiers()),
@@ -488,24 +481,20 @@ public class Typing extends TypeConstraint {
   }
 
   /**
-   * Adds qualifier bounds and qualifier constraints that require the primary qualifiers of {@code
-   * sup} to be subtypes of those of {@code sub}:
+   * Adds qualifier bounds that require the primary qualifiers of {@code sup} to be subtypes of
+   * those of {@code sub}:
    *
    * <ul>
    *   <li>If {@code sub} is a use of a variable, adds the qualifiers of {@code sup} to the variable
    *       as a lower qualifier bound.
    *   <li>If {@code sup} is a use of a variable, adds the qualifiers of {@code sub} to the variable
    *       as an upper qualifier bound.
-   *   <li>If neither is a use of a variable, adds to {@code set} a {@link Kind#QUALIFIER_SUBTYPE}
-   *       constraint between each two qualifiers in the same hierarchy of which at least one is a
-   *       {@link QualifierVar}.
    * </ul>
    *
-   * A qualifier bound is added only if the use has no primary annotation (see {@link
+   * This method adds a qualifier bound only if the use has no primary annotation (see {@link
    * UseOfVariable#addQualifierBound}). This method adds nothing if {@code sub} or {@code sup}
    * ignores annotations.
    *
-   * @param set the constraint set to add to
    * @param sub a type whose Java type is a subtype of that of {@code sup}
    * @param sup a type whose Java type is a supertype of that of {@code sub}
    * @param declaredBound if {@code sub} and {@code sup} are the upper bounds of two wildcards, the
@@ -514,8 +503,7 @@ public class Typing extends TypeConstraint {
    *     the empty set
    * @param context the context
    */
-  private static void addReverseQualifierConstraints(
-      ConstraintSet set,
+  private static void addReverseQualifierBounds(
       AbstractType sub,
       AbstractType sup,
       Set<? extends AbstractQualifier> declaredBound,
@@ -523,6 +511,12 @@ public class Typing extends TypeConstraint {
     // This method relates qualifiers rather than adding the constraint `sup <: sub`, because that
     // constraint reduces to false when the Java type of `sup` is a strict supertype of that of
     // `sub`, as `Number` is of `Integer`.
+
+    // This method relates no two qualifiers directly.  A concrete qualifier does not depend on the
+    // type arguments that inference chooses, and the type-checker reports a mismatch between two
+    // concrete qualifiers with a more informative message than inference could; see
+    // Expression#reduceProperType.  The type-checker resolves a polymorphic qualifier itself (see
+    // QualifierPolymorphism), so a constraint on a QualifierVar would not change the result.
 
     // TODO: A use of a variable without a primary annotation, and a type variable without a
     // primary annotation, have no qualifiers.  If one of the two types is such a use and the other
@@ -557,21 +551,6 @@ public class Typing extends TypeConstraint {
           .addQualifierBound(
               BoundKind.UPPER,
               removeIfDeclaredBoundIsNotTop(subQualifiers, declaredBound, context));
-    }
-    if (sub.isUseOfVariable() || sup.isUseOfVariable()) {
-      return;
-    }
-    // Do not relate two concrete qualifiers.  Whether they match does not depend on the type
-    // arguments that are inferred.  The type-checker compares them and issues a more informative
-    // error message than inference could; see Expression#reduceProperType.
-    for (AbstractQualifier supQualifier : supQualifiers) {
-      for (AbstractQualifier subQualifier : subQualifiers) {
-        if ((supQualifier instanceof QualifierVar || subQualifier instanceof QualifierVar)
-            && supQualifier.sameHierarchy(subQualifier)
-            && !supQualifier.equals(subQualifier)) {
-          set.add(new QualifierTyping(supQualifier, subQualifier, Kind.QUALIFIER_SUBTYPE));
-        }
-      }
     }
   }
 
