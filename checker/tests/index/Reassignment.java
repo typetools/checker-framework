@@ -1253,4 +1253,67 @@ public class Reassignment {
       File.separator.charAt(i);
     }
   }
+
+  static class Select {}
+
+  static class Picker {
+    @org.checkerframework.dataflow.qual.Pure
+    @IntRange(from = 0, to = 0) int Select() {
+      return 0;
+    }
+  }
+
+  // The local variable `Reassignment` obscures the class `Reassignment`, so
+  // `Reassignment.Select()` is a call of a method of the local variable, not a use of the class
+  // `Reassignment.Select`.  Reassigning the local variable must discard the refined type of `n`.
+  void localNamedLikeClassWithMethodCall(
+      int @MinLen(1) [][] rows, Picker Reassignment, Picker other, int n) {
+    if (n >= 0 && n < rows[Reassignment.Select()].length) {
+      Reassignment = other;
+      // :: error: [array.access.unsafe.high.range]
+      rows[Reassignment.Select()][n] = 0;
+    }
+  }
+
+  // The method writes the field `h.arr` after the outer lambda expression creates the inner one
+  // and before the inner one runs, so the inner lambda body must not use the refined type of `j`.
+  void methodWritesFieldBetweenNestedLambdas(Holder h, int i) {
+    java.util.function.Supplier<Runnable> outer =
+        () -> {
+          if (i >= 0 && i < h.arr.length) {
+            final int j = i;
+            return () -> {
+              // :: error: [array.access.unsafe.high.range]
+              h.arr[j] = 1;
+            };
+          }
+          return () -> {};
+        };
+    Runnable inner = outer.get();
+    h.arr = new int[0];
+    inner.run();
+  }
+
+  // The refined type of `j` names `h.f`, where `h` is a `HolderA`.  At the write of `a.f`, the
+  // name `h` denotes a different local variable, a `HolderB`.  The write must still discard the
+  // refined type of `j`.
+  void laterBlockReusesLocalName(HolderA a, HolderB b, int i) {
+    Runnable r = () -> {};
+    {
+      final HolderA h = a;
+      if (i >= 0 && i < h.f.length) {
+        final int j = i;
+        r =
+            () -> {
+              // :: error: [array.access.unsafe.high.range]
+              h.f[j] = 1;
+            };
+      }
+    }
+    {
+      HolderB h = b;
+      a.f = new int[0];
+    }
+    r.run();
+  }
 }
