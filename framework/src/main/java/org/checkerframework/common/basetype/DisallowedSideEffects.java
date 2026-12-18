@@ -439,6 +439,25 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
+   * Reports {@code purity.unknown.sideeffectsonly} for a callee's {@link SideEffectsOnly}
+   * expression that contains {@code super}, at a call whose receiver is an enclosing instance, such
+   * as {@code Outer.this}.
+   *
+   * <p>No expression at the call site denotes the callee's {@code super.m()} or {@code super.f}.
+   * Rewriting it to {@code this.m()} or {@code this.f}, which is possible if {@code m} cannot be
+   * overridden or if {@code f} is not hidden, does not help: substituting the receiver would yield
+   * a {@link ThisReference}, which does not record which class's {@code this} it is, so the result
+   * would be indistinguishable from the caller's own {@code this.m()} or {@code this.f}.
+   *
+   * @param node the call site
+   * @param invokedElem the invoked method
+   */
+  private void reportSuperOfEnclosingInstance(Tree node, ExecutableElement invokedElem) {
+    checker.reportErrorOnce(
+        node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
+  }
+
+  /**
    * Returns the innermost class that encloses the current path, or null if there is none.
    *
    * @return the innermost class that encloses the current path, or null
@@ -550,8 +569,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     TypeMirror callerClass = callerClass();
     boolean receiverIsCallersOwn =
         JavaExpression.isCallersOwnReceiver(node, callerClass, checker.getTypeUtils());
-    if (!receiverIsCallersOwn
-        && (receiver instanceof ThisReference || receiver instanceof SuperReference)) {
+    boolean receiverIsEnclosingInstance =
+        !receiverIsCallersOwn
+            && (receiver instanceof ThisReference || receiver instanceof SuperReference);
+    if (receiverIsEnclosingInstance) {
       // The receiver is the `this` of an enclosing class, such as `Outer.this`.  A `ThisReference`
       // does not record which class's `this` it is, so it would be indistinguishable from the
       // caller's own `this`, and it cannot stand for what it reaches.
@@ -577,6 +598,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // callee modifies.  The error above informs the user; report no further side effect for
           // this call, because none can be determined.
           return Collections.emptyList();
+        }
+        if (receiverIsEnclosingInstance && atDeclaration.containsOfClass(SuperReference.class)) {
+          reportSuperOfEnclosingInstance(node, invokedElem);
+          continue;
         }
         atDeclaration =
             normalizeCalleeSideEffectsOnlyExpression(
@@ -854,10 +879,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // The receiver, for `normalizeCalleeSideEffectsOnlyExpression`, as in
     // `calleeSideEffectedExpressions`.
     JavaExpression normalizationReceiver = receiver;
-    if (receiver == null
-        || isFreshlyAllocated(receiver)
-        || (!receiverIsCallersOwn
-            && (receiver instanceof ThisReference || receiver instanceof SuperReference))) {
+    boolean receiverIsEnclosingInstance =
+        !receiverIsCallersOwn
+            && (receiver instanceof ThisReference || receiver instanceof SuperReference);
+    if (receiver == null || isFreshlyAllocated(receiver) || receiverIsEnclosingInstance) {
       // A receiver that is the `this` of an enclosing class, such as `Outer.this`, is
       // indistinguishable from the caller's own `this`, so it cannot stand for what it reaches.
       normalizationReceiver = null;
@@ -879,6 +904,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               exprString,
               ElementUtils.getSimpleDescription(invokedElem));
           return;
+        }
+        if (receiverIsEnclosingInstance && atDeclaration.containsOfClass(SuperReference.class)) {
+          reportSuperOfEnclosingInstance(node, invokedElem);
+          continue;
         }
         atDeclaration =
             normalizeCalleeSideEffectsOnlyExpression(
