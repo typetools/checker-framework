@@ -5403,21 +5403,21 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * qualifier in some hierarchy, such as {@code @Nullable T}, constrains every part of the ground
    * type argument except its primary qualifier in that hierarchy, which substitution replaces
    * there. An occurrence such as {@code @Initialized T} under the Nullness Checker still constrains
-   * the primary qualifier in the nullness hierarchy. In each hierarchy, the primary qualifier of the
-   * result comes from the parts that constrain it, combined in the same way. If no part constrains
-   * the primary qualifier in some hierarchy, then the result has the effective qualifier of {@code
-   * lowerBound} in that hierarchy as its primary qualifier if it is a declared or array type, whose
-   * nested qualifiers the parts constrain, and otherwise the result is null.
+   * the primary qualifier in the nullness hierarchy. In each hierarchy, the primary qualifier of
+   * the result comes from the parts that constrain it, combined in the same way. If no part
+   * constrains the primary qualifier in some hierarchy, then the result has the effective qualifier
+   * of {@code lowerBound} in that hierarchy as its primary qualifier if it is a declared or array
+   * type, whose nested qualifiers the parts constrain, and otherwise the result is null.
    *
    * <p>TODO: The least upper bound of the parts at contravariant positions could include {@code
-   * lowerBound}, which is also a lower bound of the ground type argument, so that fewer lambdas
-   * are incompatible with their ground target type. For example, for target {@code Sink<? super
+   * lowerBound}, which is also a lower bound of the ground type argument, so that fewer lambdas are
+   * incompatible with their ground target type. For example, for target {@code Sink<? super
    * Duo<@Nullable String, String>>}, where {@code Sink<T>} declares {@code void take(List<? super
    * T> xs)} and {@code Duo} is covariant in both type arguments, the lambda parameter type {@code
    * List<? super Duo<String, @Nullable String>>} leads to the ground type argument {@code
    * Duo<String, @Nullable String>}, which is not a supertype of {@code lowerBound}; then the lower
-   * bound is used, which the lambda parameter does not accept. {@code Duo<@Nullable String,
-   * @Nullable String>} satisfies both constraints.
+   * bound is used, which the lambda parameter does not accept. {@code Duo<@Nullable
+   * String, @Nullable String>} satisfies both constraints.
    *
    * <p>{@link #makeGroundTargetType} calls this method once for each type variable, so the caller
    * computes {@code functionalParamTypes} and {@code lambdaParamTypes} once and passes them to
@@ -5760,9 +5760,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * invariant ({@code -AinvariantArrays}). The enclosing type of an inner type, such as {@code
    * Outer<T>} in {@code Outer<T>.Inner}, has the variance of the type itself.
    *
-   * <p>An occurrence of {@code typeVariable} that has a primary qualifier in some hierarchy, such as
-   * {@code @Nullable T} in {@code List<@Nullable T>}, does not constrain the primary qualifier of
-   * the ground type argument in that hierarchy, because substitution replaces the ground type
+   * <p>An occurrence of {@code typeVariable} that has a primary qualifier in some hierarchy, such
+   * as {@code @Nullable T} in {@code List<@Nullable T>}, does not constrain the primary qualifier
+   * of the ground type argument in that hierarchy, because substitution replaces the ground type
    * argument's primary qualifier there. It still constrains the rest of the ground type argument,
    * such as the qualifier on {@code String} in {@code View<@Nullable String>}, and its primary
    * qualifiers in the other hierarchies. This method adds the corresponding part to {@code parts}
@@ -6566,10 +6566,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * of the wildcard of {@code shape} is adapted to that of {@code source}; if it is a {@code super}
    * wildcard whose {@code super} bound is the same Java type as that of the wildcard of {@code
    * shape}, then the wildcard of {@code shape} gets the {@code super} bound of {@code source},
-   * qualifiers included. If {@code source} is an
-   * array type and {@code shape} is a declared type, such as {@code Serializable}, then {@code
-   * shape} gets the primary qualifiers of {@code source}. Other positions keep the qualifiers of
-   * {@code shape}, if any.
+   * qualifiers included. If {@code source} is an array type and {@code shape} is a declared type,
+   * such as {@code Serializable}, then {@code shape} gets the primary qualifiers of {@code source}.
+   * Other positions keep the qualifiers of {@code shape}, if any.
    *
    * @param shape an annotated type whose Java type is a supertype of that of {@code source}; is
    *     side-effected
