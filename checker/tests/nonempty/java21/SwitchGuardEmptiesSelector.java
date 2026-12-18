@@ -179,14 +179,12 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
-  String text = "";
-
-  void stringCompoundAssignmentInGuard(List<String> xs, ClearingMarker marker) {
+  void stringConcatenationInGuard(List<String> xs, ClearingMarker marker) {
     if (xs.isEmpty()) {
       return;
     }
     switch (xs) {
-      case List<String> first when (text += marker) == null -> {}
+      case List<String> first when ("" + marker) == null -> {}
       case List<String> last -> {
         // :: error: (argument)
         requireNonEmpty(last);
@@ -490,12 +488,17 @@ public class SwitchGuardEmptiesSelector {
 
   int count;
 
+  @SideEffectsOnly("this.count")
+  int incrementCount() {
+    return ++count;
+  }
+
   void unrelatedSideEffectLastCase(List<String> xs) {
     if (xs.isEmpty()) {
       return;
     }
     switch (xs) {
-      case List<String> first when ++count == 0 -> {}
+      case List<String> first when incrementCount() == 0 -> {}
       case List<String> last -> {
         requireNonEmpty(xs);
         requireNonEmpty(last);
@@ -509,7 +512,7 @@ public class SwitchGuardEmptiesSelector {
     }
     List<String> out;
     switch (out = xs) {
-      case List<String> first when ++count == 0 -> {}
+      case List<String> first when incrementCount() == 0 -> {}
       case List<String> last -> {
         requireNonEmpty(out);
         requireNonEmpty(last);
