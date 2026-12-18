@@ -1552,12 +1552,20 @@ public abstract class CFAbstractTransfer<
   /**
    * If the method call {@code n} is in a case label or a guard of a switch, and it might change the
    * value of one part of the switch selector expression, then removes the refinements of all the
-   * parts from {@code store}. The parts of an assignment selector, such as {@code saved} and {@code
-   * xs} in {@code switch (saved = xs)}, are aliases (see {@link #splitAssignments}). The store does
-   * not know that, so after a call to a method that is annotated as {@code @SideEffectsOnly("#1")},
-   * such as {@code clearOnly(saved)}, it keeps the refinement of {@code xs}, which is stale. A
-   * later case's binding variable must not receive that stale refinement (see {@link
-   * #computeMatchedValue}).
+   * stable parts (see {@link #isStableSelectorPart}) from {@code store}. The parts of an assignment
+   * selector, such as {@code saved} and {@code xs} in {@code switch (saved = xs)}, are aliases (see
+   * {@link #splitAssignments}). The store does not know that, so after a call to a method that is
+   * annotated as {@code @SideEffectsOnly("#1")}, such as {@code clearOnly(saved)}, it keeps the
+   * refinement of {@code xs}, which is stale. A later case's binding variable must not receive that
+   * stale refinement (see {@link #computeMatchedValue}).
+   *
+   * <p>This method leaves the refinement of a part that is not stable, such as a field, unless the
+   * call might change it (in which case {@link CFAbstractStore#updateForMethodCall} already removed
+   * it). Code that ran earlier, such as a guard of an earlier case, might have reassigned such a
+   * part, so it might no longer alias the other parts, and its refinement might be fresh. The call
+   * is in a case label or a guard and might have side effects, so every later case regards such a
+   * part as not denoting the value that the switch tests (see {@link
+   * #selectorPartDenotesSwitchValue}), and its refinement cannot refine a binding variable.
    *
    * <p>This method does nothing unless side effects unrefine aliases (see {@link
    * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}). It must be called after {@link
@@ -1568,7 +1576,8 @@ public abstract class CFAbstractTransfer<
    *
    * @param n a method call
    * @param store the store after {@code n}, which this method side-effects
-   * @return for each switch whose selector parts this method unrefined, the list of those parts
+   * @return for each switch whose selector parts this method unrefined, the list of those parts,
+   *     which are stable
    */
   private List<List<JavaExpression>> unrefineSwitchSelectorAliases(
       MethodInvocationNode n, S store) {
@@ -1633,20 +1642,40 @@ public abstract class CFAbstractTransfer<
         }
       }
       if (parts.stream().anyMatch(part -> store.isSideEffectedByMethodCall(n, part))) {
+        List<JavaExpression> stableParts = new ArrayList<>(parts.size());
         for (JavaExpression part : parts) {
-          store.clearValue(part);
+          if (isStableSelectorPart(part)) {
+            store.clearValue(part);
+            stableParts.add(part);
+          }
         }
-        result.add(parts);
+        result.add(stableParts);
       }
     }
     return result;
   }
 
   /**
+   * Returns true if {@code part}, a part of a switch selector expression (see {@link
+   * #splitAssignments}), still aliases the other stable parts after code in a case label or a
+   * guard, and the store can hold a refinement of it. A local variable is stable, but a field or a
+   * method call is not: code might reassign a field, and a method call might read mutable state
+   * that code changed. This is consistent with {@link #selectorPartDenotesSwitchValue}.
+   *
+   * @param part a part of a switch selector expression
+   * @return true if {@code part} is stable
+   */
+  private boolean isStableSelectorPart(JavaExpression part) {
+    return !part.isAssignableByOtherCode()
+        && !part.containsOfClass(MethodCall.class)
+        && CFAbstractStore.canInsertJavaExpression(part);
+  }
+
+  /**
    * Gives each part of a switch selector expression the refinements that a method call's
    * postconditions gave another part, after {@link #unrefineSwitchSelectorAliases} unrefined all
-   * the parts. That method cleared every part, so a part's value in {@code store} comes from a
-   * postcondition of the call and describes the current state of the value that the parts alias.
+   * the stable parts. That method cleared every such part, so its value in {@code store} comes from
+   * a postcondition of the call and describes the current state of the value that the parts alias.
    * For example, in {@code switch (saved = xs)}, a guard {@code ensureOnly(xs)}, where {@code
    * ensureOnly} is annotated as {@code @SideEffectsOnly("#1")} and {@code @EnsuresNonEmpty("#1")},
    * refines {@code xs}, so this method refines {@code saved} as well. Otherwise, {@link
@@ -1654,21 +1683,15 @@ public abstract class CFAbstractTransfer<
    * {@code saved} by least upper bound and lose it. This method inserts the annotations of each
    * part's value, not the value itself, because the parts might have different types.
    *
-   * <p>This method uses and refines only parts that the call cannot reassign, such as local
-   * variables, because only they still alias one another after the call.
+   * <p>This method uses and refines only stable parts (see {@link #isStableSelectorPart}), such as
+   * local variables, because only they still alias one another after the call.
    *
-   * @param clearedParts for each switch, the parts of its selector expression that {@link
+   * @param clearedParts for each switch, the stable parts of its selector expression, which {@link
    *     #unrefineSwitchSelectorAliases} unrefined
    * @param store the store after the call and its postconditions, which this method side-effects
    */
   private void shareFreshRefinementsAmongAliases(List<List<JavaExpression>> clearedParts, S store) {
-    for (List<JavaExpression> parts : clearedParts) {
-      List<JavaExpression> stableParts = new ArrayList<>();
-      for (JavaExpression part : parts) {
-        if (!part.isAssignableByOtherCode() && CFAbstractStore.canInsertJavaExpression(part)) {
-          stableParts.add(part);
-        }
-      }
+    for (List<JavaExpression> stableParts : clearedParts) {
       if (stableParts.size() < 2) {
         continue;
       }

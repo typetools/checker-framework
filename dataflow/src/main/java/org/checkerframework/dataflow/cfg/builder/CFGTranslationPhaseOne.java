@@ -2747,6 +2747,39 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     }
 
     /**
+     * Returns true if a label of {@code caseTree} is a type pattern that is unconditional for the
+     * type of the switch selector expression (JLS 14.30.3), such as {@code case List<String> l}
+     * when the selector expression has type {@code List<String>}, and the switch has no {@code case
+     * null} label. Such a pattern matches every non-null value, and the switch throws {@code
+     * NullPointerException} for a null value before testing any label. If the switch has a {@code
+     * case null} label, a null value skips this case and reaches that label, even if that label
+     * comes after this case.
+     *
+     * <p>This method returns false if the selector expression or the pattern has a primitive type,
+     * for which the rules of unconditional patterns differ.
+     *
+     * @param caseTree a case of the switch
+     * @return true if a label of {@code caseTree} is an unconditional type pattern and the switch
+     *     has no {@code case null} label
+     */
+    private boolean hasUnconditionalPattern(CaseTree caseTree) {
+      TypeMirror selectorExprType = TreeUtils.typeOf(selectorExprTree);
+      if (selectorExprType.getKind().isPrimitive() || TreeUtils.hasNullCaseLabel(switchTree)) {
+        return false;
+      }
+      for (Tree label : CaseUtils.getLabels(caseTree)) {
+        if (label instanceof BindingPatternTree bindingPattern) {
+          TypeMirror patternType = TreeUtils.typeOf(bindingPattern.getVariable());
+          if (!patternType.getKind().isPrimitive()
+              && types.isSubtype(types.erasure(selectorExprType), types.erasure(patternType))) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    /**
      * Builds the CFG for the given case tree.
      *
      * @param caseTree a case tree whose CFG to build
@@ -2758,6 +2791,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     private void buildCase(CaseTree caseTree, int index, boolean isLastCaseOfExhaustive) {
       boolean isDefaultCase = CaseUtils.isDefaultCaseTree(caseTree);
       boolean isTerminalCase = isDefaultCase || isLastCaseOfExhaustive;
+      // The CFG omits the test of labels that match every value that reaches them.
+      boolean labelsUntested = isLastCaseOfExhaustive || hasUnconditionalPattern(caseTree);
 
       Label thisBodyLabel = caseBodyLabels[index];
       Label nextBodyLabel = caseBodyLabels[index + 1];
@@ -2792,14 +2827,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
                 caseTree,
                 selectorExprAssignment,
                 exprs,
-                isLastCaseOfExhaustive,
+                labelsUntested,
                 sideEffectSinceSelector,
                 unrepresentedSideEffectSinceSelector,
                 labelsMightHaveSideEffects,
                 guardMightHaveSideEffects,
                 env.getTypeUtils());
         extendWithNode(caseNode);
-        if (!isLastCaseOfExhaustive) {
+        if (!labelsUntested) {
           Label labelsMatchLabel = new Label();
           extendWithExtendedNode(new ConditionalJump(labelsMatchLabel, nextCaseLabel));
           addLabelForNextNode(labelsMatchLabel);

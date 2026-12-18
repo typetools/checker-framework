@@ -122,6 +122,7 @@ public class GuardRefinesMethodCallSelector {
       return;
     }
     switch (holder().shape) {
+      case null -> {}
       case Circle c when clearHolder() -> {}
       default ->
           // :: error: (dereference.of.nullable)

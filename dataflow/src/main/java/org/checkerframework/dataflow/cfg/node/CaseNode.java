@@ -153,6 +153,13 @@ public class CaseNode extends Node {
    * match {@code case Outer(Inner(var x))}. Such a value causes the switch to throw a
    * MatchException, which the CFG does not represent.
    *
+   * <p>This is also true for a case that has a type pattern that is unconditional for the type of
+   * the selector expression (JLS 14.30.3), such as {@code case List<String> l} when the selector
+   * expression has type {@code List<String>}, if the switch has no {@code case null} label. Such a
+   * pattern matches every non-null value, and the switch throws {@code NullPointerException} for a
+   * null value before testing any label. Control reaches the next case only if this case's guard is
+   * false.
+   *
    * @return true if the CFG omits the test of this case's labels
    */
   public boolean labelsUntested() {
