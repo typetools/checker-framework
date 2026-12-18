@@ -896,13 +896,8 @@ public class ProperType extends AbstractType {
     return origin;
   }
 
-  /**
-   * Returns the inference variables that the origin of this type contains (see {@link #origin}), or
-   * the empty collection if this type has no origin.
-   *
-   * @return the inference variables that the origin of this type contains
-   */
-  public Collection<Variable> getOriginVariables() {
+  @Override
+  public Collection<Variable> getOriginInferenceVariables() {
     return Collections.unmodifiableCollection(originVariables);
   }
 
