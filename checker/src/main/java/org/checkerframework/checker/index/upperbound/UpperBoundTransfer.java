@@ -1293,7 +1293,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @param other the other operand of the comparison
    * @return true if the type of {@code operand} holds for the value that the comparison compares
    */
-  private static boolean holdsForComparedValue(Node operand, Node other) {
+  private boolean holdsForComparedValue(Node operand, Node other) {
     TypeKind kind = operand.getType().getKind();
     return kind.isPrimitive()
         && kind == TypeKindUtils.widenedNumericType(kind, other.getType().getKind())
