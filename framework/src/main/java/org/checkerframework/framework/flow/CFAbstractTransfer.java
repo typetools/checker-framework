@@ -1276,29 +1276,34 @@ public abstract class CFAbstractTransfer<
   /**
    * Returns the given expression, with its index replaced by a literal if the expression is an
    * array access whose index is a constant expression that the expression does not represent as a
-   * literal, such as {@code (byte) 1} or {@code 0 + 0}. Otherwise returns the expression itself.
-   * {@link CFAbstractTransfer.WrittenLocations} recognizes distinct elements of the same array only
-   * by literal indices, so it uses this method for both the array elements that are written and
-   * those that are read.
+   * literal, such as {@code (byte) 1} or {@code 0 + 0}. Does the same for the array of an array
+   * access, so that the result for {@code a[0 + 0][i]} is {@code a[0][i]}. Otherwise returns the
+   * expression itself. {@link CFAbstractTransfer.WrittenLocations} recognizes distinct elements of
+   * the same array only by literal indices, so it uses this method for both the array elements that
+   * are written and those that are read.
    *
    * @param expr an expression
    * @param tree the tree for {@code expr}, or null if there is none
-   * @return {@code expr}, with a constant index replaced by a literal
+   * @return {@code expr}, with each constant index replaced by a literal
    */
   private static JavaExpression withConstantIndex(JavaExpression expr, @Nullable Tree tree) {
-    if (expr instanceof ArrayAccess arrayAccess
-        && !(arrayAccess.getIndex() instanceof ValueLiteral)
-        && tree instanceof ExpressionTree expressionTree
-        && TreeUtils.withoutParens(expressionTree) instanceof ArrayAccessTree accessTree) {
-      ExpressionTree indexTree = accessTree.getIndex();
-      Type indexType = (Type) TreeUtils.typeOf(indexTree);
+    if (!(expr instanceof ArrayAccess arrayAccess)
+        || !(tree instanceof ExpressionTree expressionTree)
+        || !(TreeUtils.withoutParens(expressionTree) instanceof ArrayAccessTree accessTree)) {
+      return expr;
+    }
+    JavaExpression array = withConstantIndex(arrayAccess.getArray(), accessTree.getExpression());
+    boolean changed = !array.equals(arrayAccess.getArray());
+    JavaExpression index = arrayAccess.getIndex();
+    if (!(index instanceof ValueLiteral)) {
+      Type indexType = (Type) TreeUtils.typeOf(accessTree.getIndex());
       Object constant = indexType == null ? null : indexType.constValue();
       if (constant != null) {
-        return new ArrayAccess(
-            arrayAccess.getType(), arrayAccess.getArray(), new ValueLiteral(indexType, constant));
+        index = new ValueLiteral(indexType, constant);
+        changed = true;
       }
     }
-    return expr;
+    return changed ? new ArrayAccess(arrayAccess.getType(), array, index) : expr;
   }
 
   /**
