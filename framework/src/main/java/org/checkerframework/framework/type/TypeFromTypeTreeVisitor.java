@@ -457,9 +457,24 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
     if (prefixIsEnclosingType) {
       type.setEnclosingType((AnnotatedDeclaredType) annotatedPrefixType);
     } else {
+      // Viewing the prefix as an instance of the class of the enclosing type applies the defaults
+      // of that class (see GenericAnnotatedTypeFactory#postDirectSuperTypes) to the type arguments
+      // that the prefix writes without annotations.  Those type arguments should instead receive
+      // the defaults at the use site, as they do in the direct form, such as `Super<String>.Inner`.
+      // So, apply the use-site defaults to a copy of the prefix type first.  The defaults of the
+      // class of the enclosing type add annotations only where none are present.
+      AnnotatedTypeMirror prefixWithDefaults = annotatedPrefixType;
+      if (f instanceof GenericAnnotatedTypeFactory<?, ?, ?, ?> gatf && gatf.defaults != null) {
+        prefixWithDefaults = annotatedPrefixType.deepCopy();
+        gatf.defaults.annotateTypeTreeInLexicalScope(prefixTree, prefixWithDefaults);
+      }
       AnnotatedDeclaredType projected =
-          asSuperOfPrefix(prefixTree, annotatedPrefixType, enclosingType, f);
+          asSuperOfPrefix(prefixTree, prefixWithDefaults, enclosingType, f);
       if (projected != null) {
+        // The primary annotations of the enclosing type are those written in the prefix; the
+        // defaults for them are applied later, as for any enclosing type.
+        projected.clearPrimaryAnnotations();
+        projected.addAnnotations(annotatedPrefixType.getPrimaryAnnotations());
         type.setEnclosingType(projected);
       }
     }
