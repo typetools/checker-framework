@@ -326,22 +326,58 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * cannot recognize that it was rounded (see {@link #mightBeRoundedToFloat}). The same holds for a
    * {@code double} conditional expression, an arm of which might have been rounded to {@code
    * float}, as in {@code double d = b ? (float) n : x} (see {@link
-   * #boundOfValueMightPrecedeRounding}).
+   * #boundOfValueMightPrecedeRounding}). Likewise, returns true if the assignment stores into a
+   * {@code double} a {@code long} value, which a conversion to {@code double} might round up, as in
+   * {@code double d = l} (see {@link #mightRoundLongToDouble}).
    *
    * @param node an assignment
    * @return true if {@code node} stores into a {@code float} or {@code double} a value that might
-   *     have been rounded to {@code float}
+   *     have been rounded
    */
   private boolean mayRoundAssignedValue(AssignmentNode node) {
     TypeKind targetKind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getTarget().getType());
     Node rhs = node.getExpression();
     if (targetKind == TypeKind.DOUBLE) {
-      return boundOfValueMightPrecedeRounding(rhs);
+      return boundOfValueMightPrecedeRounding(rhs) || mightRoundLongToDouble(rhs);
     }
     if (targetKind != TypeKind.FLOAT) {
       return false;
     }
     return !isUnroundedFloat(rhs) && !isExactConversionToFloat(rhs);
+  }
+
+  /**
+   * Returns true if the given value, of type {@code double}, might be the result of a conversion
+   * of a {@code long} to {@code double}, which might round the value up, so that the bound of the
+   * {@code long} might not hold for it. Looks through widening and narrowing conversions, casts,
+   * and the arms of a conditional expression. For example, returns true for {@code l}, {@code
+   * (double) l}, and {@code b ? l : d} for a {@code long} {@code l} and a {@code double} {@code d}.
+   *
+   * @param value a value of type {@code double}
+   * @return true if {@code value} might be a {@code long} value rounded to {@code double}
+   */
+  private boolean mightRoundLongToDouble(Node value) {
+    Node node = value;
+    while (true) {
+      if (node instanceof TernaryExpressionNode ternary) {
+        return mightRoundLongToDouble(ternary.getThenOperand())
+            || mightRoundLongToDouble(ternary.getElseOperand());
+      }
+      Node operand;
+      if (node instanceof WideningConversionNode widening) {
+        operand = widening.getOperand();
+      } else if (node instanceof NarrowingConversionNode narrowing) {
+        operand = narrowing.getOperand();
+      } else if (node instanceof TypeCastNode cast) {
+        operand = cast.getOperand();
+      } else {
+        return false;
+      }
+      if (TypeKindUtils.primitiveOrBoxedToTypeKind(operand.getType()) == TypeKind.LONG) {
+        return true;
+      }
+      node = operand;
+    }
   }
 
   /**
@@ -436,7 +472,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * is not the case for other {@code float} expressions, such as {@code b ? n : 0f} for an {@code
    * int} {@code n}, which rounds {@code n} but might have its type, or a call to a method whose
    * return type is {@code @PolyUpperBound}, which might have the type of an argument that the call
-   * rounds.
+   * rounds. It is the case for a conditional expression each arm of which is such a {@code float}
+   * or an exact conversion to {@code float} (see {@link #isExactConversionToFloat}), as in {@code b
+   * ? f : g} for {@code float}s {@code f} and {@code g}.
    *
    * @param rhs the right-hand side of an assignment to a {@code float} or {@code Float}
    * @return true if the value of {@code rhs} is a {@code float} whose type does not come from an
@@ -448,7 +486,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       if (TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType()) != TypeKind.FLOAT) {
         return false;
       }
-      if (node instanceof TypeCastNode cast) {
+      if (node instanceof TernaryExpressionNode ternary) {
+        // The type of a conditional expression is the least upper bound of the types of its arms.
+        Node thenOperand = ternary.getThenOperand();
+        Node elseOperand = ternary.getElseOperand();
+        return (isUnroundedFloat(thenOperand) || isExactConversionToFloat(thenOperand))
+            && (isUnroundedFloat(elseOperand) || isExactConversionToFloat(elseOperand));
+      } else if (node instanceof TypeCastNode cast) {
         node = cast.getOperand();
       } else if (node instanceof MethodInvocationNode invocation) {
         if (isFloatBoxingOrUnboxing(invocation)) {
@@ -923,9 +967,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * integral value that is converted to {@code double} exactly, such as {@code i} in {@code limit
    * >= (d = i)}, but not one that the conversion might round, such as a {@code long}.
    *
-   * <p>Does nothing for a {@code float} comparison, or if the bound of {@code left} might describe
-   * a value from before rounding to a {@code float} (see {@link #boundMightPrecedeRounding}),
-   * because rounding to {@code float} might make a value greater than its bound. Refines neither
+   * <p>Does nothing for a {@code float} comparison, if the bound of {@code left} might describe a
+   * value from before rounding to a {@code float} (see {@link #boundMightPrecedeRounding}), because
+   * rounding to {@code float} might make a value greater than its bound, or if the value of {@code
+   * left} is the result of a conversion that might round it (see {@link #convertsValue}), such as
+   * the conversion of a {@code long} to {@code double}, because the rounded value might not satisfy
+   * the bound of the unrounded value. Refines neither
    * the operands of an arithmetic operation in {@code right}, because floating-point arithmetic
    * rounds, nor {@code right} with a literal or polymorphic qualifier of {@code left}, because such
    * a qualifier denotes an exact value.
@@ -936,7 +983,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @param store the store to refine
    */
   private void refineGTEOfDoubles(Node left, AnnotationMirror leftAnno, Node right, CFStore store) {
-    if (!isDoubleComparison(left, right) || boundMightPrecedeRounding(left)) {
+    if (!isDoubleComparison(left, right)
+        || boundMightPrecedeRounding(left)
+        || convertsValue(left)) {
       return;
     }
     UBQualifier leftQualifier = qualifierWhenComparisonCompletes(leftAnno, left);
