@@ -286,11 +286,16 @@ public class SideEffectsOnlySuper {
 
     // The receiver is this method's own `this`, so the callee's `super.pick(#1)` is this method's
     // `super.pick(b)`, which is `b`.
+    // The call does not discard every refinement:  it keeps that of `local.content`, which the
+    // callee cannot reach.
     void clearsArgumentOnOwnReceiver(Box b) {
+      Box local = new Box();
+      local.content = new Object();
       b.content = new Object();
       clearSuperPick(b);
       // :: error: (dereference.of.nullable)
       b.content.toString();
+      local.content.toString();
     }
   }
 
