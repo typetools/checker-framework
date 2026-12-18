@@ -229,6 +229,15 @@ public class WidenedComparisonOperand {
     }
   }
 
+  // The annotation of `d` is a @DoubleVal that describes its run-time value, which no conversion
+  // rounded, even though it is beyond the precision of `float`.
+  void longRangeLessThanExactDoubleVariable(@IntRange(from = 0, to = Long.MAX_VALUE) long l) {
+    double d = 20_000_000.0;
+    if (l < d) {
+      @IntRange(from = 0, to = 19999999) long m = l;
+    }
+  }
+
   void floatVariableFromSmallInt(
       @IntRange(from = 0, to = 100) int i, @IntRange(from = 0, to = 1000) int j) {
     float f = i;
