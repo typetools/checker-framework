@@ -151,6 +151,32 @@ class AssignmentInComparison {
     }
   }
 
+  static class LabeledList extends ArrayList<String> {
+    String label = "";
+  }
+
+  @SideEffectsOnly("#1")
+  static List<String> echo(Object value, List<String> alias) {
+    return alias;
+  }
+
+  // The call side-effects only the String that `a.label` holds, which is immutable.  The call does
+  // not reassign `a.label`, nor modify the list that `a` denotes.
+  void sideEffectsOnlyImmutableObjectInField(@NonEmpty LabeledList a) {
+    List<String> b;
+    if (a == (b = echo(a.label, a))) {
+      @NonEmpty List<String> m = b;
+    }
+  }
+
+  // The call side-effects only the String that `s` denotes, which is immutable.
+  void sideEffectsOnlyImmutableObjectInLocal(@NonEmpty List<String> a, String s) {
+    List<String> b;
+    if (a == (b = echo(s, a))) {
+      @NonEmpty List<String> m = b;
+    }
+  }
+
   static String note = "";
 
   @SideEffectsOnly("AssignmentInComparison.note")

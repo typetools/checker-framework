@@ -591,8 +591,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     if (seOnlyExpr instanceof ArrayCreation arrayCreation) {
       for (JavaExpression initializer : arrayCreation.getInitializers()) {
         TypeKind initializerKind = initializer.getType().getKind();
+        // A class literal, such as `Box.class`, is a `ClassName` whose type is that of its operand
+        // (`Box`), but it denotes a `Class` object, which the call cannot modify.
         if (!initializerKind.isPrimitive()
             && initializerKind != TypeKind.NULL
+            && !(initializer instanceof ClassName)
             && mayBeSameObject(analysis, object, initializer)) {
           return true;
         }
