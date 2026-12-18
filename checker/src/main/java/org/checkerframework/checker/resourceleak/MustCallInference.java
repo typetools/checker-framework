@@ -1,9 +1,13 @@
 package org.checkerframework.checker.resourceleak;
 
 import com.google.common.collect.ImmutableSet;
+import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.ReturnTree;
 import com.sun.source.tree.VariableTree;
+import com.sun.source.util.TreeScanner;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Collections;
@@ -317,9 +321,10 @@ public class MustCallInference {
       addEnsuresCalledMethodsForDisposedFields();
     }
 
-    // If all return statements alias the same parameter index, then add the @MustCallAlias
-    // annotation to that parameter and the return type.
-    if (!returnObligationToParameter.isEmpty()) {
+    // If all return statements alias the same parameter index, and no finally block can replace
+    // the value of a return statement, then add the @MustCallAlias annotation to that parameter
+    // and the return type.
+    if (!returnObligationToParameter.isEmpty() && !finallyCanDiscardSomeReturnedValue()) {
       if (returnObligationToParameter.values().stream().distinct().count() == 1) {
         int indexOfParam = returnObligationToParameter.values().iterator().next();
         if (indexOfParam > 0) {
@@ -329,6 +334,49 @@ public class MustCallInference {
     }
 
     addInheritableMustCallToClass();
+  }
+
+  /**
+   * Returns true if an enclosing finally block can discard the value of some return statement of
+   * the current method. If so, a call of the method might return a value other than the one that a
+   * return statement in {@link #returnObligationToParameter} returns, so this class does not infer
+   * {@literal @MustCallAlias}.
+   *
+   * <p>This method examines every return statement of the current method, including those in catch
+   * blocks, which {@link #runInference} does not visit because it follows only non-exceptional
+   * successors. It ignores return statements in lambda expressions and classes in the method.
+   *
+   * @return true if a finally block can discard the value of some return statement of the current
+   *     method
+   */
+  private boolean finallyCanDiscardSomeReturnedValue() {
+    BlockTree body = methodTree.getBody();
+    if (body == null) {
+      return false;
+    }
+    Boolean result =
+        new TreeScanner<Boolean, Void>() {
+          @Override
+          public Boolean reduce(@Nullable Boolean r1, @Nullable Boolean r2) {
+            return Boolean.TRUE.equals(r1) || Boolean.TRUE.equals(r2);
+          }
+
+          @Override
+          public Boolean visitReturn(ReturnTree tree, Void p) {
+            return mcca.finallyCanDiscardReturnedValue(tree);
+          }
+
+          @Override
+          public Boolean visitLambdaExpression(LambdaExpressionTree tree, Void p) {
+            return false;
+          }
+
+          @Override
+          public Boolean visitClass(ClassTree tree, Void p) {
+            return false;
+          }
+        }.scan(body, null);
+    return Boolean.TRUE.equals(result);
   }
 
   /**
