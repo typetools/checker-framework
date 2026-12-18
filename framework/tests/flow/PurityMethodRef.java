@@ -157,6 +157,9 @@ public class PurityMethodRef {
   @FunctionalInterface
   interface GenPlainFirstFunc<T> extends GenPlainFunc<T>, GenSefFunc<T> {}
 
+  /** Inherits a method whose return type is a type variable, substituted by {@code String}. */
+  interface StringSefFunc extends GenSefFunc<String> {}
+
   void genericSuperinterfaces() {
     // :: error: [purity.methodref]
     GenPlainFirstFunc<String> f1 = PurityMethodRef::myMethod;
@@ -169,11 +172,13 @@ public class PurityMethodRef {
         (java.io.Serializable & GenSefFunc<? extends String>)
             PurityMethodRef::mySideEffectFreeMethod;
     Object f5 = (java.io.Serializable & GenPlainFunc<? extends String>) PurityMethodRef::myMethod;
-    // The method that requires purity is in a generic bound other than the one that declares the
-    // functional method.
+    // The method that requires purity is in a generic supertype of a bound other than the one that
+    // declares the functional method.  javac rejects the bound GenSefFunc<String> itself, because
+    // javac compares the descriptor `T doNothing()`, without substituting for T, to the descriptor
+    // `String doNothing()` of PlainFunc.
     // :: error: [purity.methodref]
-    Object f6 = (PlainFunc & GenSefFunc<String>) PurityMethodRef::myMethod;
-    Object f7 = (PlainFunc & GenSefFunc<String>) PurityMethodRef::mySideEffectFreeMethod;
+    Object f6 = (PlainFunc & StringSefFunc) PurityMethodRef::myMethod;
+    Object f7 = (PlainFunc & StringSefFunc) PurityMethodRef::mySideEffectFreeMethod;
   }
 
   interface DefaultConsume<T> {
@@ -222,7 +227,8 @@ public class PurityMethodRef {
     // :: error: [purity.methodref]
     SefAndPureFunc f2 = PurityMethodRef::mySideEffectFreeMethod;
     SefAndPureFunc f3 = PurityMethodRef::myPureMethod;
-    // Two errors, one for each declaration.
+    // Two errors, one for each declaration.  The test harness cannot distinguish two errors from
+    // one here; `PurityMethodRefMessagesTest` checks that there are two.
     // :: error: [purity.methodref]
     // :: error: [purity.methodref]
     SefAndDetFunc f4 = PurityMethodRef::myMethod;
