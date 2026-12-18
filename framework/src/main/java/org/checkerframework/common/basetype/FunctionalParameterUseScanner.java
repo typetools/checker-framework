@@ -70,11 +70,13 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
    * {@link #parameter} itself. Such a context, such as the expression of a return statement, does
    * not call the functional method of {@link #parameter}.
    *
-   * <p>If {@code tree} is a conditional expression, possibly in parentheses or reference casts,
-   * then its condition is scanned, and each of its result expressions is treated in the same way as
-   * {@code tree}: the value of the conditional expression is one of them, so the context uses it
-   * only as a reference too. For example, neither {@code return enabled ? f : null;} nor {@code
-   * return (Object) (enabled ? f : null);} calls {@code f}.
+   * <p>If {@code tree} is a conditional expression, possibly in parentheses or casts, then its
+   * condition is scanned, and each of its result expressions is treated in the same way as {@code
+   * tree}: the value of the conditional expression is one of them, and no cast calls the functional
+   * method of {@link #parameter}, so the context uses it only as a reference too. For example,
+   * neither {@code return enabled ? f : null;} nor {@code return (Object) (enabled ? f : null);}
+   * calls {@code f}. This method does not distinguish reference casts from primitive casts, because
+   * distinguishing them requires type information that an unattributed body lacks.
    *
    * <p>The body might not have been attributed yet; see {@link #visitIdentifier}. In such a body,
    * {@code tree} is treated as {@link #parameter} if it is an identifier with the same name,
@@ -88,8 +90,7 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
     if (tree == null) {
       return;
     }
-    if (TreeUtils.withoutParensOrReferenceCasts(tree)
-        instanceof ConditionalExpressionTree conditional) {
+    if (TreeUtils.withoutParensOrCasts(tree) instanceof ConditionalExpressionTree conditional) {
       scan(conditional.getCondition(), null);
       scanUnlessParameter(conditional.getTrueExpression());
       scanUnlessParameter(conditional.getFalseExpression());
