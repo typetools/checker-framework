@@ -130,20 +130,24 @@ public class SideEffectsOnlyWholeObjectAlias {
     @Nullable Box box;
   }
 
-  // The call might modify the object that `q.box` refers to, but it does not reassign `q.box` or
-  // `p.box`, even if `p` is `q`.  No object is both a NullableBoxHolder and a Box.
+  // The call might modify the object that `q.box` refers to.  No object is both a
+  // NullableBoxHolder and a Box, but `q.box.item` might refer back to `q`, through which the call
+  // might set `q.box` to null; and `p` might be `q`.
   void fieldHoldingSideEffectedObjectInComparison(
       NullableBoxHolder p, NullableBoxHolder q, Object witness) {
     if (p.box == clearNullableAndGet(q.box, witness)) {
+      // :: error: (dereference.of.nullable)
       p.box.toString();
     }
   }
 
-  // The call might modify the object that `q[0]` refers to, but it does not reassign `q[0]` or
-  // `p[0]`, even if `p` is `q`.  No object is both a Box[] and a Box.
+  // The call might modify the object that `q[0]` refers to.  No object is both a Box[] and a Box,
+  // but `q[0].item` might refer back to `q`, through which the call might set `q[0]` to null; and
+  // `p` might be `q`.
   void elementHoldingSideEffectedObjectInComparison(
       @Nullable Box[] p, @Nullable Box[] q, Object witness) {
     if (p[0] == clearNullableAndGet(q[0], witness)) {
+      // :: error: (dereference.of.nullable)
       p[0].toString();
     }
   }
@@ -204,11 +208,64 @@ public class SideEffectsOnlyWholeObjectAlias {
     @Nullable Box box;
   }
 
-  // A call that side-effects the object that `holder.box` holds does not reassign `holder.box`, so
-  // `holder.box` is the non-null result of the call.
+  // A call that side-effects the object that `holder.box` holds might reassign `holder.box`:
+  // `holder.box.item` might refer back to `holder`, through which the call might set `holder.box`
+  // to null, even though no object is both a Box and a NullableHolder.
   void slotOfSideEffectedObject(NullableHolder holder) {
     if (holder.box == touch(holder.box)) {
+      // :: error: (dereference.of.nullable)
       holder.box.toString();
+    }
+  }
+
+  static class OwnedHolder {
+    @Nullable Owned owned;
+  }
+
+  static class Owned {
+    final OwnedHolder owner;
+
+    @SideEffectFree
+    Owned(OwnedHolder owner) {
+      this.owner = owner;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static Owned clearOwner(@Nullable Owned o, Owned fallback) {
+    if (o == null) {
+      return fallback;
+    }
+    o.owner.owned = null;
+    return o;
+  }
+
+  // If `holder.owned.owner` is `holder`, then the call sets `holder.owned` to null and returns the
+  // non-null value that it held before the call.
+  void slotOfSideEffectedObjectWithBacklink(OwnedHolder holder, Owned fallback) {
+    if (holder.owned == clearOwner(holder.owned, fallback)) {
+      // :: error: (dereference.of.nullable)
+      holder.owned.toString();
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static int[] touchInts(int @Nullable [] a) {
+    if (a != null && a.length > 0) {
+      a[0] = 0;
+    }
+    return new int[1];
+  }
+
+  static class NullableIntsHolder {
+    int @Nullable [] ints;
+  }
+
+  // An int[] reaches no other object, so a call that side-effects the array that `holder.ints`
+  // holds does not reassign `holder.ints`, and `holder.ints` is the non-null result of the call.
+  void slotOfSideEffectedIntArray(NullableIntsHolder holder) {
+    if (holder.ints == touchInts(holder.ints)) {
+      holder.ints.toString();
     }
   }
 
@@ -220,10 +277,18 @@ public class SideEffectsOnlyWholeObjectAlias {
     }
   }
 
-  // Likewise for an array element.
+  // The call might reassign `boxes[0]`:  `boxes[0].item` might refer to `boxes`.
   void elementOfSideEffectedObject(@Nullable Box[] boxes) {
     if (boxes[0] == touch(boxes[0])) {
+      // :: error: (dereference.of.nullable)
       boxes[0].toString();
+    }
+  }
+
+  // An int[] reaches no other object, so the call does not reassign `rows[0]`.
+  void elementOfSideEffectedIntArray(int[] @Nullable [] rows) {
+    if (rows[0] == touchInts(rows[0])) {
+      rows[0].toString();
     }
   }
 
