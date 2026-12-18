@@ -96,15 +96,29 @@ public class ProperType extends AbstractType {
   private static final long NOT_UP_TO_DATE = -1;
 
   /**
-   * The types whose {@link #applyInstantiations} returned the type itself, without bringing it up
-   * to date, because it was already bringing that type up to date, during the calls of {@link
-   * #refresh} in progress. Each call of {@link #refresh} examines the elements added during it.
-   * Cleared when no call of {@link #refresh} is in progress.
+   * The state of the calls of {@link #refresh} in progress on one thread. It is per thread so that
+   * compilations that run concurrently in one class loader do not share it.
    */
-  private static final List<ProperType> staleReentrantReads = new ArrayList<>();
+  private static final class RefreshState {
+    /**
+     * The types whose {@link ProperType#applyInstantiations} returned the type itself, without
+     * bringing it up to date, because it was already bringing that type up to date, during the
+     * calls of {@link ProperType#refresh} in progress. Each call of {@link ProperType#refresh}
+     * examines the elements added during it. Cleared when no call of {@link ProperType#refresh} is
+     * in progress.
+     */
+    final List<ProperType> staleReentrantReads = new ArrayList<>();
 
-  /** The number of calls of {@link #refresh} in progress. */
-  private static int refreshDepth = 0;
+    /** The number of calls of {@link ProperType#refresh} in progress. */
+    int refreshDepth = 0;
+
+    /** Creates a new RefreshState. */
+    RefreshState() {}
+  }
+
+  /** The state of the calls of {@link #refresh} in progress on the current thread. */
+  private static final ThreadLocal<RefreshState> refreshState =
+      ThreadLocal.withInitial(RefreshState::new);
 
   /**
    * A <em>part</em> of a type is a type nested in it one level down: for example, {@code B<C>} is a
@@ -1021,21 +1035,22 @@ public class ProperType extends AbstractType {
       // An F-bounded variable's instantiation can contain the variable itself, so applying
       // instantiations to `origin` can call this method on this type again.  This type has not
       // yet been brought up to date, so record that a stale type was read.
-      staleReentrantReads.add(this);
+      refreshState.get().staleReentrantReads.add(this);
       return this;
     }
     if (instantiationVersion(originVariables) == upToDateVersion) {
       return this;
     }
+    RefreshState state = refreshState.get();
     refreshing = true;
-    refreshDepth++;
+    state.refreshDepth++;
     try {
-      return refresh(origin);
+      return refresh(origin, state);
     } finally {
       refreshing = false;
-      refreshDepth--;
-      if (refreshDepth == 0) {
-        staleReentrantReads.clear();
+      state.refreshDepth--;
+      if (state.refreshDepth == 0) {
+        state.staleReentrantReads.clear();
       }
     }
   }
@@ -1046,16 +1061,18 @@ public class ProperType extends AbstractType {
    * #applyInstantiations}.
    *
    * <p>Applying instantiations to {@code origin} can read a type that is itself being brought up to
-   * date, which supplies its stale annotations (see {@link #staleReentrantReads}). If it read a
-   * type other than this one, then the result is not recorded as up to date, so that a later call
-   * of {@link #applyInstantiations} brings it up to date again; otherwise, a type made from the
-   * stale annotations would be recorded as reflecting the current instantiations.
+   * date, which supplies its stale annotations (see {@link RefreshState#staleReentrantReads}). If
+   * it read a type other than this one, then the result is not recorded as up to date, so that a
+   * later call of {@link #applyInstantiations} brings it up to date again; otherwise, a type made
+   * from the stale annotations would be recorded as reflecting the current instantiations.
    *
    * @param origin the origin of this type
+   * @param state the state of the calls of this method in progress on the current thread
    * @return {@code origin} with the current instantiations applied, or this type
    */
   @SuppressWarnings("interning:not.interned") // Checking for exact object.
-  private ProperType refresh(InferenceType origin) {
+  private ProperType refresh(InferenceType origin, RefreshState state) {
+    List<ProperType> staleReentrantReads = state.staleReentrantReads;
     int firstRead = staleReentrantReads.size();
     AbstractType result = origin.applyInstantiations();
     boolean readThisStale = false;
