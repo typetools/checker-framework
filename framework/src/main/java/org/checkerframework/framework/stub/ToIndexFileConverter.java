@@ -221,6 +221,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       new HashMap<>();
 
   /**
+   * Binary names that the converter constructed by appending identifiers to the binary name of a
+   * member type that cannot be loaded. The member types of such a type cannot be determined, so a
+   * class with such a binary name, if there is one, might not be the type that the name denotes; it
+   * might be an unrelated top-level class whose name contains {@code $}. Such a binary name serves
+   * in a descriptor, but {@link #getTargets} does not load the class that has it.
+   */
+  private final Set<@BinaryName String> unconfirmedBinaryNames = new HashSet<>();
+
+  /**
    * A cache for {@link #resolve}. Maps a compilation unit of the stub file, and a class name as
    * written in it, to the binary name that the class name identifies, or to null if resolution
    * fails, together with the type declarations that the resolution searched for inherited member
@@ -979,6 +988,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (binaryName == null) {
       return null;
     }
+    if (unconfirmedBinaryNames.contains(binaryName)) {
+      // The class with that binary name, if there is one, might not be the annotation interface
+      // that `name` denotes, so the targets are unknown.  The caller treats the annotation as a
+      // declaration annotation.
+      return null;
+    }
     if (getTargetsCache.containsKey(binaryName)) {
       return getTargetsCache.get(binaryName);
     }
@@ -1229,11 +1244,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       if (identifiers.length == 1) {
         return unloadable.binaryName();
       }
-      @SuppressWarnings("signature") // a binary name and identifiers, each after a `$`
-      @BinaryName String result =
-          unloadable.binaryName()
-              + "$"
-              + String.join("$", Arrays.copyOfRange(identifiers, 1, identifiers.length));
+      String result = memberBinaryNameGuess(unloadable.binaryName(), identifiers, 1);
+      unconfirmedBinaryNames.add(result);
       return result;
     } else if (declaration instanceof UndeterminedMemberType) {
       // An enclosing type might inherit a member type that `name` denotes, so an import or a type
@@ -1889,9 +1901,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           // available the classpath class with the same binary name, even if that is accessible.
           return null;
         }
-        String declared = memberBinaryName(stubType.first(), identifiers, 1);
-        if (stubDeclarationOfBinaryName(cu, declared) != null || loadClass(declared) != null) {
-          return declared;
+        MemberName declared = memberName(stubType.first(), identifiers, 1);
+        String declaredName = declared.binaryName();
+        // A member type that cannot be loaded exists, so the name is not a guess, and a later
+        // import must not supply it.
+        if (declared.unloadable()
+            || stubDeclarationOfBinaryName(cu, declaredName) != null
+            || loadClass(declaredName) != null) {
+          return declaredName;
         }
       }
     }
@@ -2268,24 +2285,61 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    */
   private @BinaryName String memberBinaryName(
       TypeDeclaration<?> declaration, @Identifier String[] identifiers, int start) {
+    return memberName(declaration, identifiers, start).binaryName();
+  }
+
+  /**
+   * The binary name of the type that a type name denotes, as {@link #memberName} returns it.
+   *
+   * @param binaryName the binary name of the type that the name denotes, which might be a guess
+   * @param unloadable true if an identifier of the name names a member type that the classpath
+   *     declares but that cannot be loaded. Then that member type exists, so no other scope or
+   *     import supplies the name, even though no class with {@code binaryName} can be loaded.
+   */
+  private record MemberName(@BinaryName String binaryName, boolean unloadable) {}
+
+  /**
+   * Returns the binary name of the type that {@code identifiers} names, as {@link
+   * #memberBinaryName} does, and whether an identifier names a member type that cannot be loaded.
+   *
+   * @param declaration a type declaration in the stub file
+   * @param identifiers a type name that has been split at its {@code .} separators
+   * @param start the index of the first element of {@code identifiers} that is a member of {@code
+   *     declaration}
+   * @return the binary name of the type that {@code identifiers} names, and whether an identifier
+   *     names a member type that cannot be loaded
+   * @throws UndeterminedNameException if whether an identifier names a member type cannot be
+   *     determined
+   */
+  private MemberName memberName(
+      TypeDeclaration<?> declaration, @Identifier String[] identifiers, int start) {
     if (start == identifiers.length) {
-      return qualifiedStubBinaryName(declaration);
+      return new MemberName(qualifiedStubBinaryName(declaration), false);
     }
     Object nestedType = memberType(declaration, identifiers[start]);
     if (nestedType instanceof TypeDeclaration<?> nestedDecl) {
-      return memberBinaryName(nestedDecl, identifiers, start + 1);
+      return memberName(nestedDecl, identifiers, start + 1);
     } else if (nestedType instanceof Class<?> nestedClass) {
       String result = classMemberBinaryName(nestedClass, identifiers, start + 1);
       if (result == null) {
         throw new UndeterminedNameException();
       }
-      return result;
+      return new MemberName(result, false);
     } else if (nestedType instanceof UndeterminedMemberType) {
       throw new UndeterminedNameException();
     }
     // `memberType` returned null, or an UnloadableMemberType, whose binary name is the prefix of
     // this result.
-    return memberBinaryNameGuess(qualifiedStubBinaryName(declaration), identifiers, start);
+    String result = memberBinaryNameGuess(qualifiedStubBinaryName(declaration), identifiers, start);
+    if (nestedType instanceof UnloadableMemberType) {
+      if (start + 1 < identifiers.length) {
+        // The later identifiers name member types of the unloadable member type, which cannot be
+        // determined.
+        unconfirmedBinaryNames.add(result);
+      }
+      return new MemberName(result, true);
+    }
+    return new MemberName(result, false);
   }
 
   /**

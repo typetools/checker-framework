@@ -2787,6 +2787,97 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * The converter does not read the {@code @Target} of an annotation interface from a class whose
+   * binary name it guessed from a member type that cannot be loaded. The classpath class {@code C}
+   * declares a member type {@code N}, which cannot be loaded because its superclass is not on the
+   * classpath, so the member types that {@code N} declares or inherits are unknown. The unrelated
+   * top-level annotation interface {@code C$N$X}, whose {@code @Target} is {@code TYPE_USE}, has
+   * the binary name of a member type {@code X} of {@code N}. The converter records {@code @N.X} and
+   * {@code @C.N.X} as declaration annotations.
+   */
+  @Test
+  public void testGuessedMemberOfUnloadableMemberTypeHasUnknownTargets() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadableannotationowner";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} class C { static class N extends Missing {} }"
+              + " @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE)"
+              + " @interface C$N$X {}",
+          "C",
+          "C$N",
+          "C$N$X");
+      AScene scene =
+          sceneOfStub(
+              "package " + pkg + ";",
+              "class C {",
+              "  void m(@N.X String s) {}",
+              "  void n(@C.N.X String s) {}",
+              "}");
+      AClass clazz = scene.classes.get(pkg + ".C");
+      AField mParam = clazz.methods.get("m(Ljava/lang/String;)V").parameters.get(0);
+      Assert.assertNotNull("@N.X was not recorded on the parameter", mParam.lookup("N.X"));
+      Assert.assertNull("@N.X was recorded on the type", mParam.type.lookup("N.X"));
+      AField nParam = clazz.methods.get("n(Ljava/lang/String;)V").parameters.get(0);
+      Assert.assertNotNull("@C.N.X was not recorded on the parameter", nParam.lookup("C.N.X"));
+      Assert.assertNull("@C.N.X was recorded on the type", nParam.type.lookup("C.N.X"));
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * An import on demand that makes available a qualified name whose last identifier names a member
+   * type that cannot be loaded determines the type that the name denotes, so a later import on
+   * demand does not supply it. The stub class {@code A} extends the stub class {@code Base}, which
+   * declares a member type {@code B}. The classpath class {@code Base.B} declares a member type
+   * {@code N}, which cannot be loaded because its superclass is not on the classpath. A later
+   * import makes available the stub type {@code r.A.B.N}.
+   */
+  @Test
+  public void testUnloadableMemberTypeViaOnDemandImportShadowsLaterImport() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadableimported";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class Base { public static class B {"
+              + " public static class N extends Missing {} } }",
+          "Base",
+          "Base$B",
+          "Base$B$N");
+      String jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".*;",
+              "import r.*;",
+              "class C {",
+              "  void m(A.B.N x) {}",
+              "}",
+              "package " + pkg + ";",
+              "class Base {",
+              "  public static class B {}",
+              "}",
+              "public class A extends Base {}",
+              "package r;",
+              "public class A {",
+              "  public static class B {",
+              "    public static class N {}",
+              "  }",
+              "}");
+      String pkgPath = pkg.replace('.', '/');
+      assertNoMethod(jaif, "C", "m(Lr/A$B$N;)V");
+      assertMethod(jaif, "C", "m(L" + pkgPath + "/Base$B$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A supertype that is a member type that cannot be loaded might declare or inherit any member
    * type, so a search for an inherited member type does not skip it. The classpath class {@code
    * Outer} declares a member type {@code N}, whose class file is missing. The stub class {@code
