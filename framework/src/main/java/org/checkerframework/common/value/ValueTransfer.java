@@ -8,8 +8,10 @@ import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.value.qual.ArrayLen;
 import org.checkerframework.common.value.qual.ArrayLenRange;
@@ -1342,9 +1344,9 @@ public class ValueTransfer extends CFTransfer {
     // `(float) 16777217` is 16777216f.  Refining an operand by its widened values could
     // therefore store a value that the operand never has.
     List<? extends Number> lefts =
-        getNumericalValues(JavaExpression.fromNode(leftNode).getType(), leftAnno);
+        getNumericalValues(numericType(JavaExpression.fromNode(leftNode).getType()), leftAnno);
     List<? extends Number> rights =
-        getNumericalValues(JavaExpression.fromNode(rightNode).getType(), rightAnno);
+        getNumericalValues(numericType(JavaExpression.fromNode(rightNode).getType()), rightAnno);
 
     if (lefts == null || rights == null) {
       // Appropriately handle bottom when something is compared to bottom.
@@ -1366,8 +1368,10 @@ public class ValueTransfer extends CFTransfer {
     List<Number> thenRightVals = new ArrayList<>(numResultValues);
     List<Number> elseRightVals = new ArrayList<>(numResultValues);
 
-    List<? extends Number> widenedLefts = NumberUtils.castNumbers(leftNode.getType(), lefts);
-    List<? extends Number> widenedRights = NumberUtils.castNumbers(rightNode.getType(), rights);
+    List<? extends Number> widenedLefts =
+        NumberUtils.castNumbers(numericType(leftNode.getType()), lefts);
+    List<? extends Number> widenedRights =
+        NumberUtils.castNumbers(numericType(rightNode.getType()), rights);
     for (int leftIndex = 0; leftIndex < lefts.size(); leftIndex++) {
       NumberMath nmLeft = NumberMath.getNumberMath(widenedLefts.get(leftIndex));
       for (int rightIndex = 0; rightIndex < rights.size(); rightIndex++) {
@@ -1399,6 +1403,38 @@ public class ValueTransfer extends CFTransfer {
     createAnnotationFromResultsAndAddToStore(elseStore, elseRightVals, rightNode);
 
     return resultValues;
+  }
+
+  /**
+   * Returns a numeric type for a comparison operand of the given type. That is the type itself if
+   * it is a primitive or boxed numeric type, and otherwise, for a type variable or intersection
+   * type, the first of its bounds that is one, as {@code Integer} for a type variable {@code T
+   * extends Integer}. A switch selector whose type is such a type variable keeps that type when
+   * the switch has a {@code case null} label, so the comparison of the selector with a constant
+   * has an operand of that type.
+   *
+   * @param type the type of a comparison operand
+   * @return a primitive or boxed numeric type for {@code type}, or {@code type} itself if there is
+   *     none
+   */
+  private static TypeMirror numericType(TypeMirror type) {
+    if (TypeKindUtils.primitiveOrBoxedToTypeKind(type) != null) {
+      return type;
+    }
+    if (type.getKind() == TypeKind.TYPEVAR) {
+      TypeMirror upperBound = ((TypeVariable) type).getUpperBound();
+      TypeMirror result = numericType(upperBound);
+      return TypeKindUtils.primitiveOrBoxedToTypeKind(result) != null ? result : type;
+    }
+    if (type.getKind() == TypeKind.INTERSECTION) {
+      for (TypeMirror bound : ((IntersectionType) type).getBounds()) {
+        TypeMirror result = numericType(bound);
+        if (TypeKindUtils.primitiveOrBoxedToTypeKind(result) != null) {
+          return result;
+        }
+      }
+    }
+    return type;
   }
 
   /**
@@ -1727,6 +1763,18 @@ public class ValueTransfer extends CFTransfer {
           }
           return false;
         }
+        if (anno != null
+            && AnnotationUtils.areSameByName(anno, ValueAnnotatedTypeFactory.INTVAL_NAME)) {
+          // An @IntVal annotation is stale only if it contains an integer that a `float` cannot
+          // represent exactly, as for `float f = i;` where `i` is 16777217.  Otherwise, its values
+          // are run-time values, as for `float f = i;` where `i` is 20_000_000.
+          for (Long value : atypeFactory.getIntValues(anno)) {
+            if (!isExactlyRepresentableAsFloat(value)) {
+              return true;
+            }
+          }
+          return false;
+        }
         return mightConvertInexactly(TypeKind.LONG, TypeKind.FLOAT, range);
       }
       TypeKind fromKind = TypeKindUtils.primitiveOrBoxedToTypeKind(operand.getType());
@@ -1766,6 +1814,24 @@ public class ValueTransfer extends CFTransfer {
       return null;
     }
     return getValueAnnotation(value);
+  }
+
+  /**
+   * Returns true if a {@code float} can represent the given integer exactly. That is the case if
+   * the integer, divided by its greatest power-of-two factor, has a magnitude of at most 24 bits,
+   * which is the number of bits in the significand of a {@code float}, including the implicit
+   * leading bit.
+   *
+   * @param value an integer
+   * @return true if converting {@code value} to {@code float} does not round it
+   */
+  private static boolean isExactlyRepresentableAsFloat(long value) {
+    if (value == 0) {
+      return true;
+    }
+    // For Long.MIN_VALUE, which is -2^63, the quotient is 1.
+    long oddPart = value / Long.lowestOneBit(value);
+    return Math.abs(oddPart) < (1L << 24);
   }
 
   /**

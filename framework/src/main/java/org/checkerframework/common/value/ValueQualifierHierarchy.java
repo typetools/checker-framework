@@ -172,18 +172,36 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
     if (!integersIsList && !atypeFactory.isIntRange(integers)) {
       return null;
     }
-    List<Long> result = new ArrayList<>();
-    for (double d : atypeFactory.getDoubleValues(doubles)) {
-      // `(long) d` saturates when `d` is 2^63 or more, which is out of range.
-      if (d != Math.rint(d) || !(d >= -0x1p63 && d < 0x1p63)) {
-        continue;
+    // An integer is permitted by `doubles` if its conversion to `double` is one of the values of
+    // `doubles`, as in `isSubtypeQualifiers`.  So 0 is not permitted by `@DoubleVal(-0.0)`, and
+    // 9007199254740993 is permitted by `@DoubleVal(9007199254740992.0)`.
+    List<Double> doubleValues = atypeFactory.getDoubleValues(doubles);
+    List<Long> candidates;
+    if (integersIsList) {
+      candidates = atypeFactory.getIntValues(integers);
+    } else {
+      Range range = getNonNullRange(integers);
+      List<Long> rangeValues = ValueCheckerUtils.getValuesFromRange(range, Long.class);
+      if (rangeValues != null) {
+        candidates = rangeValues;
+      } else {
+        // The range is too wide to enumerate.  Use the integers that are values of `doubles`.
+        candidates = new ArrayList<>();
+        for (double d : doubleValues) {
+          // `(long) d` saturates when `d` is 2^63 or more, which is out of range.
+          if (d != Math.rint(d) || !(d >= -0x1p63 && d < 0x1p63)) {
+            continue;
+          }
+          long l = (long) d;
+          if (range.contains(l)) {
+            candidates.add(l);
+          }
+        }
       }
-      long l = (long) d;
-      boolean permitted =
-          integersIsList
-              ? atypeFactory.getIntValues(integers).contains(l)
-              : getNonNullRange(integers).contains(l);
-      if (permitted && !result.contains(l)) {
+    }
+    List<Long> result = new ArrayList<>();
+    for (Long l : candidates) {
+      if (doubleValues.contains(Double.valueOf((double) l)) && !result.contains(l)) {
         result.add(l);
       }
     }
