@@ -3492,9 +3492,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     Class<?> clazz = classpathClass(declaration);
     if (clazz == null) {
       @BinaryName String binaryName = qualifiedStubBinaryName(declaration);
-      if (loadClass(binaryName) == null
-          && classFileExists(binaryName)
-          && !isKnownNotClasspathMemberType(declaration)) {
+      boolean loadable;
+      try {
+        loadable = loadClass(binaryName) != null;
+      } catch (ClassFormatError e) {
+        loadable = false;
+      }
+      if (!loadable && classFileExists(binaryName) && !isKnownNotClasspathMemberType(declaration)) {
         // A class file has the binary name of `declaration`, but the class cannot be loaded, such
         // as because its version is too new for this JVM or a class that it depends on is not on
         // the classpath.  It might be the classpath counterpart of `declaration` and declare a
