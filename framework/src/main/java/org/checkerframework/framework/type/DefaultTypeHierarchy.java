@@ -964,10 +964,10 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
     if (shouldIgnoreRawTypeArgs(supertype)) {
       return true;
     }
-    // this can occur when passing a primitive to a method on a raw type (see test
-    // checker/tests/nullness/RawAndPrimitive.java).  This can also occur because we don't box
-    // primitives when we should and don't capture convert.
-    return isPrimarySubtype(subtype, supertype.getSuperBound());
+    // This can occur when passing a primitive to a method on a raw type (see test
+    // checker/tests/nullness/RawAndPrimitive.java).  This can also occur because the Checker
+    // Framework does not capture convert.  Box the primitive, as assignment conversion does.
+    return isPrimarySubtype(subtype.atypeFactory.getBoxedType(subtype), supertype.getSuperBound());
   }
 
   // ------------------------------------------------------------------------
