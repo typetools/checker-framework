@@ -4441,8 +4441,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     Node node =
         new ObjectCreationNode(tree, enclosingExprNode, constructorNode, arguments, classbody);
+    // A qualified class instance creation, such as `outer.new Inner()`, throws a
+    // NullPointerException if the qualifying expression is null (JLS 15.9.4).  At run time, it
+    // throws that exception before it evaluates the arguments.  Like the edges for the unchecked
+    // exceptions that the constructor might throw, this edge leaves the object creation, after the
+    // arguments.
+    Set<TypeMirror> nullEnclosingExceptionTypes =
+        enclosingExpr != null && mayBeNull(enclosingExprNode)
+            ? Collections.singleton(nullPointerExceptionType)
+            : Collections.emptySet();
     extendWithInvocationNode(
-        node, constructor, constructor.getThrownTypes(), Collections.emptySet());
+        node, constructor, constructor.getThrownTypes(), nullEnclosingExceptionTypes);
 
     return node;
   }

@@ -1420,10 +1420,13 @@ public class NullnessTransfer
               for (ExecutableElement iteratorMethod : iteratorMethods) {
                 TypeMirror iteratorType = returnTypeAsMemberOf(iterableType, iteratorMethod);
                 // The receiver of hasNext() and next() is the iterator, which no expression
-                // denotes.
+                // denotes.  As for a record pattern, a `@SideEffectsOnly` annotation on hasNext()
+                // or next() is used only if none of its expressions refers to the iterator, as
+                // `Counter.ticks` does not.
+                JavaExpression iterator = new Unknown(iteratorType);
                 if (implicitCallMayHaveSideEffect(iteratorMethod, iterableExpr)
-                    || noArgMethodMayHaveSideEffect(iteratorType, "hasNext", null, null)
-                    || noArgMethodMayHaveSideEffect(iteratorType, "next", null, null)) {
+                    || noArgMethodMayHaveSideEffect(iteratorType, "hasNext", null, iterator)
+                    || noArgMethodMayHaveSideEffect(iteratorType, "next", null, iterator)) {
                   return true;
                 }
               }
