@@ -137,6 +137,13 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     Pair<? super @Nullable String> p3 = (@Nullable Object a, Object b) -> {};
   }
 
+  // The greatest lower bound of two uses of a type variable does not depend on their order.
+
+  <E extends @Nullable Object> void twoTypeVariableParameters() {
+    Pair<? super @NonNull E> p1 = (E a, @NonNull E b) -> {};
+    Pair<? super @NonNull E> p2 = (@NonNull E a, E b) -> {};
+  }
+
   // Arrays are covariant, so the greatest lower bound of two array types combines their component
   // types too, in either order.
 

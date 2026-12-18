@@ -5539,6 +5539,17 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   private AnnotatedTypeMirror lambdaParameterPartsGLB(
       AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
+    if (type1.getKind() == TypeKind.TYPEVAR && type2.getKind() == TypeKind.TYPEVAR) {
+      // For two uses of a type variable, such as `E` and `@NonNull E`, `annotatedGLB` can keep the
+      // first one, whose upper bound is not a subtype of the second one's.  So the result would
+      // depend on the order of the lambda's parameters.  If one is a subtype of the other, it is
+      // the greatest lower bound.
+      if (getTypeHierarchy().isSubtype(type1, type2)) {
+        return type1;
+      } else if (getTypeHierarchy().isSubtype(type2, type1)) {
+        return type2;
+      }
+    }
     AnnotatedTypeMirror glb = AnnotatedTypes.annotatedGLB(this, type1, type2);
     @SuppressWarnings("interning:not.interned") // reference equality: glb is an argument
     boolean glbIsArgument = glb == type1 || glb == type2;
