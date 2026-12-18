@@ -120,6 +120,17 @@ public class CFGConstruction {
 
     // The implicit close() call of a try-with-resources statement throws the checked exceptions in
     // the effective throws clause of close(), as a member of the resource's type.
+    //
+    // Each key is a method name, and each value is the label of an exceptional edge that close()
+    // in that method must have:  an unchecked exception in the throws clause of close().  The CFG
+    // adds edges for RuntimeException and Error to every call, so those do not show that the
+    // unchecked exception in the throws clause of close() is preserved.  In
+    // closeThrowingUncheckedTypeVariableWithIntersectionBound, close() throws T, whose bound is
+    // `RuntimeException & Marker`.
+    Map<String, String> expectedUncheckedLabels =
+        Map.of(
+            "closeThrowingUncheckedException", "java.lang.IllegalStateException",
+            "closeThrowingUncheckedTypeVariableWithIntersectionBound", "T");
     for (String methodName :
         List.of(
             "closeInheritedFromTwoInterfaces",
@@ -131,10 +142,11 @@ public class CFGConstruction {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
       checkCloseThrowsNoCheckedException(cfg);
-      if (methodName.equals("closeThrowingUncheckedException")) {
+      String expectedUncheckedLabel = expectedUncheckedLabels.get(methodName);
+      if (expectedUncheckedLabel != null) {
         // The declared unchecked exception labels an edge of each close() call, in addition to the
         // general RuntimeException edge.
-        checkEveryCloseThrows(cfg, "java.lang.IllegalStateException");
+        checkEveryCloseThrows(cfg, expectedUncheckedLabel);
       }
     }
     // If the resource's type inherits several close() methods, then each type that every one of

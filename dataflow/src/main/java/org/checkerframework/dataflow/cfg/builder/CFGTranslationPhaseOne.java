@@ -3093,12 +3093,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // The current path leads to the try statement.  The path of the close() call leads to the
     // resource, which is a child of the try statement.
     TreePath resourcePath = new TreePath(getCurrentPath(), resourceDeclarationTree);
+    // The close() call terminates execution if any close() declaration that it might invoke is
+    // annotated @TerminatesExecution.
+    boolean closeTerminatesExecution = artificialCallTerminatesExecution(closeCall);
     // The suppressing exception types label edges only if close() terminates execution (see
     // addSuppressingCloseCallForResource).
     Set<TypeMirror> extraExceptionTypes =
-        artificialCallTerminatesExecution(closeCall)
-            ? suppressingExceptionTypes
-            : Collections.emptySet();
+        closeTerminatesExecution ? suppressingExceptionTypes : Collections.emptySet();
+    // extendWithArtificialCall marks the call as terminating execution if closeTerminatesExecution
+    // is true.
     extendWithArtificialCall(
         closeCall,
         receiverNode,
@@ -3126,7 +3129,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
   /**
    * Extends the CFG with a call that has no arguments and that desugars a statement, such as the
-   * call to {@code iterator()} in an enhanced for loop.
+   * call to {@code iterator()} in an enhanced for loop. The call may throw the exceptions of its
+   * effective throws clause (see {@link ElementUtils#getThrownTypesOfNoArgumentCall}): if the
+   * receiver's type inherits several declarations of the method, then the call may throw only the
+   * checked exceptions that every one of them permits, and the call terminates execution if any one
+   * of them is annotated {@link TerminatesExecution}.
    *
    * @param call the call
    * @param receiver the receiver of the call
@@ -3155,7 +3162,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
   /**
    * Extends the CFG with a call that has no arguments and that desugars a statement, such as the
-   * call to {@code iterator()} in an enhanced for loop.
+   * call to {@code iterator()} in an enhanced for loop. The call terminates execution if any
+   * declaration that it might invoke is annotated {@link TerminatesExecution} (see {@link
+   * #artificialCallTerminatesExecution}).
    *
    * @param call the call
    * @param receiver the receiver of the call
