@@ -4,13 +4,17 @@ import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store;
 import org.checkerframework.javacutil.AnnotationProvider;
+import org.checkerframework.javacutil.TypeAnnotationUtils;
 
 /**
  * A ClassName represents either a class literal or the occurrence of a class as part of a static
  * field access or static method invocation.
  */
 public class ClassName extends JavaExpression {
-  /** The string representation of the raw type of this. */
+  /**
+   * The string representation of the raw type of this, without type annotations, such as {@code
+   * java.util.List}.
+   */
   private final String typeString;
 
   /**
@@ -23,7 +27,10 @@ public class ClassName extends JavaExpression {
    */
   public ClassName(TypeMirror type) {
     super(type);
-    this.typeString = withoutTypeArguments(type.toString());
+    // A type that javac gives an expression can carry type annotations, as when the qualifier of a
+    // static method call is a variable whose declared type is `@Nullable C`. They do not change the
+    // class that the qualifier names.
+    this.typeString = withoutTypeArguments(TypeAnnotationUtils.unannotatedType(type).toString());
   }
 
   /**

@@ -171,6 +171,22 @@ public class ComparisonCallEffects {
     }
   }
 
+  @Pure
+  static @Nullable Object staticEcho(@Nullable Object o) {
+    return o;
+  }
+
+  // The qualifier of a static method call is evaluated before the arguments, so its write to an
+  // argument does not change the value of the call.
+  void assignedStaticCallWithQualifierThatWritesArgument(
+      @Nullable ComparisonCallEffects arg, ComparisonCallEffects replacement) {
+    Object y;
+    if (null != (y = (arg = replacement).staticEcho(arg))) {
+      ComparisonCallEffects.staticEcho(arg).toString();
+      y.toString();
+    }
+  }
+
   // The right operand is evaluated after the static field is read.
   void staticFieldWithImpureRightOperand() {
     if (staticItem == qualify()) {
@@ -227,7 +243,7 @@ public class ComparisonCallEffects {
 
   @Pure
   static @Nullable Object lookup(int i) {
-    return null;
+    return i == 2 ? null : "";
   }
 
   @Pure
@@ -257,14 +273,16 @@ public class ComparisonCallEffects {
 
   // Each evaluation of `new int[1][1]` creates a different subarray.
   void freshSubarrayIdentity() {
+    // :: error: [new.array]
     if (lookupArray((new int[1][1])[0]) != null) {
-      // :: error: [dereference.of.nullable]
+      // :: error: [dereference.of.nullable] :: error: [new.array]
       lookupArray((new int[1][1])[0]).toString();
     }
     @Nullable Object o;
+    // :: error: [new.array]
     if ((o = lookupArray((new int[1][1])[0])) != null) {
       o.toString();
-      // :: error: [dereference.of.nullable]
+      // :: error: [dereference.of.nullable] :: error: [new.array]
       lookupArray((new int[1][1])[0]).toString();
     }
   }
@@ -276,7 +294,9 @@ public class ComparisonCallEffects {
 
   // `new int[1][]` creates no row:  each element is null on each evaluation.
   void freshUnallocatedSubarray() {
+    // :: error: [new.array]
     if (lookupNullableArray((new int[1][])[0]) != null) {
+      // :: error: [new.array]
       lookupNullableArray((new int[1][])[0]).toString();
     }
   }
@@ -290,7 +310,7 @@ public class ComparisonCallEffects {
 
   // The right operand changes an initializer of the array in the left operand.
   void freshArrayElementChangedInitializer(int n) {
-    if (lookup(new int[] {n}[0]) == nonNull(n = 1)) {
+    if (lookup(new int[] {n}[0]) == nonNull(n = 2)) {
       // :: error: [dereference.of.nullable]
       lookup(new int[] {n}[0]).toString();
     }
@@ -298,7 +318,7 @@ public class ComparisonCallEffects {
 
   // The right operand changes the dimension of the array in the left operand.
   void freshArrayLengthChangedDimension(int n) {
-    if (lookup(new int[n].length) == nonNull(n = 1)) {
+    if (lookup(new int[n].length) == nonNull(n = 2)) {
       // :: error: [dereference.of.nullable]
       lookup(new int[n].length).toString();
     }
@@ -313,7 +333,7 @@ public class ComparisonCallEffects {
 
   // The right operand changes the dimension of the array in the left operand.
   void freshArrayGetLengthChangedDimension(int n) {
-    if (lookup(Array.getLength(new int[n])) == nonNull(n = 1)) {
+    if (lookup(Array.getLength(new int[n])) == nonNull(n = 2)) {
       // :: error: [dereference.of.nullable]
       lookup(Array.getLength(new int[n])).toString();
     }

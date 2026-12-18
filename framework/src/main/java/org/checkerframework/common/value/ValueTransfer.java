@@ -21,6 +21,7 @@ import org.checkerframework.dataflow.analysis.ConditionalTransferResult;
 import org.checkerframework.dataflow.analysis.RegularTransferResult;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
+import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.BitwiseAndNode;
 import org.checkerframework.dataflow.cfg.node.BitwiseComplementNode;
 import org.checkerframework.dataflow.cfg.node.BitwiseOrNode;
@@ -28,8 +29,10 @@ import org.checkerframework.dataflow.cfg.node.BitwiseXorNode;
 import org.checkerframework.dataflow.cfg.node.ConditionalAndNode;
 import org.checkerframework.dataflow.cfg.node.ConditionalNotNode;
 import org.checkerframework.dataflow.cfg.node.ConditionalOrNode;
+import org.checkerframework.dataflow.cfg.node.DoubleLiteralNode;
 import org.checkerframework.dataflow.cfg.node.EqualToNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
+import org.checkerframework.dataflow.cfg.node.FloatLiteralNode;
 import org.checkerframework.dataflow.cfg.node.FloatingDivisionNode;
 import org.checkerframework.dataflow.cfg.node.FloatingRemainderNode;
 import org.checkerframework.dataflow.cfg.node.GreaterThanNode;
@@ -615,6 +618,36 @@ public class ValueTransfer extends CFTransfer {
       MethodInvocationNode n, TransferInput<CFValue, CFStore> p) {
     TransferResult<CFValue, CFStore> result = super.visitMethodInvocation(n, p);
     refineAtLengthInvocation(n, result.getRegularStore());
+    return result;
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>An integral value that is converted to {@code float} keeps its {@code IntVal} or {@code
+   * IntRange} annotation, even if the conversion rounds it (see {@code
+   * ValueAnnotatedTypeFactory.roundToFloat}). {@link #mightWidenInexactly} accounts for that when
+   * such a {@code float} is compared, but not after the {@code float} is widened to a {@code
+   * double} that is stored, as in {@code double d = (float) i;}: the range of {@code d} might not
+   * contain its value, and {@code d} has type {@code double}, so nothing indicates the earlier
+   * rounding. So this method rounds the annotation of a {@code float} that is widened to {@code
+   * double}.
+   */
+  @Override
+  public TransferResult<CFValue, CFStore> visitWideningConversion(
+      WideningConversionNode n, TransferInput<CFValue, CFStore> p) {
+    TransferResult<CFValue, CFStore> result = super.visitWideningConversion(n, p);
+    TypeMirror operandType = n.getOperand().getType();
+    CFValue value = result.getResultValue();
+    if (value == null || TypeKindUtils.primitiveOrBoxedToTypeKind(operandType) != TypeKind.FLOAT) {
+      return result;
+    }
+    AnnotationMirror anno = getValueAnnotation(value);
+    AnnotationMirror rounded = atypeFactory.roundToFloat(anno, operandType);
+    if (!AnnotationUtils.areSame(rounded, anno)) {
+      result.setResultValue(
+          analysis.createSingleAnnotationValue(rounded, value.getUnderlyingType()));
+    }
     return result;
   }
 
@@ -1514,10 +1547,14 @@ public class ValueTransfer extends CFTransfer {
    * Returns a bound below which the conversions in {@code node} do not change an integer, or 0 if
    * some conversion in {@code node} is not monotonic. Here, {@code node} is an implicit widening or
    * narrowing conversion or an explicit cast, possibly of another conversion, or any other node,
-   * which this method treats as a chain of no conversions. The bound is 2<sup>24</sup> if {@code
-   * node} or an expression in the chain has type {@code float}, as in {@code (double) (float) i};
-   * otherwise 2<sup>53</sup> if one has type {@code double}; otherwise 2<sup>31</sup> if one has
-   * type {@code int}; and otherwise {@link Long#MAX_VALUE}.
+   * which this method treats as a chain of no conversions. An assignment in the chain is looked
+   * through to its right-hand side, as in {@code d = (f = i)}, in which the conversion of {@code i}
+   * to {@code float} might round it. The bound is 2<sup>24</sup> if {@code node} or an expression
+   * in the chain has type {@code float}, as in {@code (double) (float) i}; otherwise 2<sup>53</sup>
+   * if one has type {@code double}; otherwise {@link Integer#MAX_VALUE} if one has type {@code
+   * int}; and otherwise {@link Long#MAX_VALUE}. A conversion from a floating-point type to {@code
+   * int} or {@code long} maps a value that is too large to {@link Integer#MAX_VALUE} or {@link
+   * Long#MAX_VALUE}, so those are the bounds rather than 2<sup>31</sup> and 2<sup>63</sup>.
    *
    * <p>A widening conversion and a conversion from a floating-point type to {@code int} or {@code
    * long} are monotonic, but a narrowing conversion to {@code byte}, {@code short}, or {@code
@@ -1539,14 +1576,21 @@ public class ValueTransfer extends CFTransfer {
   private static long exactBound(Node node) {
     long bound = Long.MAX_VALUE;
     while (true) {
+      if (node instanceof AssignmentNode assignment) {
+        // The value of an assignment is that of its right-hand side, which might contain a
+        // conversion, as in `d = (f = i)`.
+        node = assignment.getExpression();
+        continue;
+      }
       TypeKind toKind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
       if (toKind == TypeKind.FLOAT) {
         bound = Math.min(bound, 1L << 24);
       } else if (toKind == TypeKind.DOUBLE) {
         bound = Math.min(bound, 1L << 53);
       } else if (toKind == TypeKind.INT) {
-        // A conversion from a floating-point type to int maps a large value to Integer.MAX_VALUE.
-        bound = Math.min(bound, 1L << 31);
+        // A conversion from a floating-point type to int maps a large value, such as 2^31, to
+        // Integer.MAX_VALUE, whose magnitude is less than 2^31.  So the bound is Integer.MAX_VALUE.
+        bound = Math.min(bound, Integer.MAX_VALUE);
       }
       Node operand;
       if (node instanceof WideningConversionNode widening) {
@@ -1597,7 +1641,9 @@ public class ValueTransfer extends CFTransfer {
    * cast, possibly of another conversion) that converts a value to a floating-point type, and the
    * conversion might round a value in {@code range}. For example, {@code (float) 16777217} is
    * 16777216f. This method checks every conversion in a chain such as {@code (double) (float) i},
-   * in which the cast to {@code float} might round {@code i}.
+   * in which the cast to {@code float} might round {@code i}. An assignment in the chain is looked
+   * through to its right-hand side, as in {@code d = (f = i)}, in which the conversion of {@code i}
+   * to {@code float} might round it.
    *
    * <p>This method checks each conversion against the range that the analysis has computed for the
    * conversion's operand. For example, it checks the cast to {@code float} in {@code (double)
@@ -1608,7 +1654,11 @@ public class ValueTransfer extends CFTransfer {
    * that the type cannot represent exactly. Such a range might come from an earlier conversion that
    * the range does not reflect: after {@code float f = i;} where {@code i} is {@code @IntRange(from
    * = 16777217, to = 16777219)}, {@code f} has that range but might be 16777216f, and so might
-   * {@code (int) f}.
+   * {@code (int) f}. The earlier conversion might have rounded to {@code float} even if the
+   * expression has type {@code double}, as in {@code double d = (float) i;}, so this check uses the
+   * precision of {@code float} for both floating-point types. The check does not apply to a
+   * floating-point literal, whose annotation describes its run-time value: {@code (double)
+   * 20_000_000f} does not round.
    *
    * @param node a node
    * @param range the range of {@code node}'s value
@@ -1621,6 +1671,12 @@ public class ValueTransfer extends CFTransfer {
       return false;
     }
     while (true) {
+      if (node instanceof AssignmentNode assignment) {
+        // The value of an assignment is that of its right-hand side, which a conversion might have
+        // rounded, as `f = i` does in `d = (f = i)`.
+        node = assignment.getExpression();
+        continue;
+      }
       Node operand;
       if (node instanceof WideningConversionNode widening) {
         operand = widening.getOperand();
@@ -1629,13 +1685,19 @@ public class ValueTransfer extends CFTransfer {
       } else if (node instanceof NarrowingConversionNode narrowing) {
         operand = narrowing.getOperand();
       } else {
+        if (node instanceof FloatLiteralNode || node instanceof DoubleLiteralNode) {
+          // The annotation of a floating-point literal describes its run-time value, as for
+          // `20_000_000f`, so its range contains its value.
+          return false;
+        }
         // `node` is not a conversion, but its value might have been rounded by an earlier
         // conversion whose result the store does not round, as in `float f = i;`.  If so, its
-        // range might not contain its value.
+        // range might not contain its value.  That conversion might have been to `float` even if
+        // `node` is a `double`, as in `double d = (float) i;`, so use the precision of `float`.
         TypeKind kind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
         return kind != null
             && TypeKindUtils.isFloatingPoint(kind)
-            && mightConvertInexactly(TypeKind.LONG, kind, range);
+            && mightConvertInexactly(TypeKind.LONG, TypeKind.FLOAT, range);
       }
       TypeKind fromKind = TypeKindUtils.primitiveOrBoxedToTypeKind(operand.getType());
       TypeKind toKind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
@@ -1677,6 +1739,11 @@ public class ValueTransfer extends CFTransfer {
    * Returns true if converting a value in {@code range} from type {@code fromKind} to the
    * floating-point type {@code toKind} might round it.
    *
+   * <p>A value of an integral type other than {@code long} lies within the bounds of {@code int},
+   * even if {@code range} is wider, as it is for an unannotated {@code int}, whose range is that of
+   * {@code long}. So this method considers only the part of {@code range} within those bounds. For
+   * example, it returns false for every range when converting from {@code int} to {@code double}.
+   *
    * @param fromKind the kind of the type of the value before the conversion
    * @param toKind the kind of the type of the value after the conversion
    * @param range a range that contains the value
@@ -1695,7 +1762,14 @@ public class ValueTransfer extends CFTransfer {
     } else {
       return false;
     }
-    return !range.isWithin(-limit, limit);
+    long from = range.from;
+    long to = range.to;
+    if (TypeKindUtils.isIntegral(fromKind) && fromKind != TypeKind.LONG) {
+      // A byte, short, char, or int value lies within the bounds of int.
+      from = Math.max(from, Integer.MIN_VALUE);
+      to = Math.min(to, Integer.MAX_VALUE);
+    }
+    return from <= to && (from < -limit || to > limit);
   }
 
   /**
@@ -1885,13 +1959,15 @@ public class ValueTransfer extends CFTransfer {
    * {@code f} that a comparison permits, such as {@code @DoubleVal(16777216)}, would be bottom,
    * even though the comparison is true. So, if {@code type} is floating-point, this method returns
    * a {@code @DoubleVal} annotation for the values of {@code anno} converted to {@code type}, as
-   * the comparison converts them. It returns {@code @UnknownVal} for a range of integers that is
-   * too wide to enumerate, and {@code anno} itself for any other annotation.
+   * the comparison converts them. It returns {@code anno} itself if the conversion does not round
+   * any of its values, {@code @UnknownVal} for a range of integers that is too wide to enumerate,
+   * and {@code anno} itself for any other annotation.
    *
    * @param anno the annotation of an expression of type {@code type}
    * @param type the type of the expression
    * @return an annotation for the values of {@code anno} converted to {@code type}, if {@code type}
-   *     is floating-point and {@code anno} is an annotation for integers; otherwise {@code anno}
+   *     is floating-point, {@code anno} is an annotation for integers, and the conversion might
+   *     round them; otherwise {@code anno}
    */
   private AnnotationMirror roundToType(AnnotationMirror anno, TypeMirror type) {
     if (!TypesUtils.isFloatingPoint(type)) {
@@ -1903,8 +1979,38 @@ public class ValueTransfer extends CFTransfer {
       // `intValAnno` is not an annotation for integers, or it is `@UnknownVal` for a wide range.
       return atypeFactory.isIntRange(anno) ? atypeFactory.UNKNOWNVAL : anno;
     }
-    return atypeFactory.createResultingAnnotation(
-        type, NumberUtils.castNumbers(type, atypeFactory.getIntValues(intValAnno)));
+    List<Long> intValues = atypeFactory.getIntValues(intValAnno);
+    List<? extends Number> roundedValues = NumberUtils.castNumbers(type, intValues);
+    if (allConvertExactly(intValues, roundedValues)) {
+      // The conversion does not change any value, so `anno` describes the run-time values.  Keep
+      // it, because a `@DoubleVal` annotation for the same values would lose the fact that they
+      // are integers.
+      return anno;
+    }
+    return atypeFactory.createResultingAnnotation(type, roundedValues);
+  }
+
+  /**
+   * Returns true if each element of {@code convertedValues} equals the corresponding element of
+   * {@code intValues}; that is, if the conversion that produced {@code convertedValues} from {@code
+   * intValues} did not round any value.
+   *
+   * @param intValues integers
+   * @param convertedValues the results of converting {@code intValues} to a floating-point type, in
+   *     the same order
+   * @return true if converting each of {@code intValues} produced the same value
+   */
+  private static boolean allConvertExactly(
+      List<Long> intValues, List<? extends Number> convertedValues) {
+    for (int i = 0; i < intValues.size(); i++) {
+      // Converting a float to a double is exact.
+      double converted = convertedValues.get(i).doubleValue();
+      // `(long) converted` saturates when `converted` is 2^63 or more, which is out of range.
+      if (!(converted >= -0x1p63 && converted < 0x1p63 && (long) converted == intValues.get(i))) {
+        return false;
+      }
+    }
+    return true;
   }
 
   @Override
