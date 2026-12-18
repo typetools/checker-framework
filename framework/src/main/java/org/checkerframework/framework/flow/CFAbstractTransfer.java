@@ -2304,16 +2304,18 @@ public abstract class CFAbstractTransfer<
      * object that {@code operand} denotes. Such a call might modify the object that {@code
      * seOnlyExpr} denotes, and every object reached through it, whether {@code seOnlyExpr}
      * designates an object or a location (see {@link
-     * CFAbstractAnalysis#designatesSideEffectedObject}), so this method returns true unless {@code
-     * seOnlyExpr} is an access of a field or array element of primitive type or of an immutable
-     * type such as {@code Integer} or {@code String} (see {@link #mayBeMutable}), or is the null
-     * literal (as when the annotation lists a formal parameter and the call passes {@code null}),
-     * which denotes no object. Writing a location of primitive type modifies only the object that
-     * holds it (see {@link #holderMayBe}): no object for a static field, the receiver for an
-     * instance field, and the array for an array element. So does writing a location of immutable
-     * type, because the call cannot modify the object that the location holds. The values of a type
-     * variable such as {@code T extends Integer} are boxed primitives, which are immutable (see
-     * {@link TypesUtils#isUnboxable}).
+     * CFAbstractAnalysis#designatesSideEffectedObject}), so this method returns true if {@code
+     * seOnlyExpr} might be a mutable object (see {@link #mayBeMutable}).
+     *
+     * <p>This method returns false if {@code seOnlyExpr} is the null literal (as when the
+     * annotation lists a formal parameter and the call passes {@code null}), which denotes no
+     * object, or if {@code seOnlyExpr} designates an object of primitive type or of an immutable
+     * type such as {@code Integer} or {@code String}, which the call cannot modify. If {@code
+     * seOnlyExpr} designates a location of such a type, the call might reassign the location, which
+     * modifies only the object that holds it (see {@link #holderMayBe}): no object for a static
+     * field, the receiver for an instance field, and the array for an array element. The values of
+     * a type variable such as {@code T extends Integer} are boxed primitives, which are immutable
+     * (see {@link TypesUtils#isUnboxable}).
      *
      * @param seOnlyExpr an expression that a call might side-effect
      * @param operand an expression whose value is an object
@@ -2327,10 +2329,12 @@ public abstract class CFAbstractTransfer<
       } else if (mayBeMutable(seOnlyType)
           && !TypesUtils.isUnboxable(seOnlyType, analysis.getTypes())) {
         return true;
-      } else if (seOnlyExpr instanceof FieldAccess || seOnlyExpr instanceof ArrayAccess) {
-        return holderMayBe(seOnlyExpr, operand);
+      } else if (analysis.designatesSideEffectedObject(seOnlyExpr)) {
+        // The call cannot modify an immutable object, and it does not reassign the location, if
+        // any, that holds the object.
+        return false;
       } else {
-        return true;
+        return holderMayBe(seOnlyExpr, operand);
       }
     }
 
