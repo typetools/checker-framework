@@ -409,6 +409,22 @@ public class Test {
     }
   }
 
+  static final class FinalGenericResource<E extends IOException> implements AutoCloseable {
+    @Override
+    public void close() throws E {}
+  }
+
+  // Unlike in selfSuppressionIntersectionBound, no override of close() can exist, because its
+  // class is final.  So close() can throw only an IntegerTaggedException, never the
+  // UntaggedException that the try block throws, and the addSuppressed() call for that primary
+  // exception cannot throw IllegalArgumentException.
+  public void selfSuppressionFinalResource(
+      FinalGenericResource<IntegerTaggedException> resource) throws IOException {
+    try (FinalGenericResource<IntegerTaggedException> r = resource) {
+      throwUntagged();
+    }
+  }
+
   interface CloseThrowsUntagged extends AutoCloseable {
     @Override
     void close() throws UntaggedException;

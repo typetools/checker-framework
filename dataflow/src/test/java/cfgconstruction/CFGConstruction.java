@@ -226,6 +226,14 @@ public class CFGConstruction {
     cfg.checkInvariants();
     checkAddSuppressedThrowsIllegalArgumentException(
         cfg, "throwUntagged", "Test.UntaggedException", true);
+    // Unlike in selfSuppressionIntersectionBound, the class that declares close() is final (in
+    // selfSuppressionFinalResource), so close() can throw only the substituted throws clause.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionFinalResource", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, "throwUntagged", "Test.UntaggedException", false);
     // The resource has an intersection type whose bounds declare close() with different throws
     // clauses.  The close() method that runs overrides both, so it might throw the primary
     // FileNotFoundException only if both throws clauses permit it.
