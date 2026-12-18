@@ -89,6 +89,13 @@ public class MethodInvocationNode extends Node {
      * implicitly, as the call to {@code intValue()} in {@code int i = anInteger;}, and the source
      * code can contain one explicitly, as in {@code b.booleanValue()}. The receiver of such a call
      * is the value being unboxed.
+     *
+     * <p>{@link Node#getInSource()} distinguishes the two: it is false for an unboxing conversion
+     * that is not written in the source code, and true for an explicit call. Dataflow adapts the
+     * qualifiers of an unboxing conversion (see {@code AnnotatedTypeFactory.getUnboxedAnnotations})
+     * but not those of an explicit call, which is an ordinary method call. A custom CFG that
+     * creates a node for an implicit unboxing conversion must therefore call {@code
+     * setInSource(false)} on it, as the built-in CFG builder does.
      */
     UNBOXING
   }
@@ -124,7 +131,8 @@ public class MethodInvocationNode extends Node {
    * @param arguments the arguments of the method invocation
    * @param treePath the path to the method invocation
    * @param boxingConversion the boxing or unboxing that the method invocation performs, if any; see
-   *     {@link BoxingConversion}
+   *     {@link BoxingConversion}. For an implicit unboxing conversion, also call {@code
+   *     setInSource(false)} on the new node; see {@link BoxingConversion#UNBOXING}.
    */
   public MethodInvocationNode(
       @Nullable MethodInvocationTree tree,
@@ -227,7 +235,7 @@ public class MethodInvocationNode extends Node {
    * Returns true if this MethodInvocationNode is an unboxing call, which the CFG builder inserted
    * (such as the call to {@code intValue()} in {@code int i = anInteger;}) or which is written
    * explicitly (such as {@code b.booleanValue()}). The receiver of such a call is the value being
-   * unboxed.
+   * unboxed. {@link #getInSource()} is false for the former and true for the latter.
    *
    * @return true if this is an unboxing call
    * @see BoxingConversion#UNBOXING
