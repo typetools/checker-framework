@@ -2108,12 +2108,16 @@ public class ToIndexFileConverterTest {
   /**
    * Returns the name of a source file in which javac accepts the given top-level class
    * declarations: the name of the public top-level class, if there is one, followed by {@code
-   * .java}. javac requires a public top-level class to be declared in a file of that name.
+   * .java}. javac requires a public top-level class to be declared in a file of that name. A
+   * declaration within a comment is ignored.
    *
-   * @param classDeclarations the declarations of top-level classes, at most one of them public
+   * @param classDeclarations the declarations of top-level classes, at most one of them public, and
+   *     containing no string or character literal
    * @return the name of a source file for {@code classDeclarations}
    */
   private static String sourceFileName(String classDeclarations) {
+    // Replace each comment by a space, so that a declaration within it is not matched.
+    classDeclarations = classDeclarations.replaceAll("(?s)/\\*.*?\\*/|//[^\\n]*", " ");
     Matcher matcher = PUBLIC_CLASS_DECLARATION.matcher(classDeclarations);
     // The nesting depth of braces at index `scanned` of `classDeclarations`.
     int depth = 0;

@@ -3567,12 +3567,38 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       // A class file is in a directory, as `file:/dir/p/C.class` for the location `file:/dir/`, or
       // in a JAR file, as `jar:file:/lib.jar!/p/C.class` for the location `file:/lib.jar`.
+      String jarPrefix = "jar:" + locationString + "!/";
       if (!resourceString.equals(directory + path)
-          && !resourceString.equals("jar:" + locationString + "!/" + path)) {
+          && !(resourceString.startsWith(jarPrefix)
+              && isJarEntryOf(resourceString.substring(jarPrefix.length()), path))) {
         return null;
       }
     }
     return resource.openStream();
+  }
+
+  /**
+   * Returns true if the given entry of a JAR file is the class file at the given path: either the
+   * path itself or, in a multi-release JAR file, a versioned entry for it, such as {@code
+   * META-INF/versions/9/p/C.class} for {@code p/C.class}. The class loader selects the versioned
+   * entry, if any, that the running JVM uses.
+   *
+   * @param entry the name of an entry of a JAR file
+   * @param path the path of a class file, such as {@code p/C.class}
+   * @return true if {@code entry} is the class file at {@code path}
+   */
+  private static boolean isJarEntryOf(String entry, String path) {
+    if (entry.equals(path)) {
+      return true;
+    }
+    String versionsPrefix = "META-INF/versions/";
+    if (!entry.startsWith(versionsPrefix)
+        || !entry.endsWith("/" + path)
+        || entry.length() <= versionsPrefix.length() + path.length() + 1) {
+      return false;
+    }
+    String version = entry.substring(versionsPrefix.length(), entry.length() - path.length() - 1);
+    return !version.isEmpty() && version.chars().allMatch(ch -> ch >= '0' && ch <= '9');
   }
 
   /**
@@ -4416,9 +4442,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // does not.  A name that denotes a type ends with the type's simple name.
     if (stubDecl != null
         && stubDecl.getNameAsString().equals(identifiers[identifiers.length - 1])) {
+      // If `declaration` is null, then the name, such as a fully qualified one, does not start with
+      // a type in scope.
       Class<?> clazz =
-          namedClasspathClass(
-              declaration, identifiers, supertype.findCompilationUnit().orElse(null));
+          declaration == null
+              ? classWithCanonicalName(binaryName, typeName)
+              : namedClasspathClass(
+                  declaration, identifiers, supertype.findCompilationUnit().orElse(null));
       if (clazz != null && !isDeclaredLike(stubDecl, clazz)) {
         return clazz;
       }
@@ -4433,6 +4463,27 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return UndeterminedMemberType.INSTANCE;
     }
     return result;
+  }
+
+  /**
+   * Returns the class on the classpath with the given binary name, if its canonical name is the
+   * given name. A class whose canonical name is a fully qualified name is the class that the name
+   * denotes, if that name is not obscured. A top-level class {@code p.Outer$Inner}, whose canonical
+   * name is {@code p.Outer$Inner}, is not the class that {@code p.Outer.Inner} denotes.
+   *
+   * @param binaryName a binary name
+   * @param name a type name, such as a fully qualified one
+   * @return the class on the classpath with binary name {@code binaryName}, or null if there is
+   *     none, it cannot be loaded or read, or its canonical name is not {@code name}
+   */
+  private static @Nullable Class<?> classWithCanonicalName(
+      @BinaryName String binaryName, String name) {
+    try {
+      Class<?> clazz = loadClass(binaryName);
+      return clazz != null && name.equals(clazz.getCanonicalName()) ? clazz : null;
+    } catch (LinkageError | SecurityException e) {
+      return null;
+    }
   }
 
   /**
