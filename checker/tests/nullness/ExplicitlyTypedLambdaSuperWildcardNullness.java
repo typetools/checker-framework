@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
+import org.checkerframework.checker.initialization.qual.Initialized;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.qual.Covariant;
@@ -134,6 +135,13 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     Pair<? super String> p2 = (Object a, @Nullable Object b) -> {};
     // :: error: [lambda.param]
     Pair<? super @Nullable String> p3 = (@Nullable Object a, Object b) -> {};
+  }
+
+  // The greatest lower bound of two uses of a type variable does not depend on their order.
+
+  <E extends @Nullable Object> void twoTypeVariableParameters() {
+    Pair<? super @NonNull E> p1 = (E a, @NonNull E b) -> {};
+    Pair<? super @NonNull E> p2 = (@NonNull E a, E b) -> {};
   }
 
   // Arrays are covariant, so the greatest lower bound of two array types combines their component
@@ -443,6 +451,37 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
       Map<? extends @Nullable Serializable, ? extends @Nullable String> result) {
     // :: error: [return]
     return (Map<? extends @Nullable Serializable, ? extends @Nullable String> x) -> result;
+  }
+
+  // As above, but the type argument of the lower bound and of javac's type argument is a `super`
+  // wildcard, `? super @Nullable String`, so its super bound is transferred to javac's wildcard,
+  // `? super String`.
+
+  interface SuperKeyMapOp<T extends Map<? super @Nullable String, ? extends @NonNull String>> {
+    T apply(T x);
+  }
+
+  SuperKeyMapOp<? super Map<? super @Nullable String, String>> lowerBoundSuperWildcard(
+      Map<? super @Nullable String, ? extends @NonNull String> result) {
+    return (Map<? super @Nullable String, ? extends @Nullable String> x) -> result;
+  }
+
+  SuperKeyMapOp<? super Map<? super @Nullable String, String>> lowerBoundSuperWildcardNullable(
+      Map<? super @Nullable String, ? extends @Nullable String> result) {
+    // :: error: [return]
+    return (Map<? super @Nullable String, ? extends @Nullable String> x) -> result;
+  }
+
+  // An occurrence of the type variable has a primary qualifier in the initialization hierarchy but
+  // not in the nullness hierarchy, so it still constrains the nullness qualifier of the ground type
+  // argument, which is `String`.
+
+  interface InitializedOccurrence<T extends @Nullable Object> {
+    void take(List<@Initialized T> xs, T y);
+  }
+
+  void initializedOccurrence() {
+    InitializedOccurrence<? super String> a = (List<String> xs, @Nullable String y) -> {};
   }
 
   // The only occurrence of the type variable in the functional method's parameter types has a
