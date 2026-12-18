@@ -3883,7 +3883,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * @param varElt the reassigned local variable
    * @param declaredType the declared type of {@code varElt}, which names {@code varElt}
-   * @param target the Java expression for the reassigned variable
+   * @param targetExpr the Java expression for the reassigned variable
    * @param value the Java expression for the new value, or null if it is not known
    * @param valueTree the new value, or null if it is not given by a single expression
    * @param sameType true if {@code valueTree} has the same static type as the variable
@@ -3893,7 +3893,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   private void checkOwnDeclaredType(
       VariableElement varElt,
       AnnotatedTypeMirror declaredType,
-      JavaExpression target,
+      JavaExpression targetExpr,
       @Nullable JavaExpression value,
       @Nullable ExpressionTree valueTree,
       boolean sameType,
@@ -3904,7 +3904,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
     AnnotatedTypeMirror requiredType =
-        dependentTypesHelper.substitute(declaredType, target, value, path, !sameType);
+        dependentTypesHelper.substitute(declaredType, targetExpr, value, path, !sameType);
     if (requiredType == null
         // The new value is expressed in terms of the old value of the variable, as in
         // `a = new int[] {a[0]}`.
@@ -3913,13 +3913,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           reassignmentTree,
           "reassignment.invalidates.type",
           varElt.getSimpleName(),
-          target,
+          targetExpr,
           atypeFactory.getAnnotatedType(valueTree),
           requiredType == null ? "unknown" : requiredType);
       return;
     }
     commonAssignmentCheck(
-        requiredType, valueTree, "reassignment.invalidates.type", varElt.getSimpleName(), target);
+        requiredType,
+        valueTree,
+        "reassignment.invalidates.type",
+        varElt.getSimpleName(),
+        targetExpr);
   }
 
   /**
@@ -4037,11 +4041,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         return super.visitUnary(tree, loop);
       }
 
-      /**
-       * Records whether {@code variable} is the variable {@code varElt}.
-       *
-       * @param variable the variable that an assignment assigns
-       */
+      // Records whether `variable`, the variable that an assignment assigns, is the variable
+      // `varElt`.
       private void recordIfAssigns(ExpressionTree variable) {
         if (varElt.equals(TreeUtils.elementFromTree(TreeUtils.withoutParens(variable)))) {
           assigned[0] = true;
@@ -4167,6 +4168,18 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
+   * Returns true if the given tree declares a local variable.
+   *
+   * @param tree a variable declaration
+   * @return true if {@code tree} declares a local variable; false if it declares something else or
+   *     has not been attributed
+   */
+  private static boolean declaresLocalVariable(VariableTree tree) {
+    VariableElement element = TreeUtils.elementFromDeclaration(tree);
+    return element != null && element.getKind() == ElementKind.LOCAL_VARIABLE;
+  }
+
+  /**
    * Collects the declarations of the local variables, formal parameters, and pattern variables that
    * are in scope at {@code path}. Those of the innermost enclosing method, including the formal
    * parameters of enclosing lambda expressions, are added to {@code localVariables}. Those of the
@@ -4190,8 +4203,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       Tree parent = p.getLeaf();
       if (parent instanceof VariableTree variableTree
           && child == variableTree.getInitializer()
-          && TreeUtils.elementFromDeclaration(variableTree) instanceof VariableElement declared
-          && declared.getKind() == ElementKind.LOCAL_VARIABLE) {
+          && declaresLocalVariable(variableTree)) {
         // A local variable is in scope in its own initializer.  It might have a value there, as
         // `i` does after `i = 0` in `int i = f(i = 0, a = c);`.
         result.add(variableTree);
