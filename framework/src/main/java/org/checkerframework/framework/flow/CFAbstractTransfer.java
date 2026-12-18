@@ -780,7 +780,9 @@ public abstract class CFAbstractTransfer<
   private List<AssignedVariable> variablesAssignedInScope(Tree scope) {
     TreePath scopePath = analysis.getTypeFactory().getPath(scope);
     CompilationUnitTree root = scopePath == null ? null : scopePath.getCompilationUnit();
-    if (root != variablesAssignedInCacheRoot) {
+    @SuppressWarnings("interning:not.interned") // reference equality of compilation units
+    boolean sameRoot = root == variablesAssignedInCacheRoot;
+    if (!sameRoot) {
       // The cache holds trees of another compilation unit, which this transfer function has
       // finished.
       variablesAssignedInCache.clear();
