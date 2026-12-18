@@ -10,6 +10,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,6 +20,7 @@ import java.util.StringJoiner;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
@@ -361,6 +363,61 @@ public class OverrideChecker {
   }
 
   /**
+   * Returns true if reporting that {@code declaration1} requires {@code missing1} makes it
+   * unnecessary to report that {@code declaration2} requires {@code missing2}: that is, if {@code
+   * missing1} contains every kind in {@code missing2}, and if {@code missing2} contains {@link
+   * PurityKind#SIDE_EFFECTS_ONLY}, the two declarations' {@code @SideEffectsOnly} annotations permit
+   * the same side effects. Two {@code @SideEffectsOnly} failures against different permissions are
+   * distinct, because satisfying one of them does not satisfy the other.
+   *
+   * @param declaration1 a method that is reported
+   * @param missing1 the purity kinds that {@code declaration1} requires and the referenced method
+   *     lacks
+   * @param declaration2 another method
+   * @param missing2 the purity kinds that {@code declaration2} requires and the referenced method
+   *     lacks
+   * @return true if the report about {@code declaration1} makes a report about {@code declaration2}
+   *     redundant
+   */
+  private boolean reportSubsumes(
+      ExecutableElement declaration1,
+      EnumSet<PurityKind> missing1,
+      ExecutableElement declaration2,
+      EnumSet<PurityKind> missing2) {
+    if (!missing1.containsAll(missing2)) {
+      return false;
+    }
+    if (!missing2.contains(PurityKind.SIDE_EFFECTS_ONLY)) {
+      return true;
+    }
+    // The two declarations override the same functional interface method, so a formal parameter
+    // `#n` denotes the same argument in each of their annotations.
+    return Objects.equals(
+        sideEffectsOnlyStrings(declaration1), sideEffectsOnlyStrings(declaration2));
+  }
+
+  /**
+   * Returns the expressions of the {@code @SideEffectsOnly} annotation that applies to the given
+   * method, or null if none does.
+   *
+   * @param method a method
+   * @return the expressions of the {@code @SideEffectsOnly} annotation that applies to {@code
+   *     method}, or null
+   */
+  private @Nullable Set<String> sideEffectsOnlyStrings(ExecutableElement method) {
+    Map<ExecutableElement, List<String>> expressionStrings =
+        visitor.atypeFactory.getSideEffectsOnlyExpressionMap(method);
+    if (expressionStrings == null) {
+      return null;
+    }
+    Set<String> result = new HashSet<>();
+    for (List<String> strings : expressionStrings.values()) {
+      result.addAll(strings);
+    }
+    return result;
+  }
+
+  /**
    * Checks that the referenced method is at least as pure as each method through which a call can
    * run it: the functional interface method that the method reference implements, and the other
    * methods that {@link BaseTypeVisitor#methodsThatRun} returns. Also checks the purity that the
@@ -368,8 +425,10 @@ public class OverrideChecker {
    * #checkMethodReferenceFunctionalParameters}.
    *
    * <p>Reports an error for each of those methods that requires a purity kind that the referenced
-   * method lacks, except a method whose missing kinds are among those of another reported method.
-   * Thus, the errors together name every missing kind, and no error is redundant.
+   * method lacks, except a method whose missing kinds are among those of another reported method
+   * (and, if {@code @SideEffectsOnly} is missing, whose {@code @SideEffectsOnly} annotation permits
+   * the same side effects as that method's). Thus, the errors together name every missing kind and
+   * every violated {@code @SideEffectsOnly} permission, and no error is redundant.
    *
    * <p>Like the purity check of a lambda body, this check is performed even if a method's declaring
    * type is in {@code -AskipUses}. That option suppresses checks of uses of a type, but the purity
@@ -429,10 +488,16 @@ public class OverrideChecker {
         }
       }
       if (missing.isEmpty()
-          || toReport.values().stream().anyMatch(kinds -> kinds.containsAll(missing))) {
+          || toReport.entrySet().stream()
+              .anyMatch(
+                  e ->
+                      reportSubsumes(e.getKey().declaration(), e.getValue(), declaration, missing))) {
         continue;
       }
-      toReport.values().removeIf(missing::containsAll);
+      toReport
+          .entrySet()
+          .removeIf(
+              e -> reportSubsumes(declaration, missing, e.getKey().declaration(), e.getValue()));
       toReport.put(callable, missing);
     }
 
@@ -518,22 +583,9 @@ public class OverrideChecker {
     // A `super` method reference runs the referenced method itself, not an override of it.
     boolean isSuperReference =
         MemberReferenceKind.getMemberReferenceKind(memberTree) == MemberReferenceKind.SUPER;
-    // The receiver of a call through a bound reference is the value of the qualifier expression.
-    // That of an unbound reference is the functional method's first argument, which has the type
-    // that the qualifier names and also the type of that parameter.
-    TypeMirror receiverType = TreeUtils.typeOf(memberTree.getQualifierExpression());
-    // The receiver of a bound reference whose qualifier is a class instance creation expression,
-    // as in `new Base()::m`, is an instance of exactly the created class, which might be an
-    // anonymous class.  A reference cast, as in `((Base) new Sub())::m`, does not change the
-    // object, so the created class is that of the operand of the cast, not the cast type.
-    boolean exactReceiverClass = false;
-    if (offset == 1) {
-      receiverType = unboundReceiverType(declarations, receiverType);
-    } else if (TreeUtils.withoutParensOrReferenceCasts(memberTree.getQualifierExpression())
-        instanceof NewClassTree newClass) {
-      exactReceiverClass = true;
-      receiverType = TreeUtils.typeOf(newClass);
-    }
+    ReferenceReceiver receiver = referenceReceiver(declarations);
+    TypeMirror receiverType = receiver.type();
+    boolean exactReceiverClass = receiver.exactClass();
     List<? extends VariableElement> params = referenced.getParameters();
     for (int i = 0; i < params.size(); i++) {
       ExecutableElement parameterFunction =
@@ -601,6 +653,43 @@ public class OverrideChecker {
    */
   private List<CallableDeclaration> methodsThatRunReference() {
     return visitor.callableDeclarationsThatRun(overriderTree, overridden.getElement());
+  }
+
+  /**
+   * The receiver of a call through a method reference.
+   *
+   * @param type a type that every receiver of a call through the method reference has
+   * @param exactClass true if every receiver is an instance of exactly the class of {@code type}
+   */
+  private record ReferenceReceiver(TypeMirror type, boolean exactClass) {}
+
+  /**
+   * Returns the receiver of a call through the method reference.
+   *
+   * <p>The receiver of a call through a bound reference is the value of the qualifier expression.
+   * That of an unbound reference is the functional method's first argument, which has the type that
+   * the qualifier names and also the type of that parameter. The receiver of a bound reference
+   * whose qualifier is a class instance creation expression, as in {@code new Base()::m}, is an
+   * instance of exactly the created class, which might be an anonymous class. A reference cast, as
+   * in {@code ((Base) new Sub())::m}, does not change the object, so the created class is that of
+   * the operand of the cast, not the cast type.
+   *
+   * <p>This method requires that {@link #overriderTree} is a method reference.
+   *
+   * @param declarations the methods through which a call can run the referenced method, as computed
+   *     by {@link #methodsThatRunReference}
+   * @return the receiver of a call through the method reference
+   */
+  private ReferenceReceiver referenceReceiver(List<CallableDeclaration> declarations) {
+    MemberReferenceTree memberTree = (MemberReferenceTree) overriderTree;
+    TypeMirror receiverType = TreeUtils.typeOf(memberTree.getQualifierExpression());
+    if (methodRefParameterOffset() == 1) {
+      return new ReferenceReceiver(unboundReceiverType(declarations, receiverType), false);
+    } else if (TreeUtils.withoutParensOrReferenceCasts(memberTree.getQualifierExpression())
+        instanceof NewClassTree newClass) {
+      return new ReferenceReceiver(TreeUtils.typeOf(newClass), true);
+    }
+    return new ReferenceReceiver(receiverType, false);
   }
 
   /**
@@ -783,8 +872,9 @@ public class OverrideChecker {
    * counterpart there, because the array is created for the call.
    *
    * <p>For an unbound reference, {@code this} and {@code super} are the interface method's first
-   * parameter, except that a method call {@code super.m()} has no counterpart: it invokes the
-   * superclass's {@code m} directly, whereas a call on the parameter dispatches virtually. For a
+   * parameter, except that a method call {@code super.m()} has no counterpart if {@code m} can be
+   * overridden: it invokes the superclass's {@code m} directly, whereas a call on the parameter
+   * dispatches virtually. For a
    * constructor reference, the expression {@code this} is dropped, because the object under
    * construction did not exist before the call. An expression that is reached through that object,
    * such as {@code this.f}, may denote an object that existed before the call, but the interface
@@ -858,8 +948,12 @@ public class OverrideChecker {
               int firstVarargsIndex = subParameterCount - 1 + shift;
               // Compare `k` before adding to it, because the sum can overflow.
               if (k >= 0 && k < superParameters.size() - firstVarargsIndex) {
+                ReferenceReceiver receiver = referenceReceiver(methodsThatRunReference());
                 if (visitor.varargsElementsMightBeReassigned(
-                    overrider.getElement(), methodRefKind == MemberReferenceKind.SUPER)) {
+                    overrider.getElement(),
+                    receiver.type(),
+                    receiver.exactClass(),
+                    methodRefKind == MemberReferenceKind.SUPER)) {
                   // The parameters correspond, but the element might not hold the argument when
                   // the effect occurs.  Do not report that the parameters do not correspond.
                   return new Unknown(arrayAccess.getType());
@@ -878,6 +972,13 @@ public class OverrideChecker {
           @Override
           protected JavaExpression visitMethodCall(MethodCall methodCall, Void unused) {
             if (methodCall.getReceiver() instanceof SuperReference) {
+              Set<Modifier> modifiers = methodCall.getElement().getModifiers();
+              if (modifiers.contains(Modifier.FINAL) || modifiers.contains(Modifier.PRIVATE)) {
+                // `m` cannot be overridden, so a call of it on the interface method's parameter
+                // invokes the same method as `super.m()` does.  Translate the receiver as for
+                // `super.f`.
+                return super.visitMethodCall(methodCall, unused);
+              }
               // `super.m()` invokes the superclass's `m` directly, but a call on the interface
               // method's parameter dispatches on the run-time class of the receiver, which might
               // override `m`.  No expression at the interface method's declaration denotes the

@@ -3,6 +3,7 @@
 
 import java.util.Collection;
 import org.checkerframework.dataflow.qual.Deterministic;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
@@ -343,6 +344,24 @@ public class MethodRefSideEffectsOnly {
     }
   }
 
+  // Inherits `readsFirst` and `reassignsFirst` without overriding them.
+  static final class VarargsFinal extends VarargsBase {}
+
+  void finalReceiverOk(VarargsFinal f) {
+    // No subclass of `VarargsFinal` can override `readsFirst`, so the call runs
+    // `VarargsBase.readsFirst`, which only reads the elements of `nodes`.
+    NodeMutator m = f::readsFirst;
+  }
+
+  void finalReceiverReassignsNotOk(VarargsFinal f) {
+    // :: error: (purity.methodref)
+    NodeMutator m = f::reassignsFirst;
+  }
+
+  void newReceiverOk() {
+    NodeMutator m = new VarargsBase()::readsFirst;
+  }
+
   @SideEffectsOnly("#1[2147483647].child")
   static void mutatesHugeIndex(Node... nodes) {}
 
@@ -385,6 +404,53 @@ public class MethodRefSideEffectsOnly {
     Child c = new Child();
     // :: error: (purity.methodref)
     NoArgMutator m = c::mutatesParentData;
+  }
+
+  static class GetterParent {
+    Collection<Integer> data = new java.util.ArrayList<>();
+
+    @Pure
+    final Collection<Integer> getFinal() {
+      return data;
+    }
+
+    @Pure
+    Collection<Integer> getOverridable() {
+      return data;
+    }
+  }
+
+  static class GetterChild extends GetterParent {
+    @SideEffectsOnly("super.getFinal()")
+    void mutatesSuperGetFinal() {
+      super.getFinal().add(1);
+    }
+
+    @SideEffectsOnly("super.getOverridable()")
+    void mutatesSuperGetOverridable() {
+      super.getOverridable().add(1);
+    }
+  }
+
+  interface GetFinalMutator {
+    @SideEffectsOnly("#1.getFinal()")
+    void apply(GetterChild c);
+  }
+
+  interface GetOverridableMutator {
+    @SideEffectsOnly("#1.getOverridable()")
+    void apply(GetterChild c);
+  }
+
+  void superFinalCallUnboundOk() {
+    // `getFinal()` cannot be overridden, so `super.getFinal()` is `#1.getFinal()`.
+    GetFinalMutator m = GetterChild::mutatesSuperGetFinal;
+  }
+
+  void superOverridableCallUnboundNotOk() {
+    // `#1.getOverridable()` dispatches virtually, but `super.getOverridable()` does not.
+    // :: error: (purity.methodref)
+    GetOverridableMutator m = GetterChild::mutatesSuperGetOverridable;
   }
 
   interface LimitedFunction {
@@ -452,5 +518,29 @@ public class MethodRefSideEffectsOnly {
     Object m3 = (PlainMutator & Mutator) MethodRefSideEffectsOnly::mutatesOther;
     // :: error: (purity.methodref)
     Object m4 = (Mutator & PlainMutator) MethodRefSideEffectsOnly::mutatesOther;
+  }
+
+  interface FirstOfTwoMutator {
+    @SideEffectsOnly("#1")
+    void apply(Collection<Integer> c1, Collection<Integer> c2);
+  }
+
+  interface SecondOfTwoMutator {
+    @SideEffectsOnly("#2")
+    void apply(Collection<Integer> c1, Collection<Integer> c2);
+  }
+
+  interface EitherOfTwoMutator extends FirstOfTwoMutator, SecondOfTwoMutator {}
+
+  @SideEffectsOnly({"#1", "#2"})
+  static void mutatesBoth(Collection<Integer> c1, Collection<Integer> c2) {
+    c1.add(1);
+    c2.add(1);
+  }
+
+  void distinctPermissionsBothReported() {
+    // Each declaration rejects the reference for a different reason, so each is reported.
+    // :: error: (purity.methodref) :: error: (purity.methodref)
+    EitherOfTwoMutator m = MethodRefSideEffectsOnly::mutatesBoth;
   }
 }

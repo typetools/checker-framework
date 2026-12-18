@@ -1444,8 +1444,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           }
           // The body is checked, and a method reference is translated (in
           // `OverrideChecker.atFunctionalInterfaceMethod`), as if the parameter holds the caller's
-          // argument throughout the body.
-          checkSideEffectsOnlyParametersAreEffectivelyFinal(tree, exprJe, st, declaringMethod);
+          // argument throughout the body.  A method without a body, such as an abstract or native
+          // method, cannot reassign its parameters.
+          if (body != null) {
+            checkSideEffectsOnlyParametersAreEffectivelyFinal(tree, exprJe, st, declaringMethod);
+          }
           seOnlyExpressions.add(exprJe);
         } catch (JavaExpressionParseException ex) {
           // This diagnostic is about parsing the expression in order to check the method body
@@ -2200,24 +2203,35 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * <p>The result is false only if {@code method} is a variable-arity method, its body is in source
    * code, the body uses the varargs parameter only to read an element or its length, or as the
    * expression of an enhanced {@code for} statement, and the call runs that body: either {@code
-   * method} cannot be overridden, or the call is through a {@code super} method reference such as
-   * {@code super::m}, which is not dispatched dynamically (JLS 15.13.3). An override of {@code
-   * method} inherits its annotation but might assign an element.
+   * method} cannot be overridden, or every receiver is an instance of a class that does not
+   * override it (see {@link #mightRelyOnFunctionalParameter(ExecutableElement, VariableElement,
+   * ExecutableElement, TypeMirror, boolean, boolean)}), or the call is through a {@code super}
+   * method reference such as {@code super::m}, which is not dispatched dynamically (JLS 15.13.3).
+   * An override of {@code method} inherits its annotation but might assign an element.
    *
    * <p>The body might not have been attributed yet. In an unattributed body, every identifier that
    * has the name of the varargs parameter is treated as a use of it.
    *
    * @param method a method or constructor
+   * @param receiverType a type that every receiver of the call has, or null if it is not known
+   * @param exactReceiverClass true if every receiver of the call is an instance of exactly the
+   *     class of {@code receiverType}
    * @param isSuperReference true if the call is through a {@code super} method reference, which
    *     runs {@code method} itself rather than an override of it
    * @return true if code that a call to {@code method} runs might reassign an element of its
    *     varargs parameter
    */
-  boolean varargsElementsMightBeReassigned(ExecutableElement method, boolean isSuperReference) {
+  boolean varargsElementsMightBeReassigned(
+      ExecutableElement method,
+      @Nullable TypeMirror receiverType,
+      boolean exactReceiverClass,
+      boolean isSuperReference) {
     List<? extends VariableElement> parameters = method.getParameters();
     if (!method.isVarArgs()
         || parameters.isEmpty()
-        || (!isSuperReference && isOverridable(method))) {
+        || (!isSuperReference
+            && isOverridable(method)
+            && !isFinalClassImplementing(receiverType, method, exactReceiverClass))) {
       return true;
     }
     if (!(atypeFactory.declarationFromElement(method) instanceof MethodTree methodTree)
