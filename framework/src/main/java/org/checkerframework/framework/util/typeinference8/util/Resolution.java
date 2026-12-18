@@ -302,8 +302,8 @@ public final class Resolution {
         }
       }
       // `addBound` changes the instantiation only if it accepts the bound and returns true.  It
-      // rejects `t` if `t` equals a stored bound (see ProperType#equals), even if the two differ in
-      // the annotations of their enclosing types.  That never discards a `t` whose primary
+      // rejects `t` if `t` equals a stored bound (see ProperType#equals), which compares their
+      // enclosing types only up to mutual subtyping.  That never discards a `t` whose primary
       // annotations are not ignored: ProperType#equals distinguishes such a `t` from every bound
       // that ignores annotations, and `var` has no proper EQUAL bound that does not ignore
       // annotations, or VariableBounds#setInstantiationFromEqualBound would have made that bound
