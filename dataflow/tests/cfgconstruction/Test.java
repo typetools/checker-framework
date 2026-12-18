@@ -456,6 +456,25 @@ public class Test {
     }
   }
 
+  // A non-final class that implements Tag<Integer>.  No subclass of it can implement Tag<String>,
+  // because a class cannot implement two different parameterizations of Tag.
+  static class IntegerTaggedNonFinalException extends IOException implements Tag<Integer> {}
+
+  interface CloseThrowsIntegerTaggedNonFinal extends AutoCloseable {
+    @Override
+    void close() throws IntegerTaggedNonFinalException;
+  }
+
+  // Like selfSuppressionParameterizedPrimary, but the exception that close() throws is not final.
+  // Still, no IntegerTaggedNonFinalException is a Tag<String>.  So the addSuppressed() call for
+  // that primary exception cannot throw IllegalArgumentException.
+  public <E extends IOException & Tag<String>> void selfSuppressionParameterizedPrimaryNonFinal(
+      CloseThrowsIntegerTaggedNonFinal resource) throws IOException {
+    try (CloseThrowsIntegerTaggedNonFinal r = resource) {
+      this.<E>throwStringTagged();
+    }
+  }
+
   // close() might throw the primary exception of type E that the try block throws, because a
   // StringTaggedException is a Tag<String>.  So the addSuppressed() call for that primary
   // exception might throw IllegalArgumentException.
@@ -483,6 +502,22 @@ public class Test {
   // that primary exception cannot throw IllegalArgumentException.
   public void selfSuppressionIntersectionResource(Object resource) throws Exception {
     try (var r = (CloseThrowsFileNotFound & CloseThrowsSQLException) resource) {
+      throwFileNotFound();
+    }
+  }
+
+  // Not a subtype of AutoCloseable.
+  interface CloseThrowsNothingNotAutoCloseable {
+    void close();
+  }
+
+  // javac resolves close() only in the bound that is a subtype of AutoCloseable, but the close()
+  // method that runs also overrides CloseThrowsNothingNotAutoCloseable.close(), so it cannot throw
+  // a FileNotFoundException.  So the addSuppressed() call for that primary exception cannot throw
+  // IllegalArgumentException.
+  public void selfSuppressionIntersectionResourceNotAutoCloseableBound(Object resource)
+      throws Exception {
+    try (var r = (CloseThrowsIOException & CloseThrowsNothingNotAutoCloseable) resource) {
       throwFileNotFound();
     }
   }
