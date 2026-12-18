@@ -22,6 +22,9 @@ class StaticOwningFieldMustCallAlias {
     @MustCallAlias
     // :: error: mustcallalias.out.of.scope
     InstanceAndStatic(@MustCallAlias Foo p) {
+      // The Must Call Checker treats the @MustCallAlias parameter as @PolyMustCall, which is not
+      // assignable to the field.
+      // :: error: assignment
       shared = p;
     }
 
@@ -39,6 +42,7 @@ class StaticOwningFieldMustCallAlias {
     @MustCallAlias
     // :: error: mustcallalias.out.of.scope
     OnlyStatic(@MustCallAlias Foo p) {
+      // :: error: assignment
       shared = p;
     }
 
