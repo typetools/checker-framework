@@ -796,7 +796,9 @@ public class OverrideChecker {
           superMethod, overrider.getElement());
     }
 
-    List<JavaExpression> seOnlySuperExpressions = parseSideEffectsOnly(seOnlySuperStrings);
+    // In the interface method's annotation, `this` is the functional interface object.
+    List<JavaExpression> seOnlySuperExpressions =
+        parseSideEffectsOnly(seOnlySuperStrings, overriddenType.getUnderlyingType());
     List<JavaExpression> seOnlySubExpressions = parseReceiverRelative(seOnlySubStrings);
     if (seOnlySuperExpressions == null || seOnlySubExpressions == null) {
       // An argument could not be parsed, so the annotations cannot be compared.  The strings
@@ -834,12 +836,16 @@ public class OverrideChecker {
       Map<ExecutableElement, List<String>> expressionStrings) {
     List<JavaExpression> result = new ArrayList<>();
     for (Map.Entry<ExecutableElement, List<String>> entry : expressionStrings.entrySet()) {
+      // A method's enclosing element is the class that declares it.
+      TypeElement declaringClass = (TypeElement) entry.getKey().getEnclosingElement();
+      // Give the receiver `this` the type of the declaring class, as the parser does, so that the
+      // converter below can distinguish it from an outer `this`.
       List<JavaExpression> parsed =
-          parseSideEffectsOnly(Collections.singletonMap(entry.getKey(), entry.getValue()));
+          parseSideEffectsOnly(
+              Collections.singletonMap(entry.getKey(), entry.getValue()), declaringClass.asType());
       if (parsed == null) {
         return null;
       }
-      TypeElement declaringClass = ElementUtils.enclosingTypeElement(entry.getKey());
       JavaExpressionConverter outerThisToUnknown =
           new JavaExpressionConverter() {
             @Override
