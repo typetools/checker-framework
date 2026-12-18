@@ -417,6 +417,14 @@ public class Issue8170 {
     @NonNull String t = i.get();
   }
 
+  // A type in the initializer of a variable that has a @DefaultQualifier annotation receives the
+  // defaults of the variable's scope.
+  void inheritedInnerDefaultQualifierOnVariable(Object o) {
+    @DefaultQualifier(Nullable.class)
+    // :: error: [dereference.of.nullable]
+    int n = ((GetterChild<String>.@NonNull Inner) o).get().length();
+  }
+
   static class StrictChild<B extends @NonNull Object> extends Parent<String> {}
 
   // The prefix `StrictChild<@Nullable String>` is not the enclosing type of `Inner`, but it is a
