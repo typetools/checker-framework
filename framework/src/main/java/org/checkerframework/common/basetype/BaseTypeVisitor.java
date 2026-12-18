@@ -2784,9 +2784,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // them if they differ in an invariant type argument:  the least upper bound of
       // `List<@NonNull String>` and `List<@Nullable String>` is `List<@Nullable String>`.  So, also
       // check the element type of each alternative.  When the least upper bound is a supertype of
-      // each of them, these checks succeed.
-      AnnotatedTypeMirror iterableType = atypeFactory.getAnnotatedType(tree.getExpression());
-      if (iterableType.getKind() == TypeKind.UNION) {
+      // each of them, these checks succeed.  Test the javac type first, to avoid recomputing the
+      // annotated type of an expression that is not a multi-catch parameter.
+      if (TreeUtils.typeOf(tree.getExpression()).getKind() == TypeKind.UNION) {
+        AnnotatedTypeMirror iterableType = atypeFactory.getAnnotatedType(tree.getExpression());
         for (AnnotatedTypeMirror alternative :
             ((AnnotatedUnionType) iterableType).getAlternatives()) {
           AnnotatedTypeMirror alternativeElementType =
