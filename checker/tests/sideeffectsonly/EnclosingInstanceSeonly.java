@@ -53,6 +53,25 @@ public class EnclosingInstanceSeonly {
       elements[size] = null;
       modificationCount++;
     }
+
+    @SideEffectFree
+    Itor() {}
+
+    // `removeLast` may modify the enclosing instance, which existed before the call, even though
+    // its receiver is the object under construction.
+    @SideEffectsOnly("this")
+    Itor(int i) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      removeLast();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.removeLast();
+    }
+
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    Itor(String s) {
+      removeLast();
+      this.removeLast();
+    }
   }
 
   class Child {
@@ -241,6 +260,21 @@ public class EnclosingInstanceSeonly {
     SubNested(int i) {
       // :: error: (purity.unknown.sideeffectsonly)
       super("");
+    }
+  }
+
+  // A qualified superclass constructor invocation passes its qualifier as the enclosing instance of
+  // the `Nested` part of the new object.
+  static class QualifiedSuper extends Nested {
+    @SideEffectsOnly("#1")
+    QualifiedSuper(EnclosingInstanceSeonly owner) {
+      owner.super("");
+    }
+
+    @SideEffectsOnly("#1")
+    QualifiedSuper(EnclosingInstanceSeonly owner, EnclosingInstanceSeonly other) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      other.super("");
     }
   }
 }
