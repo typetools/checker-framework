@@ -367,8 +367,11 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
 
     // Validate the enclosing type, such as `@Tainted Outer<String>` in the return type
     // `@Tainted Outer<String>.Inner<Integer>[]`.  The scan of the type arguments below does not
-    // reach the enclosing type.
-    ExpressionTree prefixTree = enclosingTypeTree(type, typeArgTree);
+    // reach the enclosing type.  In a class instance creation such as `new
+    // Outer<String>.Inner<Integer>()`, the enclosing type is the type of the implicit receiver,
+    // not the type that the prefix writes; `scanOtherDeclaredPrefix` already scanned the prefix.
+    ExpressionTree prefixTree =
+        tree instanceof NewClassTree ? null : enclosingTypeTree(type, typeArgTree);
     if (prefixTree != null) {
       scanEnclosingType(type, prefixTree);
     } else {
@@ -563,9 +566,20 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    */
   private void scanOtherDeclaredPrefix(AnnotatedDeclaredType type, Tree tree) {
     ExpressionTree prefixTree = otherDeclaredPrefixTree(type, tree);
-    if (prefixTree != null) {
-      scan(atypeFactory.getAnnotatedTypeFromTypeTree(prefixTree), prefixTree);
+    if (prefixTree == null) {
+      return;
     }
+    AnnotatedTypeMirror prefixType = atypeFactory.getAnnotatedTypeFromTypeTree(prefixTree);
+    // The structural check in `isValid` did not see the prefix, which is not part of `type`.
+    List<DiagMessage> diagMessages = isValidStructurally(qualHierarchy, prefixType);
+    if (!diagMessages.isEmpty()) {
+      for (DiagMessage d : diagMessages) {
+        checker.report(prefixTree, d);
+      }
+      isValid = false;
+      return;
+    }
+    scan(prefixType, prefixTree);
   }
 
   /**
