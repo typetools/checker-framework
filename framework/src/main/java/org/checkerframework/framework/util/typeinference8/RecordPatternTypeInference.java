@@ -266,8 +266,7 @@ public class RecordPatternTypeInference {
     // Step 6: let A1, ..., An be the instantiations of alpha1, ..., alphan.  The type of the record
     // pattern is the upward projection of R<A1, ..., An> (`patternType`) with respect to the fresh
     // type variables.  The component types are computed from R<A1, ..., An> instead, and the type
-    // of
-    // a `var` binding variable is the upward projection of its component type.  Projecting
+    // of a `var` binding variable is the upward projection of its component type.  Projecting
     // R<A1, ..., An> first would lose bounds: `AnnotatedTypeProjection` gives `?` for
     // `? extends A & B`, and the capture of `?` is bounded only by the type parameter's bound.
     List<AnnotatedTypeMirror> typeArgs = new ArrayList<>(alphas.size());
