@@ -366,9 +366,9 @@ public class OverrideChecker {
    * Returns true if reporting that {@code declaration1} requires {@code missing1} makes it
    * unnecessary to report that {@code declaration2} requires {@code missing2}: that is, if {@code
    * missing1} contains every kind in {@code missing2}, and if {@code missing2} contains {@link
-   * PurityKind#SIDE_EFFECTS_ONLY}, the two declarations' {@code @SideEffectsOnly} annotations permit
-   * the same side effects. Two {@code @SideEffectsOnly} failures against different permissions are
-   * distinct, because satisfying one of them does not satisfy the other.
+   * PurityKind#SIDE_EFFECTS_ONLY}, the two declarations' {@code @SideEffectsOnly} annotations
+   * permit the same side effects. Two {@code @SideEffectsOnly} failures against different
+   * permissions are distinct, because satisfying one of them does not satisfy the other.
    *
    * @param declaration1 a method that is reported
    * @param missing1 the purity kinds that {@code declaration1} requires and the referenced method
@@ -489,9 +489,8 @@ public class OverrideChecker {
       }
       if (missing.isEmpty()
           || toReport.entrySet().stream()
-              .anyMatch(
-                  e ->
-                      reportSubsumes(e.getKey().declaration(), e.getValue(), declaration, missing))) {
+              .anyMatch(e ->
+                  reportSubsumes(e.getKey().declaration(), e.getValue(), declaration, missing))) {
         continue;
       }
       toReport
@@ -874,13 +873,13 @@ public class OverrideChecker {
    * <p>For an unbound reference, {@code this} and {@code super} are the interface method's first
    * parameter, except that a method call {@code super.m()} has no counterpart if {@code m} can be
    * overridden: it invokes the superclass's {@code m} directly, whereas a call on the parameter
-   * dispatches virtually. For a
-   * constructor reference, the expression {@code this} is dropped, because the object under
-   * construction did not exist before the call. An expression that is reached through that object,
-   * such as {@code this.f}, may denote an object that existed before the call, but the interface
-   * method's annotation cannot name it; this method returns null in that case. For a bound or
-   * {@code super} reference, {@code this} is the bound receiver, which the interface method's
-   * annotation cannot name either; this method returns null in that case too.
+   * dispatches virtually. For a constructor reference, the expression {@code this} is dropped,
+   * because the object under construction did not exist before the call. An expression that is
+   * reached through that object, such as {@code this.f}, may denote an object that existed before
+   * the call, but the interface method's annotation cannot name it; this method returns null in
+   * that case. For a bound or {@code super} reference, {@code this} is the bound receiver, which
+   * the interface method's annotation cannot name either; this method returns null in that case
+   * too.
    *
    * <p>This method requires that {@link #overriderTree} is a method reference.
    *

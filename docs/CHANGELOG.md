@@ -12,13 +12,19 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 ### Changes for type system implementers
 
 New method `BaseTypeVisitor.reportPurityErrors(PurityResult, EnumSet, Map)`
-reports purity errors.  For a lambda body, its `Map` argument holds the methods
-whose annotations require the missing purity, and the errors name them.  For a
-method body, the map is empty, and the errors name no requiring method.  The
+reports purity errors.  For a lambda body, its `Map` argument holds the purity
+requirements collected for the lambda:  each method through which a call can
+run the lambda, and each callee that the lambda is passed to, with the purity
+kinds that it requires.  Some entries might require no purity, such as an
+unannotated `Function.apply` with an empty set, or only purity that the lambda
+body has.  By default, each error names only the methods that require a purity
+kind that the reported operation violates; an override must filter the map in
+the same way.  For a method body, the map is empty, and the errors name no
+requiring method.  The
 existing two-argument `reportPurityErrors`, which reports the purity errors of
 both method bodies and lambda bodies, calls it.  A visitor that customizes
 purity diagnostics can override either method; overriding the new one gives
-access to the methods that require a lambda body's missing purity.  If an
+access to a lambda body's purity requirements.  If an
 override of the new method calls the superclass's method for default
 reporting, it must call the three-argument
 `super.reportPurityErrors(result, expectedKinds, requirements)`: the
@@ -36,9 +42,35 @@ the value of `y.g`.  As a result, when `CFAbstractStore` processes an assignment
 to `y.g`, it retains its refined types for `x.f` (and for other field accesses
 whose receiver is `x`, except for one that might denote the assigned location,
 such as `x.g` if `x` and `y` might be the same object) rather than discarding
-them, so a checker issues fewer false positive warnings.  The default implementation returns true; a subclass
-of `JavaExpression` that overrides it must adopt the new meaning.  A method call
+them, so a checker issues fewer false positive warnings.  The default
+implementation returns true; a subclass of `JavaExpression` that overrides it
+must adopt the new meaning.  A method call
 is treated as reading every field and array element.
+
+`CFAbstractTransfer.createTransferResult()` now merges the input's then-store
+and else-store:  the result's then-store and else-store are both their least
+upper bound.  Use it when the input's then-store and else-store describe an
+earlier node, such as an operand.  New method
+`CFAbstractTransfer.createTransferResultKeepingStores()` keeps the input's
+then-store and else-store; use it when they describe the current node, as for a
+cast.
+
+These methods of `CFAbstractTransfer` no longer call `visitNode()`:
+`visitConditionalAnd()`, `visitConditionalNot()`, `visitConditionalOr()`,
+`visitMarker()`, `visitReturn()`, `visitTernaryExpression()`,
+`visitTypeCast()`; for boolean operands, `visitBitwiseAnd()`,
+`visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`, and
+`visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
+`visitNode()` when both operands are boxed `Boolean`s, which Java compares by
+reference); and, for a boolean literal that is the right operand of `==`, `!=`,
+`&`, `|`, or `^` (possibly within parentheses, `!` operators, and casts), when
+the input has a then-store and an else-store, `visitValueLiteral()`.  A subclass
+that overrides `visitNode()` must also override these methods to keep its
+behavior for them.
+
+`CFAbstractTransfer.visitLambdaResultExpression()` no longer calls the transfer
+function of the lambda's result node; it uses the value that the result node
+already computed.
 
 `CFAbstractStore.canAlias()` is now final.  It calls the new method
 `CFAbstractAnalysis.canAlias()`, which calls the new method

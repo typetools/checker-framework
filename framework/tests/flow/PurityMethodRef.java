@@ -218,7 +218,8 @@ public class PurityMethodRef {
     // :: error: [purity.methodref]
     SefAndPureFunc f2 = PurityMethodRef::mySideEffectFreeMethod;
     SefAndPureFunc f3 = PurityMethodRef::myPureMethod;
-    // Two errors, one for each declaration.
+    // Two errors, one for each declaration.  The test harness cannot distinguish two errors from
+    // one here; `PurityMethodRefMessagesTest` checks that there are two.
     // :: error: [purity.methodref]
     // :: error: [purity.methodref]
     SefAndDetFunc f4 = PurityMethodRef::myMethod;
