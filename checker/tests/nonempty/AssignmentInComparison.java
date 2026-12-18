@@ -1,0 +1,209 @@
+import java.util.ArrayList;
+import java.util.List;
+import org.checkerframework.checker.nonempty.qual.NonEmpty;
+import org.checkerframework.dataflow.qual.Pure;
+import org.checkerframework.dataflow.qual.SideEffectsOnly;
+
+// The Non-Empty Checker unrefines aliases at a side effect.  A call in the right-hand side of an
+// assignment does not change the value that the assignment stores, so comparing the assignment
+// refines its target.
+class AssignmentInComparison {
+
+  // Not side-effect-free.
+  List<String> sameList(List<String> l) {
+    return l;
+  }
+
+  void callInRhs(@NonEmpty List<String> ne) {
+    List<String> l;
+    if ((l = sameList(ne)) == ne) {
+      @NonEmpty List<String> m = l;
+    }
+  }
+
+  // The call in the rhs might change the abstract value of the list that `slots` denotes, but not
+  // which array `slots` denotes, so it does not change which element the assignment stores into.
+  void callInRhsArrayElementTarget(List<String>[] slots, @NonEmpty List<String> ne) {
+    if ((slots[0] = sameList(ne)) == ne) {
+      @NonEmpty List<String> m = slots[0];
+    }
+  }
+
+  // Not side-effect-free.
+  static List<String> clearAndReturn(List<String> l) {
+    l.clear();
+    return l;
+  }
+
+  // The call in the right operand might empty the list that `a` denotes, after the left operand
+  // reads `a`.  The qualifier that `a` had when it was read does not hold for `b`.
+  void callInRightOperandChangesLeftOperand(List<String> a) {
+    if (a.isEmpty()) {
+      return;
+    }
+    List<String> b;
+    if (a == (b = clearAndReturn(a))) {
+      // :: error: [assignment]
+      @NonEmpty List<String> m = b;
+    }
+  }
+
+  static List<String> shared = new ArrayList<>();
+
+  // Callers must make `shared` non-empty first.
+  @SuppressWarnings("nonempty")
+  @Pure
+  static @NonEmpty List<String> nonEmptyShared() {
+    return shared;
+  }
+
+  // The call in the right operand might empty the list that the left operand evaluated to, even
+  // though the left operand is a call whose receiver and arguments cannot change.
+  void callInRightOperandChangesResultOfLeftOperand() {
+    List<String> b;
+    if (nonEmptyShared() == (b = clearAndReturn(shared))) {
+      // :: error: [assignment]
+      @NonEmpty List<String> m = b;
+    }
+  }
+
+  // A reassignment of `a` in the right operand does not change the list that `a` denoted when the
+  // left operand read it.
+  void reassignmentInRightOperand(List<String> a, List<String> c) {
+    if (a.isEmpty()) {
+      return;
+    }
+    List<String> b;
+    if (a == (b = (a = c))) {
+      @NonEmpty List<String> m = b;
+    }
+  }
+
+  // Final, so that no subclass of `Source` can implement `List`.
+  static final class Source {
+    int counter;
+
+    @SideEffectsOnly("this.counter")
+    List<String> getList(List<String> l) {
+      counter++;
+      return l;
+    }
+  }
+
+  // The call in the right operand side-effects only an int field of `source`, which cannot be the
+  // list that `a` denotes.
+  void sideEffectsOnlyPrimitiveFieldOfOtherObject(@NonEmpty List<String> a, Source source) {
+    List<String> b;
+    if (a == (b = source.getList(a))) {
+      @NonEmpty List<String> m = b;
+    }
+  }
+
+  static class CountingList extends ArrayList<String> {
+    int counter;
+
+    @SideEffectsOnly("this.counter")
+    List<String> getList(List<String> l) {
+      counter++;
+      return l;
+    }
+  }
+
+  // The call in the right operand side-effects an int field of `cl`, which might be the list that
+  // `a` denotes.
+  void sideEffectsOnlyPrimitiveFieldOfOperand(@NonEmpty List<String> a, CountingList cl) {
+    List<String> b;
+    if (a == (b = cl.getList(a))) {
+      // :: error: [assignment]
+      @NonEmpty List<String> m = b;
+    }
+  }
+
+  // The right operand writes a field of `cl`, which might be the list that `a` denotes.
+  void fieldWriteInRightOperandOfOperand(
+      @NonEmpty List<String> a, CountingList cl, List<String> c) {
+    List<String> b;
+    if (a == (b = ((cl.counter = 0) == 0 ? c : c))) {
+      // :: error: [assignment]
+      @NonEmpty List<String> m = b;
+    }
+  }
+
+  // The right operand writes a field of `source`, which cannot be the list that `a` denotes.
+  void fieldWriteInRightOperandOfOtherObject(
+      @NonEmpty List<String> a, Source source, List<String> c) {
+    List<String> b;
+    if (a == (b = ((source.counter = 0) == 0 ? c : c))) {
+      @NonEmpty List<String> m = b;
+    }
+  }
+
+  static class MarkedList extends ArrayList<String> {
+    Object marker = "";
+  }
+
+  // The assignment in the left operand writes a field of `p` after it reads `a`, and `p` might be
+  // the list that `a` denotes.
+  void fieldWriteByAssignmentInLeftOperand(@NonEmpty List<String> a, MarkedList p, List<String> b) {
+    if ((p.marker = a) == b) {
+      // :: error: [assignment]
+      @NonEmpty List<String> m = b;
+    }
+  }
+
+  static String note = "";
+
+  @SideEffectsOnly("AssignmentInComparison.note")
+  static List<String> setNoteAndReturn(List<String> l) {
+    note = "set";
+    return l;
+  }
+
+  // The call reassigns the static field `note`, but it does not modify the object that `note` held
+  // nor any other object, such as the list that `a` denotes.
+  void sideEffectsOnlyReferenceStaticField(@NonEmpty List<String> a, List<String> c) {
+    List<String> b;
+    if (a == (b = setNoteAndReturn(c))) {
+      @NonEmpty List<String> m = b;
+    }
+  }
+
+  static class Counter {
+    static Integer count = 0;
+
+    static List<String> lists = new ArrayList<>();
+  }
+
+  @SideEffectsOnly("AssignmentInComparison.Counter.count")
+  static List<String> tickAndGet(List<String> l) {
+    Counter.count++;
+    return l;
+  }
+
+  // The call in the right operand side-effects only a static field of boxed primitive type.  The
+  // call cannot modify the object that the field holds, which is immutable, so it modifies no
+  // object.
+  void sideEffectsOnlyBoxedStaticField(@NonEmpty List<String> a) {
+    List<String> b;
+    if (a == (b = tickAndGet(a))) {
+      @NonEmpty List<String> m = b;
+    }
+  }
+
+  @SideEffectsOnly("AssignmentInComparison.Counter.lists")
+  static List<String> clearListsAndGet(List<String> l) {
+    Counter.lists.clear();
+    return l;
+  }
+
+  // The call in the right operand side-effects a static field of a mutable type.  The call might
+  // modify the object that the field holds, which might be the list that `a` denotes.  If it is,
+  // then the comparison is true and `b` is empty.
+  void sideEffectsOnlyMutableStaticField(@NonEmpty List<String> a) {
+    List<String> b;
+    if (a == (b = clearListsAndGet(a))) {
+      // :: error: [assignment]
+      @NonEmpty List<String> m = b;
+    }
+  }
+}
