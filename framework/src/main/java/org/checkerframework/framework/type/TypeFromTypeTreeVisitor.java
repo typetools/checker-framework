@@ -16,6 +16,7 @@ import com.sun.source.tree.UnionTypeTree;
 import com.sun.source.tree.WildcardTree;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
 import com.sun.tools.javac.code.Symbol.TypeVariableSymbol;
+import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.code.Type.TypeVar;
 import com.sun.tools.javac.code.Type.WildcardType;
 import com.sun.tools.javac.tree.JCTree.JCWildcard;
@@ -30,13 +31,16 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.type.TypeKind;
+import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import javax.lang.model.util.Types;
 import org.checkerframework.checker.interning.qual.FindDistinct;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersectionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
+import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
@@ -134,9 +138,12 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
     // `@Nullable` in `Outer<@Nullable String>.Inner<T>` or `Outer<@Nullable String>.@A Inner<T>`.
     // The enclosing type of `atype`, the type of the base type tree
     // `Outer<@Nullable String>.Inner`, has them (see visitMemberSelect).  If the prefix is not the
-    // enclosing type, as for `Sub<String>.Inner<T>` where `Inner` is a member of `Super`, a
-    // superclass of `Sub`, then visitMemberSelect did not set the enclosing type of `atype`, which
-    // can be the raw `Super`.  Keep the enclosing type of `result`, such as `Super<String>`.
+    // enclosing type, as for `Sub<@Nullable String>.Inner<T>` where `Inner` is a member of
+    // `Super`, a superclass of `Sub`, then visitMemberSelect set the enclosing type of `atype` to
+    // the prefix viewed as an instance of `Super`, such as `Super<@Nullable String>`.  The type of
+    // the base type tree can have a raw enclosing type, so view that enclosing type of `atype` as
+    // an instance of the enclosing type of `result`, such as `Super<String>`.  If visitMemberSelect
+    // did not set the enclosing type of `atype`, keep the enclosing type of `result`.
     Tree baseTypeTree = tree.getType();
     if (baseTypeTree instanceof AnnotatedTypeTree annotatedBaseTypeTree) {
       baseTypeTree = annotatedBaseTypeTree.getUnderlyingType();
@@ -146,10 +153,15 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
         && atype instanceof AnnotatedDeclaredType baseDeclaredType
         && baseDeclaredType.getEnclosingType() != null) {
       AnnotatedDeclaredType resultEnclosingType = adt.getEnclosingType();
-      if (resultEnclosingType != null
-          && TreeUtils.prefixIsEnclosingType(
-              memberSelectTree.getExpression(), resultEnclosingType.getUnderlyingType(), f.types)) {
-        adt.setEnclosingType(baseDeclaredType.getEnclosingType());
+      ExpressionTree prefixTree = memberSelectTree.getExpression();
+      if (resultEnclosingType != null) {
+        TypeMirror resultEnclosingTM = resultEnclosingType.getUnderlyingType();
+        if (TreeUtils.prefixIsEnclosingType(prefixTree, resultEnclosingTM, f.types)) {
+          adt.setEnclosingType(baseDeclaredType.getEnclosingType());
+        } else if (prefixIsSubtypeOfEnclosingType(prefixTree, resultEnclosingTM, f.types)) {
+          adt.setEnclosingType(
+              AnnotatedTypes.asSuper(f, baseDeclaredType.getEnclosingType(), resultEnclosingType));
+        }
       }
     }
     // new ArrayList<>() type is AnnotatedExecutableType for some reason
@@ -389,11 +401,17 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
    * not even in its enclosing type. Without this method, the enclosing type of {@code
    * Outer<@Nullable String>.Inner} would be {@code Outer<String>}, which lacks {@code @Nullable}.
    *
+   * <p>If the member class is inherited, then {@code prefixTree} is not the enclosing type. For
+   * example, if {@code Inner} is a member of {@code Super} and {@code Sub<T>} extends {@code
+   * Super<T>}, then the enclosing type of {@code Sub<@Nullable String>.Inner} is {@code
+   * Super<@Nullable String>}. In that case, this method replaces the enclosing type of {@code type}
+   * by the type that {@code prefixTree} denotes, viewed as an instance of the class of the
+   * enclosing type (see {@link #prefixIsSubtypeOfEnclosingType}).
+   *
    * <p>Does nothing if {@code type} has no enclosing type, as for {@code Outer.StaticNested} where
-   * {@code StaticNested} is a static nested class, or if {@code prefixTree} is not the enclosing
-   * type (see {@link TreeUtils#prefixIsEnclosingType}). For example, if {@code Inner} is a member
-   * of {@code Super}, a superclass of {@code Sub}, then {@code Sub<@Nullable String>} in {@code
-   * Sub<@Nullable String>.Inner} is not the enclosing type, {@code Super<@Nullable String>}.
+   * {@code StaticNested} is a static nested class, or if {@code prefixTree} is neither the
+   * enclosing type (see {@link TreeUtils#prefixIsEnclosingType}) nor a non-raw subtype of it, as
+   * for the package name {@code java.util} in {@code java.util.List}.
    *
    * @param type the type of a member select tree, such as {@code Outer<@Nullable String>.Inner}
    * @param prefixTree the prefix of the member select, that is, the part before the last dot, such
@@ -404,15 +422,55 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
   private void setEnclosingTypeFromTree(
       AnnotatedDeclaredType type, ExpressionTree prefixTree, AnnotatedTypeFactory f) {
     AnnotatedDeclaredType enclosingType = type.getEnclosingType();
-    if (enclosingType == null
-        || !TreeUtils.prefixIsEnclosingType(
-            prefixTree, enclosingType.getUnderlyingType(), f.types)) {
+    if (enclosingType == null) {
+      return;
+    }
+    TypeMirror enclosingTM = enclosingType.getUnderlyingType();
+    boolean prefixIsEnclosingType =
+        TreeUtils.prefixIsEnclosingType(prefixTree, enclosingTM, f.types);
+    if (!prefixIsEnclosingType
+        && !prefixIsSubtypeOfEnclosingType(prefixTree, enclosingTM, f.types)) {
       return;
     }
     AnnotatedTypeMirror annotatedPrefixType = visit(prefixTree, f);
-    if (annotatedPrefixType.getKind() == TypeKind.DECLARED) {
-      type.setEnclosingType((AnnotatedDeclaredType) annotatedPrefixType);
+    if (annotatedPrefixType.getKind() != TypeKind.DECLARED) {
+      return;
     }
+    if (prefixIsEnclosingType) {
+      type.setEnclosingType((AnnotatedDeclaredType) annotatedPrefixType);
+    } else {
+      type.setEnclosingType(AnnotatedTypes.asSuper(f, annotatedPrefixType, enclosingType));
+    }
+  }
+
+  /**
+   * Returns true if {@code prefixTree} denotes a non-raw declared type whose erasure is a proper
+   * subtype of the erasure of {@code enclosingType}. This is the case if the member class that the
+   * member select denotes is inherited: for example, if {@code Inner} is a member of {@code Super}
+   * and {@code Sub<T>} extends {@code Super<T>}, then the prefix {@code Sub<String>} of {@code
+   * Sub<String>.Inner} is a subtype of the enclosing type {@code Super<String>}. The type that the
+   * prefix denotes, viewed as an instance of the class of {@code enclosingType}, is the enclosing
+   * type.
+   *
+   * <p>If the prefix is raw, as is {@code Sub} in {@code Sub.Inner}, then the enclosing type is raw
+   * and the prefix has no type arguments to contribute, so this method returns false.
+   *
+   * @param prefixTree the prefix of a member select, such as {@code Sub<String>} in {@code
+   *     Sub<String>.Inner}
+   * @param enclosingType the enclosing type of the member class that the member select denotes,
+   *     such as {@code Super<String>}
+   * @param types the type utilities
+   * @return true if {@code prefixTree} denotes a non-raw declared type whose erasure is a proper
+   *     subtype of the erasure of {@code enclosingType}
+   */
+  private static boolean prefixIsSubtypeOfEnclosingType(
+      ExpressionTree prefixTree, TypeMirror enclosingType, Types types) {
+    TypeMirror prefixType = TreeUtils.typeOf(prefixTree);
+    return prefixType != null
+        && prefixType.getKind() == TypeKind.DECLARED
+        && !((Type) prefixType).isRaw()
+        && !TypesUtils.isErasedSameType(prefixType, enclosingType, types)
+        && TypesUtils.isErasedSubtype(prefixType, enclosingType, types);
   }
 
   @Override

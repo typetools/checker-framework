@@ -261,6 +261,13 @@ public class CovariantCast {
         (ViewB<@Untainted Class<? extends @Tainted String>>) v;
   }
 
+  // The subtype check ignores the type arguments of Class, so a difference in the lower bound of a
+  // wildcard within them does not make the type arguments of View differ.
+  void classOfLowerBoundedWildcard(View<@Untainted Class<? super @Untainted String>> v) {
+    ViewB<@Untainted Class<? super @Tainted String>> b =
+        (ViewB<@Untainted Class<? super @Tainted String>>) v;
+  }
+
   @Covariant(0)
   static class CovOuter<T> {
     class Parent {}
