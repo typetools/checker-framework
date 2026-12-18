@@ -5819,7 +5819,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * org.checkerframework.framework.qual.Covariant}, then {@code Box<? super @Untainted String>} and
    * {@code Box<? super @Tainted String>} are subtypes of each other, but they are not the same
    * type. Parts of the two types that do not correspond, such as a declared type and a type
-   * variable, or raw types, are not compared.
+   * variable, or raw types, are not compared. As {@link TypeHierarchy#isSubtype} does, this method
+   * ignores the type arguments of {@code java.lang.Class}.
    *
    * @param type1 an annotated type
    * @param type2 an annotated type with the same Java type as {@code type1}
@@ -5870,6 +5871,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       case DECLARED -> {
         AnnotatedDeclaredType level1 = (AnnotatedDeclaredType) type1;
         AnnotatedDeclaredType level2 = (AnnotatedDeclaredType) type2;
+        if (TypesUtils.isClass(level1.getUnderlyingType())) {
+          // TypeHierarchy#isSubtype ignores the type arguments of Class, so a difference in them
+          // does not make the types differ.  Class is a top-level class, so it has no enclosing
+          // type.
+          return true;
+        }
         for (;
             level1 != null && level2 != null;
             level1 = level1.getEnclosingType(), level2 = level2.getEnclosingType()) {
