@@ -21,10 +21,13 @@ import com.sun.tools.javac.code.Type.TypeVar;
 import com.sun.tools.javac.code.Type.WildcardType;
 import com.sun.tools.javac.tree.JCTree.JCWildcard;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
@@ -35,6 +38,7 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.interning.qual.FindDistinct;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersectionType;
@@ -62,6 +66,16 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
    */
   private final Map<TypeParameterTree, AnnotatedTypeVariable> visitedTypeParameter =
       new HashMap<>();
+
+  /**
+   * The prefix trees of member selects whose type {@link #asSuperOfPrefix} is currently viewing as
+   * an instance of the class of the enclosing type. Viewing {@code Sub<T>} as a supertype requires
+   * the direct supertypes of {@code Sub<T>}, so it can visit the extends clause of {@code Sub},
+   * which can contain the same member select, as in {@code class Sub<T> extends
+   * Super<Sub<T>.Inner>}. This set prevents infinite recursion in that case.
+   */
+  private final Set<ExpressionTree> prefixTreesBeingProjected =
+      Collections.newSetFromMap(new IdentityHashMap<>());
 
   @Override
   public AnnotatedTypeMirror visitAnnotatedType(AnnotatedTypeTree tree, AnnotatedTypeFactory f) {
@@ -159,8 +173,12 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
         if (TreeUtils.prefixIsEnclosingType(prefixTree, resultEnclosingTM, f.types)) {
           adt.setEnclosingType(baseDeclaredType.getEnclosingType());
         } else if (prefixIsSubtypeOfEnclosingType(prefixTree, resultEnclosingTM, f.types)) {
-          adt.setEnclosingType(
-              AnnotatedTypes.asSuper(f, baseDeclaredType.getEnclosingType(), resultEnclosingType));
+          AnnotatedDeclaredType projected =
+              asSuperOfPrefix(
+                  prefixTree, baseDeclaredType.getEnclosingType(), resultEnclosingType, f);
+          if (projected != null) {
+            adt.setEnclosingType(projected);
+          }
         }
       }
     }
@@ -439,7 +457,41 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
     if (prefixIsEnclosingType) {
       type.setEnclosingType((AnnotatedDeclaredType) annotatedPrefixType);
     } else {
-      type.setEnclosingType(AnnotatedTypes.asSuper(f, annotatedPrefixType, enclosingType));
+      AnnotatedDeclaredType projected =
+          asSuperOfPrefix(prefixTree, annotatedPrefixType, enclosingType, f);
+      if (projected != null) {
+        type.setEnclosingType(projected);
+      }
+    }
+  }
+
+  /**
+   * Returns {@code prefixType}, the type of {@code prefixTree}, viewed as an instance of the class
+   * of {@code enclosingType}. Returns null if this method is already computing that for {@code
+   * prefixTree}, which happens when the extends clause of the prefix's class contains the member
+   * select itself, as in {@code class Sub<T> extends Super<Sub<T>.Inner>}. In that case, the
+   * caller should keep the enclosing type that it has.
+   *
+   * @param prefixTree the prefix of a member select, such as {@code Sub<String>} in {@code
+   *     Sub<String>.Inner}
+   * @param prefixType the type of {@code prefixTree}, or a type computed from it
+   * @param enclosingType the enclosing type of the member class that the member select denotes
+   * @param f a type factory
+   * @return {@code prefixType} viewed as an instance of the class of {@code enclosingType}, or
+   *     null on re-entry for {@code prefixTree}
+   */
+  private @Nullable AnnotatedDeclaredType asSuperOfPrefix(
+      ExpressionTree prefixTree,
+      AnnotatedTypeMirror prefixType,
+      AnnotatedDeclaredType enclosingType,
+      AnnotatedTypeFactory f) {
+    if (!prefixTreesBeingProjected.add(prefixTree)) {
+      return null;
+    }
+    try {
+      return AnnotatedTypes.asSuper(f, prefixType, enclosingType);
+    } finally {
+      prefixTreesBeingProjected.remove(prefixTree);
     }
   }
 
