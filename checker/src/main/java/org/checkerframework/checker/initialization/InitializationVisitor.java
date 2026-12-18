@@ -235,14 +235,20 @@ public class InitializationVisitor<
         return true;
       }
 
-      if (!expr.isDeterministic(atypeFactory)
-          && !AnnotationUtils.areSame(
-              necessaryAnnotation, qualHierarchy.getTopAnnotation(necessaryAnnotation))) {
+      if (qualHierarchy.isTop(necessaryAnnotation)) {
+        // Every value satisfies a requirement of the top qualifier, whatever object the receiver
+        // evaluates to.
+        return true;
+      }
+
+      if (!expr.isDeterministic(atypeFactory)) {
         // The store might contain a refinement of a nondeterministic expression, such as one from
         // a precondition, but the receiver might evaluate to a different object at the contract
-        // point, so the refinement need not hold there.  A requirement of the top qualifier holds
-        // for every value, so it needs no refinement.
-        return false;
+        // point, so the refinement need not hold there.  Ignore the refinement and use top, as
+        // BaseTypeVisitor does for a precondition when the store has no refinement.  Thus, a
+        // contract that requires top holds.
+        return super.checkContract(
+            expr, necessaryAnnotation, qualHierarchy.getTopAnnotation(necessaryAnnotation), store);
       }
     }
     return super.checkContract(expr, necessaryAnnotation, inferredAnnotation, store);
