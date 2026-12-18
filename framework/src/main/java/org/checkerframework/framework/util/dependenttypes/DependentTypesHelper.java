@@ -2562,9 +2562,8 @@ public class DependentTypesHelper {
    * variable (see {@link #isRootedAtLocalVariable}) counts, other than an array's {@code length}:
    * at {@code path}, the local variable's name might denote a different variable than where the
    * expression was written. Otherwise, only an access of {@code field} itself counts. In a class
-   * that has an enclosing
-   * instance, a call of {@code String.length()} whose receiver is rooted at {@code this} or {@code
-   * super} counts as a method call that might read {@code field}.
+   * that has an enclosing instance, a call of {@code String.length()} whose receiver is rooted at
+   * {@code this} or {@code super} counts as a method call that might read {@code field}.
    *
    * @param expression a standardized Java expression, such as "a.length" or "this.f"
    * @param field a field

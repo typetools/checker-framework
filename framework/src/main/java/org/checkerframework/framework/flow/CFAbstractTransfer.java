@@ -657,8 +657,8 @@ public abstract class CFAbstractTransfer<
    * as its value when it was initialized or when a lambda expression was created, without the facts
    * that might name a local variable or field that the code in which {@code variable} is declared,
    * or code that encloses it, assigns (see {@link #declaringScopes} and {@link
-   * #variablesAssignedInScope}). Returns null if no informative value remains
-   * (see {@link #valueNotNaming} and {@link #isInformative}).
+   * #variablesAssignedInScope}). Returns null if no informative value remains (see {@link
+   * #valueNotNaming} and {@link #isInformative}).
    *
    * <p>The value is used within a lambda expression or a class that is declared in that code. When
    * the lambda expression or a method of the class runs, the code might have reassigned a variable
