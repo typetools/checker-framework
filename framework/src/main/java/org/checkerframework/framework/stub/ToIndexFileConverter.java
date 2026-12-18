@@ -1076,26 +1076,54 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param name a type name as written in Java source, not necessarily fully qualified, such as
    *     {@code Entry}, {@code Map.Entry}, or {@code java.util.Map.Entry}
    * @param identifiers {@code name}, split at its {@code .} separators
-   * @return the binary name of the class that {@code name} denotes, or null if it cannot be
-   *     determined
+   * @return the binary name of the class that {@code name} denotes, or null if it is not found or
+   *     cannot be determined
    */
   private @Nullable @BinaryName String classBinaryName(
       Node node,
       @Nullable Object declaration,
       @FullyQualifiedName String name,
       @Identifier String[] identifiers) {
+    try {
+      return classBinaryNameOrThrow(node, declaration, name, identifiers);
+    } catch (UndeterminedNameException e) {
+      return null;
+    }
+  }
+
+  /**
+   * Returns the binary name of the class that a type name denotes at a given node of the stub file.
+   * A type that the stub file declares shadows an import and a type on the classpath.
+   *
+   * @param node a node in the stub file's AST, where {@code name} is written
+   * @param declaration the declaration of a type that the first element of {@code identifiers}
+   *     denotes, as {@link #enclosingDeclaration} returns it, {@link
+   *     UndeterminedMemberType#INSTANCE} if that cannot be determined, or null if it denotes no
+   *     type in scope; not a type parameter
+   * @param name a type name as written in Java source, not necessarily fully qualified, such as
+   *     {@code Entry}, {@code Map.Entry}, or {@code java.util.Map.Entry}
+   * @param identifiers {@code name}, split at its {@code .} separators
+   * @return the binary name of the class that {@code name} denotes, or null if it is not found
+   * @throws UndeterminedNameException if the type that {@code name} denotes, or whether it denotes
+   *     one, cannot be determined
+   */
+  private @Nullable @BinaryName String classBinaryNameOrThrow(
+      Node node,
+      @Nullable Object declaration,
+      @FullyQualifiedName String name,
+      @Identifier String[] identifiers) {
     if (declaration instanceof TypeDeclaration<?> typeDecl) {
-      try {
-        return memberBinaryName(typeDecl, identifiers, 1);
-      } catch (UndeterminedNameException e) {
-        return null;
-      }
+      return memberBinaryName(typeDecl, identifiers, 1);
     } else if (declaration instanceof Class<?> clazz) {
-      return classMemberBinaryName(clazz, identifiers, 1);
+      String result = classMemberBinaryName(clazz, identifiers, 1);
+      if (result == null) {
+        throw new UndeterminedNameException();
+      }
+      return result;
     } else if (declaration instanceof UndeterminedMemberType) {
       // An enclosing type might inherit a member type that `name` denotes, so an import or a type
       // in an outer scope might not be the type that `name` denotes.
-      return null;
+      throw new UndeterminedNameException();
     }
     return resolve(name, node.findCompilationUnit().orElse(null));
   }
@@ -1421,12 +1449,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     constructor} received and not to consider the types that the stub file declares
    * @return binary name of class that {@code className} identifies in the current context, or null
    *     if resolution fails
+   * @throws UndeterminedNameException if the type that {@code className} names, or whether it names
+   *     one, cannot be determined
    */
   private @Nullable @BinaryName String resolve(
       @FullyQualifiedName String className, @Nullable CompilationUnit cu) {
     // A null compilation unit means a detached node, which is rare, so the cache omits it.
     if (cu == null) {
-      return resolveUncached(className, null);
+      return resolveUncachedOrThrow(className, null);
     }
     Map<@FullyQualifiedName String, Cached<@Nullable @BinaryName String>> cache =
         resolveCache.computeIfAbsent(cu, cu2 -> new HashMap<>());
@@ -1443,7 +1473,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // result that no such search encloses and that no cut search affected, as inheritedMemberType
     // does.
     if (!inheritanceVisiting.isEmpty()) {
-      return resolveUncached(className, cu);
+      return resolveUncachedOrThrow(className, cu);
     }
     boolean outerSearchCut = inheritanceCycleCut;
     inheritanceCycleCut = false;
@@ -1451,7 +1481,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     Set<TypeDeclaration<?>> visited = Collections.newSetFromMap(new IdentityHashMap<>());
     inheritanceVisited = visited;
     try {
-      String result = resolveUncached(className, cu);
+      // An undetermined result propagates as an exception, so the cache omits it.
+      String result = resolveUncachedOrThrow(className, cu);
       if (!inheritanceCycleCut) {
         cache.put(className, new Cached<>(result, List.copyOf(visited)));
       }
@@ -1484,27 +1515,6 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
     }
     return true;
-  }
-
-  /**
-   * Returns the binary name of the class with the given name, without consulting the cache.
-   *
-   * @param className a type name as written in Java source, not necessarily fully qualified, such
-   *     as {@code Entry}, {@code Map.Entry}, or {@code java.util.Map.Entry}
-   * @param cu the stub file's compilation unit in which {@code className} is written, whose package
-   *     and imports this method uses; or null for a detached node, to use the package and imports
-   *     that the {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene) public
-   *     constructor} received and not to consider the types that the stub file declares
-   * @return binary name of class that {@code className} identifies in the current context, or null
-   *     if resolution fails
-   */
-  private @Nullable @BinaryName String resolveUncached(
-      @FullyQualifiedName String className, @Nullable CompilationUnit cu) {
-    try {
-      return resolveUncachedOrThrow(className, cu);
-    } catch (UndeterminedNameException e) {
-      return null;
-    }
   }
 
   /**
@@ -2522,19 +2532,19 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (declaration instanceof TypeParameter) {
       return null;
     }
-    if (declaration instanceof UndeterminedMemberType) {
-      return declaration;
-    }
     if (identifiers.length == 1 && declaration instanceof TypeDeclaration<?> typeDecl) {
       // Use the declaration itself.  Recovering it from its binary name would fail for a detached
       // declaration, which no compilation unit contains.
       return typeDecl;
     }
-    String binaryName = classBinaryName(supertype, declaration, typeName, identifiers);
+    String binaryName;
+    try {
+      binaryName = classBinaryNameOrThrow(supertype, declaration, typeName, identifiers);
+    } catch (UndeterminedNameException e) {
+      return UndeterminedMemberType.INSTANCE;
+    }
     if (binaryName == null) {
-      // If `declaration` is a type, then `classBinaryName` returns null only if whether an
-      // identifier names a member type cannot be determined.
-      return declaration == null ? null : UndeterminedMemberType.INSTANCE;
+      return null;
     }
     TypeDeclaration<?> stubDecl = stubDeclarationOfBinaryName(supertype, binaryName);
     if (stubDecl != null) {

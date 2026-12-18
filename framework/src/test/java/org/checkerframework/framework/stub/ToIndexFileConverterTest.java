@@ -1692,7 +1692,7 @@ public class ToIndexFileConverterTest {
    * #testOnDemandImportOfStubMemberTypeWithMisnamedClasspathClass}.
    */
   @Test
-  public void testOnDemandImportOfStubMemberTypeWithPrivateClasspathClass()throws Exception {
+  public void testOnDemandImportOfStubMemberTypeWithPrivateClasspathClass() throws Exception {
     String pkg = "org.checkerframework.framework.stub.privatecounterpart";
     Path packageDir = testClassesDirectory(pkg);
     try {
@@ -1775,8 +1775,10 @@ public class ToIndexFileConverterTest {
    * for an inherited member type does not skip it. The stub class {@code C} extends the classpath
    * class {@code Bad} and implements the stub interface {@code I}, which declares {@code Target}.
    * The converter cannot tell whether {@code Bad} declares a {@code Target} too, so it must not
-   * resolve {@code Target} to {@code I.Target}. As a control, when the superclass is the readable
-   * class {@code Good}, the converter does resolve {@code Target} to {@code I.Target}.
+   * resolve {@code Target} to {@code I.Target}. Instead, the converter throws a {@link
+   * ClassFormatError} that reports that it cannot read {@code Bad}. As a control, when the
+   * superclass is the readable class {@code Good}, the converter does resolve {@code Target} to
+   * {@code I.Target}.
    */
   @Test
   public void testInheritedMemberTypeSearchStopsAtTooNewSuperclass() throws Exception {
@@ -1786,16 +1788,8 @@ public class ToIndexFileConverterTest {
       writeClassFiles(packageDir, pkg, "class Good {} class Bad {}", "Good", "Bad");
       makeClassFileVersionUnsupported(packageDir.resolve("Bad.class"));
       assertMethod(convert(inheritedMemberTypeStub(pkg + ".Good")), "C", "m(Lq/I$Target;)V");
-      String jaif;
-      try {
-        jaif = convert(inheritedMemberTypeStub(pkg + ".Bad"));
-      } catch (ClassFormatError e) {
-        // Reporting that `Bad` cannot be read is acceptable.
-        return;
-      }
-      assertNoMethod(jaif, "C", "m(Lq/I$Target;)V");
-      // The converter emits `C.m`, with the unresolved name.
-      assertMethod(jaif, "C", "m(LTarget;)V");
+      Assert.assertThrows(
+          ClassFormatError.class, () -> convert(inheritedMemberTypeStub(pkg + ".Bad")));
     } finally {
       deleteRecursively(packageDir);
     }
@@ -1928,6 +1922,52 @@ public class ToIndexFileConverterTest {
       assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/unreadable/I$X;)V");
       assertMethod(jaif, "C", "m(LD/X;)V");
       assertMethod(jaif, "C", "n(Lorg/checkerframework/framework/stub/unreadable/D;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A search for an inherited member type does not skip a supertype whose name an import resolves
+   * to an undetermined type. The stub class {@code C} extends {@code D.X}, which the stub file
+   * imports on demand, and implements the stub interface {@code J}, which declares {@code Target}.
+   * As in {@link #testMemberTypeSearchStopsAtUnreadableClass}, the converter cannot tell which type
+   * {@code D.X} denotes, so it cannot tell whether that type declares a {@code Target} too. It must
+   * not resolve {@code Target} to {@code J.Target}. (As in that test, the stub file imports {@code
+   * D} on demand.)
+   */
+  @Test
+  public void testInheritedMemberTypeSearchStopsAtUndeterminedImportedSupertype() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.undeterminedimportedsuper";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class A { public static class X extends Missing {} }"
+              + " interface I { class X {} }"
+              + " class D extends A implements I {}",
+          "A",
+          "A$X",
+          "I",
+          "I$X",
+          "D");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "import " + pkg + ".*;",
+              "class C extends D.X implements J {",
+              "  void m(Target x) {}",
+              "}",
+              "interface J {",
+              "  class Target {}",
+              "}");
+      assertNoMethod(
+          jaif,
+          "C",
+          "m(Lorg/checkerframework/framework/stub/undeterminedimportedsuper/J$Target;)V");
+      assertMethod(jaif, "C", "m(LTarget;)V");
     } finally {
       deleteRecursively(packageDir);
     }
