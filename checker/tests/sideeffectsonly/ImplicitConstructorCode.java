@@ -56,6 +56,10 @@ public class ImplicitConstructorCode {
 
     @SideEffectsOnly("this.f")
     ThisSubexpressionSuper() {
+      // The field initializer assigns a new object to `this.f`.  The callee might modify an object
+      // that is reached through the new object, and a field of the new object might be an object
+      // that existed before the call.
+      // :: error: (purity.incorrect.sideeffectsonly)
       f.add(1);
     }
   }
