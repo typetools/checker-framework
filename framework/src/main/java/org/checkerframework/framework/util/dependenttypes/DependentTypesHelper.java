@@ -50,6 +50,7 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.checker.signature.qual.FullyQualifiedName;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.ArrayCreation;
@@ -2449,7 +2450,9 @@ public class DependentTypesHelper {
           return false;
         }
       }
-      if (elements.getTypeElement(code.substring(start, identifierEnd)) != null) {
+      @SuppressWarnings("signature:assignment") // identifiers separated by "."
+      @FullyQualifiedName String qualifiedName = code.substring(start, identifierEnd);
+      if (elements.getTypeElement(qualifiedName) != null) {
         return true;
       }
       i = identifierEnd;
