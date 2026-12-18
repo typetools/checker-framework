@@ -19,9 +19,11 @@ import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
 import com.sun.tools.javac.code.Symbol.MethodSymbol;
 import com.sun.tools.javac.code.Symbol.PackageSymbol;
+import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.code.Type.ArrayType;
 import com.sun.tools.javac.code.Type.ClassType;
 import com.sun.tools.javac.tree.JCTree;
+import com.sun.tools.javac.util.Warner;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -46,6 +48,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException.JavaExpressionParseExceptionUnchecked;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.InternalUtils;
 import org.checkerframework.javacutil.Resolver;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeKindUtils;
@@ -83,6 +86,9 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
 
   /** The type utilities. */
   private final Types types;
+
+  /** The javac type utilities, which can test whether a cast is legal. */
+  private final com.sun.tools.javac.code.Types javacTypes;
 
   /** The resolver. Computed from the environment, but lazily initialized. */
   private @MonotonicNonNull Resolver resolver = null;
@@ -145,6 +151,7 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
     this.localVarPath = localVarPath;
     this.env = env;
     this.types = env.getTypeUtils();
+    this.javacTypes = com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
     this.stringTypeMirror = ElementUtils.getTypeElement(env, String.class).asType();
     this.booleanTypeMirror = types.getPrimitiveType(TypeKind.BOOLEAN);
     this.enclosingType = enclosingType;
@@ -930,8 +937,7 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
     return switch (operationKind) {
       case UNARY_PLUS, UNARY_MINUS, BITWISE_COMPLEMENT -> {
         // Unary numeric promotion (JLS 5.6):  for example, the negation of a byte is an int.
-        TypeMirror unboxedType =
-            TypesUtils.isBoxedPrimitive(operandType) ? types.unboxedType(operandType) : operandType;
+        TypeMirror unboxedType = TypesUtils.unboxedTypeOrSelf(operandType, types);
         TypeKind unboxedKind = unboxedType.getKind();
         yield (unboxedKind == TypeKind.BYTE
                 || unboxedKind == TypeKind.SHORT
@@ -961,14 +967,47 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
       // JLS 15.18.1 says, "If only one operand expression is of type String, then string
       // conversion is performed on the other operand to produce a string at run time."
       type = stringTypeMirror;
-    } else if (SHIFT_OPERATORS.contains(operator)
-        && TypesUtils.isIntegralNumericPrimitive(leftUnboxedType)
-        && TypesUtils.isIntegralNumericPrimitive(rightUnboxedType)) {
-      // JLS 15.19:  the type of a shift is the type of its left operand after unary numeric
-      // promotion, which converts a byte, short, or char to int.
+    } else if (SHIFT_OPERATORS.contains(operator)) {
+      // JLS 15.19:  each operand of a shift must be convertible to a primitive integral type.
+      if (!TypesUtils.isIntegralPrimitive(leftUnboxedType)
+          || !TypesUtils.isIntegralPrimitive(rightUnboxedType)) {
+        throw new JavaExpressionParseExceptionUnchecked(
+            JavaExpressionParseException.construct(
+                exprTree.toString(),
+                String.format(
+                    "non-integral operand types %s %s for %s", leftType, rightType, exprTree)));
+      }
+      // The type of a shift is the type of its left operand after unary numeric promotion, which
+      // converts a byte, short, or char to int.  The right operand is promoted independently.
       type =
           types.getPrimitiveType(
               TypeKindUtils.widenedNumericType(leftUnboxedType.getKind(), TypeKind.INT));
+    } else if (operator == Tree.Kind.CONDITIONAL_AND || operator == Tree.Kind.CONDITIONAL_OR) {
+      // JLS 15.23 and 15.24:  each operand of && or || must be of type boolean or Boolean.
+      if (leftUnboxedType.getKind() != TypeKind.BOOLEAN
+          || rightUnboxedType.getKind() != TypeKind.BOOLEAN) {
+        throw new JavaExpressionParseExceptionUnchecked(
+            JavaExpressionParseException.construct(
+                exprTree.toString(),
+                String.format(
+                    "non-boolean operand types %s %s for %s", leftType, rightType, exprTree)));
+      }
+      type = booleanTypeMirror;
+    } else if ((operator == Tree.Kind.EQUAL_TO || operator == Tree.Kind.NOT_EQUAL_TO)
+        && !leftType.getKind().isPrimitive()
+        && !rightType.getKind().isPrimitive()) {
+      // Reference equality (JLS 15.21.3):  the operands are not unboxed, and a casting conversion
+      // must be able to convert the type of one operand to the type of the other.  For example,
+      // `i == l` is illegal for `Integer i` and `Long l`, but `t == u` is legal for type variables
+      // `<T, U>`.  javac performs the same test.
+      if (javacTypes.isCastable((Type) leftType, (Type) rightType, new Warner())) {
+        type = booleanTypeMirror;
+      } else {
+        throw new JavaExpressionParseExceptionUnchecked(
+            JavaExpressionParseException.construct(
+                exprTree.toString(),
+                String.format("inconsistent types %s %s for %s", leftType, rightType, exprTree)));
+      }
     } else if (TypesUtils.isNumericPrimitive(leftUnboxedType)
         && TypesUtils.isNumericPrimitive(rightUnboxedType)) {
       // Binary numeric promotion (JLS 5.6), after unboxing if necessary:  for example, the sum of
