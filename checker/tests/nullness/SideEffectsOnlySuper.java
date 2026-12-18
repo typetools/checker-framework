@@ -200,6 +200,68 @@ public class SideEffectsOnlySuper {
     }
   }
 
+  static class FinalGetBase {
+    Box box = new Box();
+
+    @Pure
+    final Box get() {
+      return box;
+    }
+  }
+
+  static class FinalGetSub extends FinalGetBase {
+    // `get()` is final, so `super.get()` is `this.get()`.
+    @SideEffectsOnly("super.get()")
+    void clearSuperGet() {
+      super.get().content = null;
+    }
+  }
+
+  static class FinalGetCaller {
+    // `s.get()` is `s.box`.
+    void clearsFieldViaFinalSuperGet(FinalGetSub s) {
+      s.box.content = new Object();
+      s.clearSuperGet();
+      // :: error: (dereference.of.nullable)
+      s.box.content.toString();
+    }
+  }
+
+  interface BoxHolder {
+    @Pure
+    Box get();
+
+    @SideEffectsOnly("this.get()")
+    default void change() {
+      get().content = null;
+    }
+  }
+
+  static class BoxHolderImpl implements BoxHolder {
+    Box box = new Box();
+
+    @Override
+    @Pure
+    public Box get() {
+      return box;
+    }
+
+    // `BoxHolder.super` is this object, just as `super` is.
+    void viaQualifiedSuper() {
+      get().content = new Object();
+      BoxHolder.super.change();
+      // :: error: (dereference.of.nullable)
+      get().content.toString();
+    }
+
+    void viaThis() {
+      get().content = new Object();
+      this.change();
+      // :: error: (dereference.of.nullable)
+      get().content.toString();
+    }
+  }
+
   static class Super3 {
     @Pure
     Box pick(Box b) {
