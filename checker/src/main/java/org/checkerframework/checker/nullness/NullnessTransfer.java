@@ -947,14 +947,23 @@ public class NullnessTransfer
   /**
    * Returns true if the object that {@code base} denotes might be the object that {@code from}
    * denotes or an object that is reachable from it through fields and array elements, judging by
-   * their types. As for {@code CFAbstractAnalysis.canAlias}, which this method uses to compare
-   * types, the result is not conservative when an interface type is involved.
+   * their types.
    *
    * <p>The result is true unless every object that is reachable from {@code from} has a type that
    * is known. That is the case for a final class whose instance fields have such types, as for
    * {@code String} and the boxed primitive types, and for an array whose elements have such types.
    * An object of any other type might be an instance of a subclass whose fields refer to any
    * object, and an object of an inner class refers to its enclosing instance.
+   *
+   * <p>The result is conservative, even though {@code CFAbstractAnalysis.canAlias}, which this
+   * method uses to compare types, is not conservative when an interface type is involved. This
+   * method returns false only after it has compared {@code base}'s type with types whose objects
+   * are known exactly: a final top-level or static class, or an array whose elements have such a
+   * type or a primitive type. An object of such a type has no other class type and implements no
+   * other interface, so {@code canAlias} is conservative for it. For example, if {@code from} has
+   * type {@code Cleanup}, an interface, and {@code base} has type {@code Holder}, an unrelated
+   * class, then the result is true, because the object that {@code from} denotes might be an
+   * instance of a class {@code Both extends Holder implements Cleanup}.
    *
    * @param base an expression
    * @param from an expression
