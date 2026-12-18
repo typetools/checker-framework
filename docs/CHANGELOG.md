@@ -21,24 +21,63 @@ element, such as `@KeyFor("maps[0]")`.  Within a lambda expression or a local
 or anonymous class, the refined type of a captured effectively final local
 variable is discarded if the code that declares the variable reassigns a
 variable that the type names, before or after the lambda expression or class.
-An assignment, increment, or compound assignment to a
-variable that the declared type of a local variable or formal parameter names is
-an error, `reassignment.invalidates.type`, unless the declared type still holds
-for the new value.  For example, after `a = c`, a formal parameter declared as
-`@IndexFor("a") int i` might not be an index for `c`.  A self-assignment such
-as `a = a` neither discards a refined type nor is an error.  This affects every
-type system with expressions in its annotations, such as the Index Checker and
-`@KeyFor`.  Because a method call might read any field, assigning a field also
-discards a refined type that contains a method call other than
-`String.length()`, such as `@LTLengthOf("this.getArray()")`.  In a constructor,
-a formal parameter's type that names a field refers to the field's default
-value; to relate formal parameters, usually write `#2` rather than the field
-name.  See the manual section "Reassigning a variable that a type names", which
-also describes constructors that need a warning suppression.
+An assignment to a variable that the declared type of a local variable, formal
+parameter, or pattern variable in scope names is an error,
+`reassignment.invalidates.type`, unless the checker can prove that the declared
+type still holds for the new value.  An increment, decrement, or compound
+assignment of such a variable is always an error, even one such as `a += 0`
+that preserves the declared type.  For example,
+after `a = c`, a local variable declared as `@IndexFor("a") int i` might not be
+an index for `c`.  A self-assignment such as `a = a` is not an error, and it
+does not discard a refined type that names `a`; but, like any assignment to
+`a`, it discards a refined type of an expression that contains `a`, such as
+`a[0]` or `a.key`.  This affects every type system with expressions in its
+annotations, such as the Index Checker and `@KeyFor`.  Because a method call
+might read any field, assigning a field also discards a refined type that
+contains a method call other than `String.length()`, such as
+`@LTLengthOf("this.getArray()")`.  In a constructor, a formal parameter's type
+that names a field refers to the field's value when the constructor body
+starts, which is its default value if the field has no initializer; to relate
+formal parameters, usually write `#2` rather than the field name.  See the
+manual section "Reassigning a variable that a type names", which also
+describes constructors that need a warning suppression.
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
+
+New method `TreeUtils.isVariableTypeInferred()` returns true if a
+variable's type is not written in source code.  On JDK 22 and later,
+`AnnotatedTypeMirror.getExplicitAnnotations()` can return annotations that are
+not written in source code for such a variable, so a check that uses
+`getExplicitAnnotations()` to find the type annotations written on a variable
+declaration should skip such a variable.  Such a variable can still have
+declaration annotations written in source code, such as `@A var x = 1;`.
+
+`CFAbstractTransfer.createTransferResult()` now merges the input's then-store
+and else-store:  the result's then-store and else-store are both their least
+upper bound.  Use it when the input's then-store and else-store describe an
+earlier node, such as an operand.  New method
+`CFAbstractTransfer.createTransferResultKeepingStores()` keeps the input's
+then-store and else-store; use it when they describe the current node, as for a
+cast.
+
+These methods of `CFAbstractTransfer` no longer call `visitNode()`:
+`visitConditionalAnd()`, `visitConditionalNot()`, `visitConditionalOr()`,
+`visitMarker()`, `visitReturn()`, `visitTernaryExpression()`,
+`visitTypeCast()`; for boolean operands, `visitBitwiseAnd()`,
+`visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`, and
+`visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
+`visitNode()` when both operands are boxed `Boolean`s, which Java compares by
+reference); and, for a boolean literal that is the right operand of `==`, `!=`,
+`&`, `|`, or `^` (possibly within parentheses, `!` operators, and casts), when
+the input has a then-store and an else-store, `visitValueLiteral()`.  A subclass
+that overrides `visitNode()` must also override these methods to keep its
+behavior for them.
+
+`CFAbstractTransfer.visitLambdaResultExpression()` no longer calls the transfer
+function of the lambda's result node; it uses the value that the result node
+already computed.
 
 `CFAbstractStore.canAlias()` is now final.  It calls the new method
 `CFAbstractAnalysis.canAlias()`, which calls the new method
@@ -57,15 +96,21 @@ that might name the assigned variable, via the new methods
 `CFAbstractStore.removeValuesThatMightName()` and `CFAbstractValue.mightName()`.
 If the result of the new method `CFAbstractTransfer.valueNotNaming()` for such a
 value is informative according to the new method
-`CFAbstractTransfer.isInformative()`, that result replaces the value instead.
-By default, `isInformative()` returns true if the value has an annotation other
-than top.  If the assigned value itself names the assigned variable, the
-variable gets the value that `CFAbstractTransfer.valueNotNaming()` returns.  A
-self-assignment to a deterministic target, such as `m = m`, is an exception:
-it neither removes nor replaces the values that name the variable, and the
-variable gets the assigned value even if that value names the variable.  The
-store is otherwise updated as for any assignment; for example, assigning a
-field removes the values of method calls.
+`CFAbstractTransfer.isInformative()`, and if it does not itself name the
+assigned variable, that result replaces the value instead.  By default,
+`isInformative()` returns true if the value has an annotation other than top;
+an override can also consider other facts, as `KeyForTransfer` does for the maps
+of a `KeyForValue`.  If the assigned value itself names the assigned variable,
+the variable gets the value that `CFAbstractTransfer.valueNotNaming()` returns.
+A self-assignment, such as `m = m`, is an exception:  it neither removes nor
+replaces the values that name the variable, and the variable gets the assigned
+value even if that value names the variable.  Matching text is not enough:  the
+two sides must perform the same conversions, and every part of the target must
+be deterministic and side-effect-free, so `c.take().arr = c.take().arr` is not
+a self-assignment if `take()` has side effects; see
+`DependentTypesHelper.isSelfAssignment()`.  The store is otherwise updated as
+for any assignment; for example, assigning a field removes the values of method
+calls.
 `CFAbstractTransfer.processCommonAssignment()` now returns the value of the
 assignment expression, possibly null, instead of `void`; this is an
 incompatible change.  An override must return that value, which is usually the
@@ -73,13 +118,20 @@ result of its call to `super.processCommonAssignment()`.  At an assignment,
 `BaseTypeVisitor` calls the new method `checkDependentTypesOfReassignedVariable()`,
 which calls the new method `isValidAfterReassignment()`; override the latter to
 permit a reassignment by using facts other than subtyping.  New methods
-`DependentTypesHelper.mightName()` and `DependentTypesHelper.substitute()`
-support them.  The new method
-`DependentTypesHelper.mightNameVariableAssignedIn()` returns true if an
+`DependentTypesHelper.mightName()`, `DependentTypesHelper.substitute()`, and
+`DependentTypesHelper.refersOnlyToCurrentObject()` support them.
+`DependentTypesHelper.atLocalVariable()` now also standardizes the type of a
+pattern variable, and `DependentTypesHelper.hasDependentType()` is now public.
+The new method `DependentTypesHelper.mightNameVariableAssignedIn()` returns true
+if an
 annotation might name a variable that an expression, such as the operand
 `a = b` of a comparison, assigns; the new method
 `DependentTypesHelper.assignsVariableThat()` generalizes it to any test of the
-assigned variable.
+assigned variable.  The new method
+`CFAbstractTransfer.mightDenoteOtherValueAfter()` returns true if, after a
+comparison such as `x == f(x = y)`, an expression might denote a different value
+than the one that was compared; a transfer function should not refine such an
+expression.
 
 A subclass of `CFAbstractValue` that holds facts outside its annotations that
 name variables, as `KeyForValue` does, should override

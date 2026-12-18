@@ -239,9 +239,13 @@ or
 \sunjavadoc{java.base/java/util/Map.html\#containsKey(java.lang.Object)}{containsKey}.
 For more details about type refinement, see Section~\ref{type-refinement}.
 
-Reassigning \<m> is an error if the declared type of a local variable or
-formal parameter in scope is \<@KeyFor("m")> and the type might not hold for
-the new map; see Section~\ref{java-expressions-reassignment}.
+Reassigning \<m> is an error if the declared type of a local variable,
+formal parameter, or pattern variable in scope names \<m> and the type
+might not hold for the new map.  The declared type names \<m> if any
+\<@KeyFor> annotation in it does, including one that names several maps,
+such as \<@KeyFor(\{"m", "n"\})>, and one on a type argument, such as in
+\code{List<@KeyFor("m") String>}.  See
+Section~\ref{java-expressions-reassignment}.
 
 Suppose we have these declarations:
 

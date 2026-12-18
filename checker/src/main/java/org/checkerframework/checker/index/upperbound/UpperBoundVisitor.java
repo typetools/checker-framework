@@ -390,11 +390,11 @@ public class UpperBoundVisitor extends BaseTypeVisitor<UpperBoundAnnotatedTypeFa
    * <p>Also permits the reassignment if, for each sequence {@code b} and offset in {@code
    * requiredType}, {@code currentType} or the declared type of {@code variable} has an offset at
    * least as large for {@code b} or for a sequence that has the same length as {@code b} before the
-   * reassignment (see {@link UBQualifier.LessThanLengthOf#impliesUpToSameLen}). For example, if {@code i} is
-   * {@code @LTLengthOf("a")} and {@code b} is {@code @SameLen("a")}, then after {@code a = b},
-   * {@code i} is still {@code @LTLengthOf("a")}. This relaxation applies only to the primary
-   * annotation; the rest of the type, such as the bounds of a type variable, must satisfy the
-   * default check.
+   * reassignment (see {@link UBQualifier.LessThanLengthOf#impliesUpToSameLen}). For example, if
+   * {@code i} is {@code @LTLengthOf("a")} and {@code b} is {@code @SameLen("a")}, then after {@code
+   * a = b}, {@code i} is still {@code @LTLengthOf("a")}. This relaxation applies only to the
+   * primary annotation; the rest of the type, such as the bounds of a type variable, must satisfy
+   * the default check.
    */
   @Override
   protected boolean isValidAfterReassignment(

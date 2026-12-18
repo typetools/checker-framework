@@ -30,6 +30,7 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
@@ -43,10 +44,13 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import javax.lang.model.util.Elements;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.checker.signature.qual.FullyQualifiedName;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.ArrayCreation;
@@ -583,10 +587,11 @@ public class DependentTypesHelper {
     }
 
     switch (elt.getKind()) {
-      case PARAMETER, LOCAL_VARIABLE, RESOURCE_VARIABLE, EXCEPTION_PARAMETER -> {
+      case PARAMETER, LOCAL_VARIABLE, RESOURCE_VARIABLE, EXCEPTION_PARAMETER, BINDING_VARIABLE -> {
         Tree declarationTree = factory.declarationFromElement(elt);
         if (declarationTree == null) {
-          if (elt.getKind() == ElementKind.PARAMETER) {
+          if (elt.getKind() == ElementKind.PARAMETER
+              || elt.getKind() == ElementKind.BINDING_VARIABLE) {
             // The tree might be null when
             // org.checkerframework.framework.flow.CFAbstractTransfer.getValueFromFactory() gets the
             // assignment context for a pseudo assignment of an argument to a method
@@ -1333,7 +1338,7 @@ public class DependentTypesHelper {
    * @param atm a type
    * @return true if {@code atm} has any dependent type annotations
    */
-  protected boolean hasDependentType(AnnotatedTypeMirror atm) {
+  public boolean hasDependentType(AnnotatedTypeMirror atm) {
     if (atm == null) {
       return false;
     }
@@ -1506,7 +1511,8 @@ public class DependentTypesHelper {
    * the two strings. Neither side may trigger the initialization of a class (see {@link
    * #mightInitializeClass}), such as by reading {@code Init.trigger} in {@code pick(which,
    * Init.trigger).arr = pick(which, Init.trigger).arr}: the initializer might change {@code which}
-   * after the left-hand side has read it.
+   * after the left-hand side has read it. That cannot happen if the two sides are the same chain of
+   * names (see {@link #isSameNameChain}), as in {@code Other.arr = Other.arr}.
    *
    * <p>The caller must check that the two sides of the assignment perform the same conversions,
    * because a conversion might change the value, as in {@code end = (int) end} where {@code end} is
@@ -1527,7 +1533,45 @@ public class DependentTypesHelper {
         && !discardsQualifier(valueTree)
         && !mightYieldFreshObject(targetTree)
         && !mightYieldFreshObject(valueTree)
-        && !mightInitializeClass(targetTree, valueTree);
+        && (isSameNameChain(targetTree, valueTree) || !mightInitializeClass(targetTree, valueTree));
+  }
+
+  /**
+   * Returns true if {@code targetTree} and {@code valueTree} are the same chain of names (see
+   * {@link #isNameChain}): each identifier and member select of one refers to the same element as
+   * the corresponding one of the other, as in {@code Other.arr} and {@code Other.arr}. Evaluating
+   * such a chain initializes the class of a static member before it reads the member, and the value
+   * of each name before the last static member is discarded. So, if {@code targetTree} is the
+   * left-hand side of an assignment and {@code valueTree} is its right-hand side, then no class
+   * initialization that evaluating either side triggers can change a value that either side reads
+   * and uses. By contrast, in {@code H.shared.arr = Init.trigger.shared.arr}, where {@code shared}
+   * is a static field of {@code H}, initializing {@code Init} might change {@code H.shared} after
+   * the left-hand side has read it.
+   *
+   * @param targetTree the left-hand side of an assignment
+   * @param valueTree the right-hand side of the assignment
+   * @return true if {@code targetTree} and {@code valueTree} are the same chain of names
+   */
+  private static boolean isSameNameChain(Tree targetTree, Tree valueTree) {
+    if (!(targetTree instanceof ExpressionTree target)
+        || !(valueTree instanceof ExpressionTree value)) {
+      return false;
+    }
+    target = TreeUtils.withoutParens(target);
+    value = TreeUtils.withoutParens(value);
+    while (target instanceof MemberSelectTree targetSelect
+        && value instanceof MemberSelectTree valueSelect) {
+      if (!Objects.equals(
+          TreeUtils.elementFromUse(targetSelect), TreeUtils.elementFromUse(valueSelect))) {
+        return false;
+      }
+      target = TreeUtils.withoutParens(targetSelect.getExpression());
+      value = TreeUtils.withoutParens(valueSelect.getExpression());
+    }
+    return target instanceof IdentifierTree targetIdentifier
+        && value instanceof IdentifierTree valueIdentifier
+        && Objects.equals(
+            TreeUtils.elementFromUse(targetIdentifier), TreeUtils.elementFromUse(valueIdentifier));
   }
 
   /**
@@ -2064,7 +2108,7 @@ public class DependentTypesHelper {
       BiPredicate<VariableElement, @Nullable TreePath> test, Node... nodes) {
     for (Node node : nodes) {
       Tree tree = sourceTree(node);
-      if (tree != null && assignsVariableThat(test, tree)) {
+      if (tree != null && assignsVariableThat(test, tree, false)) {
         return true;
       }
     }
@@ -2116,23 +2160,31 @@ public class DependentTypesHelper {
   /**
    * Returns true if evaluating {@code tree} assigns a local variable or field for which {@code
    * test} is true, via an assignment, a compound assignment, or an increment or decrement. The
-   * bodies of lambda expressions within {@code tree} are not evaluated, so they are ignored. Of the
-   * body of an anonymous class within {@code tree}, only the initializer blocks and the field
-   * initializers (instance and static) are examined: they might be evaluated when the class is
-   * instantiated, but its methods are not. A class declaration that is not the body of a {@code
-   * new} expression, such as a local class declared in an initializer block, is ignored. Within the
-   * body of an anonymous class, an assignment of a local variable is ignored, because the variable
-   * is declared within the body, and the location that is passed to {@code test} for an assignment
-   * of a field is that of the outermost {@code new} expression rather than that of the assignment,
-   * because an expression such as "this.f" has a different meaning within the body.
+   * bodies of lambda expressions within {@code tree} are not evaluated, so they are ignored unless
+   * {@code includeLambdaBodies} is true. Within the body of a lambda expression, an assignment of a
+   * local variable is ignored, because the variable is declared within the body. Of the body of an
+   * anonymous class within {@code tree}, only the initializer blocks and the field initializers
+   * (instance and static) are examined: they might be evaluated when the class is instantiated, but
+   * its methods are not. A class declaration that is not the body of a {@code new} expression, such
+   * as a local class declared in an initializer block, is ignored. Within the body of an anonymous
+   * class, an assignment of a local variable is ignored, because the variable is declared within
+   * the body, and the location that is passed to {@code test} for an assignment of a field is that
+   * of the outermost {@code new} expression rather than that of the assignment, because an
+   * expression such as "this.f" has a different meaning within the body.
    *
    * @param test a test of an assigned variable and the location of the assignment (or null if it is
    *     not known)
    * @param tree a tree
+   * @param includeLambdaBodies true if the bodies of lambda expressions within {@code tree} are
+   *     examined, as when {@code tree} is the body of a method and the caller needs every
+   *     assignment that might run while the method's code, or a lambda expression that it creates,
+   *     runs
    * @return true if evaluating {@code tree} assigns a variable for which {@code test} is true
    */
   public boolean assignsVariableThat(
-      BiPredicate<VariableElement, @Nullable TreePath> test, Tree tree) {
+      BiPredicate<VariableElement, @Nullable TreePath> test,
+      Tree tree,
+      boolean includeLambdaBodies) {
     /* Sets {@code found} if the scanned tree assigns a variable for which {@code test} is true. */
     class AssignmentFinder extends TreeScanner<Void, Void> {
       /* True if the scanned tree assigns a variable for which {@code test} is true. */
@@ -2140,6 +2192,9 @@ public class DependentTypesHelper {
 
       /* The number of class bodies within {@code tree} that enclose the scanned tree. */
       int classDepth = 0;
+
+      /* The number of lambda bodies within {@code tree} that enclose the scanned tree. */
+      int lambdaDepth = 0;
 
       /*
        * The outermost {@code new} expression with a class body within {@code tree} that encloses
@@ -2158,11 +2213,13 @@ public class DependentTypesHelper {
           return;
         }
         Element element = TreeUtils.elementFromUse(variableTree);
-        if (classDepth > 0 && element != null && !element.getKind().isField()) {
-          // A local variable that code within a class body assigns is declared in that body:  a
-          // local variable of an enclosing method that the class body uses must be effectively
-          // final.  So the assignment does not change a variable of the code around `tree`, even
-          // if it has the same name as one.
+        if ((classDepth > 0 || lambdaDepth > 0)
+            && element != null
+            && !element.getKind().isField()) {
+          // A local variable that code within a class body or a lambda body assigns is declared in
+          // that body:  a local variable of an enclosing method that the body uses must be
+          // effectively final.  So the assignment does not change a variable of the code around
+          // `tree`, even if it has the same name as one.
           return;
         }
         // Within a class body, an expression such as "this.f" has a different meaning than in the
@@ -2215,6 +2272,16 @@ public class DependentTypesHelper {
 
       @Override
       public Void visitLambdaExpression(LambdaExpressionTree lambdaTree, Void p) {
+        if (includeLambdaBodies) {
+          // A lambda expression does not change the meaning of "this", so an expression such as
+          // "this.f" has the same meaning within its body as around it.
+          lambdaDepth++;
+          try {
+            scan(lambdaTree.getBody(), p);
+          } finally {
+            lambdaDepth--;
+          }
+        }
         return null;
       }
 
@@ -2311,8 +2378,8 @@ public class DependentTypesHelper {
    * Returns true if {@code code} contains text that might name {@code variable}. For a field, that
    * is a period followed by the field's name. For a local variable, that is its name, not preceded
    * by an identifier character or a period (which would make it a field or a part of a qualified
-   * name). In either case, the name must not be followed by an identifier character or "(" (a
-   * method call).
+   * name), and not the start of a qualified type name (see {@link #isQualifiedTypeName}). In either
+   * case, the name must not be followed by an identifier character or "(" (a method call).
    *
    * @param code a standardized Java expression, without the contents of its literals (see {@link
    *     #withoutLiteralContents})
@@ -2331,7 +2398,88 @@ public class DependentTypesHelper {
       }
       // Examine the whole code point, which might be a surrogate pair, rather than a char.
       int previous = code.codePointBefore(start);
-      if (previous != '.' && !Character.isJavaIdentifierPart(previous)) {
+      if (previous != '.'
+          && !Character.isJavaIdentifierPart(previous)
+          && !isQualifiedTypeName(code, start, matcher.end(), variable)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if the text of {@code code} that starts at {@code start}, where the name of the
+   * local variable {@code variable} appears, is the start of a qualified type name rather than a
+   * use of {@code variable}. For example, a standardized expression prints an access of the static
+   * field {@code MAP} of class {@code pkg.SomeClass} as "pkg.SomeClass.MAP", even if a local
+   * variable named {@code pkg} is in scope. That is the case if the name is followed by a sequence
+   * of "." and identifiers that, with the name, is the canonical name of a type, and the type of
+   * {@code variable} has no field with the name of the first of those identifiers (so the text
+   * cannot be an access of a field of {@code variable}).
+   *
+   * @param code a standardized Java expression, without the contents of its literals
+   * @param start the index in {@code code} at which the name of {@code variable} starts
+   * @param end the index in {@code code} at which the name of {@code variable} ends
+   * @param variable a local variable
+   * @return true if the text at {@code start} is a qualified type name, not a use of {@code
+   *     variable}
+   */
+  private boolean isQualifiedTypeName(String code, int start, int end, VariableElement variable) {
+    if (end >= code.length() || code.charAt(end) != '.') {
+      return false;
+    }
+    Elements elements = factory.getElementUtils();
+    String firstMember = null;
+    int i = end;
+    while (i < code.length() && code.charAt(i) == '.') {
+      int identifierStart = i + 1;
+      int identifierEnd = identifierStart;
+      while (identifierEnd < code.length()) {
+        int codePoint = code.codePointAt(identifierEnd);
+        if (!Character.isJavaIdentifierPart(codePoint)) {
+          break;
+        }
+        identifierEnd += Character.charCount(codePoint);
+      }
+      if (identifierEnd == identifierStart) {
+        return false;
+      }
+      if (firstMember == null) {
+        firstMember = code.substring(identifierStart, identifierEnd);
+        if (mightHaveField(variable.asType(), firstMember)) {
+          return false;
+        }
+      }
+      @SuppressWarnings("signature:assignment") // identifiers separated by "."
+      @FullyQualifiedName String qualifiedName = code.substring(start, identifierEnd);
+      if (elements.getTypeElement(qualifiedName) != null) {
+        return true;
+      }
+      i = identifierEnd;
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if a value of type {@code type} might have a field named {@code name}.
+   *
+   * @param type a type
+   * @param name the name of a field
+   * @return true if a value of type {@code type} might have a field named {@code name}
+   */
+  private boolean mightHaveField(TypeMirror type, String name) {
+    if (type.getKind().isPrimitive()) {
+      return false;
+    }
+    if (type.getKind() == TypeKind.ARRAY) {
+      return name.equals("length");
+    }
+    if (type.getKind() != TypeKind.DECLARED) {
+      return true;
+    }
+    TypeElement typeElement = (TypeElement) ((DeclaredType) type).asElement();
+    for (Element member : factory.getElementUtils().getAllMembers(typeElement)) {
+      if (member.getKind().isField() && member.getSimpleName().contentEquals(name)) {
         return true;
       }
     }
@@ -2405,7 +2553,9 @@ public class DependentTypesHelper {
    * it prints {@code Outer.this.h.f} as "this.h.f", which in a class that declares its own field
    * {@code h} parses as an access of the field {@code f} of a different class. That can happen only
    * in a class that has an enclosing instance (see {@link #hasEnclosingInstance}); elsewhere, only
-   * an access of {@code field} itself counts.
+   * an access of {@code field} itself counts. For the same reason, in a class that has an enclosing
+   * instance, a call of {@code String.length()} whose receiver is rooted at {@code this} or {@code
+   * super} counts as a method call that might read {@code field}.
    *
    * @param expression a standardized Java expression, such as "a.length" or "this.f"
    * @param field a field
@@ -2451,8 +2601,13 @@ public class DependentTypesHelper {
       @Override
       protected Void visitMethodCall(MethodCall methodCallExpr, Void p) {
         // String.length() reads only the string's own state, never `field`.  Its receiver might
-        // still access `field`, so scan it.
-        if (!isStringLength(methodCallExpr)) {
+        // still access `field`, so scan it.  But a call whose receiver is rooted at "this" or
+        // "super" might be a different call:  "this.s.length()" might have been
+        // `Outer.this.s.length()`, which in a class that declares its own field `s` of type
+        // `String` parses as a call of `String.length()`, but which might call a method `length()`
+        // of the class of `Outer.this.s` that reads `field`.
+        if (!isStringLength(methodCallExpr)
+            || (mightHideEnclosingFields && isRootedAtThisOrSuper(methodCallExpr.getReceiver()))) {
           found = true;
         }
         return super.visitMethodCall(methodCallExpr, p);
@@ -2603,32 +2758,81 @@ public class DependentTypesHelper {
    * <p>An expression that cannot be parsed at {@code path} is replaced by an error string (see
    * {@link DependentTypesError}), which contains the original text of the expression.
    *
+   * <p>If {@code onlyWholeExpressions} is true, then {@code from} may be replaced only where it is
+   * a whole expression of an annotation, as in {@code @KeyFor("m")}, and this method returns null
+   * if {@code from} occurs within a larger expression, as in {@code @LTLengthOf("m.f")} or
+   * {@code @KeyFor("lookup(m)")}. A caller passes true if {@code to} has a different static type
+   * than {@code from}: within a larger expression, the static type of an operand can determine
+   * which field or overloaded method the expression accesses, or the result of an arithmetic
+   * operation.
+   *
    * @param atm an annotated type whose dependent type annotations are standardized
    * @param from the expression to replace
    * @param to the expression with which to replace {@code from}
    * @param path the location at which to parse the expressions in {@code atm}
-   * @return a copy of {@code atm} in which {@code from} is replaced by {@code to}
+   * @param onlyWholeExpressions if true, return null if {@code from} occurs within a larger
+   *     expression
+   * @return a copy of {@code atm} in which {@code from} is replaced by {@code to}, or null if
+   *     {@code onlyWholeExpressions} is true and {@code from} occurs within a larger expression
    */
-  public AnnotatedTypeMirror substitute(
-      AnnotatedTypeMirror atm, JavaExpression from, JavaExpression to, TreePath path) {
+  public @Nullable AnnotatedTypeMirror substitute(
+      AnnotatedTypeMirror atm,
+      JavaExpression from,
+      JavaExpression to,
+      TreePath path,
+      boolean onlyWholeExpressions) {
     AnnotatedTypeMirror result = atm.deepCopy();
     if (!hasDependentType(result)) {
       return result;
     }
+    // True if `from` occurs within a larger expression.
+    boolean[] replacedWithin = {false};
     JavaExpressionConverter replacer =
         new JavaExpressionConverter() {
           @Override
           public JavaExpression convert(JavaExpression javaExpr) {
             if (javaExpr.syntacticEquals(from)) {
+              replacedWithin[0] = true;
               return to;
             }
             return super.convert(javaExpr);
           }
         };
     convertAnnotatedTypeMirror(
-        stringExpr ->
-            replacer.convert(StringToJavaExpression.atPath(stringExpr, path, factory.getChecker())),
+        stringExpr -> {
+          JavaExpression expr =
+              StringToJavaExpression.atPath(stringExpr, path, factory.getChecker());
+          // A whole expression that is `from` is not within a larger expression.
+          return expr.syntacticEquals(from) ? to : replacer.convert(expr);
+        },
         result);
-    return result;
+    return onlyWholeExpressions && replacedWithin[0] ? null : result;
+  }
+
+  /**
+   * Returns true if each object reference in {@code tree} denotes the current object: that is, if
+   * {@code tree} contains no reference to an enclosing instance, such as {@code Outer.this} or the
+   * implicit receiver of a field of an enclosing class, as in {@code f} where {@code f} is a field
+   * of an enclosing class but not of the current class. A {@link JavaExpression} represents such a
+   * reference by a {@code ThisReference}, which prints as "this", so substituting such an
+   * expression into an annotation would make it denote the current object instead.
+   *
+   * @param tree an expression
+   * @return true if each object reference in {@code tree} denotes the current object; false if one
+   *     does not, or if one cannot be resolved
+   */
+  public boolean refersOnlyToCurrentObject(Tree tree) {
+    ObjectReferenceResolver resolver = new ObjectReferenceResolver(tree);
+    List<TypeElement> objects = resolver.objectsIn(tree);
+    if (objects == null) {
+      return false;
+    }
+    TypeElement currentClass = resolver.currentClass();
+    for (TypeElement object : objects) {
+      if (!object.equals(currentClass)) {
+        return false;
+      }
+    }
+    return true;
   }
 }

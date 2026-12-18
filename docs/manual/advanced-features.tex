@@ -1498,12 +1498,13 @@ Checker Framework handles a reassignment as follows.
   names, even if the reassignment follows the lambda expression.
 
 \item
-  An assignment to a variable that the declared type of a local variable or
-  formal parameter names is an error (\<reassignment.invalidates.type>),
-  unless the declared type still holds after the assignment.  The checker
-  replaces the reassigned variable by the assigned expression in the
-  declared type, then checks that the variable's current type is a subtype
-  of the result.  For example:
+  An assignment to a variable that the declared type of a local variable,
+  formal parameter, or pattern variable in scope names is an error
+  (\<reassignment.invalidates.type>), unless the checker can prove that the
+  declared type still holds after the assignment.  The checker replaces the
+  reassigned variable by the assigned expression in the declared type, then
+  checks that the variable's current type is a subtype of the result.  For
+  example:
 
 \begin{Verbatim}
   void m(@IndexFor("#2") int i, int[] a, int @SameLen("#2") [] b, int[] c) {
@@ -1517,19 +1518,46 @@ Checker Framework handles a reassignment as follows.
   subtype of \<@LTLengthOf("b")>, which it is not, but because the Index
   Checker also uses the fact that \<a> and \<b> have the same length.
 
+  The same is true for a pattern variable, such as \<i> in the
+  \<then> branch of \code{if (o instanceof @IndexFor("a") Integer i)}.  A
+  local variable that has not yet been assigned, such as \<i> in
+  \code{@IndexFor("a") int i; a = c; i = 0;}, is not checked at \<a = c>,
+  because it has no value yet.  If the declared type of the reassigned
+  local variable itself names the variable, as in
+  \code{@IndexFor("a") int[] a}, then the assigned value must have the
+  declared type with the variable replaced by the assigned expression; for
+  example, \code{a = new int[] \{a[0]\};} is an error.
+
   If a declared type names the reassigned variable, then an increment, a
-  decrement, a compound assignment such as \<a += 2>, or an assignment
-  whose right-hand side cannot be expressed as a Java expression (such as a
-  call to a method that is not deterministic, or \<new int[n]>) is an
-  error.  A self-assignment such as \<a = a> is always permitted.
+  decrement, or a compound assignment such as \<a += 2> is an error, even
+  if it happens to preserve the declared type, as \<a += 0> does.  So is an
+  assignment whose right-hand side cannot be represented as a Java
+  expression (such as a conditional expression \<flag ? b : c>), whose
+  right-hand side is a Java expression that is not deterministic (such as a
+  call to a method that is not deterministic), or whose right-hand side
+  names the reassigned variable (such as \<j = j + 0>, because the
+  substituted type still names \<j>).  So is an
+  assignment whose right-hand side refers to an enclosing instance, such as
+  \<Outer.this.b>, or has a different static type than the reassigned
+  variable when the declared type names the variable within a larger
+  expression, such as \<lookup(x)>.  A self-assignment such as \<a = a> is
+  always permitted.
+
+  Within a local or anonymous class, assigning a field is an error if the
+  declared type of a local variable or formal parameter of an enclosing
+  method might name the field.  The checker does not attempt to prove that
+  such a declared type still holds, because the type is not expressed in
+  terms of the class's own variables.
 \end{itemize}
 
 In a constructor, a formal parameter's type that names a field refers to
-the field's value at the beginning of the constructor, which is the field's
-default value (such as \<null>), not to the value that the constructor
-assigns to the field.  Assigning the field is then an error.  To relate one
-formal parameter to another, name the other one with the \<\#> syntax,
-such as \<@SameLen("\#2")>.
+the field's value at the beginning of the constructor body, not to the value
+that the constructor assigns to the field.  If the field has no
+initializer, that value is the field's default value (such as \<null>).
+Assigning the field is then an error, unless the checker can prove that the
+formal parameter's declared type still holds.  To relate one formal
+parameter to another, name the other one with the \<\#> syntax, such as
+\<@SameLen("\#2")>.
 
 If the field's own declared type names the field, then no type for the
 formal parameter avoids an error:
@@ -1544,8 +1572,11 @@ formal parameter avoids an error:
 
 \noindent
 Writing \<@KeyFor("\#1")> in the formal parameter's type instead makes the
-assignment incompatible with the field's type.  In this case, suppress the
-warning (Chapter~\ref{suppressing-warnings}) by writing
+assignment incompatible with the field's type, and that \<assignment> error
+cannot be suppressed by the suppression below.  In this case, keep the
+formal parameter's type shown above, verify that every key in the lists is
+a key of the map that the constructor stores, and suppress the warning
+(Chapter~\ref{suppressing-warnings}) by writing
 \<@SuppressWarnings("keyfor:reassignment.invalidates.type")> on the
 constructor.
 
@@ -1558,7 +1589,7 @@ types of two fields name each other:
 
   C(long @SameLen("names") [] transitions, String @SameLen("transitions") [] names) {
     this.transitions = transitions;  // error: reassignment.invalidates.type
-    this.names = names;
+    this.names = names;              // error: reassignment.invalidates.type
   }
 \end{Verbatim}
 
@@ -1566,12 +1597,17 @@ types of two fields name each other:
 Writing \<@SameLen("\#2")> and \<@SameLen("\#1")> in the formal parameters'
 types instead makes the first field assignment incompatible with the
 field's type, because the other field still has its default value.  In
-this case, too, suppress the warning.
+this case, too, keep the formal parameters' types shown above, verify that
+the two arrays have the same length, and suppress the
+\<reassignment.invalidates.type> warning, which does not cover an
+\<assignment> error.
 
-The checker does not check a reassignment against the declared type of a
-field, it does not account for a method call that reassigns a field that a
-type names, and it does not discard a refined type that names an assigned
-array element.  These omissions are unsound.
+The checker does not check whether a reassignment makes false a dependent
+type in the declared type of a field (an assignment to a field is still
+checked against the field's own declared type), it does not account for a
+method call that reassigns a field that a type names, and it does not
+discard a refined type that names an assigned array element.  These
+omissions are unsound.
 
 
 \subsectionAndLabel{Limitations}{java-expressions-limitations}

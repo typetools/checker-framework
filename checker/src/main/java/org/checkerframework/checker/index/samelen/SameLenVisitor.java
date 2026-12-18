@@ -76,10 +76,10 @@ public class SameLenVisitor extends BaseTypeVisitor<SameLenAnnotatedTypeFactory>
    * of {@code requiredType} is {@code variable} itself, is in the {@code @SameLen} annotation of
    * {@code currentType}, or has the same length as one of those sequences before the reassignment,
    * possibly through a chain of {@code @SameLen} facts (see {@link
-   * SameLenAnnotatedTypeFactory#getSameLenClosure}). For example, if {@code b} is {@code @SameLen("a")} and {@code c} is {@code @SameLen("a")}, then
-   * after {@code a = c}, {@code b} is still {@code @SameLen("a")}. This relaxation applies only to
-   * the primary annotation; the rest of the type, such as annotations on array components, must
-   * satisfy the default check.
+   * SameLenAnnotatedTypeFactory#getSameLenClosure}). For example, if {@code b} is
+   * {@code @SameLen("a")} and {@code c} is {@code @SameLen("a")}, then after {@code a = c}, {@code
+   * b} is still {@code @SameLen("a")}. This relaxation applies only to the primary annotation; the
+   * rest of the type, such as annotations on array components, must satisfy the default check.
    */
   @Override
   protected boolean isValidAfterReassignment(
