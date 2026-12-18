@@ -177,6 +177,15 @@ class AssignmentInComparison {
     }
   }
 
+  // The call side-effects only the `Class` object that `LabeledList.class` denotes, which is not
+  // the list that `a` denotes.
+  void sideEffectsOnlyClassLiteral(@NonEmpty List<String> a) {
+    List<String> b;
+    if (a == (b = echo(LabeledList.class, a))) {
+      @NonEmpty List<String> m = b;
+    }
+  }
+
   static String note = "";
 
   @SideEffectsOnly("AssignmentInComparison.note")
