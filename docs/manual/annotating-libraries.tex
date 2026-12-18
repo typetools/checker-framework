@@ -1164,6 +1164,9 @@ annotates a parameter of a method in unchecked bytecode, then
 \<-AuseConservativeDefaultsForUncheckedCode=bytecode>
 (Section~\ref{defaults-classfile}) still applies to the method's return
 type.
+Likewise, if an annotation file annotates the return type of a method in
+the annotated JDK, then the annotated JDK's annotations on the method's
+parameters still apply.
 
 
 \sectionAndLabel{Troubleshooting/debugging annotated libraries}{libraries-troubleshooting}

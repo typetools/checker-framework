@@ -10,6 +10,20 @@ import org.junit.Test;
 public class IntelliJAnnotationParserTest {
 
   @Test
+  public void testRemoveTypeArguments() {
+    Assert.assertEquals(
+        "java.util.List", IntelliJAnnotationParser.removeTypeArguments("java.util.List<T>"));
+    Assert.assertEquals(
+        "java.util.Map",
+        IntelliJAnnotationParser.removeTypeArguments(
+            "java.util.Map<java.lang.String,java.util.List<java.lang.Integer>>"));
+    Assert.assertEquals(
+        "p.Outer.Inner",
+        IntelliJAnnotationParser.removeTypeArguments(
+            "p.Outer<java.lang.String>.Inner<java.lang.Integer>"));
+  }
+
+  @Test
   public void testParseSignatureClass() {
     ParsedItemSignature parsed = IntelliJAnnotationParser.parseSignature("java.lang.String");
     Assert.assertTrue(parsed.isClass);

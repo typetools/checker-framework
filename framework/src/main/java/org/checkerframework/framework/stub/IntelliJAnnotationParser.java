@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Consumer;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
@@ -67,13 +68,17 @@ public final class IntelliJAnnotationParser {
    * @param atypeFactory the type factory
    * @param processingEnv the processing environment
    * @param annotationFileAnnos the annotation storage to populate
+   * @param parseJdkClass a procedure that parses the annotated JDK's file for the outermost class
+   *     that encloses its argument into {@code annotationFileAnnos}, if that file exists and has
+   *     not been parsed
    */
   public static void parseAnnotationsXml(
       String filename,
       InputStream inputStream,
       AnnotatedTypeFactory atypeFactory,
       ProcessingEnvironment processingEnv,
-      AnnotationFileAnnotations annotationFileAnnos) {
+      AnnotationFileAnnotations annotationFileAnnos,
+      Consumer<TypeElement> parseJdkClass) {
     SourceChecker checker = atypeFactory.getChecker();
     Document doc;
     try {
@@ -141,6 +146,7 @@ public final class IntelliJAnnotationParser {
                 atypeFactory,
                 processingEnv,
                 annotationFileAnnos,
+                parseJdkClass,
                 filename);
           }
         } catch (BugInCF e) {
@@ -193,7 +199,7 @@ public final class IntelliJAnnotationParser {
    * Returns true if {@code atypeFactory}'s checker should warn that an annotation name that is not
    * on the classpath is unknown. That is the case if the checker is an ultimate parent checker (see
    * {@link BaseTypeChecker#getUltimateParentChecker}) and neither it nor any of its subcheckers
-   * treats the name as an alias (see {@link AnnotatedTypeFactory#canonicalAnnotationForAliasName}).
+   * treats the name as an alias (see {@link AnnotatedTypeFactory#isAliasName}).
    *
    * <p>Every checker of a compound checker reads the annotation file, but an alias such as {@code
    * androidx.annotation.NonNull} is typically known to only one of them, such as the Nullness
@@ -228,8 +234,7 @@ public final class IntelliJAnnotationParser {
           && baseTypeSubchecker != checker
           && baseTypeSubchecker.getUltimateParentChecker() == checker
           && baseTypeSubchecker.getVisitor() != null
-          && baseTypeSubchecker.getTypeFactory().canonicalAnnotationForAliasName(annoName)
-              != null) {
+          && baseTypeSubchecker.getTypeFactory().isAliasName(annoName)) {
         return false;
       }
     }
@@ -292,7 +297,10 @@ public final class IntelliJAnnotationParser {
       }
       TypeElement annoTypeElt = getTypeElement(annoName, elements);
       if (annoTypeElt == null) {
-        if (isUnknownToCompoundChecker(annoName, atypeFactory)) {
+        // The name might be an alias that copies its element values.  This parser cannot construct
+        // such an alias, because the alias is not on the classpath, but the name is not unknown.
+        if (!atypeFactory.isAliasName(annoName)
+            && isUnknownToCompoundChecker(annoName, atypeFactory)) {
           warnNotFound(atypeFactory.getChecker(), "Unknown annotation: " + annoName);
         }
         continue;
@@ -645,6 +653,8 @@ public final class IntelliJAnnotationParser {
    * @param atypeFactory the type factory
    * @param processingEnv the processing environment
    * @param annos the annotation container to populate
+   * @param parseJdkClass a procedure that parses the annotated JDK's file for the outermost class
+   *     that encloses its argument into {@code annos}, if that file exists and has not been parsed
    * @param filename the name or path of the file (for diagnostic reporting)
    */
   private static void applyAnnotationsToElement(
@@ -653,6 +663,7 @@ public final class IntelliJAnnotationParser {
       AnnotatedTypeFactory atypeFactory,
       ProcessingEnvironment processingEnv,
       AnnotationFileAnnotations annos,
+      Consumer<TypeElement> parseJdkClass,
       String filename) {
     ParsedItemSignature parsed = parseSignature(itemSignature);
     Elements elements = processingEnv.getElementUtils();
@@ -683,15 +694,21 @@ public final class IntelliJAnnotationParser {
       return;
     }
 
+    // If the annotated JDK has a file for the class, then parse it now, so that an item modifies
+    // the annotated JDK's type for an element rather than replacing it with the type derived from
+    // bytecode.  Otherwise, an item that annotates a method's return type would discard the
+    // annotated JDK's annotations on the method's parameters.
+    parseJdkClass.accept(classElem);
+
     // A type annotation that this checker does not support, or a declaration annotation, does not
     // change the element's type.  If the item has no supported type qualifier, then do not install
-    // an annotated type for the element.  That would make the element's type be the one derived
-    // from bytecode, which takes precedence over the annotated JDK (parsed later).
+    // an annotated type for the element.
     //
-    // An element that an item annotates is not marked as being from a stub file (that is, with
-    // @FromStubFile).  An item annotates only part of the element's type, such as one parameter of
-    // a method, so the defaults for unchecked bytecode still apply to every other part, such as the
-    // method's return type.
+    // This parser does not mark an element that an item annotates as being from a stub file (that
+    // is, with @FromStubFile).  An item annotates only part of the element's type, such as one
+    // parameter of a method, so the defaults for unchecked bytecode still apply to every other
+    // part, such as the method's return type.  (The annotated JDK marks each element that its
+    // files declare.)
     List<AnnotationMirror> qualifiers = new ArrayList<>(annotations.size());
     for (AnnotationMirror am : annotations) {
       if (atypeFactory.isSupportedQualifier(am)) {
@@ -922,7 +939,7 @@ public final class IntelliJAnnotationParser {
     }
 
     // Strip generics from expectedTypeStr for comparison (e.g. List<String> -> List)
-    String rawExpected = expectedTypeStr.replaceAll("<.*>", "").trim();
+    String rawExpected = removeTypeArguments(expectedTypeStr).trim();
     rawExpected = rawExpected.replace('$', '.');
 
     if (typeMirror.getKind().isPrimitive()) {
@@ -944,5 +961,28 @@ public final class IntelliJAnnotationParser {
     }
 
     return false;
+  }
+
+  /**
+   * Returns {@code typeStr} with each type-argument list, including nested ones, removed. For
+   * example, returns {@code p.Outer.Inner} for {@code p.Outer<java.lang.String>.Inner<T>}.
+   *
+   * @param typeStr a type, as IntelliJ IDEA writes it in an item name
+   * @return {@code typeStr} without type arguments
+   */
+  /* package-private */ static String removeTypeArguments(String typeStr) {
+    StringBuilder result = new StringBuilder(typeStr.length());
+    int depth = 0;
+    for (int i = 0; i < typeStr.length(); i++) {
+      char c = typeStr.charAt(i);
+      if (c == '<') {
+        depth++;
+      } else if (c == '>') {
+        depth--;
+      } else if (depth == 0) {
+        result.append(c);
+      }
+    }
+    return result.toString();
   }
 }
