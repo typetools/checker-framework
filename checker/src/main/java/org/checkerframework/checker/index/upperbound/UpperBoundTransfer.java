@@ -878,12 +878,16 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * Returns true if a comparison of the given operands might hold only because a conversion rounds
    * an operand. That is the case for a floating-point comparison (see {@link
    * #isFloatingPointComparison}), unless both operands are references, which an equality comparison
-   * compares by identity, or both operands have the same primitive type and neither converts a
-   * value (see {@link #convertsValue}). For example, this method returns false for {@code limit ==
-   * d} and {@code d <= limit} where {@code limit} and {@code d} are {@code double}s, for {@code
-   * limit == f} where {@code f} is a {@code float}, which Java widens to a {@code double} exactly,
-   * and for {@code x == y} where {@code x} and {@code y} are {@code Double}s, but returns true for
-   * {@code (f = i) == a.length}, for {@code (f = i) <= a.length}, and for {@code d == (double) l}.
+   * compares by identity, or both operands have the same primitive type, neither converts a value
+   * (see {@link #convertsValue}), and the bound of neither might describe a value from before
+   * rounding to a {@code float} (see {@link #boundMightPrecedeRounding}). For example, this method
+   * returns false for {@code limit == d} and {@code d <= limit} where {@code limit} and {@code d}
+   * are {@code double}s, for {@code limit == f} where {@code f} is a {@code float}, which Java
+   * widens to a {@code double} exactly, and for {@code x == y} where {@code x} and {@code y} are
+   * {@code Double}s, but returns true for {@code (f = i) == a.length}, for {@code (f = i) <=
+   * a.length}, for {@code d == (double) l}, and for {@code x == (b ? n : bounded)} where {@code x}
+   * and {@code bounded} are {@code float}s and {@code n} is an {@code int}, because the conditional
+   * expression rounds {@code n} but might have its bound.
    * (The operands of a numerical comparison such as {@code <=} are primitive, because the control
    * flow graph unboxes them.)
    *
@@ -900,7 +904,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (!leftKind.isPrimitive() && !rightKind.isPrimitive()) {
       return false;
     }
-    return leftKind != rightKind || convertsValue(left) || convertsValue(right);
+    return leftKind != rightKind
+        || convertsValue(left)
+        || convertsValue(right)
+        || boundMightPrecedeRounding(left)
+        || boundMightPrecedeRounding(right);
   }
 
   /**

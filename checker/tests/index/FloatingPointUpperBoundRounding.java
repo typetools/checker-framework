@@ -117,6 +117,17 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  // The comparison converts neither operand, but the conditional expression might round `n`.  If
+  // `n` is 67108870, `a.length` is 67108871, and `b` is true, then the conditional expression is
+  // 67108872.0f, so `x == (b ? n : bounded)` is true for `x` equal to 67108872.0f.
+  void equalFloatAndConditionalFloat(
+      int[] a, @LTLengthOf("#1") int n, @LTLengthOf("#1") float bounded, boolean b, float x) {
+    if (x == (b ? n : bounded)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") float e = x;
+    }
+  }
+
   void equalInt(int[] a, int i) {
     int k;
     if ((k = i) == a.length) {
