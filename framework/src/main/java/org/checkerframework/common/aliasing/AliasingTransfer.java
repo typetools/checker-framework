@@ -133,7 +133,8 @@ public class AliasingTransfer extends CFTransfer {
     if (!(n instanceof MethodInvocationNode min)) {
       return;
     }
-    // An unboxing call, such as `b.booleanValue()` or one that the CFG inserts, has no arguments and
+    // An unboxing call, such as `b.booleanValue()` or one that the CFG inserts, has no arguments
+    // and
     // returns a primitive, so it does not leak its receiver.
     if (min.isUnboxing()) {
       return;
