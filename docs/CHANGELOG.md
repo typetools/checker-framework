@@ -104,6 +104,11 @@ overridable method `AnnotatedTypeFactory.resolvePolymorphicQualifiersWithReceive
 resolves the polymorphic qualifiers of such a method; the implementation in
 `GenericAnnotatedTypeFactory` calls `QualifierPolymorphism.resolveWithReceiver()`.
 
+`QualifierPolymorphism.resolve(AnnotatedExecutableType, AnnotatedExecutableType)`
+takes an additional first argument, the member reference.
+
+Removed `AnnotatedTypes.expandVarargsParametersFromTypes()`.
+
 Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
 `isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
 applies the referenced method in variable-arity mode.

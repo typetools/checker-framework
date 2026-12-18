@@ -96,7 +96,8 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
    * subtype of the wildcard's upper bound, regardless of the wildcard's lower bound. A result for a
    * covariant type argument must not be reused for an invariant one or for structural equality.
    */
-  protected final StructuralEqualityVisitHistory covariantContainmentVisitHistory;
+  protected final StructuralEqualityVisitHistory covariantContainmentVisitHistory =
+      new StructuralEqualityVisitHistory();
 
   /** The Covariant.value field/element. */
   final ExecutableElement covariantValueElement;
@@ -128,7 +129,6 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
     this.qualHierarchy = qualHierarchy;
     this.isSubtypeVisitHistory = new SubtypeVisitHistory();
     this.areEqualVisitHistory = new StructuralEqualityVisitHistory();
-    this.covariantContainmentVisitHistory = new StructuralEqualityVisitHistory();
     this.equalityComparer = createEqualityComparer();
 
     this.ignoreRawTypes = ignoreRawTypes;
@@ -989,10 +989,10 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
     if (shouldIgnoreRawTypeArgs(supertype)) {
       return true;
     }
-    // this can occur when passing a primitive to a method on a raw type (see test
-    // checker/tests/nullness/RawAndPrimitive.java).  This can also occur because we don't box
-    // primitives when we should and don't capture convert.
-    return isPrimarySubtype(subtype, supertype.getSuperBound());
+    // This can occur when passing a primitive to a method on a raw type (see test
+    // checker/tests/nullness/RawAndPrimitive.java).  This can also occur because the Checker
+    // Framework does not capture convert.  Box the primitive, as assignment conversion does.
+    return isPrimarySubtype(subtype.atypeFactory.getBoxedType(subtype), supertype.getSuperBound());
   }
 
   // ------------------------------------------------------------------------
