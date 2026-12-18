@@ -6,6 +6,7 @@
 // * An assignment that might make the declared type of a local variable, formal parameter, or
 //   pattern variable false is an error.
 
+import java.io.File;
 import org.checkerframework.checker.index.qual.IndexFor;
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
@@ -950,6 +951,16 @@ public class Reassignment {
     }
   }
 
+  // Reassigning `a` keeps the fact that `b` and `d` have the same length.
+  void sameLenKeepsFactNotNamingReassignedVariable(int[] a, int[] b, int[] d, int[] c) {
+    if (a.length == b.length && b.length == d.length) {
+      a = c;
+      int @SameLen("d") [] x = b;
+      // :: error: [assignment]
+      int @SameLen("a") [] y = b;
+    }
+  }
+
   // Reassigning `x` keeps the fact of the refined type of `i` that names `y`.
   void lessThanKeepsFactNotNamingReassignedVariable(int x, int y, int i) {
     if (i < x && i < y) {
@@ -1012,8 +1023,8 @@ public class Reassignment {
   }
 
   // `c` might not have the same length as `a`.  Both the Search Index Checker and the Upper Bound
-  // Checker report the error.  (The test harness treats the two expected diagnostics, which have the
-  // same line and key, as one, so this test passes if either checker reports the error.)
+  // Checker report the error.  (The test harness treats the two expected diagnostics, which have
+  // the same line and key, as one, so this test passes if either checker reports the error.)
   void notSameLenSearchIndex(@SearchIndexFor("#2") int i, int[] a, int[] c) {
     // :: error: [reassignment.invalidates.type]
     // :: error: [reassignment.invalidates.type]
@@ -1535,5 +1546,86 @@ public class Reassignment {
   void declaredLocalNamedLikePackage(@LTLengthOf("java.io.File.separator") int i) {
     int java = 0;
     java = 1;
+  }
+
+  // An operand of an equality test reassigns `a`, which the refined type of `b` names.  The
+  // equality still gives `b` and `c` the same length:  they are the same array.
+  void equalityKeepsSameLenOfCurrentExpressions(int[] a, int[] b, int[] c) {
+    if (b.length == a.length) {
+      if (b == (a = c)) {
+        int @SameLen("b") [] d = c;
+      }
+    }
+  }
+
+  static class Rows {
+    int @MinLen(1) [][] rows = new int[][] {new int[0]};
+
+    @org.checkerframework.dataflow.qual.Pure
+    static @IntRange(from = 0, to = 0) int zero() {
+      return 0;
+    }
+  }
+
+  // The left operand reads `holder.rows` before it reassigns `holder`, so afterward
+  // `holder.rows[Rows.zero()]` might denote a different array than the one that was compared.  The
+  // equality must not give it the same length as `b`.
+  void equalityOperandReassignsReceiverOfItsOwnSequence(Rows holder, Rows other, int[] b) {
+    if (holder.rows[(holder = other).zero()].length == b.length) {
+      // :: error: [assignment]
+      int @SameLen("holder.rows[Rows.zero()]") [] out = b;
+    }
+  }
+
+  static class SharedArr {
+    static int[] shared = new int[0];
+
+    int[] arr = new int[0];
+  }
+
+  // An operand of an inequality test reassigns `h`, which a fact of the refined type of `i` names.
+  // The inequality still refines `i` using its fact about `SharedArr.shared`.
+  void inequalityKeepsFactNotNamingReassignedVariable(SharedArr h, SharedArr other, int i) {
+    if (i <= h.arr.length && i <= SharedArr.shared.length) {
+      if (i != (h = other).shared.length) {
+        @LTLengthOf("SharedArr.shared") int k = i;
+      }
+    }
+  }
+
+  @org.checkerframework.checker.index.qual.PolyIndex int same(@org.checkerframework.checker.index.qual.PolyIndex int x, int unused) {
+    return x;
+  }
+
+  // The comparison reads `j` before the right operand reassigns it, so the equality must not give
+  // the new value of `j` the refined type of `i`.
+  void equalityReassignsDestination(int[] a, int i, @NonNegative int j) {
+    if (i >= 0 && i < a.length) {
+      if (j == same(i, j = 100)) {
+        // :: error: [array.access.unsafe.high]
+        a[j] = 0;
+      }
+    }
+  }
+
+  // If `holder` is `boxes[0]`, then the assignment writes `boxes[0].arr`, after which
+  // `boxes[holder.arr.length]` denotes `boxes[2]`.  The length of the new array must not be stored
+  // for `boxes[holder.arr.length].arr`.
+  void fieldWriteChangesItsOwnSelectorConstantLength(Holder @MinLen(3) [] boxes, Holder holder) {
+    if (holder.arr.length == 0) {
+      boxes[holder.arr.length].arr = new int[2];
+      // :: error: [array.access.unsafe.high] :: error: [array.access.unsafe.high.constant]
+      boxes[holder.arr.length].arr[1] = 0;
+    }
+  }
+
+  // The local variable `java` is not the package `java` in the qualified name `java.io.File`, so
+  // reassigning it does not discard the refined type of `i`.
+  void localNamedLikePackageKeepsRefinement(int i) {
+    int java = 0;
+    if (i >= 0 && i < File.separator.length()) {
+      java = 1;
+      File.separator.charAt(i);
+    }
   }
 }

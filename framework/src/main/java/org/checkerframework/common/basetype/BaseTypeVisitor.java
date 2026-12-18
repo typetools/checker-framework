@@ -3869,9 +3869,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * Checks a reassignment of a local variable whose own declared type names the variable, as the
    * component type of {@code a} does in {@code @IndexFor("a") int[] a}. The ordinary assignment
    * check interprets the name as the old value of the variable, but after the assignment the type
-   * describes the new value. For example, if {@code a} is {@code {1, 1}}, then {@code a = new
-   * int[] {a[0]}} gives {@code a} a one-element array whose element is not an index for it. So the
-   * new value must have the declared type with each occurrence of the variable replaced by the new
+   * describes the new value. For example, if {@code a} is {@code {1, 1}}, then {@code a = new int[]
+   * {a[0]}} gives {@code a} a one-element array whose element is not an index for it. So the new
+   * value must have the declared type with each occurrence of the variable replaced by the new
    * value.
    *
    * <p>If the new value cannot be expressed as a {@link JavaExpression}, as for {@code m = new
@@ -3917,11 +3917,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       return;
     }
     commonAssignmentCheck(
-        requiredType,
-        valueTree,
-        "reassignment.invalidates.type",
-        varElt.getSimpleName(),
-        target);
+        requiredType, valueTree, "reassignment.invalidates.type", varElt.getSimpleName(), target);
   }
 
   /**

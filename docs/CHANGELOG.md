@@ -38,8 +38,9 @@ contains a method call other than `String.length()`, such as
 `@LTLengthOf("this.getArray()")`.  In a constructor, a formal parameter's type
 that names a field refers to the field's value when the constructor body
 starts, which is its default value if the field has no initializer; to relate
-formal parameters, usually write `#2` rather than the field name.  See the manual section "Reassigning a variable that a type names", which
-also describes constructors that need a warning suppression.
+formal parameters, usually write `#2` rather than the field name.  See the
+manual section "Reassigning a variable that a type names", which also
+describes constructors that need a warning suppression.
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
@@ -118,7 +119,11 @@ if an
 annotation might name a variable that an expression, such as the operand
 `a = b` of a comparison, assigns; the new method
 `DependentTypesHelper.assignsVariableThat()` generalizes it to any test of the
-assigned variable.
+assigned variable.  The new method
+`CFAbstractTransfer.mightDenoteOtherValueAfter()` returns true if, after a
+comparison such as `x == f(x = y)`, an expression might denote a different value
+than the one that was compared; a transfer function should not refine such an
+expression.
 
 A subclass of `CFAbstractValue` that holds facts outside its annotations that
 name variables, as `KeyForValue` does, should override
