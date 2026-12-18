@@ -1060,10 +1060,10 @@ public final class ElementUtils {
    * Resolves a call {@code receiver.methodName()} as {@link #resolveNoArgumentCall} does, but
    * returns every declaration that the invoked method might be. The first element is the result of
    * {@link #resolveNoArgumentCall}. If {@code receiverType} inherits several abstract or default
-   * methods with the same signature, none of which overrides another, then the first element is
-   * the one that {@link #resolveNoArgumentCall} chooses, and the other elements are the rest of
-   * them. Every method that the call dispatches to at run time overrides each of them, so it obeys
-   * the specification of each of them. Otherwise, the result has one element.
+   * methods with the same signature, none of which overrides another, then the first element is the
+   * one that {@link #resolveNoArgumentCall} chooses, and the other elements are the rest of them.
+   * Every method that the call dispatches to at run time overrides each of them, so it obeys the
+   * specification of each of them. Otherwise, the result has one element.
    *
    * <p>As {@link #resolveNoArgumentCall} explains, the first element might be a different
    * declaration from the one that javac chooses, even when both have the same signature and return
