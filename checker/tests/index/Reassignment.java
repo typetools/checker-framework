@@ -3,6 +3,7 @@
 // such a type would describe the new value of the variable, not the value for which the type was
 // established.  A refined type that names the reassigned variable is discarded.
 
+import java.io.File;
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.LengthOf;
@@ -639,6 +640,38 @@ public class Reassignment {
     }
   }
 
+  // A dimension reassigns the field `h.arr` but not its receiver `h`, so the array creation still
+  // assigns the field that `h.arr` denotes, and a bound on the new array's length is established.
+  void dimensionReassignsFieldTargetButNotItsReceiver(Holder h, int[] b, int n) {
+    if (n >= 0 && n <= 100) {
+      h.arr = new int[positiveOf(h.arr = b) + n];
+      @LTLengthOf("h.arr") int k = n;
+    }
+  }
+
+  static class StaticArray {
+    static int[] arr = new int[0];
+  }
+
+  // Reading `StaticArray.arr` might initialize `StaticArray`, but the right-hand side does so
+  // before it reads the field, so the assignment is a self-assignment.
+  void staticFieldSelfAssignmentKeepsRefinement(int i) {
+    if (i >= 0 && i < StaticArray.arr.length) {
+      StaticArray.arr = StaticArray.arr;
+      StaticArray.arr[i] = 0;
+    }
+  }
+
+  // Both sides are the same chain of names.  Reading `SharedHolder.shared` might initialize
+  // `SharedHolder`, but each side does so before it reads the field, so the assignment is a
+  // self-assignment.
+  void staticChainSelfAssignmentKeepsRefinement(int i) {
+    if (i >= 0 && i < SharedHolder.shared.arr.length) {
+      SharedHolder.shared.arr = SharedHolder.shared.arr;
+      SharedHolder.shared.arr[i] = 0;
+    }
+  }
+
   @org.checkerframework.dataflow.qual.Pure
   SharedHolder pickLong(long key) {
     return SharedHolder.shared;
@@ -712,6 +745,16 @@ public class Reassignment {
       b[i] = 0;
       // :: error: [array.access.unsafe.high]
       a[i] = 0;
+    }
+  }
+
+  // Reassigning `a` keeps the fact that `b` and `d` have the same length.
+  void sameLenKeepsFactNotNamingReassignedVariable(int[] a, int[] b, int[] d, int[] c) {
+    if (a.length == b.length && b.length == d.length) {
+      a = c;
+      int @SameLen("d") [] x = b;
+      // :: error: [assignment]
+      int @SameLen("a") [] y = b;
     }
   }
 
@@ -844,6 +887,55 @@ public class Reassignment {
           () -> {
             // :: error: [array.access.unsafe.high.range]
             f[j] = 1;
+          };
+    }
+  }
+
+  // The same, where the method reassigns the field after it creates the lambda expression, which
+  // might run after the reassignment.
+  void lambdaCreatedBeforeFieldReassignment(Holder h, int i) {
+    if (i >= 0 && i < h.arr.length) {
+      final int j = i;
+      Runnable r =
+          () -> {
+            // :: error: [array.access.unsafe.high.range]
+            h.arr[j] = 1;
+          };
+      h.arr = new int[0];
+      r.run();
+    }
+  }
+
+  // The same, where another lambda expression reassigns the field.  It might run before the lambda
+  // expression that uses the captured variable `j`.
+  void otherLambdaReassignsFieldThatCapturedFactNames(Holder h, int[] replacement, int i) {
+    if (i >= 0 && i < h.arr.length) {
+      final int j = i;
+      Runnable writer =
+          () -> {
+            h.arr = replacement;
+          };
+      Runnable reader =
+          () -> {
+            // :: error: [array.access.unsafe.high.range]
+            h.arr[j] = 1;
+          };
+    }
+  }
+
+  // The same, where the lambda expression that reassigns the field encloses the lambda expression
+  // that uses the captured variable `j`.
+  void enclosingLambdaReassignsFieldThatCapturedFactNames(Holder h, int[] replacement, int i) {
+    if (i >= 0 && i < h.arr.length) {
+      final int j = i;
+      Runnable outer =
+          () -> {
+            h.arr = replacement;
+            Runnable inner =
+                () -> {
+                  // :: error: [array.access.unsafe.high.range]
+                  h.arr[j] = 1;
+                };
           };
     }
   }
@@ -1215,8 +1307,7 @@ public class Reassignment {
   // If `holder` is `boxes[0]` and its array is empty, then the assignment writes `boxes[0].arr`,
   // but afterward `boxes[holder.arr.length]` denotes `boxes[1]`, so the assignment must not give
   // `boxes[holder.arr.length].arr` the same length as `x`.
-  void fieldWriteChangesItsOwnSelectorSameLen(
-      Holder @MinLen(3) [] boxes, Holder holder, int[] x) {
+  void fieldWriteChangesItsOwnSelectorSameLen(Holder @MinLen(3) [] boxes, Holder holder, int[] x) {
     if (holder.arr.length == 0) {
       boxes[holder.arr.length].arr = x;
       // The assignment discards the refinement of `holder.arr.length` as well.
@@ -1227,8 +1318,7 @@ public class Reassignment {
   }
 
   // The same, where the assignment is an operand of an equality test.
-  void equalityFieldWriteChangesItsOwnSelector(
-      Holder @MinLen(3) [] boxes, Holder holder, int[] x) {
+  void equalityFieldWriteChangesItsOwnSelector(Holder @MinLen(3) [] boxes, Holder holder, int[] x) {
     if (holder.arr.length == 0) {
       if ((boxes[holder.arr.length].arr = x) == x) {
         // :: error: [array.access.unsafe.high]
@@ -1305,6 +1395,119 @@ public class Reassignment {
       if (n + positiveOf(a = b) < a.length) {
         a[n] = 0;
       }
+    }
+  }
+
+  static class OuterWithLength {
+    int end = 0;
+
+    OuterWithLength s = this;
+
+    @org.checkerframework.dataflow.qual.Pure
+    int length() {
+      return end;
+    }
+
+    class InnerWithStringField {
+      String s = "";
+
+      int[][] rows = new int[][] {new int[5], new int[0]};
+
+      // The refined type of `n` names `this.rows[OuterWithLength.this.s.length()]`, which is
+      // printed as "this.rows[this.s.length()]".  The inner class declares its own field `s` of
+      // type `String`, so "this.s.length()" parses as a call of `String.length()`.  But
+      // `OuterWithLength.length()` reads the field `end`, so the assignment must discard the
+      // refined type.  Nothing bounds the index `OuterWithLength.this.s.length()` itself.
+      void outerFieldWriteDiscardsRefinementThroughLength(int n) {
+        // :: error: [array.access.unsafe.low] :: error: [array.access.unsafe.high]
+        if (n >= 0 && n < this.rows[OuterWithLength.this.s.length()].length) {
+          OuterWithLength.this.end = 1;
+          // :: error: [array.access.unsafe.low] :: error: [array.access.unsafe.high]
+          // :: error: [array.access.unsafe.high.range]
+          this.rows[OuterWithLength.this.s.length()][n] = 0;
+        }
+      }
+    }
+  }
+
+  // An operand of an equality test reassigns `a`, which the refined type of `b` names.  The
+  // equality still gives `b` and `c` the same length:  they are the same array.
+  void equalityKeepsSameLenOfCurrentExpressions(int[] a, int[] b, int[] c) {
+    if (b.length == a.length) {
+      if (b == (a = c)) {
+        int @SameLen("b") [] d = c;
+      }
+    }
+  }
+
+  static class Rows {
+    int @MinLen(1) [][] rows = new int[][] {new int[0]};
+
+    @org.checkerframework.dataflow.qual.Pure
+    static @IntRange(from = 0, to = 0) int zero() {
+      return 0;
+    }
+  }
+
+  // The left operand reads `holder.rows` before it reassigns `holder`, so afterward
+  // `holder.rows[Rows.zero()]` might denote a different array than the one that was compared.  The
+  // equality must not give it the same length as `b`.
+  void equalityOperandReassignsReceiverOfItsOwnSequence(Rows holder, Rows other, int[] b) {
+    if (holder.rows[(holder = other).zero()].length == b.length) {
+      // :: error: [assignment]
+      int @SameLen("holder.rows[Rows.zero()]") [] out = b;
+    }
+  }
+
+  static class SharedArr {
+    static int[] shared = new int[0];
+
+    int[] arr = new int[0];
+  }
+
+  // An operand of an inequality test reassigns `h`, which a fact of the refined type of `i` names.
+  // The inequality still refines `i` using its fact about `SharedArr.shared`.
+  void inequalityKeepsFactNotNamingReassignedVariable(SharedArr h, SharedArr other, int i) {
+    if (i <= h.arr.length && i <= SharedArr.shared.length) {
+      if (i != (h = other).shared.length) {
+        @LTLengthOf("SharedArr.shared") int k = i;
+      }
+    }
+  }
+
+  @org.checkerframework.checker.index.qual.PolyIndex int same(@org.checkerframework.checker.index.qual.PolyIndex int x, int unused) {
+    return x;
+  }
+
+  // The comparison reads `j` before the right operand reassigns it, so the equality must not give
+  // the new value of `j` the refined type of `i`.
+  void equalityReassignsDestination(int[] a, int i, @NonNegative int j) {
+    if (i >= 0 && i < a.length) {
+      if (j == same(i, j = 100)) {
+        // :: error: [array.access.unsafe.high]
+        a[j] = 0;
+      }
+    }
+  }
+
+  // If `holder` is `boxes[0]`, then the assignment writes `boxes[0].arr`, after which
+  // `boxes[holder.arr.length]` denotes `boxes[2]`.  The length of the new array must not be stored
+  // for `boxes[holder.arr.length].arr`.
+  void fieldWriteChangesItsOwnSelectorConstantLength(Holder @MinLen(3) [] boxes, Holder holder) {
+    if (holder.arr.length == 0) {
+      boxes[holder.arr.length].arr = new int[2];
+      // :: error: [array.access.unsafe.high] :: error: [array.access.unsafe.high.constant]
+      boxes[holder.arr.length].arr[1] = 0;
+    }
+  }
+
+  // The local variable `java` is not the package `java` in the qualified name `java.io.File`, so
+  // reassigning it does not discard the refined type of `i`.
+  void localNamedLikePackageKeepsRefinement(int i) {
+    int java = 0;
+    if (i >= 0 && i < File.separator.length()) {
+      java = 1;
+      File.separator.charAt(i);
     }
   }
 }

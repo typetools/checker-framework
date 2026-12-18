@@ -53,7 +53,8 @@ public class IndexRefinementInfo {
 
   /**
    * Creates a new IndexRefinementInfo. The order in which {@code left} and {@code right} are
-   * evaluated is determined from their trees, if possible (see {@link IndexUtil#isEvaluatedBefore}).
+   * evaluated is determined from their trees, if possible (see {@link
+   * IndexUtil#isEvaluatedBefore}).
    *
    * @param left the left operand
    * @param right the right operand

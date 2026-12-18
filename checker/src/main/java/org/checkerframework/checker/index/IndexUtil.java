@@ -116,8 +116,8 @@ public final class IndexUtil {
   /**
    * Returns true if {@code first} is evaluated before {@code second}: they represent the left and
    * the right operand, respectively, of the same binary operation. Returns false if they do not, or
-   * if that cannot be determined. A transfer function can use this method to determine the order
-   * in which the operands of a comparison are evaluated, because {@link
+   * if that cannot be determined. A transfer function can use this method to determine the order in
+   * which the operands of a comparison are evaluated, because {@link
    * org.checkerframework.framework.flow.CFAbstractTransfer#strengthenAnnotationOfEqualTo} is called
    * with the operands in both orders.
    *

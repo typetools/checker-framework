@@ -174,16 +174,16 @@ public class SameLenTransfer extends CFTransfer {
    *       variable that {@code node} assigns.
    * </ul>
    *
-   * <p>If the right-hand side is an array creation, then also removed is each expression other
-   * than {@code target} that might name a variable that {@code dimension} reassigns: the
-   * expression was evaluated, or the annotation that contains it was computed, before the
-   * reassignment. For example, in {@code out = new int[box.rows[(box = other).index].length]},
-   * where {@code index} is a static field, {@code dimension} reads {@code box.rows} before it
-   * reassigns {@code box}, but {@code source} is "box.rows[Box.index]", because a Java expression
-   * omits the qualifier of a static field.
+   * <p>If the right-hand side is an array creation, then also removed is each expression other than
+   * {@code target} that might name a variable that {@code dimension} reassigns: the expression was
+   * evaluated, or the annotation that contains it was computed, before the reassignment. For
+   * example, in {@code out = new int[box.rows[(box = other).index].length]}, where {@code index} is
+   * a static field, {@code dimension} reads {@code box.rows} before it reassigns {@code box}, but
+   * {@code source} is "box.rows[Box.index]", because a Java expression omits the qualifier of a
+   * static field.
    *
-   * <p>A self-assignment such as {@code a = a} does not change the value of {@code a}, so it removes
-   * no expression.
+   * <p>A self-assignment such as {@code a = a} does not change the value of {@code a}, so it
+   * removes no expression.
    *
    * @param sameLenAnno a {@code @SameLen} annotation that describes the values before {@code node}
    * @param target the left-hand side of {@code node}
@@ -247,12 +247,12 @@ public class SameLenTransfer extends CFTransfer {
 
   /**
    * Returns true if, after the assignment {@code node}, {@code target} denotes the variable that
-   * {@code node} assigns. That is not so if {@code target} is not deterministic and side-effect-free
-   * (see {@link DependentTypesHelper#isPureThroughout}); if the right-hand side reassigns a variable
-   * that selects which variable {@code target} denotes, as {@code k = 1} does in {@code rows[k] =
-   * ((k = 1) == 1 ? x : y)}; or if the assignment itself might change which variable {@code target}
-   * denotes, as {@code boxes[holder.arr.length].arr = x} might if {@code holder} is {@code
-   * boxes[0]}.
+   * {@code node} assigns. That is not so if {@code target} is not deterministic and
+   * side-effect-free (see {@link DependentTypesHelper#isPureThroughout}); if the right-hand side
+   * reassigns a variable that selects which variable {@code target} denotes, as {@code k = 1} does
+   * in {@code rows[k] = ((k = 1) == 1 ? x : y)}; or if the assignment itself might change which
+   * variable {@code target} denotes, as {@code boxes[holder.arr.length].arr = x} might if {@code
+   * holder} is {@code boxes[0]}.
    *
    * @param target the left-hand side of {@code node}
    * @param node an assignment
@@ -299,6 +299,37 @@ public class SameLenTransfer extends CFTransfer {
       store.clearValue(je);
       store.insertValue(je, sameLenAnno);
     }
+  }
+
+  /**
+   * Returns {@code value} with each expression that might name {@code variable} removed from its
+   * {@code @SameLen} annotation. The remaining sequences still have the same length as one another,
+   * because the assignment changes none of them. For example, after {@code a = c}, a value
+   * {@code @SameLen({"a", "b", "d"})} becomes {@code @SameLen({"b", "d"})}. If fewer than two
+   * expressions remain, the result is {@code @SameLenUnknown}, because a {@code @SameLen}
+   * annotation that names one sequence conveys no information.
+   */
+  @Override
+  protected @Nullable CFValue valueNotNaming(
+      CFValue value, VariableElement variable, @Nullable TreePath path) {
+    AnnotationMirror anno =
+        atypeFactory
+            .getQualifierHierarchy()
+            .findAnnotationInHierarchy(value.getAnnotations(), UNKNOWN);
+    if (anno == null || !atypeFactory.areSameByClass(anno, SameLen.class)) {
+      return null;
+    }
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    List<String> kept = new ArrayList<>();
+    for (String expression :
+        AnnotationUtils.getElementValueArray(
+            anno, atypeFactory.sameLenValueElement, String.class)) {
+      if (!dependentTypesHelper.mightName(expression, variable, path)) {
+        kept.add(expression);
+      }
+    }
+    AnnotationMirror result = kept.size() < 2 ? UNKNOWN : atypeFactory.createSameLen(kept);
+    return analysis.createSingleAnnotationValue(result, value.getUnderlyingType());
   }
 
   /** Returns true if node is of the form "someArray.length". */
