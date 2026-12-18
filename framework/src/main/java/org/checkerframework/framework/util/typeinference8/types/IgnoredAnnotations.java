@@ -3163,7 +3163,10 @@ final class IgnoredAnnotations {
    * <p>Where {@code pattern1} uses a type parameter of {@code args1} and the corresponding part of
    * {@code pattern2} uses no type parameter of {@code args2}, the annotations of that part are
    * those of {@code projected2}, the annotated type that {@code pattern2} describes; then the type
-   * argument corresponds to the part of {@code projected2} at the same position.
+   * argument corresponds to the part of {@code projected2} at the same position. If that part of
+   * {@code pattern2} uses a type parameter of {@code args2} in some of its parts and not in others,
+   * such as {@code Map<E, @NonNull String>}, then the type argument is matched against each of them
+   * accordingly; see {@link #mixedPatternMatches}.
    *
    * <p>If the type hierarchy compares the two types by subtyping, as {@code into} says, then it
    * compares their wildcard type arguments for containment in the same direction, and the bounds of
@@ -3211,8 +3214,12 @@ final class IgnoredAnnotations {
             ? allCorrespondingPositionsMatch(arg1, projected2, test, visitedWildcards, types)
             : allCorrespondingPositionsMatch(projected2, arg1, test, visitedWildcards, types);
       }
-      // TODO: Where `pattern2` uses a type parameter of `args2` in some parts and not in others,
-      // such as `Map<E, String>`, match the other parts against `projected2` too.
+      if (projected2 != null && into == Direction.EQUAL) {
+        // `pattern2` uses a type parameter of `args2` in some parts, and perhaps not in others,
+        // such as `Map<E, @NonNull String>`.
+        return mixedPatternMatches(
+            pattern2, arg1, projected2, args1, args2, test, visitedWildcards, types);
+      }
       if (pattern2.getKind() == TypeKind.WILDCARD && into != Direction.EQUAL) {
         // If the type argument `arg1` must be contained in `pattern2`, then `pattern2` must
         // contain it, and vice versa.
@@ -3342,6 +3349,108 @@ final class IgnoredAnnotations {
         return true;
       }
     }
+  }
+
+  /**
+   * Returns true if {@link #allCorrespondingPositionsMatch} holds for each pair of corresponding
+   * positions of {@code arg1} and the type that {@code pattern2} describes, which the type
+   * hierarchy compares for equality. {@code arg1} is a type argument for a type parameter of {@code
+   * args1}, and {@code pattern2} is written in terms of the type parameters of {@code args2}.
+   *
+   * <p>Where a part of {@code pattern2} uses no type parameter of {@code args2}, it has annotations
+   * of its own, those of the same part of {@code projected2}, so the part of {@code arg1} at the
+   * same position is matched against that part of {@code projected2}. Where a part of {@code
+   * pattern2} is a declared type that uses a type parameter of {@code args2}, its primary
+   * annotations are its own too, and its type arguments are matched in the same way. Otherwise, the
+   * part of {@code arg1} is matched against that part of {@code pattern2} as by {@link
+   * #occurrencesMatch}. For example, given {@code class Wrap<A> implements Parent<List<A>>} and
+   * {@code class Mixed<E> extends ArrayList<Map<E, @NonNull String>>}, in the types {@code
+   * Wrap<Map<Integer, @A String>>} and {@code Parent<? super Mixed<Integer>>}, {@code @A String}
+   * corresponds to the {@code @NonNull String} of the declaration of {@code Mixed}.
+   *
+   * @param pattern2 a type written in terms of the type parameters of {@code args2}
+   * @param arg1 the part of a type argument for a type parameter of {@code args1} that corresponds
+   *     to {@code pattern2}
+   * @param projected2 the annotated type that {@code pattern2} describes; its positions are not
+   *     positions of either type being compared, so annotations copied into them are discarded
+   * @param args1 the type arguments of the class whose type argument {@code arg1} is part of
+   * @param args2 the type arguments for the type parameters that {@code pattern2} uses
+   * @param test the test to apply to each pair of corresponding positions; it might side-effect
+   *     them
+   * @param visitedWildcards the pairs of positions, at least one of which is a wildcard, that have
+   *     been tested (see {@link #addPair})
+   * @param types the type utilities
+   * @return true if {@link #allCorrespondingPositionsMatch} holds for each pair of corresponding
+   *     positions
+   */
+  private static boolean mixedPatternMatches(
+      TypeMirror pattern2,
+      AnnotatedTypeMirror arg1,
+      AnnotatedTypeMirror projected2,
+      SubclassArguments args1,
+      SubclassArguments args2,
+      PositionTest test,
+      Map<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards,
+      Types types) {
+    if (!usesTypeParameter(pattern2, args2, types)) {
+      return args1.isFirst()
+          ? allCorrespondingPositionsMatch(arg1, projected2, test, visitedWildcards, types)
+          : allCorrespondingPositionsMatch(projected2, arg1, test, visitedWildcards, types);
+    }
+    if (pattern2.getKind() != TypeKind.DECLARED
+        || !(arg1 instanceof AnnotatedDeclaredType argDT)
+        || !(projected2 instanceof AnnotatedDeclaredType projectedDT)) {
+      return occurrencesMatch(pattern2, arg1, args2, test, visitedWildcards, types);
+    }
+    DeclaredType patternDT = (DeclaredType) pattern2;
+    TypeMirror patternErasure = types.erasure(patternDT);
+    List<? extends TypeMirror> patternArgs = patternDT.getTypeArguments();
+    List<? extends AnnotatedTypeMirror> argArgs = argDT.getTypeArguments();
+    List<? extends AnnotatedTypeMirror> projectedArgs = projectedDT.getTypeArguments();
+    if (isRaw(argDT)
+        || isRaw(projectedDT)
+        || !types.isSameType(patternErasure, types.erasure(argDT.getUnderlyingType()))
+        || !types.isSameType(patternErasure, types.erasure(projectedDT.getUnderlyingType()))
+        || patternArgs.size() != argArgs.size()
+        || patternArgs.size() != projectedArgs.size()) {
+      return occurrencesMatch(pattern2, arg1, args2, test, visitedWildcards, types);
+    }
+    // The primary annotations of this part of `pattern2` are those of the declaration.
+    boolean primaryMatches =
+        args1.isFirst()
+            ? test.test(argDT, projectedDT, Direction.EQUAL, Direction.EQUAL)
+            : test.test(projectedDT, argDT, Direction.EQUAL, Direction.EQUAL);
+    if (!primaryMatches) {
+      return false;
+    }
+    for (int i = 0; i < patternArgs.size(); i++) {
+      if (!mixedPatternMatches(
+          patternArgs.get(i),
+          argArgs.get(i),
+          projectedArgs.get(i),
+          args1,
+          args2,
+          test,
+          visitedWildcards,
+          types)) {
+        return false;
+      }
+    }
+    TypeMirror patternEnclosing = patternDT.getEnclosingType();
+    AnnotatedDeclaredType argEnclosing = argDT.getEnclosingType();
+    AnnotatedDeclaredType projectedEnclosing = projectedDT.getEnclosingType();
+    return patternEnclosing.getKind() != TypeKind.DECLARED
+        || argEnclosing == null
+        || projectedEnclosing == null
+        || mixedPatternMatches(
+            patternEnclosing,
+            argEnclosing,
+            projectedEnclosing,
+            args1,
+            args2,
+            test,
+            visitedWildcards,
+            types);
   }
 
   /**
