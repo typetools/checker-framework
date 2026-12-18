@@ -144,8 +144,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * created, or a value of primitive type or of an immutable JDK type. A superset of {@link
    * #freshLocals}. Storing such a variable's value into the contents of a fresh object, as in
    * {@code Object boxed = 1; Object[] a = {boxed};}, does not make the object hold a pre-existing
-   * object that can be modified, even though {@code boxed} might hold a cached {@code Integer}
-   * that existed before the call.
+   * object that can be modified, even though {@code boxed} might hold a cached {@code Integer} that
+   * existed before the call.
    */
   private final Set<VariableElement> freshOrImmutableLocals;
 
@@ -237,7 +237,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             thisType,
             thisCoversEnclosingInstances,
             representatives);
-    // A local variable that might hold a value that cannot be modified is as good as a fresh one for
+    // A local variable that might hold a value that cannot be modified is as good as a fresh one
+    // for
     // determining what the contents of an object might hold: such a value has no contents, and it
     // cannot be modified.
     this.localsWithNonFreshContents =
@@ -2498,7 +2499,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * expression, {@code null}, or a local variable}.
    *
    * @param values expression trees
-   * @param allowImmutable if true, also permit a value of primitive type or of an immutable JDK type
+   * @param allowImmutable if true, also permit a value of primitive type or of an immutable JDK
+   *     type
    * @return true if every given expression is a {@code new} expression, {@code null}, or a local
    *     variable
    */
@@ -2527,7 +2529,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * permitted, because it cannot be modified.
    *
    * @param tree an expression tree
-   * @param allowImmutable if true, also permit a value of primitive type or of an immutable JDK type
+   * @param allowImmutable if true, also permit a value of primitive type or of an immutable JDK
+   *     type
    * @return true if {@code tree} evaluates to a {@code new} expression, {@code null}, or a local
    *     variable
    */
@@ -4173,8 +4176,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         switch (c.getNestingKind()) {
           case ANONYMOUS -> use = EnclosingInstanceUse.UNKNOWN;
           case LOCAL ->
-              use =
-                  localClassEnclosingInstanceUses.getOrDefault(c, EnclosingInstanceUse.UNKNOWN);
+              use = localClassEnclosingInstanceUses.getOrDefault(c, EnclosingInstanceUse.UNKNOWN);
           default -> use = EnclosingInstanceUse.NONE;
         }
         if (use.compareTo(result) > 0) {
@@ -4600,10 +4602,54 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // from the innermost outward, until a clause that surely catches it.  A value that a callee
       // throws is not linked, just as a callee is not treated as aliasing its operands.  A value
       // that a `catch` clause rethrows, as in `throw ex`, is linked by that `throw` statement.
+      // Each alternative of a conditional or `switch` expression is linked separately, according to
+      // its own type, as if it were thrown by a separate `throw` statement.
       // The thrown expression is scanned first, as in `visitVariable`.
       super.visitThrow(node, aVoid);
-      ExpressionTree thrown = node.getExpression();
-      TypeMirror thrownType = types.erasure(TreeUtils.typeOf(thrown));
+      for (ExpressionTree alternative : thrownAlternatives(node.getExpression())) {
+        linkThrownValue(alternative);
+      }
+      return null;
+    }
+
+    /**
+     * Returns the expressions that the given thrown expression might evaluate to: for a conditional
+     * expression, those of both branches; for a {@code switch} expression, those of its {@linkplain
+     * #switchResults results}; and otherwise the expression itself. Parentheses and reference casts
+     * are removed. The {@code null} literal is omitted: throwing {@code null} throws a new {@code
+     * NullPointerException}.
+     *
+     * @param thrown a thrown expression
+     * @return the expressions that {@code thrown} might evaluate to
+     */
+    private static List<ExpressionTree> thrownAlternatives(ExpressionTree thrown) {
+      ExpressionTree t = TreeUtils.withoutParensOrReferenceCasts(thrown);
+      if (t instanceof ConditionalExpressionTree conditional) {
+        List<ExpressionTree> result = new ArrayList<>(2);
+        result.addAll(thrownAlternatives(conditional.getTrueExpression()));
+        result.addAll(thrownAlternatives(conditional.getFalseExpression()));
+        return result;
+      } else if (t instanceof SwitchExpressionTree switchExpression) {
+        List<ExpressionTree> result = new ArrayList<>(2);
+        for (ExpressionTree switchResult : switchResults(switchExpression)) {
+          result.addAll(thrownAlternatives(switchResult));
+        }
+        return result;
+      } else if (t.getKind() == Tree.Kind.NULL_LITERAL) {
+        return Collections.emptyList();
+      } else {
+        return List.of(t);
+      }
+    }
+
+    /**
+     * Links {@code exception} to the parameter of each {@code catch} clause that might catch it, as
+     * described in {@link #visitThrow}.
+     *
+     * @param exception an expression that a {@code throw} statement throws
+     */
+    private void linkThrownValue(ExpressionTree exception) {
+      TypeMirror thrownType = types.erasure(TreeUtils.typeOf(exception));
       outer:
       for (List<VariableElement> handlers : enclosingCatchParameters) {
         for (VariableElement catchParameter : handlers) {
@@ -4625,14 +4671,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             }
           }
           if (mightBeCaught) {
-            recordCaughtValue(catchParameter, thrown);
+            recordCaughtValue(catchParameter, exception);
           }
           if (surelyCaught) {
             break outer;
           }
         }
       }
-      return null;
     }
 
     /**
@@ -5104,6 +5149,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      *       as {@code b} is in {@code switch (tag(b)) { default -> x; }}: the selector chooses a
      *       result but is not one. (A result that is a pattern binding is linked to the local
      *       variables that the selector mentions by {@link #opaqueAliasPairs}.)
+     *   <li>in the left-hand side of an assignment expression, as {@code b} is in {@code (b =
+     *       this.other)}: the value of the assignment is the value of its right-hand side.
      *   <li>in the expression that qualifies a static field or method, as {@code b} does in {@code
      *       b.staticField} and {@code b.staticMethod()}. The expression is evaluated, but its value
      *       is discarded.
@@ -5191,6 +5238,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             return null;
           }
           return super.visitSwitchExpression(node, aVoid);
+        }
+
+        @Override
+        public Void visitAssignment(AssignmentTree node, Void aVoid) {
+          if (onlyValueSources && bodyDepth == 0) {
+            // The value of `x = e` is the value of `e`.  The variable is assigned, but it does not
+            // supply the value, as `b` does not in `(b = this.other)`.
+            return scan(node.getExpression(), aVoid);
+          }
+          return super.visitAssignment(node, aVoid);
         }
 
         @Override

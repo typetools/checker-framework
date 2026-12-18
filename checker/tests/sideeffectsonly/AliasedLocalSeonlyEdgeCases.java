@@ -59,6 +59,17 @@ public class AliasedLocalSeonlyEdgeCases {
   Cell[] left;
   Cell[] right;
 
+  // The value of an assignment expression is the value of its right-hand side, so the store into
+  // `this.left` publishes `this.right`, not the array that `a` holds.
+  @SideEffectsOnly("this")
+  void assignmentExpressionPublishesRightHandSide(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    this.left = (b = this.right);
+    this.right[0] = n;
+    modifyFirstElement(a);
+  }
+
   // Each branch reads a cell that the annotation permits to be modified.
   @SideEffectsOnly("this")
   void conditionalArrayInFreshArray(boolean flag) {
@@ -239,6 +250,24 @@ public class AliasedLocalSeonlyEdgeCases {
     } catch (CellException ex) {
       // Nothing to do.
     }
+    modifyChild(b);
+  }
+
+  // Each alternative of a thrown conditional expression is matched against the handlers
+  // separately, so the handler that publishes its parameter cannot catch the object that `a` holds.
+  @SideEffectsOnly("this")
+  void freshExceptionInConditionalNotCaughtByHandlerOfAnotherType(Cell n, boolean flag) {
+    CellException a = new CellException();
+    a.child = new Cell[] {new Cell()};
+    CellException b = a;
+    try {
+      throw flag ? a : new OtherException();
+    } catch (OtherException ex) {
+      this.savedOther = ex;
+    } catch (CellException ex) {
+      // Nothing to do.
+    }
+    this.saved.child[0] = n;
     modifyChild(b);
   }
 
