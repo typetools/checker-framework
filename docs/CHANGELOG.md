@@ -12,28 +12,11 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 ### Changes for type system implementers
 
 New method `CFAbstractTransfer.nodesWithValueOf()` replaces
-`splitAssignments()`.  Its result omits each node that a store can hold a value
-for, or that is a unary or binary operation that does not contain `Unknown`,
-and that might have a different value by the time the enclosing comparison
-completes, such as `n.next` in `n.next == (n = o)`, so the result can be empty.
-Whether a write to an array element or field can change a node's value is
-judged by `CFAbstractAnalysis.canAlias()`, which is not conservative when an
-interface type is involved, so the result might retain a node whose value
-changes through such an alias.  The result can contain other nodes, such as
-`x + (x = 1)`, whose expression contains `Unknown`; a caller must still check
-whether it can use the expression for each node.  `splitAssignments()` is
-deprecated and final, and its result is still purely structural; a subclass
-that overrides it to change comparison refinement must override
-`nodesWithValueOf()` instead, and a subclass that overrides it for another
-purpose must define its own method.
+`splitAssignments()`.
 
-New method `TreeUtils.isVariableTypeInferred()` returns true if a
-variable's type is not written in source code.  On JDK 22 and later,
-`AnnotatedTypeMirror.getExplicitAnnotations()` can return annotations that are
-not written in source code for such a variable, so a check that uses
-`getExplicitAnnotations()` to find the type annotations written on a variable
-declaration should skip such a variable.  Such a variable can still have
-declaration annotations written in source code, such as `@A var x = 1;`.
+New method `TreeUtils.isVariableTypeInferred()` returns true if a variable's
+type is not written in source code.  Such a variable can still have declaration
+annotations written in source code, such as `@A var x = 1;`.
 
 `CFAbstractTransfer.createTransferResult()` now merges the input's then-store
 and else-store:  the result's then-store and else-store are both their least
