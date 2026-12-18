@@ -125,10 +125,21 @@ public class TreeBuilder {
         (Type) TypesUtils.substituteMethodReturnType(iteratorMethod, exprType, env);
     Type iteratorSuper = javacTypes.asSuper(iteratorReturnType, symtab.iteratorType.asElement());
     if (iteratorSuper == null) {
-      throw new BugInCF(
-          "return type %s of %s is not an Iterator", iteratorReturnType, iteratorMethod);
+      // For a raw receiver, the return type is erased (JLS 4.8), and the erasure might not be an
+      // Iterator.  For example, the erasure of `I` in
+      // `interface R<I extends Base & Iterator<String>> extends Iterable<String> { I iterator(); }`
+      // is `Base`.  As in javac's translation, the iterator then has the raw type Iterator, and the
+      // code below derives its type argument, if any, from the Iterable supertype of exprType.
+      if (!TypesUtils.isRawCall(exprType, iteratorMethod, env)) {
+        throw new BugInCF(
+            "return type %s of %s is not an Iterator", iteratorReturnType, iteratorMethod);
+      }
+      iteratorSuper = javacTypes.erasure(symtab.iteratorType);
     }
     DeclaredType iteratorType = (DeclaredType) iteratorSuper;
+    // True if the element type of `iteratorType` is a captured type variable that the code below
+    // must not replace by its wildcard.
+    boolean keepCapturedElementType = false;
     if (iteratorType.getTypeArguments().isEmpty()) {
       // iterator() might return a raw Iterator, even if the iterable expression's type is a
       // subtype of Iterable<X>, because an overriding method can return a raw type.  JLS 14.14.2
@@ -146,13 +157,19 @@ public class TreeBuilder {
           // not record the bound of the type parameter.  Use a wildcard whose upper bound is the
           // captured type variable's, which incorporates that bound, such as `? extends Integer`.
           // getWildcardType() rejects some kinds of bounds, such as an intersection type; in that
-          // case, keep the captured type variable.
+          // case, keep the captured type variable, whose upper bound is that intersection type.
+          // For example, for `class D<E extends Integer & Serializable> implements Iterable<E>`
+          // and an expression of type `D<? extends Number>`, the bound is `Integer & Serializable`,
+          // but the wildcard is `? extends Number`, so replacing the captured type variable by its
+          // wildcard would lose the bound Integer that unboxing the element needs.
           TypeMirror captureUpperBound = capturedElementType.getUpperBound();
           TypeKind boundKind = captureUpperBound.getKind();
           if (boundKind == TypeKind.DECLARED
               || boundKind == TypeKind.ARRAY
               || boundKind == TypeKind.TYPEVAR) {
             elementType = modelTypes.getWildcardType(captureUpperBound, null);
+          } else {
+            keepCapturedElementType = true;
           }
         }
         iteratorType =
@@ -163,7 +180,7 @@ public class TreeBuilder {
     int numIterTypeArgs = iteratorType.getTypeArguments().size();
     assert numIterTypeArgs <= 1 : "expected at most one type argument for Iterator";
 
-    if (numIterTypeArgs == 1) {
+    if (numIterTypeArgs == 1 && !keepCapturedElementType) {
       TypeMirror elementType = iteratorType.getTypeArguments().get(0);
       // Remove captured type variable from a wildcard.
       if (elementType instanceof Type.CapturedType) {
