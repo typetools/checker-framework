@@ -368,6 +368,55 @@ public class Issue8170 {
     Container.Child<@Nullable String>.Inner local = i;
   }
 
+  // The enclosing type of `Container.Child<@Nullable String>.Inner` is the written prefix viewed as
+  // an instance of `Parent`, namely `Parent<@Nullable String>`.
+  void inheritedInnerEnclosingType(
+      Parent<@Nullable String>.Inner nullableInner, Parent<@NonNull String>.Inner nonNullInner) {
+    Container.Child<@Nullable String>.Inner ok = nullableInner;
+    // :: error: [assignment]
+    Container.Child<@Nullable String>.Inner bad = nonNullInner;
+    // :: error: [assignment]
+    Container.Child<@NonNull String>.Inner bad2 = nullableInner;
+  }
+
+  static class GenericParent<T extends @Nullable Object> {
+    class GenericInner<V> {}
+  }
+
+  static class GenericChild<U extends @Nullable Object> extends GenericParent<U> {}
+
+  // The enclosing type of `GenericChild<@Nullable String>.GenericInner<String>` is
+  // `GenericParent<@Nullable String>`.
+  void inheritedGenericInnerEnclosingType(
+      GenericParent<@Nullable String>.GenericInner<String> nullableInner) {
+    GenericChild<@Nullable String>.GenericInner<String> ok = nullableInner;
+    // :: error: [assignment]
+    GenericChild<@NonNull String>.GenericInner<String> bad = nullableInner;
+  }
+
+  static class GetterParent<T extends @Nullable Object> {
+    class Inner {
+      T get() {
+        throw new AssertionError();
+      }
+    }
+  }
+
+  static class GetterChild<S extends @Nullable Object> extends GetterParent<S> {}
+
+  // An unannotated type argument of the prefix receives the defaults at the use site, as it does in
+  // the direct form `GetterParent<String>.Inner` (see `innerDefaultQualifier`), not the defaults in
+  // the scope of `GetterParent`.
+  @DefaultQualifier(Nullable.class)
+  void inheritedInnerDefaultQualifier(GetterChild<String>.@NonNull Inner i) {
+    // :: error: [assignment]
+    @NonNull String t = i.get();
+  }
+
+  void inheritedInnerDefault(GetterChild<String>.Inner i) {
+    @NonNull String t = i.get();
+  }
+
   static class StrictChild<B extends @NonNull Object> extends Parent<String> {}
 
   // The prefix `StrictChild<@Nullable String>` is not the enclosing type of `Inner`, but it is a
