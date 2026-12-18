@@ -1807,6 +1807,118 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A member type that the classpath counterpart of a stub type declares but that cannot be loaded
+   * is not absent, so a later import on demand does not supply a name that might denote it. The
+   * classpath class {@code C} declares {@code N}, which cannot be loaded because its superclass is
+   * not on the classpath, and the stub declaration of {@code C} omits {@code N}. Via {@code import
+   * pkg.*;} and then {@code import r.*;}, the name {@code C.N} must not denote {@code r.C.N}. As a
+   * control, when the classpath class {@code C} declares no {@code N}, the later import does supply
+   * {@code r.C.N}.
+   */
+  @Test
+  public void testOnDemandImportOfStubTypeWithUnloadableClasspathMemberType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.ondemandunloadable";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} class C { static class N extends Missing {} }",
+          "C",
+          "C$N");
+      String jaif = convertOnDemandImportOfUnloadableMemberType(pkg);
+      assertNoMethod(jaif, "D", "m(Lr/C$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+
+    // The class loader caches the classes that it loads, so the control uses another package.
+    String controlPkg = "org.checkerframework.framework.stub.ondemandabsent";
+    Path controlPackageDir = testClassesDirectory(controlPkg);
+    try {
+      writeClassFiles(controlPackageDir, controlPkg, "class C {}", "C");
+      String jaif = convertOnDemandImportOfUnloadableMemberType(controlPkg);
+      assertMethod(jaif, "D", "m(Lr/C$N;)V");
+    } finally {
+      deleteRecursively(controlPackageDir);
+    }
+  }
+
+  /**
+   * A qualified name whose prefix names a classpath member type that the stub file omits still
+   * finds a member type that only a stub declaration of a supertype of that member type declares.
+   * The classpath class {@code Holder} declares {@code Mid}, which extends {@code Base}. The stub
+   * file omits {@code Mid}, and declares {@code Extra} only in its declaration of {@code Base}, so
+   * {@code Holder.Mid.Extra} names {@code Base.Extra}. If the stub file declares {@code Extra} as
+   * private, then {@code Mid} does not inherit it, and the name is not resolved to it.
+   */
+  @Test
+  public void testQualifiedNameViaOmittedClasspathMemberTypeFindsStubOnlyMemberType()
+      throws Exception {
+    String pkg = "org.checkerframework.framework.stub.omittedmemberstubsuper";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Base {} class Holder { static class Mid extends Base {} }",
+          "Base",
+          "Holder",
+          "Holder$Mid");
+      String pkgPath = pkg.replace('.', '/');
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class Holder {}",
+              "class Base {",
+              "  static class Extra {}",
+              "}",
+              "class C {",
+              "  void m(Holder.Mid.Extra x) {}",
+              "}");
+      assertMethod(jaif, "C", "m(L" + pkgPath + "/Base$Extra;)V");
+
+      jaif =
+          convert(
+              "package " + pkg + ";",
+              "class Holder {}",
+              "class Base {",
+              "  private static class Extra {}",
+              "}",
+              "class C {",
+              "  void m(Holder.Mid.Extra x) {}",
+              "}");
+      assertNoMethod(jaif, "C", "m(L" + pkgPath + "/Base$Extra;)V");
+      assertMethod(jaif, "C", "m(L" + pkgPath + "/Holder$Mid$Extra;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * Converts a stub file in which {@code C.N} is written via {@code import pkg.*;} and then {@code
+   * import r.*;}, for {@link #testOnDemandImportOfStubTypeWithUnloadableClasspathMemberType}.
+   *
+   * @param pkg the package of the classpath class {@code C}
+   * @return the JAIF that the conversion produces
+   */
+  private static String convertOnDemandImportOfUnloadableMemberType(String pkg) throws Exception {
+    return convert(
+        "package q;",
+        "import " + pkg + ".*;",
+        "import r.*;",
+        "class D {",
+        "  void m(C.N x) {}",
+        "}",
+        "package " + pkg + ";",
+        "public class C {}",
+        "package r;",
+        "public class C {",
+        "  public static class N {}",
+        "}");
+  }
+
+  /**
    * An unloadable class whose binary name is that of a member type of a classpath class, but that
    * the class does not declare, does not hide a member type that the class inherits. The classpath
    * class {@code Sub} inherits {@code Base.N}. The unrelated top-level class {@code Sub$N} cannot
