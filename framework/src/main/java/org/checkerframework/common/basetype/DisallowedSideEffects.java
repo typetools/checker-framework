@@ -139,16 +139,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * under construction, written as an unqualified {@code this}. Each is normalized as by {@link
    * #locationFromTree} and is {@link #canonicalize canonicalized}.
    *
-   * <p>This list contains no local variable and no formal parameter.
+   * <p>This list contains no local variable and no formal parameter. It omits the targets in {@link
+   * #newPrimitiveArrayAssignmentTargets}.
    */
   protected final List<Store> newAssignmentTargets;
 
   /**
    * The expressions, such as fields and array elements, that the code being checked assigns but
-   * that are in neither {@link #nonFreshAssignmentTargets} nor {@link #newAssignmentTargets}: those
-   * that it assigns a value that is {@linkplain #isNullOnly always {@code null}}, and those that it
-   * updates by an increment, a decrement, or a compound assignment such as {@code +=}. Each is
-   * normalized as by {@link #locationFromTree} and is {@link #canonicalize canonicalized}.
+   * that are in none of {@link #nonFreshAssignmentTargets}, {@link #newAssignmentTargets}, and
+   * {@link #newPrimitiveArrayAssignmentTargets}: those that it assigns a value that is {@linkplain
+   * #isNullOnly always {@code null}}, and those that it updates by an increment, a decrement, or a
+   * compound assignment such as {@code +=}. Each is normalized as by {@link #locationFromTree} and
+   * is {@link #canonicalize canonicalized}.
    *
    * <p>Such an assignment does not make an expression denote another object through a field or
    * array access: {@code null} has no fields or elements, and an updated value is a primitive or a
@@ -161,7 +163,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   protected final List<Store> otherAssignmentTargets;
 
-  // Each of the three lists above holds a `Store`, rather than only its target, so that the store
+  /**
+   * The expressions that the code being checked assigns an object that it created, as for {@link
+   * #newAssignmentTargets}, where that object is an array of primitives, such as {@code int[]}. No
+   * element of such an array is an object, so no object that existed before the call is reached
+   * through it. The test is on the assigned value, not on the declared type of the target, which
+   * might be {@code Object}.
+   */
+  protected final List<Store> newPrimitiveArrayAssignmentTargets;
+
+  // Each of the four lists above holds a `Store`, rather than only its target, so that the store
   // being checked can be told apart from another store with a syntactically equal target, such as
   // one in a previous statement.
 
@@ -191,6 +202,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * call. See {@link #isPermittedStoredValue}.
    */
   private final Map<Store, List<JavaExpression>> nonFreshStoreValues = new HashMap<>(2);
+
+  /**
+   * The stores in {@link #newPrimitiveArrayAssignmentTargets} whose targets are field accesses,
+   * indexed by field; see {@link #candidateStores}.
+   */
+  private final Map<VariableElement, List<Store>> newPrimitiveArrayStoresByField;
 
   /**
    * An assignment, an increment, a decrement, or a compound assignment in the code being checked,
@@ -413,7 +430,6 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       localAssignments.scan(tree, null);
     }
     this.capturedValues = localAssignments.capturedValues;
-    this.freshLocals = freshLocals(localAssignments);
     @Nullable TypeElement constructorClass =
         constructorBeingChecked == null
             ? null
@@ -425,12 +441,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             && constructorSuperclass.getQualifiedName().contentEquals("java.lang.Object")
             && !localAssignments.thisMightEscape;
     Set<VariableElement> nullOnlyLocals = nullOnlyLocals(localAssignments);
+    // A local variable that always holds `null` also always holds `null` or an object that the code
+    // being checked created.  `freshLocals` does not find it if it is assigned a copy of another
+    // such local variable, as in `Node empty = null; Node copy = empty;`.
+    Set<VariableElement> freshOrNullLocals = freshLocals(localAssignments);
+    freshOrNullLocals.addAll(nullOnlyLocals);
+    this.freshLocals = freshOrNullLocals;
 
     // The targets are classified only after `freshLocals` is computed, because a value that is a
     // fresh local variable is an object that the code being checked created.
     this.nonFreshAssignmentTargets = new ArrayList<>(2);
     this.newAssignmentTargets = new ArrayList<>(2);
     this.otherAssignmentTargets = new ArrayList<>(2);
+    this.newPrimitiveArrayAssignmentTargets = new ArrayList<>(0);
     for (LocalAssignmentScanner.NonLocalAssignment assignment :
         localAssignments.nonLocalAssignments) {
       Store store =
@@ -449,7 +472,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           assignment.unqualifiedThisIsOwn(),
           constructorBeingChecked == null ? null : constructorBeingChecked.getEnclosingElement(),
           freshLocals)) {
-        newAssignmentTargets.add(store);
+        if (isPrimitiveArray(store.target().getType())
+            || isPrimitiveArray(TreeUtils.typeOf(TreeUtils.withoutParensOrReferenceCasts(value)))) {
+          newPrimitiveArrayAssignmentTargets.add(store);
+        } else {
+          newAssignmentTargets.add(store);
+        }
       } else {
         nonFreshAssignmentTargets.add(store);
         List<JavaExpression> values = new ArrayList<>(1);
@@ -472,6 +500,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     this.nonFreshStoresByField = storesByField(nonFreshAssignmentTargets);
     this.newStoresByField = storesByField(newAssignmentTargets);
     this.otherStoresByField = storesByField(otherAssignmentTargets);
+    this.newPrimitiveArrayStoresByField = storesByField(newPrimitiveArrayAssignmentTargets);
     initSideEffectsOnlyLocals(localAssignments);
     // This is computed after `sideEffectsOnlyLocals` and the assignment targets, which determine
     // whether the annotation permits modifying a stored element.
@@ -2015,7 +2044,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     for (JavaExpression value : values) {
       if (!permitsModifyingObject(value, true, singleExecutionSite)
-          && !permitsModifyingThroughRootAlias(value, true, singleExecutionSite, new HashSet<>(1))) {
+          && !permitsModifyingThroughRootAlias(
+              value, true, singleExecutionSite, new HashSet<>(1))) {
         return false;
       }
     }
@@ -2040,10 +2070,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * <p>The recursion tracks the expressions that it is checking. An expression that is already
    * being checked, such as {@code a.next} after {@code a = p; if (flag) a = a;}, adds nothing to
    * the check: Java's definite assignment rules ensure that a cycle of copies starts from a value
-   * that is checked. A different expression that starts from a local variable that is already
-   * being substituted, such as {@code a.next.next} after {@code a = a.next;}, is rejected, because
-   * substitution could make the expression grow without bound. An expression that a completed
-   * check of another alternative examined, as in {@code b = flag ? a : a}, is checked again.
+   * that is checked. A different expression that starts from a local variable that is already being
+   * substituted, such as {@code a.next.next} after {@code a = a.next;}, is rejected, because
+   * substitution could make the expression grow without bound. An expression that a completed check
+   * of another alternative examined, as in {@code b = flag ? a : a}, is checked again.
    *
    * @param objectExpr an expression for an object whose state a side effect changes, or through
    *     which the side effect reaches the object whose state it changes
@@ -2357,7 +2387,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return true;
     }
     for (Store store :
-        candidateStores(nonFreshAssignmentTargets, nonFreshStoresByField, objectExpr)) {
+        candidateStores(nonFreshAssignmentTargets, nonFreshStoresByField, objectExpr, false)) {
       if (!store.site().equals(singleExecutionSite)
           && mightDenoteReceiverWithin(store.target(), objectExpr, false)) {
         return false;
@@ -2367,12 +2397,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // to one of its own fields is permitted.  But a callee that is passed `objectExpr` might also
     // modify the objects that are reached through it, and a field of the new object might be an
     // object that existed before the call.  A new array of primitives has no such field.
-    for (Store store : candidateStores(newAssignmentTargets, newStoresByField, objectExpr)) {
+    for (Store store :
+        candidateStores(newAssignmentTargets, newStoresByField, objectExpr, isModifiedObject)) {
       if (!store.site().equals(singleExecutionSite)
-          && mightDenoteReceiverWithin(
-              store.target(),
-              objectExpr,
-              isModifiedObject || isPrimitiveArray(store.target().getType()))) {
+          && mightDenoteReceiverWithin(store.target(), objectExpr, isModifiedObject)) {
+        return false;
+      }
+    }
+    for (Store store :
+        candidateStores(
+            newPrimitiveArrayAssignmentTargets, newPrimitiveArrayStoresByField, objectExpr, true)) {
+      if (!store.site().equals(singleExecutionSite)
+          && mightDenoteReceiverWithin(store.target(), objectExpr, true)) {
         return false;
       }
     }
@@ -2711,34 +2747,52 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * quadratic number of checks in a method that has many stores. For any other {@code objectExpr},
    * this returns all of {@code stores}.
    *
+   * <p>If {@code strictlyWithin} is true, then the outermost field of {@code objectExpr} is not
+   * used, unless it also appears farther inside {@code objectExpr}: {@link
+   * #mightDenoteReceiverWithin} ignores {@code objectExpr} itself, and no receiver within {@code
+   * objectExpr} is an access of that field.
+   *
+   * <p>The result is a view of the lists in {@code storesByField}, not a copy, so a caller that
+   * stops at the first matching store does not pay for copying the rest.
+   *
    * @param stores stores
    * @param storesByField the stores in {@code stores} whose targets are field accesses, indexed by
    *     field, as computed by {@link #storesByField}
    * @param objectExpr an expression for an object or a value
+   * @param strictlyWithin the value that will be passed to {@link #mightDenoteReceiverWithin}
    * @return the stores in {@code stores} that might change which object {@code objectExpr} denotes
    *     or its value
    */
-  private static List<Store> candidateStores(
+  private static Iterable<Store> candidateStores(
       List<Store> stores,
       Map<VariableElement, List<Store>> storesByField,
-      JavaExpression objectExpr) {
+      JavaExpression objectExpr,
+      boolean strictlyWithin) {
     if (!isFieldChain(objectExpr)) {
       return stores;
     }
-    List<Store> result = new ArrayList<>(0);
+    // The chain is short, so this list of buckets is small.
+    List<List<Store>> buckets = new ArrayList<>(2);
     Set<VariableElement> fields = new HashSet<>(2);
     JavaExpression e = objectExpr;
+    if (strictlyWithin && e instanceof FieldAccess outerAccess) {
+      e = outerAccess.getReceiver();
+    }
     while (e instanceof FieldAccess fieldAccess) {
       VariableElement field = fieldAccess.getField();
       if (fields.add(field)) {
         List<Store> fieldStores = storesByField.get(field);
         if (fieldStores != null) {
-          result.addAll(fieldStores);
+          buckets.add(fieldStores);
         }
       }
       e = fieldAccess.getReceiver();
     }
-    return result;
+    return switch (buckets.size()) {
+      case 0 -> Collections.emptyList();
+      case 1 -> buckets.get(0);
+      default -> () -> buckets.stream().flatMap(List::stream).iterator();
+    };
   }
 
   /**
@@ -3598,11 +3652,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // can change the value of an index too.
       // A plain field chain, such as `this.index`, is changed only by a store to one of its fields,
       // not by an array-element store; see `candidateStores`.
-      for (List<Store> stores :
+      for (Iterable<Store> stores :
           List.of(
-              candidateStores(nonFreshAssignmentTargets, nonFreshStoresByField, indexPart),
-              candidateStores(newAssignmentTargets, newStoresByField, indexPart),
-              candidateStores(otherAssignmentTargets, otherStoresByField, indexPart))) {
+              candidateStores(nonFreshAssignmentTargets, nonFreshStoresByField, indexPart, false),
+              candidateStores(newAssignmentTargets, newStoresByField, indexPart, false),
+              candidateStores(
+                  newPrimitiveArrayAssignmentTargets,
+                  newPrimitiveArrayStoresByField,
+                  indexPart,
+                  false),
+              candidateStores(otherAssignmentTargets, otherStoresByField, indexPart, false))) {
         for (Store store : stores) {
           if (!store.site().equals(singleExecutionSite)
               && mightDenoteReceiverWithin(store.target(), indexPart, false)) {
