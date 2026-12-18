@@ -1754,7 +1754,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @return AnnotatedTypeMirror of the element with explicitly-written and stub file annotations
    */
   public AnnotatedTypeMirror fromElement(Element elt) {
-    if (shouldCache && elementCache.containsKey(elt)) {
+    // The type of a `var` binding variable in a record pattern depends on the matched type, which
+    // can change as dataflow analysis iterates, so it is not cached.
+    boolean cacheable = shouldCache && !isVarBindingVariableInRecordPattern(elt);
+    if (cacheable && elementCache.containsKey(elt)) {
       return elementCache.get(elt).deepCopy();
     }
     if (elt.getKind() == ElementKind.PACKAGE) {
@@ -1807,10 +1810,48 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     }
     // Caching is disabled if annotation files are being parsed, because calls to this
     // method before the annotation files are fully read can return incorrect results.
-    if (shouldCache && !isParsingAnnotationFiles()) {
+    if (cacheable && !isParsingAnnotationFiles()) {
       elementCache.put(elt, type.deepCopy());
     }
     return type;
+  }
+
+  /**
+   * Returns true if {@code elt} is a binding variable that is declared with {@code var} by a type
+   * pattern nested in a record pattern. The type of such a binding variable is computed from the
+   * type of the record component, which depends on the matched type.
+   *
+   * @param elt an element
+   * @return true if {@code elt} is a {@code var} binding variable nested in a record pattern
+   */
+  private boolean isVarBindingVariableInRecordPattern(Element elt) {
+    return elt.getKind() == ElementKind.BINDING_VARIABLE
+        && isVarBindingVariableInRecordPattern(declarationFromElement(elt));
+  }
+
+  /**
+   * Returns true if {@code decl} declares, with {@code var}, a binding variable of a type pattern
+   * nested in a record pattern. The type of such a binding variable is computed from the type of
+   * the record component, which depends on the matched type.
+   *
+   * @param decl a declaration, or null
+   * @return true if {@code decl} declares a {@code var} binding variable nested in a record pattern
+   */
+  private boolean isVarBindingVariableInRecordPattern(@Nullable Tree decl) {
+    // A binding variable has no initializer.
+    if (!(decl instanceof VariableTree variableTree)
+        || variableTree.getInitializer() != null
+        || !TreeUtils.isVariableTreeDeclaredUsingVar(variableTree)) {
+      return false;
+    }
+    TreePath path = getPath(variableTree);
+    if (path == null) {
+      return false;
+    }
+    TreePath bindingPatternPath = path.getParentPath();
+    return bindingPatternPath != null
+        && bindingPatternPath.getParentPath() != null
+        && TreeUtils.isDeconstructionPatternTree(bindingPatternPath.getParentPath().getLeaf());
   }
 
   /**
@@ -1875,7 +1916,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       throw new BugInCF(
           "AnnotatedTypeFactory.fromMember: not a method or variable declaration: " + tree);
     }
-    if (shouldCache && fromMemberTreeCache.containsKey(tree)) {
+    // As in `fromElement`, the type of a `var` binding variable in a record pattern is not cached.
+    boolean cacheable = shouldCache && !isVarBindingVariableInRecordPattern(tree);
+    if (cacheable && fromMemberTreeCache.containsKey(tree)) {
       return fromMemberTreeCache.get(tree).deepCopy();
     }
     AnnotatedTypeMirror result = TypeFromTree.fromMember(this, tree);
@@ -1897,7 +1940,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
     // While the parser reads an annotation file, that file's AnnotationFileElementTypes returns no
     // annotations, so the result lacks that file's annotations for this member.
-    if (shouldCache && !isParsingAnnotationFiles()) {
+    if (cacheable && !isParsingAnnotationFiles()) {
       fromMemberTreeCache.put(tree, result.deepCopy());
     }
 
@@ -5689,6 +5732,20 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
+   * Returns the inferred annotated type of the record pattern {@code recordPattern}. It is the
+   * receiver type of each accessor that the record pattern invokes implicitly.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   * @return the inferred annotated type of {@code recordPattern}
+   */
+  public AnnotatedDeclaredType getRecordPatternType(Tree recordPattern) {
+    TreePath path = getPath(recordPattern);
+    return path == null
+        ? getDefaultRecordPatternType(recordPattern)
+        : inferRecordPatternType(path).patternType().deepCopy();
+  }
+
+  /**
    * Infers the type of the record pattern at {@code path}.
    *
    * @param path the path to a {@code DeconstructionPatternTree}
@@ -5756,10 +5813,24 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @return the annotated types of the record components
    */
   public List<AnnotatedTypeMirror> getRecordComponentTypes(AnnotatedDeclaredType patternType) {
+    return CollectionsP.mapList(
+        AnnotatedExecutableType::getReturnType, getRecordAccessorTypes(patternType));
+  }
+
+  /**
+   * Returns the annotated types of the accessors of the record components of a record pattern whose
+   * type is {@code patternType}, in declaration order. Each accessor type is a member of the capture
+   * of {@code patternType}, with polymorphic qualifiers resolved: the type of an invocation of the
+   * accessor on a receiver of that captured type.
+   *
+   * @param patternType the type of a record pattern
+   * @return the annotated types of the accessors of the record components
+   */
+  public List<AnnotatedExecutableType> getRecordAccessorTypes(AnnotatedDeclaredType patternType) {
     AnnotatedTypeMirror receiverType = applyCaptureConversion(patternType);
     TypeElement record = TypesUtils.getTypeElement(patternType.getUnderlyingType());
     assert record != null : "@AssumeAssertion(nullness): a record pattern's type is a record";
-    List<AnnotatedTypeMirror> componentTypes = new ArrayList<>();
+    List<AnnotatedExecutableType> accessorTypes = new ArrayList<>();
     for (RecordComponentElement component : record.getRecordComponents()) {
       ExecutableElement accessor = component.getAccessor();
       AnnotatedExecutableType accessorType =
@@ -5770,9 +5841,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       resolvePolymorphicQualifiersWithReceiver(receiverType, accessorType);
       AnnotatedExecutableType memberType =
           AnnotatedTypes.asMemberOf(types, this, receiverType, accessor, accessorType);
-      componentTypes.add(memberType.getReturnType());
+      accessorTypes.add(memberType);
     }
-    return componentTypes;
+    return accessorTypes;
   }
 
   /**

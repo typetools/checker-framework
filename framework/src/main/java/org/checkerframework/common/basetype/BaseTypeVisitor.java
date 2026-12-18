@@ -482,9 +482,43 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       return null;
     }
     if (checkRecordPatternTypeInference(deconstructionPatternTree)) {
+      checkRecordPatternAccessorReceivers(deconstructionPatternTree);
       checkNestedTypePatterns(deconstructionPatternTree);
     }
     return null;
+  }
+
+  /**
+   * Reports a {@code method.invocation} error for each accessor that the record pattern {@code
+   * recordPattern} invokes implicitly, if the inferred type of the record pattern is not a subtype
+   * of the accessor's receiver type. As in {@link #checkMethodInvocability}, only the primary
+   * qualifiers of the receiver are compared.
+   *
+   * <p>For example, if a record {@code Box} declares the accessor {@code String x(@Untainted Box
+   * this)}, then matching a {@code @Tainted Box} against {@code Box(var x)} invokes {@code x()} on
+   * a receiver that the accessor does not accept.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree} whose type was inferred
+   */
+  protected void checkRecordPatternAccessorReceivers(Tree recordPattern) {
+    AnnotatedDeclaredType patternType = atypeFactory.getRecordPatternType(recordPattern);
+    for (AnnotatedExecutableType accessorType : atypeFactory.getRecordAccessorTypes(patternType)) {
+      AnnotatedDeclaredType accessorReceiver = accessorType.getReceiverType();
+      if (accessorReceiver == null) {
+        continue;
+      }
+      AnnotatedTypeMirror erasedAccessorReceiver = accessorReceiver.getErased();
+      AnnotatedTypeMirror erasedPatternType = erasedAccessorReceiver.shallowCopy(false);
+      erasedPatternType.addAnnotations(patternType.getPrimaryAnnotations());
+      if (!typeHierarchy.isSubtype(erasedPatternType, erasedAccessorReceiver)) {
+        checker.reportError(
+            recordPattern,
+            "method.invocation",
+            accessorType.getElement(),
+            patternType.toString(),
+            accessorReceiver.toString());
+      }
+    }
   }
 
   /**
@@ -531,6 +565,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
       VariableTree variableTree = bindingPattern.getVariable();
       if (TreeUtils.isVariableTreeDeclaredUsingVar(variableTree)) {
+        continue;
+      }
+      // As for a type pattern in an instanceof, do not compare an invalid type (such as one with
+      // two qualifiers from the same hierarchy), which might crash the comparison.
+      if (!validateTypeOf(variableTree)) {
         continue;
       }
       AnnotatedTypeMirror componentType = componentTypes.get(i);
