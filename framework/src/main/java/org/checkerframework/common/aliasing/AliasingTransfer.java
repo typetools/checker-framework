@@ -122,7 +122,8 @@ public class AliasingTransfer extends CFTransfer {
    * <p>Case 2: Given a method call, traverses all formal parameters of the method declaration, and
    * if a parameter doesn't have the {@literal @}NonLeaked or {@literal @}LeakedToResult
    * annotations, removes the node of the respective argument in the method call from the store. If
-   * a parameter has {@literal @}LeakedToResult, {@code visitMethodInvocation()} handles it.
+   * a parameter has {@literal @}LeakedToResult, {@code visitMethodInvocation()} handles it. An
+   * unboxing call does not leak its receiver, so this method leaves the store unchanged for it.
    */
   @Override
   protected void processPostconditions(
@@ -130,6 +131,12 @@ public class AliasingTransfer extends CFTransfer {
     // TODO: Process ObjectCreationNode here after fixing issue:
     // https://github.com/eisop/checker-framework/issues/400
     if (!(n instanceof MethodInvocationNode min)) {
+      return;
+    }
+    // An unboxing call, such as `b.booleanValue()` or one that the CFG inserts, has no arguments
+    // and
+    // returns a primitive, so it does not leak its receiver.
+    if (min.isUnboxing()) {
       return;
     }
     // A call without a tree, such as an unboxing call in a custom CFG, is not an enum super call.

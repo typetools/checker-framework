@@ -103,6 +103,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.type.QualifierUpperBounds;
@@ -1476,8 +1477,15 @@ public abstract class CFAbstractTransfer<
   @Override
   public TransferResult<V, S> visitLambdaResultExpression(
       LambdaResultExpressionNode n, TransferInput<V, S> in) {
-    // The result is evaluated just before this node, so the input already describes it.
-    return createTransferResultKeepingStores(in.getValueOfSubNode(n.getResult()), in);
+    // The result is evaluated just before this node, so the input already describes it.  The
+    // result's value was already passed to finishValue() when the result was visited, so do not
+    // pass it to finishValue() again.
+    V value = in.getValueOfSubNode(n.getResult());
+    if (in.containsTwoStores()) {
+      return new ConditionalTransferResult<>(value, in.getThenStore(), in.getElseStore());
+    } else {
+      return new RegularTransferResult<>(value, in.getRegularStore());
+    }
   }
 
   /**
@@ -1823,6 +1831,28 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Returns true if a postcondition about {@code expr} should not be added to the store after
+   * {@code invocationTree}, because {@code expr} might denote a different object after the
+   * invocation than the one that the postcondition describes. For example, in {@code r.b(r = s)}, a
+   * postcondition about {@code this} describes the original value of {@code r}, but afterward
+   * {@code r} denotes the value of {@code s}.
+   *
+   * <p>This implementation returns false. Subclasses can override it.
+   *
+   * @param expr a postcondition's expression, viewpoint-adapted to the call site
+   * @param expressionString the postcondition's expression, as written at the declaration of the
+   *     invoked method or constructor; it says which parts of {@code expr} come from the receiver
+   *     ({@code this}) and from the arguments ({@code #1}, {@code #2}, etc.)
+   * @param invocationTree the tree for the method call or for the object creation, or null if the
+   *     invocation has no tree
+   * @return true if the postcondition about {@code expr} should not be added to the store
+   */
+  protected boolean postconditionExpressionMightHaveBeenReassigned(
+      JavaExpression expr, String expressionString, @Nullable ExpressionTree invocationTree) {
+    return false;
+  }
+
+  /**
    * Adds information from the postconditions and conditional postconditions of a method to the
    * stores after an invocation.
    *
@@ -1868,6 +1898,12 @@ public abstract class CFAbstractTransfer<
       String expressionString = p.expressionString;
       try {
         JavaExpression je = stringToJavaExpr.toJavaExpression(expressionString);
+
+        if (je == null
+            || postconditionExpressionMightHaveBeenReassigned(
+                je, expressionString, invocationTree)) {
+          continue;
+        }
 
         // "insertOrRefine" is called so that the postcondition information is added to any
         // existing information rather than replacing it.  If the called method is not
@@ -2144,10 +2180,12 @@ public abstract class CFAbstractTransfer<
   /**
    * Returns the annotations of {@code value}. If the type of {@code value} is a type variable, the
    * result also contains, in each hierarchy in which {@code value} lacks an annotation, the
-   * effective annotation of the type variable's upper bound. A value whose type is a type variable
-   * lacks an annotation in a hierarchy when its qualifier in that hierarchy is that of the type
-   * variable. For example, for {@code T extends @IntVal(1) Integer}, the result for a value of type
-   * {@code T} without annotations is {@code @IntVal(1)}.
+   * annotation of the nearest of the type variable's (transitive) upper bounds that has one in that
+   * hierarchy. A value whose type is a type variable lacks an annotation in a hierarchy when its
+   * qualifier in that hierarchy is that of the type variable. For example, the result for a value
+   * of type {@code T} without annotations is {@code @IntVal(1)} for {@code T extends @IntVal(1)
+   * Integer}. For {@code U extends @IntVal(1) T} and {@code T extends @IntVal({1, 2}) Integer}, the
+   * result for a value of type {@code U} without annotations is also {@code @IntVal(1)}.
    *
    * <p>If the type of {@code value} is a wildcard or a captured type variable, such as {@code ?
    * extends T} or its capture, this method uses the type variable that bounds it, such as {@code
@@ -2182,13 +2220,48 @@ public abstract class CFAbstractTransfer<
         (AnnotatedTypeVariable)
             analysis.atypeFactory.getAnnotatedType(((TypeVariable) type).asElement());
     AnnotationMirrorSet result = new AnnotationMirrorSet(annos);
-    for (AnnotationMirror boundAnno :
-        AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, typeVar)) {
-      if (qualHierarchy.findAnnotationInSameHierarchy(annos, boundAnno) == null) {
-        result.add(boundAnno);
+    // Search the bounds outward from the type variable, and take each missing annotation from the
+    // nearest bound that has one in its hierarchy.  For example, for `U extends @IntVal(1) T` and
+    // `T extends @IntVal({1, 2}) Integer`, the result for `U` is `@IntVal(1)`.
+    // AnnotatedTypes.findEffectiveAnnotations would skip the annotation on the bound `T`.
+    int numHierarchies = qualHierarchy.getTopAnnotations().size();
+    AnnotatedTypeMirror bound = typeVar.getUpperBound();
+    while (result.size() < numHierarchies) {
+      switch (bound.getKind()) {
+        case TYPEVAR -> {
+          addMissingAnnotations(result, bound.getPrimaryAnnotations(), qualHierarchy);
+          bound = ((AnnotatedTypeVariable) bound).getUpperBound();
+        }
+        case WILDCARD -> {
+          addMissingAnnotations(result, bound.getPrimaryAnnotations(), qualHierarchy);
+          bound = ((AnnotatedWildcardType) bound).getExtendsBound();
+        }
+        default -> {
+          // A declared type or an intersection type ends the search.
+          addMissingAnnotations(
+              result, AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, bound), qualHierarchy);
+          return result;
+        }
       }
     }
     return result;
+  }
+
+  /**
+   * Adds to {@code result} each annotation in {@code annos} for whose hierarchy {@code result} has
+   * no annotation.
+   *
+   * @param result the set to add to
+   * @param annos the annotations to add if their hierarchies are missing from {@code result}
+   * @param qualHierarchy the qualifier hierarchy
+   */
+  private static void addMissingAnnotations(
+      AnnotationMirrorSet result, AnnotationMirrorSet annos, QualifierHierarchy qualHierarchy) {
+    for (AnnotationMirror anno : annos) {
+      if (qualHierarchy.findAnnotationInSameHierarchy(result, anno) == null) {
+        result.add(anno);
+      }
+    }
   }
 
   /**
