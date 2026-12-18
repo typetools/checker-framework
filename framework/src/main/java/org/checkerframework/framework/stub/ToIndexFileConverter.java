@@ -4842,7 +4842,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       return classpathNestedClass;
     }
-    if (classpathNestedClass == null) {
+    if (classpathNestedType == null) {
       // A member annotation interface that the input JAIF file defines as a member of
       // `superTypeDecl` hides the member types of the same name in its supertypes.  It is treated
       // as public, so it is inherited and accessible.
