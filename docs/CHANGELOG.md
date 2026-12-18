@@ -17,6 +17,14 @@ the invocation.  The three-argument overload is deprecated.  A subclass that
 overrides the three-argument overload should override the four-argument one
 instead.
 
+New method `TreeUtils.isVariableTypeInferred()` returns true if a
+variable's type is not written in source code.  On JDK 22 and later,
+`AnnotatedTypeMirror.getExplicitAnnotations()` can return annotations that are
+not written in source code for such a variable, so a check that uses
+`getExplicitAnnotations()` to find the type annotations written on a variable
+declaration should skip such a variable.  Such a variable can still have
+declaration annotations written in source code, such as `@A var x = 1;`.
+
 `CFAbstractTransfer.createTransferResult()` now merges the input's then-store
 and else-store:  the result's then-store and else-store are both their least
 upper bound.  Use it when the input's then-store and else-store describe an
