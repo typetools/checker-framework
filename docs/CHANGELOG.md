@@ -11,6 +11,31 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+`CFAbstractTransfer.createTransferResult()` now merges the input's then-store
+and else-store:  the result's then-store and else-store are both their least
+upper bound.  Use it when the input's then-store and else-store describe an
+earlier node, such as an operand.  New method
+`CFAbstractTransfer.createTransferResultKeepingStores()` keeps the input's
+then-store and else-store; use it when they describe the current node, as for a
+cast.
+
+These methods of `CFAbstractTransfer` no longer call `visitNode()`:
+`visitConditionalAnd()`, `visitConditionalNot()`, `visitConditionalOr()`,
+`visitMarker()`, `visitReturn()`, `visitTernaryExpression()`,
+`visitTypeCast()`; for boolean operands, `visitBitwiseAnd()`,
+`visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`, and
+`visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
+`visitNode()` when both operands are boxed `Boolean`s, which Java compares by
+reference); and, for a boolean literal that is the right operand of `==`, `!=`,
+`&`, `|`, or `^` (possibly within parentheses, `!` operators, and casts), when
+the input has a then-store and an else-store, `visitValueLiteral()`.  A subclass
+that overrides `visitNode()` must also override these methods to keep its
+behavior for them.
+
+`CFAbstractTransfer.visitLambdaResultExpression()` no longer calls the transfer
+function of the lambda's result node; it uses the value that the result node
+already computed.
+
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
 unboxing conversion.  A type system that adapts qualifiers at boxing or
@@ -23,21 +48,32 @@ and of the store's value, each adapted by
 `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()`.  If the adapted qualifier of
 the converted value is incomparable with the others, the result has the adapted
-qualifier of the converted value.  In a hierarchy for which the adaptation
-method returns no qualifier, the result has the more specific of the
-unadapted qualifiers of the type factory's value and of the store's value, not
-the qualifier of the converted value.  For a conversion other than of an
-enhanced for loop's element, the type factory's value is the declared return
-type of the conversion method, such as `Integer.valueOf()`.  For the
-conversion of an enhanced for loop's element, the type factory's value is the
-element before conversion; boxing then falls back to the store's value, or if
+qualifier of the converted value.  Where the adaptation method returns no
+qualifier, dataflow falls back in two stages.  First, it adapts the type
+factory's value and the store's value; in a hierarchy for which the adaptation
+method returns no qualifier for one of them, that one has the more specific of
+the unadapted qualifiers of the type factory's value and of the store's value.
+Second, it adapts the converted value; in a hierarchy for which the adaptation
+method returns no qualifier for it, the result has the qualifier from the first
+stage, not the qualifier of the converted value.  For example, if the
+adaptation method maps the type factory's qualifier `@B` to top and returns no
+qualifier for the converted value, then the result is top (or the adapted
+qualifier of the store's value, if it is more specific), not `@B`.  For a
+conversion other than of an enhanced for loop's element, the type factory's
+value is the declared return type of the conversion method, such as
+`Integer.valueOf()`.  For the conversion of an enhanced for loop's element, the
+type factory's value is the element before conversion; in the first stage,
+boxing then falls back to the store's value, or if
 the store has none, to the declared return type of the boxing method, and
 unboxing falls back as for other conversions, except that in a hierarchy in
 which neither value has a qualifier (as for an element whose type is a type
-variable), it falls back to the declared return type of the unboxing method,
-such as `Integer.intValue()`.  Dataflow analysis limits the result to the
-qualifier upper bound of the result type, so the result might differ from the
-qualifier that the adaptation method returns.
+variable) and the adaptation method returns none, it falls back to the
+declared return type of the unboxing method, such as `Integer.intValue()`.
+For an element whose type is a type variable, such as `T` for `T extends @Odd
+Integer`, dataflow passes the qualifier of the bound, such as `@Odd`, to the
+adaptation method, which might preserve it.  Dataflow analysis limits the
+result to the qualifier upper bound of the result type, so the result might
+differ from the qualifier that the adaptation method returns.
 
 The `CaseNode` constructor takes five new boolean arguments, after the list of
 case expressions and before the `Types` argument:
