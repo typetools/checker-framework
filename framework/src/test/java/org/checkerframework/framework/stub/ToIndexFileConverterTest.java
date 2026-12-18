@@ -3013,11 +3013,82 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * The converter does not accept a class whose binary name is that of a member type of a member
+   * type that cannot be loaded, if its class file shows that it is not that member type. The
+   * classpath class {@code B} declares a member type {@code N}, which cannot be loaded because its
+   * superclass {@code Missing} is not on the classpath. The class file of {@code N} lists a member
+   * type {@code A}, but the class file with the binary name {@code B$N$A} is that of an unrelated
+   * top-level class, which declares a member type {@code Y}. The converter must resolve neither
+   * {@code B.N.A}, as a parameter type or as a superclass, to that class, nor read its members as
+   * those of the superclass of {@code C.D}.
+   */
+  @Test
+  public void testMemberOfUnloadableMemberTypeIsNotReplacedTopLevelClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.replacedmemberofunloadable";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class B { public static class N extends Missing { public static class A {} } }",
+          "B",
+          "B$N");
+      writeClassFiles(
+          packageDir, pkg, "class B$N$A { public static class Y {} }", "B$N$A", "B$N$A$Y");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class C {",
+              "  void m(B.N.A a) {}",
+              "  void n(B.N n) {}",
+              "  class D extends B.N.A {",
+              "    void y(Y y) {}",
+              "  }",
+              "}");
+      String pkgPath = pkg.replace('.', '/');
+      assertNoMethod(jaif, "C", "m(L" + pkgPath + "/B$N$A;)V");
+      assertMethod(jaif, "C", "m(LB/N/A;)V");
+      assertMethod(jaif, "C", "n(L" + pkgPath + "/B$N;)V");
+      assertNoMethod(jaif, "C$D", "y(L" + pkgPath + "/B$N$A$Y;)V");
+      assertMethod(jaif, "C$D", "y(LY;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A member type of a member type that cannot be loaded is resolved from the class files when its
+   * own class file shows that it is that member type. The classpath class {@code B} declares a
+   * member type {@code N}, which cannot be loaded because its superclass {@code Missing} is not on
+   * the classpath, and {@code N} declares {@code A}.
+   */
+  @Test
+  public void testMemberOfUnloadableMemberTypeIsResolved() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.memberofunloadable";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class B { public static class N extends Missing { public static class A {} } }",
+          "B",
+          "B$N",
+          "B$N$A");
+      String jaif = convert("package " + pkg + ";", "class C {", "  void m(B.N.A a) {}", "}");
+      assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/B$N$A;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * The converter reads neither the annotation targets nor the member types of a class whose name
    * is a guessed binary name of a member type of a classpath class. The stub class {@code C}
-   * extends the classpath class {@code P}, whose member type {@code N} declares no member type,
-   * and the classpath has unrelated top-level classes {@code P$N$A}, a type-use annotation
-   * interface, and {@code P$N$X}, which declares a member type {@code Y}. The converter must treat
+   * extends the classpath class {@code P}, whose member type {@code N} declares no member type, and
+   * the classpath has unrelated top-level classes {@code P$N$A}, a type-use annotation interface,
+   * and {@code P$N$X}, which declares a member type {@code Y}. The converter must treat
    * {@code @N.A}, whose targets are unknown, as a declaration annotation, and must not read the
    * members of {@code P$N$X} as those of the superclass of {@code C.D}.
    */
@@ -3069,11 +3140,11 @@ public class ToIndexFileConverterTest {
   /**
    * A member type that a classpath class declares, but that cannot be loaded, is the type that a
    * name denotes via an import on demand, even though a later import on demand makes available a
-   * type with the same name. Via {@code import p.B.*;}, {@code Map} names the classpath member
-   * type {@code B.Map}, which declares {@code Entry}, which cannot be loaded because its
-   * superclass {@code Missing} is not on the classpath. The converter must resolve {@code
-   * Map.Entry} to {@code B.Map.Entry}, not to {@code java.util.Map.Entry}, which the later {@code
-   * import java.util.*;} makes available.
+   * type with the same name. Via {@code import p.B.*;}, {@code Map} names the classpath member type
+   * {@code B.Map}, which declares {@code Entry}, which cannot be loaded because its superclass
+   * {@code Missing} is not on the classpath. The converter must resolve {@code Map.Entry} to {@code
+   * B.Map.Entry}, not to {@code java.util.Map.Entry}, which the later {@code import java.util.*;}
+   * makes available.
    */
   @Test
   public void testUnloadableMemberTypeViaOnDemandImportIsNotSuppliedByLaterImport()
