@@ -5861,16 +5861,37 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     TreePath parentPath = patternPath.getParentPath();
     Tree parent = parentPath.getLeaf();
     if (parent instanceof InstanceOfTree instanceofTree) {
-      return getAnnotatedType(instanceofTree.getExpression());
+      return getUncachedTypeOfMatchedExpression(instanceofTree.getExpression());
     } else if (TreeUtils.isDeconstructionPatternTree(parent)) {
       int index = DeconstructionPatternUtils.getNestedPatterns(parent).indexOf(pattern);
       return inferRecordPatternType(parentPath).componentTypes().get(index).deepCopy();
     } else if (PatternCaseLabelUtils.isPatternCaseLabelTree(parent)) {
-      return getAnnotatedType(TreePathUtil.switchSelectorOfCaseLabel(parentPath));
+      return getUncachedTypeOfMatchedExpression(TreePathUtil.switchSelectorOfCaseLabel(parentPath));
     }
     throw new BugInCF(
         "Unexpected parent of pattern %s: %s",
         TreeUtils.toStringTruncated(pattern, 65), TreeUtils.toStringTruncated(parent, 65));
+  }
+
+  /**
+   * Returns the annotated type of {@code matchedExpression}, an expression that a pattern is
+   * matched against. If {@code matchedExpression} is a method invocation, this method first removes
+   * its type from {@link #fromExpressionTreeCache}. During the dataflow analysis of a loop, that
+   * cache can hold a type of the method invocation that a later iteration makes wrong (see <a
+   * href="https://github.com/typetools/checker-framework/issues/602">issue #602</a>). Unlike an
+   * ordinary use of a method invocation's type, the type of a pattern variable is computed from the
+   * matched type, so a stale matched type would make the pattern variable's type wrong.
+   *
+   * @param matchedExpression the expression that a pattern is matched against
+   * @return the annotated type of {@code matchedExpression}
+   */
+  private AnnotatedTypeMirror getUncachedTypeOfMatchedExpression(ExpressionTree matchedExpression) {
+    ExpressionTree withoutParens = TreeUtils.withoutParens(matchedExpression);
+    if (shouldCache && withoutParens instanceof MethodInvocationTree) {
+      fromExpressionTreeCache.remove(matchedExpression);
+      fromExpressionTreeCache.remove(withoutParens);
+    }
+    return getAnnotatedType(matchedExpression);
   }
 
   /**

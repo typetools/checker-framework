@@ -95,7 +95,6 @@ import org.checkerframework.common.wholeprograminference.WholeProgramInference;
 import org.checkerframework.dataflow.analysis.Analysis;
 import org.checkerframework.dataflow.analysis.ReturnStatementStore;
 import org.checkerframework.dataflow.analysis.TransferResult;
-import org.checkerframework.dataflow.cfg.node.BooleanLiteralNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.ReturnNode;
 import org.checkerframework.dataflow.expression.FormalParameter;
@@ -110,6 +109,7 @@ import org.checkerframework.dataflow.qual.Impure;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
+import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.dataflow.util.PurityChecker;
 import org.checkerframework.dataflow.util.PurityChecker.PurityResult;
 import org.checkerframework.dataflow.util.PurityChecker.PurityResult.ImpurityReason;
@@ -459,8 +459,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (getCurrentPath() != null) {
       this.atypeFactory.setVisitorTreePath(new TreePath(getCurrentPath(), tree));
     }
-    // For tree types added after JDK 17, the tree classes do not exist at compile time on JDK 17,
-    // so we cannot override the visitXyz methods directly.
     if (TreeUtils.isDeconstructionPatternTree(tree)) {
       visitDeconstructionPattern21(tree, p);
     }
@@ -2623,7 +2621,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       ReturnNode returnStmt = pair.returnNode();
 
       Node retValNode = returnStmt.getResult();
-      Boolean retVal = retValNode instanceof BooleanLiteralNode bln ? bln.getValue() : null;
 
       TransferResult<?, ?> transferResult = pair.transferResult();
       if (transferResult == null) {
@@ -2633,11 +2630,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       CFAbstractStore<?, ?> exitStore =
           (CFAbstractStore<?, ?>)
               (result ? transferResult.getThenStore() : transferResult.getElseStore());
+      @SuppressWarnings("nullness:assignment") // capture conversion of a @Nullable type variable
       CFAbstractValue<?> value = exitStore.getValue(expression);
 
-      // don't check if return statement certainly does not match 'result'. at the moment,
-      // this means the result is a boolean literal
-      if (!(retVal == null || retVal == result)) {
+      // Don't check if the returned value certainly does not match `result`, as for a boolean
+      // literal or `(b ^ true) & false`.  For such an impossible outcome, the store is an arbitrary
+      // placeholder.
+      if (retValNode != null && !NodeUtils.canEvaluateTo(retValNode, result)) {
         continue;
       }
       AnnotationMirror inferredAnno = null;
@@ -2731,7 +2730,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // so only validate if commonAssignmentCheck wasn't called.
       validateTypeOf(tree);
     }
-    warnRedundantAnnotations(tree, variableType);
+    if (!TreeUtils.isVariableTypeInferred(getCurrentPath())) {
+      warnRedundantAnnotations(tree, variableType);
+    }
     Void result = super.visitVariable(tree, p);
 
     checkSlowTypechecking(tree, startSlowTypeCheckingTree, startMillis);
