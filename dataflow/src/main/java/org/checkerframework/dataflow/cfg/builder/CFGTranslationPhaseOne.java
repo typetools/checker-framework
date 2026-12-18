@@ -2905,9 +2905,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *     of the type of the resource (see {@link #throwsClauseOfClose})
    * @param suppressingExceptionTypes the possible types of an exception that suppresses any
    *     exception that the {@code close} call throws, or the empty set if there is none. If {@code
-   *     close} is annotated {@link TerminatesExecution}, these types label exceptional edges of the
-   *     call, in addition to the types of the exceptions that the call might throw (see {@link
-   *     MethodInvocationNode#getSuppressingExceptionTypes()}); otherwise, they are not used.
+   *     close} terminates execution (see {@link #implicitCallTerminatesExecution}), these types
+   *     label exceptional edges of the call, in addition to the types of the exceptions that the
+   *     call might throw (see {@link MethodInvocationNode#getSuppressingExceptionTypes()});
+   *     otherwise, they are not used.
    * @param p the value to pass to calls to {@code scan}
    */
   private void addCloseCallForResource(
@@ -3016,14 +3017,21 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         new MethodInvocationNode(closeCall, closeAccessNode, Collections.emptyList(), resourcePath);
     closeCallNode.setInSource(false);
     ExecutableElement closeMethod = closeCallNode.getTarget().getMethod();
+    // The close() call terminates execution if any close() declaration that it might invoke is
+    // annotated @TerminatesExecution.
+    boolean closeTerminatesExecution =
+        implicitCallTerminatesExecution(closeCallNode, (ExpressionTree) receiverTree);
     // The suppressing exception types label edges only if close() terminates execution (see
     // addSuppressingCloseCallForResource).
     Set<TypeMirror> extraExceptionTypes =
-        annotationProvider.getDeclAnnotation(closeMethod, TerminatesExecution.class) != null
-            ? suppressingExceptionTypes
-            : Collections.emptySet();
+        closeTerminatesExecution ? suppressingExceptionTypes : Collections.emptySet();
     closeCallNode.setSuppressingExceptionTypes(extraExceptionTypes);
-    extendWithInvocationNode(closeCallNode, closeMethod, throwsClauseOfClose, extraExceptionTypes);
+    ExtendedNode closeExtendedNode =
+        extendWithInvocationNode(
+            closeCallNode, closeMethod, throwsClauseOfClose, extraExceptionTypes);
+    if (closeTerminatesExecution) {
+      closeExtendedNode.setTerminatesExecution(true);
+    }
 
     if (resourceMayBeNull) {
       addLabelForNextNode(afterCloseLabel);
@@ -4181,7 +4189,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * #extendWithMethodInvocationNode}, but the call may throw the exceptions of its effective throws
    * clause (see {@link ElementUtils#getThrownTypesOfNoArgumentCall}): if the receiver's type
    * inherits several declarations of the method, then the call may throw only the checked
-   * exceptions that every one of them permits.
+   * exceptions that every one of them permits, and the call terminates execution if any one of them
+   * is annotated {@link TerminatesExecution}.
    *
    * @param node an invocation that the CFG inserts
    * @param receiverTree the receiver of the invocation
@@ -4197,7 +4206,38 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (thrownTypes == null) {
       thrownTypes = method.getThrownTypes();
     }
-    extendWithInvocationNode(node, method, thrownTypes, Collections.emptySet());
+    ExtendedNode extendedNode =
+        extendWithInvocationNode(node, method, thrownTypes, Collections.emptySet());
+    if (implicitCallTerminatesExecution(node, receiverTree)) {
+      extendedNode.setTerminatesExecution(true);
+    }
+  }
+
+  /**
+   * Returns true if the given no-argument call that the CFG inserts terminates execution: that is,
+   * if its method or any other declaration that {@link
+   * ElementUtils#resolveNoArgumentCallDeclarations} returns for it is annotated {@link
+   * TerminatesExecution}. Every method that the call dispatches to at run time overrides each of
+   * those declarations, so it obeys the specification of each of them.
+   *
+   * @param node an invocation that the CFG inserts
+   * @param receiverTree the receiver of the invocation
+   * @return true if the invocation terminates execution
+   */
+  private boolean implicitCallTerminatesExecution(
+      MethodInvocationNode node, ExpressionTree receiverTree) {
+    ExecutableElement method = node.getTarget().getMethod();
+    if (annotationProvider.getDeclAnnotation(method, TerminatesExecution.class) != null) {
+      return true;
+    }
+    for (ExecutableElement declaration :
+        ElementUtils.resolveNoArgumentCallDeclarations(
+            TreeUtils.typeOf(receiverTree), method.getSimpleName().toString(), env)) {
+      if (annotationProvider.getDeclAnnotation(declaration, TerminatesExecution.class) != null) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -4212,8 +4252,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *     parameterized type or a method that the receiver's type inherits from several interfaces.
    * @param extraExceptionTypes types that label exceptional edges of {@code node}, in addition to
    *     the types of the exceptions that the invocation might throw
+   * @return the extended node that contains {@code node}
    */
-  private void extendWithInvocationNode(
+  private ExtendedNode extendWithInvocationNode(
       Node node,
       ExecutableElement executable,
       List<? extends TypeMirror> thrownTypes,
@@ -4232,6 +4273,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (annotationProvider.getDeclAnnotation(executable, TerminatesExecution.class) != null) {
       extendedNode.setTerminatesExecution(true);
     }
+    return extendedNode;
   }
 
   @Override
