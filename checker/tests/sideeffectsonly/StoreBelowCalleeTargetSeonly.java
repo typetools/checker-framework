@@ -59,6 +59,18 @@ public class StoreBelowCalleeTargetSeonly {
   }
 
   @SideEffectsOnly("#1")
+  static void clear(int[] counts) {
+    counts[0] = 0;
+  }
+
+  // No object is reached through an array of primitives.
+  @SideEffectsOnly({"#1", "#2.next"})
+  static void storeUnrelatedThenModifyPrimitiveArray(int[] counts, Node p, Node outside) {
+    p.next = outside;
+    clear(counts);
+  }
+
+  @SideEffectsOnly("#1")
   void storeBelowParameter(Node p, Node q) {
     p.next = q;
     // :: error: (purity.incorrect.sideeffectsonly)

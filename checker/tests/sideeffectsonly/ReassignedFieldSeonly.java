@@ -441,6 +441,76 @@ public class ReassignedFieldSeonly {
     a.next = q;
   }
 
+  // A listed target can be reached through a field of an alias.
+  @SideEffectsOnly("#1.next.value")
+  static void assignListedThroughFieldOfAlias(Node p) {
+    Node a = p;
+    a.next.value = 1;
+  }
+
+  @SideEffectsOnly("#1.next.value")
+  static void assignUnlistedThroughFieldOfAlias(Node p) {
+    Node a = p;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a.next.next = null;
+  }
+
+  // A field of a new object might be an object that existed before the call.
+  @SideEffectsOnly("#1.next.value")
+  static void assignListedThroughFieldOfPossiblyNewAlias(Node p, boolean flag) {
+    Node a = flag ? p : new Node();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a.next.value = 1;
+  }
+
+  // A field of an alias denotes what the same field of the aliased expression denotes.
+  @SideEffectsOnly("#1.next")
+  static void copyFieldOfAliasThenWrite(Node p) {
+    Node a = p;
+    Node b = a.next;
+    b.value++;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void reassignThenCopyFieldOfAliasThenWrite(Node p) {
+    p.next = SHARED;
+    Node a = p;
+    Node b = a.next;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    b.value++;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void passFieldOfAlias(Node p) {
+    Node a = p;
+    increment(a.next);
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void reassignThenPassFieldOfAlias(Node p) {
+    Node a = p;
+    a.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    increment(a.next);
+  }
+
+  // Each alternative is checked, even if another alternative checked the same alias.
+  @SideEffectsOnly("#1.next")
+  static void writeThroughListedOfSharedAlternatives(Node p, boolean flag) {
+    Node a = p;
+    Node b = flag ? a : a;
+    b.next.value = 1;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void writeThroughListedOfSelfCopiedAlias(Node p, boolean flag) {
+    Node a = p;
+    if (flag) {
+      a = a;
+    }
+    a.next.value = 1;
+  }
+
   @SideEffectsOnly("#1.next")
   static void assignListedThroughPossibleAlias(Node p, Node q, boolean flag) {
     Node a = flag ? p : q;
@@ -678,6 +748,37 @@ public class ReassignedFieldSeonly {
     Node empty = null;
     p.next.next.value++;
     p.next = empty;
+  }
+
+  // A copy of a local variable that always holds null also always holds null.
+  @SideEffectsOnly("#1")
+  static void writeThenReassignCopiedNullLocal(Node p) {
+    Node empty = null;
+    Node copy = empty;
+    p.next.next.value++;
+    p.next = copy;
+  }
+
+  // A `switch` expression each of whose results is null assigns no object.
+  @SideEffectsOnly("#1")
+  static void writeThenReassignNullSwitch(Node p, int k) {
+    p.next.next.value++;
+    p.next =
+        switch (k) {
+          case 0 -> (Node) null;
+          default -> null;
+        };
+  }
+
+  // A branch that is a copy of a local variable that always holds null assigns no object.
+  @SideEffectsOnly("#1.next")
+  static void reassignConditionalNewOrCopiedNullLocalThenWrite(Node p, boolean b) {
+    Node empty = null;
+    Node copy = empty;
+    p.next = b ? new Node() : copy;
+    if (b) {
+      p.next.value = 1;
+    }
   }
 
   // A local variable that always holds a new object is as fresh as a `new` expression.
@@ -1098,11 +1199,20 @@ public class ReassignedFieldSeonly {
   }
 
   // A formal parameter that is not reassigned holds an object that existed before the call.
-  @SideEffectsOnly("#1")
+  @SideEffectsOnly("#1.pick(#2)")
   static void assignFieldOfFreshThenWriteThroughCallOnParameter(Node p, Node q) {
     Node scratch = new Node();
     scratch.next = SHARED;
     p.pick(q).value++;
+  }
+
+  // A slot that holds a `Node` is never a slot that holds an `int`, so assigning to `a[...]` does
+  // not change the index `positions[0]`, even for the next iteration.
+  @SideEffectsOnly("#1[#2[0]]")
+  static void assignElementIndexedByPrimitiveElement(Node[] a, int[] positions, int n) {
+    for (int i = 0; i < n; i++) {
+      a[positions[0]] = null;
+    }
   }
 
   static class IntHolder {
@@ -1121,6 +1231,27 @@ public class ReassignedFieldSeonly {
     fill(p.data);
   }
 
+  static class ObjectHolder {
+    Object data;
+  }
+
+  @SideEffectsOnly("#1")
+  static void fillObject(Object a) {}
+
+  // What matters is the assigned array, not the declared type of the field.
+  @SideEffectsOnly("#1")
+  static void reassignNewPrimitiveArrayToObjectFieldThenCall(ObjectHolder p) {
+    p.data = new int[1];
+    fillObject(p.data);
+  }
+
+  @SideEffectsOnly("#1")
+  static void reassignNewReferenceArrayToObjectFieldThenCall(ObjectHolder p) {
+    p.data = new Node[] {SHARED};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    fillObject(p.data);
+  }
+
   @SideEffectsOnly({"#1.next", "identity(#1.next)"})
   static void reassignThenWriteThroughIdentity(Node p) {
     p.next = SHARED;
@@ -1136,6 +1267,7 @@ public class ReassignedFieldSeonly {
   static final class GetterHolder {
     final Node node = new Node();
     Node next;
+    Node other;
 
     @Pure
     Node getNode() {
@@ -1219,6 +1351,13 @@ public class ReassignedFieldSeonly {
     h.getNext().value++;
   }
 
+  // A store to a field that a getter does not return does not change the getter's result.
+  @SideEffectsOnly({"#1.other", "#1.getNext()"})
+  static void reassignOtherThenWriteThroughFieldGetter(GetterHolder h) {
+    h.other = SHARED;
+    h.getNext().value++;
+  }
+
   static class Picker {
     Node next;
 
@@ -1234,6 +1373,25 @@ public class ReassignedFieldSeonly {
     p.next = null;
     // :: error: (purity.incorrect.sideeffectsonly)
     p.pick().value++;
+  }
+
+  // A slot that holds an `int` is never a slot that holds an array, so assigning to `a[0][0]` does
+  // not change which array `a[0]` denotes, even for the next iteration.
+  @SideEffectsOnly("#1")
+  static void writeElementOfPrimitiveArrayOfArrays(int[][] a, int n) {
+    for (int i = 0; i < n; i++) {
+      a[0][0] = 1;
+    }
+  }
+
+  // `a[0]` might be `a` itself, so assigning to `a[0][0]` might change which array `a[0]` denotes
+  // in the next iteration.
+  @SideEffectsOnly("#1")
+  static void writeElementOfObjectArrayOfArrays(Object[][] a, Object[] other, int n) {
+    for (int i = 0; i < n; i++) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      a[0][0] = other;
+    }
   }
 
   // Assigning `null` does not redirect a field access.
@@ -1307,6 +1465,41 @@ public class ReassignedFieldSeonly {
     @SideEffectsOnly("this")
     Link() {
       this.next = this;
+      this.next.value = 1;
+    }
+
+    // `Link.this` is the same object as an unqualified `this`.
+    @SideEffectsOnly("#1.next")
+    Link(Link p, boolean unused) {
+      p.next = Link.this;
+      p.next.value++;
+    }
+
+    @SideEffectsOnly("this")
+    Link(char unused) {
+      this.next = Link.this;
+      this.next.value = 1;
+    }
+
+    // Each branch is either the object under construction or `null`.
+    @SideEffectsOnly("this")
+    Link(boolean b) {
+      this.next = b ? this : null;
+      if (b) {
+        this.next.value = 1;
+      }
+    }
+  }
+
+  // In a non-static member class, `InnerLink.this` is the object under construction, not an
+  // enclosing instance.
+  class InnerLink {
+    int value;
+    InnerLink next;
+
+    @SideEffectsOnly("this")
+    InnerLink() {
+      this.next = InnerLink.this;
       this.next.value = 1;
     }
   }
@@ -1398,5 +1591,124 @@ public class ReassignedFieldSeonly {
         this.next.value++;
       }
     }
+  }
+
+  static final class Table {
+    static int SLOT = 0;
+
+    @Pure
+    int slot() {
+      return SLOT;
+    }
+  }
+
+  static class TableHolder {
+    Table holder;
+    Node[] items;
+  }
+
+  // A method that returns a static field does so whatever its receiver is.
+  @SideEffectsOnly({"#1.holder", "#1.items[#1.holder.slot()]"})
+  static void reassignHolderThenAssignStaticSlot(TableHolder p, Table replacement) {
+    p.holder = replacement;
+    p.items[p.holder.slot()] = null;
+  }
+
+  @SideEffectsOnly({"Table.class", "#1.items[#1.holder.slot()]"})
+  static void assignStaticSlotThenAssignSlot(TableHolder p) {
+    Table.SLOT = 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.items[p.holder.slot()] = null;
+  }
+
+  @Pure
+  static boolean observe(Object o) {
+    return o == null;
+  }
+
+  // A store to a field of the object under construction does not change what a method of an object
+  // that existed before the call returns, unless that object might reach the object under
+  // construction.
+  static class Marked {
+    Node marker;
+    Node initialized = null;
+
+    @SideEffectsOnly("#1.getNext()")
+    Marked(Gettable p) {
+      this.marker = null;
+      p.getNext().value++;
+    }
+
+    @SideEffectsOnly("#1.getNext()")
+    Marked(Gettable p, String unused) {
+      this.marker = new Node();
+      p.getNext().value++;
+    }
+
+    @SideEffectsOnly("#1.getNext()")
+    Marked(Gettable p, boolean unused) {
+      this.marker = null;
+      observe(this);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      p.getNext().value++;
+    }
+
+    @SideEffectsOnly("#1.getNext()")
+    Marked(Gettable p, int unused) {
+      marker = null;
+      observe(Marked.this);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      p.getNext().value++;
+    }
+  }
+
+  static class MarkedBase {
+    @SideEffectFree
+    MarkedBase() {}
+  }
+
+  // The constructor of a superclass is passed the object under construction.
+  static class MarkedChild extends MarkedBase {
+    Node marker;
+
+    @SideEffectsOnly("#1.getNext()")
+    MarkedChild(Gettable p) {
+      this.marker = null;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      p.getNext().value++;
+    }
+  }
+
+  // Neither write changes `h.next`.
+  @SideEffectsOnly("#1")
+  static void writeThenWriteThroughUnattributedGetter(ReassignedFieldSeonlyLaterHolder h) {
+    h.value++;
+    h.getNext().value++;
+    h.getThisNext().value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void reassignThenWriteThroughUnattributedGetter(
+      ReassignedFieldSeonlyLaterHolder h, ReassignedFieldSeonlyLaterHolder other) {
+    h.next = other;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.getNext().value++;
+  }
+}
+
+// javac attributes this class after it attributes `ReassignedFieldSeonly`, so the checker reads the
+// bodies of these getters before they have been attributed.
+final class ReassignedFieldSeonlyLaterHolder {
+  int value;
+  ReassignedFieldSeonlyLaterHolder next;
+
+  @Pure
+  ReassignedFieldSeonlyLaterHolder getNext() {
+    return next;
+  }
+
+  @Pure
+  ReassignedFieldSeonlyLaterHolder getThisNext() {
+    return this.next;
   }
 }
