@@ -5405,8 +5405,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   /**
    * Returns, for each method through which a call can run {@code tree} (see {@link
    * #methodsThatRun}), the ground type of the target of {@code tree} that declares or inherits the
-   * method and the type of the method as a member of that ground type, except where the check of
-   * an overriding method's declaration already covers the method. For an intersection target, the
+   * method and the type of the method as a member of that ground type, except where the check of an
+   * overriding method's declaration already covers the method. For an intersection target, the
    * result contains the ground type of each bound that declares or inherits the method (see {@link
    * #getFnInterfacesOfIntersectionBounds}). The result omits the function type of {@code tree}:
    * that of its functional interface method as a member of the target, or, for an intersection
@@ -5794,11 +5794,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *       lowerBound}, which is also a lower bound of the ground type argument. For example, for
    *       target {@code Sink<? super Duo<@Nullable String, String>>}, where {@code Sink<T>}
    *       declares {@code void take(List<? super T> xs)} and {@code Duo} is covariant in both type
-   *       arguments, the lambda parameter type {@code List<? super Duo<String, @Nullable
-   *       String>>} leads to the ground type argument {@code Duo<String, @Nullable String>}, which
-   *       is not a supertype of {@code lowerBound}; then the lower bound is used, which the lambda
-   *       parameter does not accept. {@code Duo<@Nullable String, @Nullable String>} satisfies
-   *       both constraints.
+   *       arguments, the lambda parameter type {@code List<? super Duo<String, @Nullable String>>}
+   *       leads to the ground type argument {@code Duo<String, @Nullable String>}, which is not a
+   *       supertype of {@code lowerBound}; then the lower bound is used, which the lambda parameter
+   *       does not accept. {@code Duo<@Nullable String, @Nullable String>} satisfies both
+   *       constraints.
    *   <li>An occurrence of {@code typeVariable} whose primary qualifier is in some hierarchies but
    *       not others, such as {@code @Initialized T} under the Nullness Checker, fixes the primary
    *       qualifier of the ground type argument only in the hierarchies that it is annotated in.

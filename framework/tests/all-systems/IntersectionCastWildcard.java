@@ -70,7 +70,8 @@ public class IntersectionCastWildcard {
 
   // `ListFunction` inherits two functional methods, neither of which overrides the other.  The
   // lambda is checked against both of them, and for each of them, the ground type argument is
-  // determined by the lambda's parameter type, as for the functional method:  `ListFunction<Object>`.
+  // determined by the lambda's parameter type, as for the functional method:
+  // `ListFunction<Object>`.
   void explicitlyTypedLambdaInheritedMethods() {
     Object o1 = (Serializable & ListFunction<? super String>) (List<Object> xs) -> "";
   }
