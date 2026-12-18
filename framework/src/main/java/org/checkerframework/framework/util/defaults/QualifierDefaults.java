@@ -480,7 +480,10 @@ public class QualifierDefaults {
           VariableTree vtree = (VariableTree) t;
           @SuppressWarnings("interning:not.interned") // check whether prev is the initializer
           boolean inInitializer = prev == vtree.getInitializer();
-          if (!inInitializer && !(prev instanceof ModifiersTree)) {
+          // As in `nearestEnclosingExceptLocal`, an initializer is in the scope of its variable only
+          // if the variable has a @DefaultQualifier annotation.
+          if (!(prev instanceof ModifiersTree)
+              && (!inInitializer || hasDefaultQualifierAnnotation(vtree))) {
             scope = TreeUtils.elementFromDeclaration(vtree);
             break loop;
           }
@@ -501,6 +504,20 @@ public class QualifierDefaults {
       return;
     }
     applyDefaultsElement(scope, type);
+  }
+
+  /**
+   * Returns true if the variable declared by {@code vtree} has a {@code @DefaultQualifier} or
+   * {@code @DefaultQualifier.List} annotation.
+   *
+   * @param vtree a variable declaration
+   * @return true if the variable has a {@code @DefaultQualifier} or {@code @DefaultQualifier.List}
+   *     annotation
+   */
+  private boolean hasDefaultQualifierAnnotation(VariableTree vtree) {
+    Element elt = TreeUtils.elementFromDeclaration(vtree);
+    return atypeFactory.getDeclAnnotation(elt, DefaultQualifier.class) != null
+        || atypeFactory.getDeclAnnotation(elt, DefaultQualifier.List.class) != null;
   }
 
   /**
@@ -537,14 +554,8 @@ public class QualifierDefaults {
           ExpressionTree vtreeInit = vtree.getInitializer();
           @SuppressWarnings("interning:not.interned") // check cached value
           boolean sameAsPrev = (vtreeInit != null && prev == vtreeInit);
-          if (sameAsPrev) {
-            Element elt = TreeUtils.elementFromDeclaration((VariableTree) t);
-            AnnotationMirror d = atypeFactory.getDeclAnnotation(elt, DefaultQualifier.class);
-            AnnotationMirror ds = atypeFactory.getDeclAnnotation(elt, DefaultQualifier.List.class);
-
-            if (d == null && ds == null) {
-              break;
-            }
+          if (sameAsPrev && !hasDefaultQualifierAnnotation(vtree)) {
+            break;
           }
           if (prev != null && prev instanceof ModifiersTree) {
             // Annotations are modifiers. We do not want to apply the local variable
