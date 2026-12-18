@@ -2759,8 +2759,8 @@ public class ToIndexFileConverterTest {
 
   /**
    * As for {@link #testOnDemandImportOfUnloadableMemberTypeOfStubType}, but the stub file does not
-   * declare {@code Owner}, so only the class file of {@code Owner} shows that it declares {@code N}.
-   * The converter uses the binary name of {@code Owner.N}, which it knows though it cannot load
+   * declare {@code Owner}, so only the class file of {@code Owner} shows that it declares {@code
+   * N}. The converter uses the binary name of {@code Owner.N}, which it knows though it cannot load
    * {@code Owner$N}. It cannot tell which member types {@code Owner.N} has, so it leaves {@code
    * Owner.N.X} unresolved, rather than guessing its binary name or letting the later import on
    * demand supply it.
@@ -2770,8 +2770,7 @@ public class ToIndexFileConverterTest {
     String pkg = "org.checkerframework.framework.stub.unloadableclasspathondemand";
     Path packageDir = testClassesDirectory(pkg);
     try {
-      writeClassFiles(
-          packageDir, pkg, "public class Owner { public static class N {} }", "Owner");
+      writeClassFiles(packageDir, pkg, "public class Owner { public static class N {} }", "Owner");
       String jaif =
           convert(
               "package q;",
