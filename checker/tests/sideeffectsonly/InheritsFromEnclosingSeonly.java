@@ -54,9 +54,19 @@ public class InheritsFromEnclosingSeonly {
     counter++;
   }
 
+  @SideEffectsOnly("this.cell")
+  void editCell() {
+    cell.val++;
+  }
+
   @Pure
   Cell pick(InheritsFromEnclosingSeonly o) {
     return o.cell;
+  }
+
+  @Pure
+  Cell at(int i) {
+    return cells[i];
   }
 
   class Inner extends InheritsFromEnclosingSeonly {
@@ -67,6 +77,15 @@ public class InheritsFromEnclosingSeonly {
     @SideEffectsOnly("this")
     Inner(int i) {
       super(i);
+    }
+
+    // The inherited annotation's `this` is the receiver of this method, not the enclosing instance.
+    @Override
+    void editCell() {
+      this.cell.val++;
+      cell.val++;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      InheritsFromEnclosingSeonly.this.cell.val++;
     }
 
     // `counter` is inherited, so it is a field of `this`, not of the enclosing instance.
@@ -238,6 +257,23 @@ public class InheritsFromEnclosingSeonly {
       bumpCell(pick(this));
       // :: error: (purity.incorrect.sideeffectsonly)
       bumpCell(pick(InheritsFromEnclosingSeonly.this));
+    }
+
+    // An unqualified inherited field is a field of `this`, even as an operand of an operator.
+    @SideEffectsOnly("this.at(InheritsFromEnclosingSeonly.this.counter + 1)")
+    void enclosingFieldAsOperand() {
+      this.at(InheritsFromEnclosingSeonly.this.counter + 1).val++;
+    }
+
+    @SideEffectsOnly("this.at(InheritsFromEnclosingSeonly.this.counter + 1)")
+    void inheritedFieldAsOperand() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.at(counter + 1).val++;
+    }
+
+    @SideEffectsOnly("this.at(this.counter + 1)")
+    void inheritedFieldAsOperandPermittingThis() {
+      this.at(counter + 1).val++;
     }
   }
 }
