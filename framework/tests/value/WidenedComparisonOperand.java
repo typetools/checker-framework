@@ -255,4 +255,45 @@ public class WidenedComparisonOperand {
       @IntVal(1) float after = f;
     }
   }
+
+  // The annotation of `d` is a @DoubleVal that describes its run-time value, even though a `float`
+  // cannot represent that value.
+  void longRangeLessThanDoubleBeyondFloatPrecision(
+      @IntRange(from = 0, to = Long.MAX_VALUE) long l) {
+    double d = 16777217d;
+    if (l < d) {
+      @IntRange(from = 0, to = 16777216) long m = l;
+    }
+  }
+
+  void doubleVariableFromFloatConditional(
+      boolean b, @IntVal(16777217) int i, @IntRange(from = 0, to = 16777216) int j) {
+    // If `b` is true, then `f` is 16777216f.
+    float f = b ? i : 33554432f;
+    double d = f;
+    if (j == d) {
+      // If `b` is true, then `j` can be 16777216, so this branch is reachable.
+      // :: error: (assignment)
+      @IntVal(42) int wrong = j;
+    }
+  }
+
+  void floatConditionalComparedToZero(boolean b, @IntVal(16777217) int i) {
+    // If `b` is true, then `f` is 16777216f.
+    float f = b ? i : 33554432f;
+    if (f > 0d) {
+      // Both values of `f` are positive, so this branch is reachable.
+      // :: error: (assignment)
+      @DoubleVal(0) float wrong = f;
+    }
+  }
+
+  void integralFloatEqualToDoubleVal(@IntVal({-1, 1}) float x, @DoubleVal({0.5, 1.0}) double d) {
+    if (x == d) {
+      // `x` can be 1, so this branch is reachable.
+      @IntVal(1) float one = x;
+      // :: error: (assignment)
+      @IntVal(42) float wrong = x;
+    }
+  }
 }

@@ -144,6 +144,53 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
   }
 
   /**
+   * Returns the greatest lower bound of {@code a1} and {@code a2} if one is {@code @DoubleVal} and
+   * the other is {@code @IntVal} or an integer range annotation. The greatest lower bound is an
+   * {@code @IntVal} annotation for the integers that both permit. For example, the greatest lower
+   * bound of {@code @IntVal({-1, 1})} and {@code @DoubleVal({0.5, 1.0})} is {@code @IntVal(1)}.
+   *
+   * @param a1 an annotation from the Value Checker hierarchy
+   * @param a2 an annotation from the Value Checker hierarchy
+   * @return the greatest lower bound of {@code a1} and {@code a2} if one is {@code @DoubleVal} and
+   *     the other is {@code @IntVal} or an integer range annotation; null otherwise
+   */
+  private @Nullable AnnotationMirror glbOfIntegersAndDoubles(
+      AnnotationMirror a1, AnnotationMirror a2) {
+    AnnotationMirror doubles;
+    AnnotationMirror integers;
+    if (AnnotationUtils.areSameByName(a1, ValueAnnotatedTypeFactory.DOUBLEVAL_NAME)) {
+      doubles = a1;
+      integers = a2;
+    } else if (AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.DOUBLEVAL_NAME)) {
+      doubles = a2;
+      integers = a1;
+    } else {
+      return null;
+    }
+    boolean integersIsList =
+        AnnotationUtils.areSameByName(integers, ValueAnnotatedTypeFactory.INTVAL_NAME);
+    if (!integersIsList && !atypeFactory.isIntRange(integers)) {
+      return null;
+    }
+    List<Long> result = new ArrayList<>();
+    for (double d : atypeFactory.getDoubleValues(doubles)) {
+      // `(long) d` saturates when `d` is 2^63 or more, which is out of range.
+      if (d != Math.rint(d) || !(d >= -0x1p63 && d < 0x1p63)) {
+        continue;
+      }
+      long l = (long) d;
+      boolean permitted =
+          integersIsList
+              ? atypeFactory.getIntValues(integers).contains(l)
+              : getNonNullRange(integers).contains(l);
+      if (permitted && !result.contains(l)) {
+        result.add(l);
+      }
+    }
+    return atypeFactory.createIntValAnnotation(result);
+  }
+
+  /**
    * Returns the greatest lower bound of {@code a1} and {@code a2} if each is a list annotation,
    * such as {@code @IntVal}, or a range annotation of the same kind, such as {@code @IntRange}.
    *
@@ -228,8 +275,9 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
       // Refinement by a comparison, as in `if (x == y)` or `if (a.length == n)`, takes the GLB
       // of an expression's annotation and an annotation for the values or lengths that the
       // comparison permits.  If the two are incomparable, the GLB contains the strings, lengths,
-      // or values that both permit when one is @StringVal or both are array-length or integer
-      // annotations; otherwise, the GLB is bottom.
+      // or values that both permit when one is @StringVal, when both are array-length or integer
+      // annotations, or when one is @DoubleVal and the other is an integer annotation; otherwise,
+      // the GLB is bottom.
       if (AnnotationUtils.areSameByName(a1, ValueAnnotatedTypeFactory.STRINGVAL_NAME)) {
         return glbOfStringVal(a1, a2);
       } else if (AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.STRINGVAL_NAME)) {
@@ -244,6 +292,11 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
       AnnotationMirror integersGlb = glbOfIntegers(a1, a2);
       if (integersGlb != null) {
         return integersGlb;
+      }
+
+      AnnotationMirror integersAndDoublesGlb = glbOfIntegersAndDoubles(a1, a2);
+      if (integersAndDoublesGlb != null) {
+        return integersAndDoublesGlb;
       }
 
       // Simply return BOTTOMVAL in other cases. Refine this if we discover use cases

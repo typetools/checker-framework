@@ -35,34 +35,7 @@ for that too (see `rhsMayRelocateTarget()`).  New method
 assignment's right-hand side, or the write that the assignment performs, might
 change the location that its target denotes, as in `n.next = (n = o)`.
 
-Renamed `CFAbstractTransfer.splitAssignments()` to `nodesWithValueOf()`.  Its
-result omits each node that a store can hold a value for, or that is a unary or
-binary operation that does not contain `Unknown`, and that might have a
-different value by the time the enclosing comparison completes, such as
-`n.next` in `n.next == (n = o)`, so the result can be empty.
-Whether a write to an array element or field can change a node's value is
-judged by `CFAbstractAnalysis.canAlias()`, which is not conservative when an
-interface type is involved, so the result might retain a node whose value
-changes through such an alias.  The result may contain other nodes whose
-values might change, such as `x + (x = 1)`, whose expression contains
-`Unknown`; a caller must not assume that every node in the
-result is safe to re-evaluate, and must still check whether it can use the
-expression for each node.  A value-preserving widening conversion is looked
-through, so the result can contain its operand rather than the conversion; the
-result omits the operand if it might have a different value by the time the
-comparison completes, as `i` might in `(long) i == (i = 0)`.
-`splitAssignments()` is
-deprecated and final; a subclass
-that overrides it to change comparison refinement must override
-`nodesWithValueOf()` instead, and a subclass that overrides it for another
-purpose must define its own method.
-`insertValueForNodesWithValueOf()` and
-`hasRefinableSide()` (which the default `strengthenAnnotationOfEqualTo()`
-uses) do not call `nodesWithValueOf()`, so they ignore such an override; a
-subclass that needs its override to affect refinements must also override
-`strengthenAnnotationOfEqualTo()` and any other method that calls
-`insertValueForNodesWithValueOf()`, and insert values for the nodes that its
-`nodesWithValueOf()` returns.
+Renamed `CFAbstractTransfer.splitAssignments()` to `nodesWithValueOf()`.
 
 New method `CFAbstractTransfer.nodesWithValueOfWhenAssignmentCompletes()` is
 like `nodesWithValueOf()`, but for a fact that holds when an enclosing
@@ -115,13 +88,9 @@ before it checks membership in the result.  New method
 `CFAbstractTransfer.withoutValuePreservingWidening()` returns a node without
 the value-preserving widening conversions that wrap it.
 
-New method `TreeUtils.isVariableTypeInferred()` returns true if a
-variable's type is not written in source code.  On JDK 22 and later,
-`AnnotatedTypeMirror.getExplicitAnnotations()` can return annotations that are
-not written in source code for such a variable, so a check that uses
-`getExplicitAnnotations()` to find the type annotations written on a variable
-declaration should skip such a variable.  Such a variable can still have
-declaration annotations written in source code, such as `@A var x = 1;`.
+New method `TreeUtils.isVariableTypeInferred()` returns true if a variable's
+type is not written in source code.  Such a variable can still have declaration
+annotations written in source code, such as `@A var x = 1;`.
 
 `CFAbstractTransfer.createTransferResult()` now merges the input's then-store
 and else-store:  the result's then-store and else-store are both their least
@@ -183,6 +152,11 @@ type pattern never matches, such as null.
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
 returns true for a pattern variable nested in a record pattern.
+
+`QualifierPolymorphism.resolve(AnnotatedExecutableType, AnnotatedExecutableType)`
+takes an additional first argument, the member reference.
+
+Removed `AnnotatedTypes.expandVarargsParametersFromTypes()`.
 
 Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
 `isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
