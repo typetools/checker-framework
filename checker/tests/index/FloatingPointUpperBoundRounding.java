@@ -315,18 +315,101 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  static void requireBound(int[] a, @LTLengthOf("#1") double x) {}
+
   // The `float` overload of Math.min rounds `n`, which might make it greater than its bound.  If
-  // `n`
-  // is 67108870 and `a.length` is 67108871, then `Math.min(n, 67108872.0f)` is 67108872.0f.
+  // `n` is 67108870 and `a.length` is 67108871, then `Math.min(n, 67108872.0f)` is 67108872.0f.
+  // The call is an argument, rather than the right-hand side of an assignment, so that the test
+  // checks the type of the call itself.
   void mathMinFloatOverload(int[] a, @LTLengthOf("#1") int n) {
-    double d = Math.min(n, 67108872.0f);
-    // :: error: (assignment)
-    @LTLengthOf("a") double e = d;
+    // :: error: (argument)
+    requireBound(a, Math.min(n, 67108872.0f));
   }
 
   // The `double` overload of Math.min does not round an `int`.
   void mathMinDoubleOverload(int[] a, @LTLengthOf("#1") int n, double x) {
+    requireBound(a, Math.min(n, x));
     @LTLengthOf("a") double e = Math.min(n, x);
+  }
+
+  @LTLengthOf("#1") float boundedFloat(int[] a, @LTLengthOf("#1") float f) {
+    return f;
+  }
+
+  // The declared bound of the result of `boundedFloat` holds for the returned `float`, so it holds
+  // after the result is widened to `double`.
+  void declaredFloatResult(int[] a, @LTLengthOf("#1") float f, int i) {
+    double d = boundedFloat(a, f);
+    @LTLengthOf("a") double copy = d;
+    double e;
+    if (boundedFloat(a, f) > (e = i)) {
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  @PolyUpperBound float polyFloat(@PolyUpperBound float f) {
+    return f;
+  }
+
+  // The call converts `n` to `float`, which might round it up, but the result has the type of `n`.
+  void polymorphicFloatResult(int[] a, @LTLengthOf("#1") int n, int i) {
+    double d = polyFloat(n);
+    // :: error: (assignment)
+    @LTLengthOf("a") double copy = d;
+    double e;
+    if (polyFloat(n) > (e = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // The inner conditional expression, of type `float`, rounds `n`, though its type is the type of
+  // `n`.  If `n` is 67108870 and `i` and `a.length` are 67108871, then with both flags true, the
+  // comparison is true, but `copy` is not less than `a.length`.
+  void nestedConditionalRounds(
+      int[] a,
+      @LTLengthOf("#1") int n,
+      @LTLengthOf("#1") float boundedF,
+      @LTLengthOf("#1") double boundedD,
+      boolean outer,
+      boolean inner,
+      int i) {
+    double copy;
+    if ((outer ? (inner ? n : boundedF) : boundedD) >= (copy = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") double checked = copy;
+    }
+    if ((outer ? (inner ? n : boundedF) : boundedD) > (copy = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+    if ((outer ? (float) n : boundedD) > (copy = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+    double d = outer ? (float) n : boundedD;
+    // :: error: (assignment)
+    @LTLengthOf("a") double e = d;
+  }
+
+  // No arm of the conditional expression is rounded, so its bound holds for its value.
+  void nestedConditionalDoesNotRound(
+      int[] a,
+      @LTLengthOf("#1") int n,
+      @LTLengthOf("#1") float boundedF,
+      @LTLengthOf("#1") double boundedD,
+      boolean outer,
+      boolean inner,
+      int i) {
+    double copy;
+    if ((outer ? (inner ? boundedD : n) : boundedF) >= (copy = i)) {
+      @LTLengthOf("a") double checked = copy;
+    }
+    if ((outer ? (inner ? boundedD : n) : boundedF) > (copy = i)) {
+      @LTLengthOf("a") int j = i;
+    }
+    double d = outer ? (inner ? boundedD : n) : boundedF;
+    @LTLengthOf("a") double e = d;
   }
 
   // The declared bound of the `float` parameter `limit` holds for its value.  Rounding `i` to a
