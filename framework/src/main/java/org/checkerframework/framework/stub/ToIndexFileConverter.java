@@ -3015,12 +3015,38 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       // A class file is in a directory, as `file:/dir/p/C.class` for the location `file:/dir/`, or
       // in a JAR file, as `jar:file:/lib.jar!/p/C.class` for the location `file:/lib.jar`.
+      String jarPrefix = "jar:" + locationString + "!/";
       if (!resourceString.equals(directory + path)
-          && !resourceString.equals("jar:" + locationString + "!/" + path)) {
+          && !(resourceString.startsWith(jarPrefix)
+              && isJarEntryOf(resourceString.substring(jarPrefix.length()), path))) {
         return null;
       }
     }
     return resource.openStream();
+  }
+
+  /**
+   * Returns true if the given entry of a JAR file is the class file at the given path: either the
+   * path itself or, in a multi-release JAR file, a versioned entry for it, such as {@code
+   * META-INF/versions/9/p/C.class} for {@code p/C.class}. The class loader selects the versioned
+   * entry, if any, that the running JVM uses.
+   *
+   * @param entry the name of an entry of a JAR file
+   * @param path the path of a class file, such as {@code p/C.class}
+   * @return true if {@code entry} is the class file at {@code path}
+   */
+  private static boolean isJarEntryOf(String entry, String path) {
+    if (entry.equals(path)) {
+      return true;
+    }
+    String versionsPrefix = "META-INF/versions/";
+    if (!entry.startsWith(versionsPrefix)
+        || !entry.endsWith("/" + path)
+        || entry.length() <= versionsPrefix.length() + path.length() + 1) {
+      return false;
+    }
+    String version = entry.substring(versionsPrefix.length(), entry.length() - path.length() - 1);
+    return !version.isEmpty() && version.chars().allMatch(ch -> ch >= '0' && ch <= '9');
   }
 
   /**
