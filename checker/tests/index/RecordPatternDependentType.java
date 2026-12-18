@@ -11,6 +11,7 @@
 // pattern.
 
 import org.checkerframework.checker.index.qual.IndexFor;
+import org.checkerframework.checker.index.qual.LTLengthOf;
 
 public class RecordPatternDependentType {
 
@@ -51,6 +52,30 @@ public class RecordPatternDependentType {
   int arrayOfRecord(ArrayAndIndex r) {
     if (r instanceof ArrayAndIndex(var a, var i)) {
       return r.arr[i];
+    }
+    return 0;
+  }
+
+  static final int[] STATIC = new int[10];
+
+  // `i` may equal STATIC.length.
+  record TwoArrays(
+      int[] arr,
+      @LTLengthOf(
+              value = {"this.arr", "RecordPatternDependentType.STATIC"},
+              offset = {"0", "-1"})
+          int i) {}
+
+  TwoArrays getTwoArrays() {
+    throw new Error();
+  }
+
+  int unstableReceiver() {
+    // getTwoArrays() is not deterministic, so "this.arr" cannot be adapted.  Dropping it alone
+    // would pair STATIC with offset "0" rather than "-1".
+    if (getTwoArrays() instanceof TwoArrays(var a, var i)) {
+      // :: error: [array.access.unsafe.high]
+      return STATIC[i];
     }
     return 0;
   }
