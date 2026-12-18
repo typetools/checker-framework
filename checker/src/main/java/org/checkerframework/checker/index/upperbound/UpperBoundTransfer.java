@@ -857,13 +857,6 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * expression that equals a {@code @PolyUpperBound} expression would not be polymorphic. The
    * Constant Value Checker retains the exact value.
    *
-   * <p>Likewise, if the qualifier that the store has is polymorphic and {@code qual} is a {@link
-   * LessThanLengthOf}, as {@link UBQualifier#combineFacts} returns for a polymorphic qualifier and
-   * a {@link LessThanLengthOf}, then this method replaces the polymorphic qualifier by {@code
-   * qual}. Otherwise, the store would keep the polymorphic qualifier, because the two are
-   * incomparable, and the fact that {@code expr} is less than the length of a sequence would be
-   * lost.
-   *
    * @param store a store, which this method side-effects
    * @param expr an expression whose qualifier to set
    * @param qual the refined qualifier of {@code expr}
@@ -874,10 +867,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         && CFAbstractStore.canInsertJavaExpression(expr)) {
       UBQualifier oldQual =
           getUBQualifier(analysis.getTypeFactory().getQualifierHierarchy(), store.getValue(expr));
-      if (!oldQual.isSubtype(qual)
-          && (oldQual.isLiteral() || (oldQual.isPoly() && qual.isLessThanLengthQualifier()))) {
-        // The Upper Bound store holds annotations only in the Upper Bound hierarchy, so
-        // replacing the value loses no facts from other hierarchies.
+      if (oldQual.isLiteral() && !oldQual.isSubtype(qual)) {
         store.replaceValue(expr, anno);
         return;
       }

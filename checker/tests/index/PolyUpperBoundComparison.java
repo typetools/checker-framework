@@ -93,4 +93,14 @@ public class PolyUpperBoundComparison {
     // :: error: [array.access.unsafe.high]
     a[w] = 0;
   }
+
+  // Refinement of a @PolyUpperBound value on one branch must not make it @UpperBoundUnknown after
+  // the branches merge.
+  @PolyUpperBound int refineThenReturn(int[] a, @IndexFor("#1") int y, @NonNegative @PolyUpperBound int p) {
+    if (p == y) {
+      a[y] = 0;
+    }
+    int z = p;
+    return z;
+  }
 }
