@@ -936,9 +936,9 @@ public class QualifierDefaults {
           }
           case LOCAL_VARIABLE -> {
             if (scope != null
+                && isTopLevelType
                 && (scope.getKind() == ElementKind.LOCAL_VARIABLE
-                    || scope.getKind() == ElementKind.BINDING_VARIABLE)
-                && isTopLevelType) {
+                    || scope.getKind() == ElementKind.BINDING_VARIABLE)) {
               // TODO: how do we determine that we are in a cast or instanceof type?
               addAnnotation(t, qual);
             }

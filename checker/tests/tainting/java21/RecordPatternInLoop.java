@@ -111,6 +111,8 @@ public class RecordPatternInLoop {
       if (new Pair<>(x, u) instanceof Pair(var first, var second)) {
         // :: error: [assignment]
         @Untainted String y = first;
+        // The second type argument is @Untainted in every iteration.
+        @Untainted String z = second;
       }
       x = t;
     }

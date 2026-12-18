@@ -23,6 +23,7 @@ import org.checkerframework.framework.type.AnnotatedTypeFactory.BinaryArgTypes;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedPrimitiveType;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
@@ -93,6 +94,15 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
       // the array.
       for (ExpressionTree init : arrayTree.getInitializers()) {
         AnnotatedTypeMirror initType = atypeFactory.getAnnotatedType(init);
+        // Apply the boxing or unboxing conversion that converts the initializer to the component
+        // type, as in `new Integer[] {anInt}`.  Each conversion might change the annotations.
+        if (initType.getKind().isPrimitive() && !componentTM.getKind().isPrimitive()) {
+          initType = atypeFactory.getBoxedType((AnnotatedPrimitiveType) initType);
+        } else if (componentTM.getKind().isPrimitive()
+            && TypesUtils.isUnboxable(
+                initType.getUnderlyingType(), atypeFactory.getProcessingEnv().getTypeUtils())) {
+          initType = atypeFactory.applyUnboxing(initType);
+        }
         // initType might be a typeVariable, so use effectiveAnnotations.
         AnnotationMirrorSet annos = initType.getAnnotations();
 

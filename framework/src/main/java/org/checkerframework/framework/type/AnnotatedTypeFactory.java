@@ -78,6 +78,7 @@ import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import javax.tools.Diagnostic;
@@ -3480,10 +3481,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns the annotated boxed type of the given primitive type. The returned type has only the
-   * annotations on the given type.
+   * Returns the annotated boxed type of the given primitive type. In each hierarchy in which {@link
+   * #getBoxedAnnotations} computes an annotation from the primary annotations of the given type,
+   * the returned type has that annotation. In each other hierarchy, the returned type has the
+   * annotation, if any, that the declaration of the boxed class gives it.
    *
-   * <p>Subclasses can safely override this method to override this behavior.
+   * <p>Subclasses should override {@link #getBoxedAnnotations} rather than this method.
    *
    * @param type the primitive type
    * @return the boxed declared type of the passed primitive type
@@ -3491,15 +3494,42 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   public AnnotatedDeclaredType getBoxedType(AnnotatedPrimitiveType type) {
     TypeElement typeElt = types.boxedClass(type.getUnderlyingType());
     AnnotatedDeclaredType dt = fromElement(typeElt).asUse();
-    dt.addAnnotations(type.getPrimaryAnnotations());
+    // In each hierarchy, an annotation that `getBoxedAnnotations` returns replaces the annotation
+    // that `fromElement` gave the boxed type.
+    AnnotationMirrorSet declaredAnnos = new AnnotationMirrorSet(dt.getPrimaryAnnotations());
+    dt.clearPrimaryAnnotations();
+    dt.addAnnotations(getBoxedAnnotations(type.getPrimaryAnnotations(), type.getKind()));
+    dt.addMissingAnnotations(declaredAnnos);
     return dt;
+  }
+
+  /**
+   * Returns annotations for the boxed primitive type of {@code primitiveKind}, for a boxing
+   * conversion (JLS 5.1.7). The implementation copies or adapts them from {@code annos}. For
+   * example, for boxing an {@code int}, the Interning Checker returns {@code @UnknownInterned},
+   * because a boxed {@code Integer} need not be interned.
+   *
+   * <p>In the {@code AnnotatedTypeFactory} implementation, the result is {@code annos}.
+   *
+   * <p>An override must not side-effect {@code annos}, which might be unmodifiable or might be
+   * owned by an abstract value. To return different annotations, copy {@code annos} first.
+   *
+   * @param annos annotations to box, from a primitive of type {@code primitiveKind}; this method
+   *     does not side-effect {@code annos}
+   * @param primitiveKind a primitive type to box, such as {@code int}
+   * @return result of converting {@code annos} from {@code primitiveKind} to its boxed primitive,
+   *     such as {@code Integer}
+   */
+  public AnnotationMirrorSet getBoxedAnnotations(
+      AnnotationMirrorSet annos, TypeKind primitiveKind) {
+    return annos;
   }
 
   /**
    * Returns a primitive type: either the argument, or the result of unboxing it (which might affect
    * its annotations).
    *
-   * <p>Subclasses should override {@link #getUnboxedType} rather than this method.
+   * <p>Subclasses should override {@link #getUnboxedAnnotations} rather than this method.
    *
    * @param type a type: a primitive, or a type to which unboxing conversion applies (see {@link
    *     TypesUtils#boxedPrimitiveForUnboxing})
@@ -3530,8 +3560,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * Returns the annotated primitive type of the given declared type if it is a boxed declared type.
    * Otherwise, it throws an <i>IllegalArgumentException</i>.
    *
-   * <p>In the {@code AnnotatedTypeFactory} implementation, the returned type has the same primary
-   * annotations as the given type. Subclasses can override this behavior.
+   * <p>In each hierarchy in which {@link #getUnboxedAnnotations} computes an annotation from the
+   * primary annotations of the given type, the returned type has that annotation. In each other
+   * hierarchy, the returned type has the annotation, if any, of the declared return type of the
+   * unboxing method, such as {@code Integer.intValue()}.
+   *
+   * <p>Subclasses should override {@link #getUnboxedAnnotations} rather than this method.
    *
    * @param type the declared type
    * @return the unboxed primitive type
@@ -3542,8 +3576,57 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     PrimitiveType primitiveType = types.unboxedType(type.getUnderlyingType());
     AnnotatedPrimitiveType pt =
         (AnnotatedPrimitiveType) AnnotatedTypeMirror.createType(primitiveType, this, false);
-    pt.addAnnotations(type.getPrimaryAnnotations());
+    pt.addAnnotations(getUnboxedAnnotations(type.getPrimaryAnnotations(), primitiveType.getKind()));
+    if (pt.getPrimaryAnnotations().size() < qualHierarchy.getTopAnnotations().size()) {
+      // `getUnboxedAnnotations` omitted some hierarchy.
+      ExecutableElement unboxingMethod =
+          getUnboxingMethod((TypeElement) type.getUnderlyingType().asElement(), primitiveType);
+      if (unboxingMethod != null) {
+        pt.addMissingAnnotations(
+            getAnnotatedType(unboxingMethod).getReturnType().getPrimaryAnnotations());
+      }
+    }
     return pt;
+  }
+
+  /**
+   * Returns the unboxing method of the given boxed primitive class, such as {@code
+   * Integer.intValue()}, or null if it has none.
+   *
+   * @param boxedClass a boxed primitive class, such as {@code Integer}
+   * @param primitiveType the primitive type that {@code boxedClass} unboxes to, such as {@code int}
+   * @return the unboxing method of {@code boxedClass}, or null if it has none
+   */
+  private static @Nullable ExecutableElement getUnboxingMethod(
+      TypeElement boxedClass, PrimitiveType primitiveType) {
+    String methodName = primitiveType + "Value";
+    for (ExecutableElement method : ElementFilter.methodsIn(boxedClass.getEnclosedElements())) {
+      if (method.getParameters().isEmpty() && method.getSimpleName().contentEquals(methodName)) {
+        return method;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns annotations for the primitive type {@code primitiveKind}, for an unboxing conversion
+   * (JLS 5.1.8). The implementation copies or adapts them from {@code annos}. For example, the
+   * Interning Checker returns {@code @Interned}, because every primitive value is interned.
+   *
+   * <p>In the {@code AnnotatedTypeFactory} implementation, the result is {@code annos}.
+   *
+   * <p>An override must not side-effect {@code annos}, which might be unmodifiable or might be
+   * owned by an abstract value. To return different annotations, copy {@code annos} first.
+   *
+   * @param annos annotations to unbox, from a boxed primitive such as {@code Integer}; this method
+   *     does not side-effect {@code annos}
+   * @param primitiveKind the primitive type that the boxed primitive unboxes to, such as {@code
+   *     int}
+   * @return result of converting {@code annos} from the boxed primitive to {@code primitiveKind}
+   */
+  public AnnotationMirrorSet getUnboxedAnnotations(
+      AnnotationMirrorSet annos, TypeKind primitiveKind) {
+    return annos;
   }
 
   /**
@@ -5812,7 +5895,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   private RecordPatternTypeInference.Result inferRecordPatternType(TreePath path) {
     Tree recordPattern = path.getLeaf();
-    AnnotatedTypeMirror matchedType = getTypeMatchedAgainstPattern(path);
+    AnnotatedTypeMirror matchedType = recordPatternMatchedType(getTypeMatchedAgainstPattern(path));
     if (shouldCache && recordPatternTypeInferenceCache != null) {
       RecordPatternTypeInference.Result cached = recordPatternTypeInferenceCache.get(recordPattern);
       if (cached != null && isSameTypeAndAnnotations(cached.matchedType(), matchedType)) {
@@ -5828,6 +5911,22 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       recordPatternTypeInferenceCache.put(recordPattern, result);
     }
     return result;
+  }
+
+  /**
+   * Returns the type of the values of {@code matchedType} that a record pattern can match. The
+   * record pattern invokes the accessors of the record class on such a value, so the result
+   * determines how the accessors' polymorphic qualifiers are resolved.
+   *
+   * <p>This implementation returns {@code matchedType} itself. A subclass overrides this method if
+   * a record pattern rejects some values whatever their Java type; for example, a record pattern
+   * does not match null (JLS 14.30.2).
+   *
+   * @param matchedType the type of the values that are matched against a record pattern
+   * @return the type of the values of {@code matchedType} that a record pattern can match
+   */
+  protected AnnotatedTypeMirror recordPatternMatchedType(AnnotatedTypeMirror matchedType) {
+    return matchedType;
   }
 
   /**
