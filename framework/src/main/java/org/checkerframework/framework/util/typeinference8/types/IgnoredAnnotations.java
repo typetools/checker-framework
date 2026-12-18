@@ -192,9 +192,7 @@ final class IgnoredAnnotations {
       Set<AnnotatedTypeMirror> covariantSup =
           supATM instanceof AnnotatedDeclaredType supDT
               ? covariantTypeArguments(
-                  supDT,
-                  atypeFactory.getTypeHierarchy(),
-                  arrayComponentsAreCovariant(atypeFactory))
+                  supDT, atypeFactory.getTypeHierarchy(), arrayComponentsAreCovariant(atypeFactory))
               : Collections.emptySet();
       replaceIgnoredWithCorresponding(
           subATM,
@@ -3100,13 +3098,7 @@ final class IgnoredAnnotations {
         // If the type argument `arg1` must be contained in `pattern2`, then `pattern2` must
         // contain it, and vice versa.
         return wildcardOccurrencesMatch(
-            (WildcardType) pattern2,
-            arg1,
-            into.converse(),
-            args2,
-            test,
-            visitedWildcards,
-            types);
+            (WildcardType) pattern2, arg1, into.converse(), args2, test, visitedWildcards, types);
       }
       return occurrencesMatch(pattern2, arg1, args2, test, visitedWildcards, types);
     }
