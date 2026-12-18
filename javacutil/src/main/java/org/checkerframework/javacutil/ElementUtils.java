@@ -1017,9 +1017,11 @@ public final class ElementUtils {
    * <p>This method considers only non-private methods that have no formal parameters. Therefore, it
    * is incomplete but not unsound. A non-null result that is accessible from the call site is
    * always a method that compile-time resolution may choose, but the result is null for some legal
-   * calls: a call to a private method (legal within the top-level class that declares the method)
-   * and a call that invokes a variable-arity method such as {@code methodName(Object...)}. Thus, a
-   * null result does not imply that the call is illegal.
+   * calls: a call to a private method (legal within the top-level class that declares the method),
+   * a call that invokes a variable-arity method such as {@code methodName(Object...)}, and a call
+   * whose receiver is not of a declared type, an intersection type, a union type, or a type variable
+   * whose upper bound is one of those. For example, the result is null for {@code a.clone()} where
+   * {@code a} is an array. Thus, a null result does not imply that the call is illegal.
    *
    * <p>If {@code receiverType} inherits several abstract methods with the same signature, none of
    * which overrides another, then JLS 15.12.2.5 permits choosing any of those that have the most
@@ -1046,8 +1048,9 @@ public final class ElementUtils {
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
    * @param env the processing environment
-   * @return the method that the call invokes, or null if {@code receiverType} has no such method or
-   *     the call invokes a private or variable-arity method
+   * @return the method that the call invokes, or null if {@code receiverType} has no such method,
+   *     the call invokes a private or variable-arity method, or {@code receiverType} is an array
+   *     type or another kind of type that this method does not support
    * @see #resolveNoArgumentCallDeclarations
    */
   public static @Nullable ExecutableElement resolveNoArgumentCall(
