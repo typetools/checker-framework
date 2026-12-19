@@ -2069,6 +2069,37 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A superclass that is on the classpath but whose superinterface is not is present, not absent,
+   * so a search for an inherited member type does not skip it. The stub class {@code C} extends the
+   * classpath class {@code Bad}, which implements the interface {@code Missing}, and implements the
+   * stub interface {@code I}, which declares {@code Target}. {@code Missing} is not on the
+   * classpath, so {@code Bad} cannot be loaded, and the converter cannot tell whether {@code Bad}
+   * inherits a {@code Target} too. It must not resolve {@code Target} to {@code I.Target}. As a
+   * control, when the superclass is the loadable class {@code Good}, the converter does resolve
+   * {@code Target} to {@code I.Target}.
+   */
+  @Test
+  public void testInheritedMemberTypeSearchStopsAtSuperclassWithMissingSupertype()
+      throws Exception {
+    String pkg = "org.checkerframework.framework.stub.missingsupersuper";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "interface Missing {} class Good {} class Bad implements Missing {}",
+          "Good",
+          "Bad");
+      assertMethod(convert(inheritedMemberTypeStub(pkg + ".Good")), "C", "m(Lq/I$Target;)V");
+      String jaif = convert(inheritedMemberTypeStub(pkg + ".Bad"));
+      assertNoMethod(jaif, "C", "m(Lq/I$Target;)V");
+      assertMethod(jaif, "C", "m(LTarget;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * Returns a stub file in which a class {@code C} extends the given superclass and implements an
    * interface {@code I} that declares a member type {@code Target}, and in which a method of {@code
    * C} uses the simple name {@code Target}.

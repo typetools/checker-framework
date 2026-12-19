@@ -2796,8 +2796,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param supertype a supertype in an {@code extends} or {@code implements} clause
    * @return a {@link TypeDeclaration} if the stub file declares the supertype, a {@link Class} if
    *     it is on the classpath, {@link UndeterminedMemberType#INSTANCE} if the type that the name
-   *     denotes cannot be determined because a class that its resolution reaches cannot be read, or
-   *     null if it is not found
+   *     denotes cannot be determined because a class that its resolution reaches cannot be read or
+   *     because the class that it denotes is on the classpath but a class that it depends on is not
+   *     found or is incompatible with it, or null if it is not found
    */
   private @Nullable Object resolveSupertype(ClassOrInterfaceType supertype) {
     @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameWithScope
@@ -2825,7 +2826,20 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (stubDecl != null) {
       return stubDecl;
     }
-    return loadClass(binaryName);
+    try {
+      return Class.forName(binaryName, false, ToIndexFileConverter.class.getClassLoader());
+    } catch (ClassNotFoundException | SecurityException e) {
+      // The supertype is absent, or the class loader refuses to load it, as for `loadClass`.
+      return null;
+    } catch (NoClassDefFoundError | IncompatibleClassChangeError e) {
+      // The supertype is on the classpath, but a class that it depends on, such as one of its own
+      // supertypes, is not found or is incompatible with it.  Unlike `loadClass`, do not treat the
+      // supertype as absent:  it might declare or inherit the member type that the search seeks,
+      // so a member type of a later supertype or of an outer scope might not be the one that the
+      // name denotes.  A ClassFormatError, which means that the supertype's class file cannot be
+      // read, propagates, as it does from `loadClass`.
+      return UndeterminedMemberType.INSTANCE;
+    }
   }
 
   /**
