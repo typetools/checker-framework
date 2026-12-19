@@ -32,6 +32,10 @@ Each has a getter method of the same name.  The former four-argument
 constructor has been removed.  New method `CaseNode.getGuardSideEffectNodes()`
 returns the nodes of the case's guard that might have a side effect.
 
+A default that a type system registers for an element through
+`QualifierDefaults.addElementDefault()` takes precedence over a
+`@DefaultQualifier` annotation on that same element.
+
 New method `TreeUtils.isVariableTypeInferred()` returns true if a
 variable's type is not written in source code.  On JDK 22 and later,
 `AnnotatedTypeMirror.getExplicitAnnotations()` can return annotations that are
@@ -107,9 +111,11 @@ is the value of the switch temporary variable, reconciled with the current value
 of the selector expression if code with side effects, such as a guard, might
 have invalidated it; it is null if it is unknown.  If the CFG unboxes the
 selector expression, then the value comes from the original reference, not from
-the switch temporary variable, which holds the unboxed primitive.  Their
-qualifiers can differ:  for example, every `int` is `@Interned`, but an
-`Integer` need not be.
+the switch temporary variable, which holds the unboxed primitive.  The value is
+narrowed by the earlier cases that did not match, but its qualifiers can differ
+from the temporary variable's:  for example, every `int` is `@Interned`, but an
+`Integer` need not be.  So an override should not assume that the value has the
+qualifiers of the switch temporary variable.
 
 `QualifierPolymorphism.resolve(AnnotatedExecutableType, AnnotatedExecutableType)`
 takes an additional first argument, the member reference.
