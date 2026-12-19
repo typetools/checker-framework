@@ -3,6 +3,7 @@
 // that is an inner class of a collection inherits `@SideEffectsOnly("this")` from
 // `Iterator.remove()`, and it modifies the collection.
 
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.NoSuchElementException;
 import org.checkerframework.dataflow.qual.SideEffectFree;
@@ -273,6 +274,64 @@ public class EnclosingInstanceSeonly {
     QualifiedSuper(EnclosingInstanceSeonly owner, EnclosingInstanceSeonly other) {
       // :: error: (purity.incorrect.sideeffectsonly)
       other.super("");
+    }
+  }
+
+  // A local class that is declared in an instance method has an enclosing instance, which existed
+  // before a call to the local class's constructor.
+  void declareLocalClass() {
+    class Local {
+      @SideEffectsOnly("this")
+      void grow() {
+        EnclosingInstanceSeonly.this.size++;
+      }
+
+      @SideEffectsOnly("this")
+      Local() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        grow();
+        // :: error: (purity.incorrect.sideeffectsonly)
+        this.grow();
+      }
+    }
+  }
+
+  // A local class that is declared in a static method has no enclosing instance.
+  static void declareLocalClassInStaticMethod() {
+    class StaticLocal {
+      int count;
+
+      @SideEffectsOnly("this")
+      void grow() {
+        count++;
+      }
+
+      @SideEffectsOnly("this")
+      StaticLocal() {
+        grow();
+        this.grow();
+      }
+    }
+  }
+
+  // The implicit call to `iterator()` may modify the enclosing instance, as an explicit call may.
+  class Bag implements Iterable<Object> {
+    @Override
+    @SideEffectsOnly("this")
+    public Iterator<Object> iterator() {
+      EnclosingInstanceSeonly.this.size++;
+      return Collections.<Object>emptyList().iterator();
+    }
+
+    @SideEffectsOnly("this")
+    Bag() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      for (Object o : this) {}
+    }
+
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    Bag(int i) {
+      for (Object o : this) {}
     }
   }
 }
