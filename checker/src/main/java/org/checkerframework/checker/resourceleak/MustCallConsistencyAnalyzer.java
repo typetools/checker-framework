@@ -2337,7 +2337,9 @@ public class MustCallConsistencyAnalyzer {
 
     Node receiver = lhsFan.getReceiver();
     // The class whose `this` the receiver denotes, or null if the receiver is not a (possibly
-    // qualified) `this` or `super`.
+    // qualified) `this` or `super`.  An unqualified `super` denotes the innermost enclosing object,
+    // as does an explicit unqualified `this`.  An implicit `this` can denote an enclosing object;
+    // its type says which.
     TypeElement receiverThisClass = thisClassOfReceiver(receiver, assignmentPath);
     if (isUnderConstruction(receiverThisClass, assignmentPath)) {
       // Constructors always create must-call obligations, so there is no need for them to
