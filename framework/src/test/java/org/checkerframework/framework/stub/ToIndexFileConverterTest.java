@@ -2053,10 +2053,8 @@ public class ToIndexFileConverterTest {
    * for an inherited member type does not skip it. The stub class {@code C} extends the classpath
    * class {@code Bad} and implements the stub interface {@code I}, which declares {@code Target}.
    * The converter cannot tell whether {@code Bad} declares a {@code Target} too, so it must not
-   * resolve {@code Target} to {@code I.Target}. Instead, the converter throws a {@link
-   * ClassFormatError} that reports that it cannot read {@code Bad}. As a control, when the
-   * superclass is the readable class {@code Good}, the converter does resolve {@code Target} to
-   * {@code I.Target}.
+   * resolve {@code Target} to {@code I.Target}. As a control, when the superclass is the readable
+   * class {@code Good}, the converter does resolve {@code Target} to {@code I.Target}.
    */
   @Test
   public void testInheritedMemberTypeSearchStopsAtTooNewSuperclass() throws Exception {
@@ -2066,8 +2064,52 @@ public class ToIndexFileConverterTest {
       writeClassFiles(packageDir, pkg, "class Good {} class Bad {}", "Good", "Bad");
       makeClassFileVersionUnsupported(packageDir.resolve("Bad.class"));
       assertMethod(convert(inheritedMemberTypeStub(pkg + ".Good")), "C", "m(Lq/I$Target;)V");
-      Assert.assertThrows(
-          ClassFormatError.class, () -> convert(inheritedMemberTypeStub(pkg + ".Bad")));
+      String jaif;
+      try {
+        jaif = convert(inheritedMemberTypeStub(pkg + ".Bad"));
+      } catch (ClassFormatError e) {
+        // Reporting that `Bad` cannot be read is acceptable.
+        return;
+      }
+      assertNoMethod(jaif, "C", "m(Lq/I$Target;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A malformed class file whose binary name is a guess does not abort the conversion. The stub
+   * class {@code C} inherits the classpath member type {@code Holder.Owner}, which declares no
+   * member type {@code Bad}, so the binary name of {@code Owner.Bad}, the superclass of the stub
+   * class {@code C.D}, is a guess: {@code Holder$Owner$Bad}. That is the binary name of an
+   * unrelated top-level class whose class file is too new for this JVM. The converter cannot tell
+   * what {@code Owner.Bad} declares, so it does not resolve {@code Target} to {@code I.Target}.
+   */
+  @Test
+  public void testInheritedMemberTypeSearchWithTooNewGuessedSuperclass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.toonewguessedsuperclass";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Holder { public static class Owner {} } class Holder$Owner$Bad {}",
+          "Holder",
+          "Holder$Owner",
+          "Holder$Owner$Bad");
+      makeClassFileVersionUnsupported(packageDir.resolve("Holder$Owner$Bad.class"));
+      String jaif =
+          convert(
+              "package q;",
+              "class C extends " + pkg + ".Holder {",
+              "  class D extends Owner.Bad implements I {",
+              "    void m(Target x) {}",
+              "  }",
+              "}",
+              "interface I {",
+              "  class Target {}",
+              "}");
+      assertNoMethod(jaif, "C$D", "m(Lq/I$Target;)V");
     } finally {
       deleteRecursively(packageDir);
     }

@@ -2935,7 +2935,17 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       return stubDecl;
     }
-    return loadClass(binaryName);
+    try {
+      return loadClass(binaryName);
+    } catch (ClassFormatError e) {
+      // The class file of the class with that binary name cannot be read, such as because its
+      // version is too new for this JVM.  The binary name might be a guess, after an identifier
+      // that names no member type, and the class an unrelated top-level class whose name contains
+      // `$`; or the class might be the supertype, whose member types and supertypes are unknown.
+      // Either way, do not abort the conversion; whether the supertype declares or inherits a
+      // given member type cannot be determined.
+      return UndeterminedMemberType.INSTANCE;
+    }
   }
 
   /**
