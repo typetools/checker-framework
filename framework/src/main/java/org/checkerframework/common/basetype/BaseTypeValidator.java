@@ -8,6 +8,7 @@ import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.IntersectionTypeTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.Tree;
@@ -644,11 +645,12 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    * Returns the parameterized type tree or member select tree that {@code tree} contains as its
    * declared type, or null if there is none. This method looks through a variable declaration to
    * its type, a method declaration to its return type, a type cast to its type, an annotated type
-   * to its underlying type, an array type to its component type, and an unqualified class instance
-   * creation to the type that it instantiates. For example, for the variable declaration {@code
-   * List<String> @Nullable [] a}, this method returns {@code List<String>}; for the type cast
-   * {@code (Outer<String>.Inner) o} and for {@code new Outer<String>.Inner()}, it returns {@code
-   * Outer<String>.Inner}.
+   * to its underlying type, an array type to its component type, an unqualified class instance
+   * creation to the type that it instantiates, and an array creation to its element type. For
+   * example, for the variable declaration {@code List<String> @Nullable [] a}, this method returns
+   * {@code List<String>}; for the type cast {@code (Outer<String>.Inner) o} and for {@code new
+   * Outer<String>.Inner()}, it returns {@code Outer<String>.Inner}; and for the array creation
+   * {@code new Outer<?>.Inner[0]}, it returns {@code Outer<?>.Inner}.
    *
    * @param tree a tree
    * @return the parameterized type tree or member select tree within {@code tree}, or null if there
@@ -673,8 +675,13 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
           // In `outer.new Inner()`, the receiver `outer` is an expression, not a written type.
           && newClassTree.getEnclosingExpression() == null) {
         typeTree = newClassTree.getIdentifier();
+      } else if (typeTree instanceof NewArrayTree newArrayTree) {
+        // The element type is null for an array initializer that does not write a type, as is
+        // `{a, b}` in `Object[] arr = {a, b};`.
+        typeTree = newArrayTree.getType();
       } else {
-        // `typeTree` is null, as for the return type of a constructor, or some other tree.
+        // `typeTree` is null, as for the return type of a constructor or for an array initializer
+        // that does not write a type, or `typeTree` is some other tree.
         return null;
       }
     }
