@@ -812,6 +812,96 @@ public class PurityFunctionalMethodRef {
     UnannotatedObjectMaker g = PurityFunctionalMethodRef::castConditionalCall;
   }
 
+  static int mode;
+
+  /** Returns f or null through a switch expression; no result of the switch calls f. */
+  @SideEffectFree
+  static Object switchReturn(Function<String, Integer> f) {
+    return switch (mode) {
+      case 0 -> f;
+      case 1 -> (Object) f;
+      default -> {
+        yield enabled ? f : null;
+      }
+    };
+  }
+
+  /** Calls f in a yielded result of a switch expression. */
+  @SideEffectFree
+  static Object switchYieldCall(Function<String, Integer> f) {
+    return switch (mode) {
+      case 0 -> f;
+      default -> {
+        yield f.apply("");
+      }
+    };
+  }
+
+  /** Calls f in the selector of a switch expression. */
+  @SideEffectFree
+  static Object switchSelectorCall(Function<String, Integer> f) {
+    return switch (f.apply("")) {
+      case 0 -> f;
+      default -> null;
+    };
+  }
+
+  /** Calls f in a statement of a switch expression's case, before the case yields f. */
+  @SideEffectFree
+  static Object switchStatementCall(Function<String, Integer> f) {
+    return switch (mode) {
+      default -> {
+        int i = f.apply("");
+        yield f;
+      }
+    };
+  }
+
+  void switchesOfParameter() {
+    UnannotatedObjectMaker a = PurityFunctionalMethodRef::switchReturn;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedObjectMaker b = PurityFunctionalMethodRef::switchYieldCall;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedObjectMaker c = PurityFunctionalMethodRef::switchSelectorCall;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedObjectMaker d = PurityFunctionalMethodRef::switchStatementCall;
+  }
+
+  /** Calls hashCode, not apply, on a conditional expression whose result might be f. */
+  @SideEffectFree
+  static Object conditionalReceiver(Function<String, Integer> f) {
+    return (enabled ? f : null).hashCode();
+  }
+
+  /** Refers to hashCode, not apply, of a conditional expression whose result might be f. */
+  @SideEffectFree
+  static Object conditionalQualifier(Function<String, Integer> f) {
+    IntSupplier s = (enabled ? f : null)::hashCode;
+    return s;
+  }
+
+  /** Calls apply on a conditional expression whose result might be f. */
+  @SideEffectFree
+  static Object conditionalReceiverApply(Function<String, Integer> f) {
+    // :: error: [purity.call]
+    return (enabled ? f : f).apply("");
+  }
+
+  /** Calls hashCode on a receiver whose condition calls f. */
+  @SideEffectFree
+  static Object conditionalReceiverCallInCondition(Function<String, Integer> f) {
+    return (f.apply("") == 0 ? f : null).hashCode();
+  }
+
+  void receiversOfParameter() {
+    UnannotatedObjectMaker a = PurityFunctionalMethodRef::conditionalReceiver;
+    UnannotatedObjectMaker b = PurityFunctionalMethodRef::conditionalQualifier;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedObjectMaker c = PurityFunctionalMethodRef::conditionalReceiverApply;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedObjectMaker d = PurityFunctionalMethodRef::conditionalReceiverCallInCondition;
+  }
+
   /** Returns a lambda whose expression body is f; neither the lambda nor its body calls f. */
   @SideEffectFree
   static Supplier<Function<String, Integer>> deferExpression(Function<String, Integer> f) {

@@ -226,9 +226,15 @@ a \<@SideEffectsOnly> method).  The requirement is the same for every
 functional-interface parameter, and it applies even if the method's body never
 calls that parameter's functional method.  Only a parameter whose declared
 type is a functional interface, or a type variable whose upper bound is one,
-is checked:  the method can assume nothing about an argument to a parameter
-whose type is a type variable with no functional-interface upper bound, nor
-about the elements of a varargs array.  How the argument is checked depends on its form.
+is checked.  The purity annotation imposes no requirement on an argument to a
+parameter whose type is a type variable with no functional-interface upper
+bound, nor on the elements of a varargs array, so the method cannot assume
+the purity that it promises for them.  A call to such an argument still has
+the purity that the annotations on the methods of the argument's declared
+type (or upper bound) guarantee:  for example, if a parameter's type is
+\<T extends PureImpl>, where \<PureImpl> is a class whose \<apply> method is
+\<@SideEffectFree>, then a call to the parameter's \<apply> is
+side-effect-free.  How the argument is checked depends on its form.
 Parentheses around the argument are ignored, and so is a cast of a lambda, a
 method reference, a conditional expression, or a switch expression, because
 such a cast does not change the code that the argument denotes.
@@ -331,8 +337,10 @@ it, return it (including as the body of an expression lambda, as in
 \<() -> f>), compare it with \<==> or \<!=>, concatenate it to a string,
 test its type with a plain \<instanceof> such as \<f instanceof Serializable>,
 cast it, or call a method other than the functional method on it.  Each of
-these uses can be a result of a conditional expression, possibly cast, as in
-\<return enabled ? f : null;> or \<return (Object) (enabled ? f : null);>.  A type
+these uses can be a result of a conditional expression or of a switch
+expression, possibly cast, as in \<return enabled ? f : null;>,
+\<return (Object) (enabled ? f : null);>, or
+\<(enabled ? f : null).hashCode()>.  A type
 test with a pattern, such as \<f instanceof Serializable s>, is a use that
 relies on the assumption, because the pattern gives the parameter another
 name through which the functional method can be called.  The

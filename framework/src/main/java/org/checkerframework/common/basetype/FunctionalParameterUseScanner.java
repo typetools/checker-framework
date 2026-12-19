@@ -11,16 +11,20 @@ import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.ReturnTree;
+import com.sun.source.tree.SwitchExpressionTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreeScanner;
-import java.util.Objects;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.VariableElement;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.util.PurityChecker;
+import org.checkerframework.javacutil.SwitchExpressionScanner.FunctionalSwitchExpressionScanner;
 import org.checkerframework.javacutil.TreeUtils;
 
 /**
@@ -60,9 +64,24 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
     this.env = env;
   }
 
+  /**
+   * The result expressions of switch expressions whose values {@link #scanUnlessParameter} treats
+   * as used only as references. When {@link #scan} reaches one of them, it scans the result
+   * expression with {@link #scanUnlessParameter}.
+   */
+  private final Set<ExpressionTree> referenceOnlyResults =
+      Collections.newSetFromMap(new IdentityHashMap<>());
+
   @Override
   public Void scan(@Nullable Tree tree, Void p) {
-    return found ? null : super.scan(tree, p);
+    if (found) {
+      return null;
+    }
+    if (tree instanceof ExpressionTree expression && referenceOnlyResults.remove(expression)) {
+      scanUnlessParameter(expression);
+      return null;
+    }
+    return super.scan(tree, p);
   }
 
   /**
@@ -70,13 +89,16 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
    * {@link #parameter} itself. Such a context, such as the expression of a return statement, does
    * not call the functional method of {@link #parameter}.
    *
-   * <p>If {@code tree} is a conditional expression, possibly in parentheses or casts, then its
-   * condition is scanned, and each of its result expressions is treated in the same way as {@code
-   * tree}: the value of the conditional expression is one of them, and no cast calls the functional
-   * method of {@link #parameter}, so the context uses it only as a reference too. For example,
-   * neither {@code return enabled ? f : null;} nor {@code return (Object) (enabled ? f : null);}
-   * calls {@code f}. This method does not distinguish reference casts from primitive casts, because
-   * distinguishing them requires type information that an unattributed body lacks.
+   * <p>If {@code tree} is a conditional expression or a switch expression, possibly in parentheses
+   * or casts, then each of its result expressions is treated in the same way as {@code tree}, and
+   * the rest of it, such as the condition, the selector, and the other code of each case, is
+   * scanned as usual. The value of the conditional or switch expression is one of its result
+   * expressions, and no cast calls the functional method of {@link #parameter}, so the context uses
+   * it only as a reference too. For example, none of {@code return enabled ? f : null;}, {@code
+   * return (Object) (enabled ? f : null);}, and {@code return switch (mode) { case 0 -> f; default
+   * -> { yield null; } };} calls {@code f}, but {@code yield f.apply("");} does. This method does
+   * not distinguish reference casts from primitive casts, because distinguishing them requires type
+   * information that an unattributed body lacks.
    *
    * <p>The body might not have been attributed yet; see {@link #visitIdentifier}. In such a body,
    * {@code tree} is treated as {@link #parameter} if it is an identifier with the same name,
@@ -90,13 +112,27 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
     if (tree == null) {
       return;
     }
-    if (TreeUtils.withoutParensOrCasts(tree) instanceof ConditionalExpressionTree conditional) {
+    ExpressionTree withoutCasts = TreeUtils.withoutParensOrCasts(tree);
+    if (withoutCasts instanceof ConditionalExpressionTree conditional) {
       scan(conditional.getCondition(), null);
       scanUnlessParameter(conditional.getTrueExpression());
       scanUnlessParameter(conditional.getFalseExpression());
       return;
     }
-    if (TreeUtils.withoutParensOrCasts(tree) instanceof IdentifierTree identifier) {
+    if (withoutCasts instanceof SwitchExpressionTree switchExpression) {
+      // Mark the result expressions, then scan the whole switch expression.  When `scan` reaches a
+      // marked result expression, it calls this method on it.
+      new FunctionalSwitchExpressionScanner<Void, Void>(
+              (ExpressionTree result, Void unused) -> {
+                referenceOnlyResults.add(result);
+                return null;
+              },
+              (r1, r2) -> null)
+          .scanSwitchExpression(switchExpression, null);
+      scan(switchExpression, null);
+      return;
+    }
+    if (withoutCasts instanceof IdentifierTree identifier) {
       Element elt = TreeUtils.elementFromTree(identifier);
       if (elt == null
           ? identifier.getName().contentEquals(parameter.getSimpleName())
@@ -105,25 +141,6 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
       }
     }
     scan(tree, null);
-  }
-
-  /**
-   * Returns true if {@code tree} is a use of {@link #parameter}, possibly in parentheses or casts.
-   * A cast of a functional-interface parameter is a reference cast, which yields the same object
-   * and does not call its functional method.
-   *
-   * <p>Unlike {@link #scanUnlessParameter}, this method does not treat an identifier that has no
-   * element as {@link #parameter}. It is used for the receiver of a method invocation or method
-   * reference, whose referenced method also has no element in a body that has not been attributed,
-   * so such a receiver is conservatively treated as relying on the purity of the argument.
-   *
-   * @param tree an expression, or null
-   * @return true if {@code tree} is a use of {@link #parameter}
-   */
-  private boolean isParameter(@Nullable ExpressionTree tree) {
-    return tree != null
-        && TreeUtils.withoutParensOrCasts(tree) instanceof IdentifierTree identifier
-        && Objects.equals(parameter, TreeUtils.elementFromTree(identifier));
   }
 
   /**
@@ -221,12 +238,24 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
     return super.visitInstanceOf(tree, p);
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>A call to a method other than {@link #parameterFunction} and its overrides, such as {@code
+   * f.hashCode()}, does not run the functional method of its receiver, so the receiver is treated
+   * like the expression of a return statement: {@code (enabled ? f : null).hashCode()} does not
+   * use {@code f}. The rest of the receiver, such as the condition, and the arguments are scanned
+   * as usual.
+   *
+   * <p>In a body that has not been attributed, the invoked method is not known, so the whole
+   * invocation is scanned as usual. Then a receiver that has the name of {@link #parameter} is
+   * conservatively treated as relying on the purity of the argument.
+   */
   @Override
   public Void visitMethodInvocation(MethodInvocationTree tree, Void p) {
     if (tree.getMethodSelect() instanceof MemberSelectTree select
-        && isParameter(select.getExpression())
-        && !PurityChecker.isSameOrOverrides(
-            TreeUtils.elementFromUse(tree), parameterFunction, env)) {
+        && isOtherThanParameterFunction(tree)) {
+      scanUnlessParameter(select.getExpression());
       scan(tree.getTypeArguments(), p);
       scan(tree.getArguments(), p);
       return null;
@@ -237,20 +266,35 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
   /**
    * {@inheritDoc}
    *
-   * <p>A method reference whose qualifier is {@link #parameter}, such as {@code f::hashCode}, is
-   * treated like a call of the referenced method on the parameter: it relies on the purity of the
-   * argument only if the referenced method is {@link #parameterFunction} or overrides it, as for
-   * {@code f::get}. Only for such a method reference does the checker assume the purity that the
-   * caller guarantees; see {@code PurityChecker.functionalParameterCallPurity}.
+   * <p>A method reference is treated like a call of the referenced method on its qualifier. If the
+   * referenced method is not {@link #parameterFunction} or an override of it, as for {@code
+   * f::hashCode} or {@code (enabled ? f : null)::hashCode}, then the qualifier is treated like the
+   * expression of a return statement. A method reference such as {@code f::get}, whose referenced
+   * method is {@link #parameterFunction} or overrides it, relies on the purity of the argument.
+   * Only for such a method reference does the checker assume the purity that the caller
+   * guarantees; see {@code PurityChecker.functionalParameterCallPurity}.
    */
   @Override
   public Void visitMemberReference(MemberReferenceTree tree, Void p) {
-    if (isParameter(tree.getQualifierExpression())
-        && !PurityChecker.isSameOrOverrides(
-            TreeUtils.elementFromUse(tree), parameterFunction, env)) {
+    if (isOtherThanParameterFunction(tree)) {
+      scanUnlessParameter(tree.getQualifierExpression());
       scan(tree.getTypeArguments(), p);
       return null;
     }
     return super.visitMemberReference(tree, p);
+  }
+
+  /**
+   * Returns true if the method that {@code tree} invokes or refers to is known, and it is neither
+   * {@link #parameterFunction} nor an override of it. Returns false in a body that has not been
+   * attributed, where the method is not known.
+   *
+   * @param tree a method invocation or a method reference
+   * @return true if {@code tree}'s method is known not to be {@link #parameterFunction} or an
+   *     override of it
+   */
+  private boolean isOtherThanParameterFunction(ExpressionTree tree) {
+    return TreeUtils.elementFromTree((Tree) tree) instanceof ExecutableElement method
+        && !PurityChecker.isSameOrOverrides(method, parameterFunction, env);
   }
 }

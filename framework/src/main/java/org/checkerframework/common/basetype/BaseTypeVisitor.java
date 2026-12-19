@@ -4293,7 +4293,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
 
     List<CallableDeclaration> result = new ArrayList<>();
+    // The declarations in `result`, for fast membership tests.
+    Set<ExecutableElement> declarationsInResult = new HashSet<>();
     result.add(new CallableDeclaration(functionalMethod, targetType));
+    declarationsInResult.add(functionalMethod);
     TypeElement functionalInterface = (TypeElement) targetType.asElement();
     // Use the functional interface's declared type, whose type arguments are its own type
     // variables, so that a wildcard in the type of `tree` does not matter.
@@ -4307,7 +4310,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       for (ExecutableElement method : ElementFilter.methodsIn(supertype.getEnclosedElements())) {
         if (!method.equals(functionalMethod)
             && isOverrideEquivalent(
-                method, interfaceType, functionalMethod, functionalMethodType)) {
+                method, interfaceType, functionalMethod, functionalMethodType)
+            && declarationsInResult.add(method)) {
           result.add(new CallableDeclaration(method, targetType));
         }
       }
@@ -4334,8 +4338,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           }
           for (ExecutableElement method :
               ElementFilter.methodsIn(supertype.getEnclosedElements())) {
-            if (result.stream().noneMatch(callable -> callable.declaration().equals(method))
+            if (!declarationsInResult.contains(method)
                 && isOverrideEquivalent(method, bound, functionalMethod, targetMethodType)) {
+              declarationsInResult.add(method);
               result.add(new CallableDeclaration(method, bound));
             }
           }
