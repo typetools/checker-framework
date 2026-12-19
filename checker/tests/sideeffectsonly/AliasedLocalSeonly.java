@@ -414,4 +414,30 @@ public class AliasedLocalSeonly {
       alias.bumpEnclosing();
     }
   }
+
+  class ClosesEnclosing implements AutoCloseable {
+    @Override
+    @SideEffectsOnly("this")
+    public void close() {
+      AliasedLocalSeonly.this.counter++;
+    }
+
+    // The implicit call to `close()` on an alias of the object under construction may modify the
+    // enclosing instance, as an explicit call may.
+    @SideEffectsOnly("this")
+    ClosesEnclosing() {
+      ClosesEnclosing alias = this;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      try (alias) {}
+      // :: error: (purity.incorrect.sideeffectsonly)
+      alias.close();
+    }
+
+    @SideEffectsOnly("AliasedLocalSeonly.this")
+    ClosesEnclosing(int i) {
+      ClosesEnclosing alias = this;
+      try (alias) {}
+      alias.close();
+    }
+  }
 }

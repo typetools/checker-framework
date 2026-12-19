@@ -1100,6 +1100,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (modifiesNothing(invokedElem)) {
       return;
     }
+    if (receiver != null) {
+      // As at an explicit call, as in `Inner alias = this; try (alias) {}` in a constructor.
+      receiver = resolveObjectUnderConstruction(receiver);
+    }
     AnnotatedTypeFactory atypeFactory = checker.getTypeFactory();
     // The callee might inherit its `@SideEffectsOnly` annotation rather than declare it, and
     // `@SideEffectsOnly` is not inherited as an annotation, so `getDeclAnnotation` would not find
