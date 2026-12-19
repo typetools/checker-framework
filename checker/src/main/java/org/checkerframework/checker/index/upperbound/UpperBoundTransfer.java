@@ -352,6 +352,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * {@code long} might not hold for it. Looks through widening and narrowing conversions, casts,
    * and the arms of a conditional expression. For example, returns true for {@code l}, {@code
    * (double) l}, and {@code b ? l : d} for a {@code long} {@code l} and a {@code double} {@code d}.
+   * Returns false for {@code (int) l}, whose {@code int} value converts to {@code double} exactly.
    *
    * @param value a value of type {@code double}
    * @return true if {@code value} might be a {@code long} value rounded to {@code double}
@@ -373,8 +374,18 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       } else {
         return false;
       }
-      if (TypeKindUtils.primitiveOrBoxedToTypeKind(operand.getType()) == TypeKind.LONG) {
-        return true;
+      TypeKind operandKind = TypeKindUtils.primitiveOrBoxedToTypeKind(operand.getType());
+      if (operandKind == TypeKind.LONG) {
+        // Only a conversion of the `long` to a floating-point type might round it.  A conversion
+        // to an integral type, as in `(@LTLengthOf("a") int) l`, yields an integral value whose
+        // conversion to `double` is exact.
+        TypeKind nodeKind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
+        return nodeKind != null && TypeKindUtils.isFloatingPoint(nodeKind);
+      }
+      if (operandKind != null && !TypeKindUtils.isFloatingPoint(operandKind)) {
+        // The operand is a `byte`, `short`, `char`, or `int`, which converts to `double` exactly.
+        // Conversions inside it, such as from a `long` to `int`, do not round to `double`.
+        return false;
       }
       node = operand;
     }
