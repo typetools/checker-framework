@@ -61,6 +61,32 @@ public class TryWithResourcesMergedThrows {
     }
   }
 
+  interface ThrowsTypeParameter<E extends Exception> extends AutoCloseable {
+    @Override
+    void close() throws E;
+  }
+
+  // close() has one declaration, whose throws clause is the receiver's type argument, so close()
+  // throws no checked exception.
+  void typeParameterThrows(ThrowsTypeParameter<RuntimeException> t) {
+    @Nullable Object o = null;
+    try (ThrowsTypeParameter<RuntimeException> r = t) {
+    } catch (RuntimeException e) {
+    } catch (Exception e) {
+      // This is dead code, because close() throws no checked exception.
+      o.toString();
+    }
+  }
+
+  void typeParameterThrowsIOException(ThrowsTypeParameter<IOException> t) {
+    @Nullable Object o = null;
+    try (ThrowsTypeParameter<IOException> r = t) {
+    } catch (IOException e) {
+      // :: error: [dereference.of.nullable]
+      o.toString();
+    }
+  }
+
   abstract static class Terminates {
     @TerminatesExecution
     public abstract void close();
