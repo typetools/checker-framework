@@ -221,13 +221,28 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       new HashMap<>();
 
   /**
-   * Binary names that the converter constructed by appending identifiers to the binary name of a
-   * member type that cannot be loaded. The member types of such a type cannot be determined, so a
-   * class with such a binary name, if there is one, might not be the type that the name denotes; it
-   * might be an unrelated top-level class whose name contains {@code $}. Such a binary name serves
-   * in a descriptor, but {@link #getTargets} does not load the class that has it.
+   * Binary names that the converter constructed, during the current resolution of a name, by
+   * appending identifiers to the binary name of a member type that cannot be loaded. The member
+   * types of such a type cannot be determined, so a class with such a binary name, if there is one,
+   * might not be the type that the name denotes; it might be an unrelated top-level class whose
+   * name contains {@code $}. Such a binary name serves in a descriptor, but {@link #getTargets}
+   * does not load the class that has it, and {@link #resolveSupertype} does not use that class as a
+   * supertype.
+   *
+   * <p>{@link #getTargets} and {@link #resolveSupertype} replace this set before each resolution,
+   * so that a guess that an earlier resolution made does not affect a later one that finds a type
+   * with the same binary name exactly. {@link #resolve} records the guesses of each result that it
+   * caches, in {@link #resolveCacheUnconfirmed}, and adds them here when it reuses that result.
    */
-  private final Set<@BinaryName String> unconfirmedBinaryNames = new HashSet<>();
+  private Set<@BinaryName String> unconfirmedBinaryNames = new HashSet<>();
+
+  /**
+   * The guesses that each result in {@link #resolveCache} was computed from, as recorded in {@link
+   * #unconfirmedBinaryNames}. A result that was computed from no guess has no entry.
+   */
+  private final IdentityHashMap<
+          CompilationUnit, Map<@FullyQualifiedName String, Set<@BinaryName String>>>
+      resolveCacheUnconfirmed = new IdentityHashMap<>();
 
   /**
    * A cache for {@link #resolve}. Maps a compilation unit of the stub file, and a class name as
@@ -1022,6 +1037,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // A type parameter is not an annotation interface.
       return null;
     }
+    // Record the guesses that this resolution makes, but not those of earlier resolutions:  an
+    // earlier guess does not make an exact result of this resolution with the same spelling a
+    // guess.
+    unconfirmedBinaryNames = new HashSet<>();
     String binaryName = classBinaryName(expr, declaration, name, identifiers);
     if (binaryName == null) {
       return null;
@@ -1719,6 +1738,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       if (inheritanceVisited != null) {
         inheritanceVisited.add(cached.visited());
       }
+      Map<@FullyQualifiedName String, Set<@BinaryName String>> cachedUnconfirmed =
+          resolveCacheUnconfirmed.get(cu);
+      Set<@BinaryName String> guesses =
+          cachedUnconfirmed == null ? null : cachedUnconfirmed.get(className);
+      if (guesses != null) {
+        unconfirmedBinaryNames.addAll(guesses);
+      }
       return cached.value();
     }
     // Cyclic inheritance can cut a search for an inherited member type short, so cache only a
@@ -1733,15 +1759,25 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     Set<Visited> visited = Collections.newSetFromMap(new IdentityHashMap<>());
     inheritanceVisited = visited;
     Visited node = null;
+    // Record the guesses that this resolution makes, so that a reuse of its result can supply them.
+    Set<@BinaryName String> outerUnconfirmed = unconfirmedBinaryNames;
+    unconfirmedBinaryNames = new HashSet<>();
     try {
       // An undetermined result propagates as an exception, so the cache omits it.
       String result = resolveUncachedOrThrow(className, cu);
       node = Visited.of(null, visited);
       if (!inheritanceCycleCut) {
         cache.put(className, new Cached<>(result, node));
+        if (!unconfirmedBinaryNames.isEmpty()) {
+          resolveCacheUnconfirmed
+              .computeIfAbsent(cu, cu2 -> new HashMap<>())
+              .put(className, unconfirmedBinaryNames);
+        }
       }
       return result;
     } finally {
+      outerUnconfirmed.addAll(unconfirmedBinaryNames);
+      unconfirmedBinaryNames = outerUnconfirmed;
       inheritanceCycleCut |= outerSearchCut;
       if (enclosingVisited != null) {
         enclosingVisited.add(node != null ? node : Visited.of(null, visited));
@@ -1866,16 +1902,21 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       // Interpret the later identifiers as member types only if the first identifier names a
       // top-level type of the current package.  Otherwise, a name such as `p.Foo` could denote a
-      // top-level class `p$Foo` whose name contains `$`.
+      // top-level class `p$Foo` whose name contains `$`.  Each later identifier names a member
+      // type, declared or inherited, of the type that the preceding identifiers name.  Replacing
+      // each `.` by `$` could yield an unrelated top-level class whose name contains `$`, or the
+      // wrong binary name of an inherited member type.
       int firstDot = className.indexOf('.');
       @SuppressWarnings("signature") // a top-level type in a package
       @ClassGetName String firstName =
           cuPkgName + "." + (firstDot < 0 ? className : className.substring(0, firstDot));
-      if (firstDot < 0 || loadClass(firstName) != null) {
-        @SuppressWarnings("signature") // a type in a package, followed by its member types
-        @BinaryName String binaryName = cuPkgName + "." + className.replace('.', '$');
-        if (loadClass(binaryName) != null) {
-          return binaryName;
+      Class<?> topLevel = loadClass(firstName);
+      if (topLevel != null) {
+        // If an identifier names no member type, then fall through, so that an import on demand
+        // can supply the name.
+        String member = classMemberBinaryName(topLevel, identifiers(className), 1, cu, false);
+        if (member != null) {
+          return member;
         }
       }
     }
@@ -3667,14 +3708,30 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // declaration, which no compilation unit contains.
       return typeDecl;
     }
+    // Record the guesses that this resolution makes, but not those of earlier or enclosing
+    // resolutions, as `getTargets` does.  This resolution's guesses do not concern an enclosing
+    // resolution either.
+    Set<@BinaryName String> outerUnconfirmed = unconfirmedBinaryNames;
+    unconfirmedBinaryNames = new HashSet<>();
     String binaryName;
+    boolean unconfirmed;
     try {
       binaryName = classBinaryNameOrThrow(supertype, declaration, typeName, identifiers);
+      unconfirmed = binaryName != null && unconfirmedBinaryNames.contains(binaryName);
     } catch (UndeterminedNameException e) {
       return UndeterminedMemberType.INSTANCE;
+    } finally {
+      unconfirmedBinaryNames = outerUnconfirmed;
     }
     if (binaryName == null) {
       return null;
+    }
+    if (unconfirmed) {
+      // The binary name is a guess that follows a member type that cannot be loaded.  A type with
+      // that binary name, if there is one, might be an unrelated top-level class whose name
+      // contains `$`, so it must not serve as the supertype.  The type that the name denotes might
+      // declare or inherit any member type.
+      return UndeterminedMemberType.INSTANCE;
     }
     TypeDeclaration<?> stubDecl = stubDeclarationOfBinaryName(supertype, binaryName);
     // A stub declaration of the class that the name denotes takes precedence over the class.  A
@@ -3695,15 +3752,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       return stubDecl;
     }
-    Class<?> result = loadClass(binaryName);
-    if (result == null && unloadableMemberTypeNames.contains(binaryName)) {
+    if (unloadableMemberTypeNames.contains(binaryName)) {
       // The name denotes a member type that a classpath class declares but that cannot be loaded,
       // such as one that an import on demand makes available.  Its member types and supertypes
       // cannot be read, so it might declare or inherit any member type.  It is not an absent
-      // supertype, which a search could skip.
+      // supertype, which a search could skip.  Test this before loading the class, which throws
+      // if its class file cannot be read.
       return UndeterminedMemberType.INSTANCE;
     }
-    return result;
+    return loadClass(binaryName);
   }
 
   /**

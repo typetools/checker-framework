@@ -2419,6 +2419,8 @@ public class ToIndexFileConverterTest {
         // Reporting that `Bad` cannot be read is acceptable.
         return;
       }
+      // The conversion keeps the method, with `Target` unresolved.
+      assertMethod(jaif, "C", "m(LTarget;)V");
       assertNoMethod(jaif, "C", "m(Lq/I$Target;)V");
     } finally {
       deleteRecursively(packageDir);
