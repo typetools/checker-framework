@@ -28,6 +28,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiPredicate;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
@@ -268,6 +269,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     Set<VariableElement> freshOrNullLocals = freshLocals(localAssignments);
     freshOrNullLocals.addAll(nullOnlyLocals);
     this.freshLocals = freshOrNullLocals;
+    Set<VariableElement> primitiveArrayLocals =
+        localsAssignedOnly(localAssignments, DisallowedSideEffects::isNewPrimitiveArrayOrNull);
 
     // The targets are classified only after `freshLocals` is computed, because a value that is a
     // fresh local variable is an object that the code being checked created.
@@ -289,8 +292,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           assignment.unqualifiedThisIsOwn(),
           constructorBeingChecked == null ? null : constructorBeingChecked.getEnclosingElement(),
           freshLocals)) {
+        // A local variable whose static type is `Object` might always hold an array of primitives,
+        // as `scratch` does after `Object scratch = new int[1];`.
         if (isPrimitiveArray(target.getType())
-            || isPrimitiveArray(TreeUtils.typeOf(TreeUtils.withoutParensOrReferenceCasts(value)))) {
+            || isPrimitiveArray(TreeUtils.typeOf(TreeUtils.withoutParensOrReferenceCasts(value)))
+            || isNewPrimitiveArrayOrNull(value, primitiveArrayLocals)) {
           newPrimitiveArrayAssignmentTargets.add(target);
         } else {
           newAssignmentTargets.add(target);
@@ -1570,7 +1576,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * Returns true if {@code access1} and {@code access2} might denote the same array slot.
    *
-   * <p>Two array accesses whose indexes are different integer constants, such as {@code a[0]} and
+   * <p>Two array accesses whose indexes are different integral literals, such as {@code a[0]} and
    * {@code b[1]}, denote different slots, even if {@code a} and {@code b} are the same array.
    *
    * <p>Two array accesses denote different slots if no array can hold elements of both of their
@@ -1582,14 +1588,35 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @return true if {@code access1} and {@code access2} might denote the same array slot
    */
   private boolean mightBeSameArraySlot(ArrayAccess access1, ArrayAccess access2) {
-    if (access1.getIndex() instanceof ValueLiteral index1
-        && access2.getIndex() instanceof ValueLiteral index2
-        && index1.getValue() instanceof Integer value1
-        && index2.getValue() instanceof Integer value2
-        && !value1.equals(value2)) {
+    Long index1 = integralLiteralValue(access1.getIndex());
+    Long index2 = integralLiteralValue(access2.getIndex());
+    if (index1 != null && index2 != null && !index1.equals(index2)) {
       return false;
     }
     return mightBeElementsOfSameArray(access1.getType(), access2.getType());
+  }
+
+  /**
+   * Returns the value of the given expression, if it is an integral literal.
+   *
+   * @param expr an expression
+   * @return the value of {@code expr} if it is an integral literal, otherwise null
+   */
+  private static @Nullable Long integralLiteralValue(JavaExpression expr) {
+    if (!(expr instanceof ValueLiteral literal)) {
+      return null;
+    }
+    Object value = literal.getValue();
+    if (value instanceof Integer
+        || value instanceof Long
+        || value instanceof Short
+        || value instanceof Byte) {
+      return ((Number) value).longValue();
+    } else if (value instanceof Character c) {
+      return (long) c.charValue();
+    } else {
+      return null;
+    }
   }
 
   /**
@@ -2105,6 +2132,58 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @return the local variables that always hold {@code null}
    */
   private static Set<VariableElement> nullOnlyLocals(LocalAssignmentScanner localAssignments) {
+    return localsAssignedOnly(localAssignments, DisallowedSideEffects::isNullOnly);
+  }
+
+  /**
+   * Returns true if the given expression always evaluates to {@code null} or to an array of
+   * primitives, such as {@code int[]}, that the expression itself creates or that is held by one of
+   * the given local variables. That is, the expression is a {@code new} expression for an array of
+   * primitives, the {@code null} literal, or one of the given local variables, possibly within
+   * parentheses and reference casts, or it is a conditional expression of reference type each of
+   * whose branches is such an expression.
+   *
+   * @param tree an expression tree
+   * @param primitiveArrayLocals local variables that always hold {@code null} or an array of
+   *     primitives that the code being checked created
+   * @return true if the given expression always evaluates to {@code null} or to an array of
+   *     primitives that the code being checked created
+   */
+  private static boolean isNewPrimitiveArrayOrNull(
+      ExpressionTree tree, Set<VariableElement> primitiveArrayLocals) {
+    ExpressionTree t = TreeUtils.withoutParensOrReferenceCasts(tree);
+    return switch (t.getKind()) {
+      case NULL_LITERAL -> true;
+      case NEW_ARRAY -> isPrimitiveArray(TreeUtils.typeOf(t));
+      case IDENTIFIER -> {
+        Element element = TreeUtils.elementFromUse((IdentifierTree) t);
+        yield element instanceof VariableElement && primitiveArrayLocals.contains(element);
+      }
+      case CONDITIONAL_EXPRESSION -> {
+        ConditionalExpressionTree conditional = (ConditionalExpressionTree) t;
+        yield !TreeUtils.typeOf(conditional).getKind().isPrimitive()
+            && isNewPrimitiveArrayOrNull(conditional.getTrueExpression(), primitiveArrayLocals)
+            && isNewPrimitiveArrayOrNull(conditional.getFalseExpression(), primitiveArrayLocals);
+      }
+      default -> false;
+    };
+  }
+
+  /**
+   * Returns the local variables that are assigned only values that satisfy {@code isPermitted},
+   * given that the other local variables in the result satisfy it. For example, if {@code
+   * isPermitted} is {@link #isNullOnly}, then after {@code Node x = null; Node y = x;}, both {@code
+   * x} and {@code y} are in the result. A local variable that is {@linkplain
+   * LocalAssignmentScanner#otherwiseAssigned otherwise assigned} is not in the result.
+   *
+   * @param localAssignments the assignments to local variables in the code being checked
+   * @param isPermitted tests an assigned value, given the local variables that are currently in the
+   *     result
+   * @return the local variables that are assigned only values that satisfy {@code isPermitted}
+   */
+  private static Set<VariableElement> localsAssignedOnly(
+      LocalAssignmentScanner localAssignments,
+      BiPredicate<ExpressionTree, Set<VariableElement>> isPermitted) {
     Set<VariableElement> result = new HashSet<>(2);
     for (VariableElement local : localAssignments.assignedValues.keySet()) {
       if (!localAssignments.otherwiseAssigned.contains(local)) {
@@ -2112,9 +2191,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     // Compute a greatest fixed point.  Removing a local variable from the result can make another
-    // local variable that is assigned its value not always `null`.  The result is sound because
-    // Java's definite assignment rules ensure that every local variable that a value mentions has
-    // already been assigned, so by induction over the execution it holds `null`.
+    // local variable that is assigned its value no longer satisfy `isPermitted`.  The result is
+    // sound because Java's definite assignment rules ensure that every local variable that a value
+    // mentions has already been assigned, so by induction over the execution it holds a value that
+    // satisfies `isPermitted`.
     boolean changed = true;
     while (changed) {
       changed =
@@ -2124,7 +2204,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               return true;
             }
             for (ExpressionTree value : values) {
-              if (!isNullOnly(value, result)) {
+              if (!isPermitted.test(value, result)) {
                 return true;
               }
             }
