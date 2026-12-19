@@ -7085,7 +7085,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * runs that code, so a {@code catch} clause that encloses the creation might catch them; see
      * {@link #visitNewClass}.
      */
-    private final Map<TypeElement, List<ExpressionTree>> creationThrows = new HashMap<>(1);
+    private final Map<TypeElement, List<ThrownAlternative>> creationThrows = new HashMap<>(1);
 
     /**
      * The local variables that each named local class that is declared in the code being checked
@@ -7768,9 +7768,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               ? classElt
               : TreeUtils.elementFromDeclaration(node.getClassBody());
       if (createdClass != null) {
-        List<ExpressionTree> thrown = creationThrows.get(createdClass);
+        List<ThrownAlternative> thrown = creationThrows.get(createdClass);
         if (thrown != null) {
-          for (ExpressionTree alternative : thrown) {
+          for (ThrownAlternative alternative : thrown) {
             linkThrownValue(alternative);
           }
         }
@@ -7790,8 +7790,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * @param classElt the element for {@code node}
      * @return the values that creating an object of the class might throw
      */
-    private List<ExpressionTree> creationThrows(ClassTree node, TypeElement classElt) {
-      List<ExpressionTree> result = new ArrayList<>(0);
+    private List<ThrownAlternative> creationThrows(ClassTree node, TypeElement classElt) {
+      List<ThrownAlternative> result = new ArrayList<>(0);
       TreeScanner<Void, Void> throwCollector =
           new TreeScanner<>() {
             @Override
@@ -7831,7 +7831,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       @Nullable TypeElement superclass = ElementUtils.getSuperClass(classElt);
       if (superclass != null) {
-        List<ExpressionTree> superThrows = creationThrows.get(superclass);
+        List<ThrownAlternative> superThrows = creationThrows.get(superclass);
         if (superThrows != null) {
           result.addAll(superThrows);
         }
