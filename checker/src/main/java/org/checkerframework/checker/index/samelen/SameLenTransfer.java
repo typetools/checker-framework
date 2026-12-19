@@ -26,8 +26,11 @@ import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.expression.ArrayAccess;
+import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.framework.flow.CFAnalysis;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFTransfer;
@@ -146,7 +149,8 @@ public class SameLenTransfer extends CFTransfer {
       AnnotationMirror combinedSameLen =
           atypeFactory.createCombinedSameLen(
               Arrays.asList(targetRec, exprRec), Arrays.asList(UNKNOWN, rightAnnoOrUnknown));
-      combinedSameLen = removeNamesOfOldValue(combinedSameLen, targetRec, exprRec, null, node);
+      combinedSameLen =
+          removeNamesOfOldValue(combinedSameLen, targetRec, exprRec, exprNode, node);
 
       propagateCombinedSameLen(combinedSameLen, node, result.getRegularStore());
     }
@@ -164,23 +168,25 @@ public class SameLenTransfer extends CFTransfer {
    * <ul>
    *   <li>{@code target}, which denotes the new value, unless the assignment might change which
    *       variable it denotes (see {@link #denotesAssignedVariable}).
-   *   <li>{@code source}, the sequence that the right-hand side is or whose length it uses. It is
-   *       kept even if it names the variable that {@code node} assigns, if the assignment does not
-   *       change which variable {@code source} denotes. For example, after {@code h1.arr = new
-   *       int[h2.arr.length]}, {@code h2.arr} denotes either an unchanged array (if {@code h1} and
-   *       {@code h2} differ) or the new array (if they are the same), and both have the same length
-   *       as the new array.
+   *   <li>{@code source}, the sequence that the right-hand side is or whose length it uses. If
+   *       it is a variable access, it is kept even if it names the variable that {@code node}
+   *       assigns, if the assignment does not change which variable {@code source} denotes. For
+   *       example, after {@code h1.arr = new int[h2.arr.length]}, {@code h2.arr} denotes either an
+   *       unchanged array (if {@code h1} and {@code h2} differ) or the new array (if they are the
+   *       same), and both have the same length as the new array. Any other {@code source}, such
+   *       as a method call {@code choose(h.arr)}, is removed if it might name the variable that
+   *       {@code node} assigns, because its value might depend on that variable.
    *   <li>Any other expression, such as one from an annotation. It is removed if it might name the
    *       variable that {@code node} assigns.
    * </ul>
    *
-   * <p>If the right-hand side is an array creation, then also removed is each expression other than
-   * {@code target} that might name a variable that {@code dimension} reassigns: the expression was
-   * evaluated, or the annotation that contains it was computed, before the reassignment. For
-   * example, in {@code out = new int[box.rows[(box = other).index].length]}, where {@code index} is
-   * a static field, {@code dimension} reads {@code box.rows} before it reassigns {@code box}, but
-   * {@code source} is "box.rows[Box.index]", because a Java expression omits the qualifier of a
-   * static field.
+   * <p>Also removed is each expression other than {@code target} that might name a variable that
+   * {@code rhs} reassigns: the expression was evaluated, or the annotation that contains it was
+   * computed, before the reassignment. For example, in {@code out = new
+   * int[box.rows[(box = other).index].length]} or {@code out = box.rows[(box = other).index]},
+   * where {@code index} is a static field, {@code rhs} reads {@code box.rows} before it reassigns
+   * {@code box}, but {@code source} is "box.rows[Box.index]", because a Java expression omits the
+   * qualifier of a static field.
    *
    * <p>A self-assignment such as {@code a = a} does not change the value of {@code a}, so it
    * removes no expression.
@@ -189,8 +195,8 @@ public class SameLenTransfer extends CFTransfer {
    * @param target the left-hand side of {@code node}
    * @param source the right-hand side of {@code node}, or the receiver of the length access in its
    *     dimension, as {@code a} in {@code b = new int[a.length]}
-   * @param dimension the dimension of the array creation that is the right-hand side of {@code
-   *     node}, or null if the right-hand side is not an array creation
+   * @param rhs the right-hand side of {@code node}, or the dimension of the array creation that is
+   *     the right-hand side of {@code node}
    * @param node an assignment
    * @return a copy of {@code sameLenAnno} without the expressions that might not denote the same
    *     sequences after {@code node}
@@ -199,9 +205,9 @@ public class SameLenTransfer extends CFTransfer {
       AnnotationMirror sameLenAnno,
       JavaExpression target,
       JavaExpression source,
-      @Nullable Node dimension,
+      Node rhs,
       AssignmentNode node) {
-    if (dimension == null && isSelfAssignment(target, node.getTarget(), node.getExpression())) {
+    if (isSelfAssignment(target, node.getTarget(), node.getExpression())) {
       return sameLenAnno;
     }
     VariableElement variable = IndexUtil.assignedVariable(target);
@@ -211,16 +217,23 @@ public class SameLenTransfer extends CFTransfer {
         variable == null
             ? expr -> false
             : expr -> dependentTypesHelper.mightName(expr, variable, path);
-    Predicate<String> namesVariableAssignedInDimension =
-        dimension == null
-            ? expr -> false
-            : expr -> dependentTypesHelper.mightNameVariableAssignedIn(expr, dimension);
+    Predicate<String> namesVariableAssignedInRhs =
+        expr -> dependentTypesHelper.mightNameVariableAssignedIn(expr, rhs);
     String targetString = target.toString();
     String sourceString = source.toString();
+    // Only a variable access keeps the length of the sequence that the assignment might replace.  A
+    // method call, for example, might return a sequence of a different length when the assignment
+    // changes its argument.
+    boolean sourceIsVariableAccess =
+        source instanceof LocalVariable
+            || source instanceof FieldAccess
+            || source instanceof ArrayAccess;
     boolean keepSource =
         dependentTypesHelper.isPureThroughout(source)
-            && !IndexUtil.selectorMightName(source, namesVariable)
-            && !namesVariableAssignedInDimension.test(sourceString);
+            && (sourceIsVariableAccess
+                ? !IndexUtil.selectorMightName(source, namesVariable)
+                : !namesVariable.test(sourceString))
+            && !namesVariableAssignedInRhs.test(sourceString);
     List<String> exprs =
         AnnotationUtils.getElementValueArray(
             sameLenAnno, atypeFactory.sameLenValueElement, String.class);
@@ -232,7 +245,7 @@ public class SameLenTransfer extends CFTransfer {
       } else if (keepSource && expr.equals(sourceString)) {
         keep = true;
       } else {
-        keep = !namesVariable.test(expr) && !namesVariableAssignedInDimension.test(expr);
+        keep = !namesVariable.test(expr) && !namesVariableAssignedInRhs.test(expr);
       }
       if (keep) {
         result.add(expr);
@@ -471,7 +484,9 @@ public class SameLenTransfer extends CFTransfer {
    *
    * <ul>
    *   <li>the candidate itself and, for an assignment target, the right-hand side of the
-   *       assignment, as {@code k = 1} in {@code arr[k] = (k = 1)};
+   *       assignment, as {@code k = 1} in {@code arr[k] = (k = 1)}, unless the target denotes a
+   *       fixed variable (see {@link IndexUtil#denotesFixedVariable}), which the assignment writes
+   *       after evaluating its right-hand side, as {@code a} in {@code a = pick(a = other, x)};
    *   <li>for an assignment target, the assignment itself, if it might change which variable the
    *       target denotes, as {@code boxes[holder.arr.length].arr = x} might if {@code holder} is
    *       {@code boxes[0]};
@@ -503,10 +518,24 @@ public class SameLenTransfer extends CFTransfer {
     Node node = value;
     while (node instanceof AssignmentNode assignment) {
       JavaExpression target = JavaExpression.fromNode(assignment.getTarget());
-      if (namesValueAfterward(
-              target, laterNodes, enclosing, assignment.getTarget(), assignment.getExpression())
-          && !IndexUtil.selectorMightName(
-              target, expr -> mightNameVariableAssignedBy(expr, assignment))) {
+      boolean targetNamesValue;
+      if (IndexUtil.denotesFixedVariable(target)) {
+        // The assignment writes `target` after evaluating its right-hand side, so a write to
+        // `target` within the right-hand side does not change what `target` denotes afterward, as
+        // in `(a = pickSecond((a = other).length, x)) == b`.
+        targetNamesValue = namesValueAfterward(target, laterNodes, enclosing);
+      } else {
+        targetNamesValue =
+            namesValueAfterward(
+                    target,
+                    laterNodes,
+                    enclosing,
+                    assignment.getTarget(),
+                    assignment.getExpression())
+                && !IndexUtil.selectorMightName(
+                    target, expr -> mightNameVariableAssignedBy(expr, assignment));
+      }
+      if (targetNamesValue) {
         result.add(target.toString());
       }
       enclosing.add(assignment);

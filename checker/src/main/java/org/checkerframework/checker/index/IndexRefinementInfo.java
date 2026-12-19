@@ -42,6 +42,12 @@ public class IndexRefinementInfo {
    */
   public final @Nullable AnnotationMirror rightAnno;
 
+  /**
+   * True if {@link #leftAnno} or {@link #rightAnno} is the top annotation because the operand's
+   * annotation might name a variable that is reassigned after the annotation was computed.
+   */
+  public final boolean replacedStaleAnno;
+
   /** The then store. */
   public final CFStore thenStore;
 
@@ -73,9 +79,13 @@ public class IndexRefinementInfo {
    * Creates a new IndexRefinementInfo.
    *
    * <p>If an operand's annotation might name a variable that is reassigned after the annotation was
-   * computed, then both {@link #leftAnno} and {@link #rightAnno} are null, so that no refinement is
-   * performed. For example, in {@code i < (n = 5)}, the annotation of {@code i} might name the old
-   * value of {@code n}; refining with it would be unsound. An operand's annotation might have been
+   * computed, then its annotation ({@link #leftAnno} or {@link #rightAnno}) is the top annotation,
+   * so that the refinement uses no fact from it. For example, in {@code i < (n = 5)}, the
+   * annotation of {@code i} might name the old value of {@code n}; refining with it would be
+   * unsound. The annotation of the other operand is still used, if it is not stale itself: in
+   * {@code i < limit(b, a = shorter)}, the annotation of {@code i} might name the old value of
+   * {@code a}, but the annotation of the right operand, which names only {@code b}, still bounds
+   * {@code i}. An operand's annotation might have been
    * computed before a reassignment within the operand itself, or within the other operand, unless
    * the other operand is evaluated first. For example, in {@code n + one(a = b) < a.length}, the
    * annotation of {@code a.length} is computed after {@code a} is reassigned, so it names the new
@@ -104,22 +114,24 @@ public class IndexRefinementInfo {
 
     AnnotationMirrorSet rightAnnos = getAnnotations(analysis, right);
     AnnotationMirrorSet leftAnnos = getAnnotations(analysis, left);
-    if (rightAnnos == null
-        || leftAnnos == null
-        || mightBeStale(analysis, rightAnnos, right, leftAnnos, left, leftIsEvaluatedFirst)) {
+    if (rightAnnos == null || leftAnnos == null) {
       leftAnno = null;
       rightAnno = null;
+      replacedStaleAnno = false;
     } else {
       QualifierHierarchy hierarchy = analysis.getTypeFactory().getQualifierHierarchy();
-      rightAnno = getAnno(rightAnnos, hierarchy);
-      leftAnno = getAnno(leftAnnos, hierarchy);
+      boolean[] stale =
+          mightBeStale(analysis, rightAnnos, right, leftAnnos, left, leftIsEvaluatedFirst);
+      rightAnno = stale[0] ? getTop(hierarchy) : getAnno(rightAnnos, hierarchy);
+      leftAnno = stale[1] ? getTop(hierarchy) : getAnno(leftAnnos, hierarchy);
+      replacedStaleAnno = stale[0] || stale[1];
     }
   }
 
   /**
-   * Returns true if an annotation of an operand might name a variable that is reassigned after the
-   * annotation was computed: a variable that the operand itself reassigns, or that the other
-   * operand reassigns, unless the other operand is evaluated first.
+   * Determines, for each operand, whether an annotation of it might name a variable that is
+   * reassigned after the annotation was computed: a variable that the operand itself reassigns, or
+   * that the other operand reassigns, unless the other operand is evaluated first.
    *
    * @param analysis the analysis
    * @param rightAnnos the annotations of {@code right}
@@ -128,10 +140,10 @@ public class IndexRefinementInfo {
    * @param left the left operand
    * @param leftIsEvaluatedFirst true if {@code left} is evaluated before {@code right}, false if
    *     {@code right} is evaluated before {@code left}, or null to determine that from their trees
-   * @return true if an annotation of an operand might name a variable that is reassigned after the
-   *     annotation was computed
+   * @return a two-element array: whether an annotation of {@code right} might be stale, and whether
+   *     an annotation of {@code left} might be stale
    */
-  private static boolean mightBeStale(
+  private static boolean[] mightBeStale(
       CFAbstractAnalysis<?, ?, ?> analysis,
       AnnotationMirrorSet rightAnnos,
       Node right,
@@ -140,7 +152,7 @@ public class IndexRefinementInfo {
       @Nullable Boolean leftIsEvaluatedFirst) {
     DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
     if (!dependentTypesHelper.hasDependentAnnotations()) {
-      return false;
+      return new boolean[] {false, false};
     }
     boolean leftFirst;
     boolean rightFirst;
@@ -154,8 +166,10 @@ public class IndexRefinementInfo {
     }
     Node[] writtenAfterRight = leftFirst ? new Node[] {right} : new Node[] {right, left};
     Node[] writtenAfterLeft = rightFirst ? new Node[] {left} : new Node[] {left, right};
-    return dependentTypesHelper.mightNameVariableAssignedIn(rightAnnos, writtenAfterRight)
-        || dependentTypesHelper.mightNameVariableAssignedIn(leftAnnos, writtenAfterLeft);
+    return new boolean[] {
+      dependentTypesHelper.mightNameVariableAssignedIn(rightAnnos, writtenAfterRight),
+      dependentTypesHelper.mightNameVariableAssignedIn(leftAnnos, writtenAfterLeft)
+    };
   }
 
   /**
@@ -191,12 +205,22 @@ public class IndexRefinementInfo {
    */
   private static @Nullable AnnotationMirror getAnno(
       AnnotationMirrorSet set, QualifierHierarchy hierarchy) {
+    return hierarchy.findAnnotationInHierarchy(set, getTop(hierarchy));
+  }
+
+  /**
+   * Returns the top annotation of the given hierarchy.
+   *
+   * @param hierarchy a qualifier hierarchy
+   * @return the top annotation of {@code hierarchy}
+   */
+  private static AnnotationMirror getTop(QualifierHierarchy hierarchy) {
     AnnotationMirrorSet tops = hierarchy.getTopAnnotations();
     if (tops.size() != 1) {
       throw new TypeSystemError(
           "%s: Found %d tops, but expected one.%nFound: %s",
           IndexRefinementInfo.class, tops.size(), tops);
     }
-    return hierarchy.findAnnotationInHierarchy(set, tops.first());
+    return tops.first();
   }
 }

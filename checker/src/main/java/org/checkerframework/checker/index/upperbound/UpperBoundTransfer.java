@@ -593,9 +593,34 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     refineSubtrahendWithOffset(larger, smaller, true, in, store, assignedInOperands);
 
     JavaExpression rightJe = JavaExpression.fromNode(smaller);
-    if (!assignedInLarger.test(rightJe.toString())) {
+    if (!mightBeReassignedAfterRead(rightJe, smaller, larger)) {
       insertRefinedQualifier(store, rightJe, refinedRight);
     }
+  }
+
+  /**
+   * Returns true if {@code operandJe}, the Java expression for {@code operand}, might name a
+   * variable that is reassigned after {@code operand} reads it: a variable that {@code operand}
+   * itself reassigns, or that {@code other} reassigns, unless {@code other} is evaluated before
+   * {@code operand}. For example, in {@code i + j < (j = n)}, the right operand reassigns {@code j}
+   * after the left operand reads it. But in {@code bound(a, i = start) > i}, the left operand
+   * reassigns {@code i} before the right operand reads it, so {@code i} names the value that was
+   * compared.
+   *
+   * @param operandJe the Java expression for {@code operand}
+   * @param operand an operand of a comparison
+   * @param other the other operand of the comparison
+   * @return true if {@code operandJe} might name a variable that is reassigned after {@code
+   *     operand} reads it
+   */
+  private boolean mightBeReassignedAfterRead(JavaExpression operandJe, Node operand, Node other) {
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    String operandString = operandJe.toString();
+    if (dependentTypesHelper.mightNameVariableAssignedIn(operandString, operand)) {
+      return true;
+    }
+    return !IndexUtil.isEvaluatedBefore(other, operand, atypeFactory)
+        && dependentTypesHelper.mightNameVariableAssignedIn(operandString, other);
   }
 
   /**
@@ -623,9 +648,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     // it.  For example, in `i + j < (j = n)`, the left operand reads the old `j`.  Then a fact that
     // is derived from the comparison describes the old value of the variable, so do not store a
     // fact about an expression that names such a variable, and do not store a fact whose offset
-    // names such a variable.  The order of the operands is not taken into account, which is
-    // conservative.  The qualifiers of the operands themselves (`leftAnno` and `rightAnno`) were
-    // already checked; see IndexRefinementInfo.
+    // names such a variable.  Except when refining `right` itself (see mightBeReassignedAfterRead),
+    // the order of the operands is not taken into account, which is conservative.  The qualifiers
+    // of the operands themselves (`leftAnno` and `rightAnno`) were already checked; see
+    // IndexRefinementInfo.
     Predicate<String> assignedInLeft = mightNameVariableAssignedIn(left);
     Predicate<String> assignedInOperands = mightNameVariableAssignedIn(left, right);
     if (leftQualifier.isLessThanLengthQualifier()) {
@@ -636,7 +662,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     refineSubtrahendWithOffset(left, right, false, in, store, assignedInOperands);
 
     JavaExpression rightJe = JavaExpression.fromNode(right);
-    if (!assignedInLeft.test(rightJe.toString())) {
+    if (!mightBeReassignedAfterRead(rightJe, right, left)) {
       insertRefinedQualifier(store, rightJe, refinedRight);
     }
   }
@@ -702,11 +728,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     IndexRefinementInfo rfi = new IndexRefinementInfo(result, analysis, firstNode, secondNode);
     @Nullable AnnotationMirror leftAnno = rfi.leftAnno;
     @Nullable AnnotationMirror rightAnno = rfi.rightAnno;
-    if (leftAnno == null || rightAnno == null) {
-      // IndexRefinementInfo gives no annotations if an annotation might name a variable that an
-      // operand reassigns, as the fact about `a` in `i == (a = c).length`:  the fact might have
-      // been computed before the reassignment, so it would describe the old value of the variable.
-      // Refine with the facts that do not name such a variable.
+    if (leftAnno == null || rightAnno == null || rfi.replacedStaleAnno) {
+      // IndexRefinementInfo gives the top annotation for an operand whose annotation might name a
+      // variable that is reassigned after the annotation was computed, as the fact about `a` in
+      // `i == (a = c).length`:  it would describe the old value of the variable.  Refine with the
+      // facts that do not name a variable that an operand reassigns.
       leftAnno = annotationWithoutFactsAssignedIn(rfi.left, firstNode, secondNode);
       rightAnno = annotationWithoutFactsAssignedIn(rfi.right, firstNode, secondNode);
       if (leftAnno == null || rightAnno == null) {

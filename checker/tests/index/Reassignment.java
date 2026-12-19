@@ -12,6 +12,7 @@ import org.checkerframework.checker.index.qual.NonNegative;
 import org.checkerframework.checker.index.qual.SameLen;
 import org.checkerframework.common.value.qual.IntRange;
 import org.checkerframework.common.value.qual.MinLen;
+import org.checkerframework.dataflow.qual.Pure;
 
 public class Reassignment {
 
@@ -1594,6 +1595,44 @@ public class Reassignment {
     int @SameLen("box.rows[RowBox.index]") [] y = out;
   }
 
+  // The right-hand side reads `box.rows` before it reassigns `box`, so afterward
+  // "box.rows[RowBox.index]" might not name the array that `out` is.
+  void assignmentSourceReassignsItsReceiver(RowBox box, RowBox other) {
+    int[] out = box.rows[(box = other).index];
+    // :: error: [assignment]
+    int @SameLen("box.rows[RowBox.index]") [] y = out;
+  }
+
+  void assignmentSourceKeepsSameLen(RowBox box) {
+    int[] out = box.rows[RowBox.index];
+    int @SameLen("box.rows[RowBox.index]") [] y = out;
+  }
+
+  static int[] two = new int[2];
+
+  static int[] empty = new int[0];
+
+  @Pure
+  static int[] chooseByLength(int[] x) {
+    return x.length == 1 ? two : empty;
+  }
+
+  // The assignment changes the argument of the method call, which therefore might return an array
+  // of a different length afterward.
+  void newArrayLengthOfMethodCallOnAssignedField(Holder h) {
+    h.arr = new int[chooseByLength(h.arr).length];
+    // :: error: [assignment]
+    int @SameLen("chooseByLength(h.arr)") [] y = h.arr;
+  }
+
+  // The outer assignment writes `a` after its right-hand side does, so after the equality test `a`
+  // has the same length as `b`.
+  void equalityFinalAssignmentOverwritesWriteInRhs(int[] a, int[] b, int[] other, int[] x) {
+    if ((a = pickSecond((a = other).length, x)) == b) {
+      int @SameLen("b") [] proof = a;
+    }
+  }
+
   static class Sized {
     public @LengthOf("this") int size(Object ignored) {
       throw new RuntimeException();
@@ -1611,12 +1650,57 @@ public class Reassignment {
   }
 
   // The left operand reads `j` before the right operand reassigns it, so the comparison must not
-  // give `i` a bound whose offset is `j`, which afterward names the new value.
+  // give `i` a bound whose offset is `j + 1`, which afterward names the new value.  (The strict
+  // comparison adds 1 to the offset `j`.)
   void comparisonRightOperandReassignsAddend(
       int[] a, @NonNegative @LTLengthOf("a") int n, @NonNegative int i, @NonNegative int j) {
     if (i + j < (j = n)) {
       // :: error: [assignment]
-      @LTLengthOf(value = "a", offset = "j") int x = i;
+      @LTLengthOf(value = "a", offset = "j + 1") int x = i;
+    }
+  }
+
+  @LTEqLengthOf("#1") int limit(int[] x, int[] ignored) {
+    return x.length;
+  }
+
+  // The right operand reassigns `a` after the type of `i`, which names `a`, was computed.  But the
+  // type of the right operand names only `b`, so the comparison still bounds `i` by the length of
+  // `b`.
+  void comparisonKeepsBoundOfOperandThatIsNotStale(
+      int[] a, int[] b, int[] shorter, @NonNegative int i) {
+    if (i < a.length) {
+      if (i < limit(b, a = shorter)) {
+        b[i] = 0;
+        // :: error: [array.access.unsafe.high]
+        a[i] = 0;
+      }
+    }
+  }
+
+  @LTLengthOf("#1") int bound(int[] x, int ignored) {
+    throw new RuntimeException();
+  }
+
+  // The left operand reassigns `i` before the right operand reads it, so the comparison bounds the
+  // new value of `i`.
+  void comparisonLeftOperandReassignsRightOperand(
+      int[] a, @NonNegative int i, @NonNegative int start) {
+    if (bound(a, i = start) > i) {
+      a[i] = 0;
+    }
+    if (bound(a, i = start) >= i) {
+      a[i] = 0;
+    }
+  }
+
+  // The right operand reassigns `i` after the left operand reads it, so the comparison does not
+  // bound the new value of `i`.
+  void comparisonRightOperandReassignsLeftOperand(
+      int[] a, @NonNegative int i, @NonNegative int start) {
+    if (i < bound(a, i = start)) {
+      // :: error: [array.access.unsafe.high]
+      a[i] = 0;
     }
   }
 
