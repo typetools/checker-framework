@@ -526,6 +526,18 @@ explicit method type arguments, for which the syntax is as follows:
 This uses Java's existing syntax for specifying a method call's type arguments.
 
 
+\subsectionAndLabel{Record patterns}{record-patterns}
+
+The Checker Framework infers the qualifiers of a record pattern's type in the
+same way that javac infers its type arguments:  given
+\code{record Box<T>(T value) \{\}} and
+\code{Box<@Untainted String> b}, in \<b instanceof Box(var s)> the pattern
+variable \<s> is \<@Untainted>.  A type pattern with an explicit type that is
+nested in a record pattern, such as \<String s> in \<Box(String s)>, is
+checked like an assignment if it always matches, and like the type pattern of
+an \<instanceof> otherwise.
+
+
 \subsectionAndLabel{The bottom type}{bottom-type}
 
 Many type systems have a \<*Bottom> type that is used only for the \<null>
