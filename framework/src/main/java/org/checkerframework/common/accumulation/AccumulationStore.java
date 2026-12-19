@@ -3,9 +3,13 @@ package org.checkerframework.common.accumulation;
 import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.framework.flow.CFAbstractAnalysis;
 import org.checkerframework.framework.flow.CFAbstractStore;
+import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
+import org.checkerframework.framework.type.QualifierHierarchy;
+import org.checkerframework.javacutil.AnnotationUtils;
 
 /** This class is boilerplate, to enable the logic in AccumulationValue. */
 public class AccumulationStore extends CFAbstractStore<AccumulationValue, AccumulationStore> {
@@ -87,10 +91,55 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
   }
 
   /**
+   * {@inheritDoc}
+   *
+   * <p>If the default implementation removes the field from the store, then subsequent reads of the
+   * field use its declared type. That is wrong if the store's value for the field contradicts a
+   * declared predicate, as after {@code h.f.a()} where the declared type of {@code h.f} is {@code
+   * "c && !a"}: the declared negative facts no longer hold for the object that {@code h.f} denoted,
+   * and the method call need not have assigned {@code h.f}. In that case, this implementation
+   * returns what the declared predicate says about values having been accumulated, such as {@code
+   * "c"}. That holds both for the object that {@code h.f} denoted and for any new value, which must
+   * satisfy the declared type.
+   */
+  @Override
+  protected AccumulationValue newFieldValueAfterMethodCall(
+      FieldAccess fieldAccess,
+      GenericAnnotatedTypeFactory<AccumulationValue, AccumulationStore, ?, ?> atypeFactory,
+      AccumulationValue value) {
+    AccumulationValue result = super.newFieldValueAfterMethodCall(fieldAccess, atypeFactory, value);
+    if (result != null) {
+      return result;
+    }
+    AccumulationAnnotatedTypeFactory accumulationAtf =
+        (AccumulationAnnotatedTypeFactory) atypeFactory;
+    AnnotationMirror declaredAnno = accumulationAtf.declaredAnnotation(fieldAccess);
+    if (declaredAnno == null || !accumulationAtf.isPredicate(declaredAnno)) {
+      return null;
+    }
+    AnnotationMirror positiveAnno = accumulationAtf.forgetNegativeFacts(declaredAnno);
+    if (AnnotationUtils.areSame(positiveAnno, declaredAnno)) {
+      // The declared predicate has no negative facts, so it holds after the call.
+      return null;
+    }
+    QualifierHierarchy qualHierarchy = accumulationAtf.getQualifierHierarchy();
+    AnnotationMirror oldAnno =
+        qualHierarchy.findAnnotationInHierarchy(value.getAnnotations(), accumulationAtf.top);
+    if (oldAnno != null
+        && value.getAccumulatedValues() == null
+        && qualHierarchy.isSubtypeQualifiersOnly(oldAnno, declaredAnno)) {
+      // The store's value satisfies the declared type, so the declared type holds after the call,
+      // unless the call accumulates values through an alias (see the manual).
+      return null;
+    }
+    return analysis.createSingleAnnotationValue(positiveAnno, value.getUnderlyingType());
+  }
+
+  /**
    * Replaces the value of {@code expr} by the result of accumulating the values in {@code
-   * accumulatorAnno} into {@code predicateAnno}. The new value retains the set of accumulated values
-   * of {@code oldValue}, if any (see {@link AccumulationValue#getAccumulatedValues()}), which can
-   * contain values that a predicate cannot express.
+   * accumulatorAnno} into {@code predicateAnno}. The new value retains the set of accumulated
+   * values of {@code oldValue}, if any (see {@link AccumulationValue#getAccumulatedValues()}),
+   * which can contain values that a predicate cannot express.
    *
    * @param expr an expression
    * @param oldValue the store's value for {@code expr} before the accumulation, or null

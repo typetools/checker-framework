@@ -2528,8 +2528,8 @@ public class MustCallConsistencyAnalyzer {
   /**
    * Returns the standardized name of the receiver of {@code fieldAccessNode}. The name of the
    * object that {@code super} denotes is "this", and the name of the object that {@code
-   * Outer.super} or {@code Outer.this} denotes is "Outer.this". A cast does not change which
-   * object the receiver denotes, so the name of {@code ((C) this)} is "this".
+   * Outer.super} or {@code Outer.this} denotes is "Outer.this". A cast does not change which object
+   * the receiver denotes, so the name of {@code ((C) this)} is "this".
    *
    * @param fieldAccessNode a field access node
    * @return the name of the object whose field is being accessed (the receiver), as a string

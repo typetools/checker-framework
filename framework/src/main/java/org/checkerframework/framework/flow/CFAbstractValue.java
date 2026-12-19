@@ -407,10 +407,10 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
   /**
    * Returns the more specific of the underlying types of {@code this} and {@code other}. If neither
    * is more specific than the other, or if each is, then returns the one whose string
-   * representation is lexicographically smaller, or, for distinct type variables with the same name,
-   * the one whose declaration's string representation is smaller (see {@link #declarationString}).
-   * The result does not depend on the order of the two values, which makes {@link
-   * #greatestLowerBound} commutative.
+   * representation is lexicographically smaller, or, for distinct type variables with the same
+   * name, the one whose declaration's string representation is smaller (see {@link
+   * #declarationString}). The result does not depend on the order of the two values, which makes
+   * {@link #greatestLowerBound} commutative.
    *
    * @param other another value
    * @return the more specific of the underlying types of {@code this} and {@code other}, or the one

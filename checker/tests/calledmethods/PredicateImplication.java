@@ -133,13 +133,19 @@ public class PredicateImplication {
     // The store has no entry for h.f before the call, so the checker accumulates b into the
     // declared type of h.f, giving "b && (a)" rather than @CalledMethods("b").
     h.f.b();
+    // A call of requiresA() might assign h.f, so use a local variable.
+    Req t = h.f;
+    requiresA(t);
+    requiresB(t);
     // :: error: argument
-    requiresNotA(h.f);
+    requiresNotA(t);
   }
 
   static class Sub extends Req {
     void superCallBThenNotB(@CalledMethodsPredicate("a && !b") Sub this) {
       super.b();
+      requiresA(this);
+      requiresB(this);
       // :: error: argument
       requiresNotB(this);
     }
@@ -549,9 +555,12 @@ public class PredicateImplication {
     // The store has no entry for h.f before the call, so the checker accumulates b into the
     // declared type of h.f, giving "b && (a)" rather than @CalledMethods("b").
     callB(h.f);
-    requiresA(h.f);
+    // A call of requiresA() might assign h.f, so use a local variable.
+    Req t = h.f;
+    requiresA(t);
+    requiresB(t);
     // :: error: argument
-    requiresNotA(h.f);
+    requiresNotA(t);
   }
 
   void accumulatingReturnTypeThenNotA(@CalledMethodsPredicate("c && !a") Fluent f) {
@@ -595,9 +604,12 @@ public class PredicateImplication {
       Thrower t = h.f;
       // :: error: argument
       requiresNotA(t);
+      requiresA(t);
       requiresB(t);
     }
   }
+
+  static void requiresA(@CalledMethodsPredicate("a") Thrower t) {}
 
   // The predicate "!a" means that a() has not definitely been called.  After "r.a(r = s)", a() has
   // not definitely been called on the object that r denotes, even though that object might be the
@@ -1047,5 +1059,140 @@ public class PredicateImplication {
     NondeterministicReq.choose().m();
     // :: error: argument
     requiresM(NondeterministicReq.choose());
+  }
+
+  static void requiresA(@CalledMethodsPredicate("a") NondeterministicReq r) {}
+
+  void nondeterministicReceiverPostcondition() {
+    // The postcondition of m() describes the object that the first invocation of choose() returns.
+    // The second invocation might return a different object, on which a() has not been called.
+    NondeterministicReq.choose().m();
+    // :: error: argument
+    requiresA(NondeterministicReq.choose());
+  }
+
+  static void tick() {}
+
+  void callAThenTickThenNotA(ReqBox h) {
+    h.f.a();
+    // The call removes the store's entry for h.f.  The declared type of h.f no longer describes
+    // the object that h.f denoted, and the call need not have assigned h.f.
+    tick();
+    // :: error: argument
+    requiresNotA(h.f);
+  }
+
+  void assignThenTickThenNotA(ReqBox h, @CalledMethodsPredicate("c && !a") Req x) {
+    h.f = x;
+    // The value of h.f satisfied its declared type before the call.
+    tick();
+    requiresNotA(h.f);
+  }
+
+  void loopJoinsAccumulatorIntoPredicate(
+      @CalledMethodsPredicate("a || b") Req r, @CalledMethods("a") Req x, boolean p) {
+    // The join of "a || b" and @CalledMethods("a") at the head of the loop is "a || b".
+    while (p) {
+      r = x;
+    }
+    requiresAOrB(r);
+  }
+
+  static class FluentNotZ {
+    // The body satisfies the declared return type, because z() has not been called on the
+    // receiver.
+    @This @CalledMethodsPredicate("!z") FluentNotZ b() {
+      return this;
+    }
+  }
+
+  static void requiresB(@CalledMethodsPredicate("b") FluentNotZ f) {}
+
+  void fluentPredicateReturnTypeWithManyNames(
+      @CalledMethodsPredicate("x1 && x2 && x3 && x4 && x5 && x6 && x7 && x8 && x9 && x10 && x11") FluentNotZ f) {
+    // The conjunction of the receiver's predicate and the return type has more names than the
+    // checker enumerates, and it contains a negation.  The type of f.b() still establishes b.
+    requiresB(f.b());
+  }
+
+  static void requiresAOrZ(@CalledMethodsPredicate("a || z") Req r) {}
+
+  static void requiresAAndZ(@CalledMethodsPredicate("a && z") Req r) {}
+
+  static void requiresNotZ(@CalledMethodsPredicate("!z") Req r) {}
+
+  void manyRequiredNamesThenDisjunction(
+      @CalledMethodsPredicate(
+              "a && x1 && x2 && x3 && x4 && x5 && x6 && x7 && x8 && x9 && x10 && x11 && x12")
+          Req r) {
+    // The predicates together have more names than the checker enumerates.  The predicate of r
+    // requires a, which establishes "a || z", but not "a && z" or "!z".
+    requiresA(r);
+    requiresAOrZ(r);
+    // :: error: argument
+    requiresAAndZ(r);
+    // :: error: argument
+    requiresNotZ(r);
+  }
+
+  abstract static class GenericFluent<B> {
+    @SuppressWarnings({"unchecked", "calledmethods"}) // the body is irrelevant
+    @This B m() {
+      return (@This B) this;
+    }
+  }
+
+  static class Impl extends GenericFluent<Impl> {}
+
+  static void requiresNotA(@CalledMethodsPredicate("!a") GenericFluent<?> r) {}
+
+  void genericReturnTypeThenNotA(
+      @CalledMethodsPredicate("c && !a") GenericFluent<@CalledMethodsPredicate("a") Impl> r) {
+    // The return type of m(), adapted to the type of r, says that a() was called on its receiver.
+    r.m();
+    // :: error: argument
+    requiresNotA(r);
+  }
+
+  @EnsuresCalledMethods(value = "#1", methods = "b")
+  static void callB(Req r, Object o) {
+    r.b();
+  }
+
+  static class SwapBox {
+    @CalledMethodsPredicate("!b") Req f;
+
+    Object swap() {
+      f = new Req();
+      return this;
+    }
+  }
+
+  void postconditionThenReplacingArgument(SwapBox h) {
+    // swap() might assign h.f after the first argument is evaluated.  The postcondition describes
+    // the original value of h.f.
+    callB(h.f, h.swap());
+    // :: error: argument
+    requiresB(h.f);
+  }
+
+  void postconditionWithUnrelatedArgument(SwapBox h, Object x) {
+    callB(h.f, x);
+    requiresB(h.f);
+  }
+
+  static class GenericBoxSub extends GenericBox<@CalledMethodsPredicate("a && !b") Req> {
+    GenericBoxSub(@CalledMethodsPredicate("a && !b") Req f) {
+      super(f);
+    }
+
+    void inheritedGenericFieldCallB() {
+      // The type of f, adapted to this class, is "a && !b".  The checker accumulates b into it.
+      f.b();
+      requiresA(f);
+      requiresB(f);
+      // :: error: argument
+      requiresNotB(f);
+    }
   }
 }
