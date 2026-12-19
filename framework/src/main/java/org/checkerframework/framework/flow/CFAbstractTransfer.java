@@ -2248,20 +2248,44 @@ public abstract class CFAbstractTransfer<
 
     /**
      * Returns true if the object that holds the given location might be the object that {@code
-     * operand} denotes: the receiver of an instance field, or the array of an array element. A
-     * static field has no such object.
+     * operand} denotes, or might be reached from it: the receiver of an instance field, or the
+     * array of an array element. A static field has no such object.
+     *
+     * <p>The abstract value of an object might depend on the state of an object that it reaches,
+     * so a write to a location of such an object might change it. For example, the size of a list
+     * {@code a} might depend on {@code a.state.marker}, so a write to {@code a.state.marker}
+     * modifies the list, even if no object is both of the type of {@code a.state} and of the type
+     * of {@code a}. This method recognizes an object that is reached from {@code operand} only if
+     * the holder's expression accesses it through an object that might be {@code operand}, as
+     * {@code a.state} and {@code p.state} do if {@code p} might be {@code a}.
      *
      * @param location a field access or an array access
      * @param operand an expression whose value is an object
      * @return true if writing {@code location} might modify the object that {@code operand} denotes
      */
     private boolean holderMayBe(JavaExpression location, JavaExpression operand) {
+      JavaExpression holder;
       if (location instanceof FieldAccess fa) {
-        return !fa.isStatic() && analysis.canAlias(fa.getReceiver(), operand);
+        if (fa.isStatic()) {
+          return false;
+        }
+        holder = fa.getReceiver();
       } else if (location instanceof ArrayAccess aa) {
-        return analysis.canAlias(aa.getArray(), operand);
+        holder = aa.getArray();
       } else {
         throw new BugInCF("Not a field access or array access: " + location);
+      }
+      while (true) {
+        if (analysis.canAlias(holder, operand)) {
+          return true;
+        }
+        if (holder instanceof FieldAccess holderField && !holderField.isStatic()) {
+          holder = holderField.getReceiver();
+        } else if (holder instanceof ArrayAccess holderElement) {
+          holder = holderElement.getArray();
+        } else {
+          return false;
+        }
       }
     }
 

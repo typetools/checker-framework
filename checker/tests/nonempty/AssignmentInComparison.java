@@ -151,6 +151,27 @@ class AssignmentInComparison {
     }
   }
 
+  // Final, so that no subclass of `State` can implement `List`.
+  static final class State {
+    Object marker = "";
+  }
+
+  static class BackedList extends ArrayList<String> {
+    // The size of a subclass might depend on `state.marker`.
+    final State state = new State();
+  }
+
+  // The assignment in the left operand writes a field of `p.state` after it reads `a`.  No object
+  // is both a State and a List, but `p` might be the list that `a` denotes, whose size might depend
+  // on `p.state`.
+  void fieldWriteThroughFieldByAssignmentInLeftOperand(
+      @NonEmpty List<String> a, BackedList p, List<String> b) {
+    if ((p.state.marker = a) == b) {
+      // :: error: [assignment]
+      @NonEmpty List<String> m = b;
+    }
+  }
+
   static class LabeledList extends ArrayList<String> {
     String label = "";
   }
