@@ -59,8 +59,8 @@ public class ReassignedFieldSeonly {
 
   @SideEffectsOnly("#1.children")
   static void reassignNewArrayThenWriteThroughElement(Node p) {
-    p.children = new Node[] {SHARED};
-    p.children[0] = null;
+    p.children = new Node[] {SHARED, null};
+    p.children[1] = null;
     // :: error: (purity.incorrect.sideeffectsonly)
     p.children[0].value++;
   }
@@ -461,6 +461,23 @@ public class ReassignedFieldSeonly {
   static void reassignNewPrimitiveArrayThenCall(IntHolder p) {
     p.data = new int[1];
     fill(p.data);
+  }
+
+  static class NodeArrayHolder {
+    Node[] data;
+  }
+
+  @SideEffectsOnly("#1")
+  static void incrementFirst(Node[] a) {
+    a[0].value++;
+  }
+
+  // A new array of references might contain an object that existed before the call.
+  @SideEffectsOnly("#1")
+  static void reassignNewReferenceArrayThenCall(NodeArrayHolder p) {
+    p.data = new Node[] {SHARED};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementFirst(p.data);
   }
 
   static class ObjectHolder {
