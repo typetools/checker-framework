@@ -112,6 +112,13 @@ call a \code{@SafeEffect} method anywhere it is permitted to call a
 
 \centerline{\code{@SafeEffect} \precsym{} \code{@UIEffect}}
 
+The GUI Effect Checker also recognizes Android's \<@MainThread> and
+\<@UiThread> annotations, from the packages \<androidx.annotation> and
+\<android.support.annotation>.  It treats each of them like \code{@UIEffect}
+when it is written on a method, and like
+\refqualclass{checker/guieffect/qual}{UIType}
+(Section~\ref{guieffect-defaults}) when it is written on a class.
+
 
 \sectionAndLabel{What the GUI Effect Checker checks}{guieffect-checks}
 
