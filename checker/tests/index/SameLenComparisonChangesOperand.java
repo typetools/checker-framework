@@ -2,6 +2,7 @@
 // changes the operand's value after evaluating it.  For example, if i is 12, then after the
 // comparison in changedLater, s is "ab3" but "x" + i is "x3".
 
+import org.checkerframework.checker.index.qual.NonNegative;
 import org.checkerframework.checker.index.qual.SameLen;
 import org.checkerframework.common.value.qual.MinLen;
 import org.checkerframework.dataflow.qual.Pure;
@@ -210,7 +211,7 @@ public class SameLenComparisonChangesOperand {
     }
   }
 
-  int count = 0;
+  @NonNegative int count = 0;
 
   // Not deterministic:  each call returns an array of a different length.
   int[] next() {

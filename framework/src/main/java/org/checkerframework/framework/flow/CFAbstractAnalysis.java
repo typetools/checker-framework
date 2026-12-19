@@ -28,6 +28,7 @@ import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.ArrayAccess;
+import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
@@ -461,6 +462,14 @@ public abstract class CFAbstractAnalysis<
             // over-approximates the side effects, and `CFAbstractStore.isSideEffected` conflates
             // them in the stored expressions likewise, so a stored `super.get().f` is matched.
             exprJe = JavaExpression.superToThis(exprJe);
+            representable = new SideEffectsOnlyExpression(declaringMethod, seOnlyExpr, exprJe);
+            if (exprJe instanceof ClassName && !(atDeclaration instanceof ClassName)) {
+              // The annotation lists an object, such as `#1`, and the call passes a class literal,
+              // such as `Box.class`, for it.  The call receives a `Class` object, which it cannot
+              // modify; that does not permit it to write the static fields of `Box`, as an
+              // annotation that names the class itself does.
+              continue;
+            }
             if ((exprJe instanceof FieldAccess || exprJe instanceof ArrayAccess)
                 && !(atDeclaration instanceof FieldAccess
                     || atDeclaration instanceof ArrayAccess)) {
@@ -470,7 +479,6 @@ public abstract class CFAbstractAnalysis<
               sideEffectedObjectAccesses.add(exprJe);
             }
             seOnlyExpressions.add(exprJe);
-            representable = new SideEffectsOnlyExpression(declaringMethod, seOnlyExpr, exprJe);
           }
         } catch (JavaExpressionParseException ex) {
           // Report at the call site in addition to at the callee's declaration (see

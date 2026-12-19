@@ -4,6 +4,7 @@ import org.checkerframework.checker.index.qual.NonNegative;
 import org.checkerframework.checker.index.qual.PolyUpperBound;
 import org.checkerframework.common.value.qual.IntRange;
 import org.checkerframework.common.value.qual.IntVal;
+import org.checkerframework.dataflow.qual.SideEffectFree;
 
 // A bound in the type of an operand of a comparison refers to a sequence as it was when the operand
 // was evaluated.  If the other operand reassigns the sequence, the bound must not be used to refine
@@ -170,6 +171,20 @@ public class UpperBoundComparisonChangesSequence {
     }
   }
 
+  // The case of the switch expression calls `reset()` after it reads `this.a.length`.  If this.a
+  // has length 2 and i is 1 before the comparison, then the comparison is 2 > 1, but this.a has
+  // length 1 after it.
+  void switchCaseChanged(int k, @NonNegative int i) {
+    int j;
+    if ((switch (k) {
+          default -> this.a.length - reset();
+        })
+        > (j = i)) {
+      // :: error: (array.access.unsafe.high)
+      int x = this.a[j];
+    }
+  }
+
   @NonNegative int keepSecond(Object o, @NonNegative int x) {
     return x;
   }
@@ -186,6 +201,7 @@ public class UpperBoundComparisonChangesSequence {
     }
   }
 
+  @SideEffectFree
   static @PolyUpperBound int id(@PolyUpperBound int x, Object ignored) {
     return x;
   }

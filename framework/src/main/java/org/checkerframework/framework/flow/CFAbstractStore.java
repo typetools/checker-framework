@@ -698,6 +698,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   /**
    * Returns true if {@code seOnlyExpr} might be reached through {@code input}.
    *
+   * <p>That is the case if {@code input} might be the same object as {@code seOnlyExpr} or be
+   * reached from it through final fields (see {@link #mayBeReachedFromAlias}), even when neither
+   * expression contains the other: a call that side-effects {@code b} might write a field of {@code
+   * b} that a stored call {@code a.get()} reads, if {@code a} might be {@code b}.
+   *
    * @param analysis the analysis, which determines which expressions can alias
    * @param input the receiver or an argument of a stored method call
    * @param seOnlyExpr an expression that might be modified
@@ -707,8 +712,19 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression input, JavaExpression seOnlyExpr) {
     // The recursive call handles a nested call such as `x.getA().getB()`, whose receiver is
     // itself a method call.
-    return seOnlyExpr.containsSyntacticEqualJavaExpression(input)
-        || mayChangeValue(analysis, input, seOnlyExpr);
+    if (seOnlyExpr.containsSyntacticEqualJavaExpression(input)
+        || mayChangeValue(analysis, input, seOnlyExpr)) {
+      return true;
+    }
+    TypeKind inputKind = input.getType().getKind();
+    TypeKind seOnlyKind = seOnlyExpr.getType().getKind();
+    return !inputKind.isPrimitive()
+        && inputKind != TypeKind.NULL
+        && !(input instanceof ClassName)
+        && !seOnlyKind.isPrimitive()
+        && seOnlyKind != TypeKind.NULL
+        && !(seOnlyExpr instanceof ClassName)
+        && mayBeReachedFromAlias(analysis, input, seOnlyExpr);
   }
 
   /**
@@ -1442,10 +1458,13 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * because it contains an array creation that might create the array that it denotes. That is the
    * case for an array creation itself, as in {@code new int[1]}, and for a row of a fresh array
    * that the creation allocates, as in {@code (new int[1][1])[0]}, or that an initializer creates,
-   * as in {@code (new int[][] {new int[1]})[0]}. It is not the case for a row of a fresh array that
-   * an initializer selects from existing arrays, as in {@code (new int[][] {row})[0]}, which
-   * denotes {@code row} at each evaluation. This method is conservative: it returns true for any
-   * other expression that contains an array creation, such as {@code id(new int[1])}.
+   * as in {@code (new int[][] {new int[1]})[0]}, or that an initializer might obtain from a method
+   * call, as in {@code (new int[][] {make()})[0]}. It is not the case for a row of a fresh array
+   * that an initializer selects from existing arrays, as in {@code (new int[][] {row})[0]}, which
+   * denotes {@code row} at each evaluation. Nor is it the case for a row of an array that does not
+   * itself denote a different array at each evaluation, as in {@code matrix[(new int[0]).length]},
+   * whose array creation supplies only the index. This method is conservative: it returns true for
+   * any other expression that contains an array creation, such as {@code id(new int[1])}.
    *
    * @param array the array of an array access
    * @return true if {@code array} might denote a different array at each evaluation
@@ -1454,18 +1473,27 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     if (!array.containsOfClass(ArrayCreation.class)) {
       return false;
     }
-    if (array instanceof ArrayAccess rowAccess
-        && rowAccess.getArray() instanceof ArrayCreation outer
-        && outer.getDimensions().isEmpty()
-        && !rowAccess.getIndex().containsOfClass(ArrayCreation.class)) {
-      // The row is one of the initializers, none of which is evaluated again by a later
-      // evaluation of `array` unless it contains an array creation.
-      for (JavaExpression initializer : outer.getInitializers()) {
-        if (initializer.containsOfClass(ArrayCreation.class)) {
+    if (array instanceof ArrayAccess rowAccess) {
+      if (rowAccess.getArray() instanceof ArrayCreation outer) {
+        if (!outer.getDimensions().isEmpty()
+            || rowAccess.getIndex().containsOfClass(ArrayCreation.class)) {
           return true;
         }
+        // The row is one of the initializers, each of which a later evaluation of `array`
+        // evaluates again.  An initializer denotes the same array at each evaluation unless it
+        // contains an array creation or a method call, which might return a fresh array, as
+        // `make()` might in `(new int[][] {make()})[0]`.
+        for (JavaExpression initializer : outer.getInitializers()) {
+          if (initializer.containsOfClass(ArrayCreation.class)
+              || initializer.containsOfClass(MethodCall.class)) {
+            return true;
+          }
+        }
+        return outer.getInitializers().isEmpty();
       }
-      return outer.getInitializers().isEmpty();
+      // The row is an existing row of the array that `rowAccess.getArray()` denotes, whatever the
+      // index is, so it denotes a different array at each evaluation only if that array does.
+      return mayDenoteDifferentArrays(rowAccess.getArray());
     }
     return true;
   }
