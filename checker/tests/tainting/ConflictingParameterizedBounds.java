@@ -130,7 +130,7 @@ public class ConflictingParameterizedBounds {
   }
 
   void useCovariantFirstArg() {
-    // :: error: [assignment] :: error: [type.arguments.not.inferred]
+    // :: error: [assignment]
     CovariantSecond<@Tainted String, @Untainted String> x = covariantSecond();
   }
 
@@ -231,9 +231,8 @@ public class ConflictingParameterizedBounds {
     B<Pair<String, ? super @Tainted Holder<String>>> x = properWildcardLowerBound(s);
   }
 
-  // TODO: This is a false negative.  No such S exists, but the conflict is in the argument of an
-  // enclosing type, and neither the constraints implied by incorporation nor the equality
-  // constraint between two declared types cover enclosing type arguments.
+  // No such S exists, because the conflict is in the argument of an enclosing type.  The equality
+  // constraint between two proper declared types compares their enclosing types too.
   static class Outer<O> {
     class In {}
   }
@@ -243,6 +242,7 @@ public class ConflictingParameterizedBounds {
   }
 
   void useEnclosingTypeArg() {
+    // :: error: [type.arguments.not.inferred]
     B<Outer<@Tainted String>.In> x = enclosingTypeArg();
   }
 

@@ -28,6 +28,7 @@ import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
+import com.sun.source.util.TreeScanner;
 import com.sun.source.util.Trees;
 import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.processing.JavacProcessingEnvironment;
@@ -549,7 +550,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   public boolean shouldCache;
 
   /** Size of LRU cache if one isn't specified using the atfCacheSize option. */
-  private static final int DEFAULT_CACHE_SIZE = 300;
+  public static final int DEFAULT_CACHE_SIZE = 300;
 
   /** Mapping from a Tree to its annotated type; defaults have been applied. */
   private final Map<Tree, AnnotatedTypeMirror> classAndMethodTreeCache;
@@ -599,6 +600,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   private final Map<VariableElement, AnnotatedTypeMirror> lambdaParamTypes = new HashMap<>();
 
+  /**
+   * Compares lambda parameter types. Used by {@link #recordLambdaParameterType} to decide whether a
+   * lambda parameter's type changed.
+   */
+  private final SameTypeAtmComparer lambdaParamTypeComparer;
+
   /** Mapping from a Tree to its TreePath. Shared between all instances. */
   private final TreePathCacher treePathCache;
 
@@ -647,6 +654,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     uid = ++uidCounter;
     this.processingEnv = checker.getProcessingEnvironment();
     this.checker = checker;
+    this.lambdaParamTypeComparer = new SameTypeAtmComparer(processingEnv);
     this.assumeSideEffectFree =
         checker.hasOption("assumeSideEffectFree") || checker.hasOption("assumePure");
     this.assumeDeterministic =
@@ -1024,6 +1032,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // Unlike elementCache, this is keyed by elements of the compilation unit being processed and
     // is unbounded, so it must be cleared whether or not caching is enabled.
     lambdaParamTypes.clear();
+    // A TypeArgumentInference can cache results whether or not caching is enabled.
+    typeArgumentInference.clearCache();
 
     // The previous compilation unit's ajava annotations do not apply to the new one.
     boolean hadCurrentFileAjavaTypes = currentFileAjavaTypes != null;
@@ -1271,7 +1281,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @return the object that infers type arguments
    */
   protected TypeArgumentInference createTypeArgumentInference() {
-    return new DefaultTypeArgumentInference();
+    // Do not call getCacheSize() unless caching is enabled:  -AatfCacheSize is ignored (and not
+    // validated) if -AatfDoNotCache is provided.  If caching is disabled, the cache is not used.
+    return shouldCache
+        ? new DefaultTypeArgumentInference(getCacheSize())
+        : new DefaultTypeArgumentInference();
   }
 
   public TypeArgumentInference getTypeArgumentInference() {
@@ -1847,16 +1861,73 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * <p>Call this only with a type from a completed inference; see {@link #lambdaParamTypes}.
    *
+   * <p>This method has two other effects. If {@code type} is not the same as the previously
+   * recorded type of {@code param} (or there is none), this method clears the type argument
+   * inference cache (see {@link TypeArgumentInference#clearCache}). If caching was enabled when
+   * this factory was constructed, this method discards the cached types of {@code param} and of its
+   * declaration.
+   *
    * @param param an implicitly typed lambda parameter
    * @param type the type that inference determined for {@code param}
    */
   public void recordLambdaParameterType(VariableElement param, AnnotatedTypeMirror type) {
-    lambdaParamTypes.put(param, type.deepCopy());
-    if (shouldCache) {
-      // A request made before inference finished may have cached a type computed from a target
-      // type that was not yet known.
-      elementCache.remove(param);
+    AnnotatedTypeMirror oldType = lambdaParamTypes.put(param, type.deepCopy());
+    // A cached inference result may have been computed from the old type of the parameter, for
+    // example the result for `id(x)` in `x -> id(x)`.  The inference cache does not record which
+    // lambda parameters each result depends on, so discard all of its results.  The inference
+    // implementation may keep a cache even when this factory's caches are disabled, so notify it
+    // regardless of whether they are.
+    if (oldType == null || !lambdaParamTypeComparer.visit(type, oldType, null)) {
+      typeArgumentInference.clearCache();
     }
+    // The caches are null only if caching was disabled at construction.  Do not test shouldCache,
+    // which a method such as getAnnotatedTypeLhs sets to false temporarily:  a cached type that
+    // this method does not discard would be read once shouldCache is restored.
+    if (elementCache != null) {
+      // A request made before inference finished may have cached a type computed from a target
+      // type that was not yet known, or from a different inference problem whose outermost tree is
+      // the same (see DefaultTypeArgumentInference).  Both the element's type and the type of its
+      // declaration are cached, and fromMember consults the latter before reading lambdaParamTypes.
+      elementCache.remove(param);
+      Tree paramDecl = declarationFromElement(param);
+      if (paramDecl != null) {
+        fromMemberTreeCache.remove(paramDecl);
+        // The type of a local variable declared with `var`, such as `y` in
+        // `x -> { var y = x; return y; }`, is copied from its initializer, which might depend on
+        // `param`.  Discard the cached types of such variables in the lambda body.
+        TreePath paramPath = getPath(paramDecl);
+        TreePath lambdaPath = paramPath == null ? null : paramPath.getParentPath();
+        if (lambdaPath != null && lambdaPath.getLeaf() instanceof LambdaExpressionTree lambda) {
+          removeCachedTypesOfVarDeclaredVariables(lambda.getBody());
+        }
+      }
+      // The type of an expression in the lambda body, such as a use of `param` or a method
+      // invocation whose receiver is `param`, may have been cached by such a request too.  Which
+      // cached expressions depend on `param` is not recorded, so discard them all.
+      fromExpressionTreeCache.clear();
+    }
+  }
+
+  /**
+   * Removes, from {@link #elementCache} and {@link #fromMemberTreeCache}, the types of the
+   * variables declared with {@code var} within {@code tree}. Requires that the caches are non-null.
+   *
+   * @param tree a tree, such as a lambda body
+   */
+  private void removeCachedTypesOfVarDeclaredVariables(Tree tree) {
+    new TreeScanner<Void, Void>() {
+      @Override
+      public Void visitVariable(VariableTree variableTree, Void p) {
+        if (TreeUtils.isVariableTreeDeclaredUsingVar(variableTree)) {
+          fromMemberTreeCache.remove(variableTree);
+          VariableElement elt = TreeUtils.elementFromDeclaration(variableTree);
+          if (elt != null) {
+            elementCache.remove(elt);
+          }
+        }
+        return super.visitVariable(variableTree, p);
+      }
+    }.scan(tree, null);
   }
 
   /**
