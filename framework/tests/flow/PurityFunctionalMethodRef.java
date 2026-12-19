@@ -776,6 +776,18 @@ public class PurityFunctionalMethodRef {
     return enabled ? (enabled ? (Object) f : null) : f;
   }
 
+  /** Returns f or null, through a cast of a conditional expression. */
+  @SideEffectFree
+  static Object castConditionalReturn(Function<String, Integer> f) {
+    return (Object) (enabled ? f : null);
+  }
+
+  /** Calls f in a result of a cast conditional expression. */
+  @SideEffectFree
+  static Object castConditionalCall(Function<String, Integer> f) {
+    return (Object) (enabled ? f.apply("") : null);
+  }
+
   /** Calls f in a result of a conditional expression. */
   @SideEffectFree
   static Object conditionalCall(Function<String, Integer> f) {
@@ -795,6 +807,41 @@ public class PurityFunctionalMethodRef {
     UnannotatedObjectMaker c = PurityFunctionalMethodRef::conditionalCall;
     // :: error: [purity.methodref.functional.parameter]
     UnannotatedObjectMaker d = PurityFunctionalMethodRef::conditionalCallInCondition;
+    UnannotatedObjectMaker e = PurityFunctionalMethodRef::castConditionalReturn;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedObjectMaker g = PurityFunctionalMethodRef::castConditionalCall;
+  }
+
+  /** Returns a lambda whose expression body is f; neither the lambda nor its body calls f. */
+  @SideEffectFree
+  static Supplier<Function<String, Integer>> deferExpression(Function<String, Integer> f) {
+    return () -> f;
+  }
+
+  /** Returns a lambda whose block body returns f. */
+  @SideEffectFree
+  static Supplier<Function<String, Integer>> deferBlock(Function<String, Integer> f) {
+    return () -> {
+      return f;
+    };
+  }
+
+  /** Returns a lambda whose expression body calls f. */
+  @SideEffectFree
+  static Supplier<Integer> deferCall(Function<String, Integer> f) {
+    return () -> f.apply("");
+  }
+
+  @FunctionalInterface
+  interface UnannotatedDeferrer {
+    Supplier<Function<String, Integer>> defer(Function<String, Integer> f);
+  }
+
+  void lambdasReturningParameter() {
+    UnannotatedDeferrer a = PurityFunctionalMethodRef::deferExpression;
+    UnannotatedDeferrer b = PurityFunctionalMethodRef::deferBlock;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedSupplierMaker c = PurityFunctionalMethodRef::deferCall;
   }
 
   /** A plain type test of f does not call its functional method. */

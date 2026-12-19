@@ -193,6 +193,9 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
     }
 
     OffsetEquation offsetEquation = OffsetEquation.createOffsetFromJavaExpression(bigger);
+    if (offsetEquation.hasError()) {
+      return false;
+    }
     if (offsetEquation.isOnlyInt()) {
       // bigger is an int literal
       return smallerValue < offsetEquation.getIntPart();

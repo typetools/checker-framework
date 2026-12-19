@@ -116,6 +116,9 @@ import org.checkerframework.framework.qual.NoQualifierParameter;
 import org.checkerframework.framework.qual.RequiresQualifier;
 import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.stub.AnnotationFileElementTypes;
+import org.checkerframework.framework.stub.AnnotationFileResource;
+import org.checkerframework.framework.stub.AnnotationFileUtil;
+import org.checkerframework.framework.stub.FileAnnotationFileResource;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
@@ -136,6 +139,7 @@ import org.checkerframework.framework.util.typeinference8.DefaultTypeArgumentInf
 import org.checkerframework.framework.util.typeinference8.TypeArgumentInference;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationFormatter;
+import org.checkerframework.javacutil.AnnotationMirrorMap;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationProvider;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -357,6 +361,15 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * stores annotations on all element locations such as in anonymous class bodies.
    */
   protected @Nullable AnnotationFileElementTypes currentFileAjavaTypes;
+
+  /**
+   * Maps the real path (see {@link AnnotationFileUtil#realPath}) of each archive named by the
+   * {@code -Aajava} command-line option to the ajava files in it for this checker, keyed by
+   * normalized entry name (see {@link AnnotationFileUtil#archiveEntries}). Each archive is read
+   * once, rather than once per compilation unit.
+   */
+  private final Map<File, Map<String, List<AnnotationFileResource>>> ajavaArchiveEntries =
+      new HashMap<>();
 
   /**
    * A cache used to store elements whose declaration annotations have already been stored by
@@ -1019,7 +1032,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     boolean hadCurrentFileAjavaTypes = currentFileAjavaTypes != null;
     currentFileAjavaTypes = null;
 
-    if (root != null && checker.hasOption("ajava")) {
+    if (newRoot != null && checker.hasOption("ajava")) {
       // Search for an ajava file with annotations for the current source file and the current
       // checker. It will be in a directory specified by the "ajava" option in a subdirectory
       // corresponding to this file's package. For example, a file in package a.b would be in
@@ -1028,12 +1041,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       // elements.
 
       String packagePrefix =
-          root.getPackageName() != null
-              ? TreeUtils.nameExpressionToString(root.getPackageName()) + "."
+          newRoot.getPackageName() != null
+              ? TreeUtils.nameExpressionToString(newRoot.getPackageName()) + "."
               : "";
 
       // The method getName() returns a path.
-      String rootFile = root.getSourceFile().getName();
+      String rootFile = newRoot.getSourceFile().getName();
       String className = rootFile;
       // Extract the basename.
       int lastSeparator = className.lastIndexOf(File.separator);
@@ -1047,56 +1060,25 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
       String qualifiedName = packagePrefix + className;
 
-      // If the set candidateAjavaFiles has exactly one element after the loop, a specific
-      // .ajava file was supplied, with no ambiguity, and can be parsed. For an explanation,
-      // see the comment below about possible ambiguity.
-      Set<String> candidateAjavaFiles = new HashSet<>(1);
-      // All .ajava files for this class + checker combo end in this string.
-      String ajavaEnding =
-          qualifiedName.replaceAll("\\.", "/")
-              + "-"
-              + checker.getClass().getCanonicalName()
-              + ".ajava";
-      for (String ajavaLocation : checker.getStringsOption("ajava", File.pathSeparator)) {
-        // ajavaLocation might either be (1) a directory, or (2) the name of a specific
-        // ajava file. This code must handle both possible cases.
-        // Case (1): ajavaPath is a directory
-        String ajavaPath = ajavaLocation + File.separator + ajavaEnding;
-        File ajavaFileInDir = new File(ajavaPath);
-        if (ajavaFileInDir.exists()) {
-          // There is a candidate ajava file in one of the root directories.
-          candidateAjavaFiles.add(ajavaPath);
-        } else {
-          // Check case (2): ajavaPath might be a specific .ajava file. The tricky thing
-          // about this is that the "root" is not known, so the correct .ajava file might
-          // be ambiguous. Consider the following: there are two ajava files:
-          // ~/foo/foo/Bar-checker.ajava and ~/baz/foo/Bar-checker.ajava. Which is the
-          // correct one for class foo.Bar? It depends on whether there is a foo.foo.Bar
-          // or a baz.foo.Bar elsewhere in the project. For that reason, parsing using a
-          // specific file is done at the **end** of the loop, and if there is more than
-          // one match no file is parsed for this class and a warning is issued instead.
-          // The user can disambiguate by supplying a root directory, instead of specific
-          // files.
-          // ajavaEnding uses "/", but ajavaLocation uses the file system's separator.
-          if (ajavaLocation.endsWith(
-              File.separator + ajavaEnding.replace('/', File.separatorChar))) {
-            // This is a candidate ajava file. If it is the only candidate, then it
-            // might be unambiguous. If not, issue a warning.
-            candidateAjavaFiles.add(ajavaLocation);
-          }
-        }
-      }
+      // If the map contains exactly one element, the user supplied a specific .ajava file, with no
+      // ambiguity, and this method parses it.
+      Map<String, AnnotationFileResource> candidateAjavaFiles = candidateAjavaFiles(qualifiedName);
       if (candidateAjavaFiles.size() == 1) {
+        AnnotationFileResource ajavaFile = candidateAjavaFiles.values().iterator().next();
         currentFileAjavaTypes = new AnnotationFileElementTypes(this);
-        String ajavaPath = candidateAjavaFiles.toArray(new String[0])[0];
         try {
-          currentFileAjavaTypes.parseAjavaFileWithTree(ajavaPath, root);
+          currentFileAjavaTypes.parseAjavaFileWithTree(ajavaFile, newRoot);
         } catch (Throwable e) {
           throw new Error(
-              "Problem while parsing " + ajavaPath + " that corresponds to " + rootFile, e);
+              "Problem while parsing "
+                  + ajavaFile.getDescription()
+                  + " that corresponds to "
+                  + rootFile,
+              e);
         }
       } else if (candidateAjavaFiles.size() > 1) {
-        checker.reportWarning(root, "ambiguous.ajava", String.join(", ", candidateAjavaFiles));
+        checker.reportWarning(
+            newRoot, "ambiguous.ajava", String.join(", ", candidateAjavaFiles.keySet()));
       }
     }
 
@@ -1110,6 +1092,100 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       // Populated in lockstep with `cacheDeclAnnos`.
       inheritedSideEffectsOnlyExpressions.clear();
     }
+  }
+
+  /**
+   * Returns the candidate ajava files for {@code qualifiedName} and the current checker, from the
+   * locations in the "ajava" command-line option. Each location is a directory, an archive, or a
+   * specific ajava file.
+   *
+   * @param qualifiedName the fully-qualified name that corresponds to a source file, such as {@code
+   *     a.b.Foo} for a file {@code Foo.java} in package {@code a.b}
+   * @return a map from the description of each candidate ajava file to that file. If the map
+   *     contains more than one element, the correct ajava file is ambiguous.
+   */
+  private Map<String, AnnotationFileResource> candidateAjavaFiles(String qualifiedName) {
+    Map<String, AnnotationFileResource> candidateAjavaFiles = new LinkedHashMap<>(1);
+    // All .ajava files for this checker end in this string.
+    String checkerAjavaEnding = "-" + checker.getClass().getCanonicalName() + ".ajava";
+    // All .ajava files for this class + checker combo end in this string.
+    String ajavaEnding = qualifiedName.replaceAll("\\.", "/") + checkerAjavaEnding;
+    for (String ajavaOption : checker.getStringsOption("ajava", File.pathSeparator)) {
+      File foundLocation = AnnotationFileUtil.findFileSystemLocation(ajavaOption);
+      File ajavaLocationFile = (foundLocation == null) ? new File(ajavaOption) : foundLocation;
+      String ajavaLocation = ajavaLocationFile.getPath();
+      // ajavaLocation might be (1) a directory, (2) the name of a specific ajava file, or
+      // (3) a jar or zip archive. This code must handle all three possible cases.
+      // Case (1): ajavaPath is a directory
+      String ajavaPath = ajavaLocation + File.separator + ajavaEnding;
+      File ajavaFileInDir = new File(ajavaPath);
+      if (ajavaFileInDir.exists()) {
+        // There is a candidate ajava file in one of the root directories.
+        // Use the real path, so that a directory named twice (say, as "dir" and "./dir")
+        // yields one candidate rather than an ambiguity.
+        AnnotationFileResource ajavaFile =
+            new FileAnnotationFileResource(AnnotationFileUtil.realPath(ajavaFileInDir).toFile());
+        candidateAjavaFiles.put(ajavaFile.getDescription(), ajavaFile);
+      } else if (ajavaLocationFile.isFile()
+          && AnnotationFileUtil.isArchive(ajavaLocationFile.getName())) {
+        // Case (3): ajavaLocation is an archive, whose root is like a directory in case (1).
+        // Use the real path, so that an archive named twice (say, as "a.zip" and "./a.zip")
+        // yields one candidate rather than an ambiguity.
+        // Entries are keyed by normalized name, so an entry such as "./p/Foo-Checker.ajava"
+        // matches. If several entries have the same normalized name, all are candidates, so
+        // setRoot reports the ambiguity rather than silently choosing one of them.
+        List<AnnotationFileResource> entries =
+            ajavaArchiveEntries
+                .computeIfAbsent(
+                    AnnotationFileUtil.realPath(ajavaLocationFile).toFile(),
+                    archive -> {
+                      try {
+                        return AnnotationFileUtil.archiveEntries(archive, checkerAjavaEnding);
+                      } catch (IOException e) {
+                        // parseAjavaFiles() has already issued a warning that the archive
+                        // cannot be read.
+                        return Collections.emptyMap();
+                      }
+                    })
+                .getOrDefault(ajavaEnding, Collections.emptyList());
+        // An archive can contain several entries with the same name, and thus the same
+        // description. Number the repeats so that each remains a distinct candidate. The
+        // entries of an archive are cached, so an archive named twice yields the same keys.
+        Map<String, Integer> occurrences = new HashMap<>();
+        for (AnnotationFileResource entry : entries) {
+          String description = entry.getDescription();
+          int occurrence = occurrences.getOrDefault(description, 0) + 1;
+          occurrences.put(description, occurrence);
+          String key =
+              occurrence == 1 ? description : description + " (occurrence " + occurrence + ")";
+          candidateAjavaFiles.put(key, entry);
+        }
+      } else {
+        // Check case (2): ajavaPath might be a specific .ajava file. The tricky thing
+        // about this is that the "root" is not known, so the correct .ajava file might
+        // be ambiguous. Consider the following: there are two ajava files:
+        // ~/foo/foo/Bar-checker.ajava and ~/baz/foo/Bar-checker.ajava. Which is the
+        // correct one for class foo.Bar? It depends on whether there is a foo.foo.Bar
+        // or a baz.foo.Bar elsewhere in the project. For that reason, parsing using a
+        // specific file is done only after all candidates have been found, and if there is
+        // more than one candidate, setRoot parses no file for this class and issues a
+        // warning instead.
+        // The user can disambiguate by supplying a root directory, instead of specific
+        // files.
+        // ajavaEnding uses "/", but ajavaLocation uses the file system's separator.
+        if (ajavaLocation.endsWith(File.separator + ajavaEnding.replace('/', File.separatorChar))) {
+          // This is a candidate ajava file. If it is the only candidate, then it
+          // might be unambiguous. If not, setRoot issues a warning. Use the real path, so
+          // that a file named twice (say, as "p/Foo-Checker.ajava" and
+          // "./p/Foo-Checker.ajava") yields one candidate rather than an ambiguity.
+          AnnotationFileResource ajavaFile =
+              new FileAnnotationFileResource(
+                  AnnotationFileUtil.realPath(ajavaLocationFile).toFile());
+          candidateAjavaFiles.put(ajavaFile.getDescription(), ajavaFile);
+        }
+      }
+    }
+    return candidateAjavaFiles;
   }
 
   @SideEffectFree
@@ -2030,8 +2106,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * Overriding methods should merely change the annotations on the supertypes, without adding or
    * removing new types.
    *
-   * <p>The default provided implementation adds {@code type} annotations to {@code supertypes}.
-   * This allows the {@code type} and its supertypes to have the qualifiers.
+   * <p>The default implementation copies the annotations of {@code type} to each supertype, so that
+   * {@code type} and its supertypes have the same qualifiers. It does not change the boxed
+   * supertype of a primitive type, whose annotations {@link #getBoxedType} computes.
    *
    * @param type the type whose supertypes are desired
    * @param supertypes the supertypes as specified by the base AnnotatedTypeFactory
@@ -2041,7 +2118,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // Use the effective annotations here to get the correct annotations
     // for type variables and wildcards.
     AnnotationMirrorSet annotations = type.getAnnotations();
+    boolean isPrimitive = type.getKind().isPrimitive();
     for (AnnotatedTypeMirror supertype : supertypes) {
+      if (isPrimitive && supertype.getKind() == TypeKind.DECLARED) {
+        // The boxed type, whose annotations getBoxedType() computes.
+        continue;
+      }
       if (!annotations.equals(supertype.getAnnotations())) {
         supertype.clearPrimaryAnnotations();
         // TODO: is this correct for type variables and wildcards?
@@ -5396,34 +5478,17 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * lower bound of those parts. Otherwise, if any part is at a covariant position, as each part is
    * in {@code void accept(T a, T b)}, the result is the greatest lower bound of those parts, so
    * that every parameter of the lambda accepts it. Otherwise, the result is the least upper bound
-   * of the parts at contravariant positions.
+   * of the parts at contravariant positions and of {@code lowerBound}.
    *
    * <p>A part that corresponds to an occurrence of {@code typeVariable} that has a primary
-   * qualifier, such as {@code @Nullable T}, constrains every part of the ground type argument
-   * except its primary qualifiers, which substitution replaces there. The primary qualifiers of the
-   * result come from the other parts, combined in the same way. If every part corresponds to such
-   * an occurrence, then the result has the effective qualifiers of {@code lowerBound} as its
-   * primary qualifiers if it is a declared or array type, whose nested qualifiers the parts
-   * constrain, and otherwise the result is null.
-   *
-   * <p>TODO: Two refinements would make fewer lambdas incompatible with their ground target type:
-   *
-   * <ul>
-   *   <li>The least upper bound of the parts at contravariant positions could include {@code
-   *       lowerBound}, which is also a lower bound of the ground type argument. For example, for
-   *       target {@code Sink<? super Duo<@Nullable String, String>>}, where {@code Sink<T>}
-   *       declares {@code void take(List<? super T> xs)} and {@code Duo} is covariant in both type
-   *       arguments, the lambda parameter type {@code List<? super Duo<String, @Nullable String>>}
-   *       leads to the ground type argument {@code Duo<String, @Nullable String>}, which is not a
-   *       supertype of {@code lowerBound}; then the lower bound is used, which the lambda parameter
-   *       does not accept. {@code Duo<@Nullable String, @Nullable String>} satisfies both
-   *       constraints.
-   *   <li>An occurrence of {@code typeVariable} whose primary qualifier is in some hierarchies but
-   *       not others, such as {@code @Initialized T} under the Nullness Checker, fixes the primary
-   *       qualifier of the ground type argument only in the hierarchies that it is annotated in.
-   *       But this method treats it as fixing every hierarchy, so the part does not constrain the
-   *       primary qualifier in the other hierarchies either.
-   * </ul>
+   * qualifier in some hierarchy, such as {@code @Nullable T}, constrains every part of the ground
+   * type argument except its primary qualifier in that hierarchy, which substitution replaces
+   * there. An occurrence such as {@code @Initialized T} under the Nullness Checker still constrains
+   * the primary qualifier in the nullness hierarchy. In each hierarchy, the primary qualifier of
+   * the result comes from the parts that constrain it, combined in the same way. If no part
+   * constrains the primary qualifier in some hierarchy, then the result has the effective qualifier
+   * of {@code lowerBound} in that hierarchy as its primary qualifier if it is a declared or array
+   * type, whose nested qualifiers the parts constrain, and otherwise the result is null.
    *
    * <p>{@link #makeGroundTargetType} calls this method once for each type variable, so the caller
    * computes {@code functionalParamTypes} and {@code lambdaParamTypes} once and passes them to
@@ -5445,7 +5510,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       TypeVariable typeVariable,
       AnnotatedTypeMirror lowerBound) {
     ParameterParts parts = new ParameterParts();
-    ParameterParts primaryParts = new ParameterParts();
+    AnnotationMirrorMap<ParameterParts> primaryParts = new AnnotationMirrorMap<>();
+    for (AnnotationMirror top : qualHierarchy.getTopAnnotations()) {
+      primaryParts.put(top, new ParameterParts());
+    }
     for (int i = 0; i < functionalParamTypes.size(); i++) {
       // The parts are combined below, which might side-effect them, so use a copy of the lambda
       // parameter type, which other type variables use too.
@@ -5457,21 +5525,35 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           parts,
           primaryParts);
     }
-    AnnotatedTypeMirror result = combineLambdaParameterParts(parts);
+    AnnotatedTypeMirror result = combineLambdaParameterParts(parts, lowerBound);
     if (result == null) {
       return null;
     }
     result = result.deepCopy();
-    AnnotatedTypeMirror primarySource = combineLambdaParameterParts(primaryParts);
-    if (primarySource != null) {
-      // primarySource might have no primary qualifier in some hierarchy, as an unannotated type
-      // variable does, so do not keep any primary qualifier of the other parts.
-      result.clearPrimaryAnnotations();
-      result.addAnnotations(primarySource.getPrimaryAnnotations());
-    } else if (result.getKind() == TypeKind.DECLARED || result.getKind() == TypeKind.ARRAY) {
-      result.replaceAnnotations(AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, lowerBound));
-    } else {
-      return null;
+    boolean declaredOrArray =
+        result.getKind() == TypeKind.DECLARED || result.getKind() == TypeKind.ARRAY;
+    // The effective qualifiers of lowerBound, computed only if needed.
+    AnnotationMirrorSet lowerBoundAnnos = null;
+    for (Map.Entry<AnnotationMirror, ParameterParts> entry : primaryParts.entrySet()) {
+      AnnotationMirror top = entry.getKey();
+      AnnotatedTypeMirror primarySource = combineLambdaParameterParts(entry.getValue(), lowerBound);
+      AnnotationMirror anno;
+      if (primarySource != null) {
+        // primarySource might have no primary qualifier in this hierarchy, as an unannotated type
+        // variable does, so do not keep the primary qualifier of the other parts.
+        anno = primarySource.getPrimaryAnnotationInHierarchy(top);
+      } else if (declaredOrArray) {
+        if (lowerBoundAnnos == null) {
+          lowerBoundAnnos = AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, lowerBound);
+        }
+        anno = qualHierarchy.findAnnotationInHierarchy(lowerBoundAnnos, top);
+      } else {
+        return null;
+      }
+      result.removePrimaryAnnotationInHierarchy(top);
+      if (anno != null) {
+        result.addAnnotation(anno);
+      }
     }
     return result;
   }
@@ -5481,21 +5563,31 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * #lambdaParameterTypeFor}. If any part is at an invariant position, the result is the greatest
    * lower bound of those parts. Otherwise, the result is the greatest lower bound of the parts at
    * covariant positions, if any, or else the least upper bound of the parts at contravariant
-   * positions.
+   * positions and of {@code lowerBound}.
+   *
+   * <p>A part at a contravariant position requires the ground type argument to be a supertype of
+   * the part, and the target requires it to be a supertype of {@code lowerBound}, so the least
+   * upper bound satisfies both. If {@code lowerBound} is already a supertype of every such part,
+   * the result is {@code lowerBound}. The caller checks the result against the declared bound of
+   * the type parameter.
    *
    * @param parts the parts to combine; not side-effected
+   * @param lowerBound the lower bound of the wildcard type argument for the type variable; not
+   *     side-effected
    * @return the combination of {@code parts}, which might be one of them, or null if there are none
    */
-  private @Nullable AnnotatedTypeMirror combineLambdaParameterParts(ParameterParts parts) {
+  private @Nullable AnnotatedTypeMirror combineLambdaParameterParts(
+      ParameterParts parts, AnnotatedTypeMirror lowerBound) {
     AnnotatedTypeMirror result = null;
     List<AnnotatedTypeMirror> glbParts =
         !parts.invariant().isEmpty() ? parts.invariant() : parts.covariant();
     for (AnnotatedTypeMirror part : glbParts) {
       result = (result == null ? part : lambdaParameterPartsGLB(result, part));
     }
-    if (result == null) {
+    if (result == null && !parts.contravariant().isEmpty()) {
+      result = lowerBound;
       for (AnnotatedTypeMirror part : parts.contravariant()) {
-        result = (result == null ? part : lambdaParameterPartsLUB(result, part));
+        result = lambdaParameterPartsLUB(result, part);
       }
     }
     return result;
@@ -5528,6 +5620,17 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   private AnnotatedTypeMirror lambdaParameterPartsGLB(
       AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
+    if (type1.getKind() == TypeKind.TYPEVAR && type2.getKind() == TypeKind.TYPEVAR) {
+      // For two uses of a type variable, such as `E` and `@NonNull E`, `annotatedGLB` can keep the
+      // first one, whose upper bound is not a subtype of the second one's.  So the result would
+      // depend on the order of the lambda's parameters.  If one is a subtype of the other, it is
+      // the greatest lower bound.
+      if (getTypeHierarchy().isSubtype(type1, type2)) {
+        return type1;
+      } else if (getTypeHierarchy().isSubtype(type2, type1)) {
+        return type2;
+      }
+    }
     AnnotatedTypeMirror glb = AnnotatedTypes.annotatedGLB(this, type1, type2);
     @SuppressWarnings("interning:not.interned") // reference equality: glb is an argument
     boolean glbIsArgument = glb == type1 || glb == type2;
@@ -5738,12 +5841,14 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * invariant ({@code -AinvariantArrays}). The enclosing type of an inner type, such as {@code
    * Outer<T>} in {@code Outer<T>.Inner}, has the variance of the type itself.
    *
-   * <p>An occurrence of {@code typeVariable} that has a primary qualifier, such as {@code @Nullable
-   * T} in {@code List<@Nullable T>}, does not constrain the primary qualifiers of the ground type
-   * argument, because substitution replaces the ground type argument's primary qualifiers there. It
-   * still constrains the rest of the ground type argument, such as the qualifier on {@code String}
-   * in {@code View<@Nullable String>}. This method adds the corresponding part to {@code parts} but
-   * not to {@code primaryParts}.
+   * <p>An occurrence of {@code typeVariable} that has a primary qualifier in some hierarchy, such
+   * as {@code @Nullable T} in {@code List<@Nullable T>}, does not constrain the primary qualifier
+   * of the ground type argument in that hierarchy, because substitution replaces the ground type
+   * argument's primary qualifier there. It still constrains the rest of the ground type argument,
+   * such as the qualifier on {@code String} in {@code View<@Nullable String>}, and its primary
+   * qualifiers in the other hierarchies. This method adds the corresponding part to {@code parts}
+   * and to the entry of {@code primaryParts} for each hierarchy in which the occurrence has no
+   * primary qualifier.
    *
    * @param type a type that might contain {@code typeVariable}
    * @param instance an annotated type whose underlying type is the underlying type of {@code type}
@@ -5752,9 +5857,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @param variance the variance of the position of {@code type}
    * @param parts the parts to which this method adds each part of {@code instance} that corresponds
    *     to an occurrence of {@code typeVariable} in {@code type}
-   * @param primaryParts the parts to which this method adds each part of {@code instance} that
-   *     corresponds to an occurrence of {@code typeVariable} in {@code type} that has no primary
-   *     qualifier, and so constrains the primary qualifiers of the ground type argument
+   * @param primaryParts a map from each top qualifier to the parts to which this method adds each
+   *     part of {@code instance} that corresponds to an occurrence of {@code typeVariable} in
+   *     {@code type} that has no primary qualifier in that hierarchy, and so constrains the primary
+   *     qualifier of the ground type argument in that hierarchy
    */
   private void addPartsAtTypeVariable(
       AnnotatedTypeMirror type,
@@ -5762,7 +5868,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       TypeVariable typeVariable,
       ParameterPartVariance variance,
       ParameterParts parts,
-      ParameterParts primaryParts) {
+      AnnotationMirrorMap<ParameterParts> primaryParts) {
     if (!((Type) type.getUnderlyingType()).contains((Type) typeVariable)) {
       // No part of `instance` corresponds to an occurrence of typeVariable.  Returning here also
       // avoids following the type arguments of a raw type, which are wildcards whose extends bound
@@ -5772,8 +5878,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     }
     if (types.isSameType(type.getUnderlyingType(), typeVariable)) {
       parts.add(variance, instance);
-      if (type.getPrimaryAnnotations().isEmpty()) {
-        primaryParts.add(variance, instance);
+      for (Map.Entry<AnnotationMirror, ParameterParts> entry : primaryParts.entrySet()) {
+        if (type.getPrimaryAnnotationInHierarchy(entry.getKey()) == null) {
+          entry.getValue().add(variance, instance);
+        }
       }
       return;
     }
@@ -6536,10 +6644,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * shape} gets the qualifiers of the corresponding type argument of {@code source}, and so does
    * its {@code super} bound if it is the same Java type. If the corresponding type argument of
    * {@code source} is itself a different {@code extends} wildcard, then the {@code extends} bound
-   * of the wildcard of {@code shape} is adapted to that of {@code source}. If {@code source} is an
-   * array type and {@code shape} is a declared type, such as {@code Serializable}, then {@code
-   * shape} gets the primary qualifiers of {@code source}. Other positions keep the qualifiers of
-   * {@code shape}, if any.
+   * of the wildcard of {@code shape} is adapted to that of {@code source}; if it is a {@code super}
+   * wildcard whose {@code super} bound is the same Java type as that of the wildcard of {@code
+   * shape}, then the wildcard of {@code shape} gets the {@code super} bound of {@code source},
+   * qualifiers included. If {@code source} is an array type and {@code shape} is a declared type,
+   * such as {@code Serializable}, then {@code shape} gets the primary qualifiers of {@code source}.
+   * Other positions keep the qualifiers of {@code shape}, if any.
    *
    * @param shape an annotated type whose Java type is a supertype of that of {@code source}; is
    *     side-effected
@@ -6610,6 +6720,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           shapeWildcard.setExtendsBound(
               adaptQualifiersToShape(
                   shapeWildcard.getExtendsBound(), sourceWildcard.getExtendsBound()));
+        } else if (shapeWildcard.getUnderlyingType().getSuperBound() != null
+            && sourceWildcard.getUnderlyingType().getSuperBound() != null
+            && types.isSameType(
+                shapeWildcard.getSuperBound().getUnderlyingType(),
+                sourceWildcard.getSuperBound().getUnderlyingType())) {
+          // `? super X` contains `? super Y` if Y is X with the same qualifiers.
+          shapeWildcard.setSuperBound(sourceWildcard.getSuperBound().deepCopy());
         }
       } else {
         shapeArgs.set(i, adaptQualifiersToShape(shapeArg, sourceArg));
