@@ -835,7 +835,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
         JavaExpression atCallSite =
             receiver == null ? atDeclaration : withReceiver(atDeclaration, receiver);
-        if (atCallSite.isModifiableByOtherCode() && !isCoveredByAnnotation(atCallSite)) {
+        // MethodCall.isModifiableByOtherCode() returns false if the receiver and arguments are
+        // unmodifiable, even though the method may return a mutable object, such as a static
+        // getter that returns a global list.  So, a method call is not considered unmodifiable
+        // unless its type is immutable.
+        boolean isModifiable =
+            atCallSite instanceof MethodCall
+                ? !TypesUtils.isImmutableTypeInJdk(atCallSite.getType())
+                : atCallSite.isModifiableByOtherCode();
+        if (isModifiable && !isCoveredByAnnotation(atCallSite)) {
           return false;
         }
       }
