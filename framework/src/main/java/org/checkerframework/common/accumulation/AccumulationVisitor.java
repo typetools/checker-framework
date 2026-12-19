@@ -46,7 +46,8 @@ public class AccumulationVisitor extends BaseTypeVisitor<AccumulationAnnotatedTy
    * expr}, in {@link AccumulationValue#getAccumulatedValues()}, together with {@code
    * inferredAnnotation}, establish {@code necessaryAnnotation}. Such values are retained, for
    * example, for an expression whose type is an unannotated type variable, which has no accumulator
-   * annotation.
+   * annotation. A value that an accumulator {@code necessaryAnnotation} requires is established if
+   * the retained values contain it, even if a predicate cannot express it.
    */
   @Override
   protected boolean checkContract(
@@ -67,6 +68,23 @@ public class AccumulationVisitor extends BaseTypeVisitor<AccumulationAnnotatedTy
     if (accumulatedValues == null) {
       return false;
     }
+    AnnotationMirror remainingNecessary = necessaryAnnotation;
+    if (atypeFactory.isAccumulatorAnnotation(necessaryAnnotation)) {
+      // A required value that the set contains has been accumulated.  Check it by membership:  a
+      // value such as "a || b" cannot be expressed in a predicate, so the combination below would
+      // omit it if the inferred annotation is a predicate.  Check the other required values below.
+      List<String> required = atypeFactory.getAccumulatedValues(necessaryAnnotation);
+      List<String> remaining = new ArrayList<>();
+      for (String requiredValue : required) {
+        if (!accumulatedValues.contains(requiredValue)) {
+          remaining.add(requiredValue);
+        }
+      }
+      if (remaining.isEmpty()) {
+        return true;
+      }
+      remainingNecessary = atypeFactory.createAccumulatorAnnotation(remaining);
+    }
     // The retained values say only which values have been accumulated.  Combine them with the
     // facts in the inferred annotation, so that, for example, a requirement "!c" fails if that
     // annotation says that c has been accumulated.
@@ -80,6 +98,6 @@ public class AccumulationVisitor extends BaseTypeVisitor<AccumulationAnnotatedTy
       }
       accumulated = atypeFactory.createAccumulatorAnnotation(values);
     }
-    return super.checkContract(expr, necessaryAnnotation, accumulated, store);
+    return super.checkContract(expr, remainingNecessary, accumulated, store);
   }
 }

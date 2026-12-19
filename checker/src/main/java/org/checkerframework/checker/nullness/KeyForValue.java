@@ -211,7 +211,9 @@ public class KeyForValue extends CFAbstractValue<KeyForValue> {
    * <p>If this value has a set of maps, then this implementation adds the maps of a {@code @KeyFor}
    * annotation in {@code annotations} to the set rather than adding the annotation. That is because
    * code that reads the value uses the set if the value has no {@code @KeyFor} annotation, and a
-   * {@code @KeyFor} annotation would hide the maps in the set.
+   * {@code @KeyFor} annotation would hide the maps in the set. It adds the other annotations, such
+   * as {@code @PolyKeyFor}, to the annotations of the result, as the overridden implementation
+   * does.
    */
   @Override
   protected @Nullable KeyForValue withAnnotationsInMissingHierarchies(
@@ -222,14 +224,25 @@ public class KeyForValue extends CFAbstractValue<KeyForValue> {
     KeyForAnnotatedTypeFactory atypeFactory =
         (KeyForAnnotatedTypeFactory) analysis.getTypeFactory();
     AnnotationMirror keyfor = atypeFactory.getAnnotationByClass(annotations, KeyFor.class);
-    if (keyfor == null) {
-      return this;
+    KeyForValue result = this;
+    if (keyfor != null) {
+      Set<String> maps =
+          new LinkedHashSet<>(
+              AnnotationUtils.getElementValueArray(
+                  keyfor, atypeFactory.keyForValueElement, String.class));
+      result = withKeyFor(maps, null);
     }
-    Set<String> maps =
-        new LinkedHashSet<>(
-            AnnotationUtils.getElementValueArray(
-                keyfor, atypeFactory.keyForValueElement, String.class));
-    return withKeyFor(maps, null);
+    AnnotationMirrorSet otherAnnotations = new AnnotationMirrorSet(annotations);
+    if (keyfor != null) {
+      otherAnnotations.remove(keyfor);
+    }
+    if (otherAnnotations.isEmpty()) {
+      return result;
+    }
+    AnnotationMirrorSet resultAnnotations = new AnnotationMirrorSet(result.getAnnotations());
+    resultAnnotations.addAll(otherAnnotations);
+    return new KeyForValue(
+        analysis, resultAnnotations, result.getUnderlyingType(), result.keyForMaps);
   }
 
   @Override

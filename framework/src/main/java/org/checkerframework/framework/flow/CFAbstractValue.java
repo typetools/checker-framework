@@ -5,6 +5,8 @@ import java.util.Objects;
 import java.util.Set;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.Element;
+import javax.lang.model.element.ElementKind;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
@@ -405,8 +407,10 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
   /**
    * Returns the more specific of the underlying types of {@code this} and {@code other}. If neither
    * is more specific than the other, or if each is, then returns the one whose string
-   * representation is lexicographically smaller. The result does not depend on the order of the two
-   * values, which makes {@link #greatestLowerBound} commutative.
+   * representation is lexicographically smaller, or, for distinct type variables with the same name,
+   * the one whose declaration's string representation is smaller (see {@link #declarationString}).
+   * The result does not depend on the order of the two values, which makes {@link
+   * #greatestLowerBound} commutative.
    *
    * @param other another value
    * @return the more specific of the underlying types of {@code this} and {@code other}, or the one
@@ -427,8 +431,38 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
     } else if (otherIsMoreSpecific && !thisIsMoreSpecific) {
       return otherType;
     } else {
-      return thisType.toString().compareTo(otherType.toString()) <= 0 ? thisType : otherType;
+      int cmp = thisType.toString().compareTo(otherType.toString());
+      if (cmp == 0) {
+        // Distinct type variables can have the same name, such as `T` declared by two classes.
+        cmp = declarationString(thisType).compareTo(declarationString(otherType));
+      }
+      return cmp <= 0 ? thisType : otherType;
     }
+  }
+
+  /**
+   * Returns a string that distinguishes {@code type} from other types with the same string
+   * representation. For a type variable, the string includes the elements that enclose the type
+   * variable's declaration, such as its declaring class or method and the enclosing classes and
+   * package. For any other type, it is the string representation of {@code type}.
+   *
+   * @param type a type
+   * @return a string that distinguishes the declaration of {@code type}, if it is a type variable
+   */
+  private static String declarationString(TypeMirror type) {
+    if (type.getKind() != TypeKind.TYPEVAR) {
+      return type.toString();
+    }
+    StringBuilder result = new StringBuilder(type.toString());
+    for (Element enclosing = ((TypeVariable) type).asElement().getEnclosingElement();
+        enclosing != null;
+        enclosing = enclosing.getEnclosingElement()) {
+      result.append(" in ").append(enclosing);
+      if (enclosing.getKind() == ElementKind.PACKAGE || enclosing.getKind() == ElementKind.MODULE) {
+        break;
+      }
+    }
+    return result.toString();
   }
 
   /** Computes the most specific annotations. */
