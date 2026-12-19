@@ -171,6 +171,20 @@ public class UpperBoundComparisonChangesSequence {
     }
   }
 
+  // The case of the switch expression calls `reset()` after it reads `this.a.length`.  If this.a
+  // has length 2 and i is 1 before the comparison, then the comparison is 2 > 1, but this.a has
+  // length 1 after it.
+  void switchCaseChanged(int k, @NonNegative int i) {
+    int j;
+    if ((switch (k) {
+          default -> this.a.length - reset();
+        })
+        > (j = i)) {
+      // :: error: (array.access.unsafe.high)
+      int x = this.a[j];
+    }
+  }
+
   @NonNegative int keepSecond(Object o, @NonNegative int x) {
     return x;
   }

@@ -1,9 +1,16 @@
 package org.checkerframework.checker.index.upperbound;
 
+import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
+import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.LambdaExpressionTree;
+import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
+import com.sun.source.util.TreeScanner;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -45,6 +52,7 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NumericalAdditionNode;
 import org.checkerframework.dataflow.cfg.node.NumericalMultiplicationNode;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
+import org.checkerframework.dataflow.cfg.node.SwitchExpressionNode;
 import org.checkerframework.dataflow.cfg.node.TernaryExpressionNode;
 import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.cfg.node.UnaryOperationNode;
@@ -917,6 +925,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (!(qualifier instanceof LessThanLengthOf ltl)) {
       return qualifier;
     }
+    if (switchCasesMayWrite(firstEvaluatedOperand(node))) {
+      return UpperBoundUnknownQualifier.UNKNOWN;
+    }
     // The qualifier of an arithmetic operation is computed from the qualifiers of its operands,
     // which describe the values that the operands' expressions had when the operands were
     // evaluated.  So consider the writes after the first operand is evaluated, as in `a.length -
@@ -1013,6 +1024,59 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         return node;
       }
     }
+  }
+
+  /**
+   * Returns true if {@code node} is a switch expression, and the code in its cases might write a
+   * variable, field, or array element: that is, if a case contains an assignment, an increment or
+   * decrement, a method call, an object creation, or a string concatenation, which might call a
+   * {@code toString()} method.
+   *
+   * <p>The qualifier of a switch expression is computed from the qualifiers of the values that its
+   * cases yield, which describe the values that the expressions in them had when the values were
+   * evaluated. The writes that {@link #mayChangeBeforeComparisonCompletes} considers for the
+   * switch expression follow all of its cases, so they omit a write in a case, such as that of
+   * {@code reset()} in {@code switch (k) { default -> a.length - reset(); }}, where {@code reset()}
+   * reassigns {@code a}. The body of a lambda expression or of a class in a case is not evaluated
+   * with the case, so it is not considered.
+   *
+   * @param node a node
+   * @return true if {@code node} is a switch expression whose cases might write a location
+   */
+  private static boolean switchCasesMayWrite(Node node) {
+    if (!(node instanceof SwitchExpressionNode switchNode)) {
+      return false;
+    }
+    boolean[] found = {false};
+    new TreeScanner<Void, Void>() {
+      @Override
+      public Void scan(Tree tree, Void p) {
+        if (tree == null || found[0]) {
+          return null;
+        }
+        if (tree instanceof LambdaExpressionTree || tree instanceof ClassTree) {
+          return null;
+        }
+        if (tree instanceof AssignmentTree
+            || tree instanceof CompoundAssignmentTree
+            || tree instanceof MethodInvocationTree
+            || tree instanceof NewClassTree
+            || TreeUtils.isStringConcatenation(tree)) {
+          found[0] = true;
+          return null;
+        }
+        switch (tree.getKind()) {
+          case PREFIX_INCREMENT, PREFIX_DECREMENT, POSTFIX_INCREMENT, POSTFIX_DECREMENT -> {
+            found[0] = true;
+            return null;
+          }
+          default -> {
+            return super.scan(tree, p);
+          }
+        }
+      }
+    }.scan(switchNode.getTree().getCases(), null);
+    return found[0];
   }
 
   /**
