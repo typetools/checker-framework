@@ -7,6 +7,7 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.dataflow.expression.ArrayAccess;
+import org.checkerframework.dataflow.expression.BinaryOperation;
 import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.FormalParameter;
@@ -15,6 +16,7 @@ import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
+import org.checkerframework.dataflow.expression.UnaryOperation;
 import org.checkerframework.dataflow.expression.ValueLiteral;
 import org.checkerframework.dataflow.qual.Deterministic;
 import org.checkerframework.dataflow.qual.Pure;
@@ -204,13 +206,34 @@ public final class PurityUtils {
    *
    * <p>In one way, this method is more conservative than {@code isDeterministic}: it returns false
    * for an expression such as {@code a + b}, which is pure but denotes no location that a method
-   * could modify.
+   * could modify. An operation can appear within the expression, as in {@code a[i + 1]} or {@code
+   * get(i + 1)}, if the operation is pure according to {@link #isPureSubexpression}.
    *
    * @param provider how to get annotations
    * @param expression an expression
    * @return true if the given expression is pure
    */
   public static boolean isPure(AnnotationProvider provider, JavaExpression expression) {
+    if (expression instanceof BinaryOperation || expression instanceof UnaryOperation) {
+      return false;
+    }
+    return isPureSubexpression(provider, expression);
+  }
+
+  /**
+   * Returns true if {@code expression} is pure, where {@code expression} is a part of a larger
+   * expression, such as an array index or a method argument. Unlike {@link #isPure}, this method
+   * returns true for a unary or binary operation, such as {@code i + 1}, whose operands are pure,
+   * whose result is primitive, and that is not an increment or decrement. A non-primitive
+   * operation, such as the string concatenation {@code s + t}, creates a new object at each
+   * evaluation, so this method returns false for it.
+   *
+   * @param provider how to get annotations
+   * @param expression an expression
+   * @return true if {@code expression} is pure
+   */
+  private static boolean isPureSubexpression(
+      AnnotationProvider provider, JavaExpression expression) {
     if (expression instanceof LocalVariable
         || expression instanceof FormalParameter
         || expression instanceof ThisReference
@@ -219,9 +242,10 @@ public final class PurityUtils {
         || expression instanceof ValueLiteral) {
       return true;
     } else if (expression instanceof FieldAccess fieldAccess) {
-      return isPure(provider, fieldAccess.getReceiver());
+      return isPureSubexpression(provider, fieldAccess.getReceiver());
     } else if (expression instanceof ArrayAccess arrayAccess) {
-      return isPure(provider, arrayAccess.getArray()) && isPure(provider, arrayAccess.getIndex());
+      return isPureSubexpression(provider, arrayAccess.getArray())
+          && isPureSubexpression(provider, arrayAccess.getIndex());
     } else if (expression instanceof MethodCall methodCall) {
       // The call is pure only if the method is effectively `@Pure`.
       EnumSet<PurityKind> purityKinds = getPurityKinds(provider, methodCall.getElement());
@@ -230,15 +254,26 @@ public final class PurityUtils {
         return false;
       }
       // For a static method, the receiver is a ClassName, which is pure.
-      if (!isPure(provider, methodCall.getReceiver())) {
+      if (!isPureSubexpression(provider, methodCall.getReceiver())) {
         return false;
       }
       for (JavaExpression argument : methodCall.getArguments()) {
-        if (!isPure(provider, argument)) {
+        if (!isPureSubexpression(provider, argument)) {
           return false;
         }
       }
       return true;
+    } else if (expression instanceof BinaryOperation binary) {
+      return binary.getType().getKind().isPrimitive()
+          && isPureSubexpression(provider, binary.getLeft())
+          && isPureSubexpression(provider, binary.getRight());
+    } else if (expression instanceof UnaryOperation unary) {
+      return switch (unary.getOperationKind()) {
+        case POSTFIX_DECREMENT, POSTFIX_INCREMENT, PREFIX_DECREMENT, PREFIX_INCREMENT -> false;
+        default ->
+            unary.getType().getKind().isPrimitive()
+                && isPureSubexpression(provider, unary.getOperand());
+      };
     } else {
       return false;
     }

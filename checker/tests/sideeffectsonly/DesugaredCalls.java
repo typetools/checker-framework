@@ -436,6 +436,33 @@ public class DesugaredCalls {
     try (c) {}
   }
 
+  // A static getter's receiver and arguments are unmodifiable, but the object that it returns
+  // might be mutable.  So, the contract of `GetterCloseableBase.close()` is not covered by the
+  // caller's annotation, and the contract of `LogCloseable.close()` is checked too.
+  @Pure
+  static List<String> getLog() {
+    return log;
+  }
+
+  abstract static class GetterCloseableBase implements AutoCloseable {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.getLog()")
+    public abstract void close();
+  }
+
+  interface LogCloseable {
+    @SideEffectsOnly("DesugaredCalls.log")
+    void close();
+  }
+
+  abstract static class MergedGetterCloseable extends GetterCloseableBase implements LogCloseable {}
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnMergedGetterCloseable(MergedGetterCloseable c) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
+  }
+
   @SideEffectsOnly("this")
   void tryWithResourcesOnUnannotatedClose(Reader reader) throws IOException {
     // `Reader.close()` has no side-effect annotation, so it might modify arbitrary state.

@@ -1097,10 +1097,13 @@ public final class ElementUtils {
    * intersection of their {@code throws} clauses, as javac computes it (JLS 15.12.2.5): an
    * exception type is in the result if it is a subtype of a type in the {@code throws} clause of
    * every declaration. Before the intersection, each {@code throws} clause is adapted to that of
-   * {@link #resolveNoArgumentCall}'s result, as javac does: it is erased if that result is not
-   * generic but some declaration is, and its method type parameters are replaced by those of that
-   * result if both are generic. The intersection can be narrower than the {@code throws} clause of
-   * {@link #resolveNoArgumentCall}'s result.
+   * the declaration that javac's Types.mergeAbstracts chooses, as javac does: it is erased if that
+   * declaration is not generic but some declaration is, and its method type parameters are replaced
+   * by those of that declaration if both are generic. javac's choice might differ from {@link
+   * #resolveNoArgumentCall}'s result, which prefers a declaration that is not generic, and the
+   * adaptation, and therefore the intersection, depends on which declaration it is adapted to. So
+   * the result might differ from the {@code throws} clause of {@link #resolveNoArgumentCall}'s
+   * result.
    *
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
@@ -1110,36 +1113,47 @@ public final class ElementUtils {
    */
   public static List<? extends TypeMirror> resolveNoArgumentCallThrownTypes(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
-    List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env);
-    if (methods == null) {
+    List<MethodSymbol> candidates = resolveNoArgumentCallCandidates(receiverType, methodName, env);
+    if (candidates == null) {
       return Collections.emptyList();
     }
     com.sun.tools.javac.code.Types javacTypes =
         com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
-    Type site = javacTypes.capture((Type) TypesUtils.upperBoundForMemberLookup(receiverType));
-    if (methods.size() == 1) {
+    Type upperBound = (Type) TypesUtils.upperBoundForMemberLookup(receiverType);
+    Type site = javacTypes.capture(upperBound);
+    if (candidates.size() == 1) {
       return Collections.unmodifiableList(
-          javacTypes.memberType(site, methods.get(0)).getThrownTypes());
+          javacTypes.memberType(site, candidates.get(0)).getThrownTypes());
     }
-    // Adapt each other declaration's throws clause to the first declaration's, as javac's
-    // Types.mergeAbstracts does:  if the first declaration is generic, substitute its type
-    // parameters for the other's; otherwise, if any declaration is generic, erase the other's.
+    // Intersect the throws clauses relative to the declaration that javac chooses, which might not
+    // be the one that resolveNoArgumentCall chooses.
+    MethodSymbol javacChoice = mergeAbstracts(candidates, upperBound, javacTypes, false);
+    if (javacChoice == null) {
+      return Collections.emptyList();
+    }
+    // Adapt each other declaration's throws clause to javac's choice, as javac's
+    // Types.mergeAbstracts does:  if javac's choice is generic, substitute its type parameters for
+    // the other's; otherwise, if any declaration is generic, erase the other's.
     boolean anyGeneric = false;
-    for (MethodSymbol method : methods) {
+    for (MethodSymbol method : candidates) {
       if (method.type.hasTag(TypeTag.FORALL)) {
         anyGeneric = true;
         break;
       }
     }
-    Type firstType = javacTypes.memberType(site, methods.get(0));
-    List<Type> result = firstType.getThrownTypes();
-    for (MethodSymbol method : methods.subList(1, methods.size())) {
+    Type javacChoiceType = javacTypes.memberType(site, javacChoice);
+    List<Type> result = javacChoiceType.getThrownTypes();
+    for (MethodSymbol method : candidates) {
+      if (method == javacChoice) {
+        continue;
+      }
       Type methodType = javacTypes.memberType(site, method);
       com.sun.tools.javac.util.List<Type> thrown = methodType.getThrownTypes();
-      if (firstType.hasTag(TypeTag.FORALL)) {
+      if (javacChoiceType.hasTag(TypeTag.FORALL)) {
         if (methodType.hasTag(TypeTag.FORALL)) {
           thrown =
-              javacTypes.subst(thrown, methodType.getTypeArguments(), firstType.getTypeArguments());
+              javacTypes.subst(
+                  thrown, methodType.getTypeArguments(), javacChoiceType.getTypeArguments());
         }
       } else if (anyGeneric) {
         thrown = javacTypes.erasure(thrown);
@@ -1222,6 +1236,41 @@ public final class ElementUtils {
    *     other elements.
    */
   private static @Nullable List<MethodSymbol> resolveNoArgumentCallMethods(
+      TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
+    List<MethodSymbol> candidates = resolveNoArgumentCallCandidates(receiverType, methodName, env);
+    if (candidates == null || candidates.size() == 1) {
+      return candidates;
+    }
+    com.sun.tools.javac.code.Types javacTypes =
+        com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
+    Type upperBound = (Type) TypesUtils.upperBoundForMemberLookup(receiverType);
+    MethodSymbol merged = mergeAbstracts(candidates, upperBound, javacTypes, true);
+    if (merged == null) {
+      return null;
+    }
+    List<MethodSymbol> methods = new ArrayList<>(candidates.size());
+    methods.add(merged);
+    for (MethodSymbol method : candidates) {
+      if (method != merged) {
+        methods.add(method);
+      }
+    }
+    return methods;
+  }
+
+  /**
+   * Finds the methods that a call {@code receiver.methodName()} might invoke, as javac's
+   * Resolve.findMethod and Resolve.mostSpecific do, before javac merges several abstract methods.
+   *
+   * @param receiverType the type of the receiver expression
+   * @param methodName the name of the method
+   * @param env the processing environment
+   * @return null if the call invokes no method. Otherwise, a list containing the one method that
+   *     takes precedence over the others, or else several methods, none of which takes precedence
+   *     over another, in the order that javac stores them in a Resolve.AmbiguityError, which {@link
+   *     #mergeAbstracts} chooses among.
+   */
+  private static @Nullable List<MethodSymbol> resolveNoArgumentCallCandidates(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
     TypeMirror upperBound = TypesUtils.upperBoundForMemberLookup(receiverType);
     if (upperBound.getKind() != TypeKind.DECLARED
@@ -1334,18 +1383,7 @@ public final class ElementUtils {
     if (ambiguous.isEmpty()) {
       return null;
     }
-    MethodSymbol merged = mergeAbstracts(ambiguous, (Type) upperBound, javacTypes);
-    if (merged == null) {
-      return null;
-    }
-    List<MethodSymbol> methods = new ArrayList<>(ambiguous.size());
-    methods.add(merged);
-    for (MethodSymbol method : ambiguous) {
-      if (method != merged) {
-        methods.add(method);
-      }
-    }
-    return methods;
+    return ambiguous;
   }
 
   /**
@@ -1431,20 +1469,26 @@ public final class ElementUtils {
    * return-type-substitutable for every other method. Thus, of two abstract methods with the same
    * return type, the result is the one that javac found later.
    *
-   * <p>Unlike javac, this method considers the methods that are not generic before those that are.
-   * So, if a generic and a non-generic method both qualify, the result is the non-generic one, even
-   * if javac chooses the generic one.
+   * <p>If {@code preferNonGeneric} is true, then, unlike javac, this method considers the methods
+   * that are not generic before those that are. So, if a generic and a non-generic method both
+   * qualify, the result is the non-generic one, even if javac chooses the generic one. Whether the
+   * result is null does not depend on {@code preferNonGeneric}.
    *
    * @param ambiguous abstract or default methods with the same signature, none of which takes
    *     precedence over another, in the order that javac stores them in a Resolve.AmbiguityError
    * @param site the upper bound of the receiver type, which inherits the methods; it might be
    *     uncaptured, as is {@code List<?>}
    * @param javacTypes the javac type utilities
+   * @param preferNonGeneric if true, prefer a method that is not generic; if false, choose the
+   *     method that javac chooses
    * @return a method that JLS 15.12.2.5 permits javac to choose, or null if javac reports the call
    *     as ambiguous
    */
   private static @Nullable MethodSymbol mergeAbstracts(
-      List<MethodSymbol> ambiguous, Type site, com.sun.tools.javac.code.Types javacTypes) {
+      List<MethodSymbol> ambiguous,
+      Type site,
+      com.sun.tools.javac.code.Types javacTypes,
+      boolean preferNonGeneric) {
     for (MethodSymbol method : ambiguous) {
       if (!isAbstract(method)) {
         // javac reports an ambiguity error.
@@ -1459,10 +1503,12 @@ public final class ElementUtils {
     List<MethodSymbol> inOrder = new ArrayList<>(ambiguous);
     Collections.reverse(inOrder);
     // JLS 15.12.2.5 permits choosing any of the methods that have the most specific return type.
-    // Prefer one that is not generic:  the desugared call that uses the result has no type
-    // arguments, and inferring them would require a path to the call, which does not exist.
-    // The sort is stable, so it otherwise keeps javac's order.
-    inOrder.sort(Comparator.comparing((MethodSymbol m) -> !m.getTypeParameters().isEmpty()));
+    // If requested, prefer one that is not generic:  the desugared call that uses the result has
+    // no type arguments, and inferring them would require a path to the call, which does not
+    // exist.  The sort is stable, so it otherwise keeps javac's order.
+    if (preferNonGeneric) {
+      inOrder.sort(Comparator.comparing((MethodSymbol m) -> !m.getTypeParameters().isEmpty()));
+    }
     List<Type> methodTypes = new ArrayList<>(inOrder.size());
     for (MethodSymbol method : inOrder) {
       methodTypes.add(javacTypes.memberType(capturedSite, method));
