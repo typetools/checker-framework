@@ -59,6 +59,7 @@ import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
+import org.checkerframework.dataflow.expression.ValueLiteral;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.dataflow.util.PurityChecker;
 import org.checkerframework.dataflow.util.PurityKind;
@@ -1486,9 +1487,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         if (fieldAccess.getField().equals(targetAccess.getField())) {
           return true;
         }
-      } else if (e instanceof ArrayAccess
-          && target instanceof ArrayAccess
-          && mightBeSameArraySlot(e.getType(), target.getType())) {
+      } else if (e instanceof ArrayAccess arrayAccess
+          && target instanceof ArrayAccess targetAccess
+          && mightBeSameArraySlot(arrayAccess, targetAccess)) {
         return true;
       }
     }
@@ -1567,22 +1568,96 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if an array element of type {@code type1} and an array element of type {@code
-   * type2} might be the same slot. A slot that holds a primitive value is never the same slot as
-   * one that holds a reference or a primitive value of a different kind. For example, assigning to
-   * {@code a[0][0]}, for {@code int[][] a}, does not change which array {@code a[0]} denotes.
+   * Returns true if {@code access1} and {@code access2} might denote the same array slot.
+   *
+   * <p>Two array accesses whose indexes are different integer constants, such as {@code a[0]} and
+   * {@code b[1]}, denote different slots, even if {@code a} and {@code b} are the same array.
+   *
+   * <p>Two array accesses denote different slots if no array can hold elements of both of their
+   * types; see {@link #mightBeElementsOfSameArray}. For example, assigning to {@code a[0][0]}, for
+   * {@code int[][] a}, does not change which array {@code a[0]} denotes.
+   *
+   * @param access1 an array access
+   * @param access2 an array access
+   * @return true if {@code access1} and {@code access2} might denote the same array slot
+   */
+  private boolean mightBeSameArraySlot(ArrayAccess access1, ArrayAccess access2) {
+    if (access1.getIndex() instanceof ValueLiteral index1
+        && access2.getIndex() instanceof ValueLiteral index2
+        && index1.getValue() instanceof Integer value1
+        && index2.getValue() instanceof Integer value2
+        && !value1.equals(value2)) {
+      return false;
+    }
+    return mightBeElementsOfSameArray(access1.getType(), access2.getType());
+  }
+
+  /**
+   * Returns true if one array might hold both an element of static type {@code type1} and an
+   * element of static type {@code type2}. That array's run-time component type is a subtype of both
+   * types. Therefore, the result is false if no type is a subtype of both types:
+   *
+   * <ul>
+   *   <li>A primitive type and a different type, such as {@code int} and {@code long}, or {@code
+   *       int} and {@code Integer}.
+   *   <li>Two classes, neither of which is a subclass of the other, such as {@code Integer} and
+   *       {@code String}.
+   *   <li>An interface and a final class that does not implement it, such as {@code List} and
+   *       {@code String}.
+   *   <li>An array type and a class or interface that is not a supertype of every array type, such
+   *       as {@code int[]} and {@code Integer}.
+   *   <li>Two array types whose component types satisfy this condition, such as {@code Integer[]}
+   *       and {@code String[]}.
+   * </ul>
+   *
+   * <p>The result is true for a type variable or any type other than a primitive, array, or
+   * declared type. For example, an array of static type {@code T[]} might be an {@code Object[]},
+   * if it was created as {@code (T[]) new Object[n]}.
    *
    * @param type1 the type of an array element
    * @param type2 the type of an array element
-   * @return true if array elements of the two types might be the same slot
+   * @return true if one array might hold elements of both types
    */
-  private static boolean mightBeSameArraySlot(TypeMirror type1, TypeMirror type2) {
-    boolean isPrimitive1 = type1.getKind().isPrimitive();
-    boolean isPrimitive2 = type2.getKind().isPrimitive();
-    if (isPrimitive1 || isPrimitive2) {
-      return type1.getKind() == type2.getKind();
+  private boolean mightBeElementsOfSameArray(TypeMirror type1, TypeMirror type2) {
+    TypeKind kind1 = type1.getKind();
+    TypeKind kind2 = type2.getKind();
+    if (kind1.isPrimitive() || kind2.isPrimitive()) {
+      return kind1 == kind2;
     }
-    return true;
+    if (kind1 == TypeKind.ARRAY && kind2 == TypeKind.ARRAY) {
+      return mightBeElementsOfSameArray(
+          ((ArrayType) type1).getComponentType(), ((ArrayType) type2).getComponentType());
+    }
+    boolean isClassOrArray1 = kind1 == TypeKind.ARRAY || kind1 == TypeKind.DECLARED;
+    boolean isClassOrArray2 = kind2 == TypeKind.ARRAY || kind2 == TypeKind.DECLARED;
+    if (!isClassOrArray1 || !isClassOrArray2) {
+      return true;
+    }
+    Types types = checker.getTypeFactory().getProcessingEnv().getTypeUtils();
+    TypeMirror erased1 = types.erasure(type1);
+    TypeMirror erased2 = types.erasure(type2);
+    if (types.isSubtype(erased1, erased2) || types.isSubtype(erased2, erased1)) {
+      return true;
+    }
+    // Neither type is a subtype of the other.  An array type has no subtype other than array
+    // types, and a class has no subtype that is an array type.
+    if (kind1 == TypeKind.ARRAY || kind2 == TypeKind.ARRAY) {
+      return false;
+    }
+    TypeElement elt1 = (TypeElement) ((DeclaredType) type1).asElement();
+    TypeElement elt2 = (TypeElement) ((DeclaredType) type2).asElement();
+    boolean isInterface1 = elt1.getKind().isInterface();
+    boolean isInterface2 = elt2.getKind().isInterface();
+    if (isInterface1 && isInterface2) {
+      return true;
+    } else if (isInterface1) {
+      return !ElementUtils.isFinal(elt2);
+    } else if (isInterface2) {
+      return !ElementUtils.isFinal(elt1);
+    } else {
+      // A class has only one superclass, so no class is a subclass of two unrelated classes.
+      return false;
+    }
   }
 
   /**

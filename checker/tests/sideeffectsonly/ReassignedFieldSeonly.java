@@ -506,6 +506,20 @@ public class ReassignedFieldSeonly {
     a[positions[0]] = null;
   }
 
+  // `Integer` is a final class that does not implement `Runnable`, so a slot that holds a
+  // `Runnable` is never a slot that holds an `Integer`.
+  @SideEffectsOnly("#1[#2[0]]")
+  static void assignInterfaceElementIndexedByIntegerElement(Runnable[] a, Integer[] positions) {
+    a[positions[0]] = null;
+  }
+
+  // `a` might be `positions`, so assigning to `a[...]` might change the index `positions[0]`.
+  @SideEffectsOnly("#1[#2[0]]")
+  static void assignObjectElementIndexedByIntegerElement(Object[] a, Integer[] positions) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[positions[0]] = null;
+  }
+
   // Elements at different constant indexes are different slots, so assigning to `positions[1]`
   // does not change the index `positions[0]`.
   @SideEffectsOnly({"#2[1]", "#1[#2[0]]"})
