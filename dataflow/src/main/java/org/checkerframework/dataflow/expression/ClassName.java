@@ -1,8 +1,12 @@
 package org.checkerframework.dataflow.expression;
 
+import javax.lang.model.element.NestingKind;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.ArrayType;
+import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store;
 import org.checkerframework.javacutil.AnnotationProvider;
@@ -36,19 +40,45 @@ public class ClassName extends JavaExpression {
   }
 
   /**
-   * Returns the printed form of the given type, without type annotations. Unlike printing {@link
-   * TypeAnnotationUtils#unannotatedType}, this removes the annotations from the component type of
-   * an array of a primitive type, such as {@code @A int[]}, which {@code Type.stripMetadata()} does
-   * not remove on some JDKs.
+   * Returns the printed form of the given type, without type annotations and possibly without type
+   * arguments. Unlike printing {@link TypeAnnotationUtils#unannotatedType}, this removes the
+   * annotations from a declared type such as {@code java.util.@A List<String>} and from the
+   * component type of an array of a primitive type, such as {@code @A int[]}, which {@code
+   * Type.stripMetadata()} does not remove on some JDKs. It does so by printing a declared type or
+   * type variable from the names of its elements.
    *
    * @param type a type
    * @return the printed form of {@code type}, without type annotations
    */
   private static String unannotatedTypeString(TypeMirror type) {
-    if (type.getKind() == TypeKind.ARRAY) {
-      return unannotatedTypeString(((ArrayType) type).getComponentType()) + "[]";
+    switch (type.getKind()) {
+      case ARRAY -> {
+        return unannotatedTypeString(((ArrayType) type).getComponentType()) + "[]";
+      }
+      case DECLARED -> {
+        DeclaredType declaredType = (DeclaredType) type;
+        TypeElement element = (TypeElement) declaredType.asElement();
+        TypeMirror enclosingType = declaredType.getEnclosingType();
+        // As in javac's printing of a type, the enclosing type is printed for an inner class, as in
+        // `java.util.HashMap<K,V>.KeySet`.
+        if (enclosingType.getKind() == TypeKind.DECLARED
+            && element.getNestingKind() == NestingKind.MEMBER) {
+          return unannotatedTypeString(enclosingType) + "." + element.getSimpleName();
+        }
+        String qualifiedName = element.getQualifiedName().toString();
+        if (!qualifiedName.isEmpty()) {
+          return qualifiedName;
+        }
+        // An anonymous class has no qualified name.
+        return TypeAnnotationUtils.unannotatedType(type).toString();
+      }
+      case TYPEVAR -> {
+        return ((TypeVariable) type).asElement().getSimpleName().toString();
+      }
+      default -> {
+        return TypeAnnotationUtils.unannotatedType(type).toString();
+      }
     }
-    return TypeAnnotationUtils.unannotatedType(type).toString();
   }
 
   /**
