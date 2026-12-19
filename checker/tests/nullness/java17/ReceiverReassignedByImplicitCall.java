@@ -434,6 +434,64 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
+  static int ticks;
+
+  class TickingToString {
+    @Override
+    @SideEffectsOnly("ReceiverReassignedByImplicitCall.ticks")
+    public String toString() {
+      ticks++;
+      return "";
+    }
+  }
+
+  class CountingToString {
+    int count;
+
+    @Override
+    @SideEffectsOnly("this.count")
+    public String toString() {
+      count++;
+      return "";
+    }
+  }
+
+  class ClearingToString {
+    @Override
+    public String toString() {
+      f = null;
+      return "";
+    }
+  }
+
+  // String concatenation implicitly invokes toString(), which modifies only a static field or
+  // counting.count, neither of which can reassign f.
+  void stringConversionSideEffectsOnlyOtherState(
+      int tag, TickingToString ticking, CountingToString counting) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            String unused = "" + ticking + counting;
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
+  void stringConversionClearsReceiver(int tag, ClearingToString clearing) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            String unused = "" + clearing;
+            yield 0;
+          }
+        });
+    // :: error: (dereference.of.nullable)
+    f.toString();
+  }
+
   // A try statement without resources invokes no method.
   void tryWithoutResources(int tag) {
     // :: error: (dereference.of.nullable)

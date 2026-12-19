@@ -1528,7 +1528,12 @@ public class NullnessTransfer
             }
             // An interface need not declare or inherit a toString() method, and an array type has
             // no type element.
-            return noArgMethodMayHaveSideEffect(type, "toString", objectToString, null);
+            // The receiver of the implicit toString() call is the value of the operand.  If no
+            // expression denotes it, fromTree returns an Unknown, so a @SideEffectsOnly annotation
+            // is used only if none of its expressions refers to the receiver, as `Label.ticks`
+            // does not.
+            return noArgMethodMayHaveSideEffect(
+                type, "toString", objectToString, JavaExpression.fromTree(operand));
           }
 
           /*
