@@ -3934,6 +3934,25 @@ public class ToIndexFileConverterTest {
             "  }",
             "}");
     assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Outer$Inner$Deep;)V");
+
+    // The stub file declares both the member type `Outer.Inner`, which is declared differently than
+    // the classpath superclass `Outer$Inner`, and the top-level type `Outer$Inner`, which is
+    // declared as it is.  The search uses the latter, which declares the stub-only member type
+    // `Extra`, even though the former is found first.
+    jaif =
+        convert(
+            "package org.checkerframework.framework.stub.dollar;",
+            "class C extends InnerSub {",
+            "  void m(Extra x) {}",
+            "}",
+            "public class InnerSub {}",
+            "class Outer {",
+            "  static class Inner {}",
+            "}",
+            "class Outer$Inner {",
+            "  public static class Extra {}",
+            "}");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Outer$Inner$Extra;)V");
   }
 
   /**
