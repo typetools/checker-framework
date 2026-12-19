@@ -399,9 +399,11 @@ public class DesugaredCalls {
   }
 
   // `next()` of a `QuietAndLoggingBoth` resolves to `LoggingStringNext.next()`, whose return type
-  // is
-  // more specific than that of `QuietNext.next()`.  The method that runs overrides both, so it
-  // obeys `QuietNext.next()`'s contract and modifies nothing.
+  // is more specific than that of `QuietNext.next()`.  The check uses the contract of
+  // `LoggingStringNext.next()`, as for an explicit call `it.next()`.  The `@SideEffectFree`
+  // contract of `QuietNext.next()` does not suffice:  in `class Impl extends Base implements
+  // QuietAndLoggingBoth`, the method that runs might be a `Base.next()` that modifies state, and no
+  // override check relates `Base.next()` to `QuietNext.next()`.
   interface QuietNext {
     @SideEffectFree
     Object next();
@@ -416,6 +418,7 @@ public class DesugaredCalls {
 
   @SideEffectsOnly("this")
   void enhancedForOverQuietSiblingNext(Source<QuietAndLoggingBoth> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
     for (Object o : r) {}
   }
 
