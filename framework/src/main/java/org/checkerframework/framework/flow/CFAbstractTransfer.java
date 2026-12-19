@@ -44,8 +44,10 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.PolyNull;
@@ -1398,12 +1400,27 @@ public abstract class CFAbstractTransfer<
    * as {@code String} or {@code Integer}. Returns false for an immutable JDK class that is not
    * final, such as {@code BigInteger}: a value of that type might belong to a mutable subclass.
    *
+   * <p>Also returns true for a type variable or an intersection type whose bound is such a type,
+   * such as {@code T extends String}: because the bound is final, every value of the type is a
+   * value of the bound.
+   *
    * @param type a type
    * @return true if every value of {@code type} is immutable
    */
   private static boolean isImmutableWithSubtypes(TypeMirror type) {
     if (type.getKind().isPrimitive()) {
       return true;
+    }
+    if (type.getKind() == TypeKind.TYPEVAR) {
+      return isImmutableWithSubtypes(((TypeVariable) type).getUpperBound());
+    }
+    if (type.getKind() == TypeKind.INTERSECTION) {
+      for (TypeMirror bound : ((IntersectionType) type).getBounds()) {
+        if (isImmutableWithSubtypes(bound)) {
+          return true;
+        }
+      }
+      return false;
     }
     return type.getKind() == TypeKind.DECLARED
         && TypesUtils.isImmutableTypeInJdk(type)
@@ -1778,7 +1795,11 @@ public abstract class CFAbstractTransfer<
     Node[] sides = new Node[chain.size() + 1];
     // The number of non-null elements of `sides`, which is the size of the result.
     int resultSize = 0;
-    if (!mayBeChanged(rhs, written) && !operandMayBeChanged(rhs, rhsOwnWrites)) {
+    // A conversion that can change the value, as from `int` to `float` in `f = i`, yields a node
+    // whose expression is that of its operand (`i`) but whose value differs from the operand's.
+    if (!conversionMayChangeValue(rhs)
+        && !mayBeChanged(rhs, written)
+        && !operandMayBeChanged(rhs, rhsOwnWrites)) {
       sides[chain.size()] = rhs;
       resultSize++;
     }
@@ -1832,6 +1853,29 @@ public abstract class CFAbstractTransfer<
     JavaExpression expr = JavaExpression.fromNode(side);
     return isCheckedCandidate(expr)
         && written.mayChange(withConstantIndex(expr, side.getTree()), true);
+  }
+
+  /**
+   * Returns true if the given node is a primitive conversion that might yield a value that differs
+   * from the value of its operand: a narrowing conversion, or a widening conversion from {@code
+   * int} or {@code long} to {@code float} or from {@code long} to {@code double}, which might round
+   * (JLS 5.1.2). For example, the {@code int} values 16777216 and 16777217 both convert to the
+   * {@code float} value 16777216f.
+   *
+   * @param node a node
+   * @return true if {@code node} is a conversion that might change the value of its operand
+   */
+  private static boolean conversionMayChangeValue(Node node) {
+    if (node instanceof NarrowingConversionNode) {
+      return true;
+    }
+    if (!(node instanceof WideningConversionNode widening)) {
+      return false;
+    }
+    TypeKind from = widening.getOperand().getType().getKind();
+    TypeKind to = widening.getType().getKind();
+    return (to == TypeKind.FLOAT && (from == TypeKind.INT || from == TypeKind.LONG))
+        || (to == TypeKind.DOUBLE && from == TypeKind.LONG);
   }
 
   /**
@@ -2253,8 +2297,8 @@ public abstract class CFAbstractTransfer<
         // An explicit class literal in the annotation, such as `@SideEffectsOnly("State.class")`,
         // permits writes to the static fields of `State` and to every object reached through
         // them, which might be the object that `operand` denotes.  A class literal that is passed
-        // as an argument for a formal parameter that the annotation lists is the same
-        // `ClassName`, so it is treated conservatively too.
+        // as an argument for a formal parameter that the annotation lists is not among the
+        // side-effected expressions (see `CFAbstractAnalysis.getSideEffectsOnlyExpressions`).
         return mayBeMutable(operand.getType());
       } else if (mayBeMutable(seOnlyType)
           && !TypesUtils.isUnboxable(seOnlyType, analysis.getTypes())) {
@@ -2280,6 +2324,14 @@ public abstract class CFAbstractTransfer<
      * of {@code a}. This method recognizes an object that is reached from {@code operand} only if
      * the holder's expression accesses it through an object that might be {@code operand}, as
      * {@code a.state} and {@code p.state} do if {@code p} might be {@code a}.
+     *
+     * <p>This method is unsound for a holder that is reached from {@code operand} but that the
+     * holder's expression does not access through such an object, such as a local variable {@code
+     * c} after {@code c = a.state}: it returns false for a write to {@code c.marker} when no object
+     * is both of the type of {@code c} and of the type of {@code a}. As for {@link
+     * CFAbstractStore#sideEffectsOnlyMayChangeValue}, accounting for such a holder by types alone
+     * would treat nearly every write to a field as modifying every operand. TODO: account for the
+     * objects that are reached from {@code operand}.
      *
      * @param location a field access or an array access
      * @param operand an expression whose value is an object
@@ -2331,8 +2383,10 @@ public abstract class CFAbstractTransfer<
      * Returns true if the two types are class or interface types, or arrays with the same number
      * of dimensions of such types, and some class might be a subtype of both because at least one
      * of them is an interface: either both are interfaces, or one is an interface and the other is
-     * a class that is not final. Returns false for any other types, for which {@link
-     * CFAbstractAnalysis#canAlias} decides.
+     * a class that is not final. A type variable or an intersection type is treated as each of its
+     * erased bounds, as in {@link TypesUtils#canAlias}: for example, a {@code T[]} where {@code T
+     * extends Comparable<T>} and a {@code Number[]} might both be an {@code Integer[]}. Returns
+     * false for any other types, for which {@link CFAbstractAnalysis#canAlias} decides.
      *
      * @param a a type
      * @param b another type
@@ -2345,6 +2399,16 @@ public abstract class CFAbstractTransfer<
       while (typeA.getKind() == TypeKind.ARRAY && typeB.getKind() == TypeKind.ARRAY) {
         typeA = ((ArrayType) typeA).getComponentType();
         typeB = ((ArrayType) typeB).getComponentType();
+      }
+      if (isTypeVariableOrIntersection(typeA) || isTypeVariableOrIntersection(typeB)) {
+        for (TypeMirror boundA : declaredBounds(typeA)) {
+          for (TypeMirror boundB : declaredBounds(typeB)) {
+            if (mayHaveCommonSubtype(boundA, boundB)) {
+              return true;
+            }
+          }
+        }
+        return false;
       }
       if (typeA.getKind() != TypeKind.DECLARED || typeB.getKind() != TypeKind.DECLARED) {
         return false;
@@ -2361,6 +2425,37 @@ public abstract class CFAbstractTransfer<
         return !elementA.getModifiers().contains(Modifier.FINAL);
       } else {
         return false;
+      }
+    }
+
+    /**
+     * Returns true if the given type is a type variable or an intersection type.
+     *
+     * @param type a type
+     * @return true if {@code type} is a type variable or an intersection type
+     */
+    private boolean isTypeVariableOrIntersection(TypeMirror type) {
+      return type.getKind() == TypeKind.TYPEVAR || type.getKind() == TypeKind.INTERSECTION;
+    }
+
+    /**
+     * Returns the erased bounds of the given type: the erased upper bounds of a type variable, each
+     * erased bound of an intersection type, or the type itself for any other type.
+     *
+     * @param type a type
+     * @return the erased bounds of {@code type}
+     */
+    private List<TypeMirror> declaredBounds(TypeMirror type) {
+      if (type.getKind() == TypeKind.TYPEVAR) {
+        return declaredBounds(((TypeVariable) type).getUpperBound());
+      } else if (type.getKind() == TypeKind.INTERSECTION) {
+        List<TypeMirror> result = new ArrayList<>();
+        for (TypeMirror bound : ((IntersectionType) type).getBounds()) {
+          result.addAll(declaredBounds(bound));
+        }
+        return result;
+      } else {
+        return Collections.singletonList(analysis.getTypes().erasure(type));
       }
     }
 
@@ -2897,6 +2992,14 @@ public abstract class CFAbstractTransfer<
             // subarray as each element on each evaluation.  A creation without one, such as `new
             // int[1][]`, creates no subarray:  each element is null.
             return true;
+          }
+          Long index = constantIndex(aa.getIndex());
+          List<JavaExpression> initializers = ac.getInitializers();
+          if (index != null && index >= 0 && index < initializers.size()) {
+            // The element is the value of the selected initializer.  The writes that evaluating
+            // the other initializers performs are among these locations, so they are accounted for
+            // if they affect the selected initializer.
+            return valueMayChange(initializers.get(index.intValue()), false);
           }
           return freshArrayContentsMayChange(ac) || valueMayChange(aa.getIndex(), false);
         }

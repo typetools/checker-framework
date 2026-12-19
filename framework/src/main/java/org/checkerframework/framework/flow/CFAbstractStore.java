@@ -698,6 +698,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   /**
    * Returns true if {@code seOnlyExpr} might be reached through {@code input}.
    *
+   * <p>That is the case if {@code input} might be the same object as {@code seOnlyExpr} or be
+   * reached from it through final fields (see {@link #mayBeReachedFromAlias}), even when neither
+   * expression contains the other: a call that side-effects {@code b} might write a field of
+   * {@code b} that a stored call {@code a.get()} reads, if {@code a} might be {@code b}.
+   *
    * @param analysis the analysis, which determines which expressions can alias
    * @param input the receiver or an argument of a stored method call
    * @param seOnlyExpr an expression that might be modified
@@ -707,8 +712,19 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression input, JavaExpression seOnlyExpr) {
     // The recursive call handles a nested call such as `x.getA().getB()`, whose receiver is
     // itself a method call.
-    return seOnlyExpr.containsSyntacticEqualJavaExpression(input)
-        || mayChangeValue(analysis, input, seOnlyExpr);
+    if (seOnlyExpr.containsSyntacticEqualJavaExpression(input)
+        || mayChangeValue(analysis, input, seOnlyExpr)) {
+      return true;
+    }
+    TypeKind inputKind = input.getType().getKind();
+    TypeKind seOnlyKind = seOnlyExpr.getType().getKind();
+    return !inputKind.isPrimitive()
+        && inputKind != TypeKind.NULL
+        && !(input instanceof ClassName)
+        && !seOnlyKind.isPrimitive()
+        && seOnlyKind != TypeKind.NULL
+        && !(seOnlyExpr instanceof ClassName)
+        && mayBeReachedFromAlias(analysis, input, seOnlyExpr);
   }
 
   /**
