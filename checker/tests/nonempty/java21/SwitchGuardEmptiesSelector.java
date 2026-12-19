@@ -530,6 +530,24 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // The same, but the switch is in a `finally` block, which the CFG copies once for each way that
+  // the `try` block can exit.  Each copy has its own switch temporary variable.
+  void sideEffectsOnlyPostconditionUnrefinedInFinally(List<String> xs, boolean b) {
+    try {
+      if (b) {
+        return;
+      }
+    } finally {
+      switch (xs) {
+        case List<String> first when ensureOnly(xs) -> {}
+        case List<String> last -> {
+          requireNonEmpty(xs);
+          requireNonEmpty(last);
+        }
+      }
+    }
+  }
+
   // `ensureOnly(xs)` refines the list, and then `clearOnly(xs)` empties it.
   void sideEffectsOnlyPostconditionThenClearUnrefinedLastCase(List<String> xs) {
     List<String> saved;
