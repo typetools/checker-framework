@@ -125,10 +125,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     -1 if the code being checked performs the side effect itself. Each call in the code being
    *     checked has a different integer, including each call that the compiler introduces, such as
    *     the call to {@code iterator()} of an enhanced {@code for} loop.
-   * @param callMightAssign true if the call might assign to {@code expr} itself, as for {@code
-   *     this.f} in the callee's annotation, where {@code f} is not final; false if it cannot, as
-   *     for {@code this}, one of the callee's formal parameters, or a final field, or if {@code
-   *     call} is -1
+   * @param callAssignmentTarget the expression, written at the call site, that the call might
+   *     assign, if the call might assign to {@code expr} itself, as for {@code this.f} in the
+   *     callee's annotation, where {@code f} is not final; null if it cannot, as for {@code this},
+   *     one of the callee's formal parameters, or a final field, or if {@code call} is -1. This is
+   *     usually {@code expr}. It differs if {@code expr} overapproximates what the call modifies,
+   *     as the receiver of a call overapproximates a field of the receiver's enclosing instance
+   *     (see {@link #atCallSite}): then this is the assigned field or element, with an unknown
+   *     receiver or array.
    * @param singleExecutionSite the tree that performs the side effect, provided that it executes at
    *     most once per execution of the code being checked; otherwise null. For an assignment, see
    *     {@link #sideEffectsOnlyPermitsModification}. For a call, the side effects of the call
@@ -140,8 +144,24 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       JavaExpression expr,
       boolean isAssignmentTarget,
       int call,
-      boolean callMightAssign,
-      @Nullable Tree singleExecutionSite) {}
+      @Nullable JavaExpression callAssignmentTarget,
+      @Nullable Tree singleExecutionSite) {
+
+    /**
+     * Returns the integer that identifies the call that performs this side effect, if the call
+     * executes at most once per execution of the code being checked; otherwise -1. The assignments
+     * that such a call might perform are not considered to change what this side effect's
+     * expression denotes: before the call, it has not yet assigned anything. A call that might
+     * execute more than once gets no such exemption, because a previous execution of the call might
+     * have assigned what this side effect is reached through.
+     *
+     * @return the integer that identifies the call, as in {@link #call}, or -1 if the call might
+     *     execute more than once or if no call performs this side effect
+     */
+    int callIfSingleExecution() {
+      return singleExecutionSite == null ? -1 : call;
+    }
+  }
 
   /**
    * The side effects of the code being checked. Whether one is permitted depends on every
@@ -151,9 +171,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected final List<SideEffect> sideEffects = new ArrayList<>(2);
 
   /**
-   * The side effects in {@link #sideEffects} whose {@link SideEffect#callMightAssign} is true. Only
-   * they can change what an expression denotes on behalf of a callee, so the checks of whether an
-   * expression is redirected scan only them. {@link #report} fills in this list after the scan.
+   * The side effects in {@link #sideEffects} whose {@link SideEffect#callAssignmentTarget} is
+   * non-null. Only they can change what an expression denotes on behalf of a callee, so the checks
+   * of whether an expression is redirected scan only them. {@link #report} fills in this list after
+   * the scan.
    */
   private final List<SideEffect> callAssignments = new ArrayList<>(2);
 
@@ -953,7 +974,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   protected void report(CharSequence methodName) {
     for (SideEffect sideEffect : sideEffects) {
-      if (sideEffect.callMightAssign()) {
+      if (sideEffect.callAssignmentTarget() != null) {
         callAssignments.add(sideEffect);
       }
     }
@@ -1318,7 +1339,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                 atCallSite,
                 false,
                 call,
-                calleeMightAssign(atDeclaration),
+                callAssignmentTarget(atDeclaration, atCallSite, receiver),
                 singleExecutionSite(node));
         result.add(sideEffect);
         recordCleanArrayArgumentTest(
@@ -1344,7 +1365,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                   enclosingAtCallSite,
                   false,
                   call,
-                  calleeMightAssign(enclosingAtDeclaration),
+                  callAssignmentTarget(enclosingAtDeclaration, enclosingAtCallSite, receiver),
                   singleExecutionSite(node)));
         }
       }
@@ -1506,11 +1527,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * adaptation produces, because {@link JavaExpression#fromTree} maps a {@code new} expression for
    * an object, and a cast, to {@link org.checkerframework.dataflow.expression.Unknown}.
    *
+   * <p>The elements of the array are evaluated before the call, so the assignments that the call
+   * itself might perform do not change them, provided that the call executes at most once.
+   *
    * @param atDeclaration an expression written at the declaration of the invoked method
    * @param invokedElem the invoked method or constructor
    * @param argTrees the arguments at the call site
    * @param isVarargsCall true if the call passes its trailing arguments to a varargs formal
    *     parameter as separate arguments
+   * @param call the integer that identifies the call, as in {@link SideEffect#call}, if the call
+   *     executes at most once per execution of the code being checked; otherwise -1. See {@link
+   *     #permitsModifyingObject}.
    * @return true if {@code atDeclaration} denotes an array that the call site creates and whose
    *     elements are all fresh or permitted
    */
@@ -1518,7 +1545,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       JavaExpression atDeclaration,
       ExecutableElement invokedElem,
       List<? extends ExpressionTree> argTrees,
-      boolean isVarargsCall) {
+      boolean isVarargsCall,
+      int call) {
     if (!(atDeclaration instanceof FormalParameter formalParameter)) {
       return false;
     }
@@ -1527,7 +1555,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     int numParams = invokedElem.getParameters().size();
     if (isVarargsCall && index == numParams) {
       for (int i = numParams - 1; i < argTrees.size(); i++) {
-        if (!isFreshOrPermittedContent(argTrees.get(i))) {
+        if (!isFreshOrPermittedContent(argTrees.get(i), call)) {
           return false;
         }
       }
@@ -1537,7 +1565,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return false;
     }
     ExpressionTree arg = TreeUtils.withoutParensOrReferenceCasts(argTrees.get(index - 1));
-    return arg instanceof NewArrayTree && isFreshOrPermittedContent(arg);
+    return arg instanceof NewArrayTree && isFreshOrPermittedContent(arg, call);
   }
 
   /**
@@ -1561,9 +1589,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       List<? extends ExpressionTree> argTrees,
       boolean isVarargsCall) {
     if (atDeclaration instanceof FormalParameter) {
+      int call = sideEffect.callIfSingleExecution();
       cleanArrayArgumentTests.put(
           sideEffect,
-          () -> isCleanArrayArgument(atDeclaration, invokedElem, argTrees, isVarargsCall));
+          () -> isCleanArrayArgument(atDeclaration, invokedElem, argTrees, isVarargsCall, call));
     }
   }
 
@@ -1573,12 +1602,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * not permit.
    *
    * @param value an expression tree
+   * @param call the integer that identifies the call that is passed the array, or -1; see {@link
+   *     #isCleanArrayArgument}
    * @return true if {@code value} is fresh or permitted
-   * @see #isFreshOrPermittedContent(ExpressionTree, Set, Set, boolean)
+   * @see #isFreshOrPermittedContent(ExpressionTree, Set, Set, boolean, int)
    */
-  private boolean isFreshOrPermittedContent(ExpressionTree value) {
+  private boolean isFreshOrPermittedContent(ExpressionTree value, int call) {
     return isFreshOrPermittedContent(
-        value, freshOrImmutableLocals, localsWithNonFreshContents, false);
+        value, freshOrImmutableLocals, localsWithNonFreshContents, false, call);
   }
 
   // An enhanced `for` loop and a try-with-resources statement contain calls that appear only after
@@ -1767,7 +1798,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
         sideEffects.add(
             new SideEffect(
-                node, atCallSite, false, call, calleeMightAssign(atDeclaration), callSite));
+                node,
+                atCallSite,
+                false,
+                call,
+                callAssignmentTarget(atDeclaration, atCallSite, receiver),
+                callSite));
       }
     }
   }
@@ -2146,19 +2182,21 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // a modification of it.
         continue;
       }
+      JavaExpression atCallSite =
+          replaceThisAndParameters(
+              atDeclaration,
+              calleeThisType,
+              // `atDeclaration` does not mention the object under construction.
+              new ThisReference(calleeThisType),
+              enclosingInstance,
+              argumentsFromTrees(constructorElt, node, node.getArguments()));
       SideEffect sideEffect =
           new SideEffect(
               node,
-              replaceThisAndParameters(
-                  atDeclaration,
-                  calleeThisType,
-                  // `atDeclaration` does not mention the object under construction.
-                  new ThisReference(calleeThisType),
-                  enclosingInstance,
-                  argumentsFromTrees(constructorElt, node, node.getArguments())),
+              atCallSite,
               false,
               call,
-              calleeMightAssign(atDeclaration),
+              callAssignmentTarget(atDeclaration, atCallSite, null),
               singleExecutionSite(node));
       result.add(sideEffect);
       recordCleanArrayArgumentTest(
@@ -2172,8 +2210,59 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
+   * Returns the expression, written at the call site, that a callee whose {@link SideEffectsOnly}
+   * annotation lists the given expression might assign, in the sense of {@link
+   * SideEffect#callAssignmentTarget}; or null if the callee cannot assign to that expression
+   * itself.
+   *
+   * <p>If {@link #atCallSite} overapproximated {@code atDeclaration} by the receiver of the call,
+   * as it does for {@code Outer.this.node} at a call {@code i.reset(q)}, the result is not that
+   * receiver, which a callee cannot assign. It is the assigned field or element with an unknown
+   * receiver or array, such as {@code ?.node}, which might be any object's {@code node} field.
+   *
+   * @param atDeclaration an expression in the callee's annotation, as written at the declaration of
+   *     the callee
+   * @param atCallSite {@code atDeclaration}, viewpoint-adapted to the call site
+   * @param receiver the receiver of the call, or null if there is none
+   * @return the expression that the callee might assign, or null if it cannot assign {@code
+   *     atDeclaration}
+   */
+  @SuppressWarnings("interning:not.interned") // `atCallSite` is `receiver` only if overapproximated
+  private static @Nullable JavaExpression callAssignmentTarget(
+      JavaExpression atDeclaration,
+      JavaExpression atCallSite,
+      @Nullable JavaExpression receiver) {
+    if (!calleeMightAssign(atDeclaration)) {
+      return null;
+    }
+    if (receiver == null || atCallSite != receiver) {
+      return atCallSite;
+    }
+    // `atCallSite` overapproximates `atDeclaration`, which is a field or element that is reached
+    // through an enclosing instance of the callee's receiver.  That enclosing instance is not
+    // nameable at the call site.
+    if (atDeclaration instanceof FieldAccess fieldAccess) {
+      JavaExpression fieldReceiver = fieldAccess.getReceiver();
+      return new FieldAccess(
+          new Unknown(fieldReceiver.getType(), fieldReceiver.toString()),
+          fieldAccess.getType(),
+          fieldAccess.getField());
+    }
+    if (atDeclaration instanceof ArrayAccess arrayAccess) {
+      JavaExpression array = arrayAccess.getArray();
+      JavaExpression index = arrayAccess.getIndex();
+      return new ArrayAccess(
+          arrayAccess.getType(),
+          new Unknown(array.getType(), array.toString()),
+          new Unknown(index.getType(), index.toString()));
+    }
+    return atCallSite;
+  }
+
+  /**
    * Returns true if a callee whose {@link SideEffectsOnly} annotation lists the given expression
-   * might assign to that expression itself, in the sense of {@link SideEffect#callMightAssign}.
+   * might assign to that expression itself, in the sense of {@link
+   * SideEffect#callAssignmentTarget}.
    *
    * <p>A callee cannot assign a final field, even if its receiver might be assigned: the annotation
    * does not permit the callee to assign the receiver. For example, if a callee's annotation lists
@@ -2282,7 +2371,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected boolean isDisallowedSideEffectedExpression(SideEffect sideEffect) {
     JavaExpression expr = sideEffect.expr();
     return expr.isModifiableByOtherCode()
-        && !(isFreshlyAllocated(expr) && !mightHoldNonFreshContents(expr))
+        && !(isFreshlyAllocated(expr)
+            && !mightHoldNonFreshContents(expr, sideEffect.callIfSingleExecution()))
         && !sideEffectsOnlyPermitsModification(sideEffect);
   }
 
@@ -2305,16 +2395,23 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * <p>For example, given {@code @SideEffectsOnly("this")}, this returns false for {@code new
    * Node[] {this.head}}: a callee that modifies the array may modify {@code this.head}.
    *
+   * <p>If {@code expr} is passed to a call, then the elements of an array creation expression are
+   * evaluated before the call, so the assignments that the call itself might perform do not change
+   * them.
+   *
    * @param expr an expression
+   * @param call the integer that identifies the call that is passed {@code expr}, as in {@link
+   *     SideEffect#call}, if the call executes at most once per execution of the code being
+   *     checked; otherwise -1. See {@link #permitsModifyingObject}.
    * @return true if the given expression might evaluate to an array or object that holds a
    *     pre-existing object whose modification the {@link SideEffectsOnly} annotation does not
    *     permit
    */
-  protected boolean mightHoldNonFreshContents(JavaExpression expr) {
+  protected boolean mightHoldNonFreshContents(JavaExpression expr, int call) {
     if (expr instanceof ArrayCreation arrayCreation) {
       for (JavaExpression element : arrayCreation.getInitializers()) {
-        if (!isUnmodifiableOrFresh(element)
-            && !sideEffectsOnlyPermitsModificationImpl(element, false, -1, null)) {
+        if (!isUnmodifiableOrFresh(element, call)
+            && !sideEffectsOnlyPermitsModificationImpl(element, false, call, null)) {
           return true;
         }
       }
@@ -2352,12 +2449,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * recognize such an element.
    *
    * @param element an expression
+   * @param call the integer that identifies the call that is passed the array, or -1; see {@link
+   *     #mightHoldNonFreshContents}
    * @return true if the value of {@code element} is unmodifiable or fresh
    */
-  private boolean isUnmodifiableOrFresh(JavaExpression element) {
+  private boolean isUnmodifiableOrFresh(JavaExpression element, int call) {
     return element instanceof ValueLiteral
         || TypesUtils.isImmutableTypeInJdk(element.getType())
-        || (isFreshlyAllocated(element) && !mightHoldNonFreshContents(element));
+        || (isFreshlyAllocated(element) && !mightHoldNonFreshContents(element, call));
   }
 
   /**
@@ -2501,13 +2600,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     given side effect
    */
   protected boolean sideEffectsOnlyPermitsModification(SideEffect sideEffect) {
-    int call = sideEffect.call();
-    if (call != -1 && sideEffect.singleExecutionSite() == null) {
-      // A previous execution of the call might have changed what its side effect denotes.
-      call = -1;
-    }
+    // If the call might execute more than once, a previous execution of it might have changed what
+    // its side effect denotes.
     return sideEffectsOnlyPermitsModificationImpl(
-        sideEffect.expr(), sideEffect.isAssignmentTarget(), call, sideEffect.singleExecutionSite());
+        sideEffect.expr(),
+        sideEffect.isAssignmentTarget(),
+        sideEffect.callIfSingleExecution(),
+        sideEffect.singleExecutionSite());
   }
 
   /**
@@ -2844,10 +2943,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *       #mightChangeCallResultWithin}. If {@code isModifiedObject} is true, the code being
    *       checked can assign a {@code new} object to {@code objectExpr} itself. The assignments
    *       include those that a call in the code being checked, other than {@code call}, might
-   *       perform, in the sense of {@link SideEffect#callMightAssign}. If {@code isModifiedObject}
-   *       is false, the code being checked also does not store an object whose modification the
-   *       annotation does not permit into an object that is reached through {@code objectExpr}, in
-   *       the sense of {@link #mightStoreUnpermittedBelow}.
+   *       perform, in the sense of {@link SideEffect#callAssignmentTarget}. If {@code
+   *       isModifiedObject} is false, the code being checked, including a call other than {@code
+   *       call}, also does not store an object whose modification the annotation does not permit
+   *       into an object that is reached through {@code objectExpr}, in the sense of {@link
+   *       #mightStoreUnpermittedBelow}.
    * </ul>
    *
    * <p>{@code objectExpr} might denote a different object if the code being checked assigns, to it
@@ -2900,12 +3000,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * #mightChangeCallResultWithin}. If {@code isModifiedObject} is true, the code being checked can
    * assign a {@code new} object to {@code objectExpr} itself. The assignments include those that a
    * call in the code being checked, other than {@code call}, might perform, in the sense of {@link
-   * SideEffect#callMightAssign}. The store at {@code singleExecutionSite} does not count as a store
-   * that might change which object {@code objectExpr} denotes: that store evaluates {@code
+   * SideEffect#callAssignmentTarget}. The store at {@code singleExecutionSite} does not count as a
+   * store that might change which object {@code objectExpr} denotes: that store evaluates {@code
    * objectExpr} before it assigns, as {@code p.pick().value++} does. If {@code isModifiedObject} is
-   * false, then also no assignment in the code being checked stores an object whose modification
-   * the annotation does not permit into an object that is reached through {@code objectExpr}, in
-   * the sense of {@link #mightStoreUnpermittedBelow}.
+   * false, then also no assignment in the code being checked, including one that a call other than
+   * {@code call} might perform, stores an object whose modification the annotation does not permit
+   * into an object that is reached through {@code objectExpr}, in the sense of {@link
+   * #mightStoreUnpermittedBelow}.
    *
    * @param objectExpr an expression for an object
    * @param isModifiedObject true if a side effect changes the state of the object that {@code
@@ -2925,7 +3026,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       boolean isModifiedObject,
       int call,
       @Nullable Tree singleExecutionSite) {
-    if (!isModifiedObject && mightStoreUnpermittedBelow(objectExpr)) {
+    if (!isModifiedObject && mightStoreUnpermittedBelow(objectExpr, call)) {
       return false;
     }
     return isNotRedirectedItself(objectExpr, isModifiedObject, call, singleExecutionSite);
@@ -3006,10 +3107,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // within `objectExpr` still does.
     boolean strictlyWithin = objectExpr.getType().getKind().isPrimitive();
     for (SideEffect callSideEffect : callAssignments) {
-      if (callSideEffect.call() != call
+      JavaExpression assigned = callSideEffect.callAssignmentTarget();
+      if (assigned != null
+          && callSideEffect.call() != call
           && mightDenoteReceiverWithin(
-              canonicalize(
-                  callSideEffect.expr(), thisType, checker.getTypeFactory(), representatives),
+              canonicalize(assigned, thisType, checker.getTypeFactory(), representatives),
               objectExpr,
               strictlyWithin)) {
         return false;
@@ -3041,17 +3143,39 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * p.next = p.prev}. A store of an object that the code being checked created counts, unless the
    * object is an array of primitives: a field of the new object might be an object that existed
    * before the call, as for {@code p.next = new Node(q)}. No object is reached through an array of
-   * primitives, such as an {@code int[]}, so this returns false for one.
+   * primitives, such as an {@code int[]}, so this returns false for one. Nor is any object reached
+   * through a value of primitive type.
+   *
+   * <p>The stores include the assignments that a call in the code being checked, other than {@code
+   * call}, might perform, in the sense of {@link SideEffect#callAssignmentTarget}. The value that
+   * such a call stores is not known, so any such store counts unless the assigned field or element
+   * cannot hold a modifiable object. For example, under {@code @SideEffectsOnly("#1")}, after
+   * {@code setNext(p, SHARED);}, where {@code setNext} is annotated
+   * {@code @SideEffectsOnly("#1.next")}, the call {@code touch(p)} is not permitted.
    *
    * @param objectExpr an expression for an object through which a side effect reaches the object
    *     whose state it changes
+   * @param call the integer that identifies the call that performs the side effect, as in {@link
+   *     SideEffect#call}, or -1 if no call performs it; see {@link #permitsModifyingObject}
    * @return true if the code being checked might store an object whose modification is not
    *     permitted into a field or element of an object that is reached through {@code objectExpr}
    */
-  private boolean mightStoreUnpermittedBelow(JavaExpression objectExpr) {
-    if (isPrimitiveArray(objectExpr.getType())) {
-      // No object is reached through an array of primitives.
+  private boolean mightStoreUnpermittedBelow(JavaExpression objectExpr, int call) {
+    if (objectExpr.getType().getKind().isPrimitive() || isPrimitiveArray(objectExpr.getType())) {
+      // No object is reached through a value of primitive type or an array of primitives.
       return false;
+    }
+    for (SideEffect callSideEffect : callAssignments) {
+      JavaExpression assigned = callSideEffect.callAssignmentTarget();
+      if (assigned == null || callSideEffect.call() == call) {
+        continue;
+      }
+      JavaExpression target =
+          canonicalize(assigned, thisType, checker.getTypeFactory(), representatives);
+      if (mightBeReachedThrough(target, objectExpr)
+          && !TypesUtils.isImmutableTypeInJdk(target.getType())) {
+        return true;
+      }
     }
     for (Store store : nonFreshAssignmentTargets) {
       JavaExpression target = store.target();
@@ -4191,9 +4315,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * p.children[p.index]} might denote an element that the annotation does not list.
    *
    * <p>The assignments include those that a call in the code being checked, other than {@code
-   * call}, might perform, in the sense of {@link SideEffect#callMightAssign}. For example, after a
-   * call to a method annotated {@code @SideEffectsOnly("#1.index")}, {@code p.children[p.index]}
-   * might denote a different element.
+   * call}, might perform, in the sense of {@link SideEffect#callAssignmentTarget}. For example,
+   * after a call to a method annotated {@code @SideEffectsOnly("#1.index")}, {@code
+   * p.children[p.index]} might denote a different element.
    *
    * <p>The store at {@code singleExecutionSite} is not considered: it executes only after the
    * indexes of its own target are evaluated.
@@ -4275,10 +4399,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
       }
       for (SideEffect callSideEffect : callAssignments) {
-        if (callSideEffect.call() != call
+        JavaExpression assigned = callSideEffect.callAssignmentTarget();
+        if (assigned != null
+            && callSideEffect.call() != call
             && mightDenoteReceiverWithin(
-                canonicalize(
-                    callSideEffect.expr(), thisType, checker.getTypeFactory(), representatives),
+                canonicalize(assigned, thisType, checker.getTypeFactory(), representatives),
                 indexPart,
                 false)) {
           return true;
@@ -4989,7 +5114,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   @Override
   public Void visitAssignment(AssignmentTree node, Void aVoid) {
     JavaExpression lhs = locationFromTree(node.getVariable(), thisType);
-    sideEffects.add(new SideEffect(node, lhs, true, -1, false, singleExecutionSite(node)));
+    sideEffects.add(new SideEffect(node, lhs, true, -1, null, singleExecutionSite(node)));
     return super.visitAssignment(node, aVoid);
   }
 
@@ -4998,7 +5123,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     switch (node.getKind()) {
       case POSTFIX_INCREMENT, POSTFIX_DECREMENT, PREFIX_INCREMENT, PREFIX_DECREMENT -> {
         JavaExpression operand = locationFromTree(node.getExpression(), thisType);
-        sideEffects.add(new SideEffect(node, operand, true, -1, false, singleExecutionSite(node)));
+        sideEffects.add(new SideEffect(node, operand, true, -1, null, singleExecutionSite(node)));
       }
       default -> {}
     }
@@ -5008,7 +5133,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   @Override
   public Void visitCompoundAssignment(CompoundAssignmentTree node, Void aVoid) {
     JavaExpression lhs = locationFromTree(node.getVariable(), thisType);
-    sideEffects.add(new SideEffect(node, lhs, true, -1, false, singleExecutionSite(node)));
+    sideEffects.add(new SideEffect(node, lhs, true, -1, null, singleExecutionSite(node)));
     return super.visitCompoundAssignment(node, aVoid);
   }
 
@@ -5287,7 +5412,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // At this point, no local variable is known to hold non-fresh contents.  If one that the
       // object captures turns out to, then `contentAliasPairs` makes the fixed point below add
       // `pair.first`.
-      if (!areFreshOrPermitted(pair.second, freshLocals, Collections.emptySet(), permitsNothing)) {
+      if (!areFreshOrPermitted(
+          pair.second, freshLocals, Collections.emptySet(), permitsNothing, -1)) {
         sets.addUnpermitted(pair.first);
       }
     }
@@ -5358,7 +5484,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           break;
         }
         publishedContentsUnknown =
-            !isFreshOrPermittedContent(value, freshLocals, sets.unpermitted, permitsNothing);
+            !isFreshOrPermittedContent(value, freshLocals, sets.unpermitted, permitsNothing, -1);
       }
       if (publishedContentsUnknown) {
         for (VariableElement local : published) {
@@ -5370,7 +5496,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         VariableElement local = entry.getKey();
         for (ExpressionTree value : entry.getValue()) {
           if (!sets.unpermitted.contains(local)
-              && !isFreshOrPermittedContent(value, freshLocals, sets.unpermitted, permitsNothing)) {
+              && !isFreshOrPermittedContent(
+                  value, freshLocals, sets.unpermitted, permitsNothing, -1)) {
             changed |= sets.addUnpermitted(local);
           }
         }
@@ -5380,7 +5507,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         VariableElement local = entry.getKey();
         for (ExpressionTree value : entry.getValue()) {
           if (!sets.deepUnpermitted.contains(local)
-              && !isFreshOrPermittedContent(value, freshLocals, sets.unpermitted, permitsNothing)) {
+              && !isFreshOrPermittedContent(
+                  value, freshLocals, sets.unpermitted, permitsNothing, -1)) {
             changed |= sets.addDeepUnpermitted(local);
           }
         }
@@ -5832,6 +5960,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     hold a pre-existing object whose modification is not permitted
    * @param permitsNothing if true, treat the {@link SideEffectsOnly} annotation as permitting
    *     nothing
+   * @param call the integer that identifies the call that is passed the object into whose contents
+   *     {@code value} is stored, if the call executes at most once per execution of the code being
+   *     checked and {@code value} is evaluated before it; otherwise -1. See {@link
+   *     #isCleanArrayArgument}.
    * @return true if storing {@code value} into the contents of a fresh object keeps the object free
    *     of pre-existing objects whose modification is not permitted
    */
@@ -5839,7 +5971,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       ExpressionTree value,
       Set<VariableElement> freshLocals,
       Set<VariableElement> nonFreshContentsLocals,
-      boolean permitsNothing) {
+      boolean permitsNothing,
+      int call) {
     ExpressionTree stripped = TreeUtils.withoutParensOrReferenceCasts(value);
     if (TypesUtils.isImmutableTypeInJdk(TreeUtils.typeOf(stripped))) {
       return true;
@@ -5858,7 +5991,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     } else if (stripped instanceof NewClassTree newClass) {
       if (LocalAssignmentScanner.mightRetainCapturedValues(newClass)
           && !areFreshOrPermitted(
-              capturedValues.get(newClass), freshLocals, nonFreshContentsLocals, permitsNothing)) {
+              capturedValues.get(newClass),
+              freshLocals,
+              nonFreshContentsLocals,
+              permitsNothing,
+              call)) {
         return false;
       }
       if (LocalAssignmentScanner.hasImplicitEnclosingInstance(newClass)) {
@@ -5869,7 +6006,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         if (enclosingInstanceType == null
             || permitsNothing
             || !sideEffectsOnlyPermitsModificationImpl(
-                new ThisReference(enclosingInstanceType), false, -1, null)) {
+                new ThisReference(enclosingInstanceType), false, call, null)) {
           return false;
         }
       }
@@ -5893,7 +6030,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                   arrayAccessTree.getExpression(),
                   freshLocals,
                   nonFreshContentsLocals,
-                  permitsNothing);
+                  permitsNothing,
+                  call);
       for (JavaExpression alternative : alternatives) {
         JavaExpression array = alternative;
         while (array instanceof ArrayAccess arrayAccess) {
@@ -5917,14 +6055,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           }
         }
         if (permitsNothing
-            || !sideEffectsOnlyPermitsModificationImpl(alternative, false, -1, null)) {
+            || !sideEffectsOnlyPermitsModificationImpl(alternative, false, call, null)) {
           return false;
         }
       }
       return true;
     }
     for (ExpressionTree part : parts) {
-      if (!isFreshOrPermittedContent(part, freshLocals, nonFreshContentsLocals, permitsNothing)) {
+      if (!isFreshOrPermittedContent(
+          part, freshLocals, nonFreshContentsLocals, permitsNothing, call)) {
         return false;
       }
     }
@@ -5933,8 +6072,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns true if every value that an object of a local or anonymous class captures is fresh or
-   * permitted, in the sense of {@link #isFreshOrPermittedContent(ExpressionTree, Set, Set,
-   * boolean)}: each captured variable cannot hold an object that can be modified, is in {@code
+   * permitted, in the sense of {@link #isFreshOrPermittedContent(ExpressionTree, Set, Set, boolean,
+   * int)}: each captured variable cannot hold an object that can be modified, is in {@code
    * freshLocals} but not in {@code nonFreshContentsLocals}, or is one whose modification is
    * permitted; and modification of {@code this}, and of every enclosing instance, is permitted if
    * the object might use an enclosing instance.
@@ -5946,13 +6085,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     hold a pre-existing object whose modification is not permitted
    * @param permitsNothing if true, treat the {@link SideEffectsOnly} annotation as permitting
    *     nothing
+   * @param call the integer that identifies the call that is passed the object, or -1; see {@link
+   *     #isFreshOrPermittedContent(ExpressionTree, Set, Set, boolean, int)}
    * @return true if every captured value is fresh or permitted; false if {@code captured} is null
    */
   private boolean areFreshOrPermitted(
       @Nullable CapturedValues captured,
       Set<VariableElement> freshLocals,
       Set<VariableElement> nonFreshContentsLocals,
-      boolean permitsNothing) {
+      boolean permitsNothing,
+      int call) {
     if (captured == null) {
       return false;
     }
@@ -5960,7 +6102,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         && (permitsNothing
             || !thisCoversEnclosingInstances
             || !sideEffectsOnlyPermitsModificationImpl(
-                new ThisReference(thisType), false, -1, null))) {
+                new ThisReference(thisType), false, call, null))) {
       return false;
     }
     for (VariableElement local : captured.locals()) {
@@ -5970,7 +6112,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         continue;
       }
       if (permitsNothing
-          || !sideEffectsOnlyPermitsModificationImpl(new LocalVariable(local), false, -1, null)) {
+          || !sideEffectsOnlyPermitsModificationImpl(new LocalVariable(local), false, call, null)) {
         return false;
       }
     }
@@ -5980,11 +6122,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * Returns true if every array that the given array expression might evaluate to and that is
    * written inline as a {@code new} expression holds only {@linkplain
-   * #isFreshOrPermittedContent(ExpressionTree, Set, Set, boolean) fresh or permitted} values, at
-   * any depth. The arrays are found as {@link #addPossibleValues} finds them: through the branches
-   * of a conditional expression, the right-hand side of an assignment, the results of a {@code
-   * switch} expression, and the array of an array access. Other arrays, such as {@code this.cells}
-   * in {@code (flag ? new Cell[] {c} : this.cells)}, are not examined.
+   * #isFreshOrPermittedContent(ExpressionTree, Set, Set, boolean, int) fresh or permitted} values,
+   * at any depth. The arrays are found as {@link #addPossibleValues} finds them: through the
+   * branches of a conditional expression, the right-hand side of an assignment, the results of a
+   * {@code switch} expression, and the array of an array access. Other arrays, such as {@code
+   * this.cells} in {@code (flag ? new Cell[] {c} : this.cells)}, are not examined.
    *
    * @param arrayTree an expression tree that evaluates to an array, from which an element is read
    * @param freshLocals the local variables that always hold an object that the code being checked
@@ -5993,6 +6135,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     hold a pre-existing object whose modification is not permitted
    * @param permitsNothing if true, treat the {@link SideEffectsOnly} annotation as permitting
    *     nothing
+   * @param call the integer that identifies the call that is passed the array, or -1; see {@link
+   *     #isFreshOrPermittedContent(ExpressionTree, Set, Set, boolean, int)}
    * @return true if every inline array that {@code arrayTree} might evaluate to holds only fresh or
    *     permitted values
    */
@@ -6000,7 +6144,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       ExpressionTree arrayTree,
       Set<VariableElement> freshLocals,
       Set<VariableElement> nonFreshContentsLocals,
-      boolean permitsNothing) {
+      boolean permitsNothing,
+      int call) {
     ExpressionTree stripped = TreeUtils.withoutParensOrReferenceCasts(arrayTree);
     List<? extends ExpressionTree> parts;
     if (stripped instanceof ConditionalExpressionTree conditional) {
@@ -6013,12 +6158,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       parts = List.of(arrayAccess.getExpression());
     } else if (stripped instanceof NewArrayTree) {
       return isFreshOrPermittedContent(
-          stripped, freshLocals, nonFreshContentsLocals, permitsNothing);
+          stripped, freshLocals, nonFreshContentsLocals, permitsNothing, call);
     } else {
       return true;
     }
     for (ExpressionTree part : parts) {
-      if (!inlineArrayRootsAreClean(part, freshLocals, nonFreshContentsLocals, permitsNothing)) {
+      if (!inlineArrayRootsAreClean(
+          part, freshLocals, nonFreshContentsLocals, permitsNothing, call)) {
         return false;
       }
     }

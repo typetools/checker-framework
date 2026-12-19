@@ -264,6 +264,36 @@ public class ReassignedFieldSeonly {
     setValue(p, 2);
   }
 
+  // No object is reached through a value of primitive type, so storing an unlisted object below
+  // `p` does not affect a call that modifies only `p.value`.
+  @SideEffectsOnly("#1")
+  static void storeThenAssignPrimitive(Node p, Node q) {
+    p.next = q;
+    setValue(p, 1);
+  }
+
+  // A call that might modify any object that is reached through `p` might modify the object that
+  // a previous call stored into `p.next`, which need not be reached through `p` on entry.
+  @SideEffectsOnly("#1")
+  static void callReassignThenModifyReached(Node p) {
+    setNext(p, SHARED);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    increment(p);
+  }
+
+  @SideEffectsOnly({"#1", "#2.next"})
+  static void reassignAndClear(Node[] a, Node p) {
+    p.next = SHARED;
+    a[0] = null;
+  }
+
+  // The elements of an array that a call site creates are evaluated before the call, so the call's
+  // own assignment to `p.next` does not change which object the array holds.
+  @SideEffectsOnly("#1.next")
+  static void callWithArrayOfListed(Node p) {
+    reassignAndClear(new Node[] {p.next}, p);
+  }
+
   static class FixedHolder {
     FixedHolder next;
     final Node fixed = new Node();
@@ -1514,6 +1544,25 @@ public class ReassignedFieldSeonly {
       // :: error: (purity.incorrect.sideeffectsonly)
       this.owner.count = 1;
     }
+  }
+
+  Node enclosingNode;
+
+  class EnclosingNodeResetter {
+    @SideEffectsOnly("ReassignedFieldSeonly.this.enclosingNode")
+    void reset(Node q) {
+      ReassignedFieldSeonly.this.enclosingNode = q;
+    }
+  }
+
+  // At the call, the field of the receiver's enclosing instance is overapproximated by the receiver
+  // `r`, which the annotation lists.  The call might still assign that field, which might be
+  // `this.enclosingNode`.
+  @SideEffectsOnly({"#1", "this.enclosingNode"})
+  void callReassignEnclosingFieldThenWrite(EnclosingNodeResetter r, Node q) {
+    r.reset(q);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.enclosingNode.value++;
   }
 
   // A getter that returns a class literal is not treated as returning a field.  The checker treats
