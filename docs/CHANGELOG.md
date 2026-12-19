@@ -85,7 +85,11 @@ variable as a `JavaExpression` and the value that the case matches, instead of
 a `VariableTree` and the selector expression.  The value that the case matches
 is the value of the switch temporary variable, reconciled with the current value
 of the selector expression if code with side effects, such as a guard, might
-have invalidated it; it is null if it is unknown.
+have invalidated it; it is null if it is unknown.  If the CFG unboxes the
+selector expression, then the value comes from the original reference, not from
+the switch temporary variable, which holds the unboxed primitive.  Their
+qualifiers can differ:  for example, every `int` is `@Interned`, but an
+`Integer` need not be.
 
 Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
 `isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
