@@ -34,9 +34,11 @@ Dataflow analysis gives the result of a boxing or unboxing conversion the more
 specific of the qualifiers of the converted value, of the type factory's value,
 and of the store's value, each adapted by
 `AnnotatedTypeFactory.getBoxedAnnotations()` and
-`AnnotatedTypeFactory.getUnboxedAnnotations()`.  If the adapted qualifier of
-the converted value is incomparable with the others, the result has the adapted
-qualifier of the converted value.  Where the adaptation method returns no
+`AnnotatedTypeFactory.getUnboxedAnnotations()` and then limited to the
+qualifier upper bound of the result type.  Dataflow analysis compares these
+limited qualifiers:  if the limited qualifier of the converted value is
+incomparable with the others, the result has the limited qualifier of the
+converted value.  Where the adaptation method returns no
 qualifier, dataflow falls back in two stages.  First, it adapts the type
 factory's value and the store's value; in a hierarchy for which the adaptation
 method returns no qualifier for one of them, that one has the more specific of
@@ -59,9 +61,11 @@ variable) and the adaptation method returns none, it falls back to the
 declared return type of the unboxing method, such as `Integer.intValue()`.
 For an element whose type is a type variable, such as `T` for `T extends @Odd
 Integer`, dataflow passes the qualifier of the bound, such as `@Odd`, to the
-adaptation method, which might preserve it.  Dataflow analysis limits the
-result to the qualifier upper bound of the result type, so the result might
-differ from the qualifier that the adaptation method returns.
+adaptation method, which might preserve it.  Because dataflow analysis limits
+each qualifier, after the fallback, before comparing them, the result might
+differ from the qualifier that the adaptation method returns, and from the
+result of limiting the qualifier that the comparison of the unlimited
+qualifiers would choose.
 
 `CFAbstractTransfer.createTransferResult()` now merges the input's then-store
 and else-store:  the result's then-store and else-store are both their least
