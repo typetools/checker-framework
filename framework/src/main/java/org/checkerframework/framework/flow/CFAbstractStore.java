@@ -1231,7 +1231,12 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   protected void updateForFieldAccessAssignment(FieldAccess fieldAccess, @Nullable V val) {
     removeConflicting(fieldAccess, val);
-    if (!fieldAccess.containsUnknown() && val != null) {
+    // If an array index in the receiver reads the assigned field, as `holder.arr` does in
+    // `boxes[holder.arr.length].arr = v`, then the assignment might change which element the
+    // receiver denotes:  if `holder` is `boxes[0]`, then afterward `boxes[holder.arr.length]` might
+    // denote a different element than the one whose field was assigned.  Likewise if an index
+    // contains a method call, which might read the field.
+    if (!fieldAccess.containsUnknown() && val != null && !indexInReceiverReadsField(fieldAccess)) {
       // Only store information about final fields (where the receiver is
       // also fixed) if concurrent semantics are enabled.
       if (sequentialSemantics
@@ -1240,6 +1245,54 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         fieldValues.put(fieldAccess, val);
       }
     }
+  }
+
+  /**
+   * Returns true if an array index within the receiver of {@code fieldAccess} contains an access of
+   * the field that {@code fieldAccess} accesses, as {@code boxes[holder.arr.length].arr} does, or a
+   * method call (which might read the field), as {@code boxes[holder.index()].arr} does.
+   *
+   * <p>This does not examine other parts of the receiver. For example, in {@code n.next.next = v},
+   * if {@code n.next} is {@code n}, then afterward {@code n.next.next} denotes a different field
+   * than the one that was assigned. Not storing a value for such a common pattern would cause many
+   * false positive warnings.
+   *
+   * @param fieldAccess a field access
+   * @return true if an array index within the receiver of {@code fieldAccess} accesses the same
+   *     field or contains a method call
+   */
+  private static boolean indexInReceiverReadsField(FieldAccess fieldAccess) {
+    VariableElement field = fieldAccess.getField();
+    boolean[] found = {false};
+    JavaExpressionScanner<Boolean> scanner =
+        new JavaExpressionScanner<Boolean>() {
+          @Override
+          protected Void visitArrayAccess(ArrayAccess arrayAccessExpr, Boolean inIndex) {
+            visit(arrayAccessExpr.getArray(), inIndex);
+            visit(arrayAccessExpr.getIndex(), true);
+            return null;
+          }
+
+          @Override
+          protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Boolean inIndex) {
+            if (inIndex && fieldAccessExpr.getField().equals(field)) {
+              found[0] = true;
+            }
+            return super.visitFieldAccess(fieldAccessExpr, inIndex);
+          }
+
+          @Override
+          protected Void visitMethodCall(MethodCall methodCallExpr, Boolean inIndex) {
+            // A method call might read the field, as `h.index()` does if it returns
+            // `value == null ? 0 : 1`.
+            if (inIndex) {
+              found[0] = true;
+            }
+            return super.visitMethodCall(methodCallExpr, inIndex);
+          }
+        };
+    scanner.scan(fieldAccess.getReceiver(), false);
+    return found[0];
   }
 
   /**

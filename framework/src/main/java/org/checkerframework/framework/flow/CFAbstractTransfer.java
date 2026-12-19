@@ -1,7 +1,9 @@
 package org.checkerframework.framework.flow;
 
 import com.sun.source.tree.AnnotatedTypeTree;
+import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
@@ -17,6 +19,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -26,6 +29,7 @@ import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -46,9 +50,16 @@ import org.checkerframework.dataflow.cfg.node.AbstractNodeVisitor;
 import org.checkerframework.dataflow.cfg.node.AnyPatternNode;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
 import org.checkerframework.dataflow.cfg.node.AssignmentNode;
+import org.checkerframework.dataflow.cfg.node.BinaryOperationNode;
+import org.checkerframework.dataflow.cfg.node.BitwiseAndNode;
+import org.checkerframework.dataflow.cfg.node.BitwiseOrNode;
+import org.checkerframework.dataflow.cfg.node.BitwiseXorNode;
+import org.checkerframework.dataflow.cfg.node.BooleanLiteralNode;
 import org.checkerframework.dataflow.cfg.node.CaseNode;
 import org.checkerframework.dataflow.cfg.node.ClassNameNode;
+import org.checkerframework.dataflow.cfg.node.ConditionalAndNode;
 import org.checkerframework.dataflow.cfg.node.ConditionalNotNode;
+import org.checkerframework.dataflow.cfg.node.ConditionalOrNode;
 import org.checkerframework.dataflow.cfg.node.DeconstructorPatternNode;
 import org.checkerframework.dataflow.cfg.node.EqualToNode;
 import org.checkerframework.dataflow.cfg.node.ExpressionStatementNode;
@@ -56,6 +67,7 @@ import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.InstanceOfNode;
 import org.checkerframework.dataflow.cfg.node.LambdaResultExpressionNode;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
+import org.checkerframework.dataflow.cfg.node.MarkerNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -67,6 +79,7 @@ import org.checkerframework.dataflow.cfg.node.SwitchExpressionNode;
 import org.checkerframework.dataflow.cfg.node.TernaryExpressionNode;
 import org.checkerframework.dataflow.cfg.node.ThisNode;
 import org.checkerframework.dataflow.cfg.node.TypeCastNode;
+import org.checkerframework.dataflow.cfg.node.ValueLiteralNode;
 import org.checkerframework.dataflow.cfg.node.VariableDeclarationNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.ArrayAccess;
@@ -102,6 +115,7 @@ import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TreeUtilsAfterJava17.PatternCaseLabelUtils;
+import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * The default analysis transfer function for the Checker Framework. It propagates information
@@ -330,6 +344,22 @@ public abstract class CFAbstractTransfer<
         // store.localVariableValues.clear();
         store.classValues.clear();
         store.arrayValues.clear();
+        // The code that declares a captured local variable might reassign a variable that the
+        // value of the captured variable names, after the lambda expression is created.  The
+        // lambda body might run after that reassignment.
+        Iterator<Map.Entry<LocalVariable, V>> localIterator =
+            store.localVariableValues.entrySet().iterator();
+        while (localIterator.hasNext()) {
+          Map.Entry<LocalVariable, V> entry = localIterator.next();
+          @Nullable V value =
+              withoutFactsNamingVariablesAssignedInScope(
+                  entry.getValue(), entry.getKey().getElement());
+          if (value == null) {
+            localIterator.remove();
+          } else {
+            entry.setValue(value);
+          }
+        }
         // If the lambda is leaked or the lambda is impure, remove any information about
         // modifiable method values from the initial store.
         TreePath lambdaBody = atypeFactory.getPath(lambda.getLambdaTree().getBody());
@@ -586,8 +616,11 @@ public abstract class CFAbstractTransfer<
 
         while (enclosingMethodOfCurrentMethod != null) {
           if (enclosingMethodOfVariableDeclaration.equals(enclosingMethodOfCurrentMethod)) {
-            LocalVariable l = new LocalVariable(elem);
-            store.insertValue(l, e.getValue());
+            @Nullable V value = withoutFactsNamingVariablesAssignedInScope(e.getValue(), elem);
+            if (value != null) {
+              LocalVariable l = new LocalVariable(elem);
+              store.insertValue(l, value);
+            }
             break;
           }
 
@@ -595,6 +628,199 @@ public abstract class CFAbstractTransfer<
         }
       }
     }
+  }
+
+  /**
+   * A variable that an assignment assigns, and the location of the assignment.
+   *
+   * @param variable the variable that the assignment assigns
+   * @param path the path to the assignment, or null if it is not known
+   */
+  private record AssignedVariable(VariableElement variable, @Nullable TreePath path) {}
+
+  /**
+   * Caches the result of {@link #variablesAssignedInScope}, by the tree that was scanned. Two trees
+   * are the same only if they are the same object. It holds only trees of {@link
+   * #variablesAssignedInCacheRoot}.
+   */
+  private final IdentityHashMap<Tree, List<AssignedVariable>> variablesAssignedInCache =
+      new IdentityHashMap<>();
+
+  /**
+   * The compilation unit whose trees {@link #variablesAssignedInCache} holds, or null if it holds
+   * none.
+   */
+  private @Nullable CompilationUnitTree variablesAssignedInCacheRoot = null;
+
+  /**
+   * Returns {@code value}, a value of the effectively final local variable {@code variable}, such
+   * as its value when it was initialized or when a lambda expression was created, without the facts
+   * that might name a local variable or field that the code in which {@code variable} is declared,
+   * or code that encloses it, assigns (see {@link #declaringScopes} and {@link
+   * #variablesAssignedInScope}). Returns null if no informative value remains (see {@link
+   * #valueNotNaming} and {@link #isInformative}).
+   *
+   * <p>The value is used within a lambda expression or a class that is declared in that code. When
+   * the lambda expression or a method of the class runs, the code might have reassigned a variable
+   * that the value names, either before or after the lambda expression or the class was created.
+   * For example, in
+   *
+   * <pre>{@code
+   * final int j = i;
+   * this.a = new int[0];
+   * Runnable r = () -> { this.a[j] = 1; };
+   * }</pre>
+   *
+   * where {@code i} is less than the length of the old {@code this.a}, {@code j} is not less than
+   * the length of the new one.
+   *
+   * @param value the value of {@code variable} when it was initialized
+   * @param variable an effectively final local variable
+   * @return {@code value} without the facts that might name a variable that the code in which
+   *     {@code variable} is declared, or code that encloses it, assigns, or null if no informative
+   *     value remains
+   */
+  private @Nullable V withoutFactsNamingVariablesAssignedInScope(
+      V value, VariableElement variable) {
+    if (!analysis.getTypeFactory().getDependentTypesHelper().hasDependentAnnotations()) {
+      return value;
+    }
+    V result = value;
+    for (Tree scope : declaringScopes(variable)) {
+      result = withoutFactsNaming(result, variablesAssignedInScope(scope));
+      if (result == null) {
+        return null;
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns {@code value} without the facts that might name one of {@code variables}, or null if no
+   * informative value remains (see {@link #valueNotNaming} and {@link #isInformative}).
+   *
+   * @param value an abstract value
+   * @param variables variables that are assigned, and the locations of the assignments
+   * @return {@code value} without the facts that might name one of {@code variables}, or null if no
+   *     informative value remains
+   */
+  private @Nullable V withoutFactsNaming(V value, List<AssignedVariable> variables) {
+    V result = value;
+    for (AssignedVariable assigned : variables) {
+      if (result.mightName(assigned.variable(), assigned.path())) {
+        result = informativeValueNotNaming(result, assigned.variable(), assigned.path());
+        if (result == null) {
+          return null;
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns the body of the method, lambda expression, or initializer in which the local variable
+   * {@code variable} is declared, followed by the bodies of the methods, lambda expressions, and
+   * initializers that enclose it, innermost first. Returns an empty list if they cannot be
+   * determined.
+   *
+   * <p>The enclosing code, not only the code in which {@code variable} is declared, might assign a
+   * variable before a lambda expression that captures {@code variable} runs. For example, a method
+   * might invoke a lambda expression that declares {@code variable} and creates an inner lambda
+   * expression that captures it, then assign a field, then invoke the inner lambda expression.
+   *
+   * @param variable a local variable
+   * @return the bodies of the code in which {@code variable} is declared and of the code that
+   *     encloses it, innermost first
+   */
+  private List<Tree> declaringScopes(VariableElement variable) {
+    GenericAnnotatedTypeFactory<V, S, T, ? extends CFAbstractAnalysis<V, S, T>> factory =
+        analysis.getTypeFactory();
+    Tree declaration = factory.declarationFromElement(variable);
+    if (declaration == null) {
+      return Collections.emptyList();
+    }
+    List<Tree> result = new ArrayList<>();
+    TreePath path = factory.getPath(declaration);
+    while (path != null) {
+      Tree leaf = path.getLeaf();
+      TreePath parent = path.getParentPath();
+      if (leaf instanceof MethodTree methodTree) {
+        if (methodTree.getBody() != null) {
+          result.add(methodTree.getBody());
+        }
+      } else if (leaf instanceof LambdaExpressionTree lambdaTree) {
+        result.add(lambdaTree.getBody());
+      } else if (parent != null
+          && parent.getLeaf() instanceof ClassTree
+          && !(leaf instanceof ClassTree)) {
+        // `leaf` is a member of a class, such as an initializer block.
+        result.add(leaf);
+      }
+      path = parent;
+    }
+    return result;
+  }
+
+  /**
+   * Returns the local variables and fields that evaluating {@code scope}, or a lambda expression
+   * within it, assigns (see {@link
+   * DependentTypesHelper#assignsVariableThat(java.util.function.BiPredicate, Tree, boolean)}). A
+   * lambda expression within {@code scope} might run at any time while the code of {@code scope}
+   * runs, or afterward.
+   *
+   * @param scope the body of a method, lambda expression, or initializer
+   * @return the local variables and fields that evaluating {@code scope}, or a lambda expression
+   *     within it, assigns
+   */
+  private List<AssignedVariable> variablesAssignedInScope(Tree scope) {
+    TreePath scopePath = analysis.getTypeFactory().getPath(scope);
+    CompilationUnitTree root = scopePath == null ? null : scopePath.getCompilationUnit();
+    @SuppressWarnings("interning:not.interned") // reference equality of compilation units
+    boolean sameRoot = root == variablesAssignedInCacheRoot;
+    if (!sameRoot) {
+      // The cache holds trees of another compilation unit, which this transfer function has
+      // finished.
+      variablesAssignedInCache.clear();
+      variablesAssignedInCacheRoot = root;
+    }
+    List<AssignedVariable> cached = variablesAssignedInCache.get(scope);
+    if (cached != null) {
+      return cached;
+    }
+    List<AssignedVariable> result = new ArrayList<>();
+    analysis
+        .getTypeFactory()
+        .getDependentTypesHelper()
+        .assignsVariableThat(
+            (variable, path) -> {
+              result.add(new AssignedVariable(variable, path));
+              return false;
+            },
+            scope,
+            true);
+    variablesAssignedInCache.put(scope, result);
+    return result;
+  }
+
+  /**
+   * Returns the local variables and fields that evaluating one of {@code nodes} assigns (see {@link
+   * DependentTypesHelper#assignsVariableThat(java.util.function.BiPredicate, Node...)}).
+   *
+   * @param nodes nodes, possibly assignment nodes
+   * @return the local variables and fields that evaluating one of {@code nodes} assigns
+   */
+  private List<AssignedVariable> variablesAssignedIn(Node... nodes) {
+    List<AssignedVariable> result = new ArrayList<>();
+    analysis
+        .getTypeFactory()
+        .getDependentTypesHelper()
+        .assignsVariableThat(
+            (variable, path) -> {
+              result.add(new AssignedVariable(variable, path));
+              return false;
+            },
+            nodes);
+    return result;
   }
 
   /**
@@ -654,31 +880,90 @@ public abstract class CFAbstractTransfer<
    */
   @Override
   public TransferResult<V, S> visitNode(Node n, TransferInput<V, S> in) {
-    V value = null;
-
-    // TODO: handle implicit/explicit this and go to correct factory method
-    Tree tree = n.getTree();
-    if (tree != null) {
-      if (TreeUtils.canHaveTypeAnnotation(tree)) {
-        value = getValueFromFactory(tree, n);
-      }
-    }
-
-    return createTransferResult(value, in);
+    return createTransferResult(getValueFromFactory(n), in);
   }
 
   /**
-   * Creates a TransferResult.
+   * Returns the abstract value of the given node according to the type factory, or null if the node
+   * has no tree or its tree cannot have a type annotation.
    *
-   * <p>This default implementation returns the input information unchanged, or in the case of
-   * conditional input information, merged.
+   * @param n a node
+   * @return the abstract value of the node according to the type factory, or null
+   */
+  private @Nullable V getValueFromFactory(Node n) {
+    // TODO: Handle implicit/explicit this and go to correct factory method.
+    Tree tree = n.getTree();
+    if (tree != null && TreeUtils.canHaveTypeAnnotation(tree)) {
+      return getValueFromFactory(tree, n);
+    }
+    return null;
+  }
+
+  /**
+   * Creates a TransferResult with the given value and the stores of the given input, merging the
+   * input's then-store and else-store if it has them.
    *
-   * @param value the value; possibly null
+   * <p>If the input has a regular store, the result has that store. If the input has a then-store
+   * and an else-store, the result also has a then-store and an else-store, but each is the least
+   * upper bound of the input's two stores. The result's then-store and else-store are distinct
+   * objects, so a caller can refine either one in place.
+   *
+   * <p>There are two situations when creating a transfer result, depending on what the then-store
+   * and else-store of the input describe:
+   *
+   * <ul>
+   *   <li>The input stores describe a node evaluated earlier, such as an operand. The facts in
+   *       their then-store and else-store need not be true when this node is true or false,
+   *       respectively. For example, the then-store of {@code isNonNull(x)} does not hold when
+   *       {@code Boolean.logicalXor(true, isNonNull(x))} is true. In that case, use this method,
+   *       which merges the input stores.
+   *   <li>The input stores describe this node, as for a cast, or this node passes them along
+   *       unchanged for a later node to use, as for a boolean literal that is the right operand of
+   *       {@code ==}. In that case, use {@link #createTransferResultKeepingStores}, which keeps the
+   *       input stores.
+   * </ul>
+   *
+   * @param value the abstract value of the result; possibly null
    * @param in the transfer input
-   * @return the input information, as a TransferResult
+   * @return a TransferResult with the given value, as modified by {@link #finishValue}, and the
+   *     merged stores of {@code in}
    */
   @SideEffectFree
   protected TransferResult<V, S> createTransferResult(@Nullable V value, TransferInput<V, S> in) {
+    if (in.containsTwoStores()) {
+      // This computes the least upper bound even when the two stores are equal, because the
+      // `equals` method of some stores ignores some facts. For example, InitializationStore ignores
+      // the values of invariant fields.
+      S thenStore = in.getThenStore().leastUpperBound(in.getElseStore());
+      S elseStore = thenStore.copy();
+      return new ConditionalTransferResult<>(
+          finishValue(value, thenStore, elseStore), thenStore, elseStore);
+    } else {
+      S store = in.getRegularStore();
+      return new RegularTransferResult<>(finishValue(value, store), store);
+    }
+  }
+
+  /**
+   * Creates a TransferResult with the given value and the stores of the given input, keeping the
+   * input's then-store and else-store if it has them.
+   *
+   * <p>For example, the input of {@code a && b} merges the stores of the short-circuit edge from
+   * {@code a} and the stores of {@code b}, so its then-store and else-store describe {@code a &&
+   * b}.
+   *
+   * <p>Use this method when the input's then-store and else-store describe the current node, or
+   * when the current node passes them along unchanged for a later node to use. Otherwise, use
+   * {@link #createTransferResult(CFAbstractValue, TransferInput)}, which explains the difference.
+   *
+   * @param value the abstract value of the result; possibly null
+   * @param in the transfer input
+   * @return a TransferResult with the given value, as modified by {@link #finishValue}, and the
+   *     stores of {@code in}
+   */
+  @SideEffectFree
+  protected TransferResult<V, S> createTransferResultKeepingStores(
+      @Nullable V value, TransferInput<V, S> in) {
     if (in.containsTwoStores()) {
       S thenStore = in.getThenStore();
       S elseStore = in.getElseStore();
@@ -691,16 +976,15 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Creates a TransferResult just like the given one, but with the given annotation as its value.
-   *
-   * <p>This default implementation returns the input information unchanged, or in the case of
-   * conditional input information, merged.
+   * Creates a TransferResult whose value has the given annotation and type, and whose stores are
+   * those of the given input, merged as by {@link #createTransferResult(CFAbstractValue,
+   * TransferInput)}.
    *
    * @param anno the annotation for the result value
    * @param tm the type for the result value
    * @param in the transfer input
-   * @return the input information, as a TransferResult
-   * @see #createTransferResult(CFAbstractValue, TransferInput)
+   * @return a TransferResult with a value built from {@code anno} and {@code tm}, as modified by
+   *     {@link #finishValue}, and the merged stores of {@code in}
    */
   @SideEffectFree
   protected TransferResult<V, S> createTransferResult(
@@ -745,6 +1029,59 @@ public abstract class CFAbstractTransfer<
       AnnotationMirror anno, TransferResult<V, S> in) {
     return recreateTransferResult(
         analysis.createSingleAnnotationValue(anno, in.getResultValue().getUnderlyingType()), in);
+  }
+
+  /**
+   * Returns a TransferResult whose value is the literal's value according to the type factory.
+   *
+   * <p>If {@code n} is a boolean literal that is the right operand of {@code ==}, {@code !=},
+   * {@code &}, {@code |}, or {@code ^} (possibly within parentheses, {@code !} operators, and
+   * casts), the result's then-store and else-store are the then-store and else-store of {@code in}.
+   * These describe the operator's left operand, and {@link #createTransferResultOfBooleanOperator}
+   * uses them to compute the operator's then-store and else-store. Otherwise, the result's stores
+   * are those of {@code in}, merged as by {@link #createTransferResult(CFAbstractValue,
+   * TransferInput)}.
+   */
+  @Override
+  public TransferResult<V, S> visitValueLiteral(ValueLiteralNode n, TransferInput<V, S> in) {
+    if (n instanceof BooleanLiteralNode
+        && in.containsTwoStores()
+        && isRightOperandOfBooleanOperator(n.getTree())) {
+      return createTransferResultKeepingStores(getValueFromFactory(n), in);
+    }
+    return super.visitValueLiteral(n, in);
+  }
+
+  /**
+   * Returns true if the given tree is the right operand of {@code ==}, {@code !=}, {@code &},
+   * {@code |}, or {@code ^}, possibly within parentheses, {@code !} operators, and casts.
+   *
+   * @param tree a tree
+   * @return true if the tree is the right operand of a boolean operator
+   */
+  private boolean isRightOperandOfBooleanOperator(Tree tree) {
+    TreePath path = analysis.atypeFactory.getPath(tree);
+    if (path == null) {
+      return false;
+    }
+    Tree operand = tree;
+    for (TreePath parentPath = path.getParentPath();
+        parentPath != null;
+        parentPath = parentPath.getParentPath()) {
+      Tree parent = parentPath.getLeaf();
+      switch (parent.getKind()) {
+        case PARENTHESIZED, TYPE_CAST, LOGICAL_COMPLEMENT -> operand = parent;
+        case EQUAL_TO, NOT_EQUAL_TO, AND, OR, XOR -> {
+          @SuppressWarnings("interning:not.interned") // reference equality of trees
+          boolean isRightOperand = ((BinaryTree) parent).getRightOperand() == operand;
+          return isRightOperand;
+        }
+        default -> {
+          return false;
+        }
+      }
+    }
+    return false;
   }
 
   @Override
@@ -823,9 +1160,10 @@ public abstract class CFAbstractTransfer<
   @Override
   public TransferResult<V, S> visitTernaryExpression(
       TernaryExpressionNode n, TransferInput<V, S> p) {
-    TransferResult<V, S> result = super.visitTernaryExpression(n, p);
-    S thenStore = result.getThenStore();
-    S elseStore = result.getElseStore();
+    // Each branch ends by assigning the value of the expression, and the input merges the stores
+    // at the ends of the branches. So, the input's then-store and else-store describe this node.
+    S thenStore = p.getThenStore();
+    S elseStore = p.getElseStore();
 
     V thenValue = p.getValueOfSubNode(n.getThenOperand());
     V elseValue = p.getValueOfSubNode(n.getElseOperand());
@@ -849,31 +1187,201 @@ public abstract class CFAbstractTransfer<
     return visitLocalVariable(n.getSwitchExpressionVar(), vsTransferInput);
   }
 
-  /** Reverses the roles of the 'thenStore' and 'elseStore'. */
+  /**
+   * Reverses the roles of the 'thenStore' and 'elseStore', unless the operand is a constant. The
+   * then-store and else-store of a constant describe an earlier node; see {@link
+   * #visitValueLiteral}.
+   */
   @Override
-  public TransferResult<V, S> visitConditionalNot(ConditionalNotNode n, TransferInput<V, S> p) {
-    TransferResult<V, S> result = super.visitConditionalNot(n, p);
-    S thenStore = result.getThenStore();
-    S elseStore = result.getElseStore();
-    return new ConditionalTransferResult<>(result.getResultValue(), elseStore, thenStore);
+  public TransferResult<V, S> visitConditionalNot(ConditionalNotNode n, TransferInput<V, S> in) {
+    if (!in.containsTwoStores() || NodeUtils.constantBooleanValue(n.getOperand()) != null) {
+      return createTransferResultKeepingStores(getValueFromFactory(n), in);
+    }
+    // The negation's then-store is the operand's else-store, and vice versa.
+    S thenStore = in.getElseStore();
+    S elseStore = in.getThenStore();
+    return new ConditionalTransferResult<>(
+        finishValue(getValueFromFactory(n), thenStore, elseStore), thenStore, elseStore);
+  }
+
+  /**
+   * The input's then-store is that of {@code b}, and its else-store merges those of {@code a} and
+   * {@code b}, so they describe {@code a && b}.
+   */
+  @Override
+  public TransferResult<V, S> visitConditionalAnd(ConditionalAndNode n, TransferInput<V, S> in) {
+    return createTransferResultKeepingStores(getValueFromFactory(n), in);
+  }
+
+  /**
+   * The input's then-store merges those of {@code a} and {@code b}, and its else-store is that of
+   * {@code b}, so they describe {@code a || b}.
+   */
+  @Override
+  public TransferResult<V, S> visitConditionalOr(ConditionalOrNode n, TransferInput<V, S> in) {
+    return createTransferResultKeepingStores(getValueFromFactory(n), in);
+  }
+
+  /** A cast has the value of its operand, which is evaluated just before it. */
+  @Override
+  public TransferResult<V, S> visitTypeCast(TypeCastNode n, TransferInput<V, S> in) {
+    return createTransferResultKeepingStores(getValueFromFactory(n), in);
+  }
+
+  /** A marker evaluates nothing, so it does not change which node the input's stores describe. */
+  @Override
+  public TransferResult<V, S> visitMarker(MarkerNode n, TransferInput<V, S> in) {
+    return createTransferResultKeepingStores(getValueFromFactory(n), in);
+  }
+
+  @Override
+  public TransferResult<V, S> visitBitwiseAnd(BitwiseAndNode n, TransferInput<V, S> in) {
+    TransferResult<V, S> result = createTransferResultOfBooleanOperator(n, in, (l, r) -> l && r);
+    return result != null ? result : super.visitBitwiseAnd(n, in);
+  }
+
+  @Override
+  public TransferResult<V, S> visitBitwiseOr(BitwiseOrNode n, TransferInput<V, S> in) {
+    TransferResult<V, S> result = createTransferResultOfBooleanOperator(n, in, (l, r) -> l || r);
+    return result != null ? result : super.visitBitwiseOr(n, in);
+  }
+
+  @Override
+  public TransferResult<V, S> visitBitwiseXor(BitwiseXorNode n, TransferInput<V, S> in) {
+    TransferResult<V, S> result = createTransferResultOfBooleanOperator(n, in, (l, r) -> l ^ r);
+    return result != null ? result : super.visitBitwiseXor(n, in);
+  }
+
+  /** The truth table of a binary boolean operator. */
+  @FunctionalInterface
+  private interface BooleanOperator {
+    /**
+     * Returns the value of the operator for the given operands.
+     *
+     * @param left the left operand
+     * @param right the right operand
+     * @return the value of the operator
+     */
+    boolean apply(boolean left, boolean right);
+  }
+
+  /**
+   * Returns a TransferResult for the given boolean operator, whose then-store and else-store are
+   * derived from those of {@code in}. Returns null if {@code operatorNode} does not have boolean
+   * operands, or if it is {@code ==} or {@code !=} with two boxed operands, which Java compares by
+   * reference.
+   *
+   * <p>The then-store and else-store of {@code in} describe one of the operands, called the
+   * described operand: the right operand, which is evaluated last, or the left operand if the right
+   * operand is a constant (see {@link #visitValueLiteral}).
+   *
+   * <p>The result's then-store is the least upper bound of whichever of the described operand's
+   * stores can hold when the operator is true. The described operand's then-store is included if
+   * the described operand can be true when the operator is true, and is omitted otherwise.
+   * Likewise, the described operand's else-store is included if the described operand can be false
+   * when the operator is true, and is omitted otherwise. In determining this, the other operand can
+   * be either true or false, unless it is a constant. The result's else-store is defined likewise,
+   * for when the operator is false. For example, the then-store of {@code a & b} is the then-store
+   * of {@code b}, and the then-store of {@code a == false} is the else-store of {@code a}.
+   *
+   * @param operatorNode a node for a binary operator
+   * @param in the input to the transfer function for {@code operatorNode}
+   * @param truthTable the truth table of the operator
+   * @return a TransferResult for {@code operatorNode}, or null if its operands are not boolean
+   *     values
+   */
+  private @Nullable TransferResult<V, S> createTransferResultOfBooleanOperator(
+      BinaryOperationNode operatorNode, TransferInput<V, S> in, BooleanOperator truthTable) {
+    Node leftN = operatorNode.getLeftOperand();
+    Node rightN = operatorNode.getRightOperand();
+    if (!TypesUtils.isBooleanType(leftN.getType())
+        || !TypesUtils.isBooleanType(rightN.getType())
+        // The CFG does not unbox two boxed operands of == or !=, which Java compares by reference.
+        // Their references can differ even when their values are equal.
+        || ((operatorNode instanceof EqualToNode || operatorNode instanceof NotEqualNode)
+            && leftN.getType().getKind() != TypeKind.BOOLEAN
+            && rightN.getType().getKind() != TypeKind.BOOLEAN)) {
+      return null;
+    }
+    V value = getValueFromFactory(operatorNode);
+    if (!in.containsTwoStores()) {
+      return createTransferResult(value, in);
+    }
+    Boolean rightConstant = NodeUtils.constantBooleanValue(rightN);
+    boolean describedIsLeft = rightConstant != null;
+    // The value of the other operand, or null if it is not a constant.
+    Boolean otherConstant =
+        rightConstant != null ? rightConstant : NodeUtils.constantBooleanValue(leftN);
+    boolean[] otherValues =
+        otherConstant != null ? new boolean[] {otherConstant} : new boolean[] {true, false};
+    // Which of the described operand's stores the result's then-store and else-store include.
+    boolean thenIncludesThen = false;
+    boolean thenIncludesElse = false;
+    boolean elseIncludesThen = false;
+    boolean elseIncludesElse = false;
+    for (boolean otherValue : otherValues) {
+      if (describedIsLeft
+          ? truthTable.apply(true, otherValue)
+          : truthTable.apply(otherValue, true)) {
+        thenIncludesThen = true;
+      } else {
+        elseIncludesThen = true;
+      }
+      if (describedIsLeft
+          ? truthTable.apply(false, otherValue)
+          : truthTable.apply(otherValue, false)) {
+        thenIncludesElse = true;
+      } else {
+        elseIncludesElse = true;
+      }
+    }
+    // If the operator is never true, as for {@code a & false}, any then-store is sound, so use the
+    // described operand's then-store, which is the most precise one at hand; likewise if the
+    // operator is never false.
+    S thenStore = lubOfIncludedStores(thenIncludesThen, thenIncludesElse, in, in.getThenStore());
+    S elseStore =
+        (thenIncludesThen && thenIncludesElse && elseIncludesThen && elseIncludesElse)
+            // The two least upper bounds are the same; compute it once.
+            ? thenStore.copy()
+            : lubOfIncludedStores(elseIncludesThen, elseIncludesElse, in, in.getElseStore());
+    return new ConditionalTransferResult<>(
+        finishValue(value, thenStore, elseStore), thenStore, elseStore);
+  }
+
+  /**
+   * Returns the least upper bound of the included stores among the then-store and else-store of
+   * {@code in}, or {@code noneIncluded} if neither is included.
+   *
+   * @param includesThen true if the then-store of {@code in} is included
+   * @param includesElse true if the else-store of {@code in} is included
+   * @param in a transfer input that has a then-store and an else-store
+   * @param noneIncluded the store to return if neither store is included
+   * @return the least upper bound of the included stores, or {@code noneIncluded}
+   */
+  private S lubOfIncludedStores(
+      boolean includesThen, boolean includesElse, TransferInput<V, S> in, S noneIncluded) {
+    if (includesThen && includesElse) {
+      return in.getThenStore().leastUpperBound(in.getElseStore());
+    } else if (includesThen) {
+      return in.getThenStore();
+    } else if (includesElse) {
+      return in.getElseStore();
+    } else {
+      return noneIncluded;
+    }
   }
 
   @Override
   public TransferResult<V, S> visitEqualTo(EqualToNode n, TransferInput<V, S> p) {
-    TransferResult<V, S> res = super.visitEqualTo(n, p);
+    TransferResult<V, S> res = createTransferResultOfBooleanOperator(n, p, (l, r) -> l == r);
+    if (res == null) {
+      res = super.visitEqualTo(n, p);
+    }
 
     Node leftN = n.getLeftOperand();
     Node rightN = n.getRightOperand();
     V leftV = p.getValueOfSubNode(leftN);
     V rightV = p.getValueOfSubNode(rightN);
-
-    if (res.containsTwoStores()
-        && (NodeUtils.isConstantBoolean(leftN, false)
-            || NodeUtils.isConstantBoolean(rightN, false))) {
-      S thenStore = res.getElseStore();
-      S elseStore = res.getThenStore();
-      res = new ConditionalTransferResult<>(res.getResultValue(), thenStore, elseStore);
-    }
 
     // if annotations differ, use the one that is more precise for both
     // sides (and add it to the store if possible)
@@ -884,20 +1392,15 @@ public abstract class CFAbstractTransfer<
 
   @Override
   public TransferResult<V, S> visitNotEqual(NotEqualNode n, TransferInput<V, S> p) {
-    TransferResult<V, S> res = super.visitNotEqual(n, p);
+    TransferResult<V, S> res = createTransferResultOfBooleanOperator(n, p, (l, r) -> l != r);
+    if (res == null) {
+      res = super.visitNotEqual(n, p);
+    }
 
     Node leftN = n.getLeftOperand();
     Node rightN = n.getRightOperand();
     V leftV = p.getValueOfSubNode(leftN);
     V rightV = p.getValueOfSubNode(rightN);
-
-    if (res.containsTwoStores()
-        && (NodeUtils.isConstantBoolean(leftN, true)
-            || NodeUtils.isConstantBoolean(rightN, true))) {
-      S thenStore = res.getElseStore();
-      S elseStore = res.getThenStore();
-      res = new ConditionalTransferResult<>(res.getResultValue(), thenStore, elseStore);
-    }
 
     // if annotations differ, use the one that is more precise for both
     // sides (and add it to the store if possible)
@@ -934,34 +1437,31 @@ public abstract class CFAbstractTransfer<
       V secondValue,
       boolean notEqualTo) {
     if (firstValue != null) {
-      // Only need to insert if the second value is actually different.  Do not insert a value that
-      // might name a variable that an operand reassigns:  the value might have been computed
-      // before the reassignment, so it would be stale.  CFAbstractValue.mightName examines both
-      // the annotations and other facts of the value, such as those of a KeyForValue.
-      DependentTypesHelper dependentTypesHelper =
-          analysis.getTypeFactory().getDependentTypesHelper();
-      boolean checkAssignments = dependentTypesHelper.hasDependentAnnotations();
-      if (!firstValue.equals(secondValue)
-          && !(checkAssignments
-              && dependentTypesHelper.assignsVariableThat(
-                  firstValue::mightName, firstNode, secondNode))) {
+      // Do not insert a fact that might name a variable that an operand reassigns:  the value
+      // might have been computed before the reassignment, so the fact would be stale.  Such facts
+      // are removed as when a variable is reassigned (see valueNotNaming); if no informative value
+      // remains, nothing is inserted.  CFAbstractValue.mightName examines both the annotations and
+      // other facts of the value, such as those of a KeyForValue.
+      @Nullable V valueToInsert =
+          analysis.getTypeFactory().getDependentTypesHelper().hasDependentAnnotations()
+              ? withoutFactsNaming(firstValue, variablesAssignedIn(firstNode, secondNode))
+              : firstValue;
+      // Only need to insert if the second value is actually different.
+      if (valueToInsert != null && !valueToInsert.equals(secondValue)) {
         List<Node> secondParts = splitAssignments(secondNode);
         for (Node secondPart : secondParts) {
           JavaExpression secondInternal = JavaExpression.fromNode(secondPart);
-          if (!secondInternal.isDeterministic(analysis.atypeFactory)) {
-            continue;
-          }
-          if (checkAssignments
-              && mightDenoteDifferentValue(secondPart, secondInternal, firstNode, secondNode)) {
+          if (!secondInternal.isDeterministic(analysis.atypeFactory)
+              || mightDenoteOtherValueAfter(secondPart, secondInternal, firstNode, secondNode)) {
             continue;
           }
           if (CFAbstractStore.canInsertJavaExpression(secondInternal)) {
             S thenStore = res.getThenStore();
             S elseStore = res.getElseStore();
             if (notEqualTo) {
-              elseStore.insertValue(secondInternal, firstValue);
+              elseStore.insertValue(secondInternal, valueToInsert);
             } else {
-              thenStore.insertValue(secondInternal, firstValue);
+              thenStore.insertValue(secondInternal, valueToInsert);
             }
             // To handle `(a = b = c) == x`, repeat for all insertable receivers of
             // split assignments instead of returning.
@@ -974,43 +1474,76 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns true if, after an equality comparison of {@code firstNode} and {@code secondNode}, the
-   * Java expression {@code part} might denote a different value than {@code partNode} had when the
-   * comparison read it. {@code partNode} is {@code secondNode} or, if that is an assignment, one of
-   * its parts (see {@link #splitAssignments}). That is the case if {@code firstNode} might reassign
-   * a variable that {@code part} names, as {@code x = "missing"} does in {@code x == pick(m, key, x
-   * = "missing")}: the comparison might have read {@code x} before the assignment. It is also the
-   * case if {@code secondNode} might reassign such a variable after reading it, except for an
-   * assignment target, which holds the compared value afterward: for an assignment target, it is
-   * the case only if {@code secondNode} might reassign a variable that selects which variable the
-   * target denotes, such as {@code k} in {@code (rows[k] = ((k = 1) == 1 ? x : x)) == y}.
+   * Returns true if, after the comparison of {@code firstNode} and {@code secondNode}, the
+   * expression {@code partExpr} might denote a different value than the one that was compared,
+   * because an operand reassigns a variable that it names. For example, in {@code x == pick(m, key,
+   * x = "missing")}, the comparison reads {@code x} before the second operand reassigns it, so a
+   * fact learned from the comparison must not be stored for the new value of {@code x}. This is
+   * conservative: it also returns true for {@code pick(x = "missing") == x}, which reads {@code x}
+   * after the assignment, because the order of the operands is not known.
    *
-   * @param partNode {@code secondNode} or a part of it
-   * @param part the Java expression for {@code partNode}
-   * @param firstNode the operand of the comparison whose value refines {@code partNode}
-   * @param secondNode the operand of the comparison that contains {@code partNode}
-   * @return true if {@code part} might denote a different value than {@code partNode} had when the
-   *     comparison read it
+   * <p>An assignment target within an operand, such as {@code a} in {@code (a = b) == c}, has as
+   * its new value the value that was compared. For it, this method returns true only if an operand
+   * might reassign a variable that determines which variable or element it denotes, such as {@code
+   * k} in {@code (rows[k] = f(k = 1)) == saved}, or if the other operand might reassign it.
+   *
+   * @param part a part of {@code firstNode} or {@code secondNode} (see {@link #splitAssignments})
+   * @param partExpr the Java expression for {@code part}
+   * @param firstNode an operand of a comparison
+   * @param secondNode the other operand of the comparison
+   * @return true if {@code partExpr} might denote a different value after the comparison than the
+   *     one that was compared
    */
-  private boolean mightDenoteDifferentValue(
-      Node partNode, JavaExpression part, Node firstNode, Node secondNode) {
+  protected boolean mightDenoteOtherValueAfter(
+      Node part, JavaExpression partExpr, Node firstNode, Node secondNode) {
     DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
-    if (dependentTypesHelper.mightNameVariableAssignedIn(part.toString(), firstNode)) {
-      return true;
-    }
-    if (!partNode.isLValue()) {
-      return dependentTypesHelper.mightNameVariableAssignedIn(part.toString(), secondNode);
-    } else if (part instanceof FieldAccess fieldAccess) {
-      return dependentTypesHelper.mightNameVariableAssignedIn(
-          fieldAccess.getReceiver().toString(), secondNode);
-    } else if (part instanceof ArrayAccess arrayAccess) {
-      return dependentTypesHelper.mightNameVariableAssignedIn(
-              arrayAccess.getArray().toString(), secondNode)
-          || dependentTypesHelper.mightNameVariableAssignedIn(
-              arrayAccess.getIndex().toString(), secondNode);
-    } else {
+    if (!dependentTypesHelper.hasDependentAnnotations()) {
+      // No transfer function tracks which variables an expression names.
       return false;
     }
+    if (!part.isLValue()) {
+      return dependentTypesHelper.mightNameVariableAssignedIn(
+          partExpr.toString(), firstNode, secondNode);
+    }
+    // `part` is the target of an assignment within one operand.  Examine the variables that
+    // determine which variable or element it denotes:  the assignment to the target itself does not
+    // change that.
+    if (partExpr instanceof FieldAccess fieldAccess) {
+      if (dependentTypesHelper.mightNameVariableAssignedIn(
+          fieldAccess.getReceiver().toString(), firstNode, secondNode)) {
+        return true;
+      }
+    } else if (partExpr instanceof ArrayAccess arrayAccess) {
+      if (dependentTypesHelper.mightNameVariableAssignedIn(
+              arrayAccess.getArray().toString(), firstNode, secondNode)
+          || dependentTypesHelper.mightNameVariableAssignedIn(
+              arrayAccess.getIndex().toString(), firstNode, secondNode)) {
+        return true;
+      }
+    } else if (!(partExpr instanceof LocalVariable)) {
+      return true;
+    }
+    // The other operand might reassign the target after the comparison has read it.
+    Node otherOperand = containsNode(firstNode, part) ? secondNode : firstNode;
+    return dependentTypesHelper.mightNameVariableAssignedIn(partExpr.toString(), otherOperand);
+  }
+
+  /**
+   * Returns true if {@code part} is one of the nodes that {@link #splitAssignments} returns for
+   * {@code operand}.
+   *
+   * @param operand a node, possibly an assignment node
+   * @param part a node
+   * @return true if {@code part} is a part of {@code operand}
+   */
+  @SuppressWarnings("interning:not.interned") // reference equality of nodes
+  private boolean containsNode(Node operand, Node part) {
+    for (Node n : splitAssignments(operand)) {
+      if (n == part) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -1080,7 +1613,9 @@ public abstract class CFAbstractTransfer<
 
   @Override
   public TransferResult<V, S> visitReturn(ReturnNode n, TransferInput<V, S> p) {
-    TransferResult<V, S> result = super.visitReturn(n, p);
+    // The then-store and else-store describe the returned expression. They are used to check
+    // conditional postconditions.
+    TransferResult<V, S> result = createTransferResultKeepingStores(getValueFromFactory(n), p);
 
     if (shouldPerformWholeProgramInference(n.getTree())) {
       // Retrieves class containing the method
@@ -1112,7 +1647,8 @@ public abstract class CFAbstractTransfer<
   @Override
   public TransferResult<V, S> visitLambdaResultExpression(
       LambdaResultExpressionNode n, TransferInput<V, S> in) {
-    return n.getResult().accept(this, in);
+    // The result is evaluated just before this node, so the input already describes it.
+    return createTransferResultKeepingStores(in.getValueOfSubNode(n.getResult()), in);
   }
 
   /**
@@ -1631,6 +2167,28 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Returns true if a postcondition about {@code expr} should not be added to the store after
+   * {@code invocationTree}, because {@code expr} might denote a different object after the
+   * invocation than the one that the postcondition describes. For example, in {@code r.b(r = s)}, a
+   * postcondition about {@code this} describes the original value of {@code r}, but afterward
+   * {@code r} denotes the value of {@code s}.
+   *
+   * <p>This implementation returns false. Subclasses can override it.
+   *
+   * @param expr a postcondition's expression, viewpoint-adapted to the call site
+   * @param expressionString the postcondition's expression, as written at the declaration of the
+   *     invoked method or constructor; it says which parts of {@code expr} come from the receiver
+   *     ({@code this}) and from the arguments ({@code #1}, {@code #2}, etc.)
+   * @param invocationTree the tree for the method call or for the object creation, or null if the
+   *     invocation has no tree
+   * @return true if the postcondition about {@code expr} should not be added to the store
+   */
+  protected boolean postconditionExpressionMightHaveBeenReassigned(
+      JavaExpression expr, String expressionString, @Nullable ExpressionTree invocationTree) {
+    return false;
+  }
+
+  /**
    * Adds information from the postconditions and conditional postconditions of a method to the
    * stores after an invocation.
    *
@@ -1672,6 +2230,12 @@ public abstract class CFAbstractTransfer<
       String expressionString = p.expressionString;
       try {
         JavaExpression je = stringToJavaExpr.toJavaExpression(expressionString);
+
+        if (je == null
+            || postconditionExpressionMightHaveBeenReassigned(
+                je, expressionString, invocationTree)) {
+          continue;
+        }
 
         // "insertOrRefine" is called so that the postcondition information is added to any
         // existing information rather than replacing it.  If the called method is not
@@ -1743,25 +2307,6 @@ public abstract class CFAbstractTransfer<
     }
     return lubResult;
   }
-
-  // /**
-  //  * In a cast {@code (@A C) e} of some expression {@code e} to a new type {@code @A C}, we
-  // usually
-  //  * take the annotation of the type {@code C} (here {@code @A}). However, if the inferred
-  //  * annotation of {@code e} is more precise, we keep that one.
-  //  */
-  // @Override
-  // public TransferResult<V, S> visitTypeCast(TypeCastNode n,
-  // TransferInput<V, S> p) {
-  // TransferResult<V, S> result = super.visitTypeCast(n, p);
-  // V value = result.getResultValue();
-  // V operandValue = p.getValueOfSubNode(n.getOperand());
-  // // Normally we take the value of the type cast node. However, if the old
-  // // flow-refined value was more precise, we keep that value.
-  // V resultValue = moreSpecificValue(value, operandValue);
-  // result.setResultValue(resultValue);
-  // return result;
-  // }
 
   /**
    * Returns the abstract value of {@code (value1, value2)} that is more specific. If the two are

@@ -78,23 +78,10 @@ public class KeyForReassignedMap {
   <T extends Object> void typeVariableKeyEqualityWithReassignment(
       T k, T alias, Map<T, Object> m, Map<T, Object> other) {
     if (m.containsKey(k)) {
-      if (k == (alias = firstOf(k, m = other))) {
+      if (k == (alias = this.<T>firstOf(k, m = other))) {
         // :: error: [dereference.of.nullable]
         m.get(alias).toString();
       }
-    }
-  }
-
-  @KeyFor("#1") String pick(Map<String, Object> map, @KeyFor("#1") String key, Object o) {
-    return key;
-  }
-
-  // The comparison might read `x` before the right operand reassigns it, so the equality must not
-  // give the new value of `x` the type of the right operand.
-  void equalityReassignsDestination(Map<String, Object> m, @KeyFor("#1") String key, String x) {
-    if (x == pick(m, key, x = "missing")) {
-      // :: error: [dereference.of.nullable]
-      m.get(x).toString();
     }
   }
 
@@ -185,6 +172,34 @@ public class KeyForReassignedMap {
     }
   }
 
+  // The same, but checking that the value of the assignment expression loses the fact that `rhs`
+  // is a key for the old `m`.
+  <T extends Map<Object, Object>> void assignmentLosesReassignedMap(
+      T rhs, T m, Map<Object, Object> other) {
+    if (m.containsKey(rhs) && other.containsKey(rhs)) {
+      T saved = (m = rhs);
+      // :: error: [dereference.of.nullable]
+      m.get(saved).toString();
+    }
+  }
+
+  // The operand of the equality test reassigns `m`, so the equality gives `alias` the fact that `k`
+  // is a key for `other`, but not the fact that it is a key for `m`.
+  void equalityKeepsKeyForUnchangedMap(
+      String k,
+      String alias,
+      Map<String, Object> m,
+      Map<String, Object> other,
+      Map<String, Object> replacement) {
+    if (m.containsKey(k) && other.containsKey(k)) {
+      if (k == (alias = first("a", m = replacement))) {
+        @KeyFor("other") String copy = alias;
+        // :: error: [dereference.of.nullable]
+        m.get(alias).toString();
+      }
+    }
+  }
+
   // A self-assignment within an operand of an equality test does not change `m`, so the equality
   // gives `alias` the refined type of `k`.
   void equalityWithSelfAssignment(String k, String alias, Map<String, Object> m) {
@@ -192,6 +207,19 @@ public class KeyForReassignedMap {
       if (k == (alias = first("a", m = m))) {
         m.get(alias).toString();
       }
+    }
+  }
+
+  @KeyFor("#1") String pick(Map<String, Object> m, @KeyFor("#1") String key, String unused) {
+    return key;
+  }
+
+  // The comparison reads `x` before the right operand reassigns it, so the equality must not give
+  // the new value of `x` the type of the right operand.
+  void comparisonReassignsDestination(Map<String, Object> m, @KeyFor("#1") String key, String x) {
+    if (x == pick(m, key, x = "missing")) {
+      // :: error: [dereference.of.nullable]
+      m.get(x).toString();
     }
   }
 }
