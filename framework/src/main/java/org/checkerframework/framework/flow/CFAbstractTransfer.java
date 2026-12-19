@@ -1631,6 +1631,121 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Returns the values, before {@code node}, of the expressions that are aliases of the value that
+   * a switch tests, if {@code node} is a node of a guard that might have a side effect and side
+   * effects can change the qualifiers of an object's aliases. See {@link
+   * #clearStaleSelectorAliasesAfter}. The analysis calls this method before it calls the transfer
+   * function for {@code node}, because the transfer function might modify the stores of its input.
+   *
+   * @param node a node that the analysis is about to analyze
+   * @param input the input to the transfer function for {@code node}; not modified
+   * @return for each switch whose selector expression {@code node} might affect, the values of the
+   *     aliases that have a value before {@code node}; or null if there are none
+   */
+  /*package-private*/ @Nullable List<Map<JavaExpression, V>> selectorAliasValuesBefore(
+      Node node, TransferInput<V, S> input) {
+    if (!analysis.atypeFactory.sideEffectsUnrefineAliases || guardSideEffectNodeCases.isEmpty()) {
+      return null;
+    }
+    Set<CaseNode> cases = guardSideEffectNodeCases.get(node);
+    if (cases == null) {
+      return null;
+    }
+    S store = input.getRegularStore();
+    List<Map<JavaExpression, V>> result = new ArrayList<>(cases.size());
+    for (CaseNode n : cases) {
+      Map<JavaExpression, V> aliasValues = new HashMap<>();
+      for (JavaExpression alias : selectorAliases(n)) {
+        V value = store.getValue(alias);
+        if (value != null) {
+          aliasValues.put(alias, value);
+        }
+      }
+      if (aliasValues.size() > 1) {
+        result.add(aliasValues);
+      }
+    }
+    return result.isEmpty() ? null : result;
+  }
+
+  /**
+   * Returns the expressions that denote the value that the switch of {@code n} tests and that a
+   * guard cannot reassign: the switch temporary variable, and each part of the selector expression
+   * (see {@link #splitAssignments}) that is not assignable by other code and contains no method
+   * call. For example, for {@code switch (saved = xs)}, where {@code saved} and {@code xs} are
+   * local variables, the result contains the switch temporary variable, {@code saved}, and {@code
+   * xs}.
+   *
+   * @param n a case node
+   * @return the expressions that denote the value that the switch of {@code n} tests
+   */
+  private List<JavaExpression> selectorAliases(CaseNode n) {
+    AssignmentNode assign = n.getSwitchOperand();
+    List<JavaExpression> result = new ArrayList<>();
+    result.add(JavaExpression.fromNode(assign.getTarget()));
+    for (Node part : splitAssignments(assign.getExpression())) {
+      JavaExpression partExpr = JavaExpression.fromNode(part);
+      if (!partExpr.isAssignableByOtherCode()
+          && !partExpr.containsOfClass(MethodCall.class)
+          && CFAbstractStore.canInsertJavaExpression(partExpr)) {
+        result.add(partExpr);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Clears the stale values of the aliases of the value that a switch tests, after a node of a
+   * guard. If side effects can change the qualifiers of an object's aliases, then a side effect on
+   * one alias, such as {@code clearOnly(saved)} for {@code switch (saved = xs)} when {@code
+   * clearOnly} is annotated as {@code @SideEffectsOnly("#1")}, unrefines that alias but not the
+   * others: here, {@code xs} and the switch temporary variable. Their refinements are stale, so
+   * this method clears them. Then a later case can use the value of any alias that a later
+   * postcondition establishes, such as {@code ensureOnly(xs)} where {@code ensureOnly} is annotated
+   * as {@code @EnsuresNonEmpty("#1")}, without its being weakened by a stale value.
+   *
+   * <p>An alias is unrefined if its value after the node is absent or is not at least as specific
+   * as its value before the node. If any alias is unrefined, this method clears the value of each
+   * alias that is not.
+   *
+   * @param aliasValuesBefore the result of {@link #selectorAliasValuesBefore} for the node
+   * @param result the result of the transfer function for the node; its stores are modified
+   */
+  /*package-private*/ void clearStaleSelectorAliasesAfter(
+      List<Map<JavaExpression, V>> aliasValuesBefore, TransferResult<V, S> result) {
+    if (result.containsTwoStores()) {
+      clearStaleSelectorAliases(aliasValuesBefore, result.getThenStore());
+      clearStaleSelectorAliases(aliasValuesBefore, result.getElseStore());
+    } else {
+      clearStaleSelectorAliases(aliasValuesBefore, result.getRegularStore());
+    }
+  }
+
+  /**
+   * Clears from {@code store} the values of the aliases that are stale. See {@link
+   * #clearStaleSelectorAliasesAfter}.
+   *
+   * @param aliasValuesBefore the result of {@link #selectorAliasValuesBefore} for a node
+   * @param store a store after the node; modified
+   */
+  private void clearStaleSelectorAliases(List<Map<JavaExpression, V>> aliasValuesBefore, S store) {
+    for (Map<JavaExpression, V> aliasValues : aliasValuesBefore) {
+      List<JavaExpression> stillRefined = new ArrayList<>(aliasValues.size());
+      for (Map.Entry<JavaExpression, V> entry : aliasValues.entrySet()) {
+        V after = store.getValue(entry.getKey());
+        if (after != null && isAtLeastAsSpecific(after, entry.getValue())) {
+          stillRefined.add(entry.getKey());
+        }
+      }
+      if (stillRefined.size() < aliasValues.size()) {
+        for (JavaExpression alias : stillRefined) {
+          store.clearValue(alias);
+        }
+      }
+    }
+  }
+
+  /**
    * Returns the value that the switch tests against a type pattern: usually {@code switchValue},
    * the value of the switch temporary variable. If the CFG unboxed the selector expression, as it
    * does for a selector of type {@code Integer} in a switch that has no {@code case null} label,
@@ -1779,10 +1894,12 @@ public abstract class CFAbstractTransfer<
     // refinement of the other part, `xs`, is stale, though it is a distinct expression.  Such a
     // side effect leaves the switch temporary variable in the store, and the invalidated part's
     // value is less specific than the temporary variable's.  (At the switch, every part is at least
-    // as specific as the temporary variable.)  In that case, use the least upper bound of the
-    // parts' values.  A side effect that removes the temporary variable from the store, such as a
-    // call to an impure method, also removes the value of every part, so a part that is refined
-    // afterward, such as by a postcondition, is not stale.
+    // as specific as the temporary variable.)  At a node of a guard, clearStaleSelectorAliasesAfter
+    // removes the stale values of the other parts and of the temporary variable, so a part that is
+    // refined afterward, such as by a postcondition, is not stale.  If the stale values remain
+    // nonetheless, use the least upper bound of the parts' values.  A side effect that removes the
+    // temporary variable from the store, such as a call to an impure method, also removes the value
+    // of every part.
     V selectorValue = null;
     V lubOfParts = null;
     boolean somePartInvalidated = false;

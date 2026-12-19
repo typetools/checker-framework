@@ -506,7 +506,17 @@ public abstract class CFAbstractAnalysis<
         exceptionBlock = block;
         clearedExceptionalStore = clearedInput.copy().getRegularStore();
       }
+      // The values, before the node, of the aliases of the value that a switch tests.  This method
+      // computes them before the transfer function runs, because the transfer function might
+      // side-effect the stores of its input.
+      @Nullable List<Map<JavaExpression, V>> selectorAliasValues =
+          transferFunction.selectorAliasValuesBefore(node, clearedInput);
       result = super.callTransferFunction(node, clearedInput);
+      if (selectorAliasValues != null) {
+        // A side effect on one alias of the value that a switch tests makes the refinements of the
+        // other aliases stale.
+        transferFunction.clearStaleSelectorAliasesAfter(selectorAliasValues, result);
+      }
       if (exceptionBlock != null && clearedExceptionalStore != null) {
         result = withExceptionalStores(result, exceptionBlock, clearedExceptionalStore);
       }
