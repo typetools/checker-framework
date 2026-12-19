@@ -327,11 +327,11 @@ final class IgnoredAnnotations {
    * <p>If {@code sup} is a declared type, these are its covariant type arguments (see {@link
    * #covariantTypeArguments}). If {@code sup} is an array type and array component types are
    * covariant (the {@code -AinvariantArrays} command-line option is not given), then the type
-   * hierarchy compares the component types by subtyping, so these are the component types of
-   * {@code sup}, nested to any depth, and the covariant type arguments of the innermost component
-   * type if it is a declared type. For example, given {@code Pair<@NonNull String, @Nullable
-   * String>[]}, where {@code Pair} is {@code @Covariant({0, 1})}, they include both type arguments
-   * of {@code Pair}.
+   * hierarchy compares the component types by subtyping, so these are the component types of {@code
+   * sup}, nested to any depth, and the covariant type arguments of the innermost component type if
+   * it is a declared type. For example, given {@code Pair<@NonNull String, @Nullable String>[]},
+   * where {@code Pair} is {@code @Covariant({0, 1})}, they include both type arguments of {@code
+   * Pair}.
    *
    * @param sup a potential supertype
    * @param typeHierarchy the type hierarchy
@@ -392,14 +392,13 @@ final class IgnoredAnnotations {
    * arguments of the bound by subtyping too. So this method also adds such a bound; if array
    * component types are covariant and the bound is an array, its component types, nested to any
    * depth; and, recursively, the covariant type arguments of the bound or of that innermost
-   * component type if it is a declared type. For example, given {@code
-   * Pair<@NonNull String, @Nullable String>}, where {@code Pair} is {@code @Covariant({0, 1})},
-   * this method adds both type arguments of {@code Pair} for {@code List<? extends Pair<@NonNull
-   * String, @Nullable String>>}. It does not descend into a lower bound, which the type hierarchy
-   * compares in the other direction, or into a type argument that is neither covariant nor a
-   * wildcard, which it compares for equality. The same holds for a covariant type argument that is
-   * a wildcard: this method adds the wildcard, and descends into its upper bound if it has no lower
-   * bound.
+   * component type if it is a declared type. For example, given {@code Pair<@NonNull
+   * String, @Nullable String>}, where {@code Pair} is {@code @Covariant({0, 1})}, this method adds
+   * both type arguments of {@code Pair} for {@code List<? extends Pair<@NonNull String, @Nullable
+   * String>>}. It does not descend into a lower bound, which the type hierarchy compares in the
+   * other direction, or into a type argument that is neither covariant nor a wildcard, which it
+   * compares for equality. The same holds for a covariant type argument that is a wildcard: this
+   * method adds the wildcard, and descends into its upper bound if it has no lower bound.
    *
    * <p>The bound of a wildcard can lead back to a type that encloses it: for example, the raw type
    * {@code Recursive} of {@code class Recursive<E extends Recursive>} has a wildcard type argument
@@ -2617,10 +2616,9 @@ final class IgnoredAnnotations {
    * method does not match them. Where {@code pattern} is a declared type or an array type that uses
    * a type parameter of {@code sub} in some parts and not in others, such as {@code Map<X, @NonNull
    * String>}, its primary annotations are its own, and its type arguments or component type are
-   * matched in the same way. If {@code part} is a wildcard, then the type hierarchy
-   * compares that declared type or array type with its bound by subtyping, so its primary
-   * annotations are not tested, and neither is the component type of an array if array component
-   * types are covariant.
+   * matched in the same way. If {@code part} is a wildcard, then the type hierarchy compares that
+   * declared type or array type with its bound by subtyping, so its primary annotations are not
+   * tested, and neither is the component type of an array if array component types are covariant.
    *
    * @param pattern part of the subclass's declaration of its supertype
    * @param projected the annotated type that {@code pattern} describes; its positions are not
@@ -3510,12 +3508,12 @@ final class IgnoredAnnotations {
    * same position is matched against that part of {@code projected2}. Where a part of {@code
    * pattern2} is a declared type or an array type that uses a type parameter of {@code args2}, its
    * primary annotations are its own too, and its type arguments or component type are matched in
-   * the same way. Otherwise, the
-   * part of {@code arg1} is matched against that part of {@code pattern2} as by {@link
-   * #occurrencesMatch}. For example, given {@code class Wrap<A> implements Parent<List<A>>} and
-   * {@code class Mixed<E> extends ArrayList<Map<E, @NonNull String>>}, in the types {@code
-   * Wrap<Map<Integer, @A String>>} and {@code Parent<? super Mixed<Integer>>}, {@code @A String}
-   * corresponds to the {@code @NonNull String} of the declaration of {@code Mixed}.
+   * the same way. Otherwise, the part of {@code arg1} is matched against that part of {@code
+   * pattern2} as by {@link #occurrencesMatch}. For example, given {@code class Wrap<A> implements
+   * Parent<List<A>>} and {@code class Mixed<E> extends ArrayList<Map<E, @NonNull String>>}, in the
+   * types {@code Wrap<Map<Integer, @A String>>} and {@code Parent<? super Mixed<Integer>>},
+   * {@code @A String} corresponds to the {@code @NonNull String} of the declaration of {@code
+   * Mixed}.
    *
    * @param pattern2 a type written in terms of the type parameters of {@code args2}
    * @param arg1 the part of a type argument for a type parameter of {@code args1} that corresponds
