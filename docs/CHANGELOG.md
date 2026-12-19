@@ -11,6 +11,69 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
+`AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
+unboxing conversion.  A type system that adapts qualifiers at boxing or
+unboxing should override those methods rather than `getBoxedType()` and
+`getUnboxedType()`.
+
+`CFAbstractTransfer.processCommonAssignment` takes a new parameter: the
+assignment node.  If you override it, update your override to the new
+signature.  The old signature is deprecated and final, so an override of it
+does not compile; `visitAssignment` does not call it.  An override that calls
+`super.processCommonAssignment` keeps the default store update, which accounts
+for an assignment that changes the location that its target denotes.  An
+override that updates the store itself, such as by calling
+`store.updateForAssignment` or by discarding the assigned value, must account
+for that too (see `rhsMayRelocateTarget()`).  New method
+`CFAbstractTransfer.rhsMayRelocateTarget()` returns true if evaluating an
+assignment's right-hand side, or the write that the assignment performs, might
+change the location that its target denotes, as in `n.next = (n = o)`.
+
+`CFAbstractTransfer.splitAssignments()` is deprecated and final; it still
+returns the operands of an assignment, structurally.  New method
+`CFAbstractTransfer.nodesWithValueOf()` returns the nodes whose value a
+comparison may refine.  An override of `splitAssignments()` that customizes
+comparison refinement should override `nodesWithValueOf()` instead; an override
+that serves another purpose should become a separate method.  New method
+`CFAbstractTransfer.nodesWithValueOfWhenAssignmentCompletes()` is like
+`nodesWithValueOf()`, but for a fact that holds when an enclosing assignment
+completes rather than when an enclosing comparison completes.  New method
+`CFAbstractTransfer.targetMayDenoteDifferentLocation()` returns true if the
+right-hand side of an assignment might change which location the expression
+for its target denotes, as `h = other` does in `h.a = new int[(h = other).n]`.
+
+New method `CFAbstractTransfer.mayChangeBeforeComparisonCompletes()` returns a
+test for whether an expression that an operand's type depends on might change
+before the comparison completes.  It returns null if no variable, field, or
+array element is written before the comparison completes, so a caller must
+check for null before calling `test()`.
+
+Other new methods of `CFAbstractTransfer` help a subclass check whether a
+comparison's operands still have their values when the comparison completes:
+
+* `mayBeChangedByLaterOperand()` returns true if code that is evaluated after
+  an operand might change the operand's value, as for `i` in `i > (i = 0)`.
+* `containsExpressionChangedBeforeComparisonCompletes()` (with an annotation
+  or a collection of annotations) returns true if an annotation of an operand
+  contains an expression that might change before the comparison completes.
+* `annotationChangedBeforeComparisonCompletes()` returns a reusable test that
+  is equivalent to `containsExpressionChangedBeforeComparisonCompletes()`, or
+  null if no annotation of the operand can contain such an expression.  If the
+  operand has no source path, the test cannot parse the expressions in an
+  annotation, so it treats every annotation that contains an expression as
+  changed.
+* `sourcePath()` returns the path to the source tree that a node represents.
+  If the node has no tree in the compilation unit, as for a node that the
+  control flow graph introduces, it returns the path to the postfix increment
+  or decrement whose value the node holds, or else the path for the node's
+  first operand that has one; so the path might be that of an operand rather
+  than of the node.  It returns null if there is no such path, as for an
+  artificial variable that has no operands.  A caller must check for null
+  before using the path, for example to parse an expression; a null result does
+  not mean that the node's value or the expressions in its annotations are
+  unchanged.
+
 New method `TreeUtils.isVariableTypeInferred()` returns true if a
 variable's type is not written in source code.  On JDK 22 and later,
 `AnnotatedTypeMirror.getExplicitAnnotations()` can return annotations that are
@@ -49,11 +112,13 @@ already computed.
 `TypesUtils.canAlias()`.  To change the aliasing judgment, override
 `CFAbstractAnalysis.canAlias()`.
 
-New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
-`AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
-unboxing conversion.  A type system that adapts qualifiers at boxing or
-unboxing should override those methods rather than `getBoxedType()` and
-`getUnboxedType()`.
+`CFAbstractTransfer.nodesWithValueOf()` looks through a cast that does not
+change the value of its operand, such as `(long) i`.  New method
+`CFAbstractTransfer.isValuePreservingCast()` returns true for such a cast.
+New method `CFAbstractTransfer.nodesWithValueOfWhereEvaluated()` is like
+`nodesWithValueOf()`, but it ignores the code that is evaluated after the node,
+for a refinement that holds where the node is evaluated, such as of the
+receiver of a field access.
 
 New methods in `JavaExpression`:
 
