@@ -963,10 +963,11 @@ public class OverrideChecker {
             // method's parameter at the varargs position plus `k`.
             // That holds only if the element still holds the argument when the effect occurs; see
             // `varargsElementsMightBeReassigned`.
+            Integer k = constantIntegerValue(arrayAccess.getIndex());
             if (varargsAdapted
                 && arrayAccess.getArray() instanceof FormalParameter array
                 && array.getIndex() == subParameterCount
-                && constantIntegerValue(arrayAccess.getIndex()) instanceof Integer k) {
+                && k != null) {
               // The index of the interface method's parameter that is element 0.
               int firstVarargsIndex = subParameterCount - 1 + shift;
               // Compare `k` before adding to it, because the sum can overflow.
