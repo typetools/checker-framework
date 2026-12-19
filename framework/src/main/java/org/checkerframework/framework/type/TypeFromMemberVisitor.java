@@ -13,6 +13,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
@@ -225,6 +226,19 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       f.replaceAnnotations(projected, javacType);
       return true;
     }
+    if (projected.getKind() == TypeKind.ARRAY && javacType.getKind() == TypeKind.ARRAY) {
+      // Copy the qualifiers of the components before comparing erasures:  the erasure of V[] is the
+      // erasure of the leftmost bound of V, but V[] is also a subtype of the arrays of V's other
+      // bounds.
+      if (!copyQualifiers(
+          ((AnnotatedArrayType) projected).getComponentType(),
+          ((AnnotatedArrayType) javacType).getComponentType(),
+          f)) {
+        return false;
+      }
+      javacType.replaceAnnotations(projected.getPrimaryAnnotations());
+      return true;
+    }
     if (javacType.getKind() != TypeKind.DECLARED && javacType.getKind() != TypeKind.ARRAY) {
       return false;
     }
@@ -258,16 +272,6 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
         if (!copyQualifiersToTypeArgument(projectedArgs.get(i), javacArgs.get(i), f)) {
           return false;
         }
-      }
-      javacType.replaceAnnotations(projected.getPrimaryAnnotations());
-      return true;
-    }
-    if (projected.getKind() == TypeKind.ARRAY && javacType.getKind() == TypeKind.ARRAY) {
-      if (!copyQualifiers(
-          ((AnnotatedArrayType) projected).getComponentType(),
-          ((AnnotatedArrayType) javacType).getComponentType(),
-          f)) {
-        return false;
       }
       javacType.replaceAnnotations(projected.getPrimaryAnnotations());
       return true;
@@ -308,9 +312,9 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       // Otherwise, give the lower bound the bottom qualifiers, as below.  Bottom primary qualifiers
       // on a lower bound such as the `List<String>` of `? super List<String>` would not make it a
       // subtype of `projectedTypeArg`, because its type arguments are invariant.  Handle only a
-      // lower bound whose qualifiers are its primary qualifiers.  For the same reason, do not handle
-      // a lower bound such as `Strings` (declared as `Strings extends ArrayList<String>`) whose
-      // supertype has fixed type arguments that might be compared against those of
+      // lower bound whose qualifiers are its primary qualifiers.  For the same reason, do not
+      // handle a lower bound such as `Strings` (declared as `Strings extends ArrayList<String>`)
+      // whose supertype has fixed type arguments that might be compared against those of
       // `projectedTypeArg`.
       if (javacLower.getKind() != TypeKind.DECLARED
           || !((AnnotatedDeclaredType) javacLower).getTypeArguments().isEmpty()
@@ -395,7 +399,8 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
   /**
    * Returns true if, for each bound B of {@code supertype}, some bound of {@code subtype} has an
    * erasure that is a subtype of the erasure of B. The bounds of a type are as computed by {@link
-   * #bounds}.
+   * #bounds}. If both types are arrays of references, returns the result for their components
+   * instead, so that V[] is a subtype of each array of a bound of V.
    *
    * @param subtype a type
    * @param supertype a type
@@ -405,6 +410,13 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    */
   private static boolean isErasedSubtypeOfEachBound(
       TypeMirror subtype, TypeMirror supertype, Types types) {
+    if (subtype.getKind() == TypeKind.ARRAY && supertype.getKind() == TypeKind.ARRAY) {
+      TypeMirror subComponent = ((ArrayType) subtype).getComponentType();
+      TypeMirror superComponent = ((ArrayType) supertype).getComponentType();
+      if (!subComponent.getKind().isPrimitive() && !superComponent.getKind().isPrimitive()) {
+        return isErasedSubtypeOfEachBound(subComponent, superComponent, types);
+      }
+    }
     // The erasure of an intersection type is the erasure of its leftmost bound (JLS 4.6), so
     // `TypesUtils.isErasedSubtype` depends on the order of the bounds and ignores all but the
     // first.

@@ -86,16 +86,19 @@ public class RecordPatternTypeInference {
    *
    * @param matchedType the type of the values that are matched against the record pattern
    * @param failure why inference failed, or null if it did not fail
+   * @param impossibleMatch true if the record pattern is nested and no value of {@code matchedType}
+   *     can match it, so its accessors are never invoked; see {@link #createImpossibleMatchResult}
    * @param patternType the inferred type of the record pattern, which is the receiver type of each
-   *     implicit accessor call; if inference failed, the Java type of the record pattern with
-   *     default annotations, except that its primary qualifiers are those of {@code matchedType},
-   *     limited to the qualifier upper bound of the record class
+   *     implicit accessor call; if inference failed or {@code impossibleMatch} is true, the Java
+   *     type of the record pattern with default annotations, except that its primary qualifiers are
+   *     those of {@code matchedType}, limited to the qualifier upper bound of the record class
    * @param componentTypes the types of the record components as members of {@code patternType},
    *     before upward projection, in declaration order
    */
   public record Result(
       AnnotatedTypeMirror matchedType,
       @Nullable Failure failure,
+      boolean impossibleMatch,
       AnnotatedDeclaredType patternType,
       List<AnnotatedTypeMirror> componentTypes) {}
 
@@ -132,7 +135,8 @@ public class RecordPatternTypeInference {
     TypeElement record = TypesUtils.getTypeElement(TreeUtils.typeOf(pattern));
     assert record != null : "@AssumeAssertion(nullness): a record pattern's type is a record";
     if (record.getTypeParameters().isEmpty()) {
-      return createResult(matchedType, null, typeFactory.getDefaultRecordPatternType(pattern));
+      return createResult(
+          matchedType, null, false, typeFactory.getDefaultRecordPatternType(pattern));
     }
     try {
       return inferForGenericRecord(record, matchedType);
@@ -154,12 +158,14 @@ public class RecordPatternTypeInference {
    *
    * @param matchedType the type of the values that are matched against the record pattern
    * @param failure why inference failed, or null if it did not fail
+   * @param impossibleMatch true if no value of {@code matchedType} can match the record pattern
    * @param patternType the annotated type of the record pattern; side-effected by this method
    * @return the result of inference
    */
   private Result createResult(
       AnnotatedTypeMirror matchedType,
       @Nullable Failure failure,
+      boolean impossibleMatch,
       AnnotatedDeclaredType patternType) {
     // The primary qualifiers of the pattern type are the receiver qualifiers of each accessor call,
     // so they determine how each accessor's polymorphic qualifiers are resolved.
@@ -170,6 +176,7 @@ public class RecordPatternTypeInference {
     return new Result(
         matchedType.deepCopy(),
         failure,
+        impossibleMatch,
         patternType,
         typeFactory.getRecordComponentTypes(patternType));
   }
@@ -184,7 +191,8 @@ public class RecordPatternTypeInference {
    * @return the result of inference
    */
   private Result createFailedResult(AnnotatedTypeMirror matchedType, Failure failure) {
-    return createResult(matchedType, failure, typeFactory.getDefaultRecordPatternType(pattern));
+    return createResult(
+        matchedType, failure, false, typeFactory.getDefaultRecordPatternType(pattern));
   }
 
   /**
@@ -207,14 +215,14 @@ public class RecordPatternTypeInference {
    * record Inner<U>(U value)}, and a {@code Supplier<ArrayList<String>>} is matched against {@code
    * Outer<?>(Inner(var x))}, then javac checks {@code Inner} against the capture of {@code ?}, but
    * the matched type of {@code Inner(var x)} is {@code ArrayList<String>}. No {@code ArrayList} is
-   * an {@code Inner}, so the nested record pattern never matches, and any type for it is sound.
-   * Like javac, this method uses the Java type of the record pattern.
+   * an {@code Inner}, so the nested record pattern never matches, its accessors are never invoked,
+   * and any type for it is sound. Like javac, this method uses the Java type of the record pattern.
    *
    * @param matchedType the type of the values that are matched against the record pattern
    * @return the result of inference
    */
   private Result createImpossibleMatchResult(AnnotatedTypeMirror matchedType) {
-    return createResult(matchedType, null, typeFactory.getDefaultRecordPatternType(pattern));
+    return createResult(matchedType, null, true, typeFactory.getDefaultRecordPatternType(pattern));
   }
 
   /**
@@ -334,7 +342,7 @@ public class RecordPatternTypeInference {
     AnnotatedDeclaredType patternType =
         (AnnotatedDeclaredType) AnnotatedTypeMirror.createType(javaType, typeFactory, false);
     patternType.setTypeArguments(typeArgs);
-    return createResult(matchedType, null, patternType);
+    return createResult(matchedType, null, false, patternType);
   }
 
   /**

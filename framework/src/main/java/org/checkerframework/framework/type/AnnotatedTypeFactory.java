@@ -5799,6 +5799,22 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
+   * Returns true if the record pattern {@code recordPattern} is nested in another record pattern
+   * and no value of its matched type can match it, so its accessors are never invoked.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree} in the current compilation unit
+   * @return true if no value of its matched type can match {@code recordPattern}
+   */
+  public boolean isImpossibleRecordPatternMatch(Tree recordPattern) {
+    TreePath path = getPath(recordPattern);
+    if (path == null) {
+      throw new BugInCF(
+          "No path to record pattern %s", TreeUtils.toStringTruncated(recordPattern, 65));
+    }
+    return inferRecordPatternType(path).impossibleMatch();
+  }
+
+  /**
    * Returns the annotated types of the record components of the record pattern {@code
    * recordPattern}, in declaration order. These are the types that the nested patterns of {@code
    * recordPattern} are matched against.
