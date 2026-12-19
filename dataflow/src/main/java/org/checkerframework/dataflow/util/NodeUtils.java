@@ -6,6 +6,7 @@ import com.sun.tools.javac.tree.JCTree;
 import java.util.List;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.node.BinaryOperationNode;
@@ -139,7 +140,7 @@ public final class NodeUtils {
     }
     if (n instanceof BooleanLiteralNode bln) {
       return bln.getValue() != negated;
-    } else if (n instanceof MethodInvocationNode min && min.isUnboxing()) {
+    } else if (n instanceof MethodInvocationNode min && isUnboxingCall(min)) {
       // An unboxing call has no side effects and equals its receiver.
       Boolean receiverValue = constantBooleanValue(min.getTarget().getReceiver());
       return receiverValue == null ? null : receiverValue != negated;
@@ -183,7 +184,7 @@ public final class NodeUtils {
           | ((operandValues & CAN_BE_FALSE) != 0 ? CAN_BE_TRUE : 0);
     } else if (n instanceof BooleanLiteralNode bln) {
       return bln.getValue() ? CAN_BE_TRUE : CAN_BE_FALSE;
-    } else if (n instanceof MethodInvocationNode min && min.isUnboxing()) {
+    } else if (n instanceof MethodInvocationNode min && isUnboxingCall(min)) {
       // An unboxing call equals its receiver.
       return possibleBooleanValues(min.getTarget().getReceiver());
     } else if (n instanceof BinaryOperationNode bon
@@ -221,6 +222,27 @@ public final class NodeUtils {
     } else {
       return CAN_BE_TRUE | CAN_BE_FALSE;
     }
+  }
+
+  /**
+   * Returns true if the given node is an unboxing call. That is the case if {@link
+   * MethodInvocationNode#isUnboxing} says so, or if the node is a call to {@code
+   * Boolean.booleanValue()}, which a custom CFG might create without marking it as an unboxing
+   * call.
+   *
+   * @param n a method invocation node
+   * @return true if {@code n} is an unboxing call
+   */
+  private static boolean isUnboxingCall(MethodInvocationNode n) {
+    if (n.isUnboxing()) {
+      return true;
+    }
+    ExecutableElement method = n.getTarget().getMethod();
+    return n.getArguments().isEmpty()
+        && method.getSimpleName().contentEquals("booleanValue")
+        && ((TypeElement) method.getEnclosingElement())
+            .getQualifiedName()
+            .contentEquals("java.lang.Boolean");
   }
 
   /**
