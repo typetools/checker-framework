@@ -2857,8 +2857,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * p.next = p.prev}. A store of an object that the code being checked created counts, unless the
    * object is an array of primitives: a field of the new object might be an object that existed
    * before the call, as for {@code p.next = new Node(q)}. No modifiable object is reached through
-   * an array of primitives or of immutable objects, such as an {@code int[]} or a {@code
-   * String[]}, so this returns false for one.
+   * an array of primitives or of immutable objects, such as an {@code int[]} or a {@code String[]},
+   * so this returns false for one.
    *
    * @param objectExpr an expression for an object through which a side effect reaches the object
    *     whose state it changes
@@ -3030,7 +3030,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           receiver == methodCall.getReceiver()
               ? methodCall
               : new MethodCall(
-                  methodCall.getType(), methodCall.getElement(), receiver, methodCall.getArguments());
+                  methodCall.getType(),
+                  methodCall.getElement(),
+                  receiver,
+                  methodCall.getArguments());
       JavaExpression returned = fieldsReturnedByCall(call);
       if (returned != null && !(returned instanceof ValueLiteral)) {
         return returned;
@@ -5272,13 +5275,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * Returns true if a value of the given type might be, or might be an array whose elements
    * (possibly nested) might be, an object of one of the given classes. Returns true for any type
-   * other than an array type, because an object of such a type might reach an object of the
-   * classes through its fields.
+   * other than an array type, because an object of such a type might reach an object of the classes
+   * through its fields.
    *
    * @param type the type of a local variable
    * @param classes classes declared within the code being checked
-   * @return true if a value of {@code type} might be or contain an object of one of {@code
-   *     classes}
+   * @return true if a value of {@code type} might be or contain an object of one of {@code classes}
    */
   private boolean mightHoldObjectOf(TypeMirror type, Set<TypeElement> classes) {
     if (type.getKind() != TypeKind.ARRAY) {
@@ -5291,13 +5293,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (component.getKind().isPrimitive()) {
       return false;
     }
-    if (component.getKind() != TypeKind.DECLARED) {
-      return true;
-    }
-    Types types = checker.getProcessingEnvironment().getTypeUtils();
-    TypeMirror erasedComponent = types.erasure(component);
     for (TypeElement c : classes) {
-      if (types.isCastable(types.erasure(c.asType()), erasedComponent)) {
+      if (mightBeSameObject(c.asType(), component)) {
         return true;
       }
     }
@@ -5517,6 +5514,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           for (VariableElement object : new ArrayList<>(indirect)) {
             if (!object.equals(reader)) {
               changed |= contents.computeIfAbsent(reader, k -> new HashSet<>(2)).add(object);
+              // The object that the reader holds might itself reach `object` only through an
+              // object that no local variable holds, as the `OuterBox` in `OuterBox[] box = {new
+              // OuterBox(new RowWrapper(a))}; OuterBox o = box[0];` reaches the array that `a`
+              // holds through the new `RowWrapper`.  So a read from it, as in `RowWrapper w =
+              // o.wrapper;`, might reach `object` too.
+              changed |=
+                  indirectContents.computeIfAbsent(reader, k -> new HashSet<>(2)).add(object);
               changed |= containmentPairs.add(IPair.of(reader, object));
             }
           }
@@ -6279,8 +6283,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * escaped (see {@link #escaped}).
      *
      * <p>This is false for a store into a field of the object of a class that is declared within
-     * the code being checked, as in {@code this.own = b}; see {@link
-     * #ownFieldStoreClasses}.
+     * the code being checked, as in {@code this.own = b}; see {@link #ownFieldStoreClasses}.
      */
     boolean storesInDeferredBody = false;
 
