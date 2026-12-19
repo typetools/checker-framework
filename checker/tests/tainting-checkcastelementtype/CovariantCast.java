@@ -170,11 +170,60 @@ public class CovariantCast {
     void set(T value);
   }
 
-  // No invariant position determines T, which the lower bound of the wildcard mentions, so the
-  // checker conservatively reports the cast.
-  void undeterminedNestedLowerBound(View<List<? super @Tainted String>> v) {
-    // :: warning: [cast.unsafe]
+  // The type argument of List is invariant, so a NestedSuperOnly<T> that is a
+  // View<List<? super @Tainted String>> has a T that is a supertype of @Tainted String.  @Tainted
+  // String has no proper supertype, so T is @Tainted String.
+  void lowerBoundDeterminedNestedLowerBound(View<List<? super @Tainted String>> v) {
     NestedSuperOnly<@Tainted String> n = (NestedSuperOnly<@Tainted String>) v;
+  }
+
+  // The value of `v` can be a `NestedSuperOnly<@Tainted String>`.
+  void unsafeNestedLowerBoundWithProperSupertype(View<List<? super @Untainted String>> v) {
+    // :: warning: [cast.unsafe]
+    NestedSuperOnly<@Untainted String> n = (NestedSuperOnly<@Untainted String>) v;
+  }
+
+  // The value of `v` is a `NestedSuperOnly<@Tainted String>`.
+  void unsafeNestedLowerBoundDiffers(View<List<? super @Tainted String>> v) {
+    // :: warning: [cast.unsafe]
+    NestedSuperOnly<@Untainted String> n = (NestedSuperOnly<@Untainted String>) v;
+  }
+
+  interface AnnotatedNestedSuperOnly<T> extends View<List<? super @Tainted T>> {
+    void set(T value);
+  }
+
+  // The declaration fixes the lower bound to be @Tainted, whatever T is, so the value of `v` can
+  // be an `AnnotatedNestedSuperOnly<@Untainted String>`.
+  void annotatedNestedLowerBound(View<List<? super @Tainted String>> v) {
+    // :: warning: [cast.unsafe]
+    AnnotatedNestedSuperOnly<@Tainted String> n = (AnnotatedNestedSuperOnly<@Tainted String>) v;
+  }
+
+  @Covariant(0)
+  interface CovList<E> {}
+
+  interface CovNestedSuperOnly<T> extends View<CovList<? super T>> {
+    void set(T value);
+  }
+
+  // The type argument of CovList is covariant, so the subtype check does not compare the lower
+  // bound of the wildcard, and the value of `v` can be a `CovNestedSuperOnly<@Untainted String>`.
+  void covariantNestedLowerBound(View<CovList<? super @Tainted String>> v) {
+    // :: warning: [cast.unsafe]
+    CovNestedSuperOnly<@Tainted String> n = (CovNestedSuperOnly<@Tainted String>) v;
+  }
+
+  // The invariant type argument of the expression bound ViewB<@Tainted String> determines T.
+  <X extends ViewB<@Tainted String> & View<@Tainted String>> void sameClassExpressionBound(X x) {
+    ViewB<@Tainted String> b = (ViewB<@Tainted String>) x;
+  }
+
+  // The expression bound ViewB<@Tainted String> is not a ViewB<@Untainted String>.
+  <X extends ViewB<@Tainted String> & View<@Tainted String>> void unsafeSameClassExpressionBound(
+      X x) {
+    // :: warning: [cast.unsafe]
+    ViewB<@Untainted String> b = (ViewB<@Untainted String>) x;
   }
 
   // A cast from T[] to T[] is checked.
@@ -222,5 +271,39 @@ public class CovariantCast {
       View<X> v) {
     // :: warning: [cast.unsafe]
     ViewB<X> b = (ViewB<X>) v;
+  }
+
+  @Covariant({0, 1})
+  static final class Pair<A, B> {}
+
+  // Each type variable is exactly its bound.  The check of each type variable examines the
+  // previous one twice, so it must not repeat that work.
+  <X0 extends @Untainted String,
+          X1 extends @Untainted Pair<X0, X0>,
+          X2 extends @Untainted Pair<X1, X1>,
+          X3 extends @Untainted Pair<X2, X2>,
+          X4 extends @Untainted Pair<X3, X3>,
+          X5 extends @Untainted Pair<X4, X4>,
+          X6 extends @Untainted Pair<X5, X5>,
+          X7 extends @Untainted Pair<X6, X6>,
+          X8 extends @Untainted Pair<X7, X7>,
+          X9 extends @Untainted Pair<X8, X8>,
+          X10 extends @Untainted Pair<X9, X9>,
+          X11 extends @Untainted Pair<X10, X10>,
+          X12 extends @Untainted Pair<X11, X11>,
+          X13 extends @Untainted Pair<X12, X12>,
+          X14 extends @Untainted Pair<X13, X13>,
+          X15 extends @Untainted Pair<X14, X14>,
+          X16 extends @Untainted Pair<X15, X15>,
+          X17 extends @Untainted Pair<X16, X16>,
+          X18 extends @Untainted Pair<X17, X17>,
+          X19 extends @Untainted Pair<X18, X18>,
+          X20 extends @Untainted Pair<X19, X19>,
+          X21 extends @Untainted Pair<X20, X20>,
+          X22 extends @Untainted Pair<X21, X21>,
+          X23 extends @Untainted Pair<X22, X22>,
+          X24 extends @Untainted Pair<X23, X23>>
+      void repeatedFinalBounds(View<X24> v) {
+    ViewB<X24> b = (ViewB<X24>) v;
   }
 }
