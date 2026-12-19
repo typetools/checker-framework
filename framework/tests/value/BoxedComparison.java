@@ -60,6 +60,15 @@ public class BoxedComparison {
     }
   }
 
+  // A loop condition that compares to a literal replaces the value of the unboxed operand, and
+  // refines the boxed value too.
+  void loopBound(Integer i) {
+    while (i < 5) {
+      @IntRange(to = 4) Integer small = i;
+      i = i + 1;
+    }
+  }
+
   void lessThan(@IntRange(from = 0, to = 10) Integer i) {
     if (i < 5) {
       @IntRange(from = 0, to = 4) Integer small = i;
