@@ -64,7 +64,8 @@ These methods of `CFAbstractTransfer` no longer call `visitNode()`:
 `visitTypeCast()`; for boolean operands, `visitBitwiseAnd()`,
 `visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`, and
 `visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
-`visitNode()` when both operands are boxed `Boolean`s, which Java compares by
+`visitNode()` when neither operand has type `boolean`, as when each is a boxed
+`Boolean` or a type variable bounded by `Boolean`, which Java compares by
 reference); and, for a boolean literal that is the right operand of `==`, `!=`,
 `&`, `|`, or `^` (possibly within parentheses, `!` operators, and casts), when
 the input has a then-store and an else-store, `visitValueLiteral()`.  A subclass
@@ -114,7 +115,16 @@ variable as a `JavaExpression` and the value that the case matches, instead of
 a `VariableTree` and the selector expression.  The value that the case matches
 is the value of the switch temporary variable, reconciled with the current value
 of the selector expression if code with side effects, such as a guard, might
-have invalidated it; it is null if it is unknown.
+have invalidated it; it is null if it is unknown.  If the CFG unboxes the
+selector expression, then the value comes from the original reference, not from
+the switch temporary variable, which holds the unboxed primitive.  Their
+qualifiers can differ:  for example, every `int` is `@Interned`, but an
+`Integer` need not be.
+
+`QualifierPolymorphism.resolve(AnnotatedExecutableType, AnnotatedExecutableType)`
+takes an additional first argument, the member reference.
+
+Removed `AnnotatedTypes.expandVarargsParametersFromTypes()`.
 
 Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
 `isVarargsCall(MemberReferenceTree)`, because it returns true only if javac

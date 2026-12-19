@@ -1467,7 +1467,10 @@ public abstract class CFAbstractTransfer<
    * {@link #splitAssignments}). The store does not know that, so after a call to a method that is
    * annotated as {@code @SideEffectsOnly("#1")}, such as {@code clearOnly(saved)}, it keeps the
    * refinement of {@code xs}, which is stale. A later case's binding variable must not receive that
-   * stale refinement (see {@link #computeMatchedValue}).
+   * stale refinement (see {@link #computeMatchedValue}). This method also removes the refinement of
+   * the switch temporary variable, which is another alias. Otherwise, {@link #computeMatchedValue}
+   * would combine the temporary variable's older value with a refinement that a postcondition of
+   * {@code n} gives a part, and lose that refinement.
    *
    * <p>This method leaves the refinement of a part that is not stable, such as a field, unless the
    * call might change it (in which case {@link CFAbstractStore#updateForMethodCall} already removed
@@ -1476,6 +1479,10 @@ public abstract class CFAbstractTransfer<
    * is in a case label or a guard and might have side effects, so every later case regards such a
    * part as not denoting the value that the switch tests (see {@link
    * #selectorPartDenotesSwitchValue}), and its refinement cannot refine a binding variable.
+   *
+   * <p>Conversely, when the call might change a part that is not stable, this method unrefines the
+   * stable parts even if earlier code might have reassigned that part. The store does not record
+   * whether earlier code definitely reassigned it, so the part might still alias the stable parts.
    *
    * <p>This method does nothing unless side effects unrefine aliases (see {@link
    * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}). It must be called after {@link
@@ -1560,6 +1567,37 @@ public abstract class CFAbstractTransfer<
           }
         }
         result.add(stableParts);
+        // The switch temporary variable is another alias of the tested value, so its refinement
+        // might be stale as well.  Clearing it also lets computeMatchedValue use the fresh
+        // refinements that the postconditions of `n` give the parts, instead of combining them with
+        // an older value of the temporary variable.
+        for (JavaExpression switchTemp : getSwitchTemporaryVariables(caseTree)) {
+          store.clearValue(switchTemp);
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns the switch temporary variables, to which the CFG assigns the selector expression of the
+   * switch that contains {@code caseTree}. There is more than one if the CFG contains more than one
+   * copy of the switch, as it does for a switch in a {@code finally} block. Each copy has its own
+   * switch temporary variable.
+   *
+   * @param caseTree a case of a switch
+   * @return the switch temporary variables, one for each copy of {@code caseTree} in the CFG; empty
+   *     if the CFG has no case node for {@code caseTree}
+   */
+  private List<JavaExpression> getSwitchTemporaryVariables(CaseTree caseTree) {
+    Set<Node> nodes = analysis.getNodesForTree(caseTree);
+    if (nodes == null) {
+      return Collections.emptyList();
+    }
+    List<JavaExpression> result = new ArrayList<>(nodes.size());
+    for (Node node : nodes) {
+      if (node instanceof CaseNode caseNode) {
+        result.add(JavaExpression.fromNode(caseNode.getSwitchOperand().getTarget()));
       }
     }
     return result;
@@ -2436,17 +2474,21 @@ public abstract class CFAbstractTransfer<
     //
     // But if a side effect invalidated one part and not another, as `clearOnly(saved)` does for
     // `switch (saved = xs)` when `clearOnly` is annotated as `@SideEffectsOnly("#1")`, then the
-    // refinement of the other part, `xs`, is stale, though it is a distinct expression.  Such a
-    // side effect leaves the switch temporary variable in the store, and the invalidated part's
+    // refinement of the other part, `xs`, is stale, though it is a distinct expression.  If such a
+    // side effect leaves the switch temporary variable in the store, then the invalidated part's
     // value is less specific than the temporary variable's.  (At the switch, every part is at least
     // as specific as the temporary variable.)  In that case, use the least upper bound of the
     // parts' values.  A side effect that removes the temporary variable from the store, such as a
     // call to an impure method, also removes the value of every part, so a part that is refined
-    // afterward, such as by a postcondition, is not stale.  A later method call that changes one
-    // part, as in a guard `ensureNonEmpty(xs) || clearOnly(saved)`, unrefines all the parts (see
-    // unrefineSwitchSelectorAliases), so it does not leave a stale refinement on another part, and
-    // its postconditions refine all the parts that it cannot reassign (see
-    // shareFreshRefinementsAmongAliases), so the least upper bound keeps those fresh refinements.
+    // afterward, such as by a postcondition, is not stale.  When side effects unrefine aliases, a
+    // call that might change a part also unrefines the temporary variable (see
+    // unrefineSwitchSelectorAliases), so the temporary variable's older value does not cause the
+    // least upper bound to weaken the refinements that the call's postconditions give the parts.
+    // A later method call that changes one part, as in a guard `ensureNonEmpty(xs) ||
+    // clearOnly(saved)`, unrefines all the parts (see unrefineSwitchSelectorAliases), so it does
+    // not leave a stale refinement on another part, and its postconditions refine all the parts
+    // that it cannot reassign (see shareFreshRefinementsAmongAliases), so the least upper bound
+    // keeps those fresh refinements.
     V selectorValue = null;
     V lubOfParts = null;
     boolean somePartInvalidated = false;
