@@ -2317,8 +2317,8 @@ public abstract class CFAbstractTransfer<
      * operand} denotes, or might be reached from it: the receiver of an instance field, or the
      * array of an array element. A static field has no such object.
      *
-     * <p>The abstract value of an object might depend on the state of an object that it reaches,
-     * so a write to a location of such an object might change it. For example, the size of a list
+     * <p>The abstract value of an object might depend on the state of an object that it reaches, so
+     * a write to a location of such an object might change it. For example, the size of a list
      * {@code a} might depend on {@code a.state.marker}, so a write to {@code a.state.marker}
      * modifies the list, even if no object is both of the type of {@code a.state} and of the type
      * of {@code a}. This method recognizes an object that is reached from {@code operand} only if
@@ -2380,10 +2380,10 @@ public abstract class CFAbstractTransfer<
     }
 
     /**
-     * Returns true if the two types are class or interface types, or arrays with the same number
-     * of dimensions of such types, and some class might be a subtype of both because at least one
-     * of them is an interface: either both are interfaces, or one is an interface and the other is
-     * a class that is not final. A type variable or an intersection type is treated as each of its
+     * Returns true if the two types are class or interface types, or arrays with the same number of
+     * dimensions of such types, and some class might be a subtype of both because at least one of
+     * them is an interface: either both are interfaces, or one is an interface and the other is a
+     * class that is not final. A type variable or an intersection type is treated as each of its
      * erased bounds, as in {@link TypesUtils#canAlias}: for example, a {@code T[]} where {@code T
      * extends Comparable<T>} and a {@code Number[]} might both be an {@code Integer[]}. Returns
      * false for any other types, for which {@link CFAbstractAnalysis#canAlias} decides.

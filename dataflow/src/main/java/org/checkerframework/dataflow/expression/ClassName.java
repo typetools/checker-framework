@@ -38,8 +38,8 @@ public class ClassName extends JavaExpression {
   /**
    * Returns the printed form of the given type, without type annotations. Unlike printing {@link
    * TypeAnnotationUtils#unannotatedType}, this removes the annotations from the component type of
-   * an array of a primitive type, such as {@code @A int[]}, which {@code
-   * Type.stripMetadata()} does not remove on some JDKs.
+   * an array of a primitive type, such as {@code @A int[]}, which {@code Type.stripMetadata()} does
+   * not remove on some JDKs.
    *
    * @param type a type
    * @return the printed form of {@code type}, without type annotations

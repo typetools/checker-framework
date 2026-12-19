@@ -218,7 +218,8 @@ class AssignmentInComparison {
     }
   }
 
-  // After viewpoint adaptation, the call's effect is `LabeledList.class`, the same expression as for
+  // After viewpoint adaptation, the call's effect is `LabeledList.class`, the same expression as
+  // for
   // an annotation `@SideEffectsOnly("LabeledList.class")`, which permits writes to every object
   // reached through the static fields of `LabeledList`.  That might be the list that `a` denotes,
   // so the comparison does not refine `b`.  This is conservative:  `echo` writes only the `Class`
