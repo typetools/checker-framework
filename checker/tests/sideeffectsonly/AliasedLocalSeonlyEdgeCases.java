@@ -239,7 +239,7 @@ public class AliasedLocalSeonlyEdgeCases {
   // The handler that publishes its parameter cannot catch the object that `a` holds: that object
   // is not an `OtherException`.
   @SideEffectsOnly("this")
-  void freshExceptionNotCaughtByHandlerOfAnotherType() {
+  void freshExceptionNotCaughtByHandlerOfAnotherType(Cell n) {
     CellException a = new CellException();
     a.child = new Cell[] {new Cell()};
     CellException b = a;
@@ -250,6 +250,24 @@ public class AliasedLocalSeonlyEdgeCases {
     } catch (CellException ex) {
       // Nothing to do.
     }
+    this.saved.child[0] = n;
+    modifyChild(b);
+  }
+
+  // The cast's type, not the type of `a`, determines which handlers might catch the thrown value.
+  @SideEffectsOnly("this")
+  void castFreshExceptionNotCaughtByHandlerOfAnotherType(Cell n) {
+    RuntimeException a = new CellException();
+    CellException b = (CellException) a;
+    b.child = new Cell[] {new Cell()};
+    try {
+      throw (CellException) a;
+    } catch (OtherException ex) {
+      this.savedOther = ex;
+    } catch (CellException ex) {
+      // Nothing to do.
+    }
+    this.saved.child[0] = n;
     modifyChild(b);
   }
 
@@ -352,6 +370,29 @@ public class AliasedLocalSeonlyEdgeCases {
         switch (tag(a)) {
           default -> this.right;
         };
+    modifyFirstElement(a);
+  }
+
+  @SideEffectFree
+  static Boolean choose(Cell[] a) {
+    return Boolean.TRUE;
+  }
+
+  // The condition chooses a result, but it is not stored, even though it is a boxed `Boolean`.
+  @SideEffectsOnly("this")
+  void freshArrayInBoxedCondition(Cell n) {
+    Cell[] a = {new Cell()};
+    this.left = choose(a) ? this.right : null;
+    this.rows[0][0] = n;
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void freshArrayInResultOfConditional(Cell n, boolean flag) {
+    Cell[] a = {new Cell()};
+    this.left = flag ? a : null;
+    this.rows[0][0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(a);
   }
 

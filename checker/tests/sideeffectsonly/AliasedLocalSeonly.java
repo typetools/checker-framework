@@ -499,6 +499,14 @@ public class AliasedLocalSeonly {
   }
 
   @SideEffectsOnly("this")
+  void boxedPrimitiveParameterInArrayInitializer(int p) {
+    // The element is a boxed primitive, which cannot be modified, though `p` is not fresh.
+    Object boxed = p;
+    Object[] a = {boxed};
+    clearFirst(a);
+  }
+
+  @SideEffectsOnly("this")
   void boxedPrimitiveOrPreExistingObjectInArrayInitializer(boolean flag, Object p) {
     Object o = flag ? (Object) 1 : p;
     Object[] a = {o};
@@ -1560,6 +1568,7 @@ public class AliasedLocalSeonly {
   }
 
   interface LocalFactory<T> {
+    @SideEffectFree
     T get();
   }
 
@@ -1579,6 +1588,7 @@ public class AliasedLocalSeonly {
     }
     LocalFactory<Local> f = Local::new;
     this.savedFactory = f;
+    this.saved = ((Local) this.savedFactory.get()).row;
     this.saved[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
