@@ -344,7 +344,7 @@ public abstract class AbstractType {
     }
     AnnotatedDeclaredType superATM = (AnnotatedDeclaredType) superType.getAnnotatedType();
     TypeHierarchy typeHierarchy = typeFactory.getTypeHierarchy();
-    @Nullable AbstractType firstConsistentView = null;
+    AbstractType firstConsistentView = null;
     for (AbstractType bound : upperBound.getIntersectionBounds()) {
       AbstractType view = bound.asSuper(superType.getJavaType());
       List<AbstractType> viewTypeArgs = view == null ? null : view.getTypeArguments();
