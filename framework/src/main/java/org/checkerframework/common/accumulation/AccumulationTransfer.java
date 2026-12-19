@@ -9,6 +9,7 @@ import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -570,7 +571,8 @@ public class AccumulationTransfer
 
   /**
    * Returns a value that retains only what the predicates in {@code value} say about values having
-   * been accumulated.
+   * been accumulated. The result also retains the set of accumulated values of {@code value}, if
+   * any.
    *
    * @param value an abstract value that contains a predicate
    * @return a value that contains no negative facts
@@ -578,8 +580,10 @@ public class AccumulationTransfer
   private AccumulationValue forgetNegativeFacts(AccumulationValue value) {
     for (AnnotationMirror anno : value.getAnnotations()) {
       if (atypeFactory.isPredicate(anno)) {
-        return analysis.createSingleAnnotationValue(
-            atypeFactory.forgetNegativeFacts(anno), value.getUnderlyingType());
+        return analysis
+            .createSingleAnnotationValue(
+                atypeFactory.forgetNegativeFacts(anno), value.getUnderlyingType())
+            .retainingAccumulatedValuesOf(value, Collections.emptyList());
       }
     }
     return value;
@@ -770,18 +774,23 @@ public class AccumulationTransfer
           // The predicate describes the value before the accumulation, so the new value is not
           // necessarily a refinement of it.  Replace it rather than combining with it.  The values
           // in the set, if any, have also been accumulated.  This must happen even if the value
-          // has a set:  inserting an accumulator would conjoin it with the predicate.
+          // has a set:  inserting an accumulator would conjoin it with the predicate.  The new
+          // value retains the set, which can contain values that a predicate cannot express.
           if (accumulatedValues != null) {
             valuesAsList = CollectionsP.concatenate(valuesAsList, accumulatedValues);
           }
           AnnotationMirror newPredicate = atypeFactory.accumulateIntoPredicate(anno, valuesAsList);
+          AccumulationValue newValue =
+              analysis
+                  .createSingleAnnotationValue(newPredicate, target.getType())
+                  .retainingAccumulatedValuesOf(flowValue, values);
           // For a nondeterministic expression, such as an invocation of a method that is not
           // deterministic, replaceValue clears the estimate and declines to insert the new one.
           // The store has an estimate for such an expression only because a postcondition, which
           // describes one evaluation of the expression, permitted nondeterminism.  A later
           // evaluation of the expression reads the store, and it might yield a different object,
           // so the estimate must not be extended with the values accumulated here.
-          store.replaceValue(target, newPredicate);
+          store.replaceValue(target, newValue);
           return;
         }
       }

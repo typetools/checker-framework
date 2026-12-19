@@ -1,6 +1,7 @@
 package org.checkerframework.common.accumulation;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.Objects;
 import java.util.Set;
@@ -314,6 +315,27 @@ public class AccumulationValue extends CFAbstractValue<AccumulationValue> {
     }
     return new AccumulationValue(
         analysis, getAnnotations(), getUnderlyingType(), resultAccumulatedValues);
+  }
+
+  /**
+   * Returns a value that is like this one, but that also retains the set of accumulated values of
+   * {@code oldValue}, if it has one, together with {@code newlyAccumulated}. Use this when this
+   * value replaces {@code oldValue}, for example when this value's predicate replaces the predicate
+   * of {@code oldValue} after an accumulation. The set can contain values, such as {@code "a ||
+   * b"}, that a predicate cannot express, and accumulation is monotonic, so they remain
+   * accumulated. Does not side-effect this value or {@code oldValue}.
+   *
+   * @param oldValue the value that this value replaces, or null
+   * @param newlyAccumulated values accumulated since {@code oldValue}
+   * @return a value like this one that retains the set of {@code oldValue}; it is {@code this} if
+   *     {@code oldValue} has no set
+   */
+  /*package-private*/ AccumulationValue retainingAccumulatedValuesOf(
+      @Nullable AccumulationValue oldValue, Collection<String> newlyAccumulated) {
+    if (oldValue == null || oldValue.accumulatedValues == null) {
+      return this;
+    }
+    return withAccumulatedValues(oldValue.accumulatedValues, new HashSet<>(newlyAccumulated));
   }
 
   @Override
