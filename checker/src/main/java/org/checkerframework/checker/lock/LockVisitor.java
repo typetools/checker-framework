@@ -29,6 +29,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
@@ -46,9 +47,11 @@ import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.dataflow.qual.Deterministic;
 import org.checkerframework.dataflow.qual.Pure;
+import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.flow.CFAbstractValue;
 import org.checkerframework.framework.type.AnnotatedTypeFactory.ParameterizedExecutableType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -64,6 +67,7 @@ import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TreeUtilsAfterJava17.DeconstructionPatternUtils;
 import org.checkerframework.javacutil.TreeUtilsAfterJava17.PatternCaseLabelUtils;
 import org.checkerframework.javacutil.TypeSystemError;
 import org.checkerframework.javacutil.TypesUtils;
@@ -282,7 +286,11 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
         ? skipReceiverSubtypeCheck(
             methodInvocationTree, true, null, methodDefinitionReceiver, methodCallReceiver)
         : skipReceiverSubtypeCheck(
-            receiverTree, false, receiverTree, methodDefinitionReceiver, methodCallReceiver);
+            receiverTree,
+            false,
+            JavaExpression.fromTree(receiverTree),
+            methodDefinitionReceiver,
+            methodCallReceiver);
   }
 
   /**
@@ -297,7 +305,7 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
    *     invokes accessors on the matched value
    * @param implicitThis true if {@code lockTree} is a method invocation whose receiver is the
    *     implicit {@code this}
-   * @param selfTree the expression whose value {@code <self>} denotes in the guard, or null if no
+   * @param self the expression whose value {@code <self>} denotes in the guard, or null if no
    *     expression denotes it; ignored if {@code implicitThis} is true
    * @param methodDefinitionReceiver the ATM of the formal receiver parameter of the method being
    *     called
@@ -307,7 +315,7 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
   private boolean skipReceiverSubtypeCheck(
       Tree lockTree,
       boolean implicitThis,
-      @Nullable ExpressionTree selfTree,
+      @Nullable JavaExpression self,
       AnnotatedTypeMirror methodDefinitionReceiver,
       AnnotatedTypeMirror methodCallReceiver) {
 
@@ -333,7 +341,7 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
       AnnotationMirror guardSatisfied =
           atypeFactory.getAnnotationByClass(annos, checkerGuardSatisfiedClass);
       if (guardSatisfied != null) {
-        checkLockOfThisOrTree(lockTree, implicitThis, selfTree, effectiveGb);
+        checkLockOfThisOrTree(lockTree, implicitThis, self, effectiveGb);
         return true;
       }
     }
@@ -358,14 +366,15 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
 
   /**
    * Returns the expression whose value is matched against the record pattern {@code recordPattern}:
-   * the left operand of an instanceof or the selector of a switch. Returns null if {@code
-   * recordPattern} is nested in another record pattern, because then the matched value is the value
-   * of a record component, which no expression denotes.
+   * the left operand of an instanceof, the selector of a switch, or, if {@code recordPattern} is
+   * nested in another record pattern, an invocation of the accessor of the corresponding record
+   * component on the value matched against the enclosing record pattern. Returns null if no
+   * expression denotes that value: for example, if the accessor is not deterministic.
    *
    * @param recordPattern a {@code DeconstructionPatternTree}
    * @return the expression whose value is matched against {@code recordPattern}, or null
    */
-  private @Nullable ExpressionTree getMatchedExpression(Tree recordPattern) {
+  private @Nullable JavaExpression getMatchedExpression(Tree recordPattern) {
     TreePath path = atypeFactory.getPath(recordPattern);
     if (path == null) {
       return null;
@@ -373,9 +382,28 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
     TreePath parentPath = path.getParentPath();
     Tree parent = parentPath.getLeaf();
     if (parent instanceof InstanceOfTree instanceofTree) {
-      return instanceofTree.getExpression();
+      return JavaExpression.fromTree(instanceofTree.getExpression());
     } else if (PatternCaseLabelUtils.isPatternCaseLabelTree(parent)) {
-      return TreePathUtil.switchSelectorOfCaseLabel(parentPath);
+      return JavaExpression.fromTree(TreePathUtil.switchSelectorOfCaseLabel(parentPath));
+    } else if (TreeUtils.isDeconstructionPatternTree(parent)) {
+      int index = DeconstructionPatternUtils.getNestedPatterns(parent).indexOf(recordPattern);
+      if (index < 0) {
+        return null;
+      }
+      TypeElement record = TypesUtils.getTypeElement(TreeUtils.typeOf(parent));
+      if (record == null) {
+        return null;
+      }
+      ExecutableElement accessor = record.getRecordComponents().get(index).getAccessor();
+      if (!PurityUtils.isDeterministic(atypeFactory, accessor)) {
+        return null;
+      }
+      JavaExpression enclosingMatched = getMatchedExpression(parent);
+      if (enclosingMatched == null) {
+        return null;
+      }
+      return new MethodCall(
+          TreeUtils.typeOf(recordPattern), accessor, enclosingMatched, Collections.emptyList());
     } else {
       return null;
     }
@@ -1229,7 +1257,10 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
    */
   private boolean checkLock(Tree tree, AnnotationMirror gbAnno) {
     return checkLockOfThisOrTree(
-        tree, false, TreeUtils.isExpressionTree(tree) ? (ExpressionTree) tree : null, gbAnno);
+        tree,
+        false,
+        TreeUtils.isExpressionTree(tree) ? JavaExpression.fromTree((ExpressionTree) tree) : null,
+        gbAnno);
   }
 
   /**
@@ -1237,13 +1268,13 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
    *
    * @param tree a tree whose lock to check; errors are reported at it
    * @param implicitThis true if checking the lock of the implicit {@code this}
-   * @param selfTree the expression whose value {@code <self>} denotes in {@code gbAnno}, or null if
-   *     no expression denotes it; ignored if {@code implicitThis} is true
+   * @param self the expression whose value {@code <self>} denotes in {@code gbAnno}, or null if no
+   *     expression denotes it; ignored if {@code implicitThis} is true
    * @param gbAnno a {@code @GuardedBy} annotation
    * @return true if the check succeeds, false if an error message was issued
    */
   private boolean checkLockOfThisOrTree(
-      Tree tree, boolean implicitThis, @Nullable ExpressionTree selfTree, AnnotationMirror gbAnno) {
+      Tree tree, boolean implicitThis, @Nullable JavaExpression self, AnnotationMirror gbAnno) {
     if (gbAnno == null) {
       throw new TypeSystemError("LockVisitor.checkLock: gbAnno cannot be null");
     }
@@ -1255,7 +1286,7 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
       return true;
     }
 
-    List<LockExpression> expressions = getLockExpressions(implicitThis, gbAnno, tree, selfTree);
+    List<LockExpression> expressions = getLockExpressions(implicitThis, gbAnno, tree, self);
     if (expressions.isEmpty()) {
       return true;
     }
@@ -1301,7 +1332,10 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
   }
 
   private List<LockExpression> getLockExpressions(
-      boolean implicitThis, AnnotationMirror gbAnno, Tree tree, @Nullable ExpressionTree selfTree) {
+      boolean implicitThis,
+      AnnotationMirror gbAnno,
+      Tree tree,
+      @Nullable JavaExpression selfExpression) {
 
     List<String> expressions =
         AnnotationUtils.getElementValueArray(
@@ -1319,8 +1353,8 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
     JavaExpression self;
     if (implicitThis) {
       self = pseudoReceiver;
-    } else if (selfTree != null) {
-      self = JavaExpression.fromTree(selfTree);
+    } else if (selfExpression != null) {
+      self = selfExpression;
     } else {
       self = new Unknown(tree);
     }

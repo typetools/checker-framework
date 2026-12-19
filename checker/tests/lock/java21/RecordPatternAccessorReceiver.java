@@ -68,6 +68,20 @@ public class RecordPatternAccessorReceiver {
     if (g instanceof GuardSatisfiedReceiver(int i)) {}
   }
 
+  record Outer(@GuardedBy("<self>") GuardSatisfiedReceiver inner) {}
+
+  // In a nested record pattern, <self> denotes the value of the record component, which is the
+  // result of the (deterministic) accessor `o.inner()`.
+  void guardedBySelfNested(final Outer o) {
+    synchronized (o.inner()) {
+      if (o instanceof Outer(GuardSatisfiedReceiver(int i))) {}
+    }
+    synchronized (o) {
+      // :: error: [lock.not.held]
+      if (o instanceof Outer(GuardSatisfiedReceiver(int i))) {}
+    }
+  }
+
   void guardedSwitch(@GuardedBy("lock") Object o) {
     synchronized (lock) {
       switch (o) {
