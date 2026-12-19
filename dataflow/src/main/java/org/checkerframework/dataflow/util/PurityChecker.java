@@ -587,8 +587,8 @@ public final class PurityChecker {
 
   /**
    * Returns true if every object of type {@code type} has {@code method} as a member: that is, if
-   * {@code type} is a subtype of the type that declares {@code method}, ignoring type arguments.
-   * If {@code type} is a type variable, its upper bound is used; if it is an intersection type, it
+   * {@code type} is a subtype of the type that declares {@code method}, ignoring type arguments. If
+   * {@code type} is a type variable, its upper bound is used; if it is an intersection type, it
    * suffices that one of its bounds is such a subtype.
    *
    * @param type a type

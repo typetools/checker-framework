@@ -134,14 +134,16 @@ side-effect-free, because creating an array modifies no existing object, but
 it is not deterministic (unless a command-line option assumes so), because
 each call returns a new array.  A reference \<f::apply> to the functional
 method of an effectively final functional-interface parameter \<f> of the
-enclosing method also has the purity that the enclosing method promises for
-\<f> (Section~\ref{purity-functional-interface-parameters}), even if \<apply>
-has no purity annotation and no command-line option applies.  For example,
-in a \<@SideEffectFree> method, \<f::apply> can implement a
-\<@SideEffectFree> functional method.  A reference \<g::apply> through a
-local variable \<g> that aliases \<f>, or through a parameter that is
-reassigned, has only the purity given by \<apply>'s annotations and the
-command-line options.  Likewise, if a lambda or a method reference is
+enclosing method also has the purity that the enclosing method and every
+method it overrides promise for \<f>
+(Section~\ref{purity-functional-interface-parameters}).  For example, if a
+\<@SideEffectFree> method overrides an unannotated method whose parameter
+\<f> has type \<Function>, then \<f::apply> need not be side-effect-free,
+because a call through the overridden method can pass an impure function.  By
+contrast, a reference \<g::apply> where \<g> is an ordinary local variable, a
+field, or a parameter that the method reassigns has only the purity that the
+annotations and command-line options give \<apply>, because no caller
+guarantees anything about \<g>.  Likewise, if a lambda or a method reference is
 cast to an intersection type, as in \<(A \& B) Util::m>, then a call through
 any bound's declaration of the functional method can run it.  (A call to some
 other method of a bound, such as an unrelated default method, does not

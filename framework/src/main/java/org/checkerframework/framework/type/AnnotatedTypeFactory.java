@@ -136,6 +136,7 @@ import org.checkerframework.framework.util.typeinference8.DefaultTypeArgumentInf
 import org.checkerframework.framework.util.typeinference8.TypeArgumentInference;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationFormatter;
+import org.checkerframework.javacutil.AnnotationMirrorMap;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationProvider;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -2030,8 +2031,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * Overriding methods should merely change the annotations on the supertypes, without adding or
    * removing new types.
    *
-   * <p>The default provided implementation adds {@code type} annotations to {@code supertypes}.
-   * This allows the {@code type} and its supertypes to have the qualifiers.
+   * <p>The default implementation copies the annotations of {@code type} to each supertype, so that
+   * {@code type} and its supertypes have the same qualifiers. It does not change the boxed
+   * supertype of a primitive type, whose annotations {@link #getBoxedType} computes.
    *
    * @param type the type whose supertypes are desired
    * @param supertypes the supertypes as specified by the base AnnotatedTypeFactory
@@ -2041,7 +2043,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // Use the effective annotations here to get the correct annotations
     // for type variables and wildcards.
     AnnotationMirrorSet annotations = type.getAnnotations();
+    boolean isPrimitive = type.getKind().isPrimitive();
     for (AnnotatedTypeMirror supertype : supertypes) {
+      if (isPrimitive && supertype.getKind() == TypeKind.DECLARED) {
+        // The boxed type, whose annotations getBoxedType() computes.
+        continue;
+      }
       if (!annotations.equals(supertype.getAnnotations())) {
         supertype.clearPrimaryAnnotations();
         // TODO: is this correct for type variables and wildcards?
@@ -5399,31 +5406,24 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * of the parts at contravariant positions.
    *
    * <p>A part that corresponds to an occurrence of {@code typeVariable} that has a primary
-   * qualifier, such as {@code @Nullable T}, constrains every part of the ground type argument
-   * except its primary qualifiers, which substitution replaces there. The primary qualifiers of the
-   * result come from the other parts, combined in the same way. If every part corresponds to such
-   * an occurrence, then the result has the effective qualifiers of {@code lowerBound} as its
-   * primary qualifiers if it is a declared or array type, whose nested qualifiers the parts
-   * constrain, and otherwise the result is null.
+   * qualifier in some hierarchy, such as {@code @Nullable T}, constrains every part of the ground
+   * type argument except its primary qualifier in that hierarchy, which substitution replaces
+   * there. An occurrence such as {@code @Initialized T} under the Nullness Checker still constrains
+   * the primary qualifier in the nullness hierarchy. In each hierarchy, the primary qualifier of
+   * the result comes from the parts that constrain it, combined in the same way. If no part
+   * constrains the primary qualifier in some hierarchy, then the result has the effective qualifier
+   * of {@code lowerBound} in that hierarchy as its primary qualifier if it is a declared or array
+   * type, whose nested qualifiers the parts constrain, and otherwise the result is null.
    *
-   * <p>TODO: Two refinements would make fewer lambdas incompatible with their ground target type:
-   *
-   * <ul>
-   *   <li>The least upper bound of the parts at contravariant positions could include {@code
-   *       lowerBound}, which is also a lower bound of the ground type argument. For example, for
-   *       target {@code Sink<? super Duo<@Nullable String, String>>}, where {@code Sink<T>}
-   *       declares {@code void take(List<? super T> xs)} and {@code Duo} is covariant in both type
-   *       arguments, the lambda parameter type {@code List<? super Duo<String, @Nullable String>>}
-   *       leads to the ground type argument {@code Duo<String, @Nullable String>}, which is not a
-   *       supertype of {@code lowerBound}; then the lower bound is used, which the lambda parameter
-   *       does not accept. {@code Duo<@Nullable String, @Nullable String>} satisfies both
-   *       constraints.
-   *   <li>An occurrence of {@code typeVariable} whose primary qualifier is in some hierarchies but
-   *       not others, such as {@code @Initialized T} under the Nullness Checker, fixes the primary
-   *       qualifier of the ground type argument only in the hierarchies that it is annotated in.
-   *       But this method treats it as fixing every hierarchy, so the part does not constrain the
-   *       primary qualifier in the other hierarchies either.
-   * </ul>
+   * <p>TODO: The least upper bound of the parts at contravariant positions could include {@code
+   * lowerBound}, which is also a lower bound of the ground type argument, so that fewer lambdas are
+   * incompatible with their ground target type. For example, for target {@code Sink<? super
+   * Duo<@Nullable String, String>>}, where {@code Sink<T>} declares {@code void take(List<? super
+   * T> xs)} and {@code Duo} is covariant in both type arguments, the lambda parameter type {@code
+   * List<? super Duo<String, @Nullable String>>} leads to the ground type argument {@code
+   * Duo<String, @Nullable String>}, which is not a supertype of {@code lowerBound}; then the lower
+   * bound is used, which the lambda parameter does not accept. {@code Duo<@Nullable
+   * String, @Nullable String>} satisfies both constraints.
    *
    * <p>{@link #makeGroundTargetType} calls this method once for each type variable, so the caller
    * computes {@code functionalParamTypes} and {@code lambdaParamTypes} once and passes them to
@@ -5445,7 +5445,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       TypeVariable typeVariable,
       AnnotatedTypeMirror lowerBound) {
     ParameterParts parts = new ParameterParts();
-    ParameterParts primaryParts = new ParameterParts();
+    AnnotationMirrorMap<ParameterParts> primaryParts = new AnnotationMirrorMap<>();
+    for (AnnotationMirror top : qualHierarchy.getTopAnnotations()) {
+      primaryParts.put(top, new ParameterParts());
+    }
     for (int i = 0; i < functionalParamTypes.size(); i++) {
       // The parts are combined below, which might side-effect them, so use a copy of the lambda
       // parameter type, which other type variables use too.
@@ -5462,16 +5465,30 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       return null;
     }
     result = result.deepCopy();
-    AnnotatedTypeMirror primarySource = combineLambdaParameterParts(primaryParts);
-    if (primarySource != null) {
-      // primarySource might have no primary qualifier in some hierarchy, as an unannotated type
-      // variable does, so do not keep any primary qualifier of the other parts.
-      result.clearPrimaryAnnotations();
-      result.addAnnotations(primarySource.getPrimaryAnnotations());
-    } else if (result.getKind() == TypeKind.DECLARED || result.getKind() == TypeKind.ARRAY) {
-      result.replaceAnnotations(AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, lowerBound));
-    } else {
-      return null;
+    boolean declaredOrArray =
+        result.getKind() == TypeKind.DECLARED || result.getKind() == TypeKind.ARRAY;
+    // The effective qualifiers of lowerBound, computed only if needed.
+    AnnotationMirrorSet lowerBoundAnnos = null;
+    for (Map.Entry<AnnotationMirror, ParameterParts> entry : primaryParts.entrySet()) {
+      AnnotationMirror top = entry.getKey();
+      AnnotatedTypeMirror primarySource = combineLambdaParameterParts(entry.getValue());
+      AnnotationMirror anno;
+      if (primarySource != null) {
+        // primarySource might have no primary qualifier in this hierarchy, as an unannotated type
+        // variable does, so do not keep the primary qualifier of the other parts.
+        anno = primarySource.getPrimaryAnnotationInHierarchy(top);
+      } else if (declaredOrArray) {
+        if (lowerBoundAnnos == null) {
+          lowerBoundAnnos = AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, lowerBound);
+        }
+        anno = qualHierarchy.findAnnotationInHierarchy(lowerBoundAnnos, top);
+      } else {
+        return null;
+      }
+      result.removePrimaryAnnotationInHierarchy(top);
+      if (anno != null) {
+        result.addAnnotation(anno);
+      }
     }
     return result;
   }
@@ -5528,6 +5545,17 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   private AnnotatedTypeMirror lambdaParameterPartsGLB(
       AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
+    if (type1.getKind() == TypeKind.TYPEVAR && type2.getKind() == TypeKind.TYPEVAR) {
+      // For two uses of a type variable, such as `E` and `@NonNull E`, `annotatedGLB` can keep the
+      // first one, whose upper bound is not a subtype of the second one's.  So the result would
+      // depend on the order of the lambda's parameters.  If one is a subtype of the other, it is
+      // the greatest lower bound.
+      if (getTypeHierarchy().isSubtype(type1, type2)) {
+        return type1;
+      } else if (getTypeHierarchy().isSubtype(type2, type1)) {
+        return type2;
+      }
+    }
     AnnotatedTypeMirror glb = AnnotatedTypes.annotatedGLB(this, type1, type2);
     @SuppressWarnings("interning:not.interned") // reference equality: glb is an argument
     boolean glbIsArgument = glb == type1 || glb == type2;
@@ -5738,12 +5766,14 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * invariant ({@code -AinvariantArrays}). The enclosing type of an inner type, such as {@code
    * Outer<T>} in {@code Outer<T>.Inner}, has the variance of the type itself.
    *
-   * <p>An occurrence of {@code typeVariable} that has a primary qualifier, such as {@code @Nullable
-   * T} in {@code List<@Nullable T>}, does not constrain the primary qualifiers of the ground type
-   * argument, because substitution replaces the ground type argument's primary qualifiers there. It
-   * still constrains the rest of the ground type argument, such as the qualifier on {@code String}
-   * in {@code View<@Nullable String>}. This method adds the corresponding part to {@code parts} but
-   * not to {@code primaryParts}.
+   * <p>An occurrence of {@code typeVariable} that has a primary qualifier in some hierarchy, such
+   * as {@code @Nullable T} in {@code List<@Nullable T>}, does not constrain the primary qualifier
+   * of the ground type argument in that hierarchy, because substitution replaces the ground type
+   * argument's primary qualifier there. It still constrains the rest of the ground type argument,
+   * such as the qualifier on {@code String} in {@code View<@Nullable String>}, and its primary
+   * qualifiers in the other hierarchies. This method adds the corresponding part to {@code parts}
+   * and to the entry of {@code primaryParts} for each hierarchy in which the occurrence has no
+   * primary qualifier.
    *
    * @param type a type that might contain {@code typeVariable}
    * @param instance an annotated type whose underlying type is the underlying type of {@code type}
@@ -5752,9 +5782,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @param variance the variance of the position of {@code type}
    * @param parts the parts to which this method adds each part of {@code instance} that corresponds
    *     to an occurrence of {@code typeVariable} in {@code type}
-   * @param primaryParts the parts to which this method adds each part of {@code instance} that
-   *     corresponds to an occurrence of {@code typeVariable} in {@code type} that has no primary
-   *     qualifier, and so constrains the primary qualifiers of the ground type argument
+   * @param primaryParts a map from each top qualifier to the parts to which this method adds each
+   *     part of {@code instance} that corresponds to an occurrence of {@code typeVariable} in
+   *     {@code type} that has no primary qualifier in that hierarchy, and so constrains the primary
+   *     qualifier of the ground type argument in that hierarchy
    */
   private void addPartsAtTypeVariable(
       AnnotatedTypeMirror type,
@@ -5762,7 +5793,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       TypeVariable typeVariable,
       ParameterPartVariance variance,
       ParameterParts parts,
-      ParameterParts primaryParts) {
+      AnnotationMirrorMap<ParameterParts> primaryParts) {
     if (!((Type) type.getUnderlyingType()).contains((Type) typeVariable)) {
       // No part of `instance` corresponds to an occurrence of typeVariable.  Returning here also
       // avoids following the type arguments of a raw type, which are wildcards whose extends bound
@@ -5772,8 +5803,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     }
     if (types.isSameType(type.getUnderlyingType(), typeVariable)) {
       parts.add(variance, instance);
-      if (type.getPrimaryAnnotations().isEmpty()) {
-        primaryParts.add(variance, instance);
+      for (Map.Entry<AnnotationMirror, ParameterParts> entry : primaryParts.entrySet()) {
+        if (type.getPrimaryAnnotationInHierarchy(entry.getKey()) == null) {
+          entry.getValue().add(variance, instance);
+        }
       }
       return;
     }
@@ -6536,10 +6569,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * shape} gets the qualifiers of the corresponding type argument of {@code source}, and so does
    * its {@code super} bound if it is the same Java type. If the corresponding type argument of
    * {@code source} is itself a different {@code extends} wildcard, then the {@code extends} bound
-   * of the wildcard of {@code shape} is adapted to that of {@code source}. If {@code source} is an
-   * array type and {@code shape} is a declared type, such as {@code Serializable}, then {@code
-   * shape} gets the primary qualifiers of {@code source}. Other positions keep the qualifiers of
-   * {@code shape}, if any.
+   * of the wildcard of {@code shape} is adapted to that of {@code source}; if it is a {@code super}
+   * wildcard whose {@code super} bound is the same Java type as that of the wildcard of {@code
+   * shape}, then the wildcard of {@code shape} gets the {@code super} bound of {@code source},
+   * qualifiers included. If {@code source} is an array type and {@code shape} is a declared type,
+   * such as {@code Serializable}, then {@code shape} gets the primary qualifiers of {@code source}.
+   * Other positions keep the qualifiers of {@code shape}, if any.
    *
    * @param shape an annotated type whose Java type is a supertype of that of {@code source}; is
    *     side-effected
@@ -6610,6 +6645,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           shapeWildcard.setExtendsBound(
               adaptQualifiersToShape(
                   shapeWildcard.getExtendsBound(), sourceWildcard.getExtendsBound()));
+        } else if (shapeWildcard.getUnderlyingType().getSuperBound() != null
+            && sourceWildcard.getUnderlyingType().getSuperBound() != null
+            && types.isSameType(
+                shapeWildcard.getSuperBound().getUnderlyingType(),
+                sourceWildcard.getSuperBound().getUnderlyingType())) {
+          // `? super X` contains `? super Y` if Y is X with the same qualifiers.
+          shapeWildcard.setSuperBound(sourceWildcard.getSuperBound().deepCopy());
         }
       } else {
         shapeArgs.set(i, adaptQualifiersToShape(shapeArg, sourceArg));
