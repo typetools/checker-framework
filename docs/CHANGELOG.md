@@ -11,6 +11,10 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+A default that a type system registers for an element through
+`QualifierDefaults.addElementDefault()` takes precedence over a
+`@DefaultQualifier` annotation on that same element.
+
 New method `TreeUtils.isVariableTypeInferred()` returns true if a
 variable's type is not written in source code.  On JDK 22 and later,
 `AnnotatedTypeMirror.getExplicitAnnotations()` can return annotations that are
@@ -34,19 +38,27 @@ Dataflow analysis gives the result of a boxing or unboxing conversion the more
 specific of the qualifiers of the converted value, of the type factory's value,
 and of the store's value, each adapted by
 `AnnotatedTypeFactory.getBoxedAnnotations()` and
-`AnnotatedTypeFactory.getUnboxedAnnotations()`.  If the adapted qualifier of
-the converted value is incomparable with the others, the result has the adapted
-qualifier of the converted value.  Where the adaptation method returns no
+`AnnotatedTypeFactory.getUnboxedAnnotations()` and then limited to the
+qualifier upper bound of the result type.  Dataflow analysis compares these
+limited qualifiers:  if the limited qualifier of the converted value is
+incomparable with the others, the result has the limited qualifier of the
+converted value.  Where the adaptation method returns no
 qualifier, dataflow falls back in two stages.  First, it adapts the type
 factory's value and the store's value; in a hierarchy for which the adaptation
 method returns no qualifier for one of them, that one has the more specific of
 the unadapted qualifiers of the type factory's value and of the store's value.
 Second, it adapts the converted value; in a hierarchy for which the adaptation
 method returns no qualifier for it, the result has the qualifier from the first
-stage, not the qualifier of the converted value.  For example, if the
-adaptation method maps the type factory's qualifier `@B` to top and returns no
-qualifier for the converted value, then the result is top (or the adapted
-qualifier of the store's value, if it is more specific), not `@B`.  With the
+stage, not the qualifier of the converted value.  For example, suppose that
+the adaptation method maps the type factory's qualifier `@B` to top and returns
+no qualifier for the converted value.  If the adaptation method returns a
+qualifier for the store's value, then the result is that adapted qualifier
+(the more specific of it and top):  for example, top if the store's value
+adapts to top, and `@B` only if the store's value adapts to `@B`.  If the
+adaptation method returns no qualifier for the store's value, then the result
+is the more specific of `@B` and the store's unadapted qualifier:  for example,
+`@B` if the store's value is top, and `@A` if the store's value is `@A` and
+`@A` is more specific than `@B`.  With the
 default type factory, the type factory's value is the declared return type of
 the conversion method, such as `Integer.valueOf()`, including for the
 conversion of an enhanced for loop's element.  A type factory can refine the
@@ -55,9 +67,11 @@ value whose type is a type variable, such as `T` for `T extends @Odd Integer`,
 in a hierarchy in which the converted value has no qualifier, dataflow passes
 the qualifier of the bound, such as `@Odd`, to the adaptation method, which
 might preserve it.  In a hierarchy in which the converted value has a
-qualifier, dataflow passes that qualifier instead.  Dataflow analysis limits the
-result to the qualifier upper bound of the result type, so the result might
-differ from the qualifier that the adaptation method returns.
+qualifier, dataflow passes that qualifier instead.  Because dataflow analysis
+limits each qualifier, after the fallback, before comparing them, the result
+might differ from the qualifier that the adaptation method returns, and from
+the result of limiting the qualifier that the comparison of the unlimited
+qualifiers would choose.
 
 `CFAbstractTransfer.createTransferResult()` now merges the input's then-store
 and else-store:  the result's then-store and else-store are both their least
