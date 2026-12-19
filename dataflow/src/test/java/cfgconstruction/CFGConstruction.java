@@ -181,7 +181,8 @@ public class CFGConstruction {
 
     // close() can throw a RuntimeException, but not the primary exception of type
     // `E extends IOException & Tagged` (in selfSuppressionIntersectionPrimary).  So only the
-    // addSuppressed() call of the copy for RuntimeException can throw IllegalArgumentException.
+    // addSuppressed() calls of the copies for the unchecked exceptions (RuntimeException and Error)
+    // can throw IllegalArgumentException.
     cfg =
         CFGVisualizeLauncher.generateMethodCFG(
             inputFile, "selfSuppressionIntersectionPrimary", clazz, /* analysis= */ null);
@@ -190,6 +191,7 @@ public class CFGConstruction {
     checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwTagged", "E", false);
     checkAddSuppressedThrowsIllegalArgumentException(
         cfg, "throwTagged", "java.lang.RuntimeException", true);
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwTagged", "java.lang.Error", true);
     // Likewise, close() can throw an IntegerTaggedException, a final class that implements
     // Tag<Integer>, but not the primary exception of type `E extends IOException & Tag<String>`
     // (in selfSuppressionParameterizedPrimary).  The type arguments of Tag matter.
@@ -217,6 +219,24 @@ public class CFGConstruction {
             inputFile, "selfSuppressionParameterizedPrimaryMatching", clazz, /* analysis= */ null);
     cfg.checkInvariants();
     checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwStringTagged", "E", true);
+    // Likewise if close() can throw a RawTaggedException, a final class that implements the raw
+    // type Tag (in selfSuppressionRawPrimary):  it is assignable to Tag<String> by an unchecked
+    // conversion.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionRawPrimary", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwStringTagged", "E", true);
+    // close() can throw a SealedCloseException, which is not final, but whose only permitted
+    // subclass is a final class that does not implement Tagged (in selfSuppressionSealedClose).  So
+    // close() cannot throw the primary exception of type `E extends IOException & Tagged`.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionSealedClose", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwTagged", "E", false);
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, "throwTagged", "java.lang.RuntimeException", true);
     // The throws clause of close() is `E extends IOException & Tagged` (in
     // selfSuppressionIntersectionBound), but an override that javac accepts with an unchecked
     // warning might throw any IOException, such as the UntaggedException that the try block throws.
