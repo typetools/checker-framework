@@ -229,7 +229,8 @@ public class UnboxingKeepsConditionalRefinement {
     @Nullable Boolean source;
   }
 
-  // The assignment writes the field of the original `p`, not of `q`, so it does not refine `p.flag`.
+  // The assignment writes the field of the original `p`, not of `q`, so it does not refine
+  // `p.flag`.
   void assignmentToFieldOfReassignedReceiver(Holder p, Holder q) {
     // :: error: [unboxing.of.nullable]
     if (p.flag = (p = q).source) {
@@ -248,8 +249,7 @@ public class UnboxingKeepsConditionalRefinement {
     }
   }
 
-  void nestedAssignmentReceiver(
-      @Nullable Boolean b, @Nullable Boolean c, @Nullable Boolean other) {
+  void nestedAssignmentReceiver(@Nullable Boolean b, @Nullable Boolean c, @Nullable Boolean other) {
     // :: error: [dereference.of.nullable]
     (b = (c = other)).booleanValue();
     b.toString();

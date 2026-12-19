@@ -154,9 +154,9 @@ public abstract class CFAbstractTransfer<
   private final boolean infer;
 
   /**
-   * True if {@link #processPostconditionsAndConditionalPostconditions} should not report a
-   * contract that does not parse, because an earlier pass over the same contracts for the same
-   * invocation reported it. {@link #visitUnboxingCall} processes the contracts once per store.
+   * True if {@link #processPostconditionsAndConditionalPostconditions} should not report a contract
+   * that does not parse, because an earlier pass over the same contracts for the same invocation
+   * reported it. {@link #visitUnboxingCall} processes the contracts once per store.
    */
   private boolean suppressContractParseErrors = false;
 

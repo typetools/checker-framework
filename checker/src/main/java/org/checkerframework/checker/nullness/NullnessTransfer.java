@@ -414,8 +414,8 @@ public class NullnessTransfer
   }
 
   /**
-   * If {@code node}, whose value is non-null, is an assignment, then makes its target non-null,
-   * and likewise for each assignment nested in its right-hand side, as in {@code (b = (c =
+   * If {@code node}, whose value is non-null, is an assignment, then makes its target non-null, and
+   * likewise for each assignment nested in its right-hand side, as in {@code (b = (c =
    * other)).booleanValue()} or the unboxing of the condition of {@code if (b = other)}. Each such
    * target holds the value of {@code node}, provided that it is stable: no evaluation follows the
    * assignment except that of the enclosing assignments, and those write the same value. This
@@ -443,8 +443,8 @@ public class NullnessTransfer
   }
 
   /**
-   * Returns true if {@code cast} converts a reference to a reference type, so that its value is
-   * the same reference as its operand.
+   * Returns true if {@code cast} converts a reference to a reference type, so that its value is the
+   * same reference as its operand.
    *
    * @param cast a cast
    * @return true if {@code cast} is a reference cast
@@ -458,10 +458,9 @@ public class NullnessTransfer
    * Returns true if {@code target}, the target of an assignment, denotes the same variable after
    * the assignment as when it was evaluated. That is the case for a local variable, and for a field
    * of {@code this} or {@code super} or a static field. It might not be the case for another
-   * target, because the right-hand side of the assignment might change what the target denotes.
-   * For example, in {@code p.f = (p = q).g}, the assignment writes the field {@code f} of the
-   * original value of {@code p}, so after the assignment, {@code p.f} is the field {@code f} of
-   * {@code q}.
+   * target, because the right-hand side of the assignment might change what the target denotes. For
+   * example, in {@code p.f = (p = q).g}, the assignment writes the field {@code f} of the original
+   * value of {@code p}, so after the assignment, {@code p.f} is the field {@code f} of {@code q}.
    *
    * @param target the target of an assignment
    * @return true if {@code target} denotes the same variable after the assignment as when it was
