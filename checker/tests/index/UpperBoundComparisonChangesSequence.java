@@ -4,6 +4,7 @@ import org.checkerframework.checker.index.qual.NonNegative;
 import org.checkerframework.checker.index.qual.PolyUpperBound;
 import org.checkerframework.common.value.qual.IntRange;
 import org.checkerframework.common.value.qual.IntVal;
+import org.checkerframework.dataflow.qual.SideEffectFree;
 
 // A bound in the type of an operand of a comparison refers to a sequence as it was when the operand
 // was evaluated.  If the other operand reassigns the sequence, the bound must not be used to refine
@@ -186,6 +187,7 @@ public class UpperBoundComparisonChangesSequence {
     }
   }
 
+  @SideEffectFree
   static @PolyUpperBound int id(@PolyUpperBound int x, Object ignored) {
     return x;
   }
