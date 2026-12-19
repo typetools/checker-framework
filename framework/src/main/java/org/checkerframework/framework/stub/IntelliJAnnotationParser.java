@@ -535,8 +535,7 @@ public final class IntelliJAnnotationParser {
       } else if (dtElt.getQualifiedName().contentEquals("java.lang.Class")) {
         String className = unquotedVal.replaceAll("\\.class$", "");
         TypeMirror literalType = classLiteralType(className, processingEnv);
-        if (literalType == null
-            || !isClassLiteralAssignable(literalType, dt, processingEnv)) {
+        if (literalType == null || !isClassLiteralAssignable(literalType, dt, processingEnv)) {
           return null;
         }
         return literalType;
