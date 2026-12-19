@@ -11,6 +11,15 @@ public final class BuilderFrameworkSupportUtils {
   }
 
   /**
+   * The prefix of the fully-qualified names of Guava's immutable collections, such as {@code
+   * com.google.common.collect.ImmutableList}.
+   */
+  // Avoid changes to the string constant by ShadowJar relocate by using "start".toString() +
+  // "rest".  The original string constant is "com.google.common.collect.Immutable".
+  private static final String GUAVA_IMMUTABLE_PREFIX =
+      "com.go".toString() + "ogle.common.collect.Immutable";
+
+  /**
    * Returns true if the given type is one of the immutable collections defined in
    * com.google.common.collect.
    *
@@ -18,7 +27,7 @@ public final class BuilderFrameworkSupportUtils {
    * @return true if the type is a Guava immutable collection
    */
   public static boolean isGuavaImmutableType(TypeMirror type) {
-    return type.toString().startsWith("com.google.common.collect.Immutable");
+    return type.toString().startsWith(GUAVA_IMMUTABLE_PREFIX);
   }
 
   /**
