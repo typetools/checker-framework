@@ -257,6 +257,9 @@ public class Issue8170 {
       // :: error: [type.argument]
       Object i = new Strict<@Nullable String>.Inner();
       Object ok = new Strict<@NonNull String>.Inner();
+      // :: error: [type.argument]
+      Object anonymous = new Strict<@Nullable String>.Inner() {};
+      Object okAnonymous = new Strict<@NonNull String>.Inner() {};
     }
   }
 
@@ -483,6 +486,37 @@ public class Issue8170 {
     GenericChild<@Nullable String>.GenericInner<String> ok = nullableInner;
     // :: error: [assignment]
     GenericChild<@NonNull String>.GenericInner<String> bad = nullableInner;
+  }
+
+  static class GetterParent<T extends @Nullable Object> {
+    class Inner {
+      T get() {
+        throw new AssertionError();
+      }
+    }
+  }
+
+  static class GetterChild<S extends @Nullable Object> extends GetterParent<S> {}
+
+  // An unannotated type argument of the prefix receives the defaults at the use site, as it does in
+  // the direct form `GetterParent<String>.Inner` (see `innerDefaultQualifier`), not the defaults in
+  // the scope of `GetterParent`.
+  @DefaultQualifier(Nullable.class)
+  void inheritedInnerDefaultQualifier(GetterChild<String>.@NonNull Inner i) {
+    // :: error: [assignment]
+    @NonNull String t = i.get();
+  }
+
+  void inheritedInnerDefault(GetterChild<String>.Inner i) {
+    @NonNull String t = i.get();
+  }
+
+  // A type in the initializer of a variable that has a @DefaultQualifier annotation receives the
+  // defaults of the variable's scope.
+  void inheritedInnerDefaultQualifierOnVariable(Object o) {
+    @DefaultQualifier(Nullable.class)
+    // :: error: [dereference.of.nullable]
+    int n = ((GetterChild<String>.@NonNull Inner) o).get().length();
   }
 
   static class StrictChild<B extends @NonNull Object> extends Parent<String> {}
