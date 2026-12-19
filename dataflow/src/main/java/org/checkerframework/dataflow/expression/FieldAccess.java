@@ -2,6 +2,7 @@ package org.checkerframework.dataflow.expression;
 
 import com.sun.tools.javac.code.Symbol;
 import java.util.Objects;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -142,7 +143,25 @@ public class FieldAccess extends JavaExpression {
 
   @Override
   public boolean containsAsReceiver(AnnotationProvider provider, JavaExpression other) {
-    return syntacticEquals(other) || receiver.containsAsReceiver(provider, other);
+    if (syntacticEquals(other)) {
+      return true;
+    }
+    if (isStatic()) {
+      // A static field denotes the same location however its receiver is written, so
+      // `a.staticField` is `C.staticField`.
+      if (other instanceof FieldAccess otherFieldAccess && field.equals(otherFieldAccess.field)) {
+        return true;
+      }
+      // A static field is not reached through its receiver if the receiver is written as an
+      // expression such as `a` in `a.staticField`.  It is reached through the class that declares
+      // it, however the receiver is written.  Testing the declaring class, rather than the
+      // receiver, keeps this relation transitive: every access to the same static field contains
+      // the same expressions.
+      TypeElement declaringClass = ElementUtils.enclosingTypeElement(field);
+      return declaringClass != null
+          && new ClassName(declaringClass.asType()).containsAsReceiver(provider, other);
+    }
+    return receiver.containsAsReceiver(provider, other);
   }
 
   @Override

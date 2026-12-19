@@ -11,8 +11,24 @@ import org.checkerframework.framework.qual.JavaExpression;
  * A method annotated with the declaration annotation {@code @SideEffectsOnly({"A", "B"})} changes
  * the value of at most the expressions A and B. No other expression is directly modified by the
  * method. Absent aliasing, no other expression has a different value after a call to the method.
- * But checking of this annotation (under {@code -AcheckPurityAnnotations}) treats two expressions
- * as possibly aliased only when an assignment relating them appears in the method body.
+ * But checking of this annotation (under {@code -AcheckPurityAnnotations}) does not account for all
+ * aliasing.
+ *
+ * <p>The checking does account for two receivers that might be the same object. Two accesses of the
+ * same field through different receivers, such as {@code p.next} and {@code q.next}, might be the
+ * same location, because {@code p} and {@code q} might be the same object. So after {@code q.next =
+ * r;}, a write to {@code p.next.value} might be a write to {@code r.value}, even if the method body
+ * never assigns {@code p} or {@code q}.
+ *
+ * <p>Otherwise, the checking treats a location as possibly holding a different object only when the
+ * method body contains an assignment to it, or when the method body calls a method or constructor
+ * that might assign to it. A callee might assign to a location that the {@code SideEffectsOnly}
+ * annotation that applies to the call lists, whether the callee declares that annotation or
+ * inherits it from a method that it overrides. For example, a callee whose annotation lists {@code
+ * "#1.next"} might assign {@code p.next}, so after a call to it a write to {@code p.next.value}
+ * might be a write to a different object. A callee whose annotation lists {@code "#1"} cannot
+ * rebind the caller's variable {@code p}. (Such a callee might assign {@code p.next}, but the
+ * checking does not account for that assignment.)
  *
  * <p>This annotation is inherited by subtypes, just as if it were meta-annotated with
  * {@code @InheritedAnnotation}.
