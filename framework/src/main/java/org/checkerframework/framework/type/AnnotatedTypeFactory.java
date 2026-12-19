@@ -2937,13 +2937,16 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Returns the element type of {@code alternative}, one of the alternatives of the union type of
-   * {@code expression}, which is a multi-catch parameter. This is the type of {@code
-   * expression.iterator().next()} when {@code expression} is an instance of {@code alternative}.
+   * {@code expression}, which is a multi-catch parameter. This is the element type that checking an
+   * enhanced for loop over {@code expression} uses when {@code expression} has type {@code
+   * alternative}: the type argument of {@code alternative} as a subtype of {@link Iterable}. It
+   * might be a supertype of the return type of {@code next()}, if {@code alternative} overrides
+   * {@code iterator()} to return an iterator with a more specific element type.
    *
    * @param expression a multi-catch parameter whose type implements {@link Iterable}
    * @param alternative one of the alternatives of the union type of {@code expression}
-   * @return the type of {@code expression.iterator().next()} when {@code expression} is an instance
-   *     of {@code alternative}
+   * @return the element type that checking an enhanced for loop over {@code expression} uses when
+   *     {@code expression} has type {@code alternative}
    */
   public AnnotatedTypeMirror getIterableElementTypeOfAlternative(
       ExpressionTree expression, AnnotatedTypeMirror alternative) {
@@ -3393,6 +3396,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * qualifier on the declared return type or in the store that this method preserves can still win,
    * if it is more specific than the qualifier that this method gives the value being boxed.
    *
+   * <p>This method may omit a qualifier hierarchy from its result. In each hierarchy that it omits,
+   * dataflow gives an adapted value the qualifier, if any, of the call's unadapted value (the more
+   * specific of the declared return type and the store's value), and then limits it and compares
+   * the adapted values as described below. So, omitting a hierarchy does not necessarily omit a
+   * qualifier in that hierarchy from the result of the boxing conversion.
+   *
    * <p>Dataflow limits each adapted value to the qualifier upper bound of the boxed primitive type
    * before comparing them (see {@link QualifierUpperBounds#limitToBound}), so the result might
    * differ from what this method returns.
@@ -3518,6 +3527,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * adapted receiver (in each hierarchy where they are incomparable, the adapted receiver). So, a
    * qualifier on the declared return type or in the store that this method preserves can still win,
    * if it is more specific than the qualifier that this method gives the receiver.
+   *
+   * <p>This method may omit a qualifier hierarchy from its result. In each hierarchy that it omits,
+   * dataflow gives an adapted value the qualifier, if any, of the call's unadapted value (the more
+   * specific of the declared return type and the store's value), and then limits it and compares
+   * the adapted values as described below. So, omitting a hierarchy does not necessarily omit a
+   * qualifier in that hierarchy from the result of the unboxing conversion.
    *
    * <p>Dataflow limits each adapted value to the qualifier upper bound of the primitive type before
    * comparing them (see {@link QualifierUpperBounds#limitToBound}), so the result might differ from
