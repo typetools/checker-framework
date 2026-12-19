@@ -33,7 +33,8 @@ These methods of `CFAbstractTransfer` no longer call `visitNode()`:
 `visitTypeCast()`; for boolean operands, `visitBitwiseAnd()`,
 `visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`, and
 `visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
-`visitNode()` when both operands are boxed `Boolean`s, which Java compares by
+`visitNode()` when neither operand has type `boolean`, as when each is a boxed
+`Boolean` or a type variable bounded by `Boolean`, which Java compares by
 reference); and, for a boolean literal that is the right operand of `==`, `!=`,
 `&`, `|`, or `^` (possibly within parentheses, `!` operators, and casts), when
 the input has a then-store and an else-store, `visitValueLiteral()`.  A subclass
@@ -110,6 +111,11 @@ type pattern never matches, such as null.
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
 returns true for a pattern variable nested in a record pattern.
+
+`QualifierPolymorphism.resolve(AnnotatedExecutableType, AnnotatedExecutableType)`
+takes an additional first argument, the member reference.
+
+Removed `AnnotatedTypes.expandVarargsParametersFromTypes()`.
 
 Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
 `isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
