@@ -838,7 +838,8 @@ operations on the collection. It can insert only elements that are definitely
 not owning, such as the result of a method whose return type is
 \<@NotOwning>. It cannot clear the collection or discard elements, for example
 with \<clear()> or \<remove(Object)>. Methods that remove or replace an element
-and return it, such as \<Queue.poll()> and \<List.set()>, are permitted; the
+and return it, such as \<Queue.poll()> and \<List.set()>, are permitted
+through a \<@NotOwningCollection> reference; the
 caller then owns the returned element and must dispose of it.  A method that
 replaces an element, such as \<List.set()>, inserts the new element, so the
 new element must be definitely not owning.
