@@ -221,6 +221,26 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
+  abstract class PureAbstractCloseBase implements PureCloseable {
+    @Override
+    @SideEffectFree
+    public abstract void close();
+  }
+
+  // PureAbstractCloseBase.close() overrides PureCloseable.close(), and it is side-effect-free.
+  <T extends PureAbstractCloseBase & PureCloseable>
+      void intersectionOverridingAbstractClassCloseIsPure(int tag, T resource) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
   // AbstractCloseBase.close() is abstract, and UncheckedCloseable.close() might reassign f.
   <T extends AbstractCloseBase & UncheckedCloseable>
       void intersectionAbstractClassCloseMightClearReceiver(int tag, T resource) {
@@ -233,6 +253,26 @@ public class ReceiverReassignedByImplicitCall {
           }
         });
     // :: error: (dereference.of.nullable)
+    f.toString();
+  }
+
+  abstract class SideEffectFreeAbstractCloseBase {
+    @SideEffectFree
+    public abstract void close();
+  }
+
+  // SideEffectFreeAbstractCloseBase.close() is abstract, so the close() that an object of type T
+  // has implements both it and UncheckedCloseable.close(), and it is side-effect-free.
+  <T extends SideEffectFreeAbstractCloseBase & UncheckedCloseable>
+      void intersectionPureAbstractClassCloseIsPure(int tag, T resource) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {}
+            yield 0;
+          }
+        });
     f.toString();
   }
 
@@ -391,6 +431,64 @@ public class ReceiverReassignedByImplicitCall {
             yield 0;
           }
         });
+    f.toString();
+  }
+
+  static int ticks;
+
+  class TickingToString {
+    @Override
+    @SideEffectsOnly("ReceiverReassignedByImplicitCall.ticks")
+    public String toString() {
+      ticks++;
+      return "";
+    }
+  }
+
+  class CountingToString {
+    int count;
+
+    @Override
+    @SideEffectsOnly("this.count")
+    public String toString() {
+      count++;
+      return "";
+    }
+  }
+
+  class ClearingToString {
+    @Override
+    public String toString() {
+      f = null;
+      return "";
+    }
+  }
+
+  // String concatenation implicitly invokes toString(), which modifies only a static field or
+  // counting.count, neither of which can reassign f.
+  void stringConversionSideEffectsOnlyOtherState(
+      int tag, TickingToString ticking, CountingToString counting) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            String unused = "" + ticking + counting;
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
+  void stringConversionClearsReceiver(int tag, ClearingToString clearing) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            String unused = "" + clearing;
+            yield 0;
+          }
+        });
+    // :: error: (dereference.of.nullable)
     f.toString();
   }
 

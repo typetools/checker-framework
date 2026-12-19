@@ -3351,7 +3351,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * throw only the checked exceptions that all of them permit. So, unlike {@link
    * #throwsClauseOfClose}, the result is the intersection of the bounds' results: if {@code I} and
    * {@code J} declare {@code void close() throws FileNotFoundException} and {@code void close()
-   * throws SQLException}, the result is empty.
+   * throws SQLException}, the result is empty. That holds even if {@code J} is not a subtype of
+   * {@code AutoCloseable}.
    *
    * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
@@ -3367,10 +3368,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Returns the thrown types of the {@code close} method of the resource that {@code
    * resourceDeclarationTree} declares or names, as {@code thrownTypesOfMember} computes them for
-   * the type of the resource, or for each bound of an intersection type that is a subtype of {@code
-   * AutoCloseable} (see {@link #throwsClauseOfClose}). For an intersection type, the result is the
-   * union of the thrown types of the bounds if {@code intersect} is false, and their intersection
-   * (as in JLS 15.12.2.5) if {@code intersect} is true.
+   * the type of the resource, or for each bound of an intersection type. For an intersection type,
+   * the result is the union of the thrown types of the bounds that are subtypes of {@code
+   * AutoCloseable} (see {@link #throwsClauseOfClose}) if {@code intersect} is false, and the
+   * intersection (as in JLS 15.12.2.5) of the thrown types of the bounds that have an instance
+   * {@code close()} method if {@code intersect} is true. A bound that is not a subtype of {@code
+   * AutoCloseable} counts in the latter case, because the {@code close} method that runs overrides
+   * its {@code close()} method too.
    *
    * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
@@ -3401,7 +3405,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     TypeMirror autoCloseable = types.erasure(getTypeMirror(AutoCloseable.class));
     List<TypeMirror> result = null;
     for (TypeMirror bound : ((IntersectionType) resourceType).getBounds()) {
-      if (!types.isSubtype(types.erasure(bound), autoCloseable)) {
+      // javac resolves close() only in the bounds that are subtypes of AutoCloseable, so those
+      // give the labels of the edges.  But the close() method that runs also overrides the
+      // instance close() method of every other bound, so it obeys that method's throws clause
+      // too.  A bound that has no such method does not constrain the result.
+      if (!intersect && !types.isSubtype(types.erasure(bound), autoCloseable)) {
         continue;
       }
       List<TypeMirror> thrownTypes = thrownTypesOfMember.apply(bound);
@@ -3512,7 +3520,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * the other type. For example, no class is a subtype of both {@code E extends IOException & Tag}
    * and a final class that extends {@code IOException} but does not implement {@code Tag}. Nor is
    * any class a subtype of both {@code Tag<String>} and a final class that implements {@code
-   * Tag<Integer>}.
+   * Tag<Integer>}, or even a non-final one, because a class cannot implement two different
+   * parameterizations of the same interface. A final class that implements a raw type, such as
+   * {@code Tag}, might be a {@code Tag<String>} by an unchecked conversion. A sealed type has a
+   * common subclass with the other type only if one of its permitted subclasses does.
    *
    * @param exceptionType the type of an exception, or a bound of one
    * @param thrownType a type in a {@code throws} clause, or a bound of one
@@ -3552,10 +3563,16 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // not a subtype of Tag<String>.  If those type arguments contain a type variable, which might
     // denote any type, compare the erased types instead.
     if (isFinalClassWithoutTypeParameters(thrownElement) && !containsTypeVariable(exceptionType)) {
-      return types.isSubtype(thrownErased, exceptionType);
+      return isSubtypeUnchecked(thrownErased, exceptionType);
     }
     if (isFinalClassWithoutTypeParameters(exceptionElement) && !containsTypeVariable(thrownType)) {
-      return types.isSubtype(exceptionErased, thrownType);
+      return isSubtypeUnchecked(exceptionErased, thrownType);
+    }
+    // A class cannot be a subtype of two different parameterizations of the same generic type
+    // (JLS 8.1.5), so no subclass of a class that implements Tag<Integer> implements Tag<String>.
+    // Erasure would discard that distinction.
+    if (haveConflictingParameterizations(exceptionType, thrownType)) {
+      return false;
     }
     if (types.isSubtype(exceptionErased, thrownErased)
         || types.isSubtype(thrownErased, exceptionErased)) {
@@ -3566,10 +3583,150 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (thrownElement == null || exceptionElement == null) {
       return true;
     }
+    // Every subclass of a sealed type is a subtype of one of its permitted subclasses, so the two
+    // types have a common subclass only if one of those permitted subclasses has one with the
+    // other type.
+    if (exceptionElement instanceof TypeElement exceptionTypeElement
+        && exceptionTypeElement.getModifiers().contains(Modifier.SEALED)) {
+      return anyPermittedSubclass(
+          exceptionTypeElement, permitted -> mayHaveCommonSubclass(permitted, thrownType));
+    }
+    if (thrownElement instanceof TypeElement thrownTypeElement
+        && thrownTypeElement.getModifiers().contains(Modifier.SEALED)) {
+      return anyPermittedSubclass(
+          thrownTypeElement, permitted -> mayHaveCommonSubclass(exceptionType, permitted));
+    }
     boolean thrownIsInterface = thrownElement.getKind().isInterface();
     boolean exceptionIsInterface = exceptionElement.getKind().isInterface();
     return (thrownIsInterface && !exceptionElement.getModifiers().contains(Modifier.FINAL))
         || (exceptionIsInterface && !thrownElement.getModifiers().contains(Modifier.FINAL));
+  }
+
+  /**
+   * Returns true if {@code predicate} holds for the erasure of some permitted subclass of the
+   * sealed type {@code sealedElement}. If the permitted subclasses are not known, returns true.
+   *
+   * @param sealedElement a sealed class or interface
+   * @param predicate a predicate on types
+   * @return true if {@code predicate} holds for the erasure of some permitted subclass of {@code
+   *     sealedElement}, or if the permitted subclasses are not known
+   */
+  private boolean anyPermittedSubclass(TypeElement sealedElement, Predicate<TypeMirror> predicate) {
+    List<? extends TypeMirror> permittedSubclasses = sealedElement.getPermittedSubclasses();
+    if (permittedSubclasses.isEmpty()) {
+      return true;
+    }
+    for (TypeMirror permitted : permittedSubclasses) {
+      if (predicate.test(types.erasure(permitted))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if a value of type {@code sub} is assignable to {@code sup}, possibly with an
+   * unchecked conversion (JLS 5.1.9). That holds if {@code sub} is a subtype of {@code sup}, or if
+   * it is a subtype of the erasure of {@code sup} and has no supertype that is a parameterization
+   * of the same generic type as {@code sup} with different type arguments. For example, a class
+   * that implements the raw type {@code Tag} is assignable to {@code Tag<String>}, but a class that
+   * implements {@code Tag<Integer>} is not.
+   *
+   * @param sub a type
+   * @param sup a type
+   * @return true if {@code sub} is assignable to {@code sup}, possibly with an unchecked conversion
+   */
+  private boolean isSubtypeUnchecked(TypeMirror sub, TypeMirror sup) {
+    return types.isSubtype(sub, sup)
+        || (types.isSubtype(sub, types.erasure(sup))
+            && !haveConflictingParameterizations(sub, sup));
+  }
+
+  /**
+   * Returns true if {@code a} and {@code b} (or their supertypes) are different parameterizations
+   * of the same generic type, such as {@code Tag<String>} and {@code Tag<Integer>}. Then no class
+   * is a subtype of both (JLS 8.1.5). Only parameterizations whose type arguments contain no type
+   * variable and no wildcard are compared; for others, the result is false.
+   *
+   * @param a a type
+   * @param b a type
+   * @return true if {@code a} and {@code b} have conflicting parameterizations of a generic
+   *     supertype
+   */
+  private boolean haveConflictingParameterizations(TypeMirror a, TypeMirror b) {
+    if (a.getKind() != TypeKind.DECLARED || b.getKind() != TypeKind.DECLARED) {
+      return false;
+    }
+    Map<Element, TypeMirror> aSupertypes = parameterizedSupertypes(a);
+    if (aSupertypes.isEmpty()) {
+      return false;
+    }
+    for (TypeMirror bSupertype : parameterizedSupertypes(b).values()) {
+      TypeMirror aSupertype = aSupertypes.get(types.asElement(bSupertype));
+      if (aSupertype != null && !types.isSameType(aSupertype, bSupertype)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the parameterized supertypes of {@code type}, including {@code type} itself, whose type
+   * arguments contain no type variable and no wildcard, keyed by the element of the generic type.
+   *
+   * @param type a declared type
+   * @return the parameterized supertypes of {@code type}
+   */
+  private Map<Element, TypeMirror> parameterizedSupertypes(TypeMirror type) {
+    Map<Element, TypeMirror> result = new HashMap<>();
+    Set<Element> visited = new HashSet<>();
+    List<TypeMirror> worklist = new ArrayList<>();
+    worklist.add(type);
+    while (!worklist.isEmpty()) {
+      TypeMirror t = worklist.remove(worklist.size() - 1);
+      if (t.getKind() != TypeKind.DECLARED) {
+        continue;
+      }
+      Element element = types.asElement(t);
+      if (element == null || !visited.add(element)) {
+        continue;
+      }
+      if (!((DeclaredType) t).getTypeArguments().isEmpty() && !containsTypeVariableOrWildcard(t)) {
+        result.put(element, t);
+      }
+      worklist.addAll(types.directSupertypes(t));
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if {@code type} contains a type variable or a wildcard, possibly as a type
+   * argument or a type argument of an enclosing type.
+   *
+   * @param type a type
+   * @return true if {@code type} contains a type variable or a wildcard
+   */
+  private static boolean containsTypeVariableOrWildcard(TypeMirror type) {
+    switch (type.getKind()) {
+      case TYPEVAR, WILDCARD -> {
+        return true;
+      }
+      case ARRAY -> {
+        return containsTypeVariableOrWildcard(((ArrayType) type).getComponentType());
+      }
+      case DECLARED -> {
+        DeclaredType declaredType = (DeclaredType) type;
+        for (TypeMirror typeArgument : declaredType.getTypeArguments()) {
+          if (containsTypeVariableOrWildcard(typeArgument)) {
+            return true;
+          }
+        }
+        return containsTypeVariableOrWildcard(declaredType.getEnclosingType());
+      }
+      default -> {
+        return false;
+      }
+    }
   }
 
   /**
@@ -4455,6 +4612,19 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     Node enclosingExprNode;
     if (enclosingExpr != null) {
       enclosingExprNode = scan(enclosingExpr, p);
+      // A qualified class instance creation, such as `outer.new Inner(x = "ready")`, throws a
+      // NullPointerException if the qualifying expression is null (JLS 15.9.4).  It throws that
+      // exception before it evaluates the arguments, so the edge for it leaves a marker node that
+      // precedes the arguments:  a handler that the edge reaches does not see the effects of the
+      // arguments, such as the assignment to `x`.
+      if (mayBeNull(enclosingExprNode)) {
+        extendWithNodeWithException(
+            new MarkerNode(
+                tree,
+                "null check of the enclosing instance #" + TreeUtils.treeUids.get(tree),
+                env.getTypeUtils()),
+            nullPointerExceptionType);
+      }
     } else if (enclosingType.getKind() == TypeKind.DECLARED) {
       // This is an inner class (instance nested class).
       // As there is no explicit enclosing expression, create a node for the implicit this
