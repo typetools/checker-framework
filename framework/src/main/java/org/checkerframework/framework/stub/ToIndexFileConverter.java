@@ -257,9 +257,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * The type declarations of the stub file for which {@link #classpathClass} found a class file
-   * with the same binary name that cannot be read, such as because its version is too new for this
-   * JVM. Such a type declaration has no usable classpath counterpart, but the class file might
-   * declare member types that the stub file omits, so its member types cannot be determined.
+   * with the same binary name that cannot be read or loaded, such as because its version is too new
+   * for this JVM or its superclass is not on the classpath, or whose declaring class cannot be read
+   * or loaded. Such a type declaration has no usable classpath counterpart, but the class file
+   * might declare member types that the stub file omits, so its member types cannot be determined.
    */
   private final Set<TypeDeclaration<?>> unreadableClasspathClasses =
       Collections.newSetFromMap(new IdentityHashMap<>());
@@ -2134,17 +2135,22 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     }
     Class<?> clazz;
     try {
-      clazz = loadClass(qualifiedStubBinaryName(declaration));
-    } catch (LinkageError e) {
-      // The class cannot be loaded, so `declaration` has no usable counterpart on the classpath.
-      // A ClassFormatError, such as an UnsupportedClassVersionError, means that its class file
-      // cannot be read.  A ClassCircularityError means that it is its own superclass or
-      // superinterface.
+      clazz = loadClassIfPresent(qualifiedStubBinaryName(declaration));
+      if (clazz != null && !isDeclaredAs(clazz, declaration)) {
+        clazz = null;
+      }
+    } catch (LinkageError | SecurityException e) {
+      // The class, or the class that declares it, cannot be loaded, so `declaration` has no usable
+      // counterpart on the classpath.  A ClassFormatError, such as an
+      // UnsupportedClassVersionError, means that a class file cannot be read.  A
+      // NoClassDefFoundError means that a class that the class depends on, such as its superclass
+      // or the class that declares it, is not on the classpath.  A ClassCircularityError means that
+      // the class is its own superclass or superinterface.  A SecurityException means that the
+      // class loader refuses to load a class.  In each case, the class file with the binary name of
+      // `declaration` exists, but whether it is the counterpart of `declaration`, and which member
+      // types it declares, cannot be determined.
       clazz = null;
       unreadableClasspathClasses.add(declaration);
-    }
-    if (clazz != null && !isDeclaredAs(clazz, declaration)) {
-      clazz = null;
     }
     classpathClassCache.put(declaration, clazz);
     return clazz;
@@ -2157,41 +2163,41 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param clazz a class on the classpath, with the same binary name as {@code declaration}
    * @param declaration a type declaration in the stub file
-   * @return true if {@code clazz} is declared as {@code declaration} is, false if not, if the class
-   *     that declares {@code clazz} cannot be loaded or read, or if the class loader refuses to
-   *     load it
+   * @return true if {@code clazz} is declared as {@code declaration} is, false if not
+   * @throws LinkageError if whether {@code clazz} is declared as {@code declaration} is cannot be
+   *     determined, because the class that declares or encloses {@code clazz}, or the classpath
+   *     counterpart of the enclosing type of {@code declaration}, cannot be loaded or read
+   * @throws SecurityException if the class loader refuses to load the class that declares {@code
+   *     clazz}
    */
   private boolean isDeclaredAs(Class<?> clazz, TypeDeclaration<?> declaration) {
     TypeDeclaration<?> enclosing = enclosingTypeDeclaration(declaration);
-    Class<?> declaringClass;
-    String simpleName;
-    try {
-      declaringClass = clazz.getDeclaringClass();
-      if (enclosing == null) {
-        // A local or anonymous class, such as `p.Host$1Local`, has no declaring class either, but
-        // it has an enclosing class, so it is not top-level.
-        return declaringClass == null && clazz.getEnclosingClass() == null;
-      }
-      simpleName = clazz.getSimpleName();
-    } catch (LinkageError | SecurityException e) {
-      // A NoClassDefFoundError means that the class that declares or encloses `clazz` is not on
-      // the classpath.  An IncompatibleClassChangeError means that the class files of `clazz` and
-      // of the class that declares it disagree about whether `clazz` is a member type.  A
-      // ClassFormatError, such as an UnsupportedClassVersionError, means that the class file of
-      // the class that declares or encloses `clazz` cannot be read.  Any other LinkageError
-      // likewise means that that class cannot be loaded.  A SecurityException means that the class
-      // loader refuses to load the class that declares `clazz`, such as because its signer differs
-      // from that of another class in its package.  In each case, `clazz` is not confirmed to be
-      // declared as `declaration` is.
-      return false;
+    // A NoClassDefFoundError means that the class that declares or encloses `clazz` is not on the
+    // classpath.  An IncompatibleClassChangeError means that the class files of `clazz` and of the
+    // class that declares it disagree about whether `clazz` is a member type.  A ClassFormatError,
+    // such as an UnsupportedClassVersionError, means that the class file of the class that declares
+    // or encloses `clazz` cannot be read.  A SecurityException means that the class loader refuses
+    // to load the class that declares `clazz`, such as because its signer differs from that of
+    // another class in its package.  The caller handles each of them.
+    Class<?> declaringClass = clazz.getDeclaringClass();
+    if (enclosing == null) {
+      // A local or anonymous class, such as `p.Host$1Local`, has no declaring class either, but it
+      // has an enclosing class, so it is not top-level.
+      return declaringClass == null && clazz.getEnclosingClass() == null;
     }
     // The binary name of a member type is that of its declaring class, `$`, and its simple name
     // (JLS 13.1), so javac gives `clazz`, which has the binary name of `declaration`, the simple
     // name of `declaration` if it is a member type of the counterpart of `enclosing`.  A class
     // file that was edited or rewritten might not, though.
-    return declaringClass != null
-        && simpleName.equals(declaration.getNameAsString())
-        && declaringClass == classpathClass(enclosing);
+    if (declaringClass == null || !clazz.getSimpleName().equals(declaration.getNameAsString())) {
+      return false;
+    }
+    Class<?> enclosingClass = classpathClass(enclosing);
+    if (enclosingClass == null && unreadableClasspathClasses.contains(enclosing)) {
+      throw new LinkageError(
+          "The classpath counterpart of " + qualifiedStubBinaryName(enclosing) + " is unreadable");
+    }
+    return declaringClass == enclosingClass;
   }
 
   /**
@@ -2334,27 +2340,44 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * It does not return a top-level class whose name contains {@code $}, such as a class {@code A$B}
    * for {@code A.B}.
    *
+   * <p>The binary name of a member type is that of its declaring class, {@code $}, and its simple
+   * name (JLS 13.1). Therefore, if there is no class file with that binary name, or that class file
+   * is the one of a top-level class, then {@code clazz} declares no member type named {@code
+   * identifier}, even if other member types of {@code clazz} cannot be loaded.
+   *
    * @param clazz a class on the classpath
    * @param identifier the simple name of a member type
-   * @return the member type named {@code identifier} that {@code clazz} declares, or null if there
-   *     is none or it cannot be loaded or read
+   * @return the member type named {@code identifier} that {@code clazz} declares (a {@link Class}),
+   *     null if there is none, or {@link UndeterminedMemberType#INSTANCE} if that cannot be
+   *     determined, because the class file with the member type's binary name cannot be loaded or
+   *     read, or it disagrees with the class file of {@code clazz}
    */
   @SuppressWarnings("signature") // the name of a non-array class, `$`, and an identifier
-  private static @Nullable Class<?> declaredMemberTypeByName(
+  private static @Nullable Object declaredMemberTypeByName(
       Class<?> clazz, @Identifier String identifier) {
     try {
-      Class<?> candidate = loadClass(clazz.getName() + "$" + identifier);
+      Class<?> candidate = loadClassIfPresent(clazz.getName() + "$" + identifier);
       if (candidate == null) {
         return null;
       }
-      return candidate.getDeclaringClass() == clazz && candidate.getSimpleName().equals(identifier)
-          ? candidate
-          : null;
+      Class<?> declaringClass = candidate.getDeclaringClass();
+      if (declaringClass == clazz && candidate.getSimpleName().equals(identifier)) {
+        return candidate;
+      }
+      if (declaringClass == null && candidate.getEnclosingClass() == null) {
+        // The candidate is a top-level class whose name contains `$`, such as a class `A$B` for
+        // `A.B`, so no member type of `clazz` has its binary name.
+        return null;
+      }
+      // The class files of `clazz` and the candidate disagree about the candidate's name or about
+      // which class declares it.
+      return UndeterminedMemberType.INSTANCE;
     } catch (LinkageError | SecurityException e) {
       // The class file of the candidate cannot be read, such as because its version is too new
-      // for this JVM, or the class files of `clazz` and the candidate disagree about whether
-      // `clazz` declares it.
-      return null;
+      // for this JVM, the candidate cannot be linked, such as because its superclass is not on the
+      // classpath, or the class files of `clazz` and the candidate disagree about whether `clazz`
+      // declares it.
+      return UndeterminedMemberType.INSTANCE;
     }
   }
 
@@ -2432,13 +2455,16 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         } catch (LinkageError | SecurityException e) {
           // A member type of `c` cannot be loaded or read, such as because its class file's version
           // is too new for this JVM, or the class files of `c` and its member types disagree, so
-          // the member types of `c` cannot be read.  The one named `identifier` might load by its
-          // binary name nonetheless.
-          nestedType = declaredMemberTypeByName(c, identifier);
-          if (nestedType == null) {
+          // the member types of `c` cannot be read.  Whether `c` declares one named `identifier`
+          // might be determined from its binary name nonetheless.
+          Object byName = declaredMemberTypeByName(c, identifier);
+          if (byName instanceof UndeterminedMemberType) {
             // `c` might declare a member type named `identifier` that cannot be loaded.
-            return UndeterminedMemberType.INSTANCE;
+            return byName;
           }
+          // `c` declares no member type named `identifier` if `byName` is null, so the search
+          // continues with the supertypes of `c`.
+          nestedType = byName instanceof Class<?> byNameClass ? byNameClass : null;
         }
         if (nestedType != null) {
           if (pathPackage == null
@@ -2549,11 +2575,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return declaredMemberType(clazz, identifier);
     } catch (LinkageError | SecurityException e) {
       // A member type of `clazz` cannot be loaded or read, so the member types of `clazz` cannot
-      // be read.  The one named `identifier` might load by its binary name nonetheless.
-      Class<?> nestedType = declaredMemberTypeByName(clazz, identifier);
-      // Otherwise, `clazz` might declare a member type named `identifier` that cannot be loaded,
-      // which would hide every type of the same name that a search would otherwise find.
-      return nestedType != null ? nestedType : UndeterminedMemberType.INSTANCE;
+      // be read.  Whether `clazz` declares one named `identifier` might be determined from its
+      // binary name nonetheless.  If it cannot, `clazz` might declare a member type named
+      // `identifier` that cannot be loaded, which would hide every type of the same name that a
+      // search would otherwise find.
+      return declaredMemberTypeByName(clazz, identifier);
     }
   }
 
@@ -3117,17 +3143,36 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     contents are unknown, so a caller must not treat it as absent.
    */
   private static @Nullable Class<?> loadClass(@ClassGetName String className) {
-    assert className != null;
     try {
-      return Class.forName(className, false, ToIndexFileConverter.class.getClassLoader());
+      return loadClassIfPresent(className);
     } catch (ClassFormatError e) {
       // A class whose class file cannot be read, such as one that is malformed or compiled for a
       // newer JDK, is not absent; see the method documentation.
       throw e;
-    } catch (ClassNotFoundException | LinkageError | SecurityException e) {
+    } catch (LinkageError | SecurityException e) {
       // Any other LinkageError, such as a NoClassDefFoundError or an IncompatibleClassChangeError,
-      // means that the class cannot be linked.  The converter looks up the classpath counterpart of
-      // every type that encloses a name, so such a class must not abort the conversion.
+      // means that the class cannot be linked.
+      return null;
+    }
+  }
+
+  /**
+   * Finds the {@link Class} corresponding to a name. Unlike {@link #loadClass}, this method
+   * distinguishes a class that is absent from one that is present but cannot be loaded.
+   *
+   * @param className a class name
+   * @return the {@link Class} object corresponding to {@code className}, or null if there is no
+   *     class file for {@code className}
+   * @throws LinkageError if the class file of {@code className} cannot be read, or the class cannot
+   *     be linked, such as because a class that it depends on is not found or is incompatible with
+   *     it
+   * @throws SecurityException if the class loader refuses to load the class
+   */
+  private static @Nullable Class<?> loadClassIfPresent(@ClassGetName String className) {
+    assert className != null;
+    try {
+      return Class.forName(className, false, ToIndexFileConverter.class.getClassLoader());
+    } catch (ClassNotFoundException e) {
       return null;
     }
   }
