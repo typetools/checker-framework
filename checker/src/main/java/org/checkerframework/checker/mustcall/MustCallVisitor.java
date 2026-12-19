@@ -272,6 +272,15 @@ public class MustCallVisitor extends BaseTypeVisitor<MustCallAnnotatedTypeFactor
   }
 
   /**
+   * Does nothing. As explained in {@link #skipReceiverSubtypeCheck}, an accessor cannot take
+   * ownership of its receiver, so it is sound to invoke it on a receiver whose {@code MustCall}
+   * type is not a subtype of the accessor's receiver type. This applies equally to the accessors
+   * that a record pattern invokes implicitly.
+   */
+  @Override
+  protected void checkRecordPatternAccessorReceivers(Tree recordPattern) {}
+
+  /**
    * This method typically issues a warning if the result type of the constructor is not top,
    * because in top-default type systems that indicates a potential problem. The Must Call Checker
    * does not need this warning, because it expects the type of all constructors to be {@code
