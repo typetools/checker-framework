@@ -96,6 +96,26 @@ public class LubOfIgnoredPosition {
     pick2(wildcardNonNullParentArr, wildcardChildArrOfN(nullableU, nn))[0].get().toString();
   }
 
+  static <B extends @Nullable Object> Parent<B>[] parentArrOfN(Box<@Nullable B> b, B other) {
+    throw new RuntimeException();
+  }
+
+  // As in testArrayComponentSupertype, but the input with the ignored position is the one whose
+  // component type is the supertype.  The real annotation @NonNull of the Child type argument must
+  // be kept in the least upper bound, rather than being treated as ignored.
+  static <U extends @Nullable Object> void testArrayComponentSubtypeHasRealAnnotation(
+      Box<@Nullable U> nullableU,
+      @NonNull U nn,
+      Child<@NonNull U>[] nonNullChildArr,
+      Parent<@NonNull U>[] nonNullParentArr) {
+    pick2(parentArrOfN(nullableU, nn), nonNullChildArr)[0].get().toString();
+    pick2(nonNullChildArr, parentArrOfN(nullableU, nn))[0].get().toString();
+    pick3(parentArrOfN(nullableU, nn), nonNullChildArr, nonNullParentArr)[0].get().toString();
+    pick3(nonNullChildArr, parentArrOfN(nullableU, nn), nonNullParentArr)[0].get().toString();
+    Parent<@NonNull U>[] r1 = pick2(parentArrOfN(nullableU, nn), nonNullChildArr);
+    Parent<@NonNull U>[] r2 = pick2(nonNullChildArr, parentArrOfN(nullableU, nn));
+  }
+
   // The least upper bound of three types does not depend on their order.
   static <U extends @Nullable Object> void testOrder(
       Box<@Nullable U> nullableU,
