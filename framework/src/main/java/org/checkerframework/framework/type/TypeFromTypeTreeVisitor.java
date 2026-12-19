@@ -484,16 +484,16 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
    * Returns {@code prefixType}, the type of {@code prefixTree}, viewed as an instance of the class
    * of {@code enclosingType}. Returns null if this method is already computing that for {@code
    * prefixTree}, which happens when the extends clause of the prefix's class contains the member
-   * select itself, as in {@code class Sub<T> extends Super<Sub<T>.Inner>}. In that case, the
-   * caller should keep the enclosing type that it has.
+   * select itself, as in {@code class Sub<T> extends Super<Sub<T>.Inner>}. In that case, the caller
+   * should keep the enclosing type that it has.
    *
    * @param prefixTree the prefix of a member select, such as {@code Sub<String>} in {@code
    *     Sub<String>.Inner}
    * @param prefixType the type of {@code prefixTree}, or a type computed from it
    * @param enclosingType the enclosing type of the member class that the member select denotes
    * @param f a type factory
-   * @return {@code prefixType} viewed as an instance of the class of {@code enclosingType}, or
-   *     null on re-entry for {@code prefixTree}
+   * @return {@code prefixType} viewed as an instance of the class of {@code enclosingType}, or null
+   *     on re-entry for {@code prefixTree}
    */
   private @Nullable AnnotatedDeclaredType asSuperOfPrefix(
       ExpressionTree prefixTree,
