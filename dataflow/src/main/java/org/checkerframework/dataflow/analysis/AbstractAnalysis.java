@@ -564,6 +564,23 @@ public abstract class AbstractAnalysis<
   }
 
   /**
+   * Returns true if the analysis should not propagate a store along the exceptional edges of {@code
+   * node} that are labeled {@code exceptionType}.
+   *
+   * <p>The default implementation returns the result of {@link #isIgnoredExceptionType} for {@code
+   * exceptionType}. Subclasses can override the method to ignore an edge because of the node that
+   * it leaves, such as an {@link org.checkerframework.dataflow.cfg.node.AddSuppressedMarkerNode}.
+   *
+   * @param node a node that might throw an exception
+   * @param exceptionType the label of an exceptional edge of {@code node}
+   * @return true if the analysis should not propagate a store along the exceptional edges of {@code
+   *     node} that are labeled {@code exceptionType}
+   */
+  protected boolean isIgnoredExceptionalEdge(Node node, TypeMirror exceptionType) {
+    return isIgnoredExceptionType(exceptionType);
+  }
+
+  /**
    * Initializes fields of this object based on a given control flow graph. Subclasses can override
    * this method to initialize customized fields.
    *
