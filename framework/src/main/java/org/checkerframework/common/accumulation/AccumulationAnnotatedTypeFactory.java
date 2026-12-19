@@ -1135,9 +1135,9 @@ public abstract class AccumulationAnnotatedTypeFactory
         // accumulator to a top predicate.  Otherwise, the result would depend on the order of the
         // operands:  the glb of the predicate "true" and an accumulator whose element is "a || b"
         // would be the predicate "true" in one order.
-        if (isTop(a1)) {
+        if (isEquivalentToTop(a1)) {
           return a2;
-        } else if (isTop(a2)) {
+        } else if (isEquivalentToTop(a2)) {
           return a1;
         }
         String a1Pred = convertToPredicateForLub(a1);
@@ -1257,7 +1257,7 @@ public abstract class AccumulationAnnotatedTypeFactory
      * @param anno an annotation that is not polymorphic
      * @return true if {@code anno} is top
      */
-    private boolean isTop(AnnotationMirror anno) {
+    private boolean isEquivalentToTop(AnnotationMirror anno) {
       if (isPredicate(anno)) {
         return isTopPredicate(getPredicateValue(anno));
       }
