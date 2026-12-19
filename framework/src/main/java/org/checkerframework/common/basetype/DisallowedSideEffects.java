@@ -25,7 +25,9 @@ import com.sun.source.tree.YieldTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
 import com.sun.source.util.TreeScanner;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -307,7 +309,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * this}; see {@link #atCallSite}. So the alias is replaced. A local variable that might hold
    * either the object under construction or another object is replaced by an unknown expression if
    * that object might have an enclosing instance: no single expression stands for both objects, and
-   * the alias's permission to be modified does not extend to the enclosing instance.
+   * the alias's permission to be modified does not extend to the enclosing instance. {@link
+   * #receiverForEffect} uses the local variable anyway for an effect that reaches no enclosing
+   * instance.
    *
    * @param receiver the receiver of a call
    * @return the receiver, with an alias of the object under construction resolved
@@ -332,6 +336,40 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     return receiver;
+  }
+
+  /**
+   * Returns the receiver with which to viewpoint-adapt the given expression from a callee's {@link
+   * SideEffectsOnly} annotation.
+   *
+   * <p>This is usually {@code resolvedReceiver}. But if {@link #resolveObjectUnderConstruction}
+   * replaced a local variable that might hold either the object under construction or another
+   * object by an unknown expression, the local variable itself is used for an expression that
+   * reaches no enclosing instance, such as {@code this.count}: the local variable denotes the
+   * receiver, whichever object it holds. The unknown expression is used for the callee's own {@code
+   * this}, which covers the callee's enclosing instances, and for an expression that mentions an
+   * enclosing instance, such as {@code Outer.this}.
+   *
+   * @param atDeclaration an expression written at the declaration of the callee, normalized by
+   *     {@link #normalizeCalleeSideEffectsOnlyExpression}
+   * @param calleeThisType the type of {@code this} in {@code atDeclaration}
+   * @param receiver the receiver of the call
+   * @param resolvedReceiver the result of {@link #resolveObjectUnderConstruction} for {@code
+   *     receiver}
+   * @return the receiver with which to viewpoint-adapt {@code atDeclaration}
+   */
+  private static JavaExpression receiverForEffect(
+      JavaExpression atDeclaration,
+      TypeMirror calleeThisType,
+      JavaExpression receiver,
+      JavaExpression resolvedReceiver) {
+    if (resolvedReceiver instanceof Unknown
+        && receiver instanceof LocalVariable
+        && !(atDeclaration instanceof ThisReference)
+        && !mentionsEnclosingInstance(atDeclaration, calleeThisType)) {
+      return receiver;
+    }
+    return resolvedReceiver;
   }
 
   /**
@@ -787,8 +825,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // writes in an argument keeps its `super`, because it dispatches directly.
     // (`normalizeCalleeSideEffectsOnlyExpression` rejects any `super` that the callee's annotation
     // itself contains.)
-    JavaExpression receiver =
-        resolveObjectUnderConstruction(callSiteReceiver(node, invokedElem, thisType));
+    JavaExpression unresolvedReceiver = callSiteReceiver(node, invokedElem, thisType);
+    JavaExpression receiver = resolveObjectUnderConstruction(unresolvedReceiver);
     List<JavaExpression> arguments = argumentsFromTrees(invokedElem, node, node.getArguments());
     for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
       // The method whose `@SideEffectsOnly` annotation contains the expressions.  It is the
@@ -832,7 +870,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           continue;
         }
         JavaExpression atCallSite =
-            atCallSite(atDeclaration, calleeThisType, receiver, arguments, node, invokedElem);
+            atCallSite(
+                atDeclaration,
+                calleeThisType,
+                receiverForEffect(atDeclaration, calleeThisType, unresolvedReceiver, receiver),
+                arguments,
+                node,
+                invokedElem);
         if (atCallSite == null) {
           // The error has been reported.
           return Collections.emptyList();
@@ -1107,6 +1151,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (modifiesNothing(invokedElem)) {
       return;
     }
+    JavaExpression unresolvedReceiver = receiver;
     if (receiver != null) {
       // As at an explicit call, as in `Inner alias = this; try (alias) {}` in a constructor.
       receiver = resolveObjectUnderConstruction(receiver);
@@ -1172,11 +1217,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // The expression mentions no `this`, so viewpoint adaptation would not change it.
           atCallSite = atDeclaration;
         } else {
+          assert unresolvedReceiver != null
+              : "@AssumeAssertion(nullness): unresolvedReceiver is null only if receiver is";
           atCallSite =
               atCallSite(
                   atDeclaration,
                   calleeThisType,
-                  receiver,
+                  receiverForEffect(atDeclaration, calleeThisType, unresolvedReceiver, receiver),
                   Collections.emptyList(),
                   node,
                   invokedElem);
@@ -1809,7 +1856,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   private static boolean permitsModification(
       JavaExpression expr,
       List<JavaExpression> seOnlyExpressions,
-      List<LocalVariable> sideEffectsOnlyLocals,
+      Collection<LocalVariable> sideEffectsOnlyLocals,
       AnnotatedTypeFactory atypeFactory,
       TypeMirror thisType,
       boolean thisCoversEnclosingInstances,
@@ -2006,29 +2053,71 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // value that the current set does not permit.  The result is sound because Java's definite
     // assignment rules ensure that every local variable that a value mentions has already been
     // assigned, so by induction over the execution it holds a permitted value.
-    boolean changed = true;
-    while (changed) {
-      changed = false;
-      List<LocalVariable> candidateLocals = new ArrayList<>(candidates.keySet());
-      Iterator<List<JavaExpression>> itor = candidates.values().iterator();
-      while (itor.hasNext()) {
-        for (JavaExpression value : itor.next()) {
-          if (!permitsModification(
-              value,
-              seOnlyExpressions,
-              candidateLocals,
-              atypeFactory,
-              thisType,
-              thisCoversEnclosingInstances,
-              representatives)) {
-            itor.remove();
-            changed = true;
-            break;
+    //
+    // Removing a local variable can make a value not permitted only if the value mentions that
+    // local variable, so only the local variables that are assigned such a value are rechecked.
+    // Maps each candidate to the candidates that are assigned a value that mentions it.
+    Map<LocalVariable, Set<LocalVariable>> dependents = new HashMap<>(candidates.size());
+    for (Map.Entry<LocalVariable, List<JavaExpression>> entry : candidates.entrySet()) {
+      for (JavaExpression value : entry.getValue()) {
+        for (LocalVariable mentioned : localVariables(value)) {
+          if (candidates.containsKey(mentioned)) {
+            dependents.computeIfAbsent(mentioned, k -> new HashSet<>(1)).add(entry.getKey());
           }
         }
       }
     }
-    return new ArrayList<>(candidates.keySet());
+    // A live view: removing a candidate from `candidates` removes it from `remaining`.
+    Set<LocalVariable> remaining = candidates.keySet();
+    // The candidates to check, each at most once at a time.
+    ArrayDeque<LocalVariable> worklist = new ArrayDeque<>(remaining);
+    Set<LocalVariable> inWorklist = new HashSet<>(remaining);
+    while (!worklist.isEmpty()) {
+      LocalVariable local = worklist.remove();
+      inWorklist.remove(local);
+      List<JavaExpression> values = candidates.get(local);
+      if (values == null) {
+        // The local variable was removed after it was added to the worklist.
+        continue;
+      }
+      for (JavaExpression value : values) {
+        if (!permitsModification(
+            value,
+            seOnlyExpressions,
+            remaining,
+            atypeFactory,
+            thisType,
+            thisCoversEnclosingInstances,
+            representatives)) {
+          candidates.remove(local);
+          for (LocalVariable dependent : dependents.getOrDefault(local, Collections.emptySet())) {
+            if (candidates.containsKey(dependent) && inWorklist.add(dependent)) {
+              worklist.add(dependent);
+            }
+          }
+          break;
+        }
+      }
+    }
+    return new ArrayList<>(remaining);
+  }
+
+  /**
+   * Returns the local variables that the given expression mentions.
+   *
+   * @param expr an expression
+   * @return the local variables in {@code expr}
+   */
+  private static List<LocalVariable> localVariables(JavaExpression expr) {
+    List<LocalVariable> result = new ArrayList<>(1);
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitLocalVariable(LocalVariable localVarExpr, Void unused) {
+        result.add(localVarExpr);
+        return null;
+      }
+    }.scan(expr, null);
+    return result;
   }
 
   /**
@@ -2066,7 +2155,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         addPossibleValues(result, values, thisType);
       }
     } else if (stripped instanceof MemberSelectTree memberSelect
-        && isInstanceFieldAccess(memberSelect)) {
+        && isInstanceFieldAccess(memberSelect)
+        && !(TreeUtils.withoutParens(memberSelect.getExpression())
+                instanceof MemberSelectTree receiverSelect
+            && receiverSelect.getIdentifier().contentEquals("super"))) {
+      // A receiver that is a qualified `super`, as in `Outer.super.f`, is handled by
+      // `expressionFromTree` in the last case below.
       // The receiver might be a conditional expression, as in `(flag ? this.left : this.right).f`.
       // The field is read from each value that the receiver might evaluate to.
       List<JavaExpression> receivers = new ArrayList<>(1);
