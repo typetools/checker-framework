@@ -1141,6 +1141,19 @@ public class AliasedLocalSeonly {
     modifyFirstElement(b);
   }
 
+  // A `null` alternative supplies no array, so the read is from `box`'s object.
+  @SideEffectsOnly("this")
+  void readRowThroughConditionalWithNull(Cell n, boolean flag) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    Cell[][] box = {a};
+    Cell[] row = (flag ? box : null)[0];
+    // :: error: (purity.incorrect.sideeffectsonly)
+    row[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
   // A pattern binding that tests an element of `box`'s object might be the array that `a` and `b`
   // hold.
   @SideEffectsOnly("this")

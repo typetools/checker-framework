@@ -5456,8 +5456,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
     /**
      * Returns the local variables whose objects the given expression might evaluate to or read a
-     * value from, if each of its alternatives is a local variable or a read in the sense of {@link
-     * #projectionRoots}. Returns null otherwise.
+     * value from, if each of its alternatives is a local variable, a read in the sense of {@link
+     * #projectionRoots}, or {@code null}. Returns null otherwise.
      *
      * @param tree an expression tree, without enclosing parentheses and reference casts, that is
      *     the object of an array access or a field access
@@ -5477,8 +5477,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       Set<VariableElement> result = new HashSet<>(2);
       for (ExpressionTree alternative : alternatives) {
-        Set<VariableElement> roots =
-            accessedObjectRoots(TreeUtils.withoutParensOrReferenceCasts(alternative));
+        ExpressionTree unwrapped = TreeUtils.withoutParensOrReferenceCasts(alternative);
+        if (unwrapped.getKind() == Tree.Kind.NULL_LITERAL) {
+          // A `null` alternative supplies no object to read from.
+          continue;
+        }
+        Set<VariableElement> roots = accessedObjectRoots(unwrapped);
         if (roots == null) {
           return null;
         }
