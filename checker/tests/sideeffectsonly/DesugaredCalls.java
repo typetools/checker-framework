@@ -107,9 +107,13 @@ public class DesugaredCalls {
 
   // A type that inherits `iterator()` from two unrelated interfaces calls the one with the more
   // specific return type, `StringIterable.iterator()`, regardless of the order of the interfaces.
+  // That return type, `LoggingIterator` (declared below), has a `next()` that modifies
+  // `DesugaredCalls.log`, so each loop below reports an error only if the check selects
+  // `StringIterable.iterator()`.  If it selected `UnannotatedIterableInterface.iterator()`, the
+  // check would use `Iterator<String>.next()`, which modifies only the new iterator.
   interface StringIterable {
     @SideEffectFree
-    StringIterator iterator();
+    LoggingIterator iterator();
   }
 
   interface UnannotatedIterableInterface extends Iterable<String> {
@@ -123,11 +127,13 @@ public class DesugaredCalls {
 
   @SideEffectsOnly("this")
   void enhancedForOverStringIterableFirst(StringIterableFirst r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
     for (String s : r) {}
   }
 
   @SideEffectsOnly("this")
   void enhancedForOverStringIterableLast(StringIterableLast r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
     for (String s : r) {}
   }
 
@@ -261,6 +267,32 @@ public class DesugaredCalls {
 
   @SideEffectsOnly("this")
   void enhancedForOverBackedBoth(BackedSource<BackedBoth> r) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // `next()` of an `OwnBackedStringBoth` resolves to the unannotated `StringNext.next()`, whose
+  // return type is the most specific.  The method that runs also overrides `OwnNext.next()` and
+  // `BackedNext.next()`, so it obeys both of their contracts.  `OwnNext.next()` modifies only the
+  // new iterator, but `BackedNext.next()` reveals a modification of `this.backing()`, which might
+  // be an object that existed before the loop.  The check must not stop at the first contract.
+  interface OwnNext {
+    @SideEffectsOnly("this")
+    Object next();
+  }
+
+  interface BackedNext {
+    @Pure
+    List<Object> backing();
+
+    @SideEffectsOnly("this.backing()")
+    Object next();
+  }
+
+  interface OwnBackedStringBoth extends Iterator<Object>, OwnNext, BackedNext, StringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverOwnBackedStringBoth(Source<OwnBackedStringBoth> r) {
     // :: error: (purity.unknown.sideeffectsonly)
     for (Object o : r) {}
   }

@@ -680,15 +680,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // method that runs, such as an unannotated `next()` that the iterator's class inherits
           // from a superclass that does not implement `Iterator`.  No override check relates it to
           // `Iterator.next()`, so its own (unknown) contract is used.
-          // First, prefer a contract other than `Iterator`'s that a supertype of the substituted
-          // iterator type declares.  The declared return type of `iterator()` might be a type
-          // variable whose bound does not reveal that contract, as for `I` in `Source<I extends
-          // Iterator<Object>>` when the iterator's type is `Source<Both>`.
-          ExecutableElement substitutedElem =
-              supertypeMethodWithSideEffectsOnly(iteratorType, iteratorMethodName);
+          // First, prefer the contracts other than `Iterator`'s that supertypes of the substituted
+          // iterator type declare.  The declared return type of `iterator()` might be a type
+          // variable whose bound does not reveal them, as for `I` in `Source<I extends
+          // Iterator<Object>>` when the iterator's type is `Source<Both>`.  The method that runs
+          // obeys every one of those contracts, so check each of them.
+          List<ExecutableElement> substitutedElems =
+              supertypeMethodsWithSideEffectsOnly(iteratorType, iteratorMethodName);
           List<ExecutableElement> declaredElems =
-              substitutedElem != null
-                  ? Collections.singletonList(substitutedElem)
+              !substitutedElems.isEmpty()
+                  ? substitutedElems
                   : ElementUtils.resolveNoArgumentCallDeclarations(
                       iteratorMethod.getReturnType(),
                       iteratorMethodName,
@@ -817,17 +818,21 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns a method that some supertype of {@code type} declares, as {@link #supertypeMethods}
-   * finds it, to which a {@link SideEffectsOnly} annotation of a method other than a method of
-   * {@code java.util.Iterator} applies. Returns null if there is none.
+   * Returns the methods that some supertype of {@code type} declares, as {@link #supertypeMethods}
+   * finds them, to which a {@link SideEffectsOnly} annotation of a method other than a method of
+   * {@code java.util.Iterator} applies. A method that overrides all of them obeys all of their
+   * contracts, so a caller must check each of them: one contract might hide an effect that another
+   * contract reveals.
    *
    * @param type a type
    * @param methodName the name of a method
-   * @return a method of a supertype of {@code type} to which a {@code SideEffectsOnly} annotation
-   *     of a method other than a method of {@code java.util.Iterator} applies, or null
+   * @return the methods of the supertypes of {@code type} to which a {@code SideEffectsOnly}
+   *     annotation of a method other than a method of {@code java.util.Iterator} applies; empty if
+   *     there are none
    */
-  protected @Nullable ExecutableElement supertypeMethodWithSideEffectsOnly(
+  protected List<ExecutableElement> supertypeMethodsWithSideEffectsOnly(
       TypeMirror type, String methodName) {
+    List<ExecutableElement> result = new ArrayList<>();
     for (ExecutableElement m : supertypeMethods(type, methodName)) {
       Map<ExecutableElement, List<String>> seOnlyMap =
           checker.getTypeFactory().getSideEffectsOnlyExpressionMap(m);
@@ -838,11 +843,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         TypeElement declaringType = ElementUtils.enclosingTypeElement(annotated);
         if (declaringType != null
             && !declaringType.getQualifiedName().contentEquals("java.util.Iterator")) {
-          return m;
+          result.add(m);
+          break;
         }
       }
     }
-    return null;
+    return result;
   }
 
   /**

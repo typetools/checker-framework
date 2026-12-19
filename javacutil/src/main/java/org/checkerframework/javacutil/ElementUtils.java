@@ -1109,7 +1109,9 @@ public final class ElementUtils {
    * #resolveNoArgumentCall}'s result, as javac does: it is erased if that result is not generic but
    * some merged method is, and its method type parameters are replaced by those of that result if
    * both are generic. Unlike javac, this method intersects only the checked exception types: the
-   * result contains every unchecked exception type that some merged method declares. The result
+   * result contains every unchecked exception type that some merged method declares. Such a type
+   * is erased only if it mentions a type parameter of its method, so a type variable of the
+   * receiver's class, such as {@code F extends RuntimeException}, remains {@code F}. The result
    * contains a type even if it is a subtype of another type in the result, because each type labels
    * its own exceptional edge in a CFG, and a client might treat the labels differently. For
    * example, if both merged methods declare {@code throws Exception, IOException}, then the result
@@ -1169,10 +1171,22 @@ public final class ElementUtils {
         otherThrownTypes =
             javacTypes.subst(
                 otherThrownTypes, otherType.getTypeArguments(), methodType.getTypeArguments());
+        allThrownTypes.add(otherThrownTypes);
       } else if (anyIsGeneric) {
+        // For the restoration of unchecked types below, erase only the types that mention a type
+        // parameter of `other`, which is not in scope at the call.  Javac erases every type, which
+        // would replace a type variable of the receiver's class, such as `F extends
+        // RuntimeException`, by its bound.
+        com.sun.tools.javac.util.List<Type> otherTypeParameters = otherType.getTypeArguments();
+        List<Type> partlyErased = new ArrayList<>(otherThrownTypes.size());
+        for (Type t : otherThrownTypes) {
+          partlyErased.add(t.containsAny(otherTypeParameters) ? javacTypes.erasure(t) : t);
+        }
+        allThrownTypes.add(com.sun.tools.javac.util.List.from(partlyErased));
         otherThrownTypes = javacTypes.erasure(otherThrownTypes);
+      } else {
+        allThrownTypes.add(otherThrownTypes);
       }
-      allThrownTypes.add(otherThrownTypes);
       thrownTypes = intersectThrownTypes(thrownTypes, otherThrownTypes, javacTypes);
     }
     if (allThrownTypes.size() == 1) {
@@ -1199,9 +1213,9 @@ public final class ElementUtils {
    * Returns a bound on the checked exceptions that a call {@code receiver.methodName()} might throw
    * at run time, where {@code receiver} is an expression of type {@code receiverType}. Unlike
    * {@link #getThrownTypesOfNoArgumentCall}, which returns the throws clause that javac uses to
-   * check the call, the result does not depend on the type arguments of {@code receiverType}. Each
-   * type variable in a declared throws clause is replaced by its erasure, because the method that
-   * runs might throw any subtype of that erasure. For example, the type variables of a captured
+   * check the call, the result generally does not depend on the type arguments of {@code
+   * receiverType}. Each type variable in a declared throws clause is replaced by its erasure,
+   * because the method that runs might throw any subtype of that erasure. For example, the type variables of a captured
    * wildcard type such as {@code R<?, ?>} might denote the same exception class, and an override
    * that javac accepts with an unchecked warning, such as {@code close() throws IOException} in
    * {@code class Impl<E extends Exception> implements R<E>}, might throw an exception that the
@@ -1210,6 +1224,13 @@ public final class ElementUtils {
    * the result is the intersection of their erased throws clauses: if the receiver's type inherits
    * {@code void close() throws IOException} and {@code void close() throws SQLException}, the
    * result is empty.
+   *
+   * <p>If the call resolves to a single method that no method can override, because the method or
+   * the class that declares it is final, then the method that runs is that method, and the result
+   * is the substituted throws clause, which {@link #getThrownTypesOfNoArgumentCall} returns. For
+   * example, if a final class {@code R<E extends IOException>} declares {@code void close() throws
+   * E}, the result for a receiver of type {@code R<FileNotFoundException>} is {@code
+   * [FileNotFoundException]}, not {@code [IOException]}.
    *
    * <p>The result might contain unchecked exception types, but it does not cover every unchecked
    * exception type that the method might throw.
@@ -1225,6 +1246,13 @@ public final class ElementUtils {
     List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env);
     if (methods == null) {
       return null;
+    }
+    if (methods.size() == 1) {
+      MethodSymbol method = methods.get(0);
+      if ((method.flags() & Flags.FINAL) != 0 || (method.owner.flags() & Flags.FINAL) != 0) {
+        // No override can widen the throws clause.
+        return getThrownTypesOfNoArgumentCall(receiverType, methodName, env);
+      }
     }
     Context ctx = InternalUtils.getJavacContext(env);
     com.sun.tools.javac.code.Types javacTypes = com.sun.tools.javac.code.Types.instance(ctx);
