@@ -80,7 +80,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * List of expressions specified as annotation arguments in the {@link SideEffectsOnly} annotation
    * of the method being checked, with {@code super} replaced by {@code this} except where it is the
-   * receiver of a method call, as in {@link #expressionFromTree}.
+   * receiver of a call to an overridable method, as in {@link #expressionFromTree}.
    *
    * <p>Each expression is {@linkplain #canonicalize canonicalized}.
    */
@@ -137,7 +137,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         CollectionsP.mapList(
             seOnlyExpression ->
                 canonicalize(
-                    JavaExpression.superToThisExceptCallReceivers(seOnlyExpression),
+                    JavaExpression.superToThis(seOnlyExpression),
                     thisType,
                     checker.getTypeFactory(),
                     representatives),
@@ -288,7 +288,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // being checked also writes as `this`.  `checkSideEffectsOnlyConstructor` has put `this` in the
     // permitted expressions, so what the superclass constructor does to the object under
     // construction is permitted, exactly as if the constructor's own body did it.
-    checkImplicitCall(node, superConstructor, new ThisReference(classElt.asType()));
+    checkImplicitCall(node, superConstructor, new ThisReference(classElt.asType()), true);
   }
 
   /**
@@ -343,45 +343,132 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns the JavaExpression for {@code tree}, rewritten by {@link
-   * JavaExpression#superToThisExceptCallReceivers}. The constructor rewrites the expressions of the
-   * {@link SideEffectsOnly} annotation of the method being checked in the same way, so that this
-   * class can compare them with the result.
+   * Returns the JavaExpression for the given tree, with each use of {@code super} replaced by
+   * {@code this} as in {@link JavaExpression#superToThis}. {@code super.f} and {@code this.f} are
+   * the same location, so they must be compared alike against the {@link SideEffectsOnly}
+   * annotation, whose expressions the constructor rewrites the same way. A {@link FieldAccess}
+   * stores the field that it refers to, so rewriting {@code super.f} as {@code this.f} does not
+   * change which field it denotes, even if a field of the current class hides {@code f}. By
+   * contrast, {@code super.m()} and {@code this.m()} can return different objects, so the receiver
+   * {@code super} of a call to an overridable method remains.
    *
    * @param tree an expression tree
    * @return the JavaExpression for the tree, written in terms of {@code this} rather than {@code
-   *     super} except where {@code super} is the receiver of a method call
+   *     super} wherever that does not change what it denotes
    */
   protected static JavaExpression expressionFromTree(ExpressionTree tree) {
-    return JavaExpression.superToThisExceptCallReceivers(JavaExpression.fromTree(tree));
+    return JavaExpression.superToThis(JavaExpression.fromTree(tree));
   }
 
   /**
-   * Returns {@code atDeclaration} rewritten by {@link
-   * JavaExpression#superToThisExceptCallReceivers}, so that a field access through the callee's
-   * {@code super}, such as {@code super.f}, is viewpoint-adapted along with the callee's {@code
-   * this}; or returns null, after reporting {@code purity.unknown.sideeffectsonly}, if the result
-   * still contains {@code super}.
+   * Returns {@code atDeclaration} rewritten by {@link JavaExpression#superToThisForCallSite} so
+   * that it can be viewpoint-adapted to the call site; or returns null, after reporting {@code
+   * purity.unknown.sideeffectsonly}, if no rewriting makes that possible.
    *
-   * <p>The result contains {@code super} only as the receiver of a call such as {@code super.m()},
-   * which invokes the callee's superclass's {@code m} directly. No expression at the call site
-   * denotes its result.
+   * <p>If {@code receiver} is null and {@code receiverIsCallersOwn} is false, this method calls the
+   * deprecated {@link #normalizeCalleeSideEffectsOnlyExpression(JavaExpression, Tree,
+   * ExecutableElement)}, so that a subclass that overrides that method still affects such calls.
    *
    * @param atDeclaration an expression written in the {@link SideEffectsOnly} annotation of {@code
-   *     invokedElem}, or of a method that {@code invokedElem} inherits it from
+   *     declaringMethod}
+   * @param declaringMethod the invoked method, or a method from which the invoked method inherits
+   *     its {@link SideEffectsOnly} annotation
+   * @param receiver the receiver at the call site, or null if there is none or if it is an object
+   *     that the code being checked allocated, whose modification is not visible to the caller
+   * @param receiverIsCallersOwn true if the receiver at the call site is the {@code this} or {@code
+   *     super} of the innermost class that encloses the call site; see {@link
+   *     JavaExpression#isCallersOwnReceiver}
    * @param node the call site; used for diagnostics
    * @param invokedElem the invoked method or constructor; used for diagnostics
    * @return the rewritten expression, or null if it cannot be viewpoint-adapted
    */
+  @SuppressWarnings("deprecation") // dispatch to a deprecated method that a subclass might override
+  protected @Nullable JavaExpression normalizeCalleeSideEffectsOnlyExpression(
+      JavaExpression atDeclaration,
+      ExecutableElement declaringMethod,
+      @Nullable JavaExpression receiver,
+      boolean receiverIsCallersOwn,
+      Tree node,
+      ExecutableElement invokedElem) {
+    if (receiver == null && !receiverIsCallersOwn) {
+      return normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, invokedElem);
+    }
+    JavaExpression result =
+        JavaExpression.superToThisForCallSite(
+            atDeclaration,
+            declaringMethod,
+            receiver,
+            receiverIsCallersOwn,
+            checker.getTypeFactory());
+    if (result == null) {
+      checker.reportErrorOnce(
+          node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
+    }
+    return result;
+  }
+
+  /**
+   * Returns {@code atDeclaration} rewritten by {@link JavaExpression#superToThis}; or returns null,
+   * after reporting {@code purity.unknown.sideeffectsonly}, if the result still contains {@code
+   * super}. This treats the call site as having no receiver that can stand for what the callee's
+   * {@code super} reaches.
+   *
+   * <p>This scanner calls this method only through {@link
+   * #normalizeCalleeSideEffectsOnlyExpression(JavaExpression, ExecutableElement, JavaExpression,
+   * boolean, Tree, ExecutableElement)}, for a call site whose receiver is null and is not the
+   * caller's own. A subclass that overrode this method should override that one instead.
+   *
+   * @param atDeclaration an expression written in the {@link SideEffectsOnly} annotation of the
+   *     invoked method or of a method from which it inherits the annotation
+   * @param node the call site; used for diagnostics
+   * @param invokedElem the invoked method or constructor; used for diagnostics
+   * @return the rewritten expression, or null if it cannot be viewpoint-adapted
+   * @deprecated use {@link #normalizeCalleeSideEffectsOnlyExpression(JavaExpression,
+   *     ExecutableElement, JavaExpression, boolean, Tree, ExecutableElement)}
+   */
+  @Deprecated // 2026-12-13
   protected @Nullable JavaExpression normalizeCalleeSideEffectsOnlyExpression(
       JavaExpression atDeclaration, Tree node, ExecutableElement invokedElem) {
-    JavaExpression result = JavaExpression.superToThisExceptCallReceivers(atDeclaration);
+    JavaExpression result = JavaExpression.superToThis(atDeclaration);
     if (result.containsOfClass(SuperReference.class)) {
-      checker.reportError(
+      checker.reportErrorOnce(
           node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
       return null;
     }
     return result;
+  }
+
+  /**
+   * Reports {@code purity.unknown.sideeffectsonly} for a callee's {@link SideEffectsOnly}
+   * expression that contains {@code super}, at a call whose receiver is an enclosing instance, such
+   * as {@code Outer.this}.
+   *
+   * <p>No expression at the call site denotes the callee's {@code super.m()} or {@code super.f}.
+   * Rewriting it to {@code this.m()} or {@code this.f}, which is possible if {@code m} cannot be
+   * overridden or if {@code f} is not hidden, does not help: substituting the receiver would yield
+   * a {@link ThisReference}, which does not record which class's {@code this} it is, so the result
+   * would be indistinguishable from the caller's own {@code this.m()} or {@code this.f}.
+   *
+   * @param node the call site
+   * @param invokedElem the invoked method
+   */
+  private void reportSuperOfEnclosingInstance(Tree node, ExecutableElement invokedElem) {
+    checker.reportErrorOnce(
+        node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
+  }
+
+  /**
+   * Returns the innermost class that encloses the current path, or null if there is none.
+   *
+   * @return the innermost class that encloses the current path, or null
+   */
+  private @Nullable TypeMirror callerClass() {
+    ClassTree callerClassTree = TreePathUtil.enclosingClass(getCurrentPath());
+    if (callerClassTree == null) {
+      return null;
+    }
+    TypeElement callerClassElt = TreeUtils.elementFromDeclaration(callerClassTree);
+    return callerClassElt == null ? null : callerClassElt.asType();
   }
 
   // A `this(...)` or `super(...)` call is a MethodInvocationTree, so `visitMethodInvocation`
@@ -471,6 +558,26 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       ExecutableElement invokedElem,
       Map<ExecutableElement, List<String>> seOnlyExpressionStrings) {
     List<JavaExpression> result = new ArrayList<>(seOnlyExpressionStrings.size());
+    ExpressionTree receiverTree = JavaExpression.getExplicitReceiverTree(node);
+    // The receiver, for `normalizeCalleeSideEffectsOnlyExpression`.  A receiver that this method
+    // allocated is unobservable, so it cannot stand for what it reaches, which might have existed
+    // before the call.
+    JavaExpression receiver = JavaExpression.getReceiver(node);
+    if ((receiverTree != null && isNewObjectTree(receiverTree)) || isFreshlyAllocated(receiver)) {
+      receiver = null;
+    }
+    TypeMirror callerClass = callerClass();
+    boolean receiverIsCallersOwn =
+        JavaExpression.isCallersOwnReceiver(node, callerClass, checker.getTypeUtils());
+    boolean receiverIsEnclosingInstance =
+        !receiverIsCallersOwn
+            && (receiver instanceof ThisReference || receiver instanceof SuperReference);
+    if (receiverIsEnclosingInstance) {
+      // The receiver is the `this` of an enclosing class, such as `Outer.this`.  A `ThisReference`
+      // does not record which class's `this` it is, so it would be indistinguishable from the
+      // caller's own `this`, and it cannot stand for what it reaches.
+      receiver = null;
+    }
     for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
       // The method whose `@SideEffectsOnly` annotation contains the expressions.  It is the
       // invoked method, unless the invoked method inherits the annotation.
@@ -492,28 +599,40 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // this call, because none can be determined.
           return Collections.emptyList();
         }
-        atDeclaration = normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, invokedElem);
+        if (receiverIsEnclosingInstance && atDeclaration.containsOfClass(SuperReference.class)) {
+          reportSuperOfEnclosingInstance(node, invokedElem);
+          continue;
+        }
+        atDeclaration =
+            normalizeCalleeSideEffectsOnlyExpression(
+                atDeclaration, declaringMethod, receiver, receiverIsCallersOwn, node, invokedElem);
         if (atDeclaration == null) {
-          // The error has been reported.
-          return Collections.emptyList();
+          // The error has been reported.  Continue with the other expressions, whose effects are
+          // known, so that the order of the annotation's elements does not determine which
+          // violations are reported.
+          continue;
         }
         ExpressionTree denotedTree =
-            callSiteTree(
-                atDeclaration, invokedElem, TreeUtils.getReceiverTree(node), node.getArguments());
+            callSiteTree(atDeclaration, invokedElem, receiverTree, node.getArguments());
         if (denotedTree != null && isNewObjectTree(denotedTree)) {
           // The expression denotes an object that this call site allocates, so no caller can
           // observe a modification of it.
           continue;
         }
-        // The receiver and arguments are normalized as `expressionFromTree` normalizes the
-        // caller's own expressions.  At a call of the form `super.m()`, the receiver `super`
-        // becomes `this`, which denotes the same object; every call on the callee's `this`
+        // The receiver and arguments are rewritten in the same way as `expressionFromTree`
+        // rewrites the caller's own expressions.  At a call of the form `super.m()`, the receiver
+        // `super` becomes `this`, which denotes the same object; every call on the callee's `this`
         // dispatches virtually, and so does the corresponding call on the caller's `this`.  A call
         // such as `super.pick()` that the caller writes in an argument keeps its `super`, because
-        // it dispatches directly.  (`normalizeCalleeSideEffectsOnlyExpression` has already
-        // rejected any `super` that the callee's annotation itself contains.)
+        // it dispatches directly.  A `super` that the callee's annotation itself contains remains
+        // only if the receiver is the caller's own `this` or `super`, in which case the callee's
+        // `super` is the caller's `super`; see `JavaExpression.superToThisForCallSite`.  If the
+        // receiver is the caller's own `this` or `super`, the callee's `this` becomes a
+        // `ThisReference` whose type is the caller's class, so that `canonicalize` does not mistake
+        // it for an enclosing instance.
         result.add(
-            atDeclaration.atMethodInvocation(node, JavaExpression::superToThisExceptCallReceivers));
+            atDeclaration.atMethodInvocation(
+                node, JavaExpression::superToThis, receiverIsCallersOwn ? callerClass : null));
       }
     }
     return result;
@@ -610,10 +729,22 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       // A `new` expression has no `JavaExpression` representation, but the object it creates is
       // one that no caller can refer to, which is what a null receiver denotes.
-      checkImplicitCall(
-          node,
-          iteratorMethod,
-          isNewObjectTree(iterableExpr) ? null : expressionFromTree(iterableExpr));
+      @Nullable TypeMirror callerClass = callerClass();
+      boolean receiverIsCallersOwn =
+          JavaExpression.isCallersOwnThisOrSuper(
+              iterableExpr, callerClass, checker.getTypeUtils());
+      JavaExpression receiver;
+      if (receiverIsCallersOwn && callerClass != null) {
+        // The expression might be a cast such as `(Iterable<T>) this`, which `expressionFromTree`
+        // converts to an unknown value.  It denotes the caller's `this`.  The method is still
+        // resolved from the type of `iterableExpr`, so the cast still controls method lookup.
+        receiver = new ThisReference(callerClass);
+      } else if (isNewObjectTree(iterableExpr)) {
+        receiver = null;
+      } else {
+        receiver = expressionFromTree(iterableExpr);
+      }
+      checkImplicitCallDispatching(node, iteratorMethod, receiver, receiverIsCallersOwn);
       // The receiver of `hasNext()` and `next()` is the iterator.  Only the compiler-generated
       // variable `i` refers to the iterator, and `iterator()` is assumed to return a new object, so
       // no caller can observe a modification of the iterator itself, such as advancing it.  A null
@@ -627,7 +758,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         if (iteratorElem == null) {
           checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", iteratorMethodName);
         } else {
-          checkImplicitCall(node, iteratorElem, null);
+          checkImplicitCallDispatching(node, iteratorElem, null, false);
         }
       }
     }
@@ -654,10 +785,70 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (closeMethod == null) {
         checker.reportErrorOnce(resource, "purity.unknown.sideeffectsonly", "close");
       } else {
-        checkImplicitCall(resource, closeMethod, resourceExpr);
+        checkImplicitCallDispatching(
+            resource,
+            closeMethod,
+            resourceExpr,
+            resource instanceof ExpressionTree resourceTree
+                && JavaExpression.isCallersOwnThisOrSuper(
+                    resourceTree, callerClass(), checker.getTypeUtils()));
       }
     }
     return super.visitTry(node, aVoid);
+  }
+
+  /**
+   * Calls {@link #checkImplicitCall(Tree, ExecutableElement, JavaExpression, boolean)}, or the
+   * deprecated {@link #checkImplicitCall(Tree, ExecutableElement, JavaExpression)} if {@code
+   * receiverIsCallersOwn} is false, so that a subclass that overrides the deprecated method still
+   * affects the calls that it handled.
+   *
+   * @param node the tree to report an error at
+   * @param invokedElem the implicitly invoked method or constructor, which takes no arguments
+   * @param receiver the receiver of the call, or null if the receiver is an object that no caller
+   *     can refer to
+   * @param receiverIsCallersOwn true if the receiver is the {@code this} or {@code super} of the
+   *     innermost class that encloses {@code node}
+   */
+  @SuppressWarnings("deprecation") // dispatch to a deprecated method that a subclass might override
+  private void checkImplicitCallDispatching(
+      Tree node,
+      ExecutableElement invokedElem,
+      @Nullable JavaExpression receiver,
+      boolean receiverIsCallersOwn) {
+    if (receiverIsCallersOwn) {
+      checkImplicitCall(node, invokedElem, receiver, true);
+    } else {
+      checkImplicitCall(node, invokedElem, receiver);
+    }
+  }
+
+  /**
+   * Checks a call that the compiler introduces when it desugars the source code, and records any
+   * side effect of it that is beyond what the {@link SideEffectsOnly} annotation of the method
+   * being checked permits.
+   *
+   * <p>This treats the receiver as not the {@code this} or {@code super} of the innermost class
+   * that encloses {@code node}. That is conservative: a callee's expression that contains a call
+   * such as {@code super.m()} is over-approximated by the receiver, or is reported as unknown,
+   * rather than being matched against the caller's own {@code super.m()}.
+   *
+   * <p>This scanner calls this method for an implicit call whose receiver is not the caller's own
+   * {@code this} or {@code super}; for any other implicit call, it calls {@link
+   * #checkImplicitCall(Tree, ExecutableElement, JavaExpression, boolean)}. A subclass that overrode
+   * this method should override that one instead.
+   *
+   * @param node the tree to report an error at
+   * @param invokedElem the implicitly invoked method or constructor, which takes no arguments
+   * @param receiver the receiver of the call, or null if the receiver is an object that no caller
+   *     can refer to: one that the desugaring created, or one that a {@code new} expression in the
+   *     code being checked created
+   * @deprecated use {@link #checkImplicitCall(Tree, ExecutableElement, JavaExpression, boolean)}
+   */
+  @Deprecated // 2026-12-07
+  protected void checkImplicitCall(
+      Tree node, ExecutableElement invokedElem, @Nullable JavaExpression receiver) {
+    checkImplicitCall(node, invokedElem, receiver, false);
   }
 
   /**
@@ -670,9 +861,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param receiver the receiver of the call, or null if the receiver is an object that no caller
    *     can refer to: one that the desugaring created, or one that a {@code new} expression in the
    *     code being checked created
+   * @param receiverIsCallersOwn true if the receiver is the {@code this} or {@code super} of the
+   *     innermost class that encloses {@code node}; see {@link
+   *     JavaExpression#isCallersOwnThisOrSuper}
    */
   protected void checkImplicitCall(
-      Tree node, ExecutableElement invokedElem, @Nullable JavaExpression receiver) {
+      Tree node,
+      ExecutableElement invokedElem,
+      @Nullable JavaExpression receiver,
+      boolean receiverIsCallersOwn) {
     if (modifiesNothing(invokedElem)) {
       return;
     }
@@ -689,6 +886,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return;
     }
 
+    // The receiver, for `normalizeCalleeSideEffectsOnlyExpression`, as in
+    // `calleeSideEffectedExpressions`.
+    JavaExpression normalizationReceiver = receiver;
+    boolean receiverIsEnclosingInstance =
+        !receiverIsCallersOwn
+            && (receiver instanceof ThisReference || receiver instanceof SuperReference);
+    if (receiver == null || isFreshlyAllocated(receiver) || receiverIsEnclosingInstance) {
+      // A receiver that is the `this` of an enclosing class, such as `Outer.this`, is
+      // indistinguishable from the caller's own `this`, so it cannot stand for what it reaches.
+      normalizationReceiver = null;
+    }
     for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
       // The method whose `@SideEffectsOnly` annotation contains the expressions.  It is the
       // invoked method, unless the invoked method inherits the annotation.
@@ -707,10 +915,22 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               ElementUtils.getSimpleDescription(invokedElem));
           return;
         }
-        atDeclaration = normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, invokedElem);
+        if (receiverIsEnclosingInstance && atDeclaration.containsOfClass(SuperReference.class)) {
+          reportSuperOfEnclosingInstance(node, invokedElem);
+          continue;
+        }
+        atDeclaration =
+            normalizeCalleeSideEffectsOnlyExpression(
+                atDeclaration,
+                declaringMethod,
+                normalizationReceiver,
+                receiver != null && receiverIsCallersOwn,
+                node,
+                invokedElem);
         if (atDeclaration == null) {
-          // The error has been reported.
-          return;
+          // The error has been reported.  Continue with the other expressions, as in
+          // `calleeSideEffectedExpressions`.
+          continue;
         }
         JavaExpression atCallSite;
         if (receiver == null) {
@@ -728,7 +948,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                 node,
                 "purity.unknown.sideeffectsonly",
                 ElementUtils.getSimpleDescription(invokedElem));
-            return;
+            continue;
           }
           // The expression mentions no `this`, so viewpoint adaptation would not change it.
           atCallSite = atDeclaration;
@@ -855,10 +1075,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             ElementUtils.getSimpleDescription(constructorElt));
         return Collections.emptyList();
       }
-      atDeclaration = normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, constructorElt);
+      atDeclaration =
+          normalizeCalleeSideEffectsOnlyExpression(
+              atDeclaration, constructorElt, null, false, node, constructorElt);
       if (atDeclaration == null) {
-        // The error has been reported.
-        return Collections.emptyList();
+        // The error has been reported.  Continue with the other expressions, as in
+        // `calleeSideEffectedExpressions`.
+        continue;
       }
       if (atDeclaration instanceof ThisReference) {
         // The expression is the object under construction, which no caller can refer to, so
@@ -874,7 +1097,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             node,
             "purity.unknown.sideeffectsonly",
             ElementUtils.getSimpleDescription(constructorElt));
-        return Collections.emptyList();
+        continue;
       }
       // The receiver is null because the code above has already handled every expression that
       // mentions the constructor's `this`.
@@ -947,8 +1170,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>If the object escapes -- if the method stores it into pre-existing state -- then that store
    * is itself a side effect, which is reported unless the annotation covers it. If it is covered,
-   * then so is every modification of the object, because the object is then reached through a
-   * listed expression.
+   * then so is every modification of the object, because a listed expression then {@linkplain
+   * JavaExpression reaches} the object.
    *
    * <p>A {@code new} expression for an object, rather than for an array, has no {@link
    * JavaExpression} representation; see {@link #isNewObjectTree}.
@@ -993,23 +1216,20 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns true if the given expression is listed in the {@link SideEffectsOnly} annotation of the
-   * method being checked or is reached through one of the listed expressions.
+   * method being checked or is {@linkplain JavaExpression#isDefinitelyReachedThrough definitely
+   * reached through} the listed expressions.
    *
-   * <p>A static field is not reached through any expression other than its declaring class, even if
-   * it is written as {@code p.staticField}: it is not part of any object.
+   * <p>A static field is not {@linkplain JavaExpression#isDefinitelyReachedThrough definitely
+   * reached through} any expression other than its declaring class, even if it is written as {@code
+   * p.staticField}: it is not part of any object.
    *
    * @param expr the expression to look for
    * @return true if the given expression is covered by the {@link SideEffectsOnly} annotation
    */
   protected boolean isCoveredByAnnotation(JavaExpression expr) {
-    JavaExpression canonicalExpr =
-        canonicalize(expr, thisType, checker.getTypeFactory(), representatives);
-    for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
-      if (canonicalExpr.containsAsReceiver(checker.getTypeFactory(), seOnlyExpression)) {
-        return true;
-      }
-    }
-    return false;
+    return canonicalize(expr, thisType, checker.getTypeFactory(), representatives)
+        .isDefinitelyReachedThrough(
+            checker.getTypeFactory(), sideEffectsOnlyExpressionsFromAnnotation);
   }
 
   /**
@@ -1020,8 +1240,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *   <li>The receiver of every access to a static field becomes the class that declares the field.
    *       A static field can be written in several ways, such as {@code global}, {@code
    *       Node.global}, and {@code p.global}, all of which denote the same location. After this
-   *       rewriting, they are syntactically equal, and {@code p.global} is no longer reached
-   *       through {@code p}.
+   *       rewriting, they are syntactically equal, and {@code p.global} is no longer {@linkplain
+   *       JavaExpression#isDefinitelyReachedThrough definitely reached through} {@code p}.
    *   <li>The method of every call that dispatches virtually becomes the method that {@link
    *       #dispatchRepresentative} returns for the call's receiver. A callee's {@link
    *       SideEffectsOnly} annotation names the methods of the callee's class, and the caller's
@@ -1034,9 +1254,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>A call whose receiver is {@code super} does not dispatch virtually, so the result retains
    * the method of such a call. The result also retains a method if the method that represents it is
-   * not equally side-effect-free: {@link JavaExpression#containsAsReceiver} treats the result of a
-   * call to a side-effect-free method as reached through its receiver, and the rewriting must not
-   * change that.
+   * not equally side-effect-free: {@link JavaExpression#isDefinitelyReachedThrough} treats the
+   * result of a call to a side-effect-free method as definitely reached through its receiver, and
+   * the rewriting must not change that.
    *
    * @param expr an expression
    * @param thisType the type of the object that {@code this} denotes in {@code expr}. It can be a
@@ -1104,8 +1324,50 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                     != isSideEffectFree(atypeFactory, method)) {
               return converted;
             }
-            return new MethodCall(
-                converted.getType(), representative, receiver, converted.getArguments());
+            // The representative might have a more specific (covariant) return type.  An enclosing
+            // call is canonicalized according to the type of its receiver, so use the return type
+            // of the representative.
+            TypeMirror returnType = converted.getType();
+            if (receiverType.getKind() == TypeKind.DECLARED) {
+              returnType =
+                  ((ExecutableType) types.asMemberOf((DeclaredType) receiverType, representative))
+                      .getReturnType();
+            }
+            return new MethodCall(returnType, representative, receiver, converted.getArguments());
+          }
+        };
+    return converter.convert(expr);
+  }
+
+  /**
+   * Returns {@code expr}, with each {@link ThisReference} whose type is {@code declaringClass}
+   * replaced by a {@link ThisReference} whose type is {@code thisType}.
+   *
+   * <p>In an expression written in {@code declaringClass}, a {@link ThisReference} whose type is
+   * {@code declaringClass} denotes {@code this}, never an enclosing instance. When {@code this} is
+   * known to be an instance of {@code thisType}, this rewriting lets {@link #canonicalize} use
+   * {@code thisType} for it, even if {@code declaringClass} encloses {@code thisType}.
+   *
+   * @param expr an expression written in {@code declaringClass}
+   * @param declaringClass the class in which {@code expr} is written
+   * @param thisType the type of the object that {@code this} denotes in {@code expr}; a subtype of
+   *     {@code declaringClass}
+   * @return {@code expr}, with each {@link ThisReference} that denotes {@code this} given type
+   *     {@code thisType}
+   */
+  /*package-private*/ static JavaExpression thisAsInstanceOf(
+      JavaExpression expr, TypeElement declaringClass, TypeMirror thisType) {
+    if (!expr.containsOfClass(ThisReference.class)) {
+      return expr;
+    }
+    JavaExpressionConverter converter =
+        new JavaExpressionConverter() {
+          @Override
+          protected JavaExpression visitThisReference(ThisReference thisExpr, Void unused) {
+            if (declaringClass.equals(TypesUtils.getTypeElement(thisExpr.getType()))) {
+              return new ThisReference(thisType);
+            }
+            return thisExpr;
           }
         };
     return converter.convert(expr);
@@ -1135,7 +1397,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the method that represents {@code method} in a call whose receiver is an instance of
-   * {@code receiverClass}.
+   * {@code receiverClass}. On every such receiver, a call of {@code method} and a call of its
+   * representative run the same implementation, and so do calls of two methods that have the same
+   * representative.
    *
    * <p>The representative is the method that implements {@code method} in {@code receiverClass}:
    * one that {@code receiverClass} declares or inherits and that overrides {@code method}, or
@@ -1240,8 +1504,47 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if {@code method} is side-effect-free, as {@link MethodCall#containsAsReceiver}
-   * determines it.
+   * Returns {@code expr}, with the receiver {@code super} of each call {@code super.m(...)}
+   * replaced by {@code this} if {@code thisClass} is final and {@code this.m(...)} invokes the same
+   * method {@code m}. In that case, every instance of {@code thisClass} is an instance of exactly
+   * {@code thisClass}, so the two calls are the same. {@link MethodCall#equals} does not make them
+   * equal, because it does not know the class of {@code this}.
+   *
+   * @param expr an expression in which {@code this} is an instance of {@code thisClass}
+   * @param thisClass the class of {@code this}
+   * @param atypeFactory the type factory
+   * @return {@code expr}, with {@code super} replaced by {@code this} as the receiver of each call
+   *     that invokes the same method either way
+   */
+  /*package-private*/ static JavaExpression superCallsToThisInFinalClass(
+      JavaExpression expr, TypeElement thisClass, AnnotatedTypeFactory atypeFactory) {
+    if (!thisClass.getModifiers().contains(Modifier.FINAL)
+        || !expr.containsOfClass(SuperReference.class)) {
+      return expr;
+    }
+    JavaExpressionConverter converter =
+        new JavaExpressionConverter() {
+          @Override
+          protected JavaExpression visitMethodCall(MethodCall methodCallExpr, Void unused) {
+            MethodCall converted = (MethodCall) super.visitMethodCall(methodCallExpr, unused);
+            ExecutableElement method = converted.getElement();
+            if (converted.getReceiver() instanceof SuperReference
+                && dispatchRepresentative(method, thisClass, atypeFactory).equals(method)) {
+              return new MethodCall(
+                  converted.getType(),
+                  method,
+                  new ThisReference(thisClass.asType()),
+                  converted.getArguments());
+            }
+            return converted;
+          }
+        };
+    return converter.convert(expr);
+  }
+
+  /**
+   * Returns true if {@code method} is side-effect-free, as {@link
+   * MethodCall#isDefinitelyReachedThrough} determines it.
    *
    * @param atypeFactory the type factory
    * @param method a method
