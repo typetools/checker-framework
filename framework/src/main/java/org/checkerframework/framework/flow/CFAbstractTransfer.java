@@ -3493,7 +3493,8 @@ public abstract class CFAbstractTransfer<
    * target before the right-hand side, so in that case the assignment stores into a location that
    * the target no longer denotes after the assignment. The write itself might also change the
    * receiver or index of the target, as in {@code p.next.next = v} if {@code p.next} might be
-   * {@code p} (see {@link #ownWriteMayRelocateTarget}).
+   * {@code p} (see {@link #ownWriteMayRelocateTarget}). So might evaluating a later part of the
+   * target, as {@code reset()} might change {@code this.a} in {@code this.a[reset().ZERO] = v}.
    *
    * <p>The right-hand side is the one written in source code (see {@code sourceRhsTree}). For a
    * {@code +=} string concatenation, it also includes the string conversions, which might call
@@ -3532,6 +3533,14 @@ public abstract class CFAbstractTransfer<
       return false;
     }
     WrittenLocations written = new WrittenLocations();
+    // Java evaluates the parts of the target from left to right, so a later part of the target
+    // might change an earlier one, as `reset()` might change `this.a` in `this.a[reset().ZERO] =
+    // v`, where `ZERO` is a static field.  Scanning the whole target also includes writes that
+    // precede all its reads, which is conservative.
+    Tree lhsTree = lhs.getTree();
+    if (lhsTree != null) {
+      written.scan(lhsTree, null);
+    }
     Tree rhsTree = sourceRhsTree(assignment);
     if (rhsTree != null) {
       written.scan(rhsTree, null);

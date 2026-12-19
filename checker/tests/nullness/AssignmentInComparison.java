@@ -231,6 +231,28 @@ public class AssignmentInComparison {
     global.next.toString();
   }
 
+  @Nullable Object[] elements = new Object[1];
+
+  static final int ZERO = 0;
+
+  AssignmentInComparison replaceElements() {
+    elements = new Object[1];
+    return this;
+  }
+
+  // Java evaluates `this.elements` before the index, which replaces `this.elements`, so the
+  // assignment stores into the old array.
+  void targetIndexReplacesArray() {
+    this.elements[replaceElements().ZERO] = "value";
+    // :: error: [dereference.of.nullable]
+    this.elements[ZERO].toString();
+  }
+
+  void targetIndexDoesNotReplaceArray() {
+    this.elements[AssignmentInComparison.ZERO] = "value";
+    this.elements[ZERO].toString();
+  }
+
   static class Cell {
     @Nullable Cell next;
 
