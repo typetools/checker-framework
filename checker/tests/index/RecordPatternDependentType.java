@@ -12,6 +12,7 @@
 
 import org.checkerframework.checker.index.qual.IndexFor;
 import org.checkerframework.checker.index.qual.LTLengthOf;
+import org.checkerframework.checker.index.qual.NonNegative;
 
 public class RecordPatternDependentType {
 
@@ -64,7 +65,7 @@ public class RecordPatternDependentType {
       @LTLengthOf(
               value = {"this.arr", "RecordPatternDependentType.STATIC"},
               offset = {"0", "-1"})
-          int i) {}
+          @NonNegative int i) {}
 
   TwoArrays getTwoArrays() {
     throw new Error();
@@ -76,6 +77,16 @@ public class RecordPatternDependentType {
     if (getTwoArrays() instanceof TwoArrays(var a, var i)) {
       // :: error: [array.access.unsafe.high]
       return STATIC[i];
+    }
+    return 0;
+  }
+
+  int unstableReceiverThisField() {
+    // getTwoArrays() is not deterministic, so the type of `i` must not mention "this.arr", which
+    // here would refer to the field of RecordPatternDependentType.
+    if (getTwoArrays() instanceof TwoArrays(var a, var i)) {
+      // :: error: [array.access.unsafe.high]
+      return this.arr[i];
     }
     return 0;
   }

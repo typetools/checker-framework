@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -436,14 +437,26 @@ public class DependentTypesHelper {
     // removing a sequence from @LTLengthOf leaves its offsets misaligned.  Therefore, if any
     // expression would be removed, use the top qualifier of the annotation's hierarchy instead.
     QualifierHierarchy qualHierarchy = factory.getQualifierHierarchy();
+    // The names of the top qualifiers that replaced annotations in `declaredType`.  A top
+    // qualifier usually has no expression elements, so `viewpointAdaptedCopier` would not copy it.
+    Set<String> topNames = new HashSet<>();
     this.annotatedTypeReplacer.visit(
         declaredType,
         anno -> {
           dropped[0] = false;
           AnnotationMirror result = convertAnnotationMirror(stringToJavaExpr, anno);
-          return dropped[0] ? qualHierarchy.getTopAnnotation(anno) : result;
+          if (dropped[0]) {
+            AnnotationMirror top = qualHierarchy.getTopAnnotation(anno);
+            topNames.add(AnnotationUtils.annotationName(top));
+            return top;
+          }
+          return result;
         });
-    this.viewpointAdaptedCopier.visit(declaredType, type);
+    if (topNames.isEmpty()) {
+      this.viewpointAdaptedCopier.visit(declaredType, type);
+    } else {
+      new ViewpointAdaptedCopier(topNames).visit(declaredType, type);
+    }
   }
 
   /**
@@ -1409,8 +1422,27 @@ public class DependentTypesHelper {
    */
   protected final class ViewpointAdaptedCopier extends DoubleAnnotatedTypeScanner<Void> {
 
+    /**
+     * The names of annotations, other than those with expression elements, that might have been
+     * changed and so are copied.
+     */
+    private final Set<String> additionalAnnotationNames;
+
     /** Creates a ViewpointAdaptedCopier. */
-    private ViewpointAdaptedCopier() {}
+    private ViewpointAdaptedCopier() {
+      this(Collections.emptySet());
+    }
+
+    /**
+     * Creates a ViewpointAdaptedCopier that also copies annotations with the given names, such as
+     * top qualifiers that replaced annotations with expression elements.
+     *
+     * @param additionalAnnotationNames the names of annotations, other than those with expression
+     *     elements, that might have been changed and so are copied
+     */
+    private ViewpointAdaptedCopier(Set<String> additionalAnnotationNames) {
+      this.additionalAnnotationNames = additionalAnnotationNames;
+    }
 
     @Override
     protected Void scan(AnnotatedTypeMirror from, AnnotatedTypeMirror to) {
@@ -1422,6 +1454,12 @@ public class DependentTypesHelper {
         AnnotationMirror anno = from.getPrimaryAnnotation(vpa);
         if (anno != null) {
           // Only replace annotations that might have been changed.
+          replacements.add(anno);
+        }
+      }
+      for (String name : additionalAnnotationNames) {
+        AnnotationMirror anno = from.getPrimaryAnnotation(name);
+        if (anno != null) {
           replacements.add(anno);
         }
       }
