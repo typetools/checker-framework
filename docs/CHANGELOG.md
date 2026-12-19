@@ -11,6 +11,14 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+`AbstractValue.leastUpperBound()` may return `this` or the argument rather
+than a fresh object.  Do not side-effect the result.
+
+New method `CFAbstractValue.isLeastUpperBoundWithItself()`.  If it returns true
+(the default), `leastUpperBound()` of two equal values returns the receiver
+without calling `upperBound()`.  Override it if your `upperBound()` can return
+a value different from two equal operands.
+
 New method `TreeUtils.isVariableTypeInferred()` returns true if a
 variable's type is not written in source code.  On JDK 22 and later,
 `AnnotatedTypeMirror.getExplicitAnnotations()` can return annotations that are
