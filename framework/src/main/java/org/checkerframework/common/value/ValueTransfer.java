@@ -1702,10 +1702,10 @@ public class ValueTransfer extends CFTransfer {
    * = 16777217, to = 16777219)}, {@code f} has that range but might be 16777216f, and so might
    * {@code (int) f}. Likewise, after {@code double d = l;}, the range of {@code d} might contain an
    * integer that a {@code double} cannot represent exactly. The check uses the precision of the
-   * type of the expression: a conversion of a {@code float} to {@code double}, as in {@code double d
-   * = (float) i;}, rounds the annotation of the {@code float}, so the annotation of a {@code double}
-   * is not stale with respect to the precision of {@code float}. The check does not apply to a
-   * floating-point literal, whose annotation describes its run-time value: {@code (double)
+   * type of the expression: a conversion of a {@code float} to {@code double}, as in {@code double
+   * d = (float) i;}, rounds the annotation of the {@code float}, so the annotation of a {@code
+   * double} is not stale with respect to the precision of {@code float}. The check does not apply
+   * to a floating-point literal, whose annotation describes its run-time value: {@code (double)
    * 20_000_000f} does not round. Nor does it apply to a {@link
    * org.checkerframework.common.value.qual.DoubleVal} annotation of a {@code double}, nor to one of
    * a {@code float} whose integral values a {@code float} can represent exactly, because such an
@@ -1828,9 +1828,9 @@ public class ValueTransfer extends CFTransfer {
 
   /**
    * Returns true if the given floating-point type can represent the given integer exactly. That is
-   * the case if the integer, divided by its greatest power-of-two factor, has a magnitude of at most
-   * the number of bits in the significand of the type, including the implicit leading bit: 24 for
-   * {@code float} and 53 for {@code double}.
+   * the case if the integer, divided by its greatest power-of-two factor, has a magnitude of at
+   * most the number of bits in the significand of the type, including the implicit leading bit: 24
+   * for {@code float} and 53 for {@code double}.
    *
    * @param value an integer
    * @param kind {@link TypeKind#FLOAT} or {@link TypeKind#DOUBLE}
