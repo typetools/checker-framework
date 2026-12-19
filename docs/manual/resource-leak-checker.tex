@@ -877,11 +877,17 @@ The loop is allowed to skip null elements.
 
 The loop must run to completion. If the loop may exit early, such as via
 \<break>, \<return>, or an exception, then it is not a disposal loop.
-A disposal loop must not assign to the variable that holds the collection,
-nor to its loop variable.
+A disposal loop must not assign to the variable that holds the collection.
 % (otherwise, the methods called on the loop variable
 % might be called on some other object rather than on the collection's element).
-Its body must not insert into or replace elements of the collection.
+If the body assigns to the loop variable, only the methods called on the
+collection's element count, not those called on another object.
+%
+The body must not call a method that might change the collection:
+if the collection or an alias of it is passed to a method, the method must be
+As an
+exception, a call that inserts the literal \<null>, such as
+\<sockets.add(null)>, is permitted.
 The body must not call
 a method whose \<@CreatesMustCallFor> target is the collection, such as
 \<refill(list)> where \<refill> is annotated with \<@CreatesMustCallFor("\#1")>.
@@ -962,9 +968,14 @@ By default, the inserted element is the method's last parameter, as in
 parameter names it with \<element>.  For example,
 \<BlockingQueue.offer(E, long, TimeUnit)> is annotated with
 \<@CreatesCollectionObligation(element = "\#1")>.
+A call to a \<@CreatesMustCallFor> method whose target is an owning resource
+collection has the same effect on the target, as the method might insert a resource
+into the collection.
 
 The default type of a resource collection parameter is
-\<@NotOwningCollection>.
+\<@NotOwningCollection>, unless the parameter inherits a qualifier from an
+overridden method
+(Section~\ref{resource-leak-collections-ownership-transfer-method-calls}).
 
 \begin{Verbatim}
 void m(Iterable<Socket> sockets) {
@@ -1001,9 +1012,12 @@ right-hand side is an owning resource collection field, as in
 
 \subsubsectionAndLabel{Ownership transfer through method calls}{resource-leak-collections-ownership-transfer-method-calls}
 
-The type of an unannotated resource collection parameter defaults to
-, so by the usual subtyping rules, the parameter accepts
-both owning and non-owning collection references.
+A parameter or return type of an overriding method that has no written
+collection ownership qualifier inherits the qualifier of the overridden
+method.  For example, if a method overrides
+\<accept(@OwningCollection List<Socket> sockets)>, its unannotated parameter is
+\<@OwningCollection>.  The defaults described in this section apply only to a
+type that has neither a written nor an inherited qualifier.
 
 If an \<@OwningCollection> reference is passed to a \<@NotOwningCollection>
 parameter (including an unannotated parameter, since
@@ -1021,8 +1035,12 @@ returns normally.  If the method throws an exception, the caller keeps the
 obligation, so the caller must dispose of the collection on that exceptional
 path (as for an \<@Owning> parameter;
 see Section~\ref{resource-leak-owning-parameters-and-exceptions}).
+The method might have inserted elements before it threw the exception, so the
+caller has the obligation on that path even if the collection had no
+obligation before the call.
 
-Resource collection return types default to \<@OwningCollection>. Returning a
+Resource collection return types without a written or inherited qualifier
+default to \<@OwningCollection>. Returning a
 resource collection from a method with that return type discharges the method's
 responsibility for the collection's obligation:  the obligation and ownership
 are both transferred to the method invocation expression at the call site.
@@ -1041,6 +1059,14 @@ List<Socket> returnSocketList() throws IOException {
 Writing \<@NotOwningCollection> on the return type overrides this default. In
 this case, ownership and obligation are not transferred to the call site, and
 the method must fulfill or pass on the obligation before it returns.
+
+The collection ownership qualifier of a return type is independent of
+\<@NotOwning>, just as \<@OwningCollection> on a parameter is independent of
+\<@Owning>.  \<@NotOwning> on a return type concerns only the obligations of
+the returned collection itself, such as a collection class whose own
+\<@MustCall> type is non-empty.  For example, a method whose return type is
+\<@NotOwning @OwningCollection List<Socket>> transfers the obligations of the
+elements to the call site.
 
 \subsectionAndLabel{Resource collection fields}{resource-leak-collections-fields}
 
@@ -1094,7 +1120,7 @@ As a result, each client of the \<Aggregator> class is responsible for calling \
 
 If a resource collection field is final, the checker doesn't have to verify assignments to it. If it is not final, the checker verifies assignments to it as follows:
 \begin{itemize}
-  \item The checker analyzes the field's initializer and the initializer blocks starting with the field unassigned (\<@OwningCollectionBottom>), and it analyzes each constructor starting with the field in the resulting state.  An exception is a constructor that begins with a call \<this(...)> to another constructor of the same class; Java does not run the field initializers and initializer blocks for such a constructor, and the checker analyzes the rest of it starting with the field in the state that the called constructor leaves.  Therefore, the first assignment to the field is permitted, whether it is in the field's initializer, an initializer block, or a constructor.
+  \item The checker analyzes the field's initializer and the initializer blocks starting with the field unassigned (\<@OwningCollectionBottom>), and it analyzes each constructor starting with the field in the resulting state.  An exception is a constructor that begins with a call \<this(...)> to another constructor of the same class; Java does not run the field initializers and initializer blocks for such a constructor, and the field is \<@OwningCollection> after the call, because the called constructor might already have added elements to it.  Therefore, the first assignment to the field is permitted, whether it is in the field's initializer, an initializer block, or a constructor that does not begin with \<this(...)>.
   \item A field inherited from a superclass is \<@OwningCollection> at the beginning of a constructor, because the superclass constructor might already have added elements to it. At the beginning of a method that is not a constructor, the field is \<@OwningCollection>.
   \item Any later assignment is permitted only if the field has no obligation immediately before the assignment:  that is, the field is \<@OwningCollectionWithoutObligation>, as after a call to the method annotated with \<@CollectionFieldDestructor>, or the field is still unassigned (\<@OwningCollectionBottom>).  A self-assignment, such as \<this.items = this.items>, does not overwrite the collection, so it is always permitted.
   \item Outside constructors and initializers, a method that assigns a collection with an obligation to the field must be annotated with \<@CreatesMustCallFor("this")>.
