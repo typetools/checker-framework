@@ -28,6 +28,12 @@ public class FreshArrayElementAssignment {
     (new @Nullable Object[][] {row})[0][0].toString();
   }
 
+  // The fresh array supplies only the index, so the assignment writes the element `matrix[0][0]`.
+  void elementOfExistingArrayWithFreshArrayInIndex(@Nullable Object[][] matrix) {
+    matrix[(new int[0]).length][0] = "";
+    matrix[(new int[0]).length][0].toString();
+  }
+
   static class Holder {
     @Nullable Object[] row = new @Nullable Object[1];
   }

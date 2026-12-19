@@ -1445,8 +1445,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * as in {@code (new int[][] {new int[1]})[0]}, or that an initializer might obtain from a method
    * call, as in {@code (new int[][] {make()})[0]}. It is not the case for a row of a fresh array
    * that an initializer selects from existing arrays, as in {@code (new int[][] {row})[0]}, which
-   * denotes {@code row} at each evaluation. This method is conservative: it returns true for any
-   * other expression that contains an array creation, such as {@code id(new int[1])}.
+   * denotes {@code row} at each evaluation. Nor is it the case for a row of an array that does not
+   * itself denote a different array at each evaluation, as in {@code matrix[(new int[0]).length]},
+   * whose array creation supplies only the index. This method is conservative: it returns true for
+   * any other expression that contains an array creation, such as {@code id(new int[1])}.
    *
    * @param array the array of an array access
    * @return true if {@code array} might denote a different array at each evaluation
@@ -1455,21 +1457,27 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     if (!array.containsOfClass(ArrayCreation.class)) {
       return false;
     }
-    if (array instanceof ArrayAccess rowAccess
-        && rowAccess.getArray() instanceof ArrayCreation outer
-        && outer.getDimensions().isEmpty()
-        && !rowAccess.getIndex().containsOfClass(ArrayCreation.class)) {
-      // The row is one of the initializers, each of which a later evaluation of `array` evaluates
-      // again.  An initializer denotes the same array at each evaluation unless it contains an
-      // array creation or a method call, which might return a fresh array, as `make()` might in
-      // `(new int[][] {make()})[0]`.
-      for (JavaExpression initializer : outer.getInitializers()) {
-        if (initializer.containsOfClass(ArrayCreation.class)
-            || initializer.containsOfClass(MethodCall.class)) {
+    if (array instanceof ArrayAccess rowAccess) {
+      if (rowAccess.getArray() instanceof ArrayCreation outer) {
+        if (!outer.getDimensions().isEmpty()
+            || rowAccess.getIndex().containsOfClass(ArrayCreation.class)) {
           return true;
         }
+        // The row is one of the initializers, each of which a later evaluation of `array`
+        // evaluates again.  An initializer denotes the same array at each evaluation unless it
+        // contains an array creation or a method call, which might return a fresh array, as
+        // `make()` might in `(new int[][] {make()})[0]`.
+        for (JavaExpression initializer : outer.getInitializers()) {
+          if (initializer.containsOfClass(ArrayCreation.class)
+              || initializer.containsOfClass(MethodCall.class)) {
+            return true;
+          }
+        }
+        return outer.getInitializers().isEmpty();
       }
-      return outer.getInitializers().isEmpty();
+      // The row is an existing row of the array that `rowAccess.getArray()` denotes, whatever the
+      // index is, so it denotes a different array at each evaluation only if that array does.
+      return mayDenoteDifferentArrays(rowAccess.getArray());
     }
     return true;
   }
