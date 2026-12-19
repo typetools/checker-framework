@@ -1092,7 +1092,8 @@ public final class TypesUtils {
    * object that has a type has every erased bound of it, whereas the erasure of a type is the
    * erasure of only its first bound. For example, if {@code T extends Runnable & Number}, no object
    * is both a {@code T} and a {@code Thread}, because {@code Thread} is not a {@code Number},
-   * though {@code Thread} is a {@code Runnable}. Two types that have the same erasure can alias.
+   * though {@code Thread} is a {@code Runnable}. Two reference types that have the same erasure can
+   * alias. A primitive type cannot alias any type, because a primitive value is not an object.
    *
    * <p>However, this method does not reject two types merely because a class bound of one cannot be
    * cast to an interface bound of the other (as when the class is final or sealed and cannot
@@ -1141,6 +1142,11 @@ public final class TypesUtils {
    */
   public static boolean canAlias(
       TypeMirror a, TypeMirror b, com.sun.tools.javac.code.Types javacTypes) {
+    // A primitive value is not an object.  Do not let a boxing or unboxing conversion, which
+    // `isCastable` permits, make a primitive type seem to alias a boxed type.
+    if (a.getKind().isPrimitive() || b.getKind().isPrimitive()) {
+      return false;
+    }
     if (a.getKind() == TypeKind.WILDCARD) {
       // Do not use javac's erasure of the wildcard: for a wildcard without an extends bound, it is
       // the erasure of the upper bound of the wildcard's `bound` field, which might be a type

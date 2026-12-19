@@ -117,6 +117,23 @@ public class TypesUtilsCanAliasTest {
   }
 
   /**
+   * A primitive type cannot alias any type, even its boxed type or a type that it can be cast to,
+   * because a primitive value is not an object.
+   */
+  @Test
+  public void primitiveTypes() {
+    TypeMirror intType = types.getPrimitiveType(TypeKind.INT);
+    assertCanAlias(false, intType, intType);
+    assertCanAlias(false, intType, type("java.lang.Integer"));
+    assertCanAlias(false, intType, type("java.lang.Byte"));
+    assertCanAlias(false, intType, type("java.lang.Object"));
+    // An array of a primitive type is an object.
+    TypeMirror intArray = types.getArrayType(intType);
+    assertCanAlias(true, intArray, intArray);
+    assertCanAlias(true, intArray, type("java.lang.Object"));
+  }
+
+  /**
    * A union type can alias a type that can be cast to every erased bound of the alternatives' least
    * upper bound, even if that type is unrelated to every alternative, because an element of an
    * array of the union type can be an object of a sibling class of the alternatives.
