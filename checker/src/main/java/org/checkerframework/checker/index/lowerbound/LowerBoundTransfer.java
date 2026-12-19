@@ -266,8 +266,8 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
       TransferResult<CFValue, CFStore> result,
       Node firstNode,
       Node secondNode,
-      CFValue firstValue,
-      CFValue secondValue,
+      @Nullable CFValue firstValue,
+      @Nullable CFValue secondValue,
       boolean notEqualTo) {
     result =
         super.strengthenAnnotationOfEqualTo(
