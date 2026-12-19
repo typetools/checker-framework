@@ -166,4 +166,19 @@ public class IntersectionTargetEveryBound {
     Object p1 = (NullableP & NonNullP) () -> null;
     Object p2 = (NullableP & NonNullP) () -> "";
   }
+
+  interface IntGetA {
+    int get();
+  }
+
+  interface IntGetB {
+    int get();
+  }
+
+  // The method reference is checked against `IntGetA.get` and `IntGetB.get`, but its receiver does
+  // not depend on the method, so the error about its receiver is reported once.
+  void boundReceiver(@Nullable String s) {
+    // :: error: [methodref.receiver.bound]
+    Object o = (IntGetA & IntGetB) s::length;
+  }
 }

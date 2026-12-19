@@ -820,7 +820,10 @@ public class OverrideChecker {
 
     boolean success = visitor.typeHierarchy.isSubtype(receiverArg, receiverDecl);
     if (!success) {
-      visitor.checker.reportError(
+      // A method reference is checked once for each method through which a call can run it (see
+      // `BaseTypeVisitor.checkMethodReferenceAsOverride`).  This check does not depend on that
+      // method, so report the error once.
+      visitor.checker.reportErrorOnce(
           overriderTree,
           "methodref.receiver.bound",
           receiverArg,

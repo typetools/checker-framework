@@ -177,4 +177,25 @@ public class IntersectionCastLambdaContract {
               }
             };
   }
+
+  interface Box<E extends @Nullable Object> {}
+
+  interface SubBox<E extends @Nullable Object> extends Box<E> {}
+
+  interface WideBox<T extends @Nullable Object> {
+    Box<T> apply(T x);
+  }
+
+  interface NarrowBox<T extends @Nullable Object> {
+    SubBox<T> apply(@Nullable T x);
+  }
+
+  interface BothBox<T extends @Nullable Object> extends WideBox<T>, NarrowBox<T> {}
+
+  // A bound has one ground type, whichever of its methods the lambda is checked against.  The
+  // ground type of `BothBox<? super String>` is `BothBox<String>`, so the lambda must return a
+  // `Box<String>` through `WideBox.apply` and a `SubBox<String>` through `NarrowBox.apply`.
+  void oneGroundTypePerBound(SubBox<String> result) {
+    Object o = (Serializable & BothBox<? super String>) (@Nullable String x) -> result;
+  }
 }

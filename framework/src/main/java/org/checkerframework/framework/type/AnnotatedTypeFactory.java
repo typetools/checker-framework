@@ -5422,8 +5422,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * <p>The ground type argument for a wildcard type argument of a bound is determined as for the
    * bound that {@link #getFnInterfaceFromTree} uses: for an explicitly typed lambda, from the
-   * declared types of the lambda's parameters and the parameter types of {@code method} (JLS
-   * 18.5.3).
+   * declared types of the lambda's parameters and the parameter types of a method of the bound
+   * (JLS 18.5.3). That method is the first method in {@link #methodsThatRun} that the bound
+   * declares or inherits, which is the functional interface method if the bound declares or
+   * inherits it. So a bound has the same ground type for every method that it declares or
+   * inherits, and that ground type is the one that {@link #getFnInterfaceFromTree} uses for the
+   * bound that declares or inherits the functional interface method.
    *
    * @param tree a lambda or a method reference
    * @param method a method that a call can run {@code tree} through, such as a method of a bound of
@@ -5434,6 +5438,24 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   public @Nullable List<FnInterfaceAndType> getFnInterfacesOfIntersectionBounds(
       Tree tree, ExecutableElement method) {
+    return getFnInterfacesOfIntersectionBounds(
+        tree, method, methodsThatRun(tree, TreeUtils.findFunction(tree, processingEnv)));
+  }
+
+  /**
+   * Like {@link #getFnInterfacesOfIntersectionBounds(Tree, ExecutableElement)}, but given the
+   * methods through which a call can run {@code tree}.
+   *
+   * @param tree a lambda or a method reference
+   * @param method a method that a call can run {@code tree} through
+   * @param runningMethods the methods through which a call can run {@code tree}, as {@link
+   *     #methodsThatRun} returns them
+   * @return the ground type of each bound of the intersection target of {@code tree} that declares
+   *     or inherits {@code method}, and the type of {@code method} as a member of that ground type;
+   *     or null if the target of {@code tree} is not an intersection type
+   */
+  private @Nullable List<FnInterfaceAndType> getFnInterfacesOfIntersectionBounds(
+      Tree tree, ExecutableElement method, List<ExecutableElement> runningMethods) {
     AnnotatedIntersectionType target = intersectionTargetType(tree);
     if (target == null) {
       return null;
@@ -5443,15 +5465,26 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         TreeUtils.isExplicitlyTypeLambda(tree) ? (LambdaExpressionTree) tree : null;
     List<FnInterfaceAndType> result = new ArrayList<>();
     for (AnnotatedTypeMirror bound : target.getBounds()) {
-      if (bound.getKind() == TypeKind.DECLARED
-          && types.isSubtype(types.erasure(bound.getUnderlyingType()), erasedOwner)) {
+      TypeMirror erasedBound = types.erasure(bound.getUnderlyingType());
+      if (bound.getKind() == TypeKind.DECLARED && types.isSubtype(erasedBound, erasedOwner)) {
         AnnotatedDeclaredType declaredBound = (AnnotatedDeclaredType) bound;
+        // Ground the bound with the same method, whichever of its methods `method` is, so that all
+        // of them are members of the same ground type.
+        ExecutableElement groundingMethod = method;
+        if (explicitlyTypedLambda != null) {
+          for (ExecutableElement m : runningMethods) {
+            if (types.isSubtype(erasedBound, types.erasure(m.getEnclosingElement().asType()))) {
+              groundingMethod = m;
+              break;
+            }
+          }
+        }
         AnnotatedDeclaredType groundBound =
             makeGroundTargetType(
                 declaredBound,
                 groundTargetJavaType(tree, declaredBound.getUnderlyingType()),
                 explicitlyTypedLambda,
-                method);
+                groundingMethod);
         AnnotatedExecutableType functionType =
             AnnotatedTypes.asMemberOf(types, this, groundBound, method);
         if (result.stream().noneMatch(b -> b.functionType().equals(functionType))) {
@@ -5549,7 +5582,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       List<ExecutableElement> methodOverriders =
           overriders.getOrDefault(method, Collections.emptyList());
       if (intersectionTarget) {
-        List<FnInterfaceAndType> bounds = getFnInterfacesOfIntersectionBounds(tree, method);
+        List<FnInterfaceAndType> bounds =
+            getFnInterfacesOfIntersectionBounds(tree, method, methods);
         if (bounds != null) {
           // The first bound that declares or inherits `functionalMethod` gives the function type
           // of `tree`.  Another bound can inherit `functionalMethod` with different type arguments.
