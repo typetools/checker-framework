@@ -143,6 +143,11 @@ is the value of the switch temporary variable, reconciled with the current value
 of the selector expression if code with side effects, such as a guard, might
 have invalidated it; it is null if it is unknown.
 
+`QualifierPolymorphism.resolve(AnnotatedExecutableType, AnnotatedExecutableType)`
+takes an additional first argument, the member reference.
+
+Removed `AnnotatedTypes.expandVarargsParametersFromTypes()`.
+
 Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
 `isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
 applies the referenced method in variable-arity mode.

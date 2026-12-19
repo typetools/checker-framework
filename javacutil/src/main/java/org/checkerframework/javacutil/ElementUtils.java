@@ -1109,13 +1109,13 @@ public final class ElementUtils {
    * #resolveNoArgumentCall}'s result, as javac does: it is erased if that result is not generic but
    * some merged method is, and its method type parameters are replaced by those of that result if
    * both are generic. Unlike javac, this method intersects only the checked exception types: the
-   * result contains every unchecked exception type that some merged method declares. Such a type
-   * is erased only if it mentions a type parameter of its method, so a type variable of the
-   * receiver's class, such as {@code F extends RuntimeException}, remains {@code F}. The result
-   * contains a type even if it is a subtype of another type in the result, because each type labels
-   * its own exceptional edge in a CFG, and a client might treat the labels differently. For
-   * example, if both merged methods declare {@code throws Exception, IOException}, then the result
-   * is {@code [Exception, IOException]}, and if both declare {@code throws RuntimeException,
+   * result contains every unchecked exception type that some merged method declares. Such a type is
+   * erased only if it mentions a type parameter of its method, so a type variable of the receiver's
+   * class, such as {@code F extends RuntimeException}, remains {@code F}. The result contains a
+   * type even if it is a subtype of another type in the result, because each type labels its own
+   * exceptional edge in a CFG, and a client might treat the labels differently. For example, if
+   * both merged methods declare {@code throws Exception, IOException}, then the result is {@code
+   * [Exception, IOException]}, and if both declare {@code throws RuntimeException,
    * IllegalStateException}, then the result is {@code [RuntimeException, IllegalStateException]}.
    *
    * <p>The result is the throws clause before method type inference. For {@code <E extends
@@ -1215,15 +1215,15 @@ public final class ElementUtils {
    * {@link #getThrownTypesOfNoArgumentCall}, which returns the throws clause that javac uses to
    * check the call, the result generally does not depend on the type arguments of {@code
    * receiverType}. Each type variable in a declared throws clause is replaced by its erasure,
-   * because the method that runs might throw any subtype of that erasure. For example, the type variables of a captured
-   * wildcard type such as {@code R<?, ?>} might denote the same exception class, and an override
-   * that javac accepts with an unchecked warning, such as {@code close() throws IOException} in
-   * {@code class Impl<E extends Exception> implements R<E>}, might throw an exception that the
-   * substituted throws clause, such as {@code Other} for a receiver of type {@code R<Other>}, does
-   * not permit. If the receiver's type inherits several abstract methods with the same signature,
-   * the result is the intersection of their erased throws clauses: if the receiver's type inherits
-   * {@code void close() throws IOException} and {@code void close() throws SQLException}, the
-   * result is empty.
+   * because the method that runs might throw any subtype of that erasure. For example, the type
+   * variables of a captured wildcard type such as {@code R<?, ?>} might denote the same exception
+   * class, and an override that javac accepts with an unchecked warning, such as {@code close()
+   * throws IOException} in {@code class Impl<E extends Exception> implements R<E>}, might throw an
+   * exception that the substituted throws clause, such as {@code Other} for a receiver of type
+   * {@code R<Other>}, does not permit. If the receiver's type inherits several abstract methods
+   * with the same signature, the result is the intersection of their erased throws clauses: if the
+   * receiver's type inherits {@code void close() throws IOException} and {@code void close() throws
+   * SQLException}, the result is empty.
    *
    * <p>If the call resolves to a single method that no method can override, because the method or
    * the class that declares it is final, then the method that runs is that method, and the result

@@ -2181,11 +2181,11 @@ public abstract class CFAbstractTransfer<
    * calls the CFG does not represent, a string conversion or concatenation, whose {@code
    * toString()} calls the CFG does not represent, or an object creation, whose side effects the
    * store does not apply, then this method also clears the value of each part that such code might
-   * change, such as a field. The analysis calls this method before it calls the
-   * transfer function for {@code node}, so that the values are cleared exactly where the side
-   * effect occurs: a fact that holds before {@code node} is available to the earlier nodes of the
-   * guard, and a fact that {@code node} or a later node establishes, such as a postcondition of a
-   * method that the guard calls, is kept.
+   * change, such as a field. The analysis calls this method before it calls the transfer function
+   * for {@code node}, so that the values are cleared exactly where the side effect occurs: a fact
+   * that holds before {@code node} is available to the earlier nodes of the guard, and a fact that
+   * {@code node} or a later node establishes, such as a postcondition of a method that the guard
+   * calls, is kept.
    *
    * @param node a node that the analysis is about to analyze
    * @param input the input to the transfer function for {@code node}; not modified
