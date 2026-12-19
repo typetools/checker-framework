@@ -25,7 +25,7 @@ public class UnknownOperandCast {
 
   void intersectionCast(Object o) {
     Integer i = (Integer & java.io.Serializable) o;
-    Character c = (Character & Comparable<Character>) o;
+    Character c = (Character & java.io.Serializable) o;
   }
 
   void notFullRange(int i) {
