@@ -140,9 +140,10 @@ method it overrides promise for \<f>
 \<@SideEffectFree> method overrides an unannotated method whose parameter
 \<f> has type \<Function>, then \<f::apply> need not be side-effect-free,
 because a call through the overridden method can pass an impure function.  By
-contrast, a reference \<g::apply> where \<g> is an ordinary local variable or
-a field has only the purity that the annotations and command-line options
-give \<apply>, because no caller guarantees anything about \<g>.  Likewise, if a lambda or a method reference is
+contrast, a reference \<g::apply> where \<g> is an ordinary local variable, a
+field, or a parameter that the method reassigns has only the purity that the
+annotations and command-line options give \<apply>, because no caller
+guarantees anything about \<g>.  Likewise, if a lambda or a method reference is
 cast to an intersection type, as in \<(A \& B) Util::m>, then a call through
 any bound's declaration of the functional method can run it.  (A call to some
 other method of a bound, such as an unrelated default method, does not

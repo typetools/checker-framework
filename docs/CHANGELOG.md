@@ -58,7 +58,8 @@ These methods of `CFAbstractTransfer` no longer call `visitNode()`:
 `visitTypeCast()`; for boolean operands, `visitBitwiseAnd()`,
 `visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`, and
 `visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
-`visitNode()` when both operands are boxed `Boolean`s, which Java compares by
+`visitNode()` when neither operand has type `boolean`, as when each is a boxed
+`Boolean` or a type variable bounded by `Boolean`, which Java compares by
 reference); and, for a boolean literal that is the right operand of `==`, `!=`,
 `&`, `|`, or `^` (possibly within parentheses, `!` operators, and casts), when
 the input has a then-store and an else-store, `visitValueLiteral()`.  A subclass

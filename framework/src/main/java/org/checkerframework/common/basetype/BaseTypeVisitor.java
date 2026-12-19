@@ -2661,10 +2661,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param expectedKinds the expected purity for the checked code
    * @param requirements each method through which a call can run the lambda whose body is checked,
    *     and each callee that requires purity of the lambda, with the purity kinds that it requires;
-   *     or an empty map to name no method; used for diagnostics. The map may include methods that
-   *     require none of the missing purity kinds, such as an unannotated {@code Function.apply}
-   *     with an empty set; an error message should name only the methods that require a missing
-   *     kind.
+   *     or an empty map to name no method. Together the methods require {@code expectedKinds}, but
+   *     an individual method might not require a given kind, and its set might even be empty, as
+   *     for an unannotated functional method such as {@code Function.apply}. An error message for a
+   *     kind names only the methods whose set contains that kind. Used for diagnostics.
    */
   protected void reportPurityErrors(
       PurityResult result,
@@ -4161,8 +4161,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * @param result the result of the purity analysis
    * @param expectedKinds the expected purity for the lambda body
-   * @param requirements methods whose purity annotations require {@code expectedKinds}, or that
-   *     require them of the lambda, each with its purity kinds; used for diagnostics
+   * @param requirements the methods through which a call can run the lambda and the callees that
+   *     require purity of it, each with the purity kinds that it requires, which might not include
+   *     every kind in {@code expectedKinds}; used for diagnostics
    */
   private void reportLambdaPurityErrors(
       PurityResult result,

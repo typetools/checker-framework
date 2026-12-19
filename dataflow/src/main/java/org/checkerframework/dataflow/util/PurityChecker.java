@@ -533,6 +533,13 @@ public final class PurityChecker {
    * #isSameImplementation}), as {@code B.get} for {@code A.get} in {@code interface Both extends A,
    * B}. Every implementation of the result is checked against the result's annotations.
    *
+   * <p>The result is null if {@code paramFunction} is not a member of {@code type}, even if {@code
+   * type} has a method that {@code paramFunction} overrides. For example, if {@code Child.get}
+   * overrides {@code Parent.get}, then an object of type {@code Parent} need not be a {@code
+   * Child}, so it need not implement {@code Child.get}; if it is a {@code Child}, its
+   * implementation of {@code Child.get} need not have the purity of {@code Parent.get}'s
+   * annotations.
+   *
    * @param type a type, such as the type of an argument or of a formal parameter
    * @param paramFunction a functional interface's functional method, such as {@code Function.apply}
    * @param env the processing environment
@@ -540,14 +547,10 @@ public final class PurityChecker {
    */
   public static @Nullable ExecutableElement implementationOf(
       TypeMirror type, ExecutableElement paramFunction, ProcessingEnvironment env) {
-    Elements elements = env.getElementUtils();
-    TypeElement paramFunctionOwner = (TypeElement) paramFunction.getEnclosingElement();
-    if (!hasMembersOf(type, paramFunctionOwner, env.getTypeUtils())) {
-      // A method that a supertype of `paramFunction`'s class declares is not an implementation of
-      // `paramFunction`, even if `paramFunction` overrides it:  an object of type `type` need not
-      // have `paramFunction` as a member.
+    if (!hasAsMember(type, paramFunction, env.getTypeUtils())) {
       return null;
     }
+    Elements elements = env.getElementUtils();
     TypeMirror functionalType = functionalInterfaceType(type, env);
     if (functionalType != null) {
       ExecutableElement function = TypesUtils.findFunction(functionalType, env);
@@ -586,32 +589,33 @@ public final class PurityChecker {
   }
 
   /**
-   * Returns true if every object of type {@code type} is an instance of {@code owner}, as far as
-   * erased types show. For an intersection type, it suffices that one bound is.
+   * Returns true if every object of type {@code type} has {@code method} as a member: that is, if
+   * {@code type} is a subtype of the type that declares {@code method}, ignoring type arguments. If
+   * {@code type} is a type variable, its upper bound is used; if it is an intersection type, it
+   * suffices that one of its bounds is such a subtype.
    *
    * @param type a type
-   * @param owner a class or interface
+   * @param method a method
    * @param types the type utilities
-   * @return true if every object of type {@code type} is an instance of {@code owner}
+   * @return true if {@code method} is a member of {@code type}
    */
-  private static boolean hasMembersOf(TypeMirror type, TypeElement owner, Types types) {
+  private static boolean hasAsMember(TypeMirror type, ExecutableElement method, Types types) {
     if (type.getKind() == TypeKind.TYPEVAR) {
       type = TypesUtils.upperBound(type);
     }
+    TypeMirror erasedOwner = types.erasure(method.getEnclosingElement().asType());
     if (type.getKind() == TypeKind.INTERSECTION) {
       for (TypeMirror bound : ((IntersectionType) type).getBounds()) {
-        if (hasMembersOf(bound, owner, types)) {
+        if (hasAsMember(bound, method, types)) {
           return true;
         }
       }
       return false;
     }
     if (type.getKind() != TypeKind.DECLARED) {
-      // Such as the null type, which is a subtype of every reference type.  `implementationOf`
-      // handles it.
-      return true;
+      return false;
     }
-    return types.isSubtype(types.erasure(type), types.erasure(owner.asType()));
+    return types.isSubtype(types.erasure(type), erasedOwner);
   }
 
   /**
