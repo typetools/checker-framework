@@ -31,8 +31,11 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NullLiteralNode;
 import org.checkerframework.dataflow.cfg.node.ReturnNode;
 import org.checkerframework.dataflow.cfg.node.ThrowNode;
+import org.checkerframework.dataflow.expression.ClassName;
+import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
@@ -391,14 +394,40 @@ public class NullnessTransfer
       Node receiver = n.getReceiver();
       makeNonNull(result, receiver);
       // If the receiver is an assignment, as in `(b = other).booleanValue()` or the unboxing of
-      // `(b = other)` in `(b = other) && flag`, then its target is non-null too:  the method
-      // access immediately follows the assignment, so the target still holds the receiver's value.
-      while (receiver instanceof AssignmentNode assignment) {
-        receiver = assignment.getTarget();
-        makeNonNull(result, receiver);
+      // the condition of `if (b = other)`, then its target is non-null too:  the method access
+      // immediately follows the assignment, so the target still holds the receiver's value.
+      if (receiver instanceof AssignmentNode assignment) {
+        Node target = assignment.getTarget();
+        if (isStableAssignmentTarget(target)) {
+          makeNonNull(result, target);
+        }
       }
     }
     return result;
+  }
+
+  /**
+   * Returns true if {@code target}, the target of an assignment, denotes the same variable after
+   * the assignment as when it was evaluated. That is the case for a local variable, and for a field
+   * of {@code this} or a static field. It might not be the case for another target, because the
+   * right-hand side of the assignment might change what the target denotes. For example, in {@code
+   * p.f = (p = q).g}, the assignment writes the field {@code f} of the original value of {@code
+   * p}, so after the assignment, {@code p.f} is the field {@code f} of {@code q}.
+   *
+   * @param target the target of an assignment
+   * @return true if {@code target} denotes the same variable after the assignment as when it was
+   *     evaluated
+   */
+  private static boolean isStableAssignmentTarget(Node target) {
+    JavaExpression je = JavaExpression.fromNode(target);
+    if (je instanceof LocalVariable) {
+      return true;
+    }
+    if (je instanceof FieldAccess fieldAccess) {
+      JavaExpression fieldReceiver = fieldAccess.getReceiver();
+      return fieldReceiver instanceof ThisReference || fieldReceiver instanceof ClassName;
+    }
+    return false;
   }
 
   @Override
