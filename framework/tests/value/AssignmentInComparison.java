@@ -1,4 +1,5 @@
 import org.checkerframework.common.value.qual.ArrayLen;
+import org.checkerframework.common.value.qual.IntRange;
 import org.checkerframework.common.value.qual.IntVal;
 
 // A comparison of an assignment refines only the sides that have the assigned value afterward.
@@ -99,6 +100,22 @@ public class AssignmentInComparison {
   static void assignedStringLength(int n, String s) {
     if ((n = s.length()) == 3) {
       @ArrayLen(3) String t = s;
+    }
+  }
+
+  // 16777216 and 16777217 both convert to the float 16777216f, so the comparison is true for
+  // either value of `i`.
+  static void lossyWideningRhs(@IntRange(from = 16777216, to = 16777217) int i, float f) {
+    if ((f = i) == 16777217) {
+      // :: error: [assignment]
+      @IntVal(16777217) int x = i;
+    }
+  }
+
+  // Widening an int to a long does not change its value.
+  static void exactWideningRhs(@IntRange(from = 2, to = 3) int i, long l) {
+    if ((l = i) == 3) {
+      @IntVal(3) int x = i;
     }
   }
 

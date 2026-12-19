@@ -73,10 +73,19 @@ public class SearchIndexTransfer extends IndexAbstractTransfer {
     if (leftValue != null && leftValue == valueToCompareTo) {
       AnnotationMirror rightSIF =
           atypeFactory.getAnnotationMirror(right.getTree(), SearchIndexFor.class);
-      if (rightSIF != null) {
+      // A NegativeIndexFor value needs no promotion, but the stored values of the expressions that
+      // have its value might name an array that changes before the comparison completes.
+      AnnotationMirror rightNIF =
+          rightSIF != null
+              ? null
+              : atypeFactory.getAnnotationMirror(right.getTree(), NegativeIndexFor.class);
+      if (rightSIF != null || rightNIF != null) {
         List<String> arrays =
-            AnnotationUtils.getElementValueArray(
-                rightSIF, atypeFactory.searchIndexForValueElement, String.class);
+            rightSIF != null
+                ? AnnotationUtils.getElementValueArray(
+                    rightSIF, atypeFactory.searchIndexForValueElement, String.class)
+                : AnnotationUtils.getElementValueArray(
+                    rightNIF, atypeFactory.negativeIndexForValueElement, String.class);
         // The SearchIndexFor annotation describes the arrays as they were when `right` was
         // evaluated. Omit each array that might change before the comparison completes, as `a` in
         // `(copy = index) < (a = new int[0]).length`.

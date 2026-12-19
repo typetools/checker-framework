@@ -1409,9 +1409,9 @@ public class ValueTransfer extends CFTransfer {
    * Returns a numeric type for a comparison operand of the given type. That is the type itself if
    * it is a primitive or boxed numeric type, and otherwise, for a type variable or intersection
    * type, the first of its bounds that is one, as {@code Integer} for a type variable {@code T
-   * extends Integer}. A switch selector whose type is such a type variable keeps that type when
-   * the switch has a {@code case null} label, so the comparison of the selector with a constant
-   * has an operand of that type.
+   * extends Integer}. A switch selector whose type is such a type variable keeps that type when the
+   * switch has a {@code case null} label, so the comparison of the selector with a constant has an
+   * operand of that type.
    *
    * @param type the type of a comparison operand
    * @return a primitive or boxed numeric type for {@code type}, or {@code type} itself if there is
@@ -1953,7 +1953,11 @@ public class ValueTransfer extends CFTransfer {
           (currentValueFromStore == null
               ? atypeFactory.UNKNOWNVAL
               : getValueAnnotation(currentValueFromStore));
-      if (AnnotationUtils.areSameByName(anno, ValueAnnotatedTypeFactory.DOUBLEVAL_NAME)) {
+      // Round the stored annotation whatever the kind of `anno`:  an `@IntRange` for the values of
+      // a `float` that a comparison permits is also incomparable to the unrounded `@IntVal` of an
+      // integer that was converted to the `float`.  `roundToType` returns its argument for a
+      // non-floating-point type.
+      if (TypesUtils.isFloatingPoint(je.getType())) {
         AnnotationMirror roundedAnno = roundToType(currentAnno, je.getType());
         // If `roundedAnno` is `@UnknownVal`, the stored annotation is a range too wide to
         // enumerate; it remains sound, so let `insertValue` keep it.
@@ -1992,9 +1996,10 @@ public class ValueTransfer extends CFTransfer {
    * Converts a value annotation for a node, such as a widening cast, to an annotation for an
    * expression that has the same value but a different numeric type, such as the operand of the
    * cast. For example, a {@code @DoubleVal} annotation for {@code (double) i} is converted to an
-   * {@code @IntVal} annotation for {@code i}. The result contains only the values that are exactly
-   * representable in the type of {@code internal}; it is bottom if there are none. Non-integral
-   * values are never truncated.
+   * {@code @IntVal} annotation for {@code i}. For an integral {@code internal}, the result contains
+   * only the values that are exactly representable in its type; it is bottom if there are none.
+   * Non-integral values are never truncated. For a {@code float} {@code internal}, the result
+   * contains each value rounded to {@code float}.
    *
    * @param anno a value annotation for a node that has the same value as {@code internal}
    * @param internal the expression to which the result applies
@@ -2015,12 +2020,15 @@ public class ValueTransfer extends CFTransfer {
     List<Double> doubles = atypeFactory.getDoubleValues(anno);
     switch (kind) {
       case FLOAT -> {
+        // Round each value rather than discarding the values that no `float` has.  `anno` might
+        // describe a value from before an earlier conversion rounded it to `float`:  if `i` is
+        // `@IntVal(16777217)`, then after `float f = i;`, the annotation of `(d = f)` in `(d = f) >
+        // 0d` is `@DoubleVal(16777217)`, but `f` is 16777216f.  Discarding 16777217 would make the
+        // annotation of `f` bottom in a reachable branch.
         List<Double> floats = new ArrayList<>(doubles.size());
         for (Double d : doubles) {
           double dv = d;
-          if (Double.isNaN(dv) || (double) (float) dv == dv) {
-            floats.add(d);
-          }
+          floats.add(Double.isNaN(dv) ? d : (double) (float) dv);
         }
         return atypeFactory.createDoubleValAnnotation(floats);
       }

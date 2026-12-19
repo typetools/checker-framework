@@ -35,7 +35,12 @@ for that too (see `rhsMayRelocateTarget()`).  New method
 assignment's right-hand side, or the write that the assignment performs, might
 change the location that its target denotes, as in `n.next = (n = o)`.
 
-Renamed `CFAbstractTransfer.splitAssignments()` to `nodesWithValueOf()`.
+`CFAbstractTransfer.splitAssignments()` is deprecated and final; it still
+returns the operands of an assignment, structurally.  New method
+`CFAbstractTransfer.nodesWithValueOf()` returns the nodes whose value a
+comparison may refine.  An override of `splitAssignments()` that customizes
+comparison refinement should override `nodesWithValueOf()` instead; an override
+that serves another purpose should become a separate method.
 
 New method `CFAbstractTransfer.nodesWithValueOfWhenAssignmentCompletes()` is
 like `nodesWithValueOf()`, but for a fact that holds when an enclosing
@@ -95,9 +100,13 @@ before it checks membership in the result.  New method
 `CFAbstractTransfer.withoutValuePreservingWidening()` returns a node without
 the value-preserving widening conversions that wrap it.
 
-New method `TreeUtils.isVariableTypeInferred()` returns true if a variable's
-type is not written in source code.  Such a variable can still have declaration
-annotations written in source code, such as `@A var x = 1;`.
+New method `TreeUtils.isVariableTypeInferred()` returns true if a
+variable's type is not written in source code.  On JDK 22 and later,
+`AnnotatedTypeMirror.getExplicitAnnotations()` can return annotations that are
+not written in source code for such a variable, so a check that uses
+`getExplicitAnnotations()` to find the type annotations written on a variable
+declaration should skip such a variable.  Such a variable can still have
+declaration annotations written in source code, such as `@A var x = 1;`.
 
 `CFAbstractTransfer.createTransferResult()` now merges the input's then-store
 and else-store:  the result's then-store and else-store are both their least

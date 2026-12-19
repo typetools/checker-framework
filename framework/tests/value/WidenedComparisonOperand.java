@@ -52,6 +52,16 @@ public class WidenedComparisonOperand {
     }
   }
 
+  void longRangeEqualsTwoToThe63(
+      @IntRange(from = 9223372036854775700L, to = Long.MAX_VALUE) long l) {
+    double d = 0x1p63;
+    if (l == d) {
+      // `(double) Long.MAX_VALUE` is 2^63.
+      // :: error: (assignment)
+      @IntVal(42) long x = l;
+    }
+  }
+
   void intRangeLessThanFloatExact(@IntRange(from = 0, to = 100) int i) {
     float f = 10.5f;
     if (i < f) {
@@ -204,6 +214,16 @@ public class WidenedComparisonOperand {
     }
   }
 
+  void explicitCastOfFloatVariableComparedToRange(
+      @IntVal(16777217) int i, @IntRange(from = -10, to = 0) int k) {
+    float f = i;
+    if ((double) f > k) {
+      // `f` is 16777216f, so this branch is reachable.
+      // :: error: (assignment)
+      @DoubleVal(0) float wrong = f;
+    }
+  }
+
   void doubleVariableFromCastToFloat(
       @IntRange(from = 16777217, to = 16777300) int i,
       int @ArrayLenRange(from = 0, to = 16777216) [] a) {
@@ -285,6 +305,20 @@ public class WidenedComparisonOperand {
       // Both values of `f` are positive, so this branch is reachable.
       // :: error: (assignment)
       @DoubleVal(0) float wrong = f;
+    }
+  }
+
+  // `l` is 2^62 + 2^38 + 1.  Converting it to `float` directly yields 2^62 + 2^39, but converting
+  // it
+  // to `double` yields 2^62 + 2^38, which is halfway between two `float`s and rounds to 2^62.
+  void doubleVariableFromLongFloatConditional(boolean b) {
+    long l = 4611686293305294849L;
+    float f = b ? l : 0f;
+    double d = f;
+    if (d > 0x1.0p62) {
+      // If `b` is true, then `d` is 2^62 + 2^39, so this branch is reachable.
+      // :: error: (assignment)
+      @DoubleVal(0) double wrong = d;
     }
   }
 
