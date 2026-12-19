@@ -405,6 +405,18 @@ public class Issue3028 {
     Object o3 = (EnclosingViewB<@Nullable String>) nonNullView;
   }
 
+  interface EnclosingViewA<T> extends View<CovariantOuter<T>.Inner> {}
+
+  // EnclosingViewA fixes the type argument of View, so a value of type
+  // `EnclosingViewA<@NonNull String>` that is an EnclosingViewB is an
+  // `EnclosingViewB<@NonNull String>`.  EnclosingViewB is not covariant, and it permits passing
+  // null to `set`.
+  void enclosingTypeArgumentSidecast(EnclosingViewA<@NonNull String> a) {
+    Object o = (EnclosingViewB<@NonNull String>) a;
+    // :: warning: [cast.unsafe]
+    Object o2 = (EnclosingViewB<@Nullable String>) a;
+  }
+
   // The type argument of `nonNullSupers` is captured.  The result of the second cast would permit
   // adding an `Outer<@Nullable String>.Inner` to a list of `Outer<@NonNull String>.Inner`.
   void enclosingTypeArgumentSuperWildcardCast(
@@ -689,6 +701,23 @@ public class Issue3028 {
     Fixed f = (Fixed) a;
   }
 
+  interface FixedNullable extends Iterable<@Nullable String> {}
+
+  // Javac verifies that the Iterable type argument is String.  `@NonNull String` has no proper
+  // subtype, so the Iterable type argument of the value of `a` is `@NonNull String`.  The value of
+  // `nullableA` can be an `A<@NonNull String>` or an `A<@Nullable String>`, and Iterable is
+  // invariant, so neither cast from it is safe.
+  void sidecastToNonGenericFromUpperBound(
+      A<? extends @NonNull String> a, A<? extends @Nullable String> nullableA) {
+    Fixed f = (Fixed) a;
+    // :: warning: [cast.unsafe]
+    FixedNullable f2 = (FixedNullable) a;
+    // :: warning: [cast.unsafe]
+    Fixed f3 = (Fixed) nullableA;
+    // :: warning: [cast.unsafe]
+    FixedNullable f4 = (FixedNullable) nullableA;
+  }
+
   void safeSidecastToNonGeneric(A<@NonNull String> a) {
     Fixed f = (Fixed) a;
   }
@@ -736,6 +765,21 @@ public class Issue3028 {
     // :: warning: [cast.unsafe]
     ViewB<@Nullable String> b = (ViewB<@Nullable String>) a;
     ViewB<? extends @Nullable String> b2 = (ViewB<? extends @Nullable String>) a;
+  }
+
+  @Covariant(0)
+  interface CovariantListViewA<T> extends View<List<T>> {}
+
+  interface ListViewB<T> extends View<List<T>> {
+    void set(T value);
+  }
+
+  // The value of `a` can be a `CovariantListViewA<@NonNull String>` and a `ListViewB<@NonNull
+  // String>`, whose View type argument is `List<@NonNull String>`, so it is not necessarily a
+  // `ListViewB<@Nullable String>`:  the cast would permit passing null to `set`.
+  void unsafeSidecastFromCovariantWithinInvariant(CovariantListViewA<@Nullable String> a) {
+    // :: warning: [cast.unsafe]
+    ListViewB<@Nullable String> b = (ListViewB<@Nullable String>) a;
   }
 
   // As for safeCovariantDowncastToSameTypeArgument, the declared lower bound of the type parameter
@@ -970,6 +1014,16 @@ public class Issue3028 {
     Both<@Nullable String> b = (Both<@Nullable String>) c;
     // :: warning: [cast.unsafe]
     Both<@NonNull String> b2 = (Both<@NonNull String>) c;
+  }
+
+  // The value of `c` is a `CovariantFirstView2<X, @NonNull String>` for some subtype X of
+  // `@Nullable String`.  The invariant second type argument of View2 determines T, so every Both
+  // that is such a value is a `Both<@NonNull String>`, and X is `@NonNull String`.
+  void sidecastDeterminedByUnequalInvariantArgument(
+      CovariantFirstView2<@Nullable String, @NonNull String> c) {
+    Both<@NonNull String> b = (Both<@NonNull String>) c;
+    // :: warning: [cast.unsafe]
+    Both<@Nullable String> b2 = (Both<@Nullable String>) c;
   }
 
   // T occurs only at the covariant first position of View2, so the value of `c` can be a
