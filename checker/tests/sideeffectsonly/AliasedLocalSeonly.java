@@ -1014,6 +1014,32 @@ public class AliasedLocalSeonly {
     modifyFirstElement(b);
   }
 
+  static class OuterBox {
+    RowWrapper wrapper;
+
+    @SideEffectsOnly("this")
+    OuterBox(RowWrapper wrapper) {
+      this.wrapper = wrapper;
+    }
+  }
+
+  // As in `projectedInlineHolderEscapes`, but the `RowWrapper` is reached through a second new
+  // object, so two reads reach it.
+  @SideEffectsOnly("this")
+  void projectedInlineHolderEscapesThroughTwoWrappers(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    OuterBox[] box = {new OuterBox(new RowWrapper(a))};
+    OuterBox o = box[0];
+    RowWrapper w = o.wrapper;
+    this.savedWrapper = w;
+    // The code assigns `this.savedWrapper` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.savedWrapper.row[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
   // Storing a pre-existing object into another element of `box` does not change the array that `a`
   // holds.
   @SideEffectsOnly("this")
