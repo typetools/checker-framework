@@ -17,6 +17,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -29,7 +30,9 @@ import org.checkerframework.afu.scenelib.el.AField;
 import org.checkerframework.afu.scenelib.el.AMethod;
 import org.checkerframework.afu.scenelib.el.AScene;
 import org.checkerframework.afu.scenelib.el.ATypeElement;
+import org.checkerframework.afu.scenelib.el.AnnotationDef;
 import org.checkerframework.afu.scenelib.el.TypePathEntry;
+import org.checkerframework.afu.scenelib.io.IndexFileParser;
 import org.junit.Assert;
 import org.junit.Assume;
 import org.junit.Test;
@@ -71,7 +74,7 @@ public class ToIndexFileConverterTest {
 
   /** The converter used by the {@code getJVML} tests. */
   private final ToIndexFileConverter converter =
-      new ToIndexFileConverter(null, Collections.emptyList(), new AScene());
+      new ToIndexFileConverter(null, Collections.emptyList(), new AScene(), Collections.emptyMap());
 
   /**
    * Converts a stub file to a JAIF.
@@ -91,10 +94,25 @@ public class ToIndexFileConverterTest {
    * @return the JAIF that {@link ToIndexFileConverter} produces for the stub file
    */
   private static String convert(AScene scene, String... stubFileLines) throws Exception {
+    return convert(scene, Collections.emptyMap(), stubFileLines);
+  }
+
+  /**
+   * Converts a stub file to a JAIF, adding the stub file's information to a scene.
+   *
+   * @param scene the scene to augment
+   * @param annotationDefs the annotation definitions in the JAIF file that {@code scene} was read
+   *     from
+   * @param stubFileLines the lines of the stub file
+   * @return the JAIF that {@link ToIndexFileConverter} produces for the stub file
+   */
+  private static String convert(
+      AScene scene, Map<String, AnnotationDef> annotationDefs, String... stubFileLines)
+      throws Exception {
     String stubFile = String.join(System.lineSeparator(), stubFileLines);
     ByteArrayInputStream in = new ByteArrayInputStream(stubFile.getBytes(StandardCharsets.UTF_8));
     ByteArrayOutputStream out = new ByteArrayOutputStream();
-    ToIndexFileConverter.convert(scene, in, out);
+    ToIndexFileConverter.convert(scene, annotationDefs, in, out);
     return out.toString(StandardCharsets.UTF_8.name());
   }
 
@@ -163,6 +181,29 @@ public class ToIndexFileConverterTest {
       Assert.fail(
           "unexpected method " + method + " in class " + className + System.lineSeparator() + jaif);
     }
+  }
+
+  /**
+   * Asserts that {@code jaif} declares, in {@code className}, a method named {@code methodName},
+   * whatever its descriptor.
+   *
+   * @param jaif a JAIF
+   * @param className the name of a class, without its package; a {@code $} separates a nested class
+   *     from its enclosing class
+   * @param methodName the name of a method, such as {@code "myMethod"}
+   */
+  private static void assertMethodNamed(String jaif, String className, String methodName) {
+    String methodPrefix = "method " + methodName + "(";
+    String currentClass = null;
+    for (String line : jaif.split("\\R")) {
+      if (line.startsWith("class ") && line.contains(":")) {
+        currentClass = line.substring("class ".length(), line.indexOf(':'));
+      } else if (className.equals(currentClass) && line.strip().startsWith(methodPrefix)) {
+        return;
+      }
+    }
+    Assert.fail(
+        "no method named " + methodName + " in class " + className + System.lineSeparator() + jaif);
   }
 
   /**
@@ -1185,6 +1226,39 @@ public class ToIndexFileConverterTest {
             "class Use { void m(C.N n) {} }");
     assertMethod(jaif, "Use", "m(Lorg/checkerframework/framework/stub/hiding/I$N;)V");
 
+    // The stub file declares the supertypes but omits their member types, which their classpath
+    // counterparts declare.
+    jaif =
+        convert(
+            "package org.checkerframework.framework.stub.hiding;",
+            "class Base {}",
+            "class Middle extends Base {}",
+            "interface I {}",
+            "class C extends Middle implements I {}",
+            "class Use { void m(C.N n) {} }");
+    assertMethod(jaif, "Use", "m(Lorg/checkerframework/framework/stub/hiding/I$N;)V");
+
+    // The stub file declares Middle but omits its private member type, which its classpath
+    // counterpart declares.  Base and I are on the classpath.
+    jaif =
+        convert(
+            "package org.checkerframework.framework.stub.hiding;",
+            "class Middle extends Base {}",
+            "class C extends Middle implements I {}",
+            "class Use { void m(C.N n) {} }");
+    assertMethod(jaif, "Use", "m(Lorg/checkerframework/framework/stub/hiding/I$N;)V");
+
+    // A private member type that the stub file declares hides a member type of a classpath
+    // supertype.
+    jaif =
+        convert(
+            "package org.checkerframework.framework.stub.hiding;",
+            "class B extends Base { private static class N {} }",
+            "interface I {}",
+            "class C extends B implements I {}",
+            "class Use { void m(C.N n) {} }");
+    assertMethod(jaif, "Use", "m(Lorg/checkerframework/framework/stub/hiding/I$N;)V");
+
     // A private member type hides even in the class that declares it.
     jaif =
         convert(
@@ -1203,6 +1277,26 @@ public class ToIndexFileConverterTest {
     assertMethod(jaif, "Use", "m(Lorg/checkerframework/framework/stub/hiding/I$N;)V");
   }
 
+  /**
+   * A package-private member type is not inherited through a class in another package, even if the
+   * class that seeks it is in the member type's package.
+   */
+  @Test
+  public void testPackagePrivateMemberTypeNotInheritedThroughOtherPackage() throws Exception {
+    // q.X is not on the classpath, so only the stub file declares it.  C inherits N from I, but not
+    // the package-private PackagePrivateMiddle.N.
+    String jaif =
+        convert(
+            "package org.checkerframework.framework.stub.hiding;",
+            "class C extends q.X implements I {}",
+            "class Use { void m(C.N n) {} }",
+            "package q;",
+            "public class X extends org.checkerframework.framework.stub.hiding.PackagePrivateMiddle {}");
+    assertMethod(jaif, "Use", "m(Lorg/checkerframework/framework/stub/hiding/I$N;)V");
+    assertNoMethod(
+        jaif, "Use", "m(Lorg/checkerframework/framework/stub/hiding/PackagePrivateMiddle$N;)V");
+  }
+
   /** A name can go through a private member type to the member types that it inherits. */
   @Test
   public void testMemberTypeOfPrivateMemberType() throws Exception {
@@ -1212,6 +1306,42 @@ public class ToIndexFileConverterTest {
             "class C implements org.checkerframework.framework.stub.hiding.I {}",
             "class Use { void m(C.N.P.N n) {} }");
     assertMethod(jaif, "Use", "m(Lorg/checkerframework/framework/stub/hiding/Base$N;)V");
+  }
+
+  /**
+   * A private member type that a supertype declares, in the stub file or in its classpath
+   * counterpart, hides the member types of the same name in the supertypes of that supertype. So a
+   * simple name in a subtype resolves to the member type that an enclosing type declares.
+   */
+  @Test
+  public void testPrivateMemberTypeHidesInheritedMemberTypeFromOuterScope() throws Exception {
+    // The stub file declares the private member type.
+    String jaif =
+        convert(
+            "package org.checkerframework.framework.stub.hiding;",
+            "class Outer {",
+            "  static class N {}",
+            "  static class S extends Base { private static class N {} }",
+            "  static class C extends S {",
+            "    void m(N n) {}",
+            "  }",
+            "}");
+    assertMethod(jaif, "Outer$C", "m(Lorg/checkerframework/framework/stub/hiding/Outer$N;)V");
+
+    // The classpath counterpart of Middle declares the private member type, which the stub file
+    // omits.
+    jaif =
+        convert(
+            "package org.checkerframework.framework.stub.hiding;",
+            "class Base { static class N {} }",
+            "class Middle extends Base {}",
+            "class Outer {",
+            "  static class N {}",
+            "  static class C extends Middle {",
+            "    void m(N n) {}",
+            "  }",
+            "}");
+    assertMethod(jaif, "Outer$C", "m(Lorg/checkerframework/framework/stub/hiding/Outer$N;)V");
   }
 
   /**
@@ -3293,7 +3423,8 @@ public class ToIndexFileConverterTest {
    * file does not list a member type {@code X}. The unrelated top-level annotation interface {@code
    * C$N$X}, whose {@code @Target} is {@code TYPE_USE}, has the binary name of a member type {@code
    * X} of {@code N}. The converter leaves {@code N.X} unresolved and records {@code @N.X} and
-   * {@code @C.N.X} as declaration annotations.
+   * {@code @C.N.X} as declaration annotations. This does not affect a later name that denotes
+   * {@code C$N$X} exactly, so the converter records it as a type annotation.
    */
   @Test
   public void testGuessedMemberOfUnloadableMemberTypeHasUnknownTargets() throws Exception {
@@ -3315,8 +3446,13 @@ public class ToIndexFileConverterTest {
               "class C {",
               "  void m(@N.X String s) {}",
               "  void n(@C.N.X String s) {}",
+              "  void o(@" + pkg + ".C$N$X String s) {}",
               "}");
       AClass clazz = scene.classes.get(pkg + ".C");
+      AField oParam = clazz.methods.get("o(Ljava/lang/String;)V").parameters.get(0);
+      String exactName = pkg + ".C$N$X";
+      Assert.assertNull("@C$N$X was recorded on the parameter", oParam.lookup(exactName));
+      Assert.assertNotNull("@C$N$X was not recorded on the type", oParam.type.lookup(exactName));
       AField mParam = clazz.methods.get("m(Ljava/lang/String;)V").parameters.get(0);
       Assert.assertNotNull("@N.X was not recorded on the parameter", mParam.lookup("N.X"));
       Assert.assertNull("@N.X was recorded on the type", mParam.type.lookup("N.X"));
@@ -3877,6 +4013,54 @@ public class ToIndexFileConverterTest {
             "  void m(BothInners.Inner x) {}",
             "}");
     assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/inheritancea/Base$Inner;)V");
+  }
+
+  /**
+   * An inherited member type that a static import imports must be accessible where the import is
+   * written. If it is not, then the static import makes available an accessible member type of
+   * another supertype. This holds whether {@code BothInners} is only on the classpath or the stub
+   * file also declares it, without its inherited member types.
+   */
+  @Test
+  public void testStaticImportOfInheritedMemberTypeAccessibleAtImport() throws Exception {
+    String[] importDecls = {
+      "import static org.checkerframework.framework.stub.inheritancea.BothInners.Inner;",
+      "import static org.checkerframework.framework.stub.inheritancea.BothInners.*;"
+    };
+    String[][] ownerStubs = {
+      {},
+      {
+        "package org.checkerframework.framework.stub.inheritancea;",
+        "public class BothInners extends Base",
+        "    implements org.checkerframework.framework.stub.inheritanceb.I {}"
+      }
+    };
+    for (String importDecl : importDecls) {
+      for (String[] ownerStub : ownerStubs) {
+        List<String> lines = new ArrayList<>();
+        Collections.addAll(
+            lines, "package q;", importDecl, "class C {", "  void m(Inner x) {}", "}");
+        Collections.addAll(lines, ownerStub);
+        String jaif = convert(lines.toArray(new String[0]));
+        assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/inheritanceb/I$Inner;)V");
+
+        lines = new ArrayList<>();
+        Collections.addAll(
+            lines,
+            "package org.checkerframework.framework.stub.inheritancea;",
+            importDecl,
+            "class C {",
+            "  void m(Inner x) {}",
+            "}");
+        // The owner's declaration is in the same package, so omit its package declaration.
+        for (int i = 1; i < ownerStub.length; i++) {
+          lines.add(ownerStub[i]);
+        }
+        jaif = convert(lines.toArray(new String[0]));
+        assertMethod(
+            jaif, "C", "m(Lorg/checkerframework/framework/stub/inheritancea/Base$Inner;)V");
+      }
+    }
   }
 
   /**
@@ -4570,7 +4754,7 @@ public class ToIndexFileConverterTest {
   public void testStubMemberTypeOfClasspathSupertypeInVisitedCompilationUnit() {
     AScene scene = new AScene();
     ToIndexFileConverter cuConverter =
-        new ToIndexFileConverter(null, Collections.emptyList(), scene);
+        new ToIndexFileConverter(null, Collections.emptyList(), scene, Collections.emptyMap());
     CompilationUnit cu =
         StaticJavaParser.parse(
             String.join(
@@ -5188,7 +5372,10 @@ public class ToIndexFileConverterTest {
     AScene scene = new AScene();
     ToIndexFileConverter detachedConverter =
         new ToIndexFileConverter(
-            StaticJavaParser.parsePackageDeclaration("package p;"), Collections.emptyList(), scene);
+            StaticJavaParser.parsePackageDeclaration("package p;"),
+            Collections.emptyList(),
+            scene,
+            Collections.emptyMap());
     TypeDeclaration<?> decl =
         StaticJavaParser.parseTypeDeclaration("class C { class N {} void m(N x) {} }");
     decl.accept(detachedConverter, scene.classes.getVivify("p.C"));
@@ -5362,7 +5549,10 @@ public class ToIndexFileConverterTest {
     AScene scene = new AScene();
     ToIndexFileConverter detachedConverter =
         new ToIndexFileConverter(
-            StaticJavaParser.parsePackageDeclaration("package p;"), Collections.emptyList(), scene);
+            StaticJavaParser.parsePackageDeclaration("package p;"),
+            Collections.emptyList(),
+            scene,
+            Collections.emptyMap());
     TypeDeclaration<?> decl =
         StaticJavaParser.parseTypeDeclaration(
             "class C { static class B { static class N {} } static class D extends B {}"
@@ -5453,6 +5643,118 @@ public class ToIndexFileConverterTest {
             "  void myMethod(Entry e) {}",
             "}");
     assertMethod(jaif, "MySecondClass", "myMethod(Lmypackage/Entry;)V");
+  }
+
+  /**
+   * In a stub file that declares a cyclic inheritance hierarchy, which is not legal Java, a search
+   * for a member type of a classpath counterpart, which the cycle cuts short, does not prevent a
+   * later search from finding that member type. Here, the search for {@code X.Entry} searches
+   * {@code Y}, and that search of {@code Y} is cut short when it reaches {@code X} again, so it
+   * does not find {@code Entry}. The search of {@code X} then finds {@code Entry} in the classpath
+   * counterpart of {@code java.util.Map}. The search for {@code W.Entry} searches {@code Y} again,
+   * and finds {@code Entry} via {@code X}.
+   */
+  @Test
+  public void testCyclicInheritanceCutsShortSearchOfClasspathCounterpart() throws Exception {
+    String jaif =
+        convert(
+            "package java.util;",
+            "interface Map {}",
+            "package p;",
+            "interface X extends Y, java.util.Map {}",
+            "interface Y extends X {}",
+            "interface W extends Y {}",
+            "class MyClass {",
+            "  void myMethod(X.Entry x, W.Entry w) {}",
+            "}");
+    assertMethod(jaif, "MyClass", "myMethod(Ljava/util/Map$Entry;Ljava/util/Map$Entry;)V");
+  }
+
+  /**
+   * A qualified name whose later identifiers the stub file omits is resolved within the classpath
+   * counterpart of the stub file's declaration.
+   */
+  @Test
+  public void testQualifiedNameIsResolvedWithinClasspathCounterpart() throws Exception {
+    // java.util.AbstractMap inherits Entry from java.util.Map.
+    String jaif =
+        convert(
+            "package java.util;",
+            "abstract class AbstractMap {}",
+            "class MyClass {",
+            "  void myMethod(AbstractMap.Entry e) {}",
+            "}");
+    assertMethod(jaif, "MyClass", "myMethod(Ljava/util/Map$Entry;)V");
+  }
+
+  /** A member type that the stub file omits from the enclosing class is found on the classpath. */
+  @Test
+  public void testOmittedMemberTypeOfEnclosingClass() throws Exception {
+    // java.util.HashMap declares a package-private member type named Node.
+    String jaif =
+        convert("package java.util;", "class HashMap {", "  void myMethod(Node n) {}", "}");
+    assertMethod(jaif, "HashMap", "myMethod(Ljava/util/HashMap$Node;)V");
+  }
+
+  /**
+   * A member type that the stub file omits from a supertype that the stub file declares, but that
+   * the supertype's classpath counterpart declares, is inherited. It hides the member types of the
+   * same name in the supertypes of that supertype.
+   */
+  @Test
+  public void testOmittedMemberTypeOfStubSupertypeHidesInheritedMemberType() throws Exception {
+    // PublicMiddle declares a member type N that hides Base.N.
+    String jaif =
+        convert(
+            "package org.checkerframework.framework.stub.hiding;",
+            "class PublicMiddle extends Base {}",
+            "class C extends PublicMiddle {",
+            "  void m(N n) {}",
+            "}",
+            "class Use { void m(C.N n) {} }");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/hiding/PublicMiddle$N;)V");
+    assertMethod(jaif, "Use", "m(Lorg/checkerframework/framework/stub/hiding/PublicMiddle$N;)V");
+
+    // A subclass in another package inherits the public PublicMiddle.N, but not the private
+    // Middle.N.
+    jaif =
+        convert(
+            "package p;",
+            "class C extends org.checkerframework.framework.stub.hiding.PublicMiddle {}",
+            "class D extends org.checkerframework.framework.stub.hiding.Middle",
+            "    implements org.checkerframework.framework.stub.hiding.I {}",
+            "class Use {",
+            "  void m(C.N n) {}",
+            "  void m(D.N n) {}",
+            "}",
+            "package org.checkerframework.framework.stub.hiding;",
+            "public class PublicMiddle extends Base {}",
+            "public class Middle extends Base {}");
+    assertMethod(jaif, "Use", "m(Lorg/checkerframework/framework/stub/hiding/PublicMiddle$N;)V");
+    assertMethod(jaif, "Use", "m(Lorg/checkerframework/framework/stub/hiding/I$N;)V");
+  }
+
+  /**
+   * A member type that the classpath counterpart of a class declares shadows a member type that the
+   * class inherits from a supertype that the stub file declares.
+   */
+  @Test
+  public void testCounterpartMemberTypeShadowsInheritedStubMemberType() throws Exception {
+    // java.util.HashMap declares a package-private member type named Node.
+    String jaif =
+        convert(
+            "package java.util;",
+            "class MySuper {",
+            "  static class Node {}",
+            "}",
+            "class HashMap extends MySuper {",
+            "  void myMethod(Node n) {}",
+            "}",
+            "class MyClass {",
+            "  void myMethod(HashMap.Node n) {}",
+            "}");
+    assertMethod(jaif, "HashMap", "myMethod(Ljava/util/HashMap$Node;)V");
+    assertMethod(jaif, "MyClass", "myMethod(Ljava/util/HashMap$Node;)V");
   }
 
   /**
@@ -5658,6 +5960,1205 @@ public class ToIndexFileConverterTest {
     Assert.assertNotNull(
         "@UpperBoundQual.UbImplicit was not recorded on the type",
         param.type.lookup("UpperBoundQual.UbImplicit"));
+  }
+
+  /**
+   * The {@code @Target} of an annotation interface that cannot be loaded is read from the
+   * interface's definition in the input JAIF file.
+   */
+  @Test
+  public void testTargetsFromAnnotationDefinitions() throws Exception {
+    AScene scene = new AScene();
+    Map<String, AnnotationDef> annotationDefs =
+        IndexFileParser.parseString(
+            String.join(
+                System.lineSeparator(),
+                "package q:",
+                "annotation @TypeAnno: @java.lang.annotation.Target(value={TYPE_USE})",
+                "annotation @DeclAnno: @java.lang.annotation.Target(value={FIELD})",
+                ""),
+            "testTargetsFromAnnotationDefinitions",
+            scene);
+    convert(
+        scene,
+        annotationDefs,
+        "package p;",
+        "import q.DeclAnno;",
+        "import q.TypeAnno;",
+        "class C {",
+        "  @TypeAnno @DeclAnno String f;",
+        "  @TypeAnno String[] g;",
+        "}");
+    AClass clazz = scene.classes.get("p.C");
+    AField f = clazz.fields.get("f");
+    Assert.assertNull("@TypeAnno was recorded on the field", f.lookup("TypeAnno"));
+    Assert.assertNotNull("@TypeAnno was not recorded on the type", f.type.lookup("TypeAnno"));
+    Assert.assertNotNull("@DeclAnno was not recorded on the field", f.lookup("DeclAnno"));
+    Assert.assertNull("@DeclAnno was recorded on the type", f.type.lookup("DeclAnno"));
+    AField g = clazz.fields.get("g");
+    Assert.assertNull("@TypeAnno was recorded on the field", g.lookup("TypeAnno"));
+    Assert.assertNotNull(
+        "@TypeAnno was not recorded on the component type",
+        g.type.innerTypes.get(element(Collections.emptyList())).lookup("TypeAnno"));
+  }
+
+  /**
+   * Converts a stub file that declares a class {@code p.C} with a field {@code f}, using annotation
+   * definitions from a JAIF file, and returns the field.
+   *
+   * @param jaifLines the lines of the JAIF file that holds the annotation definitions
+   * @param stubFileLines the lines of the stub file
+   * @return the scene element for field {@code f} of class {@code p.C}
+   */
+  private static AField fieldOfStubWithDefs(String[] jaifLines, String... stubFileLines)
+      throws Exception {
+    AScene scene = new AScene();
+    Map<String, AnnotationDef> annotationDefs =
+        IndexFileParser.parseString(
+            String.join(System.lineSeparator(), jaifLines) + System.lineSeparator(),
+            "fieldOfStubWithDefs",
+            scene);
+    convert(scene, annotationDefs, stubFileLines);
+    AField field = scene.classes.get("p.C").fields.get("f");
+    Assert.assertNotNull("no scene element for field f", field);
+    return field;
+  }
+
+  /**
+   * A single-type import of an annotation interface that the input JAIF file does not define
+   * prevents the use of a definition, of another interface with the same simple name, that is keyed
+   * by that simple name.
+   */
+  @Test
+  public void testSingleTypeImportOfUndefinedAnnotation() throws Exception {
+    AField f =
+        fieldOfStubWithDefs(
+            new String[] {
+              "package q:", "annotation @Anno: @java.lang.annotation.Target(value={TYPE_USE})"
+            },
+            "package p;",
+            "import r.Anno;",
+            "class C {",
+            "  @Anno String f;",
+            "}");
+    Assert.assertNotNull("@Anno was not recorded on the field", f.lookup("Anno"));
+    Assert.assertNull("@Anno was recorded on the type", f.type.lookup("Anno"));
+  }
+
+  /**
+   * A single-static-import, like a single-type import, prevents the use of a definition, of another
+   * interface with the same simple name, that is keyed by that simple name.
+   */
+  @Test
+  public void testSingleStaticImportOfUndefinedAnnotation() throws Exception {
+    AField f =
+        fieldOfStubWithDefs(
+            new String[] {
+              "package r:", "annotation @A: @java.lang.annotation.Target(value={TYPE_USE})"
+            },
+            "package p;",
+            "import static q.Holder.A;",
+            "class C {",
+            "  @A String f;",
+            "}");
+    Assert.assertNotNull("@A was not recorded on the field", f.lookup("A"));
+    Assert.assertNull("@A was recorded on the type", f.type.lookup("A"));
+  }
+
+  /**
+   * A nested annotation interface that a static import makes available shadows a definition, of
+   * another interface with the same simple name, that is keyed by that simple name.
+   */
+  @Test
+  public void testStaticImportShadowsAnnotationDefinition() throws Exception {
+    String holder = "org.checkerframework.framework.testchecker.defaulting.UpperBoundQual";
+    String[] importDecls = {
+      "import static " + holder + ".UbImplicit;", "import static " + holder + ".*;"
+    };
+    for (String importDecl : importDecls) {
+      AField f =
+          fieldOfStubWithDefs(
+              new String[] {
+                "package r:", "annotation @UbImplicit: @java.lang.annotation.Target(value={FIELD})"
+              },
+              "package p;",
+              importDecl,
+              "class C {",
+              "  @UbImplicit String f;",
+              "}");
+      Assert.assertNull("@UbImplicit was recorded on the field", f.lookup("UbImplicit"));
+      Assert.assertNotNull("@UbImplicit was not recorded on the type", f.type.lookup("UbImplicit"));
+    }
+  }
+
+  /**
+   * The {@code @Target} in the input JAIF file's definition of an annotation interface takes
+   * precedence over the {@code @Target} of the interface's class.
+   */
+  @Test
+  public void testAnnotationDefinitionTakesPrecedenceOverClass() throws Exception {
+    // The class's @Target includes TYPE_USE but not FIELD.
+    AField f =
+        fieldOfStubWithDefs(
+            new String[] {
+              "package org.checkerframework.checker.nullness.qual:",
+              "annotation @Nullable: @java.lang.annotation.Target(value={FIELD})"
+            },
+            "package p;",
+            "import org.checkerframework.checker.nullness.qual.Nullable;",
+            "class C {",
+            "  @Nullable String f;",
+            "}");
+    Assert.assertNotNull("@Nullable was not recorded on the field", f.lookup("Nullable"));
+    Assert.assertNull("@Nullable was recorded on the type", f.type.lookup("Nullable"));
+  }
+
+  /**
+   * The first identifier of a qualified annotation name is not a subpackage of a package that is
+   * imported on demand.
+   */
+  @Test
+  public void testQualifiedNameBeforeWildcardImport() throws Exception {
+    AField f =
+        fieldOfStubWithDefs(
+            new String[] {
+              "package q:",
+              "annotation @Anno: @java.lang.annotation.Target(value={TYPE_USE})",
+              "package x.q:",
+              "annotation @Anno: @java.lang.annotation.Target(value={FIELD})"
+            },
+            "package p;",
+            "import x.*;",
+            "class C {",
+            "  @q.Anno String f;",
+            "}");
+    Assert.assertNull("@q.Anno was recorded on the field", f.lookup("q.Anno"));
+    Assert.assertNotNull("@q.Anno was not recorded on the type", f.type.lookup("q.Anno"));
+  }
+
+  /**
+   * Each step of name resolution considers the definitions in the input JAIF file: a single-type
+   * import shadows a definition in the same package, which shadows a definition that is imported on
+   * demand.
+   */
+  @Test
+  public void testImportAndPackagePrecedence() throws Exception {
+    AField f =
+        fieldOfStubWithDefs(
+            new String[] {
+              "package p:",
+              "annotation @A: @java.lang.annotation.Target(value={TYPE_USE})",
+              "annotation @B: @java.lang.annotation.Target(value={TYPE_USE})",
+              "package q:",
+              "annotation @A: @java.lang.annotation.Target(value={FIELD})",
+              "annotation @B: @java.lang.annotation.Target(value={FIELD})"
+            },
+            "package p;",
+            "import q.*;",
+            "import q.B;",
+            "class C {",
+            "  @A @B String f;",
+            "}");
+    Assert.assertNull("@A was recorded on the field", f.lookup("A"));
+    Assert.assertNotNull("@A was not recorded on the type", f.type.lookup("A"));
+    Assert.assertNotNull("@B was not recorded on the field", f.lookup("B"));
+    Assert.assertNull("@B was recorded on the type", f.type.lookup("B"));
+  }
+
+  /**
+   * An import on demand makes available a member annotation interface that the input JAIF file
+   * defines, even if its enclosing type can be neither loaded nor found in the input JAIF file, as
+   * a single-type import does.
+   */
+  @Test
+  public void testImportOnDemandOfJaifMemberAnnotation() throws Exception {
+    String[] importDecls = {"import q.*;", "import q.Outer;"};
+    for (String importDecl : importDecls) {
+      AField f =
+          fieldOfStubWithDefs(
+              new String[] {
+                "package q:", "annotation @Outer$A: @java.lang.annotation.Target(value={TYPE_USE})"
+              },
+              "package p;",
+              importDecl,
+              "class C {",
+              "  @Outer.A String f;",
+              "}");
+      Assert.assertNull(importDecl + ": @Outer.A was recorded on the field", f.lookup("Outer.A"));
+      Assert.assertNotNull(
+          importDecl + ": @Outer.A was not recorded on the type", f.type.lookup("Outer.A"));
+    }
+  }
+
+  /**
+   * A name in the current package can denote a member annotation interface that the input JAIF file
+   * defines, even if its enclosing type can be neither loaded nor found in the input JAIF file.
+   */
+  @Test
+  public void testSamePackageJaifMemberAnnotation() throws Exception {
+    AField f =
+        fieldOfStubWithDefs(
+            new String[] {
+              "package p:", "annotation @Outer$A: @java.lang.annotation.Target(value={TYPE_USE})"
+            },
+            "package p;",
+            "class C {",
+            "  @Outer.A String f;",
+            "}");
+    Assert.assertNull("@Outer.A was recorded on the field", f.lookup("Outer.A"));
+    Assert.assertNotNull("@Outer.A was not recorded on the type", f.type.lookup("Outer.A"));
+  }
+
+  /**
+   * An import on demand makes available a member annotation interface that the input JAIF file
+   * defines as a member of a loadable class.
+   */
+  @Test
+  public void testImportOnDemandOfJaifMemberOfLoadableClass() throws Exception {
+    AField f =
+        fieldOfStubWithDefs(
+            new String[] {
+              "package java.util:",
+              "annotation @Map$A: @java.lang.annotation.Target(value={TYPE_USE})"
+            },
+            "package p;",
+            "import java.util.*;",
+            "class C {",
+            "  @Map.A String f;",
+            "}");
+    Assert.assertNull("@Map.A was recorded on the field", f.lookup("Map.A"));
+    Assert.assertNotNull("@Map.A was not recorded on the type", f.type.lookup("Map.A"));
+  }
+
+  /**
+   * A static import makes available a member annotation interface that the input JAIF file defines,
+   * even if its enclosing type can be neither loaded nor found in the input JAIF file.
+   */
+  @Test
+  public void testStaticImportOfJaifMemberAnnotation() throws Exception {
+    String[] importDecls = {"import static q.Outer.A;", "import static q.Outer.*;"};
+    for (String importDecl : importDecls) {
+      AField f =
+          fieldOfStubWithDefs(
+              new String[] {
+                "package q:", "annotation @Outer$A: @java.lang.annotation.Target(value={TYPE_USE})"
+              },
+              "package p;",
+              importDecl,
+              "class C {",
+              "  @A String f;",
+              "}");
+      Assert.assertNull(importDecl + ": @A was recorded on the field", f.lookup("A"));
+      Assert.assertNotNull(importDecl + ": @A was not recorded on the type", f.type.lookup("A"));
+    }
+  }
+
+  /**
+   * A static import makes available a member annotation interface that the input JAIF file defines,
+   * even if the stub file declares its enclosing type but omits the member.
+   */
+  @Test
+  public void testStaticImportOfJaifMemberOfStubDeclaredType() throws Exception {
+    String[] importDecls = {"import static q.Outer.A;", "import static q.Outer.*;"};
+    for (String importDecl : importDecls) {
+      AField f =
+          fieldOfStubWithDefs(
+              new String[] {
+                "package q:", "annotation @Outer$A: @java.lang.annotation.Target(value={TYPE_USE})"
+              },
+              "package q;",
+              "public class Outer {}",
+              "package p;",
+              importDecl,
+              "class C {",
+              "  @A String f;",
+              "}");
+      Assert.assertNull(importDecl + ": @A was recorded on the field", f.lookup("A"));
+      Assert.assertNotNull(importDecl + ": @A was not recorded on the type", f.type.lookup("A"));
+    }
+  }
+
+  /**
+   * A static import makes available a member annotation interface that the input JAIF file defines
+   * as a member of a loadable class.
+   */
+  @Test
+  public void testStaticImportOfJaifMemberOfLoadableClass() throws Exception {
+    String[] importDecls = {"import static java.util.Map.A;", "import static java.util.Map.*;"};
+    for (String importDecl : importDecls) {
+      AField f =
+          fieldOfStubWithDefs(
+              new String[] {
+                "package java.util:",
+                "annotation @Map$A: @java.lang.annotation.Target(value={TYPE_USE})"
+              },
+              "package p;",
+              importDecl,
+              "class C {",
+              "  @A String f;",
+              "}");
+      Assert.assertNull(importDecl + ": @A was recorded on the field", f.lookup("A"));
+      Assert.assertNotNull(importDecl + ": @A was not recorded on the type", f.type.lookup("A"));
+    }
+  }
+
+  /**
+   * A member annotation interface that the input JAIF file defines as a member of a stub-file type
+   * hides a member type of the same name that the stub-file type inherits.
+   */
+  @Test
+  public void testStaticImportOfJaifMemberHidesInheritedStubMember() throws Exception {
+    String[] importDecls = {"import static q.Sub.A;", "import static q.Sub.*;"};
+    for (String importDecl : importDecls) {
+      AField f =
+          fieldOfStubWithDefs(
+              new String[] {
+                "package q:", "annotation @Sub$A: @java.lang.annotation.Target(value={TYPE_USE})"
+              },
+              "package q;",
+              "public class Base {",
+              "  public static class A {}",
+              "}",
+              "public class Sub extends Base {}",
+              "package p;",
+              importDecl,
+              "class C {",
+              "  @A String f;",
+              "}");
+      Assert.assertNull(importDecl + ": @A was recorded on the field", f.lookup("A"));
+      Assert.assertNotNull(importDecl + ": @A was not recorded on the type", f.type.lookup("A"));
+    }
+  }
+
+  /**
+   * A member annotation interface that the input JAIF file defines as a member of a loadable class
+   * hides a member type of the same name that the class inherits.
+   */
+  @Test
+  public void testStaticImportOfJaifMemberHidesInheritedClassMember() throws Exception {
+    String[] importDecls = {
+      "import static java.util.HashMap.SimpleEntry;", "import static java.util.HashMap.*;"
+    };
+    for (String importDecl : importDecls) {
+      AField f =
+          fieldOfStubWithDefs(
+              new String[] {
+                "package java.util:",
+                "annotation @HashMap$SimpleEntry: @java.lang.annotation.Target(value={TYPE_USE})"
+              },
+              "package p;",
+              importDecl,
+              "class C {",
+              "  @SimpleEntry String f;",
+              "}");
+      Assert.assertNull(
+          importDecl + ": @SimpleEntry was recorded on the field", f.lookup("SimpleEntry"));
+      Assert.assertNotNull(
+          importDecl + ": @SimpleEntry was not recorded on the type", f.type.lookup("SimpleEntry"));
+    }
+  }
+
+  /**
+   * A member annotation interface that the input JAIF file defines as a member of a type hides a
+   * member type of the same name that the type inherits, even when a qualified name names it.
+   */
+  @Test
+  public void testQualifiedJaifMemberHidesInheritedMember() throws Exception {
+    AField f =
+        fieldOfStubWithDefs(
+            new String[] {
+              "package q:", "annotation @Sub$A: @java.lang.annotation.Target(value={TYPE_USE})"
+            },
+            "package q;",
+            "public class Base {",
+            "  public static class A {}",
+            "}",
+            "public class Sub extends Base {}",
+            "package p;",
+            "class C {",
+            "  @q.Sub.A String f;",
+            "}");
+    Assert.assertNull("@q.Sub.A was recorded on the field", f.lookup("q.Sub.A"));
+    Assert.assertNotNull("@q.Sub.A was not recorded on the type", f.type.lookup("q.Sub.A"));
+
+    AField g =
+        fieldOfStubWithDefs(
+            new String[] {
+              "package java.util:",
+              "annotation @HashMap$SimpleEntry: @java.lang.annotation.Target(value={TYPE_USE})"
+            },
+            "package p;",
+            "class C {",
+            "  @java.util.HashMap.SimpleEntry String f;",
+            "}");
+    Assert.assertNull(
+        "@java.util.HashMap.SimpleEntry was recorded on the field",
+        g.lookup("java.util.HashMap.SimpleEntry"));
+    Assert.assertNotNull(
+        "@java.util.HashMap.SimpleEntry was not recorded on the type",
+        g.type.lookup("java.util.HashMap.SimpleEntry"));
+  }
+
+  /**
+   * A static import makes available a member annotation interface that the input JAIF file defines
+   * as a member of a supertype of the imported type, if no type along the way declares a member
+   * type of the same name.
+   */
+  @Test
+  public void testStaticImportOfInheritedJaifMember() throws Exception {
+    String[] importDecls = {"import static q.Sub.A;", "import static q.Sub.*;"};
+    for (String importDecl : importDecls) {
+      AField f =
+          fieldOfStubWithDefs(
+              new String[] {
+                "package q:", "annotation @Base$A: @java.lang.annotation.Target(value={TYPE_USE})"
+              },
+              "package q;",
+              "public class Base {}",
+              "public class Sub extends Base {}",
+              "package p;",
+              importDecl,
+              "class C {",
+              "  @A String f;",
+              "}");
+      Assert.assertNull(importDecl + ": @A was recorded on the field", f.lookup("A"));
+      Assert.assertNotNull(importDecl + ": @A was not recorded on the type", f.type.lookup("A"));
+    }
+    importDecls =
+        new String[] {
+          "import static java.util.HashMap.Anno;", "import static java.util.HashMap.*;"
+        };
+    for (String importDecl : importDecls) {
+      AField f =
+          fieldOfStubWithDefs(
+              new String[] {
+                "package java.util:",
+                "annotation @AbstractMap$Anno: @java.lang.annotation.Target(value={TYPE_USE})"
+              },
+              "package p;",
+              importDecl,
+              "class C {",
+              "  @Anno String f;",
+              "}");
+      Assert.assertNull(importDecl + ": @Anno was recorded on the field", f.lookup("Anno"));
+      Assert.assertNotNull(
+          importDecl + ": @Anno was not recorded on the type", f.type.lookup("Anno"));
+    }
+  }
+
+  /**
+   * The {@code @Target} of an annotation interface is not read from a definition, in the input JAIF
+   * file, of another annotation interface that has the same simple name. A converter that the
+   * public constructor creates resolves {@code A} to the annotation interface {@code A} of the
+   * unnamed package, whose binary name {@code A} is the simple name of {@code q.A}.
+   */
+  @Test
+  public void testTargetsNotFromDefinitionWithSameSimpleName() throws Exception {
+    AScene scene = new AScene();
+    Map<String, AnnotationDef> annotationDefs =
+        IndexFileParser.parseString(
+            String.join(
+                System.lineSeparator(),
+                "package q:",
+                "annotation @A: @java.lang.annotation.Target(value={TYPE_USE})",
+                ""),
+            "testTargetsNotFromDefinitionWithSameSimpleName",
+            scene);
+    ToIndexFileConverter cuConverter =
+        new ToIndexFileConverter(null, Collections.emptyList(), scene, annotationDefs);
+    CompilationUnit cu =
+        StaticJavaParser.parse(
+            String.join(
+                System.lineSeparator(), "@interface A {}", "class C {", "  @A String f;", "}"));
+    cu.getType(1).accept(cuConverter, scene.classes.getVivify("C"));
+    AField f = scene.classes.get("C").fields.get("f");
+    Assert.assertNotNull("@A was not recorded on the field", f.lookup("A"));
+    Assert.assertNull("@A was recorded on the type", f.type.lookup("A"));
+  }
+
+  /**
+   * A definition, in the input JAIF file, of an annotation interface in the unnamed package keeps
+   * its simple name as its key when a later definition has the same simple name, so the converter
+   * reads its {@code @Target}.
+   */
+  @Test
+  public void testUnnamedPackageDefinitionBeforeDefinitionWithSameSimpleName() throws Exception {
+    AScene scene = new AScene();
+    Map<String, AnnotationDef> annotationDefs =
+        IndexFileParser.parseString(
+            String.join(
+                System.lineSeparator(),
+                "package:",
+                "annotation @A: @java.lang.annotation.Target(value={TYPE_USE})",
+                "package q:",
+                "annotation @A: @java.lang.annotation.Target(value={FIELD})",
+                ""),
+            "testUnnamedPackageDefinitionBeforeDefinitionWithSameSimpleName",
+            scene);
+    Assert.assertNotNull("the definition of A was removed", annotationDefs.get("A"));
+    Assert.assertEquals("A", annotationDefs.get("A").name);
+    // `extractScene` skips a compilation unit in the unnamed package, so visit the class directly.
+    ToIndexFileConverter cuConverter =
+        new ToIndexFileConverter(null, Collections.emptyList(), scene, annotationDefs);
+    CompilationUnit cu =
+        StaticJavaParser.parse(
+            String.join(System.lineSeparator(), "class C {", "  @A String f;", "}"));
+    cu.getType(0).accept(cuConverter, scene.classes.getVivify("C"));
+    AField f = scene.classes.get("C").fields.get("f");
+    Assert.assertNull("@A was recorded on the field", f.lookup("A"));
+    Assert.assertNotNull("@A was not recorded on the type", f.type.lookup("A"));
+  }
+
+  /**
+   * A single-type import of an annotation interface whose class file is too new for this JVM uses
+   * the input JAIF file's definition of that interface, but not a definition of another interface
+   * with the same simple name.
+   */
+  @Test
+  public void testSingleTypeImportOfUnreadableJaifAnnotation() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unreadablejaifimport";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(packageDir, pkg, "@interface A {} @interface B {}", "A", "B");
+      makeClassFileVersionUnsupported(packageDir.resolve("A.class"));
+      makeClassFileVersionUnsupported(packageDir.resolve("B.class"));
+      AField f =
+          fieldOfStubWithDefs(
+              new String[] {
+                "package " + pkg + ":",
+                "annotation @A: @java.lang.annotation.Target(value={TYPE_USE})",
+                "package r:",
+                "annotation @B: @java.lang.annotation.Target(value={TYPE_USE})"
+              },
+              "package p;",
+              "import " + pkg + ".A;",
+              "import " + pkg + ".B;",
+              "class C {",
+              "  @A @B String f;",
+              "}");
+      Assert.assertNull("@A was recorded on the field", f.lookup("A"));
+      Assert.assertNotNull("@A was not recorded on the type", f.type.lookup("A"));
+      Assert.assertNotNull("@B was not recorded on the field", f.lookup("B"));
+      Assert.assertNull("@B was recorded on the type", f.type.lookup("B"));
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A name that a single-type import binds because it is the imported name itself, already
+   * qualified, uses the input JAIF file's definition of the imported annotation interface, whose
+   * class file is too new for this JVM, just as the simple name does.
+   */
+  @Test
+  public void testQualifiedNameOfSingleTypeImportOfUnreadableJaifAnnotation() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unreadablejaifqualifiedimport";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(packageDir, pkg, "@interface A {}", "A");
+      makeClassFileVersionUnsupported(packageDir.resolve("A.class"));
+      AField f =
+          fieldOfStubWithDefs(
+              new String[] {
+                "package " + pkg + ":",
+                "annotation @A: @java.lang.annotation.Target(value={TYPE_USE})"
+              },
+              "package p;",
+              "import " + pkg + ".A;",
+              "class C {",
+              "  @A @" + pkg + ".A String f;",
+              "}");
+      Assert.assertNull("@A was recorded on the field", f.lookup("A"));
+      Assert.assertNotNull("@A was not recorded on the type", f.type.lookup("A"));
+      Assert.assertNull("@" + pkg + ".A was recorded on the field", f.lookup(pkg + ".A"));
+      Assert.assertNotNull(
+          "@" + pkg + ".A was not recorded on the type", f.type.lookup(pkg + ".A"));
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * An annotation interface of the current package, or of a package that an import on demand
+   * imports from, whose class file is too new for this JVM, takes its {@code @Target} from its
+   * definition in the input JAIF file.
+   */
+  @Test
+  public void testUnreadableJaifAnnotationInPackageOrOnDemandImport() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unreadablejaifpackage";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(packageDir, pkg, "@interface A {}", "A");
+      makeClassFileVersionUnsupported(packageDir.resolve("A.class"));
+      String[] jaifLines = {
+        "package " + pkg + ":", "annotation @A: @java.lang.annotation.Target(value={TYPE_USE})", ""
+      };
+
+      AScene scene = new AScene();
+      Map<String, AnnotationDef> annotationDefs =
+          IndexFileParser.parseString(
+              String.join(System.lineSeparator(), jaifLines),
+              "testUnreadableJaifAnnotationInPackageOrOnDemandImport",
+              scene);
+      convert(scene, annotationDefs, "package " + pkg + ";", "class C {", "  @A String f;", "}");
+      AField f = scene.classes.get(pkg + ".C").fields.get("f");
+      Assert.assertNull("same package: @A was recorded on the field", f.lookup("A"));
+      Assert.assertNotNull("same package: @A was not recorded on the type", f.type.lookup("A"));
+
+      f =
+          fieldOfStubWithDefs(
+              jaifLines, "package p;", "import " + pkg + ".*;", "class C {", "  @A String f;", "}");
+      Assert.assertNull("import on demand: @A was recorded on the field", f.lookup("A"));
+      Assert.assertNotNull(
+          "import on demand: @A was not recorded on the type", f.type.lookup("A"));
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A simple name that no type in scope, no import, and no type of the current package has does
+   * not denote an annotation interface of another package that the input JAIF file defines, even if
+   * that is the only definition with that simple name.
+   */
+  @Test
+  public void testUnresolvedSimpleNameDoesNotUseDefinitionInOtherPackage() throws Exception {
+    AField f =
+        fieldOfStubWithDefs(
+            new String[] {
+              "package q:", "annotation @A: @java.lang.annotation.Target(value={TYPE_USE})"
+            },
+            "package p;",
+            "class C {",
+            "  @A String f;",
+            "}");
+    Assert.assertNotNull("@A was not recorded on the field", f.lookup("A"));
+    Assert.assertNull("@A was recorded on the type", f.type.lookup("A"));
+  }
+
+  /**
+   * A static import from a type that is not on the classpath does not make available a top-level
+   * class, whose name contains {@code $}, that has the binary name of a member type of that type,
+   * even if the input JAIF file defines an annotation interface with that binary name.
+   */
+  @Test
+  public void testStaticImportFromAbsentOwnerIgnoresTopLevelDollarClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.absentownerdollar";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(packageDir, pkg, "@interface Outer$String {}", "Outer$String");
+      AScene scene = new AScene();
+      Map<String, AnnotationDef> annotationDefs =
+          IndexFileParser.parseString(
+              String.join(
+                  System.lineSeparator(),
+                  "package " + pkg + ":",
+                  "annotation @Outer$String: @java.lang.annotation.Target(value={TYPE_USE})",
+                  ""),
+              "testStaticImportFromAbsentOwnerIgnoresTopLevelDollarClass",
+              scene);
+      String jaif =
+          convert(
+              scene,
+              annotationDefs,
+              "package p;",
+              "import static " + pkg + ".Outer.*;",
+              "class C {",
+              "  void m(String s) {}",
+              "}");
+      assertMethod(jaif, "C", "m(Ljava/lang/String;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A class file of an unrelated top-level class whose name contains {@code $}, such as {@code
+   * Mid$Outer}, that cannot be loaded does not show that the type {@code Mid.Outer} that a static
+   * import imports from exists. So the static import does not prevent an import on demand from
+   * supplying a name.
+   */
+  @Test
+  public void testUnloadableTopLevelDollarClassIsNotStaticImportOwner() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadabledollarowner";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      // Omitting `Missing` makes `Mid$Outer` unloadable.
+      writeClassFiles(
+          packageDir, pkg, "class Missing {} class Mid$Outer extends Missing {}", "Mid$Outer");
+      AField f =
+          fieldOfStubWithDefs(
+              new String[] {
+                "package r:", "annotation @A: @java.lang.annotation.Target(value={TYPE_USE})"
+              },
+              "package p;",
+              "import static " + pkg + ".Mid.Outer.A;",
+              "import r.*;",
+              "class C {",
+              "  @A String f;",
+              "}");
+      Assert.assertNull("@A was recorded on the field", f.lookup("A"));
+      Assert.assertNotNull("@A was not recorded on the type", f.type.lookup("A"));
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A static import makes available a static member type that the imported type inherits from one
+   * supertype, even if another supertype declares a member type of the same name that is not
+   * static. This holds whether the stub file or the classpath declares the types.
+   */
+  @Test
+  public void testStaticImportSkipsInheritedNonStaticMemberType() throws Exception {
+    String[] importDecls = {"import static p.B.X;", "import static p.B.*;"};
+    for (String importDecl : importDecls) {
+      String jaif =
+          convert(
+              "package p;",
+              "public class A {",
+              "  public class X {}",
+              "}",
+              "public interface I {",
+              "  public static class X {}",
+              "}",
+              "public class B extends A implements I {}",
+              "package q;",
+              importDecl,
+              "class C {",
+              "  void m(X x) {}",
+              "}");
+      assertMethod(jaif, "C", "m(Lp/I$X;)V");
+    }
+
+    String pkg = "org.checkerframework.framework.stub.staticimportnonstatic";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "public class B extends A implements I {}"
+              + " class A { public class X {} }"
+              + " interface I { class X {} }",
+          "A",
+          "A$X",
+          "B",
+          "I",
+          "I$X");
+      String internalPkg = pkg.replace('.', '/');
+      for (String importDecl : new String[] {"import static B.X;", "import static B.*;"}) {
+        String jaif =
+            convert(
+                "package " + pkg + ";",
+                importDecl.replace("B.", pkg + ".B."),
+                "class C {",
+                "  void m(X x) {}",
+                "}");
+        assertMethod(jaif, "C", "m(L" + internalPkg + "/I$X;)V");
+      }
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * If whether a simple name denotes an inherited member type cannot be determined, then the
+   * converter does not read the {@code @Target} from a definition, in the input JAIF file, of an
+   * unrelated annotation interface with that simple name. The superclass {@code Base} of the stub
+   * class {@code C} has a class file that is too new for this JVM.
+   */
+  @Test
+  public void testUndeterminedNameDoesNotUseDefinitionWithSameSimpleName() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.undeterminedjaifalias";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(packageDir, pkg, "public class Base {}", "Base");
+      makeClassFileVersionUnsupported(packageDir.resolve("Base.class"));
+      AField f;
+      try {
+        f =
+            fieldOfStubWithDefs(
+                new String[] {
+                  "package q:", "annotation @N: @java.lang.annotation.Target(value={TYPE_USE})"
+                },
+                "package p;",
+                "class C extends " + pkg + ".Base {",
+                "  @N String f;",
+                "}");
+      } catch (ClassFormatError e) {
+        // Reporting that `Base` cannot be read is acceptable.
+        return;
+      }
+      Assert.assertNotNull("@N was not recorded on the field", f.lookup("N"));
+      Assert.assertNull("@N was recorded on the type", f.type.lookup("N"));
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A first identifier that contains {@code $} and that names, in the current package, only a
+   * member annotation interface that the input JAIF file defines does not shadow a type that an
+   * import on demand makes available.
+   */
+  @Test
+  public void testJaifSamePackageDollarNameDoesNotShadowImportOnDemand() throws Exception {
+    String jaif =
+        convertWithDefs(
+            new String[] {"package p:", "annotation @Outer$A:"},
+            "package p;",
+            "import r.*;",
+            "class C {",
+            "  void m(Outer$A x) {}",
+            "}",
+            "package r;",
+            "public class Outer$A {}");
+    assertMethod(jaif, "C", "m(Lr/Outer$A;)V");
+  }
+
+  /**
+   * A class on the classpath whose binary name is that of a member annotation interface that the
+   * input JAIF file defines, but that is not that member type, prevents a static import from
+   * treating the definition as a member type. The classpath class {@code Outer} declares no member
+   * type {@code String}, and the top-level annotation interface {@code Outer$String} is on the
+   * classpath.
+   */
+  @Test
+  public void testStaticImportDoesNotTreatTopLevelClassAsJaifMember() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.jaifnonmember";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "public class Outer {} @interface Outer$String {}",
+          "Outer",
+          "Outer$String");
+      String[] importDecls = {
+        "import static " + pkg + ".Outer.String;", "import static " + pkg + ".Outer.*;"
+      };
+      for (String importDecl : importDecls) {
+        String jaif =
+            convertWithDefs(
+                new String[] {"package " + pkg + ":", "annotation @Outer$String:"},
+                "package p;",
+                importDecl,
+                "class C {",
+                "  void m(String s) {}",
+                "}");
+        assertNoMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Outer$String;)V");
+        assertMethod(jaif, "C", "m(Ljava/lang/String;)V");
+      }
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A static import on demand from a class whose class file exists but that cannot be loaded, and
+   * that the stub file does not declare, might make available a member type that shadows a type in
+   * {@code java.lang}. The classpath class {@code Owner} cannot be loaded, because its superclass
+   * is not on the classpath.
+   */
+  @Test
+  public void testStaticImportFromUnloadableOwnerIsUndetermined() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadablestaticowner";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} public class Owner extends Missing { public static class String {} }",
+          "Owner");
+      String jaif =
+          convert(
+              "package p;",
+              "import static " + pkg + ".Owner.*;",
+              "class C {",
+              "  void m(String s) {}",
+              "}");
+      assertNoMethod(jaif, "C", "m(Ljava/lang/String;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * Converts a stub file, using annotation definitions from a JAIF file, and returns the JAIF that
+   * results.
+   *
+   * @param jaifLines the lines of the JAIF file that holds the annotation definitions
+   * @param stubFileLines the lines of the stub file
+   * @return the JAIF that results from converting the stub file
+   */
+  private static String convertWithDefs(String[] jaifLines, String... stubFileLines)
+      throws Exception {
+    AScene scene = new AScene();
+    Map<String, AnnotationDef> annotationDefs =
+        IndexFileParser.parseString(
+            String.join(System.lineSeparator(), jaifLines) + System.lineSeparator(),
+            "convertWithDefs",
+            scene);
+    return convert(scene, annotationDefs, stubFileLines);
+  }
+
+  /**
+   * A binary name that only the input JAIF file defines, such as {@code p.Map$Entry}, does not
+   * establish that a type {@code p.Map} exists. So it does not take precedence over a type that an
+   * import on demand makes available.
+   */
+  @Test
+  public void testJaifBinaryNameDoesNotOverrideImportOnDemand() throws Exception {
+    String jaif =
+        convertWithDefs(
+            new String[] {"package p:", "annotation @Map$Entry:"},
+            "package p;",
+            "import java.util.*;",
+            "class C {",
+            "  void m(Map.Entry e) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
+  }
+
+  /**
+   * A binary name that only the input JAIF file defines, such as {@code q.Foo$Bar}, does not
+   * establish that an import on demand makes available a type whose simple name is {@code Foo$Bar}:
+   * the binary name might be that of a member type {@code Bar} of {@code q.Foo}. So it does not
+   * take precedence over a top-level type {@code Foo$Bar} that another import on demand makes
+   * available.
+   */
+  @Test
+  public void testJaifBinaryNameDoesNotDetermineImportOnDemand() throws Exception {
+    String jaif =
+        convertWithDefs(
+            new String[] {"package q:", "annotation @Foo$Bar:"},
+            "package p;",
+            "import q.*;",
+            "import org.checkerframework.framework.stub.dollar.*;",
+            "class C {",
+            "  void m(Foo$Bar x) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Foo$Bar;)V");
+  }
+
+  /**
+   * A binary name that only the input JAIF file defines, such as {@code p.q$A}, does not take
+   * precedence over a type that the stub file declares and whose fully qualified name is the name
+   * as written, such as {@code q.A}.
+   */
+  @Test
+  public void testJaifBinaryNameDoesNotOverrideStubDeclaredFullyQualifiedName() throws Exception {
+    String jaif =
+        convertWithDefs(
+            new String[] {"package p:", "annotation @q$A:"},
+            "package p;",
+            "class C {",
+            "  void m(q.A x) {}",
+            "}",
+            "package q;",
+            "public class A {}");
+    assertMethod(jaif, "C", "m(Lq/A;)V");
+  }
+
+  /**
+   * A binary name that only the input JAIF file defines, such as {@code x.q$A}, does not establish
+   * that an import on demand {@code import x.*;} makes available a type {@code q}, so it does not
+   * take precedence over a type that the stub file declares and whose fully qualified name is the
+   * name as written, such as {@code q.A}.
+   */
+  @Test
+  public void testJaifBinaryNameViaImportOnDemandDoesNotOverrideStubDeclaredFullyQualifiedName()
+      throws Exception {
+    String jaif =
+        convertWithDefs(
+            new String[] {"package x:", "annotation @q$A:"},
+            "package p;",
+            "import x.*;",
+            "class C {",
+            "  void m(q.A a) {}",
+            "}",
+            "package q;",
+            "public class A {}");
+    assertMethod(jaif, "C", "m(Lq/A;)V");
+  }
+
+  /**
+   * A binary name that only the input JAIF file defines, such as {@code p.java$util$List}, does not
+   * take precedence over a class on the classpath whose fully qualified name is the name as
+   * written, such as {@code java.util.List}.
+   */
+  @Test
+  public void testJaifBinaryNameDoesNotOverrideClasspathFullyQualifiedName() throws Exception {
+    String jaif =
+        convertWithDefs(
+            new String[] {"package p:", "annotation @java$util$List:"},
+            "package p;",
+            "class C {",
+            "  void m(java.util.List x) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/util/List;)V");
+  }
+
+  /**
+   * A static import whose member type's class file disagrees with the class file of the imported
+   * type does not stop the conversion. The class file of {@code Q$A} lists {@code Q$A$X} as its
+   * member type {@code X}, but the class file of {@code Q$A$X} is that of a member type {@code A$X}
+   * of {@code Q}, and the class file of {@code Q} lists no member types.
+   */
+  @Test
+  public void testStaticImportOfIncompatibleMemberType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.incompatiblestatic";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(packageDir, pkg, "class Q$A { public static class X {} }", "Q$A");
+      // A member type whose binary name is that of `Q$A.X`, but which `Q` declares.
+      writeClassFiles(packageDir, pkg, "class Q { public static class A$X {} }", "Q$A$X");
+      // A class `Q` that declares no member types.
+      writeClassFiles(packageDir, pkg, "class Q {}", "Q");
+      String jaif =
+          convert(
+              "package p;",
+              "import static " + pkg + ".Q$A.X;",
+              "class C {",
+              "  void m(X x) {}",
+              "  void n(String s) {}",
+              "}");
+      assertMethodNamed(jaif, "C", "m");
+      assertMethod(jaif, "C", "n(Ljava/lang/String;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A static import of a member type that cannot be loaded, because its superclass is not on the
+   * classpath, determines the type that a name denotes, as a member type that can be loaded does.
+   * So {@code String} does not denote {@code java.lang.String}.
+   */
+  @Test
+  public void testStaticImportOfUnloadableMemberType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadablestatic";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Outer { public static class String extends Missing {} } class Missing {}",
+          "Outer",
+          "Outer$String");
+      String jaif =
+          convert(
+              "package p;",
+              "import static " + pkg + ".Outer.String;",
+              "class C {",
+              "  void m(String s) {}",
+              "}");
+      assertMethodNamed(jaif, "C", "m");
+      assertNoMethod(jaif, "C", "m(Ljava/lang/String;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A method's JVML descriptor uses the binary name of a member type that a static import makes
+   * available.
+   */
+  @Test
+  public void testStaticImportOfMemberType() throws Exception {
+    String[] importDecls = {"import static java.util.Map.Entry;", "import static java.util.Map.*;"};
+    for (String importDecl : importDecls) {
+      String jaif =
+          convert(
+              "package p;", importDecl, "class C {", "  void m(Entry<String, String> e) {}", "}");
+      assertMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
+    }
+  }
+
+  /** A static import makes available a static member type that the imported type inherits. */
+  @Test
+  public void testStaticImportOfInheritedMemberType() throws Exception {
+    String[] importDecls = {
+      "import static java.util.HashMap.SimpleEntry;", "import static java.util.HashMap.*;"
+    };
+    for (String importDecl : importDecls) {
+      String jaif =
+          convert(
+              "package p;",
+              importDecl,
+              "class C {",
+              "  void m(SimpleEntry<String, String> e) {}",
+              "}");
+      assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$SimpleEntry;)V");
+    }
+  }
+
+  /**
+   * A static-import-on-demand does not make available an instance member type, but a
+   * type-import-on-demand does.
+   */
+  @Test
+  public void testStaticImportOnDemandOmitsInstanceMemberType() throws Exception {
+    String jaif =
+        convert(
+            "package p;",
+            "import static p.Outer.*;",
+            "class Outer {",
+            "  public class String {}",
+            "}",
+            "class C {",
+            "  void m(String s) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/lang/String;)V");
+    jaif =
+        convert(
+            "package p;",
+            "import p.Outer.*;",
+            "class Outer {",
+            "  public class String {}",
+            "}",
+            "class C {",
+            "  void m(String s) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Lp/Outer$String;)V");
+  }
+
+  /** A single-static-import of a field does not shadow a type of the same name. */
+  @Test
+  public void testStaticImportOfFieldDoesNotShadowType() throws Exception {
+    String jaif =
+        convert(
+            "package p;",
+            "import static p.Constants.String;",
+            "class Constants {",
+            "  public static int String;",
+            "}",
+            "class C {",
+            "  void m(String s) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/lang/String;)V");
+  }
+
+  /** A static import makes a nested annotation interface available by its simple name. */
+  @Test
+  public void testStaticImportOfNestedAnnotation() throws Exception {
+    String holder = "org.checkerframework.framework.testchecker.defaulting.UpperBoundQual";
+    String[] importDecls = {
+      "import static " + holder + ".UbImplicit;", "import static " + holder + ".*;"
+    };
+    for (String importDecl : importDecls) {
+      AField param =
+          firstParameter(
+              "m(Ljava/lang/String;)V",
+              "package p;",
+              importDecl,
+              "class C {",
+              "  void m(@UbImplicit String s) {}",
+              "}");
+      Assert.assertNull("@UbImplicit was recorded on the parameter", param.lookup("UbImplicit"));
+      Assert.assertNotNull(
+          "@UbImplicit was not recorded on the type", param.type.lookup("UbImplicit"));
+    }
   }
 
   /**
