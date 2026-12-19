@@ -39,7 +39,8 @@ public abstract class ModifiabilityBaseChecker extends BaseTypeChecker {
       List.of(
           "/org/checkerframework/checker/modifiability/ical4j.astub",
           "/org/checkerframework/checker/modifiability/javaparser.astub",
-          "/org/checkerframework/checker/modifiability/jdk.astub");
+          "/org/checkerframework/checker/modifiability/jdk.astub",
+          "/org/checkerframework/checker/modifiability/plume-util.astub");
 
   /** Creates a new ModifiabilityBaseChecker. */
   protected ModifiabilityBaseChecker() {}
