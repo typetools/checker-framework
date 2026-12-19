@@ -629,8 +629,7 @@ final class IgnoredAnnotations {
               ignoredHierarchies(otherIgnored, otherPosition)
                   .containsAll(ignoredHierarchies(ignored, position)));
     }
-    if (!ignoredHierarchies(otherIgnored, otherATM)
-            .containsAll(ignoredHierarchies(ignored, atm))
+    if (!ignoredHierarchies(otherIgnored, otherATM).containsAll(ignoredHierarchies(ignored, atm))
         || !ignoredHierarchies(otherIgnored, otherATM.getComponentType())
             .containsAll(ignoredHierarchies(ignored, atm.getComponentType()))) {
       return false;

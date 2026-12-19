@@ -150,8 +150,7 @@ public class TypeVariableSubtypeOfIgnoredPosition {
   // component, NullablePairIHolder2<U>, agrees with that fixed type argument, so inference views H
   // through it, which makes B @Nullable U.
   static <U extends @Nullable Object, H extends NonNullPairIHolder2<U> & NullablePairIHolder2<U>>
-      void testIntersectionAgreeingNestedArgument(
-          Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+      void testIntersectionAgreeingNestedArgument(Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
     takePairIHolder2(nonNullU, nble, h);
   }
 
@@ -164,8 +163,7 @@ public class TypeVariableSubtypeOfIgnoredPosition {
   static <B extends @Nullable Object> void takeIHolder2First(
       IHolder2<B, @Nullable String> h, Box<@NonNull B> b, B other) {}
 
-  static <B extends @Nullable Object> void takeIHolder2AndB(
-      IHolder2<B, @Nullable String> h, B b) {}
+  static <B extends @Nullable Object> void takeIHolder2AndB(IHolder2<B, @Nullable String> h, B b) {}
 
   // As above, but the intersection-typed argument comes before the argument that gives B the lower
   // bound @Nullable U, so inference reduces H <: IHolder2<B, @Nullable String> before B has that
