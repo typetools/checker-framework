@@ -499,6 +499,28 @@ public class ReassignedFieldSeonly {
     a[positions[0]] = null;
   }
 
+  // A slot that holds a `Node` is never a slot that holds an `Integer`, so assigning to `a[...]`
+  // does not change the index `positions[0]`.
+  @SideEffectsOnly("#1[#2[0]]")
+  static void assignElementIndexedByIntegerElement(Node[] a, Integer[] positions) {
+    a[positions[0]] = null;
+  }
+
+  // Elements at different constant indexes are different slots, so assigning to `positions[1]`
+  // does not change the index `positions[0]`.
+  @SideEffectsOnly({"#2[1]", "#1[#2[0]]"})
+  static void assignOtherIndexElementThenAssignElement(Node[] a, int[] positions) {
+    positions[1] = 1;
+    a[positions[0]] = null;
+  }
+
+  @SideEffectsOnly({"#2[0]", "#1[#2[0]]"})
+  static void assignSameIndexElementThenAssignElement(Node[] a, int[] positions) {
+    positions[0] = 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[positions[0]] = null;
+  }
+
   static class IntHolder {
     int[] data;
   }
