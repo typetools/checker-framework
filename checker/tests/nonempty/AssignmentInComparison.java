@@ -99,6 +99,26 @@ class AssignmentInComparison {
     }
   }
 
+  static class OpenSource {
+    int counter;
+
+    @SideEffectsOnly("this.counter")
+    List<String> getList(List<String> l) {
+      counter++;
+      return l;
+    }
+  }
+
+  // A subclass of `OpenSource` might implement `List`, so `source` might be the list that `a`
+  // denotes.
+  void sideEffectsOnlyPrimitiveFieldOfNonFinalObject(@NonEmpty List<String> a, OpenSource source) {
+    List<String> b;
+    if (a == (b = source.getList(a))) {
+      // :: error: [assignment]
+      @NonEmpty List<String> m = b;
+    }
+  }
+
   static class CountingList extends ArrayList<String> {
     int counter;
 
@@ -151,6 +171,27 @@ class AssignmentInComparison {
     }
   }
 
+  // Final, so that no subclass of `State` can implement `List`.
+  static final class State {
+    Object marker = "";
+  }
+
+  static class BackedList extends ArrayList<String> {
+    // The size of a subclass might depend on `state.marker`.
+    final State state = new State();
+  }
+
+  // The assignment in the left operand writes a field of `p.state` after it reads `a`.  No object
+  // is both a State and a List, but `p` might be the list that `a` denotes, whose size might depend
+  // on `p.state`.
+  void fieldWriteThroughFieldByAssignmentInLeftOperand(
+      @NonEmpty List<String> a, BackedList p, List<String> b) {
+    if ((p.state.marker = a) == b) {
+      // :: error: [assignment]
+      @NonEmpty List<String> m = b;
+    }
+  }
+
   static class LabeledList extends ArrayList<String> {
     String label = "";
   }
@@ -177,11 +218,15 @@ class AssignmentInComparison {
     }
   }
 
-  // The call side-effects only the `Class` object that `LabeledList.class` denotes, which is not
-  // the list that `a` denotes.
+  // After viewpoint adaptation, the call's effect is `LabeledList.class`, the same expression as for
+  // an annotation `@SideEffectsOnly("LabeledList.class")`, which permits writes to every object
+  // reached through the static fields of `LabeledList`.  That might be the list that `a` denotes,
+  // so the comparison does not refine `b`.  This is conservative:  `echo` writes only the `Class`
+  // object that its argument denotes.
   void sideEffectsOnlyClassLiteral(@NonEmpty List<String> a) {
     List<String> b;
     if (a == (b = echo(LabeledList.class, a))) {
+      // :: error: [assignment]
       @NonEmpty List<String> m = b;
     }
   }

@@ -389,6 +389,16 @@ public class SideEffectsOnlyWholeObjectAlias {
     }
   }
 
+  // `c` is the object that `a.inner` refers to, which the call might modify, though no object is
+  // both an Outer and a Box.
+  void fieldOfLocalAliasOfReachedObjectInComparison(Outer a, Object witness) {
+    Box c = a.inner;
+    if (c.item == clearInnerAndGet(a, witness)) {
+      // :: error: (dereference.of.nullable)
+      c.item.toString();
+    }
+  }
+
   // No object is both an Outer and an Other.
   void fieldThroughFinalFieldOfUnrelated(Outer a, Other o) {
     if (a.inner.item != null) {
