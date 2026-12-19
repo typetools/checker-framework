@@ -189,6 +189,12 @@ public abstract class CFAbstractTransfer<
   private final ExecutableElement stringCharAt;
 
   /**
+   * The method {@code String.indexOf(int)}, whose result depends only on its receiver and argument,
+   * because a {@code String} is immutable.
+   */
+  private final ExecutableElement stringIndexOfInt;
+
+  /**
    * The method {@code java.lang.reflect.Array.getLength(Object)}, whose result depends only on its
    * argument, because the length of an array is immutable.
    */
@@ -231,6 +237,8 @@ public abstract class CFAbstractTransfer<
             String.class, analysis.getTypes(), analysis.getEnv().getElementUtils());
     this.stringLength = TreeUtils.getMethod("java.lang.String", "length", 0, analysis.getEnv());
     this.stringCharAt = TreeUtils.getMethod("java.lang.String", "charAt", 1, analysis.getEnv());
+    this.stringIndexOfInt =
+        TreeUtils.getMethod("java.lang.String", "indexOf", analysis.getEnv(), "int");
     this.arrayGetLength =
         TreeUtils.getMethod("java.lang.reflect.Array", "getLength", 1, analysis.getEnv());
     this.assumeSideEffectFree =
@@ -1660,9 +1668,10 @@ public abstract class CFAbstractTransfer<
   /**
    * Returns true if the result of the given method call depends only on the values of its receiver
    * and arguments, not on any field or array element: that is, if it calls {@code String.length()},
-   * {@code String.charAt(int)}, {@code java.lang.reflect.Array.getLength(Object)}, or an unboxing
-   * method (see {@link #isUnboxingCall}). A {@code String} and a boxed primitive are immutable, and
-   * so is the length of an array.
+   * {@code String.charAt(int)}, {@code String.indexOf(int)}, {@code
+   * java.lang.reflect.Array.getLength(Object)}, or an unboxing method (see {@link
+   * #isUnboxingCall}). A {@code String} and a boxed primitive are immutable, and so is the length
+   * of an array.
    *
    * @param mc a method call
    * @return true if the result of {@code mc} depends only on the values of its receiver and
@@ -1672,6 +1681,7 @@ public abstract class CFAbstractTransfer<
     ExecutableElement method = mc.getElement();
     return method.equals(stringLength)
         || method.equals(stringCharAt)
+        || method.equals(stringIndexOfInt)
         || method.equals(arrayGetLength)
         || isUnboxingCall(mc);
   }
