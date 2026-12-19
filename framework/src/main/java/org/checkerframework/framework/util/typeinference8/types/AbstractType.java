@@ -325,7 +325,9 @@ public abstract class AbstractType {
    * intersection type as a subtype of {@code superType} if some bound is one.
    *
    * <p>This is a heuristic: it takes into account only the bounds that the inference variables have
-   * when the constraint is reduced, not bounds that later constraints add.
+   * when the constraint is reduced, not bounds that later constraints add. To make those bounds
+   * available, a subtyping constraint for which {@link #hasDifferingIntersectionViews} is true is
+   * reduced after the other constraints in its constraint set.
    *
    * @param superType a parameterized declared type, which need not be a proper type
    * @return the supertype of this type that is the class of {@code superType}, viewed through a
@@ -371,6 +373,59 @@ public abstract class AbstractType {
       }
     }
     return firstConsistentView;
+  }
+
+  /**
+   * Returns true if this is a proper type whose upper bound (see {@link
+   * IgnoredAnnotations#upperBoundIfTypeVariable}) is an intersection type, {@code superType} has a
+   * type argument that is not a proper type, and at least two bounds of the intersection type give
+   * views of this type as the class of {@code superType} whose type arguments differ. Then {@link
+   * #asSuperThroughAgreeingBound} chooses among those views by the current bounds of the inference
+   * variables in {@code superType}.
+   *
+   * @param superType a parameterized declared type, which need not be a proper type
+   * @return true if the choice that {@link #asSuperThroughAgreeingBound} makes for {@code
+   *     superType} depends on the bounds of inference variables
+   */
+  public boolean hasDifferingIntersectionViews(AbstractType superType) {
+    if (!isProper()) {
+      return false;
+    }
+    List<AbstractType> superTypeArgs = superType.getTypeArguments();
+    if (superTypeArgs == null) {
+      return false;
+    }
+    boolean hasNonProperArg = false;
+    for (AbstractType arg : superTypeArgs) {
+      if (!arg.isProper()) {
+        hasNonProperArg = true;
+        break;
+      }
+    }
+    if (!hasNonProperArg) {
+      return false;
+    }
+    AbstractType upperBound = IgnoredAnnotations.upperBoundIfTypeVariable(this);
+    if (upperBound.getTypeKind() != TypeKind.INTERSECTION) {
+      return false;
+    }
+    List<AbstractType> firstViewTypeArgs = null;
+    for (AbstractType bound : upperBound.getIntersectionBounds()) {
+      AbstractType view = bound.asSuper(superType.getJavaType());
+      if (view == null || view.isRaw()) {
+        continue;
+      }
+      List<AbstractType> viewTypeArgs = view.getTypeArguments();
+      if (viewTypeArgs == null) {
+        continue;
+      }
+      if (firstViewTypeArgs == null) {
+        firstViewTypeArgs = viewTypeArgs;
+      } else if (!firstViewTypeArgs.equals(viewTypeArgs)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

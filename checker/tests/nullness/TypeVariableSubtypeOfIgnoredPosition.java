@@ -125,6 +125,33 @@ public class TypeVariableSubtypeOfIgnoredPosition {
     takeIHolder2(nonNullU, nble, h);
   }
 
+  static <B extends @Nullable Object> void takeIHolder2First(
+      IHolder2<B, @Nullable String> h, Box<@NonNull B> b, B other) {}
+
+  static <B extends @Nullable Object> void takeIHolder2AndB(
+      IHolder2<B, @Nullable String> h, B b) {}
+
+  // As above, but the intersection-typed argument comes before the argument that gives B the lower
+  // bound @Nullable U, so inference reduces H <: IHolder2<B, @Nullable String> before B has that
+  // lower bound.  Inference must still view H through the first component.
+  static <
+          U extends @Nullable Object,
+          H extends NullableNonNullIHolder2<U> & NonNullNullableIHolder2<U>>
+      void testIntersectionAgreeingComponentInconsistentFirst(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takeIHolder2First(h, nonNullU, nble);
+    takeIHolder2AndB(h, nble);
+  }
+
+  static <
+          U extends @Nullable Object,
+          H extends NonNullNullableIHolder2<U> & NullableNonNullIHolder2<U>>
+      void testIntersectionAgreeingComponentInconsistentFirstReversed(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takeIHolder2First(h, nonNullU, nble);
+    takeIHolder2AndB(h, nble);
+  }
+
   // Both components of the upper bound of H are subtypes of IHolder2.  Inference accepts H as a
   // subtype of IHolder2<B, @Nullable String>.  Because IHolder2 is an interface, the type hierarchy
   // compares only the primary annotations of each component, so it accepts H whatever the type
