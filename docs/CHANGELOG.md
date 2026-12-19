@@ -18,9 +18,18 @@ object, and that object might have existed before the call.  For example, in a
 constructor annotated `@SideEffectsOnly("this")`, the checker reports
 `items.add(1)` if the class declares `List<Integer> items = new ArrayList<>();`.
 The check does not issue the error if the new object is an array of primitives,
-such as `new int[1]`, which refers to no other object.
+such as `new int[1]`, which refers to no other object.  More generally, the
+check can issue the error at a write or call after a store that changes which
+object or location an expression in the annotation denotes.  Such a store can
+assign `null`, as when it changes the value of a method call that is used as an
+array index.  An assignment of a non-null value does not cause the error if it
+cannot change what the annotation covers.
 
 ### Changes for type system implementers
+
+A default that a type system registers for an element through
+`QualifierDefaults.addElementDefault()` takes precedence over a
+`@DefaultQualifier` annotation on that same element.
 
 New method `TreeUtils.isVariableTypeInferred()` returns true if a
 variable's type is not written in source code.  On JDK 22 and later,
@@ -44,7 +53,8 @@ These methods of `CFAbstractTransfer` no longer call `visitNode()`:
 `visitTypeCast()`; for boolean operands, `visitBitwiseAnd()`,
 `visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`, and
 `visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
-`visitNode()` when both operands are boxed `Boolean`s, which Java compares by
+`visitNode()` when neither operand has type `boolean`, as when each is a boxed
+`Boolean` or a type variable bounded by `Boolean`, which Java compares by
 reference); and, for a boolean literal that is the right operand of `==`, `!=`,
 `&`, `|`, or `^` (possibly within parentheses, `!` operators, and casts), when
 the input has a then-store and an else-store, `visitValueLiteral()`.  A subclass
@@ -111,7 +121,10 @@ primitive type.
 if its value is mutated, and a third argument, `singleExecutionSite`.
 `DisallowedSideEffects.isDisallowedAssignmentTarget()` takes a second argument,
 `singleExecutionSite`; a subclass that overrode the one-argument version must
-override the two-argument version instead.
+override the two-argument version instead.  For `singleExecutionSite`, pass the
+tree of the store that assigns to the expression only if that store executes at
+most once within the code being checked; otherwise, such as for a store in a
+loop body, pass `null`.
 
 ### Closed issues
 
