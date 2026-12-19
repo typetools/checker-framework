@@ -1565,15 +1565,30 @@ public abstract class CFAbstractTransfer<
       // return type of `valueOf()`, which lacks the qualifiers of `x`.  So also use the qualifiers
       // of `x`, the value being boxed.  Where the two are incomparable, the qualifier of `x` wins.
       V operandValue = in.getValueOfSubNode(n.getArgument(0));
+      // In each hierarchy that `getBoxedAnnotations` omits, the boxed value has the qualifier of
+      // `fallback`.
+      V fallback = resValue;
+      if (fallback == null) {
+        // Neither the type factory nor the store supplies a fallback, as for a call without a tree
+        // in a custom CFG.  Use the declared return type of the boxing method.
+        fallback =
+            analysis.createAbstractValue(
+                analysis.atypeFactory.getAnnotatedType(method).getReturnType());
+      }
       // Adapt `factoryValue` and `storeValue`, so that their qualifiers cannot override the
       // qualifiers that `getBoxedAnnotations` gives the boxed value.  `factoryValue` is the
       // declared return type of the boxing method, and `storeValue` is the value of an explicit
       // call such as `Integer.valueOf(x)`, which has the same key in the store.
       resValue =
           moreSpecificValue(
-              getBoxedValue(n.getType(), factoryValue, resValue),
-              getBoxedValue(n.getType(), storeValue, resValue));
-      resValue = moreSpecificValue(getBoxedValue(n.getType(), operandValue, resValue), resValue);
+              getBoxedValue(n.getType(), factoryValue, fallback),
+              getBoxedValue(n.getType(), storeValue, fallback));
+      // If the adapted `factoryValue` and `storeValue` exist, their qualifiers complete the adapted
+      // operand value.  Otherwise, `fallback` does.
+      resValue =
+          moreSpecificValue(
+              getBoxedValue(n.getType(), operandValue, resValue != null ? resValue : fallback),
+              resValue);
     }
 
     store.updateForMethodCall(n, unadaptedValue);
@@ -1608,15 +1623,25 @@ public abstract class CFAbstractTransfer<
   private TransferResult<V, S> visitUnboxingCall(MethodInvocationNode n, TransferInput<V, S> in) {
     ExecutableElement method = n.getTarget().getMethod();
     // The CFG builds a tree for each unboxing call, but a custom CFG might not.  Handle a missing
-    // tree as visitMethodInvocation does.  (JavaExpression.fromNode, which the store lookups and
-    // updates below use, does not require a tree.)
+    // tree by using the declared return type of the unboxing method.  (JavaExpression.fromNode,
+    // which the store lookups and updates below use, does not require a tree.)
     ExpressionTree unboxingTree = n.getTree();
 
     S thenStore = in.getThenStore();
     S elseStore = in.getElseStore();
 
     // Determine the abstract value for the method call.
-    V factoryValue = (unboxingTree == null) ? null : getValueFromFactory(unboxingTree, n);
+    V factoryValue;
+    if (unboxingTree != null) {
+      factoryValue = getValueFromFactory(unboxingTree, n);
+    } else {
+      // Without a tree, use the declared return type of the unboxing method, which is what the
+      // type factory gives a call with a tree.  Then the call has a value even if neither store
+      // has one, and the declared return type completes the adapted receiver value below.
+      factoryValue =
+          analysis.createAbstractValue(
+              analysis.atypeFactory.getAnnotatedType(method).getReturnType());
+    }
     // look up the call's value in the stores (if possible)
     V thenStoreValue = thenStore.getValue(n);
     V elseStoreValue = elseStore.getValue(n);
@@ -1661,7 +1686,22 @@ public abstract class CFAbstractTransfer<
     // add new information based on postcondition and conditional postcondition
     processPostconditions(n, thenStore, method, unboxingTree);
     processPostconditions(n, elseStore, method, unboxingTree);
-    processConditionalPostconditions(n, method, unboxingTree, thenStore, elseStore);
+    Boolean receiverConstant = NodeUtils.constantBooleanValue(n.getTarget().getReceiver());
+    if (receiverConstant == null) {
+      processConditionalPostconditions(n, method, unboxingTree, thenStore, elseStore);
+    } else {
+      // The call always returns `receiverConstant`, so only the conditional postconditions for
+      // that result hold.  The stores might describe an earlier operand rather than this call (see
+      // visitValueLiteral), so apply those postconditions to both stores.
+      for (S store : List.of(thenStore, elseStore)) {
+        S unused = store.copy();
+        if (receiverConstant) {
+          processConditionalPostconditions(n, method, unboxingTree, store, unused);
+        } else {
+          processConditionalPostconditions(n, method, unboxingTree, unused, store);
+        }
+      }
+    }
 
     return new ConditionalTransferResult<>(
         finishValue(resValue, thenStore, elseStore), thenStore, elseStore);
@@ -1859,8 +1899,11 @@ public abstract class CFAbstractTransfer<
    * @param invocationNode a method call node or an object creation node
    * @param executableElement the method or constructor whose contracts are {@code postconditions}
    * @param invocationTree the tree for the method call or for the object creation; may be null for
-   *     a method call in a custom CFG. It is used only as the location of diagnostics; if it is
-   *     null, diagnostics are reported at {@code executableElement}.
+   *     a method call in a custom CFG. It is passed to {@link
+   *     #postconditionExpressionMightHaveBeenReassigned}, which a subclass can override to reject a
+   *     postcondition whose expression an argument or the receiver reassigns; a subclass might skip
+   *     that check if the tree is null. It is also the location of diagnostics; if it is null,
+   *     diagnostics are reported at {@code executableElement}.
    * @param thenStore the "then" store; is side-effected by this method
    * @param elseStore the "else" store; is side-effected by this method
    * @param postconditions the postconditions

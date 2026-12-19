@@ -21,6 +21,7 @@ import org.checkerframework.dataflow.analysis.ConditionalTransferResult;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
+import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.InstanceOfNode;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
@@ -387,7 +388,15 @@ public class NullnessTransfer
     // The receiver of an instance method access is non-null. A static method access does not
     // ensure that the receiver is non-null.
     if (!n.isStatic()) {
-      makeNonNull(result, n.getReceiver());
+      Node receiver = n.getReceiver();
+      makeNonNull(result, receiver);
+      // If the receiver is an assignment, as in `(b = other).booleanValue()` or the unboxing of
+      // `(b = other)` in `(b = other) && flag`, then its target is non-null too:  the method
+      // access immediately follows the assignment, so the target still holds the receiver's value.
+      while (receiver instanceof AssignmentNode assignment) {
+        receiver = assignment.getTarget();
+        makeNonNull(result, receiver);
+      }
     }
     return result;
   }
