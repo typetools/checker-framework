@@ -387,10 +387,12 @@ final class IgnoredAnnotations {
    * type if it is a declared type.
    *
    * <p>The type hierarchy compares a type argument of {@code type} that is a wildcard with only an
-   * upper bound by containment, which compares the corresponding type with that bound by subtyping,
-   * and so compares the covariant type arguments of the bound by subtyping too. So this method also
-   * adds, recursively, the covariant type arguments of such a bound if it is a declared type (or,
-   * if array component types are covariant, an array of one). For example, given {@code
+   * upper bound by containment, which compares the corresponding type (or the upper bound of the
+   * corresponding wildcard) with that bound by subtyping, and so compares the covariant type
+   * arguments of the bound by subtyping too. So this method also adds such a bound; if array
+   * component types are covariant and the bound is an array, its component types, nested to any
+   * depth; and, recursively, the covariant type arguments of the bound or of that innermost
+   * component type if it is a declared type. For example, given {@code
    * Pair<@NonNull String, @Nullable String>}, where {@code Pair} is {@code @Covariant({0, 1})},
    * this method adds both type arguments of {@code Pair} for {@code List<? extends Pair<@NonNull
    * String, @Nullable String>>}. It does not descend into a lower bound, which the type hierarchy
@@ -434,8 +436,10 @@ final class IgnoredAnnotations {
       if (arg instanceof AnnotatedWildcardType wildcard
           && wildcard.getSuperBound().getKind() == TypeKind.NULL) {
         inner = wildcard.getExtendsBound();
+        result.add(inner);
         while (covariantArrays && inner instanceof AnnotatedArrayType array) {
           inner = array.getComponentType();
+          result.add(inner);
         }
       } else if (covariant) {
         inner = arg;
@@ -2453,8 +2457,11 @@ final class IgnoredAnnotations {
    * the enclosing type in the declaration: for example, given {@code class Outer<X> { class Parent
    * {} class Child extends Parent {} }}, in {@code Outer<@A String>.Child} and {@code Outer<@B
    * String>.Parent}, {@code @A String} corresponds to {@code @B String}, because the declaration
-   * gives {@code Outer<X>.Parent} as the supertype of {@code Child}. Otherwise, no type arguments
-   * correspond.
+   * gives {@code Outer<X>.Parent} as the supertype of {@code Child}. A part of that declaration
+   * that uses no type parameter, such as {@code @NonNull String} in {@code class Fixed implements
+   * Parent<@NonNull String>}, has annotations of its own, which correspond to the same position of
+   * the superclass type's type arguments; see {@link #fixedPartsMatch}. Otherwise, no type
+   * arguments correspond.
    *
    * @param dt1 a declared type
    * @param dt2 a declared type of a different class than {@code dt1}
@@ -2486,11 +2493,222 @@ final class IgnoredAnnotations {
         return true;
       }
     }
-    SubclassArguments sub = SubclassArguments.of(firstIsSubclass ? dt1 : dt2, firstIsSubclass);
+    AnnotatedDeclaredType subDT = firstIsSubclass ? dt1 : dt2;
+    AnnotatedDeclaredType superDT = firstIsSubclass ? dt2 : dt1;
+    SubclassArguments sub = SubclassArguments.of(subDT, firstIsSubclass);
     // This matches the type arguments of `supertype` (unless the declaration of the supertype is
     // raw) and then its enclosing type with those of the superclass type.
-    return occurrencesMatch(
-        supertype, firstIsSubclass ? dt2 : dt1, sub, test, visitedWildcards, types);
+    if (!occurrencesMatch(supertype, superDT, sub, test, visitedWildcards, types)) {
+      return false;
+    }
+    // The parts of `supertype` that use no type parameter have annotations of their own, which the
+    // annotated supertype of `subDT` holds.
+    if (!hasFixedPart(supertype, sub, types)) {
+      return true;
+    }
+    AnnotatedDeclaredType projected =
+        annotatedSupertypeOfClass(subDT, firstIsSubclass ? element2 : element1, types);
+    return projected == null
+        || fixedArgumentsMatch(supertype, projected, superDT, sub, test, visitedWildcards, types);
+  }
+
+  /**
+   * Returns true if some type argument of {@code pattern}, or of one of its enclosing types, is not
+   * a type parameter of {@code sub}, so that it has a part with annotations of its own; see {@link
+   * #fixedPartsMatch}.
+   *
+   * @param pattern the subclass's declaration of its supertype
+   * @param sub the type arguments of the subclass
+   * @param types the type utilities
+   * @return true if some type argument of {@code pattern} or of its enclosing types is not a type
+   *     parameter of {@code sub}
+   */
+  private static boolean hasFixedPart(DeclaredType pattern, SubclassArguments sub, Types types) {
+    for (TypeMirror t = pattern; t.getKind() == TypeKind.DECLARED; ) {
+      DeclaredType dt = (DeclaredType) t;
+      for (TypeMirror typeArg : dt.getTypeArguments()) {
+        if (argumentFor(typeArg, sub, types) == null) {
+          return true;
+        }
+      }
+      t = dt.getEnclosingType();
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if {@link #allCorrespondingPositionsMatch} holds for each part of the type
+   * arguments of {@code pattern}, and of those of its enclosing type, that uses no type parameter
+   * of {@code sub}, and the corresponding position of {@code part}; see {@link #fixedPartsMatch}.
+   * The primary annotations of {@code pattern} itself are not tested.
+   *
+   * @param pattern part of the subclass's declaration of its supertype, a declared type
+   * @param projected the annotated type that {@code pattern} describes; its positions are not
+   *     positions of either type being compared, so annotations copied into them are discarded
+   * @param part the corresponding part of the supertype being compared
+   * @param sub the type arguments of the subclass
+   * @param test the test to apply to each pair of corresponding positions; it might side-effect
+   *     them
+   * @param visitedWildcards the pairs of positions, at least one of which is a wildcard, that have
+   *     been tested (see {@link #addPair})
+   * @param types the type utilities
+   * @return true if {@link #allCorrespondingPositionsMatch} holds for each pair of corresponding
+   *     positions
+   */
+  private static boolean fixedArgumentsMatch(
+      DeclaredType pattern,
+      AnnotatedDeclaredType projected,
+      AnnotatedDeclaredType part,
+      SubclassArguments sub,
+      PositionTest test,
+      Map<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards,
+      Types types) {
+    TypeMirror erasure = types.erasure(pattern);
+    if (isRaw(projected)
+        || isRaw(part)
+        || !types.isSameType(erasure, types.erasure(projected.getUnderlyingType()))
+        || !types.isSameType(erasure, types.erasure(part.getUnderlyingType()))) {
+      return true;
+    }
+    List<? extends TypeMirror> patternArgs = pattern.getTypeArguments();
+    List<? extends AnnotatedTypeMirror> projectedArgs = projected.getTypeArguments();
+    List<? extends AnnotatedTypeMirror> partArgs = part.getTypeArguments();
+    if (patternArgs.size() == projectedArgs.size() && patternArgs.size() == partArgs.size()) {
+      for (int i = 0; i < patternArgs.size(); i++) {
+        if (!fixedPartsMatch(
+            patternArgs.get(i),
+            projectedArgs.get(i),
+            partArgs.get(i),
+            sub,
+            test,
+            visitedWildcards,
+            types)) {
+          return false;
+        }
+      }
+    }
+    TypeMirror patternEnclosing = pattern.getEnclosingType();
+    AnnotatedDeclaredType projectedEnclosing = projected.getEnclosingType();
+    AnnotatedDeclaredType partEnclosing = part.getEnclosingType();
+    return patternEnclosing.getKind() != TypeKind.DECLARED
+        || projectedEnclosing == null
+        || partEnclosing == null
+        || fixedArgumentsMatch(
+            (DeclaredType) patternEnclosing,
+            projectedEnclosing,
+            partEnclosing,
+            sub,
+            test,
+            visitedWildcards,
+            types);
+  }
+
+  /**
+   * Returns true if {@link #allCorrespondingPositionsMatch} holds for each part of {@code pattern}
+   * that uses no type parameter of {@code sub} and the corresponding position of {@code part}.
+   * {@code pattern} is part of the subclass's declaration of its supertype, and {@code part} is the
+   * same part of the supertype being compared. Such a part of {@code pattern} has the annotations
+   * of the subclass's declaration, which are those of the same part of {@code projected}, and the
+   * type hierarchy compares them with {@code part}. For example, given {@code class Fixed
+   * implements Parent<@NonNull String>}, in {@code Fixed} and {@code Parent<@B String>}, {@code
+   * Parent}'s {@code @NonNull String} corresponds to {@code @B String}.
+   *
+   * <p>The uses of type parameters of {@code sub} are matched by {@link #occurrencesMatch}, so this
+   * method does not match them. Where {@code pattern} is a declared type or an array type that uses
+   * a type parameter of {@code sub} in some parts and not in others, such as {@code Map<X, @NonNull
+   * String>}, its primary annotations are its own, and its type arguments or component type are
+   * matched in the same way. If {@code part} is a wildcard, then the type hierarchy
+   * compares that declared type or array type with its bound by subtyping, so its primary
+   * annotations are not tested, and neither is the component type of an array if array component
+   * types are covariant.
+   *
+   * @param pattern part of the subclass's declaration of its supertype
+   * @param projected the annotated type that {@code pattern} describes; its positions are not
+   *     positions of either type being compared, so annotations copied into them are discarded
+   * @param part the corresponding part of the supertype being compared
+   * @param sub the type arguments of the subclass
+   * @param test the test to apply to each pair of corresponding positions; it might side-effect
+   *     them
+   * @param visitedWildcards the pairs of positions, at least one of which is a wildcard, that have
+   *     been tested (see {@link #addPair})
+   * @param types the type utilities
+   * @return true if {@link #allCorrespondingPositionsMatch} holds for each pair of corresponding
+   *     positions
+   */
+  private static boolean fixedPartsMatch(
+      TypeMirror pattern,
+      AnnotatedTypeMirror projected,
+      AnnotatedTypeMirror part,
+      SubclassArguments sub,
+      PositionTest test,
+      Map<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards,
+      Types types) {
+    if (!usesTypeParameter(pattern, sub, types)) {
+      return sub.isFirst()
+          ? allCorrespondingPositionsMatch(projected, part, test, visitedWildcards, types)
+          : allCorrespondingPositionsMatch(part, projected, test, visitedWildcards, types);
+    }
+    boolean inWildcard = part.getKind() == TypeKind.WILDCARD;
+    AnnotatedTypeMirror bound = boundOf(part);
+    switch (pattern.getKind()) {
+      case DECLARED -> {
+        if (!(projected instanceof AnnotatedDeclaredType projectedDT)
+            || !(bound instanceof AnnotatedDeclaredType boundDT)) {
+          return true;
+        }
+        if (!inWildcard && !primaryAnnotationsMatch(projectedDT, boundDT, sub, test)) {
+          return false;
+        }
+        return fixedArgumentsMatch(
+            (DeclaredType) pattern, projectedDT, boundDT, sub, test, visitedWildcards, types);
+      }
+      case ARRAY -> {
+        if (!(projected instanceof AnnotatedArrayType projectedArray)
+            || !(bound instanceof AnnotatedArrayType boundArray)) {
+          return true;
+        }
+        if (inWildcard) {
+          if (test.arrayComponentsAreCovariant()) {
+            return true;
+          }
+        } else if (!primaryAnnotationsMatch(projectedArray, boundArray, sub, test)) {
+          return false;
+        }
+        return fixedPartsMatch(
+            ((ArrayType) pattern).getComponentType(),
+            projectedArray.getComponentType(),
+            boundArray.getComponentType(),
+            sub,
+            test,
+            visitedWildcards,
+            types);
+      }
+      default -> {
+        return true;
+      }
+    }
+  }
+
+  /**
+   * Returns true if {@code test} holds for the primary annotations of {@code projected} and {@code
+   * part}, which the type hierarchy compares for equality. See {@link #fixedPartsMatch}.
+   *
+   * @param projected part of the annotated type that the subclass's declaration of its supertype
+   *     describes
+   * @param part the corresponding part of the supertype being compared
+   * @param sub the type arguments of the subclass
+   * @param test the test to apply to the two positions; it might side-effect them
+   * @return true if {@code test} holds for the primary annotations of {@code projected} and {@code
+   *     part}
+   */
+  private static boolean primaryAnnotationsMatch(
+      AnnotatedTypeMirror projected,
+      AnnotatedTypeMirror part,
+      SubclassArguments sub,
+      PositionTest test) {
+    return sub.isFirst()
+        ? test.test(projected, part, Direction.EQUAL, Direction.EQUAL)
+        : test.test(part, projected, Direction.EQUAL, Direction.EQUAL);
   }
 
   /**
@@ -2557,25 +2775,19 @@ final class IgnoredAnnotations {
    *       class; see {@link #lowerBoundOccurrencesMatch}.
    * </ul>
    *
-   * <p>TODO: Two kinds of positions are not matched as the type hierarchy compares them, because
-   * this method follows the Java type of the declaration rather than the annotated supertype of the
-   * subclass type:
+   * <p>A position of {@code pattern} that is not a use of a type parameter, such as {@code String}
+   * in {@code class Fixed implements Parent<String>}, has the annotations of the subclass's
+   * declaration. This method does not test it; {@link #alignedTypeArgumentsMatch} tests it, using
+   * the annotated supertype of the subclass type (see {@link #fixedPartsMatch}).
    *
-   * <ul>
-   *   <li>A position of {@code pattern} that is not a use of a type parameter, such as {@code
-   *       String} in {@code class Fixed implements Parent<String>}, has the annotations of the
-   *       subclass's declaration. It is not tested, so an ignored position of {@code superPart}
-   *       there keeps its own annotations, and an invariant comparison with them can fail.
-   *   <li>Where the declaration annotates a use of a type parameter, such as {@code @NonNull X} in
-   *       {@code class Child<X> extends Parent<@NonNull X>}, the type hierarchy uses that
-   *       annotation, rather than that of the subclass's type argument, in each hierarchy that it
-   *       is in. This method tests the type argument, so an ignored position of {@code superPart}
-   *       gets the annotation of the type argument rather than that of the declaration.
-   * </ul>
-   *
-   * <p>Fixing both requires using the annotated supertype of the subclass type as the source of the
-   * annotations of those positions, while still mapping each use of a type parameter to the
-   * subclass's type argument, so that a copy into an ignored type argument takes effect.
+   * <p>TODO: Where the declaration annotates a use of a type parameter, such as {@code @NonNull X}
+   * in {@code class Child<X> extends Parent<@NonNull X>}, the type hierarchy uses that annotation,
+   * rather than that of the subclass's type argument, in each hierarchy that it is in. This method
+   * tests the type argument, so an ignored position of {@code superPart} gets the annotation of the
+   * type argument rather than that of the declaration. Fixing this requires using the annotated
+   * supertype of the subclass type as the source of the primary annotations of that position, while
+   * still mapping its other positions to the subclass's type argument, so that a copy into an
+   * ignored type argument takes effect.
    *
    * <p>Where {@code pattern} has a wildcard and {@code superPart} has a type argument that is not a
    * wildcard, the type hierarchy compares them for containment, so the bound of the wildcard
@@ -3296,8 +3508,9 @@ final class IgnoredAnnotations {
    * <p>Where a part of {@code pattern2} uses no type parameter of {@code args2}, it has annotations
    * of its own, those of the same part of {@code projected2}, so the part of {@code arg1} at the
    * same position is matched against that part of {@code projected2}. Where a part of {@code
-   * pattern2} is a declared type that uses a type parameter of {@code args2}, its primary
-   * annotations are its own too, and its type arguments are matched in the same way. Otherwise, the
+   * pattern2} is a declared type or an array type that uses a type parameter of {@code args2}, its
+   * primary annotations are its own too, and its type arguments or component type are matched in
+   * the same way. Otherwise, the
    * part of {@code arg1} is matched against that part of {@code pattern2} as by {@link
    * #occurrencesMatch}. For example, given {@code class Wrap<A> implements Parent<List<A>>} and
    * {@code class Mixed<E> extends ArrayList<Map<E, @NonNull String>>}, in the types {@code
@@ -3332,6 +3545,26 @@ final class IgnoredAnnotations {
       return args1.isFirst()
           ? allCorrespondingPositionsMatch(arg1, projected2, test, visitedWildcards, types)
           : allCorrespondingPositionsMatch(projected2, arg1, test, visitedWildcards, types);
+    }
+    if (pattern2.getKind() == TypeKind.ARRAY
+        && arg1 instanceof AnnotatedArrayType argArray
+        && projected2 instanceof AnnotatedArrayType projectedArray) {
+      // The primary annotations of this part of `pattern2` are those of the declaration.  The type
+      // hierarchy compares two arrays that it compares for equality component by component.
+      boolean primaryMatches =
+          args1.isFirst()
+              ? test.test(argArray, projectedArray, Direction.EQUAL, Direction.EQUAL)
+              : test.test(projectedArray, argArray, Direction.EQUAL, Direction.EQUAL);
+      return primaryMatches
+          && mixedPatternMatches(
+              ((ArrayType) pattern2).getComponentType(),
+              argArray.getComponentType(),
+              projectedArray.getComponentType(),
+              args1,
+              args2,
+              test,
+              visitedWildcards,
+              types);
     }
     if (pattern2.getKind() != TypeKind.DECLARED
         || !(arg1 instanceof AnnotatedDeclaredType argDT)
