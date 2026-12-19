@@ -6622,7 +6622,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * Map<@Nullable String, String>}. Otherwise, the result is the supertype of the lower bound whose
    * Java type is javac's type argument, which keeps the nested qualifiers of the lower bound, such
    * as {@code @Nullable} in {@code Consumer<? super ArrayList<@Nullable String>>} when javac's type
-   * argument is {@code List<String>}.
+   * argument is {@code List<String>}. If that supertype's Java type is not javac's type argument,
+   * which happens when the two have the same erasure, then the result is javac's type argument
+   * with the qualifiers of the lower bound where their positions correspond, so that the result's
+   * Java type is always javac's type argument.
    *
    * @param index the index of the type argument
    * @param functionalType the functional interface type, whose type argument at {@code index} is a
@@ -6677,7 +6680,15 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
             adaptedArg, typeVariable, declaredType, functionalType, groundArgs)) {
       return adaptedArg;
     }
-    return AnnotatedTypes.asSuper(this, superBound, this.toAnnotatedType(correctArgType, false));
+    AnnotatedTypeMirror asSuper =
+        AnnotatedTypes.asSuper(this, superBound, this.toAnnotatedType(correctArgType, false));
+    if (TypesUtils.isSameTypeModuloCaptures(asSuper.getUnderlyingType(), correctArgType, types)) {
+      return asSuper;
+    }
+    // If the erasures of the lower bound and of javac's type argument are the same, `asSuper`
+    // returns the lower bound unchanged, such as `List<? super Object>` when javac's type argument
+    // is `List<? super String>`.  Keep the Java type of javac's type argument instead.
+    return adaptedArg;
   }
 
   /**
