@@ -586,12 +586,12 @@ public final class IntelliJAnnotationParser {
   }
 
   /**
-   * Returns true if {@code owner} names {@code type}. {@code owner} is the type's simple name, or is
-   * qualified by some or all of its enclosing types and package. A nested type's name is separated
-   * from its enclosing type's name by '.', as in a canonical name, or by '$', as in a binary name.
-   * A '$' that is part of a type's simple name is not a separator: {@code p.Mode$Kind} names the
-   * top-level type {@code Mode$Kind} in package {@code p}, or the type {@code Kind} nested in
-   * {@code p.Mode}, but not a top-level type {@code Kind}.
+   * Returns true if {@code owner} names {@code type}. {@code owner} is the type's simple name, or
+   * is qualified by some or all of its enclosing types and package. A nested type's name is
+   * separated from its enclosing type's name by '.', as in a canonical name, or by '$', as in a
+   * binary name. A '$' that is part of a type's simple name is not a separator: {@code p.Mode$Kind}
+   * names the top-level type {@code Mode$Kind} in package {@code p}, or the type {@code Kind}
+   * nested in {@code p.Mode}, but not a top-level type {@code Kind}.
    *
    * @param owner a possibly-qualified type name
    * @param type a type
@@ -1118,7 +1118,10 @@ public final class IntelliJAnnotationParser {
 
   /**
    * Returns the {@link TypeElement} for the given class name, which may use either '.' or '$' to
-   * separate the name of a nested class from the name of its enclosing class.
+   * separate the name of a nested class from the name of its enclosing class. This method first
+   * looks up {@code className} unchanged, so that it finds a class whose name contains a literal
+   * '$', such as {@code p.My$Class}. If that lookup fails, this method looks up {@code className}
+   * with each '$' replaced by '.'.
    *
    * @param className a class name read from an {@code annotations.xml} file
    * @param elements the element utilities
@@ -1126,9 +1129,9 @@ public final class IntelliJAnnotationParser {
    */
   @SuppressWarnings("signature:argument") // an annotations.xml file contains canonical names
   private static @Nullable TypeElement getTypeElement(String className, Elements elements) {
-    TypeElement result = elements.getTypeElement(className.replace('$', '.'));
-    if (result == null) {
-      result = elements.getTypeElement(className);
+    TypeElement result = elements.getTypeElement(className);
+    if (result == null && className.indexOf('$') != -1) {
+      result = elements.getTypeElement(className.replace('$', '.'));
     }
     return result;
   }
@@ -1260,10 +1263,10 @@ public final class IntelliJAnnotationParser {
   /**
    * Translates the Unicode escapes in {@code s}, as Java does before tokenizing source code (JLS
    * 3.3). A backslash begins a Unicode escape only if it is preceded by an even number of
-   * contiguous backslashes in {@code s}. A backslash that results from translating a Unicode
-   * escape does not begin another escape. Other escape sequences, such as a backslash followed by
-   * "n", are left alone. For example, a backslash followed by "u005cn" is translated to a
-   * backslash followed by "n", which denotes a newline in a string literal.
+   * contiguous backslashes in {@code s}. A backslash that results from translating a Unicode escape
+   * does not begin another escape. Other escape sequences, such as a backslash followed by "n", are
+   * left alone. For example, a backslash followed by "u005cn" is translated to a backslash followed
+   * by "n", which denotes a newline in a string literal.
    *
    * @param s a string
    * @return {@code s} with its Unicode escapes translated, or null if {@code s} contains a
@@ -1899,7 +1902,6 @@ public final class IntelliJAnnotationParser {
 
     // Strip generics from expectedTypeStr for comparison (e.g. List<String> -> List)
     String rawExpected = removeTypeArguments(expectedTypeStr).trim();
-    rawExpected = rawExpected.replace('$', '.');
 
     if (typeMirror.getKind().isPrimitive()) {
       return typeMirror.getKind().name().toLowerCase(Locale.ROOT).equals(rawExpected);
@@ -1908,8 +1910,11 @@ public final class IntelliJAnnotationParser {
     if (typeMirror.getKind() == TypeKind.DECLARED) {
       DeclaredType dt = (DeclaredType) typeMirror;
       TypeElement te = (TypeElement) dt.asElement();
-      String qualName = te.getQualifiedName().toString().replace('$', '.');
-      return qualName.equals(rawExpected);
+      // An item name can give a nested class by its canonical name, as in p.Outer.Inner, or by
+      // its binary name, as in p.Outer$Inner.  Compare to the actual names rather than replacing
+      // each '$' by '.', because a '$' can also be a literal part of a class's simple name.
+      return te.getQualifiedName().contentEquals(rawExpected)
+          || ElementUtils.getBinaryName(te).equals(rawExpected);
     }
 
     if (typeMirror.getKind() == TypeKind.TYPEVAR) {

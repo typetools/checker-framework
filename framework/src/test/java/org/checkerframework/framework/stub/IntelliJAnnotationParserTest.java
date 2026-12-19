@@ -356,7 +356,8 @@ public class IntelliJAnnotationParserTest {
     Assert.assertEquals("A", IntelliJAnnotationParser.translateUnicodeEscapes("\\u0041"));
     Assert.assertEquals("A", IntelliJAnnotationParser.translateUnicodeEscapes("\\uuu0041"));
     // A translated backslash begins an ordinary escape sequence.
-    Assert.assertEquals("\"\\n\"", IntelliJAnnotationParser.translateUnicodeEscapes("\"\\u005cn\""));
+    Assert.assertEquals(
+        "\"\\n\"", IntelliJAnnotationParser.translateUnicodeEscapes("\"\\u005cn\""));
     Assert.assertEquals("\n", IntelliJAnnotationParser.stripQuotes("\"\\n\""));
     // A translated backslash does not begin another Unicode escape.
     Assert.assertEquals(

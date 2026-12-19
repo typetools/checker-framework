@@ -19,6 +19,7 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -208,11 +209,24 @@ public class AnnotationFileElementTypes {
       // 6. Annotations provided via -AintellijAnnotations command-line option
       // Do not consider options passed only to a subchecker, such as
       // -ASubchecker_intellijAnnotations=..., which apply only to that subchecker.
-      String intellijAnnotationsOption =
-          checker.getOptionsNoSubcheckers().get("intellijAnnotations");
-      if (intellijAnnotationsOption != null) {
-        parseIntellijAnnotations(
-            SystemUtil.pathSeparatorSplitter.splitToList(intellijAnnotationsOption));
+      Map<String, String> options = checker.getOptionsNoSubcheckers();
+      if (options.containsKey("intellijAnnotations")) {
+        // The value is null if the option was given as -AintellijAnnotations, with no "=".
+        String intellijAnnotationsOption = options.get("intellijAnnotations");
+        List<String> intellijAnnotationPaths =
+            intellijAnnotationsOption == null
+                ? Collections.emptyList()
+                : SystemUtil.pathSeparatorSplitter.splitToList(intellijAnnotationsOption);
+        if (intellijAnnotationPaths.isEmpty()) {
+          checker.messageOnce(
+              Diagnostic.Kind.ERROR,
+              "-AintellijAnnotations requires a value: a list of files, directories, or archives,"
+                  + " separated by \""
+                  + File.pathSeparator
+                  + "\"");
+        } else {
+          parseIntellijAnnotations(intellijAnnotationPaths);
+        }
       }
     } finally {
       parsing = false;
