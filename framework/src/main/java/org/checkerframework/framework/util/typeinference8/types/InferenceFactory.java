@@ -1097,9 +1097,10 @@ public class InferenceFactory {
             properInput.withAnnotatedType(inputWithResultPrimaries, false),
             new ProperType(result, context),
             qh);
-    if (!context.areMutualSubtypes(compared.type1(), compared.type2())
-        || !IgnoredAnnotations.enclosingTypesAreMutualSubtypes(
-            compared.type1(), compared.type2(), context)) {
+    // Compare the enclosing types too, which the type hierarchy does not.  Otherwise, an origin
+    // could be kept that, when instantiations are applied again, would replace the annotations of
+    // an enclosing type of the result by those of `input`.
+    if (!context.areMutualSubtypesIncludingEnclosingTypes(compared.type1(), compared.type2())) {
       return null;
     }
     // Keeping the origin at a position that is not ignored in `result` would make later

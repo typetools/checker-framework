@@ -19,7 +19,6 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersec
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.QualifierHierarchy;
-import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext;
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext.ReplacedTypes;
 import org.checkerframework.framework.util.typeinference8.util.Theta;
 import org.checkerframework.javacutil.BugInCF;
@@ -375,37 +374,6 @@ final class IgnoredAnnotations {
     }
   }
 
-  /**
-   * Returns true if, at each pair of corresponding positions of {@code atm1} and {@code atm2} that
-   * both have an enclosing type, each of the enclosing types is a subtype of the other.
-   *
-   * @param atm1 a type
-   * @param atm2 a type
-   * @param context the context
-   * @return true if the corresponding enclosing types of {@code atm1} and {@code atm2} are subtypes
-   *     of each other
-   */
-  static boolean enclosingTypesAreMutualSubtypes(
-      AnnotatedTypeMirror atm1, AnnotatedTypeMirror atm2, Java8InferenceContext context) {
-    // The type hierarchy does not compare enclosing types, so
-    // Java8InferenceContext#areMutualSubtypes
-    // does not either.
-    return allCorrespondingPositionsMatch(
-        atm1,
-        atm2,
-        (position1, position2) -> {
-          if (position1 instanceof AnnotatedDeclaredType declared1
-              && position2 instanceof AnnotatedDeclaredType declared2) {
-            AnnotatedDeclaredType enclosing1 = declared1.getEnclosingType();
-            AnnotatedDeclaredType enclosing2 = declared2.getEnclosingType();
-            return enclosing1 == null
-                || enclosing2 == null
-                || context.areMutualSubtypes(enclosing1, enclosing2);
-          }
-          return true;
-        });
-  }
-
   // //////////////////////////////////////////////////////////////////////////
   // Private methods appear below; package-protected methods appear above
   //
@@ -483,11 +451,14 @@ final class IgnoredAnnotations {
   /**
    * Returns true if a subtype or equality check of {@code type} compares only its primary
    * annotations. That is the case if {@code type} is a primitive type, the null type, or a declared
-   * type with no type arguments whose enclosing type, if any, also satisfies this condition.
+   * type with no type arguments and no enclosing type.
    *
    * <p>Returns false for every other kind of type. A check of an array compares the annotations of
    * its component type, even if the component type satisfies this condition, and a check of a
-   * wildcard or a type variable compares the annotations of its bounds.
+   * wildcard or a type variable compares the annotations of its bounds. An equality check of a
+   * declared type compares the primary annotations of its enclosing type (see {@link
+   * ProperType#checkAnnotationEquality}), which a type that ignores its own primary annotations
+   * does not ignore.
    *
    * @param type an annotated type
    * @return true if a subtype or equality check of {@code type} compares only its primary
@@ -497,9 +468,7 @@ final class IgnoredAnnotations {
     switch (type.getKind()) {
       case DECLARED -> {
         AnnotatedDeclaredType declared = (AnnotatedDeclaredType) type;
-        AnnotatedDeclaredType enclosing = declared.getEnclosingType();
-        return declared.getTypeArguments().isEmpty()
-            && (enclosing == null || onlyPrimaryAnnotationsAreCompared(enclosing));
+        return declared.getTypeArguments().isEmpty() && declared.getEnclosingType() == null;
       }
       case NULL -> {
         return true;
