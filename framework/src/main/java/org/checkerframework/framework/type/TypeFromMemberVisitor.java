@@ -317,8 +317,8 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * projectedTypeArg}, which it contains, without changing the Java type of {@code javacWildcard}.
    * The lower bound of {@code javacWildcard} gets the qualifiers of the lower bound of {@code
    * projectedTypeArg} (which is {@code projectedTypeArg} itself if it is not a wildcard). If {@code
-   * projectedTypeArg} is a wildcard, the upper bound of {@code javacWildcard} gets the qualifiers of
-   * its upper bound; otherwise, the upper bound of {@code javacWildcard} keeps its default
+   * projectedTypeArg} is a wildcard, the upper bound of {@code javacWildcard} gets the qualifiers
+   * of its upper bound; otherwise, the upper bound of {@code javacWildcard} keeps its default
    * qualifiers, so that {@code javacWildcard} contains every type argument that its Java type
    * contains and whose qualifiers are within those bounds.
    *

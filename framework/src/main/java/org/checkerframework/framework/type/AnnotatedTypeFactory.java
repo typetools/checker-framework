@@ -4,6 +4,7 @@ package org.checkerframework.framework.type;
 // Try to avoid using non-@jdk.Exported classes.
 
 import com.sun.source.tree.AnnotationTree;
+import com.sun.source.tree.ArrayAccessTree;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.BindingPatternTree;
@@ -1803,7 +1804,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     }
     // Caching is disabled if annotation files are being parsed, because calls to this
     // method before the annotation files are fully read can return incorrect results.
-    if (shouldCache && !isParsingAnnotationFiles()) {
+    // Like `fromMember`, do not cache a type that depends on the type that a record pattern is
+    // matched against.
+    if (shouldCache
+        && !isParsingAnnotationFiles()
+        && !(decl != null && dependsOnRecordPatternMatchedType(decl))) {
       elementCache.put(elt, type.deepCopy());
     }
     return type;
@@ -1871,11 +1876,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       throw new BugInCF(
           "AnnotatedTypeFactory.fromMember: not a method or variable declaration: " + tree);
     }
-    // The type of a `var` binding variable in a record pattern depends on the flow-sensitive type
-    // of the matched expression, which can change between iterations of the dataflow analysis of a
-    // loop.  Do not cache it, lest a later iteration reuse the type from an earlier one.
-    // (`inferRecordPatternType` caches the inference, keyed on the matched type.)
-    boolean cacheable = shouldCache && !isVarBindingVariableOfRecordPattern(tree);
+    // The type of a `var` binding variable in a record pattern, and of a `var` local variable
+    // initialized from it, depends on the flow-sensitive type of the matched expression, which can
+    // change between iterations of the dataflow analysis of a loop.  Do not cache it, lest a later
+    // iteration reuse the type from an earlier one.  (`inferRecordPatternType` caches the
+    // inference, keyed on the matched type.)
+    boolean cacheable = shouldCache && !dependsOnRecordPatternMatchedType(tree);
     if (cacheable && fromMemberTreeCache.containsKey(tree)) {
       return fromMemberTreeCache.get(tree).deepCopy();
     }
@@ -1907,8 +1913,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Returns true if {@code tree} declares a binding variable in a record pattern without an
-   * explicit type, as in {@code Box(var x)}. The type of such a variable depends on the type of
-   * the expression that the record pattern is matched against.
+   * explicit type, as in {@code Box(var x)}. The type of such a variable depends on the type of the
+   * expression that the record pattern is matched against.
    *
    * @param tree a method or variable declaration
    * @return true if {@code tree} declares a {@code var} binding variable of a record pattern
@@ -1921,6 +1927,65 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     }
     Element elt = TreeUtils.elementFromDeclaration(variableTree);
     return elt != null && elt.getKind() == ElementKind.BINDING_VARIABLE;
+  }
+
+  /**
+   * Returns true if the type of the variable that {@code tree} declares depends on the type of the
+   * expression that a record pattern is matched against. Such a variable is a binding variable that
+   * a record pattern declares without an explicit type (see {@link
+   * #isVarBindingVariableOfRecordPattern}), or a local variable declared using {@code var} whose
+   * initializer depends on that type (see {@link #expressionDependsOnRecordPatternMatchedType}), as
+   * {@code y} is in {@code if (o instanceof Box(var x)) { var y = x; }}.
+   *
+   * @param tree a method or variable declaration
+   * @return true if the type of the variable that {@code tree} declares depends on the type of the
+   *     expression that a record pattern is matched against
+   */
+  private boolean dependsOnRecordPatternMatchedType(Tree tree) {
+    if (isVarBindingVariableOfRecordPattern(tree)) {
+      return true;
+    }
+    return tree instanceof VariableTree variableTree
+        && TreeUtils.isVariableTreeDeclaredUsingVar(variableTree)
+        && variableTree.getInitializer() != null
+        && expressionDependsOnRecordPatternMatchedType(variableTree.getInitializer());
+  }
+
+  /**
+   * Returns true if the type of the expression {@code tree} depends on the type of the expression
+   * that a record pattern is matched against. Such an expression is a use of a variable for which
+   * {@link #dependsOnRecordPatternMatchedType} is true, as {@code x} is within {@code if (o
+   * instanceof Box(var x)) { x.f(); }}, or a field access, method invocation, or array access whose
+   * receiver is such an expression, as {@code x.f()} is. The dataflow analysis refines only the
+   * primary qualifiers of a binding variable, so the type arguments of a use of the variable come
+   * from the type that this class computes.
+   *
+   * @param tree an expression
+   * @return true if the type of {@code tree} depends on the type of the expression that a record
+   *     pattern is matched against
+   */
+  private boolean expressionDependsOnRecordPatternMatchedType(ExpressionTree tree) {
+    ExpressionTree t = TreeUtils.withoutParens(tree);
+    while (true) {
+      if (t instanceof IdentifierTree) {
+        Element elt = TreeUtils.elementFromTree(t);
+        if (elt == null
+            || (elt.getKind() != ElementKind.BINDING_VARIABLE
+                && elt.getKind() != ElementKind.LOCAL_VARIABLE)) {
+          return false;
+        }
+        Tree declaration = declarationFromElement(elt);
+        return declaration != null && dependsOnRecordPatternMatchedType(declaration);
+      } else if (t instanceof MemberSelectTree memberSelectTree) {
+        t = TreeUtils.withoutParens(memberSelectTree.getExpression());
+      } else if (t instanceof MethodInvocationTree methodInvocationTree) {
+        t = TreeUtils.withoutParens(methodInvocationTree.getMethodSelect());
+      } else if (t instanceof ArrayAccessTree arrayAccessTree) {
+        t = TreeUtils.withoutParens(arrayAccessTree.getExpression());
+      } else {
+        return false;
+      }
+    }
   }
 
   /**
@@ -2006,7 +2071,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         // cached during dataflow analysis. See Issue #602.
         && !(tree instanceof NewClassTree)
         && !(tree instanceof NewArrayTree)
-        && !(tree instanceof ConditionalExpressionTree)) {
+        && !(tree instanceof ConditionalExpressionTree)
+        && !expressionDependsOnRecordPatternMatchedType(tree)) {
       fromExpressionTreeCache.put(tree, result.deepCopy());
     }
     if (debugGat) {

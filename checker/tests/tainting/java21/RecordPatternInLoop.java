@@ -85,6 +85,23 @@ public class RecordPatternInLoop {
     }
   }
 
+  // A field access on `inner`, and a `var` local variable initialized from `inner`, have the type
+  // of `inner` in the current iteration.
+  void nestedNewClassVarUses(@Untainted String u, @Tainted String t, boolean b) {
+    String x = u;
+    while (b) {
+      if (new Box<>(new Box<>(x)) instanceof Box(var inner)) {
+        // :: error: [assignment]
+        @Untainted String y = inner.t;
+        var copy = inner;
+        var copy2 = copy;
+        // :: error: [assignment]
+        @Untainted String z = copy2.t();
+      }
+      x = t;
+    }
+  }
+
   // The declared type of `bx` does not depend on the dataflow analysis.
   void declaredMatchedType(@Untainted String u, @Tainted String t, boolean b) {
     String x = u;
