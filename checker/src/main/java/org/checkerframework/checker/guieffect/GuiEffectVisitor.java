@@ -522,7 +522,8 @@ public class GuiEffectVisitor extends BaseTypeVisitor<GuiEffectTypeFactory> {
                 atypeFactory.getAnnotatedType(args.get(i)),
                 args.get(i),
                 "argument",
-                methodParams.get(i),
+                // For varargs arguments, use the varargs (last) parameter.
+                methodParams.get(Math.min(i, methodParams.size() - 1)),
                 methodName);
           }
         }
