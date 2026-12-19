@@ -206,4 +206,12 @@ public class UnboxingKeepsConditionalRefinement {
       o.hashCode();
     }
   }
+
+  // Unboxing an assignment refines the assignment's target.
+  void assignmentAnd(@Nullable Boolean b, @Nullable Boolean other, boolean flag) {
+    // :: error: [unboxing.of.nullable]
+    if ((b = other) && flag) {
+      b.toString();
+    }
+  }
 }
