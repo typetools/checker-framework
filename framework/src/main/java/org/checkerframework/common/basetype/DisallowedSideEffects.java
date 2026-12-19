@@ -947,6 +947,68 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
+   * Returns true if the {@link SideEffectsOnly} annotation of the method being checked covers every
+   * expression that the contract of the given declaration permits an implicit call on the given
+   * receiver to modify. Then the call's side effects are permitted, because the method that runs
+   * obeys that contract. Reports no error.
+   *
+   * <p>An expression counts as covered only if it is listed in the annotation of the method being
+   * checked or reached through one of the listed expressions, or if it cannot be modified at all.
+   * An expression that is dismissed because it denotes an object that no caller can refer to, such
+   * as the receiver {@code this} of a call whose receiver is null or a freshly allocated object,
+   * does not count: another declaration's contract might reveal that the call modifies an object
+   * reached through that object, which might have existed before the call.
+   *
+   * @param declaration a declaration that the implicit call might invoke
+   * @param receiver the receiver of the call, or null if the receiver is an object that no caller
+   *     can refer to
+   * @return true if the annotation of the method being checked covers everything that {@code
+   *     declaration}'s contract permits the call to modify
+   */
+  protected boolean isCoveredImplicitCall(
+      ExecutableElement declaration, @Nullable JavaExpression receiver) {
+    Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
+        checker.getTypeFactory().getSideEffectsOnlyExpressionMap(declaration);
+    if (seOnlyExpressionStrings == null) {
+      return false;
+    }
+    for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
+      ExecutableElement declaringMethod = entry.getKey();
+      for (String exprString : entry.getValue()) {
+        JavaExpression atDeclaration;
+        try {
+          atDeclaration = StringToJavaExpression.atMethodDecl(exprString, declaringMethod, checker);
+        } catch (JavaExpressionParseException ex) {
+          return false;
+        }
+        // As in `normalizeCalleeSideEffectsOnlyExpression`, but without reporting an error.
+        atDeclaration = JavaExpression.superToThisExceptCallReceivers(atDeclaration);
+        if (atDeclaration.containsOfClass(SuperReference.class)) {
+          return false;
+        }
+        if (receiver == null && atDeclaration.containsOfClass(ThisReference.class)) {
+          // The expression is, or is reached through, an object that no caller can refer to.
+          return false;
+        }
+        JavaExpression atCallSite =
+            receiver == null ? atDeclaration : withReceiver(atDeclaration, receiver);
+        // MethodCall.isModifiableByOtherCode() returns false if the receiver and arguments are
+        // unmodifiable, even though the method may return a mutable object, such as a static
+        // getter that returns a global list.  So, a method call is not considered unmodifiable
+        // unless its type is immutable.
+        boolean isModifiable =
+            atCallSite instanceof MethodCall
+                ? !TypesUtils.isImmutableTypeInJdk(atCallSite.getType())
+                : atCallSite.isModifiableByOtherCode();
+        if (isModifiable && !isCoveredByAnnotation(atCallSite)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
    * Checks a call that the compiler introduces when it desugars the source code, and records any
    * side effect of it that is beyond what the {@link SideEffectsOnly} annotation of the method
    * being checked permits. If {@code invokedElem}'s contract cannot be used, issues {@code
@@ -981,6 +1043,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * removed. For example, {@code @SideEffectsOnly("this")} permits modifying {@code this.backing},
    * so its intersection with {@code @SideEffectsOnly("this.backing")} is {@code this.backing},
    * which might be an object that existed before the call, even if the receiver is not.
+   *
+   * <p>If any of the methods modifies nothing, then neither does the call. If the {@link
+   * SideEffectsOnly} annotation of the method being checked covers everything that the contract of
+   * any of the methods permits (see {@link #isCoveredImplicitCall}), then the call's side effects
+   * are permitted.
    *
    * <p>A method that has no side-effect contract does not restrict the call; if none of the given
    * methods has a contract, then the call might modify arbitrary state. A contract that cannot be
@@ -1025,6 +1092,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         errors.add(error);
       } else if (contract.isEmpty()) {
         // The method modifies nothing, so neither does the call.
+        return;
+      } else if (isCoveredImplicitCall(invokedElem, receiver)) {
+        // The annotation of the method being checked permits everything that this contract
+        // permits, and the method that runs obeys this contract.
         return;
       } else {
         contracts.add(contract);
