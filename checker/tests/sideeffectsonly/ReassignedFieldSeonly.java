@@ -294,6 +294,58 @@ public class ReassignedFieldSeonly {
     reassignAndClear(new Node[] {p.next}, p);
   }
 
+  // Likewise for a local copy of `p.next` that is made before the call.
+  @SideEffectsOnly("#1.next")
+  static void callWithArrayOfLocalCopy(Node p) {
+    Node saved = p.next;
+    reassignAndClear(new Node[] {saved}, p);
+  }
+
+  // Another call's assignment to `p.next` still counts.
+  @SideEffectsOnly("#1.next")
+  static void callWithArrayOfLocalCopyAfterReassign(Node p) {
+    setNext(p, SHARED);
+    Node saved = p.next;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    reassignAndClear(new Node[] {saved}, p);
+  }
+
+  // A value of primitive type is not an object, so a store into a listed location of primitive type
+  // does not interfere with a call that assigns it.
+  @SideEffectsOnly("#1.value")
+  static void assignPrimitiveThenCallAssignPrimitive(Node p) {
+    p.value = 2;
+    setValue(p, 1);
+  }
+
+  static final class CellHolder {
+    final Node cell = new Node();
+    int count;
+
+    @Pure
+    Node getCell() {
+      return cell;
+    }
+  }
+
+  @SideEffectsOnly("#1.getCell()")
+  static void bumpCell(CellHolder h) {
+    h.getCell().value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void bumpCount(CellHolder h) {
+    h.count++;
+  }
+
+  // A callee can modify the object that a getter returns, but it cannot assign the getter call, so
+  // `bumpCell` stores nothing below `h`.
+  @SideEffectsOnly("#1")
+  static void bumpCellThenCount(CellHolder h) {
+    bumpCell(h);
+    bumpCount(h);
+  }
+
   static class FixedHolder {
     FixedHolder next;
     final Node fixed = new Node();

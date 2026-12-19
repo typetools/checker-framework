@@ -128,10 +128,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param callAssignmentTarget the expression, written at the call site, that the call might
    *     assign, if the call might assign to {@code expr} itself, as for {@code this.f} in the
    *     callee's annotation, where {@code f} is not final; null if it cannot, as for {@code this},
-   *     one of the callee's formal parameters, or a final field, or if {@code call} is -1. This is
-   *     usually {@code expr}. It differs if {@code expr} overapproximates what the call modifies,
-   *     as the receiver of a call overapproximates a field of the receiver's enclosing instance
-   *     (see {@link #atCallSite}): then this is the assigned field or element, with an unknown
+   *     one of the callee's formal parameters, a final field, or a method call, or if {@code call}
+   *     is -1. This is usually {@code expr}. It differs if {@code expr} overapproximates what the
+   *     call modifies, as the receiver of a call overapproximates a field of the receiver's
+   *     enclosing instance (see {@link #atCallSite}): then this is the assigned field or element,
+   *     with an unknown
    *     receiver or array.
    * @param singleExecutionSite the tree that performs the side effect, provided that it executes at
    *     most once per execution of the code being checked; otherwise null. For an assignment, see
@@ -2251,10 +2252,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (atDeclaration instanceof ArrayAccess arrayAccess) {
       JavaExpression array = arrayAccess.getArray();
       JavaExpression index = arrayAccess.getIndex();
+      // A literal index denotes the same slot at the call site.  Any other index is written in
+      // terms of the callee, so it is not known at the call site.
       return new ArrayAccess(
           arrayAccess.getType(),
           new Unknown(array.getType(), array.toString()),
-          new Unknown(index.getType(), index.toString()));
+          index instanceof ValueLiteral ? index : new Unknown(index.getType(), index.toString()));
     }
     return atCallSite;
   }
@@ -2269,15 +2272,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * {@code "#1.next.fixed"}, where {@code next} is not final and {@code fixed} is final, the callee
    * can assign neither {@code p.next} nor {@code p.next.fixed}.
    *
+   * <p>Nor can a callee assign a method call, such as {@code p.getCell()}, even if it might modify
+   * the object that the call returns. Only a non-final field and an array element can be assigned.
+   *
    * @param atDeclaration an expression in the callee's annotation, as written at the declaration of
    *     the callee
    * @return true if the callee might assign to {@code atDeclaration}
    */
   private static boolean calleeMightAssign(JavaExpression atDeclaration) {
-    if (atDeclaration instanceof FieldAccess fieldAccess && fieldAccess.isFinal()) {
-      return false;
+    if (atDeclaration instanceof FieldAccess fieldAccess) {
+      return !fieldAccess.isFinal();
     }
-    return atDeclaration.isAssignableByOtherCode();
+    return atDeclaration instanceof ArrayAccess;
   }
 
   /**
@@ -2638,7 +2644,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // through `expr`.  If `expr` is reached from an alias, as `a.next` is after `Node a = p;`,
       // the side effect is permitted if it is permitted through each value of the alias.
       return permitsModifyingObject(canonicalExpr, false, call, null)
-          || permitsModifyingThroughRootAlias(canonicalExpr, false, call, null, new HashSet<>(1));
+          || permitsModifyingThroughRootAlias(canonicalExpr, false, call, null, new HashSet<>(1))
+          || (canonicalExpr instanceof LocalVariable local
+              && call != -1
+              && isPermittedAliasForCall(local, call));
     }
     if (isPermittedListedTarget(canonicalExpr, call, singleExecutionSite, new HashSet<>(1))) {
       return true;
@@ -2689,6 +2698,45 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (!permitsModifyingObject(value, true, call, singleExecutionSite)
           && !permitsModifyingThroughRootAlias(
               value, true, call, singleExecutionSite, new HashSet<>(1))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns true if the {@link SideEffectsOnly} annotation permits the given call to modify the
+   * object that the given local variable holds and the objects that are reached through it: each
+   * value that is assigned to the local variable satisfies {@link #permitsModifyingObject} for the
+   * call.
+   *
+   * <p>This is like testing whether the local variable is in {@link
+   * #sideEffectsOnlyReceiverLocals}, except that the assignments that the call itself might perform
+   * are not considered to change which object a value denotes. The call executes at most once, and
+   * the local variable is read before it, so the call cannot have changed the object that the local
+   * variable holds. For example, under {@code @SideEffectsOnly("#1")}, after {@code Node saved =
+   * p.next;}, a call {@code reassignAndClear(new Node[] {saved}, p)} is permitted, as {@code
+   * reassignAndClear(new Node[] {p.next}, p)} is, even though {@code reassignAndClear} might assign
+   * {@code p.next}. Other calls, and other executions of the call, still count.
+   *
+   * @param local a local variable that is read before the call
+   * @param call the integer that identifies the call, as in {@link SideEffect#call}; the call
+   *     executes at most once per execution of the code being checked
+   * @return true if the {@link SideEffectsOnly} annotation permits the call to modify the objects
+   *     that are reached through {@code local}
+   */
+  private boolean isPermittedAliasForCall(LocalVariable local, int call) {
+    if (localsMightHoldNewObject.contains(local)) {
+      // A field of a new object might be an object that existed before the call.
+      return false;
+    }
+    List<JavaExpression> values = aliasValues.get(local);
+    if (values == null) {
+      return false;
+    }
+    for (JavaExpression value : values) {
+      if (!permitsModifyingObject(value, false, call, null)
+          && !permitsModifyingThroughRootAlias(value, false, call, null, new HashSet<>(1))) {
         return false;
       }
     }
@@ -3063,10 +3111,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // variables.
       return true;
     }
+    // A value of primitive type is not an object, so assigning a different value to `objectExpr`
+    // itself does not change which object is modified through it.  For example, `p.count = 2;`
+    // and a call that assigns a listed `p.count` of type `int` do not interfere, nor do two such
+    // calls.  An assignment to a receiver within `objectExpr` still does.
+    boolean strictlyWithin = objectExpr.getType().getKind().isPrimitive();
     for (Store store :
         candidateStores(nonFreshAssignmentTargets, nonFreshStoresByField, objectExpr, false)) {
       if (!store.site().equals(singleExecutionSite)
-          && mightDenoteReceiverWithin(store.target(), objectExpr, false)) {
+          && mightDenoteReceiverWithin(store.target(), objectExpr, strictlyWithin)) {
         return false;
       }
     }
@@ -3077,7 +3130,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     for (Store store :
         candidateStores(newAssignmentTargets, newStoresByField, objectExpr, isModifiedObject)) {
       if (!store.site().equals(singleExecutionSite)
-          && mightDenoteReceiverWithin(store.target(), objectExpr, isModifiedObject)) {
+          && mightDenoteReceiverWithin(
+              store.target(), objectExpr, isModifiedObject || strictlyWithin)) {
         return false;
       }
     }
@@ -3101,11 +3155,6 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
       }
     }
-    // A value of primitive type is not an object, so assigning a different value to `objectExpr`
-    // itself does not change which object is modified through it.  For example, two calls that
-    // each assign a listed `p.count` of type `int` do not interfere.  An assignment to a receiver
-    // within `objectExpr` still does.
-    boolean strictlyWithin = objectExpr.getType().getKind().isPrimitive();
     for (SideEffect callSideEffect : callAssignments) {
       JavaExpression assigned = callSideEffect.callAssignmentTarget();
       if (assigned != null
