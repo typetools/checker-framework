@@ -173,6 +173,9 @@ public class Issue8170 {
       // :: error: [type.argument]
       Object i = new Strict<@Nullable String>.Inner();
       Object ok = new Strict<@NonNull String>.Inner();
+      // :: error: [type.argument]
+      Object anonymous = new Strict<@Nullable String>.Inner() {};
+      Object okAnonymous = new Strict<@NonNull String>.Inner() {};
     }
   }
 
@@ -415,6 +418,14 @@ public class Issue8170 {
 
   void inheritedInnerDefault(GetterChild<String>.Inner i) {
     @NonNull String t = i.get();
+  }
+
+  // A type in the initializer of a variable that has a @DefaultQualifier annotation receives the
+  // defaults of the variable's scope.
+  void inheritedInnerDefaultQualifierOnVariable(Object o) {
+    @DefaultQualifier(Nullable.class)
+    // :: error: [dereference.of.nullable]
+    int n = ((GetterChild<String>.@NonNull Inner) o).get().length();
   }
 
   static class StrictChild<B extends @NonNull Object> extends Parent<String> {}
