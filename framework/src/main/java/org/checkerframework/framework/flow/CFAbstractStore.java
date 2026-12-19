@@ -424,9 +424,15 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * {@code b}. Neither {@code x.box.content} nor {@code b.content} contains the call, so the other
    * tests of {@link #mayChangeValue} do not discard their refinements. This test is the counterpart
    * of {@link #mayChangeValueOfCallIn}, which handles a method call in {@code expr} rather than in
-   * {@code seOnlyExpr}, and it makes the same approximation: it misses state that the call reads
-   * but that neither its receiver nor its arguments {@linkplain JavaExpression reach}, such as a
-   * static field of another class.
+   * {@code seOnlyExpr}.
+   *
+   * <p>A side-effect-free method might also return an object that neither its receiver nor its
+   * arguments reach, such as the value of a static field: if {@code x.get()} returns {@code
+   * GLOBAL}, then modifying what {@code x.get()} returns might modify {@code GLOBAL.content}. So
+   * this method also returns true if {@code c} exists and {@code expr} dereferences a static field,
+   * as {@link #dereferencesStaticField} determines. It does not return true merely because {@code
+   * expr} is a static field: modifying the object that a call returns changes no variable that
+   * refers to that object.
    *
    * @param expr an expression whose value is stored in this store
    * @param seOnlyExpr an expression that might be modified
@@ -442,6 +448,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     while (true) {
       if (e instanceof MethodCall methodCall) {
         if (!methodCall.isSideEffectFree(analysis.getTypeFactory())) {
+          return true;
+        }
+        // A side-effect-free method might return an object that a static field reaches, which
+        // neither its receiver nor its arguments need reach.
+        if (dereferencesStaticField(expr)) {
           return true;
         }
         // The receiver of a static method is a class name, which reaches no object, so only the
@@ -464,6 +475,30 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         return false;
       }
     }
+  }
+
+  /**
+   * Returns true if {@code expr} contains an access of a static field as a proper subexpression,
+   * such as {@code GLOBAL.content}, {@code GLOBAL[i]}, or {@code GLOBAL.size()}. Modifying an
+   * object that the static field reaches might change the value of such an expression, but it
+   * cannot change the value of the static field itself.
+   *
+   * @param expr an expression
+   * @return true if {@code expr} contains an access of a static field other than {@code expr}
+   *     itself
+   */
+  private static boolean dereferencesStaticField(JavaExpression expr) {
+    boolean[] found = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+        if (fieldAccess != expr && fieldAccess.isStatic()) {
+          found[0] = true;
+        }
+        return super.visitFieldAccess(fieldAccess, unused);
+      }
+    }.scan(expr, null);
+    return found[0];
   }
 
   /**

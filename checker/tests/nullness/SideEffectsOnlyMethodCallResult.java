@@ -1,6 +1,6 @@
 // A call to a method that side-effects what a method call returns discards the refinement of
-// whatever the called method might return: anything that the called method's receiver or
-// arguments reach.
+// whatever the called method might return: anything that the called method's receiver, its
+// arguments, or a static field reach.
 
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Deterministic;
@@ -71,6 +71,27 @@ public class SideEffectsOnlyMethodCallResult {
     // :: error: (purity.impure.sideeffectsonly)
     void clearShared() {
       getShared().content = null;
+    }
+
+    static Box global = new Box();
+
+    @Pure
+    Box getGlobal() {
+      return global;
+    }
+
+    @SideEffectsOnly("this.getGlobal()")
+    void clearGlobal() {
+      getGlobal().content = null;
+    }
+
+    // `getGlobal()` returns `global`, which neither its receiver nor its arguments reach.
+    void staticFieldResult() {
+      if (global.content != null) {
+        clearGlobal();
+        // :: error: (dereference.of.nullable)
+        global.content.toString();
+      }
     }
 
     // `get()` returns `box`.

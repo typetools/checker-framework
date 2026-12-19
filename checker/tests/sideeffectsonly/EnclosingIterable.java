@@ -1,5 +1,5 @@
-// An implicit `iterator()` call on an enclosing instance such as `Outer.this` side-effects that
-// enclosing instance, not the caller's own `this`.
+// An implicit or explicit `iterator()` call on an enclosing instance such as `Outer.this`
+// side-effects that enclosing instance, not the caller's own `this`.
 
 import java.util.Iterator;
 import org.checkerframework.dataflow.qual.Pure;
@@ -34,6 +34,65 @@ public class EnclosingIterable {
         // :: error: (purity.unknown.sideeffectsonly)
         for (Object o : Outer.this) {}
       }
+    }
+  }
+
+  static class FinalGetBase {
+    Box box = new Box();
+
+    @Pure
+    final Box get() {
+      return box;
+    }
+  }
+
+  // `get()` is final, so the callee's `super.get()` is its `this.get()`.  That is still not
+  // reached through `Inner`'s own `this`.
+  static class FinalGetOuter extends FinalGetBase implements Iterable<Object> {
+    @Override
+    @SideEffectsOnly("super.get()")
+    public Iterator<Object> iterator() {
+      super.get().content = null;
+      return new EmptyIterator();
+    }
+
+    class Inner {
+      @SideEffectsOnly("this")
+      void loop() {
+        // :: error: (purity.unknown.sideeffectsonly)
+        for (Object o : FinalGetOuter.this) {}
+      }
+
+      @SideEffectsOnly("this")
+      void callIterator() {
+        // :: error: (purity.unknown.sideeffectsonly)
+        FinalGetOuter.this.iterator();
+      }
+
+      @SideEffectsOnly("this")
+      void callIteratorImplicitReceiver() {
+        // :: error: (purity.unknown.sideeffectsonly)
+        iterator();
+      }
+    }
+  }
+
+  // A loop over the caller's own `this`, with or without a cast, side-effects only `this`.
+  static class SelfIterable implements Iterable<Object> {
+    @Override
+    @SideEffectsOnly("this")
+    public Iterator<Object> iterator() {
+      return new EmptyIterator();
+    }
+
+    @SideEffectsOnly("this")
+    void loop() {
+      for (Object o : this) {}
+    }
+
+    @SideEffectsOnly("this")
+    void loopCast() {
+      for (Object o : (Iterable<Object>) this) {}
     }
   }
 
