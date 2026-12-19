@@ -1942,18 +1942,24 @@ public class ValueTransfer extends CFTransfer {
       // a `float` that a comparison permits is also incomparable to the unrounded `@IntVal` of an
       // integer that was converted to the `float`.  `roundToType` returns its argument for a
       // non-floating-point type.
+      // True if the stored annotation is a range that is too wide to enumerate and that might
+      // contain integers that were not rounded to the type of `je`.
+      boolean storedWideRange = false;
       if (TypesUtils.isFloatingPoint(je.getType())) {
         AnnotationMirror roundedAnno = roundToType(currentAnno, je.getType());
-        // If `roundedAnno` is `@UnknownVal`, the stored annotation is a range too wide to
-        // enumerate; it remains sound, so let `insertValue` keep it.
-        if (!AnnotationUtils.areSame(roundedAnno, currentAnno)
-            && !AnnotationUtils.areSame(roundedAnno, atypeFactory.UNKNOWNVAL)) {
-          // The stored annotation is for unrounded integers, so it might be incomparable to the
-          // greatest lower bound below, in which case `insertValue` would keep the stored
-          // annotation and discard the greatest lower bound.  The greatest lower bound
-          // incorporates `roundedAnno`, so discard the stored annotation.  The Constant Value
-          // Checker has a single qualifier hierarchy, so no other qualifier is lost.
-          store.clearValue(je);
+        if (!AnnotationUtils.areSame(roundedAnno, currentAnno)) {
+          if (AnnotationUtils.areSame(roundedAnno, atypeFactory.UNKNOWNVAL)) {
+            // The stored annotation is a range too wide to enumerate.  It remains sound, so
+            // `insertValue` may keep it, unless the greatest lower bound below is more precise.
+            storedWideRange = true;
+          } else {
+            // The stored annotation is for unrounded integers, so it might be incomparable to the
+            // greatest lower bound below, in which case `insertValue` would keep the stored
+            // annotation and discard the greatest lower bound.  The greatest lower bound
+            // incorporates `roundedAnno`, so discard the stored annotation.  The Constant Value
+            // Checker has a single qualifier hierarchy, so no other qualifier is lost.
+            store.clearValue(je);
+          }
         }
         currentAnno = roundedAnno;
       }
@@ -1961,6 +1967,16 @@ public class ValueTransfer extends CFTransfer {
       // type.
       AnnotationMirror newAnno =
           qualHierarchy.greatestLowerBoundShallow(anno, je.getType(), currentAnno, je.getType());
+      if (storedWideRange
+          && (AnnotationUtils.areSameByName(newAnno, ValueAnnotatedTypeFactory.DOUBLEVAL_NAME)
+              || AnnotationUtils.areSameByName(newAnno, ValueAnnotatedTypeFactory.INTVAL_NAME))) {
+        // The stored range might be incomparable to `newAnno`, as `@IntRange(from = 268435457, to
+        // = 268435468)` is to `@DoubleVal(268435456)` for a `float` that is converted from an
+        // `int` in that range and then compared to 268435456d.  Then `insertValue` would keep the
+        // stored range.  `newAnno` is a finite set of the values that the comparison permits, so
+        // it is more precise; discard the stored range.
+        store.clearValue(je);
+      }
       store.insertValue(je, newAnno);
 
       if (node instanceof FieldAccessNode) {

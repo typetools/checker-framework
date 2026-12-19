@@ -322,6 +322,17 @@ public class WidenedComparisonOperand {
     }
   }
 
+  // The range of `i` is too wide to enumerate, but every value in it rounds to 268435456f.
+  void floatVariableFromWideIntRangeEqualsDouble(
+      @IntRange(from = 268435457, to = 268435468) int i) {
+    float f = i;
+    if (f == 268435456d) {
+      @DoubleVal(268435456) float result = f;
+      // :: error: (assignment)
+      @DoubleVal(0) float wrong = f;
+    }
+  }
+
   void integralFloatEqualToDoubleVal(@IntVal({-1, 1}) float x, @DoubleVal({0.5, 1.0}) double d) {
     if (x == d) {
       // `x` can be 1, so this branch is reachable.
