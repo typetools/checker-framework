@@ -1517,6 +1517,10 @@ public class DependentTypesHelper {
    * because a conversion might change the value, as in {@code end = (int) end} where {@code end} is
    * a {@code long}: a {@link JavaExpression} does not represent a conversion.
    *
+   * <p>This method assumes concurrent semantics if the {@code -AconcurrentSemantics} command-line
+   * option is given (see {@link #isSelfAssignment(Tree, Tree, JavaExpression, JavaExpression,
+   * boolean)}).
+   *
    * @param targetTree the left-hand side of an assignment
    * @param valueTree the right-hand side of the assignment
    * @param target the Java expression for {@code targetTree}
@@ -1525,6 +1529,38 @@ public class DependentTypesHelper {
    */
   public boolean isSelfAssignment(
       Tree targetTree, Tree valueTree, JavaExpression target, JavaExpression value) {
+    return isSelfAssignment(
+        targetTree,
+        valueTree,
+        target,
+        value,
+        factory.getChecker().hasOption("concurrentSemantics"));
+  }
+
+  /**
+   * Like {@link #isSelfAssignment(Tree, Tree, JavaExpression, JavaExpression)}, but under
+   * concurrent semantics, also returns false if another thread might reassign a variable that
+   * selects which variable {@code target} denotes: the receiver of a field access, or the array or
+   * the index of an array access. Java evaluates the selectors of the left-hand side before the
+   * right-hand side, so if another thread reassigns {@code k} in between, then {@code rows[k] =
+   * rows[k]} might assign one element the value of another. A selector that is a local variable, as
+   * {@code k} is in that assignment if {@code rows} and {@code k} are local variables, cannot be
+   * reassigned by another thread.
+   *
+   * @param targetTree the left-hand side of an assignment
+   * @param valueTree the right-hand side of the assignment
+   * @param target the Java expression for {@code targetTree}
+   * @param value the Java expression for {@code valueTree}
+   * @param concurrentSemantics true if another thread might run between the evaluations of the two
+   *     sides of the assignment
+   * @return true if the assignment does not change the value of {@code target}
+   */
+  public boolean isSelfAssignment(
+      Tree targetTree,
+      Tree valueTree,
+      JavaExpression target,
+      JavaExpression value,
+      boolean concurrentSemantics) {
     return value.syntacticEquals(target)
         && sameObjectReferences(targetTree, valueTree)
         && isPureThroughout(target)
@@ -1532,7 +1568,28 @@ public class DependentTypesHelper {
         && !discardsQualifier(valueTree)
         && !mightYieldFreshObject(targetTree)
         && !mightYieldFreshObject(valueTree)
-        && (isSameNameChain(targetTree, valueTree) || !mightInitializeClass(targetTree, valueTree));
+        && (isSameNameChain(targetTree, valueTree) || !mightInitializeClass(targetTree, valueTree))
+        && !(concurrentSemantics && selectorIsAssignableByOtherCode(target));
+  }
+
+  /**
+   * Returns true if other code, such as another thread, might reassign a variable in an expression
+   * that selects which variable {@code target} denotes: the receiver of a field access, or the
+   * array or the index of an array access.
+   *
+   * @param target the Java expression for the left-hand side of an assignment
+   * @return true if other code might reassign a variable that selects which variable {@code target}
+   *     denotes
+   */
+  private static boolean selectorIsAssignableByOtherCode(JavaExpression target) {
+    if (target instanceof FieldAccess fieldAccess) {
+      return fieldAccess.getReceiver().isAssignableByOtherCode();
+    } else if (target instanceof ArrayAccess arrayAccess) {
+      return arrayAccess.getArray().isAssignableByOtherCode()
+          || arrayAccess.getIndex().isAssignableByOtherCode();
+    } else {
+      return false;
+    }
   }
 
   /**

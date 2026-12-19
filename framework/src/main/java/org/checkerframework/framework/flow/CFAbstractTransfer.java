@@ -1747,7 +1747,9 @@ public abstract class CFAbstractTransfer<
    * same conversions at corresponding positions (see {@link #sameConversions}), because a
    * conversion might change a value. For example, {@code end = (int) end}, where {@code end} is a
    * {@code long}, changes {@code end}, and {@code a[(short) x] = a[x]} might assign a different
-   * element than it reads.
+   * element than it reads. Under concurrent semantics, also returns false if another thread might
+   * reassign a variable that selects the target, as {@code k} in {@code a[k] = a[k]} if {@code k}
+   * is a field.
    *
    * @param target the Java expression for {@code lhs}
    * @param lhs the left-hand side of an assignment
@@ -1768,7 +1770,8 @@ public abstract class CFAbstractTransfer<
     return analysis
         .getTypeFactory()
         .getDependentTypesHelper()
-        .isSelfAssignment(lhsTree, rhsTree, target, JavaExpression.fromNode(rhs));
+        .isSelfAssignment(
+            lhsTree, rhsTree, target, JavaExpression.fromNode(rhs), !sequentialSemantics);
   }
 
   /**
