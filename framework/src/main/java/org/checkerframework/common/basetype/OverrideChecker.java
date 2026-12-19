@@ -457,8 +457,8 @@ public class OverrideChecker {
    * the permitted expression. For example, if the overridden method permits only {@code
    * Outer.this}, then an override that permits {@code this} side-effects more than is permitted,
    * even though {@link JavaExpression#syntacticEquals} does not distinguish the two. A permitted
-   * {@code this} covers every enclosing instance, because a method (unlike a constructor) may modify
-   * an enclosing instance through {@code this}.
+   * {@code this} covers every enclosing instance, because a method (unlike a constructor) may
+   * modify an enclosing instance through {@code this}.
    *
    * @param expr an expression that a method might side-effect
    * @param permitted the expressions that the method is permitted to side-effect
@@ -501,8 +501,7 @@ public class OverrideChecker {
         try {
           result.add(
               DisallowedSideEffects.inheritedExpression(
-                  StringToJavaExpression.atMethodDecl(
-                      exprString, declaringMethod, visitor.checker),
+                  StringToJavaExpression.atMethodDecl(exprString, declaringMethod, visitor.checker),
                   declaringMethod.getEnclosingElement().asType(),
                   thisType));
         } catch (JavaExpressionParseException ex) {

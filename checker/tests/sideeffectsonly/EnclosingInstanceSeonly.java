@@ -307,8 +307,8 @@ public class EnclosingInstanceSeonly {
     @SideEffectFree
     SubNested() {}
 
-    // An unqualified `super(...)` passes `EnclosingInstanceSeonly.this` as the enclosing instance of
-    // the `Nested` part of the new object.
+    // An unqualified `super(...)` passes `EnclosingInstanceSeonly.this` as the enclosing instance
+    // of the `Nested` part of the new object.
     @SideEffectsOnly("this")
     SubNested(int i) {
       // :: error: (purity.incorrect.sideeffectsonly)
@@ -373,14 +373,9 @@ public class EnclosingInstanceSeonly {
     }
   }
 
-  interface Bumper {
-    @SideEffectsOnly("this")
-    void bump();
-  }
-
   // The method that runs is that of the object under construction, so the enclosing instance of
-  // that object's class is checked, even though the callee inherits its annotation from a
-  // top-level interface.
+  // that object's class is checked, even though the callee inherits its annotation from `Bumper`,
+  // which has no enclosing instance.
   class InterfaceBumper implements Bumper {
     @Override
     public void bump() {

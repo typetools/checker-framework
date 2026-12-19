@@ -748,8 +748,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * Returns the enclosing instances, such as {@code Outer.this}, that a callee's {@link
    * SideEffectsOnly} expression implicitly permits the callee to modify, written at the call site,
-   * if the expression denotes the object under construction at the call site; otherwise, returns
-   * an empty list. Returns null, after reporting {@code purity.unknown.sideeffectsonly}, if one of
+   * if the expression denotes the object under construction at the call site; otherwise, returns an
+   * empty list. Returns null, after reporting {@code purity.unknown.sideeffectsonly}, if one of
    * them cannot be written at the call site.
    *
    * <p>A method whose annotation lists {@code this} may modify each enclosing instance of its
@@ -1487,9 +1487,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * field accesses, array accesses, and method calls. Such an expression might denote an object
    * that the code being checked created, as {@code new Inner()} or {@code new Inner().next} might.
    *
-   * <p>An unknown expression elsewhere, such as in the index of {@code a[(int) l]} or in an argument
-   * of {@code a.get((int) l)}, does not make the result true: the value is still reached through
-   * {@code a}.
+   * <p>An unknown expression elsewhere, such as in the index of {@code a[(int) l]} or in an
+   * argument of {@code a.get((int) l)}, does not make the result true: the value is still reached
+   * through {@code a}.
    *
    * @param expr an expression
    * @return true if {@code expr} is reached through an unknown expression
@@ -1798,10 +1798,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if the given reference to an enclosing instance of an object that the given
-   * {@code new} expression creates denotes an object that the call site also creates: the
-   * immediately enclosing instance, given by an enclosing expression that is itself a {@code new}
-   * expression, as in {@code (new Outer()).new Inner()}.
+   * Returns true if the given reference to an enclosing instance of an object that the given {@code
+   * new} expression creates denotes an object that the call site also creates: the immediately
+   * enclosing instance, given by an enclosing expression that is itself a {@code new} expression,
+   * as in {@code (new Outer()).new Inner()}.
    *
    * @param enclosing a reference to an enclosing instance, such as {@code Outer.this}, written at
    *     the declaration of the created class or of one of its constructors
@@ -1829,8 +1829,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * purity.unknown.sideeffectsonly}, if an enclosing instance cannot be written at the call site.
    *
    * <p>Modifying the object itself is not a side effect that is visible to the caller, but a callee
-   * that may modify the object may also modify its enclosing instances, which are reached through it
-   * (see {@link #containsAsReceiverSameInstances}) and which might have existed before the call.
+   * that may modify the object may also modify its enclosing instances, which are reached through
+   * it (see {@link #containsAsReceiverSameInstances}) and which might have existed before the call.
    * For example, if {@code Inner.bump()} is annotated {@code @SideEffectsOnly("this")}, then {@code
    * new Inner().bump()} may modify {@code Outer.this}.
    *
