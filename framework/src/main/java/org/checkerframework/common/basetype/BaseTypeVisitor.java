@@ -5962,7 +5962,27 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               ? declarationFixedHierarchies(exprLevel, castLevelCopy, castType, determinedIndexes)
               : Collections.emptyMap();
       adoptDeclarationFixedQualifiers(exprLevel, castLevelCopy, fixedHierarchies);
-      if (!typeHierarchy.isSubtype(exprLevel, castLevelCopy)) {
+      // For UPPER_BOUND, as in withDeterminedCovariantTypeArgumentsOf, the subtype test does not
+      // compare the parts of a covariant type argument that the declaration of the class of the
+      // cast fixes.  The loops below use the original type arguments of castLevel.
+      Map<Integer, AnnotatedTypeMirror> fixedPartArgs =
+          covariantComparison == CovariantTypeArgumentComparison.UPPER_BOUND
+                  && castType != null
+                  && isInnermostLevel
+              ? typeArgumentsWithDeclarationFixedPartsOf(
+                  exprLevel, castLevelCopy, castType, determinedIndexes)
+              : Collections.emptyMap();
+      AnnotatedDeclaredType castLevelForSubtypeTest = castLevelCopy;
+      if (!fixedPartArgs.isEmpty()) {
+        castLevelForSubtypeTest = castLevelCopy.shallowCopy();
+        List<AnnotatedTypeMirror> newArgs =
+            new ArrayList<>(castLevelForSubtypeTest.getTypeArguments());
+        for (Map.Entry<Integer, AnnotatedTypeMirror> entry : fixedPartArgs.entrySet()) {
+          newArgs.set(entry.getKey(), entry.getValue());
+        }
+        castLevelForSubtypeTest.setTypeArguments(newArgs);
+      }
+      if (!typeHierarchy.isSubtype(exprLevel, castLevelForSubtypeTest)) {
         return false;
       }
       if (exprLevel.isUnderlyingTypeRaw() || castLevel.isUnderlyingTypeRaw()) {
@@ -7445,7 +7465,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * {@code Object} to {@code String[]}, and the {@code String[]} component corresponds to {@code
    * Object} in a cast from {@code Object[]} to {@code String[][]}; in each, {@code exprTM}
    * determines nothing about the {@code String} elements. The qualifiers of those components must
-   * permit every value of their type.
+   * permit every value of their type, and those components must not have a qualifier parameter,
+   * whose qualifier is invariant.
    *
    * @param castType an annotated type that an expression is cast to, without capture conversion
    * @param exprTM the Java type of the expression, which can be an intersection
@@ -7479,6 +7500,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         // permit all of them, and so must any type arguments or array components within
         // castComponent, none of which exprTM determines.  A non-array exprTM, such as Object,
         // determines nothing about the components of the array.
+        if (!atypeFactory.getQualifierParameterHierarchies(castComponent).isEmpty()) {
+          // In a hierarchy in which castComponent has a qualifier parameter, its qualifier is
+          // invariant, so no qualifier permits every value of its type.  For example, an Object
+          // that holds an @Untainted Buffer[] cannot safely be cast to @Tainted Buffer[] if Buffer
+          // has a qualifier parameter.
+          return false;
+        }
         for (AnnotationMirror bound :
             atypeFactory.getTypeDeclarationBounds(castComponent.getUnderlyingType())) {
           if (!typeHierarchy.isSubtypeShallowEffective(bound, castComponent)) {
