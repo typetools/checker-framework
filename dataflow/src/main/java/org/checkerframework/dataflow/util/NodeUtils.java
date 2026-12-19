@@ -227,7 +227,8 @@ public final class NodeUtils {
   /**
    * Returns true if the given node is an unboxing call. That is the case if {@link
    * MethodInvocationNode#isUnboxing} says so, or if the node is a call to {@code
-   * Boolean.booleanValue()}, which a custom CFG might create without marking it as an unboxing call.
+   * Boolean.booleanValue()}, which a custom CFG might create without marking it as an unboxing
+   * call.
    *
    * @param n a method invocation node
    * @return true if {@code n} is an unboxing call

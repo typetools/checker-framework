@@ -1568,19 +1568,17 @@ public abstract class CFAbstractTransfer<
       V operandValue = in.getValueOfSubNode(n.getArgument(0));
       // In each hierarchy that `getBoxedAnnotations` omits, the boxed value has the qualifier of
       // `fallback`.
-      V fallback;
-      if (n.getIterableExpression() != null) {
-        // For the boxing of an enhanced for loop's element, as in `for (Integer x : anIntArray)`,
-        // `factoryValue` is the type of the element before boxing, such as `@Interned int`, so it
-        // is no fallback.  Use the store's value, or if the store has none, the declared return
-        // type of the boxing method.
+      // For the boxing of an enhanced for loop's element, as in `for (Integer x : anIntArray)`,
+      // `factoryValue` is the type of the element before boxing, such as `@Interned int`, so it is
+      // no fallback; use the store's value.
+      V fallback = (n.getIterableExpression() != null) ? storeValue : resValue;
+      if (fallback == null) {
+        // Neither the type factory nor the store supplies a fallback, as for an enhanced for loop
+        // or for a call without a tree in a custom CFG.  Use the declared return type of the
+        // boxing method.
         fallback =
-            storeValue != null
-                ? storeValue
-                : analysis.createAbstractValue(
-                    analysis.atypeFactory.getAnnotatedType(method).getReturnType());
-      } else {
-        fallback = resValue;
+            analysis.createAbstractValue(
+                analysis.atypeFactory.getAnnotatedType(method).getReturnType());
       }
       // Adapt `factoryValue` and `storeValue`, so that their qualifiers cannot override the
       // qualifiers that `getBoxedAnnotations` gives the boxed value.  For the boxing of an enhanced
@@ -1592,7 +1590,12 @@ public abstract class CFAbstractTransfer<
           moreSpecificValue(
               getBoxedValue(n.getType(), factoryValue, fallback),
               getBoxedValue(n.getType(), storeValue, fallback));
-      resValue = moreSpecificValue(getBoxedValue(n.getType(), operandValue, resValue), resValue);
+      // If the adapted `factoryValue` and `storeValue` exist, their qualifiers complete the adapted
+      // operand value.  Otherwise, `fallback` does.
+      resValue =
+          moreSpecificValue(
+              getBoxedValue(n.getType(), operandValue, resValue != null ? resValue : fallback),
+              resValue);
     }
 
     store.updateForMethodCall(n, unadaptedValue);
