@@ -1444,7 +1444,10 @@ public abstract class CFAbstractTransfer<
    * {@link #splitAssignments}). The store does not know that, so after a call to a method that is
    * annotated as {@code @SideEffectsOnly("#1")}, such as {@code clearOnly(saved)}, it keeps the
    * refinement of {@code xs}, which is stale. A later case's binding variable must not receive that
-   * stale refinement (see {@link #computeMatchedValue}).
+   * stale refinement (see {@link #computeMatchedValue}). This method also removes the refinement of
+   * the switch temporary variable, which is another alias. Otherwise, {@link #computeMatchedValue}
+   * would combine the temporary variable's older value with a refinement that a postcondition of
+   * {@code n} gives a part, and lose that refinement.
    *
    * <p>This method leaves the refinement of a part that is not stable, such as a field, unless the
    * call might change it (in which case {@link CFAbstractStore#updateForMethodCall} already removed
@@ -1537,9 +1540,36 @@ public abstract class CFAbstractTransfer<
           }
         }
         result.add(stableParts);
+        // The switch temporary variable is another alias of the tested value, so its refinement
+        // might be stale as well.  Clearing it also lets computeMatchedValue use the fresh
+        // refinements that the postconditions of `n` give the parts, instead of combining them with
+        // an older value of the temporary variable.
+        JavaExpression switchTemp = getSwitchTemporaryVariable(caseTree);
+        if (switchTemp != null) {
+          store.clearValue(switchTemp);
+        }
       }
     }
     return result;
+  }
+
+  /**
+   * Returns the switch temporary variable, to which the CFG assigns the selector expression of the
+   * switch that contains {@code caseTree}.
+   *
+   * @param caseTree a case of a switch
+   * @return the switch temporary variable, or null if the CFG has no case node for {@code caseTree}
+   */
+  private @Nullable JavaExpression getSwitchTemporaryVariable(CaseTree caseTree) {
+    Set<Node> nodes = analysis.getNodesForTree(caseTree);
+    if (nodes != null) {
+      for (Node node : nodes) {
+        if (node instanceof CaseNode caseNode) {
+          return JavaExpression.fromNode(caseNode.getSwitchOperand().getTarget());
+        }
+      }
+    }
+    return null;
   }
 
   /**
@@ -2160,7 +2190,10 @@ public abstract class CFAbstractTransfer<
     // refinements are then stale.  In that case, combine the parts by least upper bound, so that a
     // stale refinement of one part does not restore a qualifier that a side effect invalidated.
     // Otherwise, the side effect unrefined every alias, so each part's current refinement, such as
-    // from a guard's postcondition, is fresh, and the most specific one describes the value.  A
+    // from a guard's postcondition, is fresh, and the most specific one describes the value.  When
+    // side effects unrefine aliases, a call that might change a part also unrefines the temporary
+    // variable (see unrefineSwitchSelectorAliases), so the temporary variable's older value does
+    // not weaken the refinements that the call's postconditions give the parts.  A
     // later side effect that changes one part, as in a guard `ensureNonEmpty(xs) ||
     // clearOnly(saved)`, unrefines all the parts (see unrefineSwitchSelectorAliases), so it does
     // not leave a stale refinement on another part, and its postconditions refine all the parts
