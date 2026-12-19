@@ -148,10 +148,12 @@ public class FieldAccess extends JavaExpression {
   @Override
   public boolean containsModifiableAliasOf(Store<?> store, JavaExpression other) {
     // `other` denotes the same location as this field access if it accesses the same field of
-    // the same object.
+    // the same object.  As in `ArrayAccess`, use `canAliasConservatively`, because an
+    // implementation of `Store.canAlias` that is not conservative might return false for two
+    // receivers that are the same object.
     return (other instanceof FieldAccess otherFieldAccess
             && field.equals(otherFieldAccess.field)
-            && (isStatic() || store.canAlias(receiver, otherFieldAccess.receiver)))
+            && (isStatic() || store.canAliasConservatively(receiver, otherFieldAccess.receiver)))
         || receiver.containsModifiableAliasOf(store, other);
   }
 
