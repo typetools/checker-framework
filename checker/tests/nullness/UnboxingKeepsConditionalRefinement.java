@@ -237,4 +237,52 @@ public class UnboxingKeepsConditionalRefinement {
       p.flag.toString();
     }
   }
+
+  // Unboxing a nested assignment refines each target.
+  void nestedAssignmentCondition(
+      @Nullable Boolean b, @Nullable Boolean c, @Nullable Boolean other) {
+    // :: error: [unboxing.of.nullable]
+    if (b = (c = other)) {
+      b.toString();
+      c.toString();
+    }
+  }
+
+  void nestedAssignmentReceiver(
+      @Nullable Boolean b, @Nullable Boolean c, @Nullable Boolean other) {
+    // :: error: [dereference.of.nullable]
+    (b = (c = other)).booleanValue();
+    b.toString();
+    c.toString();
+  }
+
+  // The outer assignment does not refine the right-hand side of the inner one, which the outer
+  // assignment might change, as in `x = x.next`.
+  void nestedAssignmentRightHandSide(@Nullable Boolean b, @Nullable Boolean c, Holder h) {
+    // :: error: [dereference.of.nullable]
+    (b = (c = h.source)).booleanValue();
+    // :: error: [dereference.of.nullable]
+    h.source.toString();
+  }
+
+  // Unboxing a reference cast refines the cast's operand.
+  void castCondition(@Nullable Boolean b) {
+    // :: error: [unboxing.of.nullable]
+    if ((Boolean) b) {
+      b.toString();
+    }
+  }
+
+  void castReceiver(@Nullable Object o) {
+    // :: error: [dereference.of.nullable]
+    ((Boolean) o).booleanValue();
+    o.toString();
+  }
+
+  void castOfAssignment(@Nullable Boolean b, @Nullable Boolean other) {
+    // :: error: [unboxing.of.nullable]
+    if ((Boolean) (b = other)) {
+      b.toString();
+    }
+  }
 }
