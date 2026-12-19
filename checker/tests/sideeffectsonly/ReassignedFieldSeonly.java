@@ -522,6 +522,22 @@ public class ReassignedFieldSeonly {
     fillObject(p.data);
   }
 
+  // A local variable of type `Object` that always holds a new array of primitives.
+  @SideEffectsOnly("#1")
+  static void reassignPrimitiveArrayLocalToObjectFieldThenCall(ObjectHolder p, boolean b) {
+    Object scratch = b ? new int[1] : new long[2];
+    p.data = scratch;
+    fillObject(p.data);
+  }
+
+  @SideEffectsOnly("#1")
+  static void reassignMixedArrayLocalToObjectFieldThenCall(ObjectHolder p, boolean b) {
+    Object scratch = b ? new int[1] : new Node[] {SHARED};
+    p.data = scratch;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    fillObject(p.data);
+  }
+
   // A slot that holds an `int` is never a slot that holds an array, so assigning to `a[0][0]` does
   // not change which array `a[0]` denotes.
   @SideEffectsOnly("#1")
@@ -534,6 +550,32 @@ public class ReassignedFieldSeonly {
   static void writeElementOfObjectArrayOfArrays(Object[][] a, Object[] other) {
     // :: error: (purity.incorrect.sideeffectsonly)
     a[0][0] = other;
+  }
+
+  // A slot that holds a `Node` is never a slot that holds an `Integer`, because `Integer` is final
+  // and is not a `Node`.  So assigning to `b[0]` does not change which object `a[0]` denotes.
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignIntegerElementThenWriteThroughNodeElement(Node[] a, Integer[] b, Integer q) {
+    b[0] = q;
+    a[0].value++;
+  }
+
+  // An `Object[]` might be the same array as a `Node[]`.
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignObjectElementThenWriteThroughNodeElement(Node[] a, Object[] b, Node q) {
+    b[0] = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[0].value++;
+  }
+
+  interface Marker {}
+
+  // A subclass of `Node` might implement `Marker`, so a `Marker[]` might be the same array.
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignInterfaceElementThenWriteThroughNodeElement(Node[] a, Marker[] b, Marker q) {
+    b[0] = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[0].value++;
   }
 
   // Assigning `null` does not redirect a field access.
