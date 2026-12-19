@@ -255,4 +255,22 @@ public class InheritsFromEnclosingSeonly {
       this.at(counter + 1).val++;
     }
   }
+
+  static class CellHolder {
+    Cell cell;
+
+    Cell other;
+  }
+
+  // `Holder.super.cell` is the field `cell` of `Holder.this`.
+  static class Holder extends CellHolder {
+    class InHolder {
+      @SideEffectsOnly("Holder.this.cell")
+      void bumpQualifiedSuperField() {
+        Holder.super.cell.val++;
+        // :: error: (purity.incorrect.sideeffectsonly)
+        Holder.super.other.val++;
+      }
+    }
+  }
 }

@@ -1693,6 +1693,26 @@ public class AliasedLocalSeonly {
     c.bump();
   }
 
+  static class TwoCellHolder {
+    Cell cell;
+
+    Cell other;
+  }
+
+  // `SuperFieldHolder.super.cell` is the field `cell` of `SuperFieldHolder.this`.
+  static class SuperFieldHolder extends TwoCellHolder {
+    class InHolder {
+      @SideEffectsOnly("SuperFieldHolder.this.cell")
+      void aliasOfQualifiedSuperField() {
+        Cell alias = SuperFieldHolder.super.cell;
+        alias.val++;
+        Cell otherAlias = SuperFieldHolder.super.other;
+        // :: error: (purity.incorrect.sideeffectsonly)
+        otherAlias.val++;
+      }
+    }
+  }
+
   class InnerWithAlias {
     int innerCounter;
 
@@ -1764,6 +1784,22 @@ public class AliasedLocalSeonly {
       InnerWithAlias alias = flag ? this : p;
       // :: error: (purity.unknown.sideeffectsonly)
       alias.bumpEnclosing();
+    }
+
+    @SideEffectsOnly("this.innerCounter")
+    void bumpOwnCounter() {
+      innerCounter++;
+    }
+
+    // Whichever object `alias` holds, `bumpOwnCounter` modifies a field of that object, which is
+    // permitted.  But `bumpThroughThis` might modify the enclosing instance of the object under
+    // construction.
+    @SideEffectsOnly("#1")
+    InnerWithAlias(InnerWithAlias p, int i) {
+      InnerWithAlias alias = i > 0 ? this : p;
+      alias.bumpOwnCounter();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      alias.bumpThroughThis();
     }
   }
 
