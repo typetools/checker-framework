@@ -308,10 +308,15 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       // Otherwise, give the lower bound the bottom qualifiers, as below.  Bottom primary qualifiers
       // on a lower bound such as the `List<String>` of `? super List<String>` would not make it a
       // subtype of `projectedTypeArg`, because its type arguments are invariant.  Handle only a
-      // lower bound whose qualifiers are its primary qualifiers.
+      // lower bound whose qualifiers are its primary qualifiers.  For the same reason, do not handle
+      // a lower bound such as `Strings` (declared as `Strings extends ArrayList<String>`) whose
+      // supertype has fixed type arguments that might be compared against those of
+      // `projectedTypeArg`.
       if (javacLower.getKind() != TypeKind.DECLARED
           || !((AnnotatedDeclaredType) javacLower).getTypeArguments().isEmpty()
-          || ((AnnotatedDeclaredType) javacLower).getEnclosingType() != null) {
+          || ((AnnotatedDeclaredType) javacLower).getEnclosingType() != null
+          || hasGenericSupertype(
+              javacLower.getUnderlyingType(), projectedTypeArg.getUnderlyingType(), f.types)) {
         return false;
       }
     }
@@ -358,6 +363,33 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
     }
     return copyQualifiers(projectedWildcard.getSuperBound(), javacWildcard.getSuperBound(), f)
         && copyQualifiers(projectedWildcard.getExtendsBound(), javacWildcard.getExtendsBound(), f);
+  }
+
+  /**
+   * Returns true if some proper supertype of {@code type} has type arguments and might be compared
+   * against {@code target} when checking that {@code type} is a subtype of {@code target}. If
+   * {@code target} is a declared type, such a supertype is one with the erasure of {@code target};
+   * otherwise, it is any supertype.
+   *
+   * @param type a type
+   * @param target a type
+   * @param types the type utilities
+   * @return true if some supertype of {@code type} that might be compared against {@code target}
+   *     has type arguments
+   */
+  private static boolean hasGenericSupertype(TypeMirror type, TypeMirror target, Types types) {
+    for (TypeMirror supertype : types.directSupertypes(type)) {
+      if (supertype.getKind() == TypeKind.DECLARED
+          && !((DeclaredType) supertype).getTypeArguments().isEmpty()
+          && (target.getKind() != TypeKind.DECLARED
+              || TypesUtils.isErasedSameType(supertype, target, types))) {
+        return true;
+      }
+      if (hasGenericSupertype(supertype, target, types)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
