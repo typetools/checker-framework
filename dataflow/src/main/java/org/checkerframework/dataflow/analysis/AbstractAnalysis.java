@@ -78,6 +78,16 @@ public abstract class AbstractAnalysis<
   protected final HashMap<VariableElement, V> finalLocalValues = new HashMap<>();
 
   /**
+   * Map from (effectively final) local variable elements to the abstract value that each
+   * assignment to the variable most recently produced, or null if that assignment produced no
+   * value. A blank final local variable might be assigned by several assignments, as on the two
+   * branches of an if statement. {@link #finalLocalValues} maps the variable to the least upper
+   * bound of these values, or does not contain the variable if any of the values is null.
+   */
+  protected final HashMap<VariableElement, IdentityHashMap<AssignmentNode, @Nullable V>>
+      finalLocalAssignmentValues = new HashMap<>();
+
+  /**
    * The node that is currently handled in the analysis (if it is running). The following invariant
    * holds:
    *
@@ -537,11 +547,23 @@ public abstract class AbstractAnalysis<
       if (lhst instanceof LocalVariableNode lhs) {
         VariableElement elem = lhs.getElement();
         if (ElementUtils.isEffectivelyFinal(elem)) {
-          V resval = transferResult.getResultValue();
-          if (resval != null) {
-            finalLocalValues.put(elem, resval);
+          // A blank final local variable might be assigned on several paths, so join the values
+          // of all its assignments.  An assignment's value replaces the value that an earlier
+          // visit of the same assignment produced.
+          IdentityHashMap<AssignmentNode, @Nullable V> assignmentValues =
+              finalLocalAssignmentValues.computeIfAbsent(elem, e -> new IdentityHashMap<>());
+          assignmentValues.put(assignment, transferResult.getResultValue());
+          @Nullable V joined = null;
+          for (@Nullable V value : assignmentValues.values()) {
+            if (value == null) {
+              joined = null;
+              break;
+            }
+            joined = joined == null ? value : joined.leastUpperBound(value);
+          }
+          if (joined != null) {
+            finalLocalValues.put(elem, joined);
           } else {
-            // Do not keep a value that an earlier visit of the assignment produced.
             finalLocalValues.remove(elem);
           }
         }
@@ -585,6 +607,7 @@ public abstract class AbstractAnalysis<
     inputs.clear();
     nodeValues.clear();
     finalLocalValues.clear();
+    finalLocalAssignmentValues.clear();
     this.cfg = cfg;
     getResultCache = null;
   }

@@ -39,6 +39,34 @@ public class FieldWriteMethodCallIndex {
     }
   }
 
+  static class StringBox {
+    @Nullable String value;
+
+    @Pure
+    int index() {
+      return value == null ? 0 : 1;
+    }
+  }
+
+  // If `other` is `h` and `boxes[1].value` is null, then the assignment changes `h.index()`, after
+  // which `boxes[h.index()]` denotes `boxes[1]`.  The refinement from the test must be discarded,
+  // even though a `StringBox[]` and a `String` cannot be aliases.
+  void writeChangesIndexOfOtherRefinement(StringBox[] boxes, StringBox h, StringBox other) {
+    if (boxes[h.index()].value != null) {
+      other.value = "x";
+      // :: error: [dereference.of.nullable]
+      boxes[h.index()].value.toString();
+    }
+  }
+
+  // An index that reads no field is not changed by the assignment, so the refinement is kept.
+  void writeKeepsRefinementWithLiteralIndex(StringBox[] boxes, StringBox other) {
+    if (boxes[0].value != null) {
+      other.value = "x";
+      boxes[0].value.toString();
+    }
+  }
+
   static class Base {
     Object @Nullable [] arr;
   }

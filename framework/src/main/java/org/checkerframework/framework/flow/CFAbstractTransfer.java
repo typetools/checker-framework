@@ -310,7 +310,8 @@ public abstract class CFAbstractTransfer<
 
       addInitialFieldValues(store, method.getClassTree(), methodDeclTree);
 
-      addFinalLocalValues(store, methodElem);
+      // The method might run more than once, so an assignment in its body might precede a use.
+      addFinalLocalValues(store, methodElem, enclosingScopes(atypeFactory.getPath(methodDeclTree)));
 
       if (shouldPerformWholeProgramInference(methodDeclTree, methodElem)) {
         Map<AnnotatedDeclaredType, ExecutableElement> overriddenMethods =
@@ -335,6 +336,8 @@ public abstract class CFAbstractTransfer<
 
     } else if (underlyingAST.getKind() == UnderlyingAST.Kind.LAMBDA) {
       CFGLambda lambda = (CFGLambda) underlyingAST;
+      // The body of the lambda expression and the code that creates it.
+      List<Tree> lambdaScopes = enclosingScopes(atypeFactory.getPath(lambda.getLambdaTree()));
       if (fixedInitialStore != null) {
         // Create a copy and keep only the field values (nothing else applies).
         store = analysis.createCopiedStore(fixedInitialStore);
@@ -344,16 +347,17 @@ public abstract class CFAbstractTransfer<
         // store.localVariableValues.clear();
         store.classValues.clear();
         store.arrayValues.clear();
-        // The code that declares a captured local variable might reassign a variable that the
-        // value of the captured variable names, after the lambda expression is created.  The
-        // lambda body might run after that reassignment.
+        // The code that declares a captured local variable, or the code that creates the lambda
+        // expression, might reassign a variable that the value of the captured variable names,
+        // after the lambda expression is created.  The lambda body might run after that
+        // reassignment.
         Iterator<Map.Entry<LocalVariable, V>> localIterator =
             store.localVariableValues.entrySet().iterator();
         while (localIterator.hasNext()) {
           Map.Entry<LocalVariable, V> entry = localIterator.next();
           @Nullable V value =
               withoutFactsNamingVariablesAssignedInScope(
-                  entry.getValue(), entry.getKey().getElement());
+                  entry.getValue(), entry.getKey().getElement(), lambdaScopes);
           if (value == null) {
             localIterator.remove();
           } else {
@@ -418,7 +422,7 @@ public abstract class CFAbstractTransfer<
         }
       }
       if (enclosingElement != null) {
-        addFinalLocalValues(store, enclosingElement);
+        addFinalLocalValues(store, enclosingElement, lambdaScopes);
       }
 
       // We want the initialization stuff, but need to throw out any refinements.
@@ -582,8 +586,11 @@ public abstract class CFAbstractTransfer<
    *
    * @param store the store to add to
    * @param enclosingElement the enclosing element of the code we are analyzing
+   * @param useScopes the bodies of the code we are analyzing and of the code that encloses it (see
+   *     {@link #enclosingScopes}); a fact that names a variable that one of them assigns is not
+   *     added
    */
-  private void addFinalLocalValues(S store, Element enclosingElement) {
+  private void addFinalLocalValues(S store, Element enclosingElement, List<Tree> useScopes) {
     // add information about effectively final variables (from outer scopes)
     for (Map.Entry<VariableElement, V> e : analysis.atypeFactory.getFinalLocalValues().entrySet()) {
 
@@ -616,7 +623,8 @@ public abstract class CFAbstractTransfer<
 
         while (enclosingMethodOfCurrentMethod != null) {
           if (enclosingMethodOfVariableDeclaration.equals(enclosingMethodOfCurrentMethod)) {
-            @Nullable V value = withoutFactsNamingVariablesAssignedInScope(e.getValue(), elem);
+            @Nullable V value =
+                withoutFactsNamingVariablesAssignedInScope(e.getValue(), elem, useScopes);
             if (value != null) {
               LocalVariable l = new LocalVariable(elem);
               store.insertValue(l, value);
@@ -681,21 +689,38 @@ public abstract class CFAbstractTransfer<
    * class. So, for an assignment in such code, only the text of the facts is examined (see {@link
    * DependentTypesHelper#mightName(String, VariableElement, TreePath)}).
    *
+   * <p>The code that uses the value might not be within any of those scopes, and it, or the code
+   * that encloses it, might also assign such a variable. For example, a method of a local class
+   * that is declared where {@code variable} is might create a lambda expression that uses {@code
+   * variable}, assign a field that the value names, and then invoke the lambda expression. The
+   * assignments in {@code useScopes} are examined as well.
+   *
    * @param value the value of {@code variable} when it was initialized
    * @param variable an effectively final local variable
+   * @param useScopes the bodies of the code that uses the value and of the code that encloses it
+   *     (see {@link #enclosingScopes})
    * @return {@code value} without the facts that might name a variable that the code in which
-   *     {@code variable} is declared, or code that encloses it, assigns, or null if no informative
-   *     value remains
+   *     {@code variable} is declared, or code that encloses it, assigns, or that one of {@code
+   *     useScopes} assigns, or null if no informative value remains
    */
   private @Nullable V withoutFactsNamingVariablesAssignedInScope(
-      V value, VariableElement variable) {
+      V value, VariableElement variable, List<Tree> useScopes) {
     if (!analysis.getTypeFactory().getDependentTypesHelper().hasDependentAnnotations()) {
       return value;
     }
     ClassTree declaringClass =
         enclosingClass(analysis.getTypeFactory().declarationFromElement(variable));
+    // A scope is examined once, even if it both declares `variable` and contains the use.
+    List<Tree> scopes = new ArrayList<>(declaringScopes(variable));
+    for (Tree useScope : useScopes) {
+      @SuppressWarnings("interning:not.interned") // reference equality of trees
+      boolean known = scopes.stream().anyMatch(s -> s == useScope);
+      if (!known) {
+        scopes.add(useScope);
+      }
+    }
     V result = value;
-    for (Tree scope : declaringScopes(variable)) {
+    for (Tree scope : scopes) {
       List<AssignedVariable> assigned = variablesAssignedInScope(scope);
       @SuppressWarnings("interning:not.interned") // reference equality of class trees
       boolean sameClass = declaringClass != null && enclosingClass(scope) == declaringClass;
@@ -772,8 +797,19 @@ public abstract class CFAbstractTransfer<
     if (declaration == null) {
       return Collections.emptyList();
     }
+    return enclosingScopes(factory.getPath(declaration));
+  }
+
+  /**
+   * Returns the bodies of the methods, lambda expressions, and initializers that enclose {@code
+   * path}, innermost first. If {@code path} is a method or a lambda expression, its body is first.
+   *
+   * @param path a location, or null
+   * @return the bodies of the code that encloses {@code path}, innermost first; empty if {@code
+   *     path} is null
+   */
+  private List<Tree> enclosingScopes(@Nullable TreePath path) {
     List<Tree> result = new ArrayList<>();
-    TreePath path = factory.getPath(declaration);
     while (path != null) {
       Tree leaf = path.getLeaf();
       TreePath parent = path.getParentPath();
