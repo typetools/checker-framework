@@ -93,46 +93,94 @@ public class TreeBuilder {
    * @return a MemberSelectTree that accesses the iterator() method of the expression
    */
   public MemberSelectTree buildIteratorMethodAccess(ExpressionTree iterableExpr) {
-    DeclaredType exprType = (DeclaredType) TypesUtils.upperBound(TreeUtils.typeOf(iterableExpr));
+    // For a multi-catch parameter, whose type is a union type, this is the least upper bound of the
+    // alternatives.  The synthetic call's receiver is still the original expression.
+    TypeMirror exprUpperBound =
+        TypesUtils.upperBoundForMemberLookup(TreeUtils.typeOf(iterableExpr));
+    DeclaredType exprType = (DeclaredType) exprUpperBound;
     assert exprType != null : "expression must be of declared type Iterable<>";
 
-    TypeElement exprElement = (TypeElement) exprType.asElement();
-
-    // Find the iterator() method of the iterable type
-    Symbol.MethodSymbol iteratorMethod = null;
-
-    for (ExecutableElement method : ElementFilter.methodsIn(elements.getAllMembers(exprElement))) {
-      if (method.getParameters().isEmpty() && method.getSimpleName().contentEquals("iterator")) {
-        iteratorMethod = (Symbol.MethodSymbol) method;
-      }
+    // Find the iterator() method that a call on the iterable expression invokes.  If the type
+    // inherits iterator() from several supertypes, javac's method resolution chooses among them.
+    Symbol.MethodSymbol iteratorMethod =
+        (Symbol.MethodSymbol) ElementUtils.resolveNoArgumentCall(exprType, "iterator", env);
+    if (iteratorMethod == null) {
+      throw new BugInCF("no iterator method for %s of type %s", iterableExpr, exprType);
     }
 
-    assert iteratorMethod != null
-        : "@AssumeAssertion(nullness): no iterator method declared for expression type";
-
-    Type.MethodType methodType = (Type.MethodType) iteratorMethod.asType();
+    // The type of a generic method is a Type.ForAll; asMethodType() unwraps it.
+    Type.MethodType methodType = iteratorMethod.asType().asMethodType();
     Symbol.TypeSymbol methodClass = methodType.asElement();
     // The return type of iterator() as a member of the iterable type, such as Iterator<T> for
     // List<T>.  It need not be a declared type:  it might be a type variable, as in
     // `class C<I extends Iterator<String>> implements Iterable<String> { I iterator(); }`.
-    // asSuper() handles a type variable by using its upper bound.
-    // This method captures exprType, so that a wildcard type argument becomes a captured type
-    // variable, which asSuper() can handle.  javac captures the type of the iterable expression,
-    // but not the declared bound of a type variable, which TypesUtils.upperBound() returns, as for
-    // `T extends StringIterable<?>`.
+    // asSuper() handles a type variable by using its upper bound.  As in javac's translation (JLS
+    // 14.14.2), the result has type Iterator, even if iterator() returns a subtype, so the loop's
+    // hasNext() and next() calls are Iterator's methods.
+    // substituteMethodReturnType() captures exprType, so that a wildcard type argument becomes a
+    // captured type variable, which asSuper() can handle.  javac captures the type of the iterable
+    // expression, but not the declared bound of a type variable, which TypesUtils.upperBound()
+    // returns, as for `T extends StringIterable<?>`.
     Type iteratorReturnType =
-        javacTypes.memberType(javacTypes.capture((Type) exprType), iteratorMethod).getReturnType();
+        (Type) TypesUtils.substituteMethodReturnType(iteratorMethod, exprType, env);
     Type iteratorSuper = javacTypes.asSuper(iteratorReturnType, symtab.iteratorType.asElement());
     if (iteratorSuper == null) {
-      throw new BugInCF(
-          "return type %s of %s is not an Iterator", iteratorReturnType, iteratorMethod);
+      // For a raw receiver, the return type is erased (JLS 4.8), and the erasure might not be an
+      // Iterator.  For example, the erasure of `I` in
+      // `interface R<I extends Base & Iterator<String>> extends Iterable<String> { I iterator(); }`
+      // is `Base`.  As in javac's translation, the iterator then has the raw type Iterator, and the
+      // code below derives its type argument, if any, from the Iterable supertype of exprType.
+      if (!TypesUtils.isRawCall(exprType, iteratorMethod, env)) {
+        throw new BugInCF(
+            "return type %s of %s is not an Iterator", iteratorReturnType, iteratorMethod);
+      }
+      iteratorSuper = javacTypes.erasure(symtab.iteratorType);
     }
     DeclaredType iteratorType = (DeclaredType) iteratorSuper;
+    // True if the element type of `iteratorType` is a captured type variable that the code below
+    // must not replace by its wildcard.
+    boolean keepCapturedElementType = false;
+    if (iteratorType.getTypeArguments().isEmpty()) {
+      // iterator() might return a raw Iterator, even if the iterable expression's type is a
+      // subtype of Iterable<X>, because an overriding method can return a raw type.  JLS 14.14.2
+      // says that the iterator has type Iterator<X> in that case, too.
+      // As javac does, capture exprType before projecting it to Iterable.  exprType might be the
+      // uncaptured bound of a type variable, such as C<?> for `T extends C<?>`, and projecting
+      // C<?> would yield Iterable<?>, which loses the bound of C's type parameter, such as
+      // Integer for `class C<E extends Integer> implements Iterable<E>`.
+      Type iterableSuper =
+          javacTypes.asSuper(javacTypes.capture((Type) exprType), symtab.iterableType.tsym);
+      if (iterableSuper != null && !iterableSuper.getTypeArguments().isEmpty()) {
+        TypeMirror elementType = iterableSuper.getTypeArguments().get(0);
+        if (elementType instanceof Type.CapturedType capturedElementType) {
+          // The code below would replace the captured type variable by its wildcard, which might
+          // not record the bound of the type parameter.  Use a wildcard whose upper bound is the
+          // captured type variable's, which incorporates that bound, such as `? extends Integer`.
+          // getWildcardType() rejects some kinds of bounds, such as an intersection type; in that
+          // case, keep the captured type variable, whose upper bound is that intersection type.
+          // For example, for `class D<E extends Integer & Serializable> implements Iterable<E>`
+          // and an expression of type `D<? extends Number>`, the bound is `Integer & Serializable`,
+          // but the wildcard is `? extends Number`, so replacing the captured type variable by its
+          // wildcard would lose the bound Integer that unboxing the element needs.
+          TypeMirror captureUpperBound = capturedElementType.getUpperBound();
+          TypeKind boundKind = captureUpperBound.getKind();
+          if (boundKind == TypeKind.DECLARED
+              || boundKind == TypeKind.ARRAY
+              || boundKind == TypeKind.TYPEVAR) {
+            elementType = modelTypes.getWildcardType(captureUpperBound, null);
+          } else {
+            keepCapturedElementType = true;
+          }
+        }
+        iteratorType =
+            modelTypes.getDeclaredType((TypeElement) symtab.iteratorType.tsym, elementType);
+      }
+    }
 
     int numIterTypeArgs = iteratorType.getTypeArguments().size();
     assert numIterTypeArgs <= 1 : "expected at most one type argument for Iterator";
 
-    if (numIterTypeArgs == 1) {
+    if (numIterTypeArgs == 1 && !keepCapturedElementType) {
       TypeMirror elementType = iteratorType.getTypeArguments().get(0);
       // Remove captured type variable from a wildcard.
       if (elementType instanceof Type.CapturedType) {
@@ -187,20 +235,10 @@ public class TreeBuilder {
     DeclaredType exprType = (DeclaredType) TreeUtils.typeOf(iteratorExpr);
     assert exprType != null : "expression must be of declared type Iterator<>";
 
-    TypeElement exprElement = (TypeElement) exprType.asElement();
-
-    // Find the hasNext() method of the iterator type
-    Symbol.MethodSymbol hasNextMethod = null;
-
-    for (ExecutableElement method : ElementFilter.methodsIn(elements.getAllMembers(exprElement))) {
-      if (method.getParameters().isEmpty() && method.getSimpleName().contentEquals("hasNext")) {
-        hasNextMethod = (Symbol.MethodSymbol) method;
-        break;
-      }
-    }
-
+    Symbol.MethodSymbol hasNextMethod =
+        (Symbol.MethodSymbol) ElementUtils.resolveNoArgumentCall(exprType, "hasNext", env);
     if (hasNextMethod == null) {
-      throw new BugInCF("no hasNext method declared for " + exprElement);
+      throw new BugInCF("no hasNext method for %s of type %s", iteratorExpr, exprType);
     }
 
     JCTree.JCFieldAccess hasNextAccess = TreeUtils.Select(maker, iteratorExpr, hasNextMethod);
@@ -219,21 +257,14 @@ public class TreeBuilder {
     DeclaredType exprType = (DeclaredType) TreeUtils.typeOf(iteratorExpr);
     assert exprType != null : "expression must be of declared type Iterator<>";
 
-    TypeElement exprElement = (TypeElement) exprType.asElement();
-
-    // Find the next() method of the iterator type
-    Symbol.MethodSymbol nextMethod = null;
-
-    for (ExecutableElement method : ElementFilter.methodsIn(elements.getAllMembers(exprElement))) {
-      if (method.getParameters().isEmpty() && method.getSimpleName().contentEquals("next")) {
-        nextMethod = (Symbol.MethodSymbol) method;
-      }
+    Symbol.MethodSymbol nextMethod =
+        (Symbol.MethodSymbol) ElementUtils.resolveNoArgumentCall(exprType, "next", env);
+    if (nextMethod == null) {
+      throw new BugInCF("no next method for %s of type %s", iteratorExpr, exprType);
     }
 
-    assert nextMethod != null
-        : "@AssumeAssertion(nullness): no next method declared for expression type";
-
-    Type.MethodType methodType = (Type.MethodType) nextMethod.asType();
+    // The type of a generic method is a Type.ForAll; asMethodType() unwraps it.
+    Type.MethodType methodType = nextMethod.asType().asMethodType();
     Symbol.TypeSymbol methodClass = methodType.asElement();
     Type elementType;
 
