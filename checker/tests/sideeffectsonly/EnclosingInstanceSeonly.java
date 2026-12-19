@@ -226,6 +226,19 @@ public class EnclosingInstanceSeonly {
       this(s);
     }
 
+    // A callee that may modify its argument may modify the argument's enclosing instance, which
+    // existed before the call even if the argument is the object under construction.
+    @SideEffectsOnly("this")
+    Nested(long l) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      shrinkArgument(this);
+    }
+
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    Nested(double d) {
+      shrinkArgument(this);
+    }
+
     class Innermost {
       @SideEffectsOnly("EnclosingInstanceSeonly.this")
       void shrink2() {
@@ -239,6 +252,23 @@ public class EnclosingInstanceSeonly {
         shrink();
       }
     }
+  }
+
+  @SideEffectsOnly("#1")
+  static void shrinkArgument(Nested n) {
+    n.shrink();
+  }
+
+  // An index that is not a JavaExpression does not make the array element a new object.
+  @SideEffectsOnly("#1")
+  void callOnArrayElement(Nested[] a, long i) {
+    a[(int) i].shrink();
+  }
+
+  @SideEffectsOnly("this")
+  void callOnArrayElementNotPermitted(Nested[] a, long i) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[(int) i].shrink();
   }
 
   // The unqualified `new Nested("")` passes `this` as the enclosing instance.
@@ -340,6 +370,60 @@ public class EnclosingInstanceSeonly {
         // :: error: (purity.incorrect.sideeffectsonly)
         this.grow();
       }
+    }
+  }
+
+  interface Bumper {
+    @SideEffectsOnly("this")
+    void bump();
+  }
+
+  // The method that runs is that of the object under construction, so the enclosing instance of
+  // that object's class is checked, even though the callee inherits its annotation from a
+  // top-level interface.
+  class InterfaceBumper implements Bumper {
+    @Override
+    public void bump() {
+      size++;
+    }
+
+    @SideEffectsOnly("this")
+    InterfaceBumper() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bump();
+    }
+
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    InterfaceBumper(int i) {
+      bump();
+    }
+  }
+
+  class Parent {
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    void edit() {
+      size++;
+    }
+  }
+
+  // `this` is not `EnclosingInstanceSeonly.this`, so an override that permits only `this` permits
+  // something that the overridden method does not.
+  class ChildPermittingThis extends Parent {
+    int own;
+
+    @Override
+    @SideEffectsOnly("this")
+    // :: error: (purity.sideeffectsonly.overriding)
+    void edit() {
+      own++;
+    }
+  }
+
+  class ChildPermittingEnclosing extends Parent {
+    @Override
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    void edit() {
+      size++;
     }
   }
 
@@ -452,6 +536,11 @@ public class EnclosingInstanceSeonly {
 
   static class Counter {
     int n;
+
+    @SideEffectsOnly("this")
+    void bump() {
+      n++;
+    }
   }
 
   // An unqualified field that an enclosing class inherits is a field of that class's instance,
@@ -470,6 +559,19 @@ public class EnclosingInstanceSeonly {
         void writeNotPermitted() {
           // :: error: (purity.incorrect.sideeffectsonly)
           n++;
+        }
+
+        // The receiver of an unqualified call to a method that an enclosing class inherits is
+        // that class's instance.
+        @SideEffectsOnly("CountingOuter.this")
+        void callInherited() {
+          bump();
+        }
+
+        @SideEffectsOnly("CountingOuter.this.other")
+        void callInheritedNotPermitted() {
+          // :: error: (purity.incorrect.sideeffectsonly)
+          bump();
         }
       }
     }

@@ -660,8 +660,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // writes in an argument keeps its `super`, because it dispatches directly.
     // (`normalizeCalleeSideEffectsOnlyExpression` rejects any `super` that the callee's annotation
     // itself contains.)
-    JavaExpression receiver = callSiteReceiver(node, invokedElem, thisType);
-    List<JavaExpression> arguments = argumentsFromTrees(invokedElem, node, node.getArguments());
+    //
+    // The receiver and arguments are converted on first use, so that a call none of whose
+    // expressions survives the new-object check below does no conversion.  Converting them
+    // recurses into nested calls, and this method is called for each of those calls too.
+    @Nullable JavaExpression receiver = null;
+    @Nullable List<JavaExpression> arguments = null;
     for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
       // The method whose `@SideEffectsOnly` annotation contains the expressions.  It is the
       // invoked method, unless the invoked method inherits the annotation.
@@ -711,6 +715,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           result.addAll(enclosing);
           continue;
         }
+        if (receiver == null || arguments == null) {
+          receiver = callSiteReceiver(node, invokedElem, thisType);
+          arguments = argumentsFromTrees(invokedElem, node, node.getArguments());
+        }
         JavaExpression atCallSite =
             atCallSite(atDeclaration, calleeThisType, receiver, arguments, node, invokedElem);
         if (atCallSite == null) {
@@ -740,16 +748,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * Returns the enclosing instances, such as {@code Outer.this}, that a callee's {@link
    * SideEffectsOnly} expression implicitly permits the callee to modify, written at the call site,
-   * if the call's receiver is the object under construction; otherwise, returns an empty list.
-   * Returns null, after reporting {@code purity.unknown.sideeffectsonly}, if one of them cannot be
-   * written at the call site.
+   * if the expression denotes the object under construction at the call site; otherwise, returns
+   * an empty list. Returns null, after reporting {@code purity.unknown.sideeffectsonly}, if one of
+   * them cannot be written at the call site.
    *
    * <p>A method whose annotation lists {@code this} may modify each enclosing instance of its
    * class, because an enclosing instance is reached through {@code this}; see {@link
    * #containsAsReceiverSameInstances}. When a constructor calls such a method on the object under
    * construction, as in {@code bump()} or {@code this.bump()}, the receiver is permitted to be
    * modified, but its enclosing instances are not: they existed before the call. So each enclosing
-   * instance must be checked separately.
+   * instance must be checked separately. Likewise, a method whose annotation lists a formal
+   * parameter may modify the enclosing instances of the object that the parameter denotes, so they
+   * are checked if the corresponding argument is the object under construction, as in {@code
+   * edit(this)}.
    *
    * <p>The callee's annotation might be declared in a supertype, such as a top-level interface,
    * whose {@code this} has no enclosing instance. The method that runs is that of the object under
@@ -760,8 +771,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>The callee's class might be a member, local, or anonymous class; a class that is declared in
    * a static context has no enclosing instance. The result is empty if the code being checked is
-   * not a constructor, if the callee is a constructor, if {@code atDeclaration} is not the callee's
-   * own {@code this}, or if the receiver is not the object under construction.
+   * not a constructor, if the callee is a constructor, if {@code atDeclaration} is neither the
+   * callee's own {@code this} nor a formal parameter, or if the receiver or the argument that it
+   * denotes is not the object under construction.
    *
    * @param atDeclaration an expression written at the declaration of the callee, normalized by
    *     {@link #normalizeCalleeSideEffectsOnlyExpression}
@@ -780,12 +792,33 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       List<JavaExpression> arguments,
       Tree node,
       ExecutableElement invokedElem) {
-    if (thisCoversEnclosingInstances
-        || invokedElem.getKind() == ElementKind.CONSTRUCTOR
-        || !(atDeclaration instanceof ThisReference calleeThis)
-        || isPossiblyEnclosingInstance(calleeThis.getType(), calleeThisType)
-        || !(receiver instanceof ThisReference receiverThis)
-        || isPossiblyEnclosingInstance(receiverThis.getType(), thisType)) {
+    if (thisCoversEnclosingInstances || invokedElem.getKind() == ElementKind.CONSTRUCTOR) {
+      return Collections.emptyList();
+    }
+    // The object at the call site that `atDeclaration` denotes in its entirety, and the declared
+    // type of `atDeclaration` in the callee.
+    JavaExpression denoted;
+    TypeMirror declaredType;
+    boolean isReceiver;
+    if (atDeclaration instanceof ThisReference calleeThis
+        && !isPossiblyEnclosingInstance(calleeThis.getType(), calleeThisType)) {
+      denoted = receiver;
+      declaredType = calleeThisType;
+      isReceiver = true;
+    } else if (atDeclaration instanceof FormalParameter formalParameter
+        // `FormalParameter.getIndex` is 1-based.
+        && formalParameter.getIndex() <= arguments.size()) {
+      // A callee may modify the enclosing instances of an object that a formal parameter denotes,
+      // as a callee may modify those of its receiver.  For example, `edit(this)`, where `edit` is
+      // annotated `@SideEffectsOnly("#1")`, may modify `Outer.this`.
+      denoted = arguments.get(formalParameter.getIndex() - 1);
+      declaredType = formalParameter.getType();
+      isReceiver = false;
+    } else {
+      return Collections.emptyList();
+    }
+    if (!(denoted instanceof ThisReference denotedThis)
+        || isPossiblyEnclosingInstance(denotedThis.getType(), thisType)) {
       return Collections.emptyList();
     }
     List<JavaExpression> result = new ArrayList<>(1);
@@ -794,7 +827,22 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     for (TypeMirror enclosingType : ownEnclosingTypes) {
       result.add(new ThisReference(enclosingType));
     }
-    if (!isSameClass(calleeThisType, thisType)) {
+    if (isSameClass(declaredType, thisType)) {
+      return result;
+    }
+    if (!isReceiver) {
+      // The formal parameter's class is a supertype of the class being constructed.  If it has
+      // enclosing instances, they are those of its part of the object under construction, which a
+      // superclass constructor invocation chose; they cannot be written here in general, as
+      // `atCallSite` cannot write those of a callee's class at a receiver of another class.
+      List<TypeMirror> parameterEnclosingTypes = new ArrayList<>(0);
+      addEnclosingInstanceTypes(declaredType, parameterEnclosingTypes);
+      if (!parameterEnclosingTypes.isEmpty()) {
+        checker.reportErrorOnce(
+            node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
+        return null;
+      }
+    } else {
       List<TypeMirror> calleeEnclosingTypes = new ArrayList<>(1);
       addEnclosingInstanceTypes(calleeThisType, calleeEnclosingTypes);
       for (TypeMirror enclosingType : calleeEnclosingTypes) {
@@ -1267,7 +1315,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       boolean receiverIsNew =
           isFreshlyAllocated(receiver)
-              || receiver.containsUnknown()
+              || isReachedThroughUnknown(receiver)
               || (!thisCoversEnclosingInstances
                   && receiver instanceof ThisReference
                   && !isPossiblyEnclosingInstance(receiver.getType(), thisType));
@@ -1435,6 +1483,33 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
+   * Returns true if the given expression is unknown, or is reached through an unknown expression by
+   * field accesses, array accesses, and method calls. Such an expression might denote an object
+   * that the code being checked created, as {@code new Inner()} or {@code new Inner().next} might.
+   *
+   * <p>An unknown expression elsewhere, such as in the index of {@code a[(int) l]} or in an argument
+   * of {@code a.get((int) l)}, does not make the result true: the value is still reached through
+   * {@code a}.
+   *
+   * @param expr an expression
+   * @return true if {@code expr} is reached through an unknown expression
+   */
+  private static boolean isReachedThroughUnknown(JavaExpression expr) {
+    JavaExpression e = expr;
+    while (true) {
+      if (e instanceof FieldAccess fieldAccess) {
+        e = fieldAccess.getReceiver();
+      } else if (e instanceof ArrayAccess arrayAccess) {
+        e = arrayAccess.getArray();
+      } else if (e instanceof MethodCall methodCall) {
+        e = methodCall.getReceiver();
+      } else {
+        return e.containsUnknown();
+      }
+    }
+  }
+
+  /**
    * Returns true if the given types are declared types of the same class or interface.
    *
    * @param type1 a type
@@ -1458,6 +1533,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * {} class Inner extends Outer { void edit() {} } }}, then the declaring method's {@code this}
    * would be mistaken for the enclosing instance {@code Outer.this}. A {@code this} of any other
    * type, such as an enclosing instance of the declaring class, is not replaced.
+   *
+   * <p>TODO: An enclosing instance of the declaring class is not necessarily the same object as the
+   * enclosing instance of the same class in the inheriting class. If inner classes {@code Child}
+   * and {@code Parent} of {@code Outer} satisfy {@code Child extends Parent}, then a constructor of
+   * {@code Child} that calls {@code owner.super()} gives the {@code Parent} part of the object a
+   * different {@code Outer.this} than {@code Child}'s own. An inherited permission for {@code
+   * Outer.this} then permits writes to the wrong object. Determining when the two are the same
+   * requires examining every constructor between the two classes.
    *
    * @param expr an expression, parsed in the scope of the declaring method
    * @param declaringThisType the type of {@code this} in the declaring method
@@ -1996,7 +2079,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @return true if {@code expr} contains {@code seOnlyExpression} as a receiver, with every {@code
    *     this} reference denoting the same object
    */
-  private static boolean containsAsReceiverSameInstances(
+  static boolean containsAsReceiverSameInstances(
       JavaExpression expr,
       JavaExpression seOnlyExpression,
       TypeMirror thisType,
