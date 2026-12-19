@@ -308,7 +308,8 @@ public class WidenedComparisonOperand {
     }
   }
 
-  // `l` is 2^62 + 2^38 + 1.  Converting it to `float` directly yields 2^62 + 2^39, but converting it
+  // `l` is 2^62 + 2^38 + 1.  Converting it to `float` directly yields 2^62 + 2^39, but converting
+  // it
   // to `double` yields 2^62 + 2^38, which is halfway between two `float`s and rounds to 2^62.
   void doubleVariableFromLongFloatConditional(boolean b) {
     long l = 4611686293305294849L;

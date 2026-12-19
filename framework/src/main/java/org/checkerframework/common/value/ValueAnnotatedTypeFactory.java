@@ -1018,10 +1018,10 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * float} has: the least upper bound for {@code b ? i : 33554432f} is {@code @DoubleVal({16777217,
    * 33554432})}. This method rounds each value of an {@link IntVal} or {@link DoubleVal}
    * annotation, and each bound of an {@link IntRange} annotation, to {@code float}. Rounding is
-   * monotonic, so the rounded range contains the rounded value of each value in the range. A
-   * {@link DoubleVal} value that might be a {@code long} that was already rounded to {@code double}
-   * can round to either of two {@code float}s, and the result contains both. An annotation whose
-   * values are all represented exactly is returned unchanged.
+   * monotonic, so the rounded range contains the rounded value of each value in the range. A {@link
+   * DoubleVal} value that might be a {@code long} that was already rounded to {@code double} can
+   * round to either of two {@code float}s, and the result contains both. An annotation whose values
+   * are all represented exactly is returned unchanged.
    *
    * @param exprAnno an annotation of a value that a cast or a widening conversion converts
    * @param exprType the type of the value that the cast or conversion converts

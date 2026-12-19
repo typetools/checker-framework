@@ -1409,9 +1409,9 @@ public class ValueTransfer extends CFTransfer {
    * Returns a numeric type for a comparison operand of the given type. That is the type itself if
    * it is a primitive or boxed numeric type, and otherwise, for a type variable or intersection
    * type, the first of its bounds that is one, as {@code Integer} for a type variable {@code T
-   * extends Integer}. A switch selector whose type is such a type variable keeps that type when
-   * the switch has a {@code case null} label, so the comparison of the selector with a constant
-   * has an operand of that type.
+   * extends Integer}. A switch selector whose type is such a type variable keeps that type when the
+   * switch has a {@code case null} label, so the comparison of the selector with a constant has an
+   * operand of that type.
    *
    * @param type the type of a comparison operand
    * @return a primitive or boxed numeric type for {@code type}, or {@code type} itself if there is
