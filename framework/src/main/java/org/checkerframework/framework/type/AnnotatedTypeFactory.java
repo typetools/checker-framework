@@ -5468,11 +5468,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     boolean declaredOrArray =
         result.getKind() == TypeKind.DECLARED || result.getKind() == TypeKind.ARRAY;
     // The effective qualifiers of lowerBound, computed only if needed.
-    @Nullable AnnotationMirrorSet lowerBoundAnnos = null;
+    AnnotationMirrorSet lowerBoundAnnos = null;
     for (Map.Entry<AnnotationMirror, ParameterParts> entry : primaryParts.entrySet()) {
       AnnotationMirror top = entry.getKey();
       AnnotatedTypeMirror primarySource = combineLambdaParameterParts(entry.getValue());
-      @Nullable AnnotationMirror anno;
+      AnnotationMirror anno;
       if (primarySource != null) {
         // primarySource might have no primary qualifier in this hierarchy, as an unannotated type
         // variable does, so do not keep the primary qualifier of the other parts.
