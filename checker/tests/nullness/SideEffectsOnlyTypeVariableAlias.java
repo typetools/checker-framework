@@ -5,8 +5,10 @@ import org.checkerframework.dataflow.qual.SideEffectsOnly;
 // whose type is unrelated by subtyping, if some class might be a subtype of both types.
 public class SideEffectsOnlyTypeVariableAlias {
 
+  // `f` is a String, which cannot be a Holder.  If it were an Object, then a call that
+  // side-effects `b.f` might modify the object that it holds, which might be `a`.
   static class Holder {
-    @Nullable Object f;
+    @Nullable String f;
   }
 
   interface Left {}
@@ -24,7 +26,7 @@ public class SideEffectsOnlyTypeVariableAlias {
 
   // A class might extend Holder and implement both Left and Right, so `left` might be `right`.
   <L extends Holder & Left, R extends Holder & Right> void typeVariables(L left, R right) {
-    left.f = new Object();
+    left.f = "";
     clearF(right);
     // :: error: (dereference.of.nullable)
     left.f.toString();
@@ -32,7 +34,7 @@ public class SideEffectsOnlyTypeVariableAlias {
 
   // No object is both a Sub1 and a Sub2, so `a` is not `b`.
   void unrelatedClasses(Sub1 a, Sub2 b) {
-    a.f = new Object();
+    a.f = "";
     clearF(b);
     a.f.toString();
   }
