@@ -23,32 +23,6 @@ not written in source code for such a variable, so a check that uses
 declaration should skip such a variable.  Such a variable can still have
 declaration annotations written in source code, such as `@A var x = 1;`.
 
-`CFAbstractTransfer.createTransferResult()` now merges the input's then-store
-and else-store:  the result's then-store and else-store are both their least
-upper bound.  Use it when the input's then-store and else-store describe an
-earlier node, such as an operand.  New method
-`CFAbstractTransfer.createTransferResultKeepingStores()` keeps the input's
-then-store and else-store; use it when they describe the current node, as for a
-cast.
-
-These methods of `CFAbstractTransfer` no longer call `visitNode()`:
-`visitConditionalAnd()`, `visitConditionalNot()`, `visitConditionalOr()`,
-`visitMarker()`, `visitReturn()`, `visitTernaryExpression()`,
-`visitTypeCast()`; for boolean operands, `visitBitwiseAnd()`,
-`visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`, and
-`visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
-`visitNode()` when neither operand has type `boolean`, as when each is a boxed
-`Boolean` or a type variable bounded by `Boolean`, which Java compares by
-reference); and, for a boolean literal that is the right operand of `==`, `!=`,
-`&`, `|`, or `^` (possibly within parentheses, `!` operators, and casts), when
-the input has a then-store and an else-store, `visitValueLiteral()`.  A subclass
-that overrides `visitNode()` must also override these methods to keep its
-behavior for them.
-
-`CFAbstractTransfer.visitLambdaResultExpression()` no longer calls the transfer
-function of the lambda's result node; it uses the value that the result node
-already computed.
-
 `CFAbstractStore.canAlias()` is now final.  It calls the new method
 `CFAbstractAnalysis.canAlias()`, which calls the new method
 `TypesUtils.canAlias()`.  To change the aliasing judgment, override
@@ -59,6 +33,80 @@ New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 unboxing conversion.  A type system that adapts qualifiers at boxing or
 unboxing should override those methods rather than `getBoxedType()` and
 `getUnboxedType()`.
+
+Dataflow analysis gives the result of a boxing or unboxing conversion the more
+specific of the qualifiers of the converted value, of the type factory's value,
+and of the store's value, each adapted by
+`AnnotatedTypeFactory.getBoxedAnnotations()` and
+`AnnotatedTypeFactory.getUnboxedAnnotations()` and then limited to the
+qualifier upper bound of the result type.  Dataflow analysis compares these
+limited qualifiers:  if the limited qualifier of the converted value is
+incomparable with the others, the result has the limited qualifier of the
+converted value.  Where the adaptation method returns no
+qualifier, dataflow falls back in two stages.  First, it adapts the type
+factory's value and the store's value; in a hierarchy for which the adaptation
+method returns no qualifier for one of them, that one has the more specific of
+the unadapted qualifiers of the type factory's value and of the store's value.
+Second, it adapts the converted value; in a hierarchy for which the adaptation
+method returns no qualifier for it, the result has the qualifier from the first
+stage, not the qualifier of the converted value.  For example, suppose that
+the adaptation method maps the type factory's qualifier `@B` to top and returns
+no qualifier for the converted value.  If the adaptation method returns a
+qualifier for the store's value, then the result is that adapted qualifier
+(the more specific of it and top):  for example, top if the store's value
+adapts to top, and `@B` only if the store's value adapts to `@B`.  If the
+adaptation method returns no qualifier for the store's value, then the result
+is the more specific of `@B` and the store's unadapted qualifier:  for example,
+`@B` if the store's value is top, and `@A` if the store's value is `@A` and
+`@A` is more specific than `@B`.  For a
+conversion other than of an enhanced for loop's element, the type factory's
+value is the declared return type of the conversion method, such as
+`Integer.valueOf()`.  For the conversion of an enhanced for loop's element, the
+type factory's value is the element before conversion; in the first stage,
+boxing then falls back to the store's value, or if
+the store has none, to the declared return type of the boxing method, and
+unboxing falls back as for other conversions, except that in a hierarchy in
+which neither value has a qualifier (as for an element whose type is a type
+variable) and the adaptation method returns none, it falls back to the
+declared return type of the unboxing method, such as `Integer.intValue()`.
+For an element whose type is a type variable, such as `T` for `T extends @Odd
+Integer`, dataflow passes the qualifier of the bound, such as `@Odd`, to the
+adaptation method, which might preserve it.  Because dataflow analysis limits
+each qualifier, after the fallback, before comparing them, the result might
+differ from the qualifier that the adaptation method returns, and from the
+result of limiting the qualifier that the comparison of the unlimited
+qualifiers would choose.
+
+`CFAbstractTransfer.createTransferResult()` now merges the input's then-store
+and else-store:  the result's then-store and else-store are both their least
+upper bound.  Use it when the input's then-store and else-store describe an
+earlier node, such as an operand.  New method
+`CFAbstractTransfer.createTransferResultKeepingStores()` keeps the input's
+then-store and else-store.  Use it when they describe the current node, as for
+a cast.  Also use it when the current node forwards an earlier node's stores,
+unchanged, to a later node that uses them.  For example, in `isNN(o) == true`,
+the literal `true` forwards the stores of `isNN(o)` to `==`; merging them at the
+literal would lose the fact that `o` is non-null when `isNN(o)` is true.
+
+These methods of `CFAbstractTransfer` no longer call `visitNode()`:
+`visitConditionalAnd()`, `visitConditionalNot()`, `visitConditionalOr()`,
+`visitMarker()`, `visitReturn()`, `visitTernaryExpression()`,
+`visitTypeCast()`, `visitMethodAccess()` (for the target of an unboxing call,
+when the input has a then-store and an else-store); for boolean operands,
+`visitBitwiseAnd()`, `visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`,
+and `visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
+`visitNode()` when neither operand has type `boolean`, as when each is a boxed
+`Boolean` or a type variable bounded by `Boolean`, which Java compares by
+reference);
+and, for a boolean literal that is the right operand of `==`, `!=`, `&`, `|`, or
+`^` (possibly within parentheses, `!` operators, casts, and explicit calls to
+`booleanValue()`), when the input has a then-store and an else-store,
+`visitValueLiteral()`.  A subclass that overrides `visitNode()` must
+also override these methods to keep its behavior for them.
+
+`CFAbstractTransfer.visitLambdaResultExpression()` no longer calls the transfer
+function of the lambda's result node; it uses the value that the result node
+already computed.
 
 New methods in `JavaExpression`:
 
