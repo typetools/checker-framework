@@ -179,14 +179,12 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
-  String text = "";
-
-  void stringCompoundAssignmentInGuard(List<String> xs, ClearingMarker marker) {
+  void stringConcatenationInGuard(List<String> xs, ClearingMarker marker) {
     if (xs.isEmpty()) {
       return;
     }
     switch (xs) {
-      case List<String> first when (text += marker) == null -> {}
+      case List<String> first when ("" + marker) == null -> {}
       case List<String> last -> {
         // :: error: (argument)
         requireNonEmpty(last);
@@ -373,8 +371,8 @@ public class SwitchGuardEmptiesSelector {
   }
 
   // In an assignment selector, `saved` and `xs` are aliases.  The guard empties the list through
-  // `saved`, so the refinement of `xs`, which the store keeps, is stale and does not refine the
-  // binding variable.
+  // `saved` and unrefines it, but not the switch temporary variable.  Their stale refinements must
+  // neither refine the binding variable nor restore the refinement of `saved`.
   void sideEffectsOnlyAssignmentSelectorLastCase(List<String> xs) {
     if (xs.isEmpty()) {
       return;
@@ -427,6 +425,83 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  void sideEffectsOnlyAssignmentSelectorRhsLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when clearOnly(xs) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // `ensure(xs)` refines `xs`, and then `clearOnly(saved)` empties the list and unrefines `saved`
+  // but not its alias `xs`.  The stale refinement of `xs` must not refine the binding variable.
+  void sideEffectsOnlyAliasAfterPostconditionLastCase(List<String> xs) {
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when ensure(xs) || clearOnly(saved) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The same, but the two calls are in the guards of different cases.
+  void ensureThenSideEffectsOnlyInLaterCaseAssignmentSelectorLastCase(List<String> xs) {
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when ensure(xs) -> {}
+      case List<String> second when clearOnly(saved) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // `clearOnly(saved)` empties the list, and then `ensure(xs)` makes it non-empty again.
+  void postconditionAfterSideEffectsOnlyAliasLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when clearOnly(saved) || ensure(xs) -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The guard changes only `xs`, so it does not unrefine the switch temporary variable.  It
+  // unrefines both parts of the selector, and its postcondition refines `xs`.  That fresh
+  // refinement also applies to the alias `saved`, so it refines the binding variable.
+  void sideEffectsOnlyPostconditionAssignmentSelectorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when ensureOnly(xs) -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(saved);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
   // The guard might reassign `field`, so the postcondition about `field` does not refine the
   // binding variable.
   void postconditionFieldAssignmentSelectorLastCase(List<String> xs) {
@@ -449,12 +524,17 @@ public class SwitchGuardEmptiesSelector {
 
   int count;
 
+  @SideEffectsOnly("this.count")
+  int incrementCount() {
+    return ++count;
+  }
+
   void unrelatedSideEffectLastCase(List<String> xs) {
     if (xs.isEmpty()) {
       return;
     }
     switch (xs) {
-      case List<String> first when ++count == 0 -> {}
+      case List<String> first when incrementCount() == 0 -> {}
       case List<String> last -> {
         requireNonEmpty(xs);
         requireNonEmpty(last);
@@ -468,11 +548,61 @@ public class SwitchGuardEmptiesSelector {
     }
     List<String> out;
     switch (out = xs) {
-      case List<String> first when ++count == 0 -> {}
+      case List<String> first when incrementCount() == 0 -> {}
       case List<String> last -> {
         requireNonEmpty(out);
         requireNonEmpty(last);
       }
+    }
+  }
+
+  @SideEffectFree
+  static boolean isNonEmpty(@NonEmpty List<?> l) {
+    return false;
+  }
+
+  @EnsuresNonEmpty("field")
+  boolean replaceField() {
+    field = new ArrayList<>();
+    field.add("");
+    return false;
+  }
+
+  // `replaceField()` replaces `field` and refines it.  Then `clearOnly(saved)` empties the original
+  // list, which `field` no longer refers to, so it does not unrefine `field`.
+  void replaceFieldThenSideEffectsOnlyAlias() {
+    List<String> saved;
+    switch (saved = field) {
+      case List<String> first when replaceField() || clearOnly(saved) || isNonEmpty(field) -> {}
+      case List<String> last -> {}
+    }
+  }
+
+  // A method call is not a stable alias of `saved`:  it might read mutable state that the guard
+  // changed.  So the guard's postcondition about `saved` does not refine `getStaticList()`.
+
+  static List<String> staticList = new ArrayList<>();
+
+  @org.checkerframework.dataflow.qual.Pure
+  static List<String> getStaticList() {
+    return staticList;
+  }
+
+  @SideEffectsOnly({"#1", "SwitchGuardEmptiesSelector.staticList"})
+  @EnsuresNonEmpty("#1")
+  static boolean ensureOnlyAndEmptyStaticList(List<String> l) {
+    staticList = new ArrayList<>();
+    l.add("");
+    return false;
+  }
+
+  void methodCallAssignmentSelector() {
+    List<String> saved;
+    switch (saved = getStaticList()) {
+      case List<String> first
+          // :: error: (argument)
+          when ensureOnlyAndEmptyStaticList(saved) || isNonEmpty(getStaticList()) -> {}
+      case List<String> last -> {}
     }
   }
 }
