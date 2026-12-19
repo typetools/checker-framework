@@ -1516,11 +1516,25 @@ Checker Framework handles a reassignment as follows.
   \<then> branch of \code{if (o instanceof @IndexFor("a") Integer i)}.  A
   local variable that has not yet been assigned, such as \<i> in
   \code{@IndexFor("a") int i; a = c; i = 0;}, is not checked at \<a = c>,
-  because it has no value yet.  If the declared type of the reassigned
+  because it has no value yet.  Neither is a local variable declared in an
+  earlier case of a \<switch> whose code cannot fall through to the
+  reassignment, nor one to which an assignment that contains the
+  reassignment gives its first value, as \code{i = (a = c).length;} does.
+
+  If the declared type of the reassigned
   local variable itself names the variable, as in
   \code{@IndexFor("a") int[] a}, then the assigned value must have the
   declared type with the variable replaced by the assigned expression; for
-  example, \code{a = new int[] \{a[0]\};} is an error.
+  example, \code{a = new int[] \{a[0]\};} is an error.  If the assigned
+  value is a conditional expression, each of its operands is checked in
+  this way.  The rules of the next paragraph do not apply to the variable's
+  own declared type:  if the assigned value (or an operand of a conditional
+  expression) cannot be represented as a deterministic Java expression, as
+  in \code{m = new HashMap<>();} where \<m> is declared as
+  \code{Map<@KeyFor("m") String, V>}, then the variable's own declared type
+  does not make the assignment an error.  This permits resetting such a
+  variable.  The declared types of other variables that name the reassigned
+  variable are still checked.
 
   If a declared type names the reassigned variable, then an increment, a
   decrement, or a compound assignment such as \<a += 2> is an error, even
@@ -1546,8 +1560,10 @@ Checker Framework handles a reassignment as follows.
 
 In a constructor, a formal parameter's type that names a field refers to
 the field's value at the beginning of the constructor body, not to the value
-that the constructor assigns to the field.  If the field has no
-initializer, that value is the field's default value (such as \<null>).
+that the constructor assigns to the field.  That value is the field's
+default value (such as \<null>), unless earlier initialization, such as
+the field's initializer or an instance initializer block, assigned the
+field.
 Assigning the field is then an error, unless the checker can prove that the
 formal parameter's declared type still holds.  To relate one formal
 parameter to another, name the other one with the \<\#> syntax, such as

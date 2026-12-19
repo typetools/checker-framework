@@ -26,7 +26,8 @@ parameter, or pattern variable in scope names is an error,
 `reassignment.invalidates.type`, unless the checker can prove that the declared
 type still holds for the new value.  An increment, decrement, or compound
 assignment of such a variable is always an error, even one such as `a += 0`
-that preserves the declared type.  For example,
+that preserves the declared type, unless the only declared type that names the
+variable is the variable's own.  For example,
 after `a = c`, a local variable declared as `@IndexFor("a") int i` might not be
 an index for `c`.  A self-assignment such as `a = a` is not an error, and it
 does not discard a refined type that names `a`; but, like any assignment to
@@ -37,7 +38,8 @@ might read any field, assigning a field also discards a refined type that
 contains a method call other than `String.length()`, such as
 `@LTLengthOf("this.getArray()")`.  In a constructor, a formal parameter's type
 that names a field refers to the field's value when the constructor body
-starts, which is its default value if the field has no initializer; to relate
+starts, which is its default value unless earlier initialization, such as the
+field's initializer or an instance initializer block, assigned it; to relate
 formal parameters, usually write `#2` rather than the field name.  See the
 manual section "Reassigning a variable that a type names", which also
 describes constructors that need a warning suppression.

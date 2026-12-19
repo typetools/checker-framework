@@ -76,29 +76,77 @@ public class Reassignment {
     a = b;
   }
 
-  // A local variable declared in an earlier case of a switch expression is in scope.
+  // A local variable declared in an earlier case of a switch expression is in scope, but it has no
+  // value in a later case if the earlier case cannot fall through to it.
   int declaredInEarlierCaseOfSwitchExpression(int[] a, int[] c, int n) {
     return switch (n) {
       case 0:
         @LTEqLengthOf("a") int i = a.length;
         yield i;
       default:
-        // :: error: [reassignment.invalidates.type]
         a = c;
         yield 0;
     };
   }
 
-  // A local variable declared in an earlier case of a switch statement is in scope.
+  // The same, for a switch statement.
   void declaredInEarlierCaseOfSwitchStatement(int[] a, int[] c, int n) {
     switch (n) {
       case 0:
         @LTEqLengthOf("a") int i = a.length;
         break;
       default:
+        a = c;
+    }
+  }
+
+  // The earlier case falls through to the later one, so `i` might have a value there.
+  void declaredInEarlierCaseThatFallsThrough(int[] a, int[] c, int n) {
+    switch (n) {
+      case 0:
+        @LTEqLengthOf("a") int i = a.length;
+      default:
         // :: error: [reassignment.invalidates.type]
         a = c;
     }
+  }
+
+  // An assignment in a case that falls through to the case of the reassignment gives `i` a value.
+  void assignedInCaseThatFallsThrough(int[] a, int[] c, int n) {
+    switch (n) {
+      case 0:
+        @LTEqLengthOf("a") int i;
+        break;
+      case 1:
+        i = a.length;
+      default:
+        // :: error: [reassignment.invalidates.type]
+        a = c;
+    }
+  }
+
+  // `i` is declared in the initializer of a basic `for` loop and has no value at the reassignment.
+  void declaredInForInitializerUnassigned(int[] a, int[] c, boolean flag) {
+    for (@LTEqLengthOf("a") int i; flag; ) {
+      a = c;
+      break;
+    }
+  }
+
+  // An earlier iteration of the loop might have given `i` a value.
+  void declaredInForInitializerAssignedInBody(int[] a, int[] c, boolean flag) {
+    for (@LTEqLengthOf("a") int i; flag; ) {
+      // :: error: [reassignment.invalidates.type]
+      a = c;
+      i = a.length;
+    }
+  }
+
+  // The reassignment of `a` completes before the assignment of `i`, which gives `i` its first
+  // value.
+  void assignmentCompletesAfterReassignment(int[] a, int[] c) {
+    @LTEqLengthOf("a") int i;
+    i = (a = c) == null ? a.length : a.length;
   }
 
   // The declared type of the local variable `i` names the local variable `a`.
@@ -188,6 +236,35 @@ public class Reassignment {
   boolean declaredPatternVariableInCondition(Object o, int[] a, int[] c) {
     // :: error: [reassignment.invalidates.type]
     return o instanceof @IndexFor("a") Integer i && (a = c).length > i;
+  }
+
+  // The pattern variable `i` is not in scope in the `else` branch, where the pattern did not match.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void declaredPatternVariableNotInElse(Object o, int[] a, int[] c) {
+    if (o instanceof @IndexFor("a") Integer i) {
+      a[i] = 0;
+    } else {
+      a = c;
+    }
+  }
+
+  // The pattern variable `i` is in scope in the `else` branch of a negated test, but not in the
+  // `then` branch.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void declaredPatternVariableInElseOfNegation(Object o, int[] a, int[] c) {
+    if (!(o instanceof @IndexFor("a") Integer i)) {
+      a = c;
+    } else {
+      // :: error: [reassignment.invalidates.type]
+      a = c;
+    }
+  }
+
+  // The pattern variable `i` is not in scope in the right operand of `||`, which is evaluated only
+  // if the pattern did not match.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  boolean declaredPatternVariableNotInRightOperandOfOr(Object o, int[] a, int[] c) {
+    return o instanceof @IndexFor("a") Integer i || (a = c).length > 0;
   }
 
   // The declared type of the captured parameter `i` names the field `f`, which a method of an
@@ -1165,10 +1242,17 @@ public class Reassignment {
   }
 
   // `c` might not have the same length as `a`.  Both the Search Index Checker and the Upper Bound
-  // Checker report the error.  (The test harness treats the two expected diagnostics, which have
-  // the same line and key, as one, so this test passes if either checker reports the error.)
+  // Checker report the error.  The test harness treats two expected diagnostics that have the same
+  // line and key as one, so each of these two tests suppresses the error of one checker, to require
+  // the error of the other.
+  @SuppressWarnings("upperbound:reassignment.invalidates.type") // test the Search Index Checker
   void notSameLenSearchIndex(@SearchIndexFor("#2") int i, int[] a, int[] c) {
     // :: error: [reassignment.invalidates.type]
+    a = c;
+  }
+
+  @SuppressWarnings("searchindex:reassignment.invalidates.type") // test the Upper Bound Checker
+  void notSameLenSearchIndexUpperBound(@SearchIndexFor("#2") int i, int[] a, int[] c) {
     // :: error: [reassignment.invalidates.type]
     a = c;
   }
@@ -1765,6 +1849,15 @@ public class Reassignment {
     @IndexFor("a") int[] a = b;
     // :: error: [reassignment.invalidates.type]
     a = new @IndexFor("a") int[] {a[0]};
+  }
+
+  // The same, where the new array is an operand of a conditional expression.  The other operand,
+  // `a` itself, does not change the value of `a`.
+  void declaredTypeNamesItselfInConditional(int @MinLen(1) [] b, boolean flag) {
+    @SuppressWarnings("index") // the test does not verify the initial value
+    @IndexFor("a") int[] a = b;
+    // :: error: [reassignment.invalidates.type]
+    a = flag ? new @IndexFor("a") int[] {a[0]} : a;
   }
 
   @org.checkerframework.dataflow.qual.Pure
