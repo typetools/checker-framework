@@ -635,8 +635,9 @@ public class NullnessTransfer
       // exactly if the store's side-effect analysis (for example, of a @SideEffectsOnly
       // annotation) determines that the invoked method might change the receiver expression.
       // The store's analysis is unsound for two array accesses that might denote the same element
-      // and for a write through an object that might be the receiver of a field access, so the
-      // receiver is not refined in those cases.
+      // for a write through an object that might be the receiver of a field access, and for a
+      // static field accessed through different qualifiers, so the receiver is not refined in
+      // those cases.
       // The exceptional successors do not see this refinement, because they get the store before
       // the invocation from the analysis or from storeBeforeInvocation rather than from `in`.
       if (in.containsTwoStores()) {
@@ -817,7 +818,9 @@ public class NullnessTransfer
    * denote the same element, as {@code a[i]} and {@code a[0]} do when {@code i} is 0, but {@link
    * CFAbstractStore#mayChangeValue} returns false for them. It is also the case for an expression
    * that {@linkplain #mayWriteThroughAliasedBase might be the receiver of a field access} in {@code
-   * expr}, as {@code this} might be {@code other} in {@code other.f}.
+   * expr}, as {@code this} might be {@code other} in {@code other.f}. It is also the case for a
+   * {@linkplain #containsStaticFieldAccess static field that {@code expr} accesses} through a
+   * different qualifier, as {@code this.f} and {@code B.f} might denote the same static field.
    *
    * @param n a method invocation
    * @param expr an expression
@@ -834,7 +837,8 @@ public class NullnessTransfer
     JavaExpression exprWithThis = JavaExpression.superToThis(expr);
     for (JavaExpression seOnlyExpr : seOnlyExprs) {
       if (mayAccessSameArrayElement(expr, seOnlyExpr)
-          || mayWriteThroughAliasedBase(exprWithThis, seOnlyExpr)) {
+          || mayWriteThroughAliasedBase(exprWithThis, seOnlyExpr)
+          || containsStaticFieldAccess(expr, seOnlyExpr)) {
         return true;
       }
     }
