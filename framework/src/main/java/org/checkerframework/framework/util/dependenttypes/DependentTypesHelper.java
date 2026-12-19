@@ -389,10 +389,10 @@ public class DependentTypesHelper {
    * effectively final, a field that is not final, an array access, or a call to a method other than
    * a compiler-generated record accessor, then an expression that depends on the receiver could
    * refer to a different record than the one that was deconstructed. Therefore, an annotation on
-   * the component's declared type that contains such an expression is replaced by the top
-   * qualifier of its hierarchy. Removing just the expression would be unsound for some qualifiers,
-   * such as {@code @GuardedBy}. Annotations whose expressions do not depend on the receiver, such
-   * as static fields, are adapted as usual.
+   * the component's declared type that contains such an expression is replaced by the top qualifier
+   * of its hierarchy. Removing just the expression would be unsound for some qualifiers, such as
+   * {@code @GuardedBy}. Annotations whose expressions do not depend on the receiver, such as static
+   * fields, are adapted as usual.
    *
    * @param type the type of the record component; is side-effected by this method
    * @param accessor the accessor method of the record component
