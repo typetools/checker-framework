@@ -82,8 +82,7 @@ public class SearchIndexTests {
   }
 
   // The right operand reassigns `a`, so the type of `copy` no longer describes `a`.
-  void otherOperandReassignsArrayDropsStaleNegativeIndex(
-      int[] a, @NegativeIndexFor("#1") int xyz) {
+  void otherOperandReassignsArrayDropsStaleNegativeIndex(int[] a, @NegativeIndexFor("#1") int xyz) {
     int copy;
     if ((copy = xyz) < zero(a = new int[0])) {
       // :: error: [assignment]

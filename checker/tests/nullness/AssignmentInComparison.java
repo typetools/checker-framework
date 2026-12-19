@@ -231,6 +231,28 @@ public class AssignmentInComparison {
     global.next.toString();
   }
 
+  @Nullable Object[] elements = new Object[1];
+
+  static final int ZERO = 0;
+
+  AssignmentInComparison replaceElements() {
+    elements = new Object[1];
+    return this;
+  }
+
+  // Java evaluates `this.elements` before the index, which replaces `this.elements`, so the
+  // assignment stores into the old array.
+  void targetIndexReplacesArray() {
+    this.elements[replaceElements().ZERO] = "value";
+    // :: error: [dereference.of.nullable]
+    this.elements[ZERO].toString();
+  }
+
+  void targetIndexDoesNotReplaceArray() {
+    this.elements[AssignmentInComparison.ZERO] = "value";
+    this.elements[ZERO].toString();
+  }
+
   static class Cell {
     @Nullable Cell next;
 
@@ -555,6 +577,16 @@ public class AssignmentInComparison {
     }
   }
 
+  // An `Integer[]` is both a `Number[]` and a `Comparable<?>[]`, so `a` and `b` might alias, and
+  // the
+  // right operand might assign `a[0]`.
+  void interfaceArrayAssignmentInRightOperand(@Nullable Number[] a, @Nullable Comparable<?>[] b) {
+    if (a[0] == nonNull(b[0] = null)) {
+      // :: error: [dereference.of.nullable]
+      a[0].toString();
+    }
+  }
+
   // Even if `a` and `b` alias, the right operand assigns a different element than `a[0]`.
   void arrayAssignmentAtDifferentIndexInRightOperand(@Nullable Object[] a, @Nullable Object[] b) {
     if (a[0] == nonNull(b[1] = null)) {
@@ -584,6 +616,28 @@ public class AssignmentInComparison {
       @Nullable Object[][] a, @Nullable Object[] replacement) {
     if (a[0 + 0][0] == nonNull(a[1] = replacement)) {
       a[0 + 0][0].toString();
+    }
+  }
+
+  @Pure
+  static String nonNullString(@Nullable Object o) {
+    return "";
+  }
+
+  // The right-hand side assigns row 1 of `a`, and the target is in row `0 + 0`, which is a constant
+  // expression whose value is 0.  So the right-hand side does not relocate the target.
+  static void targetRowAtConstantExpressionRhsAssignsOtherRow(
+      @Nullable String[][] a, @Nullable String[] replacement) {
+    a[0 + 0][0] = nonNullString(a[1] = replacement);
+    a[0 + 0][0].length();
+  }
+
+  // The right operand assigns element 1 of `a`, and the left operand reads a field of element `0 +
+  // 0`, which is a constant expression whose value is 0.
+  void elementAssignmentReadFieldAtConstantExpression(
+      AssignmentInComparison[] a, AssignmentInComparison replacement) {
+    if (a[0 + 0].next == nonNull(a[1] = replacement)) {
+      a[0 + 0].next.toString();
     }
   }
 

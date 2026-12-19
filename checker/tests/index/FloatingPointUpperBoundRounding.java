@@ -473,6 +473,14 @@ public class FloatingPointUpperBoundRounding {
     @LTLengthOf("a") float h = g;
   }
 
+  // A conditional expression of type `float` whose operands are not rounded keeps their common
+  // bound.
+  void conditionalOfFloats(
+      int[] a, @LTLengthOf("#1") float x, @LTLengthOf("#1") float y, boolean b) {
+    float g = b ? x : y;
+    @LTLengthOf("a") float h = g;
+  }
+
   void lessThanIntSubtraction(int[] a, int i) {
     int k;
     if ((k = i) - 1 < a.length) {

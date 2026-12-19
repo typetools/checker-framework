@@ -436,10 +436,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * Their types are the declared or refined types of {@code float} locations. It is also the case
    * for a call to a method whose declared return type is not polymorphic: the type of such a call
    * is the declared type of the value that the method returns, as for a {@code float} parameter. It
-   * is not the case for other {@code float} expressions, such as {@code b ? n : 0f} for an {@code
-   * int} {@code n}, which rounds {@code n} but might have its type, or a call to a method whose
-   * return type is {@code @PolyUpperBound}, which might have the type of an argument that the call
-   * rounds.
+   * is also the case for a conditional expression each of whose arms is such a {@code float} or an
+   * exact conversion to {@code float} (see {@link #isExactConversionToFloat}). It is not the case
+   * for other {@code float} expressions, such as {@code b ? n : 0f} for an {@code int} {@code n},
+   * which rounds {@code n} but might have its type, or a call to a method whose return type is
+   * {@code @PolyUpperBound}, which might have the type of an argument that the call rounds.
    *
    * @param rhs the right-hand side of an assignment to a {@code float} or {@code Float}
    * @return true if the value of {@code rhs} is a {@code float} whose type does not come from an
@@ -451,7 +452,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       if (TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType()) != TypeKind.FLOAT) {
         return false;
       }
-      if (node instanceof TypeCastNode cast) {
+      if (node instanceof TernaryExpressionNode ternary) {
+        // The type of a conditional expression is the least upper bound of the types of its arms,
+        // each converted to `float`.  Its bound holds if the bound of each arm holds.
+        Node thenOperand = ternary.getThenOperand();
+        Node elseOperand = ternary.getElseOperand();
+        return (isUnroundedFloat(thenOperand) || isExactConversionToFloat(thenOperand))
+            && (isUnroundedFloat(elseOperand) || isExactConversionToFloat(elseOperand));
+      } else if (node instanceof TypeCastNode cast) {
         node = cast.getOperand();
       } else if (node instanceof MethodInvocationNode invocation) {
         if (isFloatBoxingOrUnboxing(invocation)) {
@@ -1034,9 +1042,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *
    * <p>The qualifier of a switch expression is computed from the qualifiers of the values that its
    * cases yield, which describe the values that the expressions in them had when the values were
-   * evaluated. The writes that {@link #mayChangeBeforeComparisonCompletes} considers for the
-   * switch expression follow all of its cases, so they omit a write in a case, such as that of
-   * {@code reset()} in {@code switch (k) { default -> a.length - reset(); }}, where {@code reset()}
+   * evaluated. The writes that {@link #mayChangeBeforeComparisonCompletes} considers for the switch
+   * expression follow all of its cases, so they omit a write in a case, such as that of {@code
+   * reset()} in {@code switch (k) { default -> a.length - reset(); }}, where {@code reset()}
    * reassigns {@code a}. The body of a lambda expression or of a class in a case is not evaluated
    * with the case, so it is not considered.
    *

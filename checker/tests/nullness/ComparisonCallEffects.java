@@ -316,6 +316,21 @@ public class ComparisonCallEffects {
     }
   }
 
+  // The right operand changes an initializer that the constant index does not select.
+  void freshArrayElementChangedUnselectedInitializer(int n) {
+    if (lookup(new int[] {0, n}[0]) == nonNull(n = 1)) {
+      lookup(new int[] {0, n}[0]).toString();
+    }
+  }
+
+  // The right operand changes the initializer that the constant index selects.
+  void freshArrayElementChangedSelectedInitializer(int n) {
+    if (lookup(new int[] {0, n}[1]) == nonNull(n = 2)) {
+      // :: error: [dereference.of.nullable]
+      lookup(new int[] {0, n}[1]).toString();
+    }
+  }
+
   // The right operand changes the dimension of the array in the left operand.
   void freshArrayLengthChangedDimension(int n) {
     if (lookup(new int[n].length) == nonNull(n = 2)) {
