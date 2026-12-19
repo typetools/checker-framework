@@ -520,6 +520,14 @@ public class AliasedLocalSeonly {
   }
 
   @SideEffectsOnly("this")
+  void boxedPrimitiveParameterInArrayInitializer(int p) {
+    // The element is a boxed primitive, which cannot be modified, though `p` is not fresh.
+    Object boxed = p;
+    Object[] a = {boxed};
+    clearFirst(a);
+  }
+
+  @SideEffectsOnly("this")
   void boxedPrimitiveOrPreExistingObjectInArrayInitializer(boolean flag, Object p) {
     Object o = flag ? (Object) 1 : p;
     Object[] a = {o};
@@ -1206,6 +1214,19 @@ public class AliasedLocalSeonly {
     modifyFirstElement(b);
   }
 
+  // A `null` alternative supplies no array, so the read is from `box`'s object.
+  @SideEffectsOnly("this")
+  void readRowThroughConditionalWithNull(Cell n, boolean flag) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    Cell[][] box = {a};
+    Cell[] row = (flag ? box : null)[0];
+    // :: error: (purity.incorrect.sideeffectsonly)
+    row[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
   // A pattern binding that tests an element of `box`'s object might be the array that `a` and `b`
   // hold.
   @SideEffectsOnly("this")
@@ -1650,6 +1671,7 @@ public class AliasedLocalSeonly {
   }
 
   interface LocalFactory<T> {
+    @SideEffectFree
     T get();
   }
 
@@ -1669,6 +1691,7 @@ public class AliasedLocalSeonly {
     }
     LocalFactory<Local> f = Local::new;
     this.savedFactory = f;
+    this.saved = ((Local) this.savedFactory.get()).row;
     this.saved[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
@@ -1762,6 +1785,26 @@ public class AliasedLocalSeonly {
     c.bump();
   }
 
+  static class TwoCellHolder {
+    Cell cell;
+
+    Cell other;
+  }
+
+  // `SuperFieldHolder.super.cell` is the field `cell` of `SuperFieldHolder.this`.
+  static class SuperFieldHolder extends TwoCellHolder {
+    class InHolder {
+      @SideEffectsOnly("SuperFieldHolder.this.cell")
+      void aliasOfQualifiedSuperField() {
+        Cell alias = SuperFieldHolder.super.cell;
+        alias.val++;
+        Cell otherAlias = SuperFieldHolder.super.other;
+        // :: error: (purity.incorrect.sideeffectsonly)
+        otherAlias.val++;
+      }
+    }
+  }
+
   class InnerWithAlias {
     int innerCounter;
 
@@ -1833,6 +1876,48 @@ public class AliasedLocalSeonly {
       InnerWithAlias alias = flag ? this : p;
       // :: error: (purity.unknown.sideeffectsonly)
       alias.bumpEnclosing();
+    }
+
+    @SideEffectsOnly("this.innerCounter")
+    void bumpOwnCounter() {
+      innerCounter++;
+    }
+
+    // Whichever object `alias` holds, `bumpOwnCounter` modifies a field of that object, which is
+    // permitted.  But `bumpThroughThis` might modify the enclosing instance of the object under
+    // construction.
+    @SideEffectsOnly("#1")
+    InnerWithAlias(InnerWithAlias p, int i) {
+      InnerWithAlias alias = i > 0 ? this : p;
+      alias.bumpOwnCounter();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      alias.bumpThroughThis();
+    }
+  }
+
+  class ClosesEnclosing implements AutoCloseable {
+    @Override
+    @SideEffectsOnly("this")
+    public void close() {
+      AliasedLocalSeonly.this.counter++;
+    }
+
+    // The implicit call to `close()` on an alias of the object under construction may modify the
+    // enclosing instance, as an explicit call may.
+    @SideEffectsOnly("this")
+    ClosesEnclosing() {
+      ClosesEnclosing alias = this;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      try (alias) {}
+      // :: error: (purity.incorrect.sideeffectsonly)
+      alias.close();
+    }
+
+    @SideEffectsOnly("AliasedLocalSeonly.this")
+    ClosesEnclosing(int i) {
+      ClosesEnclosing alias = this;
+      try (alias) {}
+      alias.close();
     }
   }
 }
