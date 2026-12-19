@@ -731,8 +731,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // one that no caller can refer to, which is what a null receiver denotes.
       @Nullable TypeMirror callerClass = callerClass();
       boolean receiverIsCallersOwn =
-          JavaExpression.isCallersOwnThisOrSuper(
-              iterableExpr, callerClass, checker.getTypeUtils());
+          JavaExpression.isCallersOwnThisOrSuper(iterableExpr, callerClass, checker.getTypeUtils());
       JavaExpression receiver;
       if (receiverIsCallersOwn && callerClass != null) {
         // The expression might be a cast such as `(Iterable<T>) this`, which `expressionFromTree`

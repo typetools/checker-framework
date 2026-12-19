@@ -881,14 +881,14 @@ public class OverrideChecker {
    * overridden: it invokes the superclass's {@code m} directly, whereas a call on the parameter
    * dispatches virtually. (It does have a counterpart if every receiver is an instance of a final
    * class that does not override {@code m}.) A parameter, or an element {@code #n[k]}, also has no
-   * counterpart if the conversion from the interface method's argument might change its value, as
-   * a primitive narrowing conversion might. For a constructor reference, the expression {@code
-   * this} is dropped, because the object under construction did not exist before the call. An
-   * expression that is reached through that object, such as {@code this.f}, may denote an object
-   * that existed before the call, but the interface method's annotation cannot name it; this method
-   * returns null in that case. For a bound or {@code super} reference, {@code this} is the bound
-   * receiver, which the interface method's annotation cannot name either; this method returns null
-   * in that case too.
+   * counterpart if the conversion from the interface method's argument might change its value, as a
+   * primitive narrowing conversion might. For a constructor reference, the expression {@code this}
+   * is dropped, because the object under construction did not exist before the call. An expression
+   * that is reached through that object, such as {@code this.f}, may denote an object that existed
+   * before the call, but the interface method's annotation cannot name it; this method returns null
+   * in that case. For a bound or {@code super} reference, {@code this} is the bound receiver, which
+   * the interface method's annotation cannot name either; this method returns null in that case
+   * too.
    *
    * <p>This method requires that {@link #overriderTree} is a method reference.
    *

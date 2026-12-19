@@ -281,11 +281,11 @@ public abstract class JavaExpression {
    * method cannot show that this is inside it.
    *
    * <p>This method returns true if this is syntactically equal to one of {@code reachers} or, for
-   * an access of an instance field or an array access, if the receiver of this is definitely reached through {@code
-   * reachers}, recursively. The relation is reflexive and transitive, but <b>not symmetric</b>:
-   * {@code a.f} is definitely reached through {@code [a]}, but {@code a} is not definitely reached
-   * through {@code [a.f]}. Callers must therefore pass the arguments in the intended order, and
-   * must not rely on it as an equivalence relation.
+   * an access of an instance field or an array access, if the receiver of this is definitely
+   * reached through {@code reachers}, recursively. The relation is reflexive and transitive, but
+   * <b>not symmetric</b>: {@code a.f} is definitely reached through {@code [a]}, but {@code a} is
+   * not definitely reached through {@code [a.f]}. Callers must therefore pass the arguments in the
+   * intended order, and must not rely on it as an equivalence relation.
    *
    * <p>A {@link MethodCall} whose method is not side-effect-free is definitely reached only through
    * a list that contains an expression syntactically equal to the call: {@code a.m()} might
