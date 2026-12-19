@@ -254,7 +254,8 @@ public class SideEffectsOnlyWholeObjectAlias {
     if (a != null && a.length > 0) {
       a[0] = 0;
     }
-    return new int[1];
+    // Return the argument, so that the comparisons with it below can be true.
+    return a != null ? a : new int[1];
   }
 
   static class NullableIntsHolder {
