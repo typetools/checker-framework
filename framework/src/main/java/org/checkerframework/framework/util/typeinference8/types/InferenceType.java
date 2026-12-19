@@ -1,7 +1,9 @@
 package org.checkerframework.framework.util.typeinference8.types;
 
 import com.sun.tools.javac.code.Type;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -275,28 +277,51 @@ public final class InferenceType extends AbstractType {
   }
 
   /**
-   * Returns true if this type contains a variable in {@code instantiated} whose instantiation has
-   * ignored annotations: either its primary annotations are ignored (see {@link
-   * AbstractType#ignoreAnnotations}), or it has ignored positions nested within it (see {@link
-   * ProperType#getOrigin}).
+   * Returns the variables whose instantiations {@link #applyInstantiations} uses: the variables
+   * that this type contains (see {@link #getInferenceVariables}) and, transitively, the variables
+   * that the bounds of the uninstantiated ones contain. For example, given {@code <U, T extends
+   * List<U>>}, if this type is {@code Box<T>} and {@code T} has no instantiation, then the result
+   * contains {@code U}: the substitution leaves {@code T} in place but substitutes into its bound
+   * {@code List<U>}. The bounds of an instantiated variable are not followed, because the
+   * substitution replaces the variable by its instantiation.
    *
-   * @param instantiated variables, each of which has an instantiation
-   * @return true if this type contains a variable in {@code instantiated} whose instantiation has
-   *     ignored annotations
+   * @return the variables whose instantiations {@link #applyInstantiations} uses
    */
-  private boolean appliesIgnoredAnnotations(List<Variable> instantiated) {
-    // Computed only if needed, because computing it traverses this type.
-    Collection<Variable> variablesInThisType = null;
-    for (Variable alpha : instantiated) {
-      ProperType instantiation = alpha.getInstantiation();
-      if (instantiation != null
-          && (instantiation.ignoreAnnotations || instantiation.getOrigin() != null)) {
-        if (variablesInThisType == null) {
-          variablesInThisType = getInferenceVariables();
+  private Collection<Variable> variablesToInstantiate() {
+    Set<Variable> result = new LinkedHashSet<>(getInferenceVariables());
+    ArrayDeque<Variable> worklist = new ArrayDeque<>(result);
+    while (!worklist.isEmpty()) {
+      Variable variable = worklist.pop();
+      if (variable.getInstantiation() != null) {
+        continue;
+      }
+      TypeVariable typeVariable = variable.getJavaType();
+      for (TypeMirror bound :
+          Arrays.asList(typeVariable.getUpperBound(), typeVariable.getLowerBound())) {
+        for (TypeVariable typeVar :
+            ContainsInferenceVariable.getContainedTypeVariables(map.getTypeVariables(), bound)) {
+          Variable boundVariable = map.get(typeVar);
+          if (boundVariable != null && result.add(boundVariable)) {
+            worklist.add(boundVariable);
+          }
         }
-        if (variablesInThisType.contains(alpha)) {
-          return true;
-        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if any of {@code instantiations} has ignored annotations: either its primary
+   * annotations are ignored (see {@link AbstractType#ignoreAnnotations}), or it has ignored
+   * positions nested within it (see {@link ProperType#getOrigin}).
+   *
+   * @param instantiations instantiations of variables that this type contains
+   * @return true if any of {@code instantiations} has ignored annotations
+   */
+  private static boolean appliesIgnoredAnnotations(List<ProperType> instantiations) {
+    for (ProperType instantiation : instantiations) {
+      if (instantiation.ignoreAnnotations || instantiation.getOrigin() != null) {
+        return true;
       }
     }
     return false;
@@ -314,14 +339,27 @@ public final class InferenceType extends AbstractType {
   public AbstractType applyInstantiations() {
     List<TypeVariable> typeVariables = new ArrayList<>();
     List<TypeMirror> arguments = new ArrayList<>();
-    List<Variable> instantiations = new ArrayList<>();
+    List<Variable> instantiated = new ArrayList<>();
+    // The up-to-date instantiations of `instantiated`; a parallel list.
+    List<ProperType> instantiations = new ArrayList<>();
 
-    for (Variable alpha : map.values()) {
-      ProperType instantiation = alpha.getInstantiation();
-      if (instantiation != null) {
+    // Only the variables that this type contains, and those in the bounds of the uninstantiated
+    // ones, affect the result, so only their instantiations are refreshed: refreshing an
+    // instantiation can apply instantiations to its origin, which can refresh further
+    // instantiations.  The function type is derived from this type, so it contains no other
+    // variables.
+    for (Variable alpha : variablesToInstantiate()) {
+      ProperType storedInstantiation = alpha.getInstantiation();
+      if (storedInstantiation != null) {
+        // The stored instantiation may be out of date, if its origin depends on an instantiation
+        // that has changed since it was made; see ProperType#applyInstantiations.  Otherwise, a
+        // type made from this one could record that it is up to date even though it holds the
+        // stale annotations.
+        ProperType instantiation = storedInstantiation.applyInstantiations();
         typeVariables.add(alpha.getJavaType());
         arguments.add(instantiation.getJavaType());
-        instantiations.add(alpha);
+        instantiated.add(alpha);
+        instantiations.add(instantiation);
       }
     }
     if (typeVariables.isEmpty()) {
@@ -333,13 +371,10 @@ public final class InferenceType extends AbstractType {
 
     Map<TypeVariable, AnnotatedTypeMirror> mapping = new LinkedHashMap<>();
 
-    for (Variable alpha : instantiations) {
-      ProperType alphaInstantiation = alpha.getInstantiation();
-      assert alphaInstantiation != null
-          : "@AssumeAssertion(nullness): `instantiations` contains only instantiated variables";
-      AnnotatedTypeMirror instantiation = alphaInstantiation.getAnnotatedType();
+    for (int i = 0; i < instantiated.size(); i++) {
+      AnnotatedTypeMirror instantiation = instantiations.get(i).getAnnotatedType();
       context.typeFactory.initializeAtm(instantiation);
-      mapping.put(alpha.getJavaType(), instantiation);
+      mapping.put(instantiated.get(i).getJavaType(), instantiation);
     }
 
     AnnotatedTypeMirror newATM = typeFactory.getTypeVarSubstitutor().substitute(mapping, type);
