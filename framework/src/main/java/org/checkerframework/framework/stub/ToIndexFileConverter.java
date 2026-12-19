@@ -1960,7 +1960,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         return null;
       }
     }
-    return onDemandImportClasspathBinaryName(prefix, identifiers, cu);
+    MemberName classpathName = onDemandImportClasspathBinaryName(prefix, identifiers, cu);
+    return classpathName == null ? null : classpathName.binaryName();
   }
 
   /**
@@ -2027,13 +2028,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     java.util.Map.*;}
    * @param identifiers a class name that has been split at its {@code .} separators
    * @param cu the stub file's compilation unit, or null for a detached node
-   * @return the binary name of the class on the classpath that {@code identifiers} names via the
-   *     import, or null if there is none
+   * @return the binary name of the class on the classpath, or of the type that the stub file
+   *     declares, that {@code identifiers} names via the import, and whether an identifier names a
+   *     member type that cannot be loaded, as for {@link #memberName}; or null if there is none
    * @throws UndeterminedNameException if the import makes available the type that the first element
    *     of {@code identifiers} names, but whether a later identifier names a member type cannot be
    *     determined
    */
-  private @Nullable @BinaryName String onDemandImportClasspathBinaryName(
+  private @Nullable MemberName onDemandImportClasspathBinaryName(
       @FullyQualifiedName String prefix,
       @Identifier String[] identifiers,
       @Nullable CompilationUnit cu) {
@@ -2074,25 +2076,23 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     }
     // If the import makes `first` available, so that the name denotes a member type of `first`, but
     // which one cannot be determined, then a later import must not supply the name.
-    String result;
-    if (cu == null) {
-      result = classMemberBinaryName(first, identifiers, 1);
-      if (result == null) {
-        throw new UndeterminedNameException();
-      }
-    } else {
-      // A member type that `first` inherits might be declared only in the stub file.
-      MemberName member = classMemberName(cu, first, identifiers, 1);
-      result = member.binaryName();
-      // A member type that cannot be loaded exists, so the name is not a guess, and a later import
-      // must not supply it.
-      if (member.unloadable() || stubDeclarationOfBinaryName(cu, result) != null) {
-        return result;
-      }
+    if (cu != null) {
+      // A member type that `first` inherits might be declared only in the stub file.  The search
+      // yields a result only if it finds a type for each identifier: a class, a stub declaration,
+      // which need not have a class file, or a member type that cannot be loaded, which exists.
+      // Then a later import must not supply the name.  If an identifier names no member type, a
+      // class or stub declaration with the guessed binary name, such as a top-level type whose
+      // name contains `$`, is not the type that the name denotes, so a later import can supply
+      // the name.
+      return classMemberName(cu, first, identifiers, 1, false);
+    }
+    String result = classMemberBinaryName(first, identifiers, 1);
+    if (result == null) {
+      throw new UndeterminedNameException();
     }
     // A name whose later identifier names no member type yields null, so that a later import can
     // supply the name.
-    return loadClass(result) == null ? null : result;
+    return loadClass(result) == null ? null : new MemberName(result, false);
   }
 
   /**
@@ -2376,16 +2376,47 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    */
   private MemberName memberName(
       TypeDeclaration<?> declaration, @Identifier String[] identifiers, int start) {
+    MemberName result = memberName(declaration, identifiers, start, true);
+    if (result == null) {
+      throw new BugInCF("no guess for " + String.join(".", identifiers));
+    }
+    return result;
+  }
+
+  /**
+   * Returns the binary name of the type that {@code identifiers} names, as {@link
+   * #memberName(TypeDeclaration, String[], int)} does, but if {@code guessIfAbsent} is false, then
+   * returns null instead of a guess when an identifier names no member type.
+   *
+   * @param declaration a type declaration in the stub file
+   * @param identifiers a type name that has been split at its {@code .} separators
+   * @param start the index of the first element of {@code identifiers} that is a member of {@code
+   *     declaration}
+   * @param guessIfAbsent true to return a guess, and false to return null, if an identifier names
+   *     no member type
+   * @return the binary name of the type that {@code identifiers} names, and whether an identifier
+   *     names a member type that cannot be loaded; or null if {@code guessIfAbsent} is false and an
+   *     identifier names no member type
+   * @throws UndeterminedNameException if whether an identifier names a member type cannot be
+   *     determined
+   */
+  private @Nullable MemberName memberName(
+      TypeDeclaration<?> declaration,
+      @Identifier String[] identifiers,
+      int start,
+      boolean guessIfAbsent) {
     if (start == identifiers.length) {
       return new MemberName(qualifiedStubBinaryName(declaration), false);
     }
     Object nestedType = memberType(declaration, identifiers[start]);
     if (nestedType instanceof TypeDeclaration<?> nestedDecl) {
-      return memberName(nestedDecl, identifiers, start + 1);
+      return memberName(nestedDecl, identifiers, start + 1, guessIfAbsent);
     } else if (nestedType instanceof Class<?> nestedClass) {
-      return classMemberName(declaration, nestedClass, identifiers, start + 1);
+      return classMemberName(declaration, nestedClass, identifiers, start + 1, guessIfAbsent);
     } else if (nestedType instanceof UndeterminedMemberType) {
       throw new UndeterminedNameException();
+    } else if (nestedType == null && !guessIfAbsent) {
+      return null;
     }
     // `memberType` returned null, or an UnloadableMemberType, whose binary name is the prefix of
     // this result.
@@ -2494,9 +2525,44 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @throws UndeterminedNameException if whether an identifier names a member type cannot be
    *     determined
    */
-  @SuppressWarnings("signature") // the name of a non-array class
   private MemberName classMemberName(
       Node context, Class<?> clazz, @Identifier String[] identifiers, int start) {
+    MemberName result = classMemberName(context, clazz, identifiers, start, true);
+    if (result == null) {
+      throw new BugInCF("no guess for " + String.join(".", identifiers));
+    }
+    return result;
+  }
+
+  /**
+   * Returns the binary name of the type that {@code identifiers} names, as {@link
+   * #classMemberName(Node, Class, String[], int)} does, but if {@code guessIfAbsent} is false, then
+   * returns null instead of a guess when an identifier names no member type. A guess is the binary
+   * name of no type that the search found, so a class or a stub declaration that has that binary
+   * name, such as a top-level type whose name contains {@code $}, is not the type that {@code
+   * identifiers} names.
+   *
+   * @param context a node in the stub file's AST, whose compilation unit is where to seek a type in
+   *     the unnamed package
+   * @param clazz a class on the classpath
+   * @param identifiers a type name that has been split at its {@code .} separators
+   * @param start the index of the first element of {@code identifiers} that is a member of {@code
+   *     clazz}
+   * @param guessIfAbsent true to return a guess, and false to return null, if an identifier names
+   *     no member type
+   * @return the binary name of the type that {@code identifiers} names, and whether an identifier
+   *     names a member type, of a stub-declared type, that cannot be loaded; or null if {@code
+   *     guessIfAbsent} is false and an identifier names no member type
+   * @throws UndeterminedNameException if whether an identifier names a member type cannot be
+   *     determined
+   */
+  @SuppressWarnings("signature") // the name of a non-array class
+  private @Nullable MemberName classMemberName(
+      Node context,
+      Class<?> clazz,
+      @Identifier String[] identifiers,
+      int start,
+      boolean guessIfAbsent) {
     for (int i = start; i < identifiers.length; i++) {
       @Identifier String identifier = identifiers[i];
       Object nestedType =
@@ -2507,10 +2573,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
               (c, pathPackage) -> stubCounterpartMemberType(context, c, identifier, pathPackage));
       if (nestedType instanceof TypeDeclaration<?> nestedDecl) {
         // The search reached a stub declaration, which declares the member type.
-        return memberName(nestedDecl, identifiers, i + 1);
+        return memberName(nestedDecl, identifiers, i + 1, guessIfAbsent);
       } else if (nestedType instanceof Class<?> nestedClass) {
         clazz = nestedClass;
       } else if (nestedType == null) {
+        if (!guessIfAbsent) {
+          return null;
+        }
         return new MemberName(memberBinaryNameGuess(clazz.getName(), identifiers, i), false);
       } else {
         // Whether `identifiers[i]` names a member type of `clazz` cannot be determined.
@@ -3537,7 +3606,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (stubDecl != null
         && stubDecl.getNameAsString().equals(identifiers[identifiers.length - 1])) {
       Class<?> clazz = namedClasspathClass(declaration, identifiers);
-      if (clazz != null && !isDeclaredLike(stubDecl, clazz)) {
+      // `namedClasspathClass` does not consult the stub file, so it can find a class with another
+      // binary name than the type that the stub-aware search found.  For example, if the classpath
+      // class `Holder.Mid` extends `Base`, which extends `Outer.Ancestor`, which declares `Extra`,
+      // and the stub file declares `Extra` in its declaration of `Base`, then `Holder.Mid.Extra`
+      // names `Base.Extra`, not `Outer.Ancestor.Extra`.  Only a class with the same binary name can
+      // collide with the stub declaration.
+      if (clazz != null && clazz.getName().equals(binaryName) && !isDeclaredLike(stubDecl, clazz)) {
         return clazz;
       }
       return stubDecl;

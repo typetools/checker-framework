@@ -1927,6 +1927,78 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A supertype that a qualified name denotes via a classpath member type that the stub file omits
+   * is the type that the stub-aware search finds, even if a search of the classpath alone finds a
+   * class with a different binary name. The classpath class {@code Holder.Mid} extends {@code
+   * Base}, which extends {@code Outer.Ancestor}, which declares {@code Extra}. The stub file omits
+   * {@code Mid}, and its declaration of {@code Base} declares {@code Extra}, which declares {@code
+   * Y}. So the supertype {@code Holder.Mid.Extra} of {@code C} is {@code Base.Extra}, not {@code
+   * Outer.Ancestor.Extra}, and {@code Y}, written in the body of {@code C}, names {@code
+   * Base.Extra.Y}.
+   */
+  @Test
+  public void testSupertypeViaOmittedClasspathMemberTypeIsStubOnlyMemberType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.omittedmemberstubsupertype";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Outer { static class Ancestor { static class Extra {} } }"
+              + " class Base extends Outer.Ancestor {}"
+              + " class Holder { static class Mid extends Base {} }",
+          "Outer",
+          "Outer$Ancestor",
+          "Outer$Ancestor$Extra",
+          "Base",
+          "Holder",
+          "Holder$Mid");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class Holder {}",
+              "class Base extends Outer.Ancestor {",
+              "  static class Extra {",
+              "    static class Y {}",
+              "  }",
+              "}",
+              "class C extends Holder.Mid.Extra {",
+              "  void m(Y x) {}",
+              "}");
+      assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Base$Extra$Y;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A guessed binary name does not confirm a type that an import on demand of a classpath class
+   * makes available. Via {@code import java.util.*;}, {@code AbstractMap.N} would name a member type
+   * {@code N} of {@code java.util.AbstractMap}, which declares and inherits none. The stub file's
+   * unrelated top-level class {@code java.util.AbstractMap$N} has the guessed binary name, but it
+   * is not that member type, so the later {@code import r.*;} supplies {@code AbstractMap.N}.
+   */
+  @Test
+  public void testGuessedMemberOfImportedClasspathTypeDoesNotMatchUnrelatedStubType()
+      throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(AbstractMap.N x) {}",
+            "}",
+            "package java.util;",
+            "public class AbstractMap$N {}",
+            "package r;",
+            "public class AbstractMap {",
+            "  public static class N {}",
+            "}");
+    assertMethod(jaif, "C", "m(Lr/AbstractMap$N;)V");
+  }
+
+  /**
    * Converts a stub file in which {@code C.N} is written via {@code import pkg.*;} and then {@code
    * import r.*;}, for {@link #testOnDemandImportOfStubTypeWithUnloadableClasspathMemberType}.
    *
