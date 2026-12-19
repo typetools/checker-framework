@@ -2836,13 +2836,41 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         resourceString = resourceString.substring(0, fragment);
       }
       // A class file is in a directory, as `file:/dir/p/C.class` for the location `file:/dir/`, or
-      // in a JAR file, as `jar:file:/lib.jar!/p/C.class` for the location `file:/lib.jar`.
+      // in a JAR file, as `jar:file:/lib.jar!/p/C.class` for the location `file:/lib.jar`.  In a
+      // multi-release JAR file, the class loader selects the entry for the running JVM, such as
+      // `jar:file:/lib.jar!/META-INF/versions/9/p/C.class`, which is the class file of `c` too.
+      String jarPrefix = "jar:" + locationString + "!/";
       if (!resourceString.equals(directory + path)
-          && !resourceString.equals("jar:" + locationString + "!/" + path)) {
+          && !resourceString.equals(jarPrefix + path)
+          && !isVersionedJarEntry(resourceString, jarPrefix, path)) {
         return null;
       }
     }
     return resource.openStream();
+  }
+
+  /**
+   * Returns true if {@code resourceString} is the URL of a versioned entry for {@code path} in a
+   * multi-release JAR file (JAR File Specification, "Multi-release JAR files"), such as {@code
+   * jar:file:/lib.jar!/META-INF/versions/9/p/C.class}.
+   *
+   * @param resourceString the URL of a resource, without a fragment
+   * @param jarPrefix the prefix of the URL of every entry of the JAR file, such as {@code
+   *     jar:file:/lib.jar!/}
+   * @param path the path of a class file within the JAR file, such as {@code p/C.class}
+   * @return true if {@code resourceString} is the URL of a versioned entry for {@code path} in the
+   *     JAR file whose entries' URLs begin with {@code jarPrefix}
+   */
+  private static boolean isVersionedJarEntry(String resourceString, String jarPrefix, String path) {
+    String versionsPrefix = jarPrefix + "META-INF/versions/";
+    int versionEnd = resourceString.length() - path.length() - 1;
+    if (versionEnd <= versionsPrefix.length()
+        || !resourceString.startsWith(versionsPrefix)
+        || !resourceString.endsWith("/" + path)) {
+      return false;
+    }
+    String version = resourceString.substring(versionsPrefix.length(), versionEnd);
+    return version.chars().allMatch(ch -> ch >= '0' && ch <= '9');
   }
 
   /**
