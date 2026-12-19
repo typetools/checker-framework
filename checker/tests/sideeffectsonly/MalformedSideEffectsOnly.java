@@ -109,6 +109,12 @@ public class MalformedSideEffectsOnly {
   // :: error: (purity.impure.sideeffectsonly)
   void stringConcatenationArgument(Holder h, String s) {}
 
+  // Passing a primitive to a parameter of reference type boxes it, which can create a new object
+  // at each evaluation.
+  @SideEffectsOnly("#1.getPureForObject(#2 + 1)")
+  // :: error: (purity.impure.sideeffectsonly)
+  void boxedOperationArgument(Holder h, double d) {}
+
   // An operation denotes no location that a method could modify, so it cannot be the whole
   // expression.
   @SideEffectsOnly("#1 + 1")
@@ -134,6 +140,11 @@ public class MalformedSideEffectsOnly {
 
     @Pure
     java.util.List<String> getPureFor(String s) {
+      throw new Error("not called");
+    }
+
+    @Pure
+    java.util.List<String> getPureForObject(Object o) {
       throw new Error("not called");
     }
 
