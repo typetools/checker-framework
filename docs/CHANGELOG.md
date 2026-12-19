@@ -91,6 +91,11 @@ the switch temporary variable, which holds the unboxed primitive.  Their
 qualifiers can differ:  for example, every `int` is `@Interned`, but an
 `Integer` need not be.
 
+`QualifierPolymorphism.resolve(AnnotatedExecutableType, AnnotatedExecutableType)`
+takes an additional first argument, the member reference.
+
+Removed `AnnotatedTypes.expandVarargsParametersFromTypes()`.
+
 Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
 `isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
 applies the referenced method in variable-arity mode.
