@@ -46,6 +46,7 @@ import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.cfg.node.NullLiteralNode;
 import org.checkerframework.dataflow.cfg.node.StringConversionNode;
 import org.checkerframework.dataflow.cfg.node.SuperNode;
 import org.checkerframework.dataflow.cfg.node.ThisNode;
@@ -279,8 +280,8 @@ public abstract class JavaExpression {
    * is outside what {@code reachers} {@linkplain JavaExpression reach}; it means only that this
    * method cannot show that this is inside it.
    *
-   * <p>This method returns true if this is syntactically equal to one of {@code reachers} or, for a
-   * field access or an array access, if the receiver of this is definitely reached through {@code
+   * <p>This method returns true if this is syntactically equal to one of {@code reachers} or, for
+   * an access of an instance field or an array access, if the receiver of this is definitely reached through {@code
    * reachers}, recursively. The relation is reflexive and transitive, but <b>not symmetric</b>:
    * {@code a.f} is definitely reached through {@code [a]}, but {@code a} is not definitely reached
    * through {@code [a.f]}. Callers must therefore pass the arguments in the intended order, and
@@ -1029,7 +1030,7 @@ public abstract class JavaExpression {
     } else if (receiverNode instanceof ValueLiteralNode vn) {
       result = new ValueLiteral(vn.getType(), vn);
     } else if (receiverNode instanceof TypeCastNode typeCastNode) {
-      result = castOfNull(typeCastNode.getType(), fromNode(typeCastNode.getOperand()));
+      result = isNullNode(typeCastNode) ? nullOfType(typeCastNode.getType()) : null;
     } else if (receiverNode instanceof ArrayCreationNode an) {
       List<@Nullable JavaExpression> dimensions =
           CollectionsP.mapList(JavaExpression::fromNode, an.getDimensions());
@@ -1159,9 +1160,15 @@ public abstract class JavaExpression {
         return fromTree(((ParenthesizedTree) tree).getExpression());
       }
       case TYPE_CAST -> {
+        // Do not convert the operand unless it is the literal `null`:  there is no
+        // `JavaExpression` for any other cast, and converting the operand of each of a chain of
+        // casts would be wasted work.
         TypeCastTree typeCastTree = (TypeCastTree) tree;
-        JavaExpression operand = fromTree(typeCastTree.getExpression());
-        result = castOfNull(TreeUtils.typeOf(typeCastTree), operand);
+        ExpressionTree uncast = TreeUtils.withoutParensOrReferenceCasts(typeCastTree);
+        result =
+            uncast.getKind() == Tree.Kind.NULL_LITERAL
+                ? nullOfType(TreeUtils.typeOf(typeCastTree))
+                : null;
       }
       case UNARY_PLUS -> {
         JavaExpression operand = fromTree(((UnaryTree) tree).getExpression());
@@ -1216,24 +1223,32 @@ public abstract class JavaExpression {
   }
 
   /**
-   * If {@code operand} is the literal {@code null} and {@code castType} is a reference type,
-   * returns the literal {@code null} of type {@code castType}: a cast of {@code null} to a
-   * reference type is {@code null}. Otherwise, returns null, because there is no {@code
-   * JavaExpression} for any other cast.
+   * Returns true if {@code node} is the literal {@code null}, possibly within casts to reference
+   * types. A cast of {@code null} to a reference type is {@code null}. This does not convert the
+   * operands of the casts to {@code JavaExpression}s.
    *
-   * @param castType the type to which a cast converts {@code operand}
-   * @param operand the operand of a cast
-   * @return the literal {@code null} of type {@code castType}, or null
+   * @param node a node
+   * @return true if {@code node} is the literal {@code null}, possibly cast to reference types
    */
-  private static @Nullable ValueLiteral castOfNull(TypeMirror castType, JavaExpression operand) {
-    if (operand instanceof ValueLiteral literal
-        && literal.getValue() == null
-        && !castType.getKind().isPrimitive()) {
-      // The cast to Object selects the `ValueLiteral(TypeMirror, Object)` constructor rather than
-      // `ValueLiteral(TypeMirror, ValueLiteralNode)`, which would dereference its argument.
-      return new ValueLiteral(castType, (Object) null);
+  private static boolean isNullNode(Node node) {
+    while (node instanceof TypeCastNode typeCastNode
+        && !typeCastNode.getType().getKind().isPrimitive()) {
+      node = typeCastNode.getOperand();
     }
-    return null;
+    return node instanceof NullLiteralNode;
+  }
+
+  /**
+   * Returns the literal {@code null} of the given type, which is the value of a cast of {@code
+   * null} to that type.
+   *
+   * @param type a reference type
+   * @return the literal {@code null} of type {@code type}
+   */
+  private static ValueLiteral nullOfType(TypeMirror type) {
+    // The cast to Object selects the `ValueLiteral(TypeMirror, Object)` constructor rather than
+    // `ValueLiteral(TypeMirror, ValueLiteralNode)`, which would dereference its argument.
+    return new ValueLiteral(type, (Object) null);
   }
 
   /**

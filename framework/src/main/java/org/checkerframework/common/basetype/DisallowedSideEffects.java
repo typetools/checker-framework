@@ -439,6 +439,25 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
+   * Reports {@code purity.unknown.sideeffectsonly} for a callee's {@link SideEffectsOnly}
+   * expression that contains {@code super}, at a call whose receiver is an enclosing instance, such
+   * as {@code Outer.this}.
+   *
+   * <p>No expression at the call site denotes the callee's {@code super.m()} or {@code super.f}.
+   * Rewriting it to {@code this.m()} or {@code this.f}, which is possible if {@code m} cannot be
+   * overridden or if {@code f} is not hidden, does not help: substituting the receiver would yield
+   * a {@link ThisReference}, which does not record which class's {@code this} it is, so the result
+   * would be indistinguishable from the caller's own {@code this.m()} or {@code this.f}.
+   *
+   * @param node the call site
+   * @param invokedElem the invoked method
+   */
+  private void reportSuperOfEnclosingInstance(Tree node, ExecutableElement invokedElem) {
+    checker.reportErrorOnce(
+        node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
+  }
+
+  /**
    * Returns the innermost class that encloses the current path, or null if there is none.
    *
    * @return the innermost class that encloses the current path, or null
@@ -550,8 +569,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     TypeMirror callerClass = callerClass();
     boolean receiverIsCallersOwn =
         JavaExpression.isCallersOwnReceiver(node, callerClass, checker.getTypeUtils());
-    if (!receiverIsCallersOwn
-        && (receiver instanceof ThisReference || receiver instanceof SuperReference)) {
+    boolean receiverIsEnclosingInstance =
+        !receiverIsCallersOwn
+            && (receiver instanceof ThisReference || receiver instanceof SuperReference);
+    if (receiverIsEnclosingInstance) {
       // The receiver is the `this` of an enclosing class, such as `Outer.this`.  A `ThisReference`
       // does not record which class's `this` it is, so it would be indistinguishable from the
       // caller's own `this`, and it cannot stand for what it reaches.
@@ -577,6 +598,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // callee modifies.  The error above informs the user; report no further side effect for
           // this call, because none can be determined.
           return Collections.emptyList();
+        }
+        if (receiverIsEnclosingInstance && atDeclaration.containsOfClass(SuperReference.class)) {
+          reportSuperOfEnclosingInstance(node, invokedElem);
+          continue;
         }
         atDeclaration =
             normalizeCalleeSideEffectsOnlyExpression(
@@ -704,12 +729,22 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       // A `new` expression has no `JavaExpression` representation, but the object it creates is
       // one that no caller can refer to, which is what a null receiver denotes.
-      checkImplicitCallDispatching(
-          node,
-          iteratorMethod,
-          isNewObjectTree(iterableExpr) ? null : expressionFromTree(iterableExpr),
+      @Nullable TypeMirror callerClass = callerClass();
+      boolean receiverIsCallersOwn =
           JavaExpression.isCallersOwnThisOrSuper(
-              iterableExpr, callerClass(), checker.getTypeUtils()));
+              iterableExpr, callerClass, checker.getTypeUtils());
+      JavaExpression receiver;
+      if (receiverIsCallersOwn && callerClass != null) {
+        // The expression might be a cast such as `(Iterable<T>) this`, which `expressionFromTree`
+        // converts to an unknown value.  It denotes the caller's `this`.  The method is still
+        // resolved from the type of `iterableExpr`, so the cast still controls method lookup.
+        receiver = new ThisReference(callerClass);
+      } else if (isNewObjectTree(iterableExpr)) {
+        receiver = null;
+      } else {
+        receiver = expressionFromTree(iterableExpr);
+      }
+      checkImplicitCallDispatching(node, iteratorMethod, receiver, receiverIsCallersOwn);
       // The receiver of `hasNext()` and `next()` is the iterator.  Only the compiler-generated
       // variable `i` refers to the iterator, and `iterator()` is assumed to return a new object, so
       // no caller can observe a modification of the iterator itself, such as advancing it.  A null
@@ -854,10 +889,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // The receiver, for `normalizeCalleeSideEffectsOnlyExpression`, as in
     // `calleeSideEffectedExpressions`.
     JavaExpression normalizationReceiver = receiver;
-    if (receiver == null
-        || isFreshlyAllocated(receiver)
-        || (!receiverIsCallersOwn
-            && (receiver instanceof ThisReference || receiver instanceof SuperReference))) {
+    boolean receiverIsEnclosingInstance =
+        !receiverIsCallersOwn
+            && (receiver instanceof ThisReference || receiver instanceof SuperReference);
+    if (receiver == null || isFreshlyAllocated(receiver) || receiverIsEnclosingInstance) {
       // A receiver that is the `this` of an enclosing class, such as `Outer.this`, is
       // indistinguishable from the caller's own `this`, so it cannot stand for what it reaches.
       normalizationReceiver = null;
@@ -879,6 +914,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               exprString,
               ElementUtils.getSimpleDescription(invokedElem));
           return;
+        }
+        if (receiverIsEnclosingInstance && atDeclaration.containsOfClass(SuperReference.class)) {
+          reportSuperOfEnclosingInstance(node, invokedElem);
+          continue;
         }
         atDeclaration =
             normalizeCalleeSideEffectsOnlyExpression(

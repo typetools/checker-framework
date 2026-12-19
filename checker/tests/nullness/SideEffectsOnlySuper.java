@@ -286,11 +286,67 @@ public class SideEffectsOnlySuper {
 
     // The receiver is this method's own `this`, so the callee's `super.pick(#1)` is this method's
     // `super.pick(b)`, which is `b`.
+    // The call does not discard every refinement:  it keeps that of `local.content`, which the
+    // callee cannot reach.
     void clearsArgumentOnOwnReceiver(Box b) {
+      Box local = new Box();
+      local.content = new Object();
       b.content = new Object();
       clearSuperPick(b);
       // :: error: (dereference.of.nullable)
       b.content.toString();
+      local.content.toString();
+    }
+  }
+
+  static class FinalPickBase {
+    @Pure
+    final Box pick(Box b) {
+      return b;
+    }
+  }
+
+  static class FinalPickSub extends FinalPickBase {
+    // `pick` is final, so `super.pick(#1)` is `this.pick(#1)`, which is the argument.
+    @SideEffectsOnly("super.pick(#1)")
+    void clearSuperPick(Box b) {
+      super.pick(b).content = null;
+    }
+  }
+
+  static class FinalPickCaller {
+    // The callee side-effects `s.pick(b)`, which might be `b`.
+    void clearsArgumentViaFinalSuperPick(FinalPickSub s, Box b) {
+      b.content = new Object();
+      s.clearSuperPick(b);
+      // :: error: (dereference.of.nullable)
+      b.content.toString();
+    }
+  }
+
+  static class IndexBase {
+    @Pure
+    int index() {
+      return 0;
+    }
+  }
+
+  static class IndexSub extends IndexBase {
+    Box[] boxes = {new Box()};
+
+    // `super.index()` is 0.
+    @SideEffectsOnly("this.boxes[super.index()]")
+    void clearIndexed() {
+      boxes[super.index()].content = null;
+    }
+
+    // The callee's `this.boxes[super.index()]` might be `boxes[0]`, though the two expressions
+    // differ.
+    void refinesElementClearedByIndexedSuper() {
+      boxes[0].content = new Object();
+      clearIndexed();
+      // :: error: (dereference.of.nullable)
+      boxes[0].content.toString();
     }
   }
 
