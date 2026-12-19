@@ -484,8 +484,9 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
       // The prefix is a package, as is `java.util` in `java.util.List`.
       return null;
     }
-    if (!hasWrittenTypeArguments(prefixTree)) {
-      // The prefix has no type arguments to validate, as `Map` in `Map.Entry` does not.
+    if (!hasWrittenTypeArgumentsOrAnnotations(prefixTree)) {
+      // The prefix has no type arguments or qualifiers to validate, as `Map` in `Map.Entry` does
+      // not.
       return null;
     }
     AnnotatedDeclaredType enclosingType = type.getEnclosingType();
@@ -499,19 +500,23 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
   }
 
   /**
-   * Returns true if {@code typeTree}, which writes a declared type, contains a type argument,
-   * either of the type itself or of a prefix of it. For example, the result is true for {@code
-   * Outer<String>.Inner} and false for {@code java.util.Map}.
+   * Returns true if {@code typeTree}, which writes a declared type, contains a type argument or a
+   * type annotation, either of the type itself or of a prefix of it. For example, the result is
+   * true for {@code Outer<String>.Inner} and {@code Outer.@Nullable Middle}, and false for {@code
+   * java.util.Map}.
    *
    * @param typeTree a tree that writes a declared type
-   * @return true if {@code typeTree} contains a type argument
+   * @return true if {@code typeTree} contains a type argument or a type annotation
    */
-  private static boolean hasWrittenTypeArguments(ExpressionTree typeTree) {
+  private static boolean hasWrittenTypeArgumentsOrAnnotations(ExpressionTree typeTree) {
     Tree t = typeTree;
     while (true) {
       if (t instanceof ParameterizedTypeTree) {
         return true;
       } else if (t instanceof AnnotatedTypeTree annotatedTypeTree) {
+        if (!annotatedTypeTree.getAnnotations().isEmpty()) {
+          return true;
+        }
         t = annotatedTypeTree.getUnderlyingType();
       } else if (t instanceof MemberSelectTree memberSelectTree) {
         t = memberSelectTree.getExpression();
@@ -545,10 +550,27 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
         // The member select writes some other type, as when `type` is a type argument and `tree`
         // writes the type that contains it.
         || !TypesUtils.isErasedSameType(
-            TreeUtils.typeOf(memberSelectTree), type.getUnderlyingType(), atypeFactory.types)) {
+            TreeUtils.typeOf(memberSelectTree), writtenType(type, tree), atypeFactory.types)) {
       return null;
     }
     return memberSelectTree;
+  }
+
+  /**
+   * Returns the Java type that {@code tree} writes for {@code type}. That is {@code type} itself,
+   * except for a class instance creation with a class body, as {@code new Outer<String>.Inner()
+   * {}}: its type is an anonymous class, but it writes the type of its identifier, {@code
+   * Outer<String>.Inner}.
+   *
+   * @param type a declared type
+   * @param tree the tree of {@code type}, as for {@link #enclosingTypeTree}
+   * @return the Java type that {@code tree} writes for {@code type}
+   */
+  private static TypeMirror writtenType(AnnotatedDeclaredType type, Tree tree) {
+    if (tree instanceof NewClassTree newClassTree && newClassTree.getClassBody() != null) {
+      return TreeUtils.typeOf(newClassTree.getIdentifier());
+    }
+    return type.getUnderlyingType();
   }
 
   /**

@@ -173,6 +173,9 @@ public class Issue8170 {
       // :: error: [type.argument]
       Object i = new Strict<@Nullable String>.Inner();
       Object ok = new Strict<@NonNull String>.Inner();
+      // :: error: [type.argument]
+      Object anonymous = new Strict<@Nullable String>.Inner() {};
+      Object okAnonymous = new Strict<@NonNull String>.Inner() {};
     }
   }
 
