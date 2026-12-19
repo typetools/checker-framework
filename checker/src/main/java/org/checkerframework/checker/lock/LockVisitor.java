@@ -49,8 +49,6 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.Unknown;
-import org.checkerframework.dataflow.qual.Deterministic;
-import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.flow.CFAbstractValue;
 import org.checkerframework.framework.type.AnnotatedTypeFactory.ParameterizedExecutableType;
@@ -949,13 +947,14 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
 
   /**
    * Ensures that each variable accessed in an expression is final or effectively final and that
-   * each called method in the expression is @Deterministic. Issues an error otherwise. Recursively
+   * each called method in the expression is deterministic (annotated {@code @Deterministic} or
+   * {@code @Pure}, or an auto-generated record accessor). Issues an error otherwise. Recursively
    * performs this check on method arguments. Only intended to be used on the expression of a
    * synchronized block.
    *
    * <p>Example: given the expression var1.field1.method1(var2.method2()).field2, var1, var2, field1
    * and field2 are enforced to be final or effectively final, and method1 and method2 are enforced
-   * to be @Deterministic.
+   * to be deterministic.
    *
    * @param lockExpressionTree the expression tree of a synchronized block
    * @return true if the check succeeds, false if an error message was issued
@@ -990,14 +989,12 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
           return result;
         }
         case METHOD_INVOCATION -> {
-          Element elem = TreeUtils.elementFromUse(tree);
-          if (atypeFactory.getDeclAnnotationNoAliases(elem, Deterministic.class) == null
-              && atypeFactory.getDeclAnnotationNoAliases(elem, Pure.class) == null) {
+          MethodInvocationTree methodInvocationTree = (MethodInvocationTree) tree;
+          if (!PurityUtils.isDeterministic(
+              atypeFactory, TreeUtils.elementFromUse(methodInvocationTree))) {
             checker.reportError(tree, "lock.expression.not.final", lockExpressionTree);
             return false;
           }
-
-          MethodInvocationTree methodInvocationTree = (MethodInvocationTree) tree;
 
           for (ExpressionTree argTree : methodInvocationTree.getArguments()) {
             result = ensureExpressionIsEffectivelyFinal(argTree) && result;
