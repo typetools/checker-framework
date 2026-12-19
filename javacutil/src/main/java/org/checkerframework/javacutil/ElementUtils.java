@@ -1090,15 +1090,17 @@ public final class ElementUtils {
   /**
    * Returns the exception types in the {@code throws} clause of the method that a call {@code
    * receiver.methodName()} invokes, where the method is resolved as {@link #resolveNoArgumentCall}
-   * does. If the call has one declaration, the result is that declaration's {@code throws} clause.
-   * If {@link #resolveNoArgumentCallDeclarations} returns several declarations, then the result is
-   * the intersection of their {@code throws} clauses, as members of {@code receiverType}, as javac
-   * computes it (JLS 15.12.2.5): an exception type is in the result if it is a subtype of a type in
-   * the {@code throws} clause of every declaration. Before the intersection, each {@code throws}
-   * clause is adapted to that of {@link #resolveNoArgumentCall}'s result, as javac does: it is
-   * erased if that result is not generic but some declaration is, and its method type parameters
-   * are replaced by those of that result if both are generic. The intersection can be narrower than
-   * the {@code throws} clause of {@link #resolveNoArgumentCall}'s result.
+   * does. Each {@code throws} clause is viewed as a member of {@code receiverType}, so a type
+   * variable of the declaring class is replaced by the receiver's type argument for it. If the call
+   * has one declaration, the result is that declaration's {@code throws} clause. If {@link
+   * #resolveNoArgumentCallDeclarations} returns several declarations, then the result is the
+   * intersection of their {@code throws} clauses, as javac computes it (JLS 15.12.2.5): an
+   * exception type is in the result if it is a subtype of a type in the {@code throws} clause of
+   * every declaration. Before the intersection, each {@code throws} clause is adapted to that of
+   * {@link #resolveNoArgumentCall}'s result, as javac does: it is erased if that result is not
+   * generic but some declaration is, and its method type parameters are replaced by those of that
+   * result if both are generic. The intersection can be narrower than the {@code throws} clause of
+   * {@link #resolveNoArgumentCall}'s result.
    *
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
@@ -1112,12 +1114,13 @@ public final class ElementUtils {
     if (methods == null) {
       return Collections.emptyList();
     }
-    if (methods.size() == 1) {
-      return methods.get(0).getThrownTypes();
-    }
     com.sun.tools.javac.code.Types javacTypes =
         com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
     Type site = javacTypes.capture((Type) TypesUtils.upperBoundForMemberLookup(receiverType));
+    if (methods.size() == 1) {
+      return Collections.unmodifiableList(
+          javacTypes.memberType(site, methods.get(0)).getThrownTypes());
+    }
     // Adapt each other declaration's throws clause to the first declaration's, as javac's
     // Types.mergeAbstracts does:  if the first declaration is generic, substitute its type
     // parameters for the other's; otherwise, if any declaration is generic, erase the other's.
