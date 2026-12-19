@@ -278,7 +278,8 @@ public class CovariantCast {
 
   // Each type variable is exactly its bound.  The check of each type variable examines the
   // previous one twice, so it must not repeat that work.
-  <X0 extends @Untainted String,
+  <
+          X0 extends @Untainted String,
           X1 extends @Untainted Pair<X0, X0>,
           X2 extends @Untainted Pair<X1, X1>,
           X3 extends @Untainted Pair<X2, X2>,

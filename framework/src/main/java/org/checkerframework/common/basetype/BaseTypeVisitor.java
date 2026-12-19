@@ -5085,13 +5085,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Adds to {@code result} the element of each type parameter of the class of the cast that a
    * wildcard's lower bound determines. A value whose type is the type {@code exprPart} of the
-   * casted expression and whose class is that of the cast has, at a position of {@code
-   * genericPart} that is the lower bound of a wildcard at an invariant type argument, a type that
-   * is a supertype of the corresponding lower bound of {@code exprPart}. For example, for {@code
-   * interface W<E> extends View<List<? super E>>}, where only the type parameter of {@code View} is
-   * declared {@link org.checkerframework.framework.qual.Covariant}, a value of type {@code
-   * View<List<? super @Tainted String>>} that is a {@code W} has a type argument {@code E} that is
-   * a supertype of {@code @Tainted String}. If that lower bound has no proper supertype (see {@link
+   * casted expression and whose class is that of the cast has, at a position of {@code genericPart}
+   * that is the lower bound of a wildcard at an invariant type argument, a type that is a supertype
+   * of the corresponding lower bound of {@code exprPart}. For example, for {@code interface W<E>
+   * extends View<List<? super E>>}, where only the type parameter of {@code View} is declared
+   * {@link org.checkerframework.framework.qual.Covariant}, a value of type {@code View<List<?
+   * super @Tainted String>>} that is a {@code W} has a type argument {@code E} that is a supertype
+   * of {@code @Tainted String}. If that lower bound has no proper supertype (see {@link
    * #hasNoProperSupertype}), it is the type argument of the value, so it determines the type
    * parameter if the corresponding lower bound of {@code castPart} is the same type.
    *
