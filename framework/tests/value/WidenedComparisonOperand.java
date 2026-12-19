@@ -333,6 +333,38 @@ public class WidenedComparisonOperand {
     }
   }
 
+  // `n` is 2^62 + 2^38 + 1.  Converting it to `float` directly yields 2^62 + 2^39, but the join
+  // converts it to `double`, which yields 2^62 + 2^38, halfway between two `float`s.
+  void floatVariableFromLongFloatConditional(boolean b) {
+    long n = 4611686293305294849L;
+    float f = b ? n : 0f;
+    if (f > 0x1p62f) {
+      // If `b` is true, then `f` is 2^62 + 2^39, so this branch is reachable.
+      // :: error: (assignment)
+      @DoubleVal(0) float wrong = f;
+    }
+  }
+
+  // `d` is exactly 16777217.0, though a `float` cannot represent that value.
+  void longRangeLessThanDoubleFromIntVal(
+      @IntVal(16777217) int n, @IntRange(from = 0, to = Long.MAX_VALUE) long l) {
+    double d = n;
+    if (l < d) {
+      @IntRange(from = 0, to = 16777216) long bounded = l;
+    }
+  }
+
+  void assignmentThatRoundsEqualToFloat(@IntVal(16777217) int i) {
+    float f;
+    float g = 16777216f;
+    if ((f = i) == g) {
+      // `f` is 16777216f, but `i` is 16777217.
+      @IntVal(16777217) int same = i;
+      // :: error: (assignment)
+      @IntVal(42) int wrong = i;
+    }
+  }
+
   void integralFloatEqualToDoubleVal(@IntVal({-1, 1}) float x, @DoubleVal({0.5, 1.0}) double d) {
     if (x == d) {
       // `x` can be 1, so this branch is reachable.
