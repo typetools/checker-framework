@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiPredicate;
 import java.util.regex.Pattern;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.value.ValueAnnotatedTypeFactory;
@@ -236,6 +237,57 @@ public class OffsetEquation {
   public boolean lessThanOrEqual(OffsetEquation other) {
     return (isOnlyInt() && other.isOnlyInt() && getIntPart() <= other.getIntPart())
         || this.equals(other);
+  }
+
+  /**
+   * Returns true if this equation is known to be less than or equal to the other equation, when
+   * accesses of the lengths of sequences that have the same length are treated as equal. For
+   * example, {@code a.length - 1} is less than or equal to {@code b.length} if {@code a} and {@code
+   * b} have the same length. Only whole length accesses, such as {@code a.length} and {@code
+   * a.length()}, are treated as equal; other terms must match exactly.
+   *
+   * @param other equation
+   * @param haveSameLength returns true if its two arguments are sequences that have the same length
+   * @return true if this equation is known to be less than or equal to the other equation
+   */
+  public boolean lessThanOrEqualUpToSameLen(
+      OffsetEquation other, BiPredicate<String, String> haveSameLength) {
+    if (lessThanOrEqual(other)) {
+      return true;
+    }
+    if (hasError() || other.hasError()) {
+      return false;
+    }
+    // `difference` is other - this.  This is less than or equal to other if, after cancelling
+    // pairs of equal lengths, the difference is a non-negative integer.
+    OffsetEquation difference = other.copyAdd('-', this);
+    List<String> subtracted = new ArrayList<>(difference.subtractedTerms);
+    for (String added : difference.addedTerms) {
+      boolean cancelled = false;
+      for (String suffix : new String[] {".length", ".length()"}) {
+        if (!added.endsWith(suffix)) {
+          continue;
+        }
+        String addedSequence = added.substring(0, added.length() - suffix.length());
+        for (int i = 0; i < subtracted.size(); i++) {
+          String sub = subtracted.get(i);
+          if (sub.endsWith(suffix)
+              && haveSameLength.test(
+                  addedSequence, sub.substring(0, sub.length() - suffix.length()))) {
+            subtracted.remove(i);
+            cancelled = true;
+            break;
+          }
+        }
+        if (cancelled) {
+          break;
+        }
+      }
+      if (!cancelled) {
+        return false;
+      }
+    }
+    return subtracted.isEmpty() && difference.getIntPart() >= 0;
   }
 
   /**

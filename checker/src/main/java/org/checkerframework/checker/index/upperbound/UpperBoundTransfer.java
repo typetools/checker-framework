@@ -1,5 +1,6 @@
 package org.checkerframework.checker.index.upperbound;
 
+import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
@@ -15,12 +16,14 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.index.IndexAbstractTransfer;
 import org.checkerframework.checker.index.IndexRefinementInfo;
+import org.checkerframework.checker.index.IndexUtil;
 import org.checkerframework.checker.index.Subsequence;
 import org.checkerframework.checker.index.inequality.LessThanAnnotatedTypeFactory;
 import org.checkerframework.checker.index.qual.LessThan;
 import org.checkerframework.checker.index.qual.NonNegative;
 import org.checkerframework.checker.index.qual.Positive;
 import org.checkerframework.checker.index.qual.SubstringIndexFor;
+import org.checkerframework.checker.index.samelen.SameLenAnnotatedTypeFactory;
 import org.checkerframework.checker.index.upperbound.UBQualifier.LessThanLengthOf;
 import org.checkerframework.checker.index.upperbound.UBQualifier.UpperBoundUnknownQualifier;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -359,11 +362,117 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   protected @Nullable CFValue valueNotNaming(
       CFValue value, VariableElement variable, @Nullable TreePath path) {
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
-    UBQualifier qualifier =
+    UBQualifier qualifier = getUBQualifier(atypeFactory.getQualifierHierarchy(), value);
+    SameLengthReplacement replacement = sameLengthReplacement;
+    if (replacement != null
+        && replacement.variable().equals(variable)
+        && qualifier instanceof LessThanLengthOf ltl) {
+      // Before the assignment, the target and the new value have the same length, so a bound for
+      // the target is also a bound for the new value.  An offset that names the target is about
+      // its old value; `withoutFactsNaming` below removes the copied fact with such an offset.
+      qualifier = ltl.withOffsetsCopied(replacement.target(), replacement.value());
+    }
+    qualifier =
         withoutFactsNaming(expression -> dependentTypesHelper.mightName(expression, variable, path))
-            .apply(getUBQualifier(atypeFactory.getQualifierHierarchy(), value));
+            .apply(qualifier);
     return analysis.createSingleAnnotationValue(
         atypeFactory.convertUBQualifierToAnnotation(qualifier), value.getUnderlyingType());
+  }
+
+  /**
+   * An assignment of a sequence whose new value has the same length as its old value.
+   *
+   * @param variable the assigned variable
+   * @param target the Java expression for the assignment's target, as a string
+   * @param value the Java expression for the assigned value, as a string
+   */
+  private record SameLengthReplacement(VariableElement variable, String target, String value) {}
+
+  /**
+   * The assignment that {@link #processCommonAssignment} is processing, if its target is a
+   * sequence and the assigned value has the same length as the target's old value; otherwise null.
+   * When it is non-null, {@link #valueNotNaming} converts each bound for the target into a bound
+   * for the assigned value rather than discarding it.
+   */
+  private @Nullable SameLengthReplacement sameLengthReplacement = null;
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>If the target is a sequence, and the SameLen Checker proves that the assigned value has the
+   * same length as the target's old value, then a bound for the target becomes a bound for the
+   * assigned value rather than being discarded. For example, if {@code c} has the same length as
+   * {@code a} and {@code i} is {@code @LTLengthOf("a")}, then after {@code a = c}, {@code i} is
+   * {@code @LTLengthOf("c")}, and so it is still an index for {@code a}, which has the same length
+   * as {@code c}. A bound whose offset names the target is discarded, because the offset describes
+   * the target's old value.
+   */
+  @Override
+  protected @Nullable CFValue processCommonAssignment(
+      TransferInput<CFValue, CFStore> in,
+      Node lhs,
+      Node rhs,
+      CFStore store,
+      @Nullable CFValue rhsValue) {
+    SameLengthReplacement saved = sameLengthReplacement;
+    sameLengthReplacement = computeSameLengthReplacement(lhs, rhs);
+    try {
+      return super.processCommonAssignment(in, lhs, rhs, store, rhsValue);
+    } finally {
+      sameLengthReplacement = saved;
+    }
+  }
+
+  /**
+   * Returns the {@link SameLengthReplacement} for the assignment of {@code rhs} to {@code lhs}, or
+   * null if the SameLen Checker does not prove that {@code rhs} has the same length as the old
+   * value of {@code lhs}.
+   *
+   * @param lhs the left-hand side of an assignment
+   * @param rhs the right-hand side of the assignment
+   * @return the {@link SameLengthReplacement} for the assignment, or null
+   */
+  private @Nullable SameLengthReplacement computeSameLengthReplacement(Node lhs, Node rhs) {
+    if (!IndexUtil.isSequenceType(lhs.getType())) {
+      return null;
+    }
+    JavaExpression target = JavaExpression.fromNode(lhs);
+    VariableElement variable =
+        target instanceof LocalVariable localVariable
+            ? localVariable.getElement()
+            : target instanceof FieldAccess fieldAccess ? fieldAccess.getField() : null;
+    Tree lhsTree = lhs.getTree();
+    if (variable == null || lhsTree == null) {
+      return null;
+    }
+    TreePath lhsPath = atypeFactory.getPath(lhsTree);
+    TreePath assignmentPath = lhsPath == null ? null : lhsPath.getParentPath();
+    if (assignmentPath == null
+        || !(assignmentPath.getLeaf() instanceof AssignmentTree assignmentTree)) {
+      return null;
+    }
+    JavaExpression value = JavaExpression.fromNode(rhs);
+    if (!SameLenAnnotatedTypeFactory.mayAppearInSameLen(value)
+        || !value.isDeterministic(atypeFactory)) {
+      return null;
+    }
+    String valueString = value.toString();
+    // If the assigned value names the target, as `a.f` does in `a = a.f`, then after the assignment
+    // its text denotes something else.
+    if (atypeFactory.getDependentTypesHelper().mightName(valueString, variable, lhsPath)) {
+      return null;
+    }
+    String targetString = target.toString();
+    SameLenAnnotatedTypeFactory sameLenFactory = atypeFactory.getSameLenAnnotatedTypeFactory();
+    // Computing a type ensures that the SameLen Checker has analyzed the enclosing class, so that
+    // its store before the assignment is available.
+    sameLenFactory.getAnnotatedType(assignmentTree.getExpression());
+    if (!sameLenFactory
+        .sameLengthTest(assignmentTree, assignmentPath)
+        .test(targetString, valueString)) {
+      return null;
+    }
+    return new SameLengthReplacement(variable, targetString, valueString);
   }
 
   /**

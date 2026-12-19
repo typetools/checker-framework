@@ -35,15 +35,23 @@ import org.checkerframework.common.basetype.BaseAnnotatedTypeFactory;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.dataflow.expression.ArrayCreation;
 import org.checkerframework.dataflow.expression.ClassName;
+import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.ValueLiteral;
+import org.checkerframework.framework.flow.CFAbstractStore;
+import org.checkerframework.framework.flow.CFStore;
+import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.ElementQualifierHierarchy;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.type.treeannotator.ListTreeAnnotator;
 import org.checkerframework.framework.type.treeannotator.TreeAnnotator;
+import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationBuilder;
+import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.TreeUtils;
 
@@ -408,11 +416,14 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
         rhsString = rhsExpr.toString();
       }
     }
+    // `result` holds every sequence discovered so far, which prevents examining one twice.
     Set<String> result = new LinkedHashSet<>(sequences);
     ArrayDeque<String> worklist = new ArrayDeque<>(sequences);
-    while (!worklist.isEmpty() && result.size() < MAX_SAME_LEN_CLOSURE_SIZE) {
+    int examined = 0;
+    while (!worklist.isEmpty() && examined < MAX_SAME_LEN_CLOSURE_SIZE) {
       String sequence = worklist.remove();
-      List<String> sameLens = getSameLensFromString(sequence, reassignmentTree, currentPath);
+      examined++;
+      List<String> sameLens = getAdaptedSameLens(sequence, reassignmentTree, currentPath);
       if (rhs != null && sequence.equals(rhsString)) {
         AnnotationMirror rhsAnno = getAnnotatedType(rhs).getPrimaryAnnotation(SameLen.class);
         if (rhsAnno != null) {
@@ -428,6 +439,79 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       }
     }
     return result;
+  }
+
+  /**
+   * Returns the sequences in the {@code @SameLen} annotation of {@code sequenceExpression} at
+   * {@code tree}, expressed as if they were written at {@code tree}. Like {@link
+   * #getSameLensFromString}, this method uses the store, and the declared type if the store has no
+   * value. But the declared annotation of a field is written with respect to the field's
+   * declaration: if the declared type of the field {@code items} is {@code @SameLen("ref")}, then
+   * for {@code other.items}, the annotation means {@code other.ref}, not {@code this.ref}. So this
+   * method viewpoint-adapts the declared annotation to the receiver of the field access, and it
+   * omits an expression that cannot be adapted.
+   *
+   * @param sequenceExpression a Java expression for a sequence
+   * @param tree the tree before which to look up the facts
+   * @param currentPath the path to {@code tree}
+   * @return the sequences that have the same length as {@code sequenceExpression} at {@code tree}
+   */
+  private List<String> getAdaptedSameLens(
+      String sequenceExpression, Tree tree, TreePath currentPath) {
+    JavaExpression expr;
+    try {
+      expr = parseJavaExpressionString(sequenceExpression, currentPath);
+    } catch (JavaExpressionParseException e) {
+      return Collections.emptyList();
+    }
+    if (CFAbstractStore.canInsertJavaExpression(expr)) {
+      CFStore store = getStoreBefore(tree);
+      if (store != null) {
+        CFValue value = store.getValue(expr);
+        if (value != null) {
+          return sameLenValues(value.getAnnotations());
+        }
+      }
+    }
+    if (expr instanceof LocalVariable lv) {
+      return sameLenValues(getAnnotatedType(lv.getElement()).getPrimaryAnnotations());
+    } else if (expr instanceof FieldAccess fa) {
+      List<String> declared =
+          sameLenValues(getAnnotatedType(fa.getField()).getPrimaryAnnotations());
+      JavaExpression receiver = fa.getReceiver();
+      if (declared.isEmpty() || receiver instanceof ThisReference) {
+        return declared;
+      }
+      List<String> adapted = new ArrayList<>(declared.size());
+      for (String declaredExpr : declared) {
+        try {
+          adapted.add(
+              StringToJavaExpression.atFieldDecl(declaredExpr, fa.getField(), checker)
+                  .atFieldAccess(receiver)
+                  .toString());
+        } catch (JavaExpressionParseException e) {
+          // Omit an expression that cannot be adapted; that only loses precision.
+        }
+      }
+      return adapted;
+    } else {
+      return Collections.emptyList();
+    }
+  }
+
+  /**
+   * Returns the expressions in the {@code @SameLen} annotation among {@code annos}, or the empty
+   * list if there is none.
+   *
+   * @param annos annotations
+   * @return the expressions in the {@code @SameLen} annotation among {@code annos}
+   */
+  private List<String> sameLenValues(AnnotationMirrorSet annos) {
+    AnnotationMirror sameLenAnno = getAnnotationByClass(annos, SameLen.class);
+    if (sameLenAnno == null) {
+      return Collections.emptyList();
+    }
+    return AnnotationUtils.getElementValueArray(sameLenAnno, sameLenValueElement, String.class);
   }
 
   /**

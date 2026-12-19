@@ -1306,7 +1306,10 @@ public abstract class UBQualifier {
      * <p>Each sequence-offset pair of {@code other} is proved separately: some sequence of this
      * qualifier that is {@code other}'s sequence or has the same length as it must have an offset
      * that is greater than or equal to {@code other}'s offset. Different pairs can be proved by
-     * different sequences.
+     * different sequences. When offsets are compared, accesses of the lengths of sequences that
+     * have the same length are treated as equal (see {@link
+     * OffsetEquation#lessThanOrEqualUpToSameLen}): for example, {@code @LTLengthOf(value = "s",
+     * offset = "a.length")} implies {@code @LTLengthOf(value = "s", offset = "b.length")}.
      *
      * @param other a qualifier
      * @param haveSameLength returns true if its two arguments, a sequence of {@code other} and a
@@ -1320,12 +1323,13 @@ public abstract class UBQualifier {
         String otherSequence = otherEntry.getKey();
         for (OffsetEquation otherOffset : otherEntry.getValue()) {
           Set<OffsetEquation> sameSequenceOffsets = map.get(otherSequence);
-          if (sameSequenceOffsets != null && hasOffsetAtLeast(sameSequenceOffsets, otherOffset)) {
+          if (sameSequenceOffsets != null
+              && hasOffsetAtLeast(sameSequenceOffsets, otherOffset, haveSameLength)) {
             continue;
           }
           boolean found = false;
           for (Map.Entry<String, Set<OffsetEquation>> entry : map.entrySet()) {
-            if (hasOffsetAtLeast(entry.getValue(), otherOffset)
+            if (hasOffsetAtLeast(entry.getValue(), otherOffset, haveSameLength)
                 && haveSameLength.test(otherSequence, entry.getKey())) {
               found = true;
               break;
@@ -1340,15 +1344,21 @@ public abstract class UBQualifier {
     }
 
     /**
-     * Returns true if one of {@code offsets} is greater than or equal to {@code offset}.
+     * Returns true if one of {@code offsets} is greater than or equal to {@code offset}, when
+     * accesses of the lengths of sequences that have the same length are treated as equal.
      *
      * @param offsets a set of offsets
      * @param offset an offset
+     * @param haveSameLength returns true if its two arguments are sequences that have the same
+     *     length
      * @return true if one of {@code offsets} is greater than or equal to {@code offset}
      */
-    private static boolean hasOffsetAtLeast(Set<OffsetEquation> offsets, OffsetEquation offset) {
+    private static boolean hasOffsetAtLeast(
+        Set<OffsetEquation> offsets,
+        OffsetEquation offset,
+        BiPredicate<String, String> haveSameLength) {
       for (OffsetEquation candidate : offsets) {
-        if (offset.lessThanOrEqual(candidate)) {
+        if (offset.lessThanOrEqualUpToSameLen(candidate, haveSameLength)) {
           return true;
         }
       }
@@ -1362,6 +1372,30 @@ public abstract class UBQualifier {
 
     public Iterable<? extends String> getSequences() {
       return map.keySet();
+    }
+
+    /**
+     * Returns a copy of this qualifier in which {@code to} also has each offset of {@code from}.
+     * This is sound if {@code from} and {@code to} have the same length. For example, if {@code a}
+     * and {@code c} have the same length, then a value of type {@code @LTLengthOf("a")} also has
+     * type {@code @LTLengthOf({"a", "c"})}. Returns this qualifier if it has no offset for {@code
+     * from}.
+     *
+     * @param from a sequence
+     * @param to a sequence that has the same length as {@code from}
+     * @return a copy of this qualifier in which {@code to} also has each offset of {@code from}
+     */
+    public LessThanLengthOf withOffsetsCopied(String from, String to) {
+      Set<OffsetEquation> fromOffsets = map.get(from);
+      if (fromOffsets == null || from.equals(to)) {
+        return this;
+      }
+      Map<String, Set<OffsetEquation>> newMap = copyMap();
+      Set<OffsetEquation> toOffsets = newMap.computeIfAbsent(to, __ -> new HashSet<>());
+      for (OffsetEquation offset : fromOffsets) {
+        toOffsets.add(new OffsetEquation(offset));
+      }
+      return new LessThanLengthOf(newMap);
     }
 
     /**

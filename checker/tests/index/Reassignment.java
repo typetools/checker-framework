@@ -1261,6 +1261,69 @@ public class Reassignment {
     a = b;
   }
 
+  // After `a = b`, `i + b.length < s.length` follows from `i + a.length < s.length`, because `b`
+  // has the same length as `a`.
+  void sameLenLengthInOffset(
+      int[] a,
+      int @SameLen("#1") [] b,
+      int[] s,
+      @LTLengthOf(value = "#3", offset = "#1.length") int i) {
+    a = b;
+  }
+
+  // `c` might be longer than `a`, so `i + c.length` might not be less than `s.length`.
+  void notSameLenLengthInOffset(
+      int[] a, int[] c, int[] s, @LTLengthOf(value = "#3", offset = "#1.length") int i) {
+    // :: error: [reassignment.invalidates.type]
+    a = c;
+  }
+
+  // `c` has the same length as `a`, so the refined bound of `i` for `a` becomes a bound for `c`,
+  // and `i` is still an index for `a` after `a = c`.
+  void sameLenRefinedLocal(int[] a, int @SameLen("#1") [] c) {
+    int i = a.length - 1;
+    if (i < 0) {
+      return;
+    }
+    a = c;
+    a[i] = 0;
+  }
+
+  // An offset that names `a` describes the old array, so it is not kept for `c`.
+  void sameLenRefinedOffsetNamesTarget(int[] a, int @SameLen("#1") [] c, int[] s) {
+    if (s.length > a.length) {
+      int i = s.length - a.length - 1;
+      if (i < 0) {
+        return;
+      }
+      a = c;
+      // :: error: [assignment]
+      @LTLengthOf(value = "s", offset = "a.length") int j = i;
+    }
+  }
+
+  static class SameLenFieldHolder {
+    int[] ref;
+    int @SameLen("this.ref") [] items;
+
+    // `this.items` has the same length as `this.ref`, and so does `b`.
+    void thisReceiver(
+        int[] a, @IndexFor({"this.items", "#1"}) int i, int @SameLen("this.ref") [] b) {
+      a = b;
+    }
+
+    // `other.items` has the same length as `other.ref`, which need not be the length of
+    // `this.ref`.
+    void otherReceiver(
+        SameLenFieldHolder other,
+        int[] a,
+        @IndexFor({"#1.items", "#2"}) int i,
+        int @SameLen("this.ref") [] b) {
+      // :: error: [reassignment.invalidates.type]
+      a = b;
+    }
+  }
+
   static final int ONE = 1;
 
   // The argument `value = ONE` of an annotation in an operand of an equality test is not an

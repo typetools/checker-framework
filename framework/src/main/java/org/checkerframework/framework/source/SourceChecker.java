@@ -2614,6 +2614,11 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * interprets an option that is prefixed by its name, such as {@code
    * IndexChecker_suppressWarnings}.
    *
+   * <p>For each ancestor, this method uses only the options that are active for the ancestor
+   * itself, not the result of {@link #getOptions}, which also contains the options of the
+   * ancestor's subcheckers. Otherwise, an option such as {@code SameLenChecker_suppressWarnings}
+   * would apply to every checker that shares an ancestor with the SameLen Checker.
+   *
    * @return the options passed to this checker and its ancestor checkers
    */
   private Map<String, String> getAllOptions() {
@@ -2621,11 +2626,12 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
       return getOptions();
     }
     Map<String, String> allOptions = new HashMap<>(this.getOptions());
+    Map<String, String> processorOptions = processingEnv.getOptions();
     for (SourceChecker ancestor = parentChecker;
         ancestor != null;
         ancestor = ancestor.parentChecker) {
       ancestor
-          .getOptions()
+          .createActiveOptions(processorOptions)
           .forEach((ancestorOptKey, ancestorOptVal) -> {
             if (ancestorOptVal != null) {
               allOptions.merge(ancestorOptKey, ancestorOptVal, this::combineOptionValues);

@@ -1471,7 +1471,10 @@ Checker Framework handles a reassignment as follows.
   checkers, such as the Upper Bound Checker, the Less Than Checker, and the
   Map Key Checker, keep a fact that does not name \<a>:  if the type of \<i>
   is also refined to \<@LTLengthOf("b")>, then after \<a = c;> it is still
-  \<@LTLengthOf("b")>.  Other checkers discard the whole refined type: for
+  \<@LTLengthOf("b")>.  If the Index Checker can prove that \<c> has the
+  same length as \<a>, the Upper Bound Checker changes the refinement
+  \<@LTLengthOf("a")> to \<@LTLengthOf("c")>, which remains true, rather
+  than discarding it.  Other checkers discard the whole refined type: for
   example, after \<a = c;>, the Search Index Checker discards the refined
   type \<@SearchIndexFor(\{"a", "b"\})>, including its fact about \<b>.  A
   self-assignment such as \<a = a;> does not change the value of \<a>, so it
