@@ -1289,6 +1289,32 @@ public class Reassignment {
     }
   }
 
+  // The method reassigns the field `f` of the local class `L`, which the refined type of the
+  // captured variable `j` names as "this.f", after the lambda expression is created.  Within the
+  // method, "this.f" would denote the field `f` of `Reassignment`, but the lambda body must still
+  // not use the refined type.
+  void localClassFieldReassignedAfterLambdaCreation(int i) {
+    class L {
+      int[] f = new int[1];
+      Runnable r = () -> {};
+
+      void prepare(int k) {
+        if (k >= 0 && k < this.f.length) {
+          final int j = k;
+          r =
+              () -> {
+                // :: error: [array.access.unsafe.high.range]
+                this.f[j] = 1;
+              };
+        }
+      }
+    }
+    L l = new L();
+    l.prepare(i);
+    l.f = new int[0];
+    l.r.run();
+  }
+
   // If `holder` is `boxes[0]` and its array is empty, then the assignment writes `boxes[0].arr`,
   // but afterward `boxes[holder.arr.length]` denotes `boxes[2]`, so the assignment must not give
   // `boxes[holder.arr.length].arr` a length.
@@ -1907,5 +1933,71 @@ public class Reassignment {
       a.f = new int[0];
     }
     r.run();
+  }
+
+  // The refined type of `j` names `rows[h.length()]`, where `h` is an `OuterWithLength`, whose
+  // method `length()` reads the field `end`.  At the write of `o.end`, the name `h` denotes a
+  // different local variable, a `String`, so "h.length()" parses as a call of `String.length()`.
+  // The write must still discard the refined type of `j`.
+  void laterBlockReusesLocalNameAsString(int[][] rows, OuterWithLength o, int i) {
+    Runnable r = () -> {};
+    {
+      final OuterWithLength h = o;
+      // :: error: [array.access.unsafe.low] :: error: [array.access.unsafe.high]
+      if (i >= 0 && i < rows[h.length()].length) {
+        final int j = i;
+        r =
+            () -> {
+              // :: error: [array.access.unsafe.low] :: error: [array.access.unsafe.high]
+              // :: error: [array.access.unsafe.high.range]
+              rows[h.length()][j] = 1;
+            };
+      }
+    }
+    {
+      String h = "";
+      o.end = 1;
+    }
+    r.run();
+  }
+
+  // A method of a local class refines the captured variable `j`, creates a lambda expression that
+  // uses `j`, then writes the field `h.arr` that the refined type of `j` names, then runs the
+  // lambda expression.
+  void localClassMethodWritesFieldAfterLambdaCreation(Holder h, int i) {
+    final int j = i;
+    class L {
+      void go() {
+        if (j >= 0 && j < h.arr.length) {
+          Runnable r =
+              () -> {
+                // :: error: [array.access.unsafe.high.range]
+                h.arr[j] = 1;
+              };
+          h.arr = new int[0];
+          r.run();
+        }
+      }
+    }
+    new L().go();
+  }
+
+  // A method of a local class uses the captured variable `j`, then writes the field `h.arr` that
+  // the refined type of `j` names.  When the method runs a second time, `j` might not be an index
+  // of the new array.
+  void localClassMethodWritesFieldAfterUse(Holder h, int i) {
+    if (i >= 0 && i < h.arr.length) {
+      final int j = i;
+      class L {
+        void go() {
+          // :: error: [array.access.unsafe.high.range]
+          h.arr[j] = 1;
+          h.arr = new int[0];
+        }
+      }
+      L l = new L();
+      l.go();
+      l.go();
+    }
   }
 }
