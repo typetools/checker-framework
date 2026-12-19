@@ -709,6 +709,25 @@ public class ReassignedFieldSeonly {
     p.pick(q).value++;
   }
 
+  static class Picker {
+    Node first;
+    Node second;
+
+    @Pure
+    Node pick(int i) {
+      return i == 0 ? first : second;
+    }
+  }
+
+  // A primitive argument is not a reference to an object that the method created.
+  @SideEffectsOnly("#1")
+  static void assignFieldOfFreshThenWriteThroughCallWithPrimitive(Picker p) {
+    Node scratch = new Node();
+    scratch.next = SHARED;
+    int i = 0;
+    p.pick(i).value++;
+  }
+
   // A slot that holds a `Node` is never a slot that holds an `int`, so assigning to `a[...]` does
   // not change the index `positions[0]`, even for the next iteration.
   @SideEffectsOnly("#1[#2[0]]")
@@ -1083,6 +1102,44 @@ public class ReassignedFieldSeonly {
     Table.SLOT = 1;
     // :: error: (purity.incorrect.sideeffectsonly)
     p.items[p.holder.slot()] = null;
+  }
+
+  static final class SharedNodeSource {
+    @Pure
+    Node node() {
+      return SHARED;
+    }
+  }
+
+  static class SourceHolder {
+    SharedNodeSource source;
+  }
+
+  // A method that returns a static field does so whatever its receiver is, even when the call is
+  // the receiver of a field access.
+  @SideEffectsOnly({"#1.source", "#1.source.node().next"})
+  static void reassignSourceThenWriteThroughStaticGetter(
+      SourceHolder p, SharedNodeSource replacement) {
+    p.source = replacement;
+    p.source.node().next.value++;
+  }
+
+  static final class QualifiedThisHolder {
+    Node marker;
+    Node[] items;
+    int index;
+
+    @Pure
+    int slot() {
+      return QualifiedThisHolder.this.index;
+    }
+  }
+
+  // `C.this`, within a method of `C`, is the method's receiver.
+  @SideEffectsOnly({"#1.marker", "#1.items[#1.slot()]"})
+  static void assignNullThenAssignQualifiedThisSlot(QualifiedThisHolder p) {
+    p.marker = null;
+    p.items[p.slot()] = null;
   }
 
   @Pure

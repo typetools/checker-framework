@@ -1591,16 +1591,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   private boolean mightDenoteReceiverWithin(
       JavaExpression target, JavaExpression objectExpr, boolean strictlyWithin) {
     // `objectExpr`, with each call that returns a chain of fields replaced by that chain, which
-    // denotes the same object.  A loop, because a method that returns `this` yields its receiver,
-    // which might be a call.
-    JavaExpression resolved = objectExpr;
-    while (resolved instanceof MethodCall methodCall) {
-      JavaExpression fields = fieldsReturnedByCall(methodCall);
-      if (fields == null) {
-        break;
-      }
-      resolved = fields;
-    }
+    // denotes the same object.  A call within `objectExpr` is replaced too:  if a final `node()`
+    // returns a static field, then `p.holder.node().next` does not depend on `p.holder`.
+    JavaExpression resolved = withCallsResolved(objectExpr);
     if (resolved.containsAsReceiver(checker.getTypeFactory(), target)
         && !(strictlyWithin && resolved.syntacticEquals(target))) {
       return true;
@@ -1647,6 +1640,43 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     return false;
+  }
+
+  /**
+   * Returns the given expression, with each method call that {@link #fieldsReturnedByCall} handles
+   * replaced by the chain of fields or the literal that it returns. The result denotes the same
+   * object or value as {@code expr} in every state. This replaces the calls along the chain of
+   * receivers and arrays of {@code expr}, up to the first call that {@link #fieldsReturnedByCall}
+   * does not handle.
+   *
+   * <p>For example, if a final method {@code node()} returns the static field {@code SHARED}, then
+   * {@code p.holder.node().next} becomes {@code C.SHARED.next}, which does not depend on {@code
+   * p.holder}. If {@code node()} returns {@code this.node}, then it becomes {@code
+   * p.holder.node.next}, which does.
+   *
+   * @param expr an expression
+   * @return {@code expr}, with the calls that return a chain of fields or a literal replaced
+   */
+  private JavaExpression withCallsResolved(JavaExpression expr) {
+    if (expr instanceof MethodCall methodCall) {
+      JavaExpression fields = fieldsReturnedByCall(methodCall);
+      // The receiver within `fields` might itself be a call.
+      return fields == null ? expr : withCallsResolved(fields);
+    } else if (expr instanceof FieldAccess fieldAccess && !fieldAccess.isStatic()) {
+      JavaExpression receiver = fieldAccess.getReceiver();
+      JavaExpression resolvedReceiver = withCallsResolved(receiver);
+      return resolvedReceiver == receiver
+          ? expr
+          : new FieldAccess(resolvedReceiver, fieldAccess.getType(), fieldAccess.getField());
+    } else if (expr instanceof ArrayAccess arrayAccess) {
+      JavaExpression array = arrayAccess.getArray();
+      JavaExpression resolvedArray = withCallsResolved(array);
+      return resolvedArray == array
+          ? expr
+          : new ArrayAccess(arrayAccess.getType(), resolvedArray, arrayAccess.getIndex());
+    } else {
+      return expr;
+    }
   }
 
   /**
@@ -1739,7 +1769,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * might an unrepresented expression, such as the cast {@code (Node) fresh}. A formal parameter
    * that is not reassigned holds an object that existed before the call. A field or an array
    * element holds an object that the code being checked created only if the code stores the object
-   * there, and that store is itself an assignment target.
+   * there, and that store is itself an assignment target. An argument of primitive type, such as
+   * {@code i} in {@code p.pick(i)}, is not a reference to any object, so it is not considered.
    *
    * @param call a method call
    * @return true if an argument of {@code call} might be an object that the code being checked
@@ -1765,7 +1796,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             return null;
           }
         };
-    scanner.scan(call.getArguments(), null);
+    for (JavaExpression argument : call.getArguments()) {
+      // A primitive value is not a reference to any object.
+      if (!argument.getType().getKind().isPrimitive()) {
+        scanner.scan(argument, null);
+      }
+    }
     return result[0];
   }
 
@@ -1777,11 +1813,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * <p>The method must take no arguments, the call must not dispatch to an overriding method (the
    * method is static, private, or final, its class is final, the receiver's type is a final class,
    * or the receiver is {@code super}), its source code must be available, and its body must consist
-   * of a single statement {@code return e;}, where {@code e} is a literal, {@code this}, a field,
-   * or a field access whose receiver is such an expression. For example, if a final method {@code
-   * getNode()} has the body {@code return node;}, then this method returns {@code p.node} for
-   * {@code p.getNode()}. A store that does not change {@code p.node}, such as {@code
-   * p.getNode().value = 1}, does not change what {@code p.getNode()} returns.
+   * of a single statement {@code return e;}, where {@code e} is a literal, {@code this}, {@code
+   * C.this} for the method's class {@code C}, a field, or a field access whose receiver is such an
+   * expression. For example, if a final method {@code getNode()} has the body {@code return
+   * node;}, then this method returns {@code p.node} for {@code p.getNode()}. A store that does not
+   * change {@code p.node}, such as {@code p.getNode().value = 1}, does not change what {@code
+   * p.getNode()} returns.
    *
    * <p>If the receiver's type is a final class, the body that is examined is that of the method
    * that the class declares or inherits, which might override the call's method.
@@ -1930,8 +1967,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the given expression from the body of a method, written in terms of the receiver of a
-   * call to the method, if the expression is {@code this}, a field, or a field access whose
-   * receiver is such an expression. Otherwise returns null.
+   * call to the method, if the expression is {@code this}, {@code C.this} where {@code C} is the
+   * class that declares the method, a field, or a field access whose receiver is such an
+   * expression. Otherwise returns null.
+   *
+   * <p>This does not require the method's class to have been attributed. The field of an
+   * unattributed field access is looked up in the class of its receiver.
    *
    * @param tree an expression in the body of a method
    * @param receiver the receiver of a call to the method
@@ -1969,20 +2010,41 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         return null;
       }
     } else if (t instanceof MemberSelectTree memberSelect) {
-      // The `ExpressionTree` overload of `elementFromTree` returns null, rather than throwing an
-      // exception, if the tree has no symbol because the method's class has not been attributed.
-      if (TreeUtils.isExplicitThisDereference(memberSelect)
-          // A class literal such as `C.class` has a symbol of kind FIELD, but it is not a field.
-          || TreeUtils.isClassLiteral(memberSelect)) {
+      if (TreeUtils.isExplicitThisDereference(memberSelect)) {
+        // `C.this`, where `C` is the class that declares the method, is the method's receiver.
+        // `Outer.this`, for a class `Outer` that encloses `C`, is a different object.
+        return isThisOf(memberSelect, declaringClass) ? receiver : null;
+      }
+      if (TreeUtils.isClassLiteral(memberSelect)) {
+        // A class literal such as `C.class` has a symbol of kind FIELD, but it is not a field.
         return null;
       }
+      ExpressionTree qualifier = TreeUtils.withoutParens(memberSelect.getExpression());
+      // `qualifier`, written in terms of `receiver`, if it has been computed.
+      JavaExpression qualifierChain = null;
+      // The `ExpressionTree` overload of `elementFromTree` returns null, rather than throwing an
+      // exception, if the tree has no symbol because the method's class has not been attributed.
       Element element = TreeUtils.elementFromTree((ExpressionTree) memberSelect);
-      if (element == null
-          && TreeUtils.withoutParens(memberSelect.getExpression()) instanceof IdentifierTree id
-          && id.getName().contentEquals("this")) {
-        // The method's class has not been attributed.  `this.f` denotes the field that `f`
-        // would denote if no formal parameter were named `f`.
-        element = unattributedField(memberSelect.getIdentifier(), declaringClass);
+      if (element == null) {
+        // The method's class has not been attributed.  The field is a member of the class of
+        // `qualifier`.  For `this.f`, that is the class that declares the method, and `f` denotes
+        // the field that `f` would denote if no formal parameter were named `f`.  For a field
+        // access through `super`, it is not known.
+        boolean isSuper =
+            qualifier instanceof IdentifierTree id && id.getName().contentEquals("super");
+        TypeElement qualifierClass = null;
+        if (isThisOf(qualifier, declaringClass)) {
+          qualifierClass = declaringClass;
+        } else if (!isSuper) {
+          qualifierChain = fieldChain(qualifier, receiver, declaringClass, method);
+          if (qualifierChain instanceof FieldAccess
+              && qualifierChain.getType().getKind() == TypeKind.DECLARED) {
+            qualifierClass = TypesUtils.getTypeElement(qualifierChain.getType());
+          }
+        }
+        if (qualifierClass != null) {
+          element = unattributedField(memberSelect.getIdentifier(), qualifierClass);
+        }
       }
       if (!(element instanceof VariableElement variable)
           || variable.getKind() != ElementKind.FIELD) {
@@ -1992,7 +2054,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (ElementUtils.isStatic(field)) {
         fieldReceiver = null;
       } else {
-        fieldReceiver = fieldChain(memberSelect.getExpression(), receiver, declaringClass, method);
+        fieldReceiver =
+            qualifierChain != null
+                ? qualifierChain
+                : fieldChain(qualifier, receiver, declaringClass, method);
         if (fieldReceiver == null) {
           return null;
         }
@@ -2009,6 +2074,40 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       fieldReceiver = new ClassName(fieldClass.asType());
     }
     return new FieldAccess(fieldReceiver, field);
+  }
+
+  /**
+   * Returns true if the given expression, from the body of a method of the given class, is {@code
+   * this} or {@code C.this}, where {@code C} is that class, possibly within parentheses. Such an
+   * expression denotes the receiver of the method. This does not require the expression to have
+   * been attributed.
+   *
+   * <p>{@code Outer.this}, for a class {@code Outer} that encloses the given class, denotes a
+   * different object. No class that encloses a class has the same simple name as it (JLS 8.1), so
+   * an unattributed simple name that is the given class's simple name denotes the given class.
+   *
+   * @param tree an expression in the body of a method of {@code classElt}
+   * @param classElt a class
+   * @return true if {@code tree} is {@code this} or {@code C.this}, where {@code C} is {@code
+   *     classElt}
+   */
+  private static boolean isThisOf(ExpressionTree tree, TypeElement classElt) {
+    ExpressionTree t = TreeUtils.withoutParens(tree);
+    if (t instanceof IdentifierTree identifier) {
+      return identifier.getName().contentEquals("this");
+    }
+    if (!(t instanceof MemberSelectTree memberSelect)
+        || !memberSelect.getIdentifier().contentEquals("this")) {
+      return false;
+    }
+    ExpressionTree qualifier = memberSelect.getExpression();
+    Element qualifierElt = TreeUtils.elementFromTree(qualifier);
+    if (qualifierElt != null) {
+      return qualifierElt.equals(classElt);
+    }
+    // The method's class has not been attributed.
+    return qualifier instanceof IdentifierTree id
+        && id.getName().contentEquals(classElt.getSimpleName());
   }
 
   /**
@@ -2029,16 +2128,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the field that the given simple name denotes within the body of a method of the given
-   * class, where no local variable or formal parameter has that name. This does not require the
-   * body to have been attributed: javac enters the fields of every class before it attributes any
-   * method body.
+   * class, where no local variable or formal parameter has that name; or that it denotes in a field
+   * access {@code e.name}, where the type of {@code e} is the given class. This does not require
+   * the body to have been attributed: javac enters the fields of every class before it attributes
+   * any method body.
    *
    * <p>This returns a field that the class declares or inherits from a superclass. It returns null
    * if the name might denote a field that an interface declares, which might make the name
    * ambiguous, or a field of an enclosing class.
    *
    * @param name a simple name
-   * @param classElt the class whose method body contains {@code name}
+   * @param classElt the class whose method body contains {@code name}, or the type of the
+   *     receiver of a field access of {@code name}
    * @return the field that {@code name} denotes, or null if it is not known
    */
   private static @Nullable VariableElement unattributedField(Name name, TypeElement classElt) {
