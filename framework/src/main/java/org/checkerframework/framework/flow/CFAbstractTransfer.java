@@ -2963,6 +2963,13 @@ public abstract class CFAbstractTransfer<
      * the object itself, so this method checks only whether the object might hold {@code location}
      * (see {@link CFAbstractStore#sideEffectedObjectMayHoldLocation}).
      *
+     * <p>Nor does the analysis determine which expressions denote an object that is reached through
+     * {@code seOnlyExpr}: after {@code c = a.inner}, a call that side-effects {@code a} might write
+     * {@code c.item}. Therefore, if {@code seOnlyExpr} might reach a mutable object other than
+     * itself, this method returns true for every field of an object and every array element. It
+     * uses {@link CFAbstractStore#sideEffectsOnlyMayChangeValue} only when the call cannot reach
+     * any other mutable object, as for a write to a primitive field.
+     *
      * @param location a field access or an array access
      * @param seOnlyExpr an expression that a call side-effects
      * @return true if the call might write the location that {@code location} denotes
@@ -2980,6 +2987,15 @@ public abstract class CFAbstractTransfer<
       if (location instanceof ArrayAccess aa
           && seOnlyExpr instanceof ArrayAccess seOnlyElement
           && mayBeSameElement(seOnlyElement, aa)) {
+        return true;
+      }
+      if (!reachesNoOtherMutableObject(seOnlyExpr.getType())
+          && !(location instanceof FieldAccess field && field.isStatic())) {
+        // The call might modify an object that is reached through `seOnlyExpr`, and that
+        // `location` accesses without going through `seOnlyExpr` or an alias of it, as `c.item`
+        // does after `c = a.inner` for a call that side-effects `a`.
+        // `CFAbstractStore.sideEffectsOnlyMayChangeValue` does not account for such an object, so
+        // its negative result is inconclusive.  A static field is not part of any object.
         return true;
       }
       return CFAbstractStore.sideEffectsOnlyMayChangeValue(
