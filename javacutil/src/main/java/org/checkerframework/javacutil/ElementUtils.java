@@ -1142,7 +1142,7 @@ public final class ElementUtils {
     }
     Context ctx = InternalUtils.getJavacContext(env);
     com.sun.tools.javac.code.Types javacTypes = com.sun.tools.javac.code.Types.instance(ctx);
-    Type site = javacTypes.capture((Type) TypesUtils.upperBound(receiverType));
+    Type site = javacTypes.capture((Type) TypesUtils.upperBoundForMemberLookup(receiverType));
     MethodSymbol method = methods.get(0);
     Type methodType = javacTypes.memberType(site, method);
     com.sun.tools.javac.util.List<Type> thrownTypes = methodType.getThrownTypes();
@@ -1283,6 +1283,41 @@ public final class ElementUtils {
       String methodName,
       ProcessingEnvironment env,
       boolean preferNonGeneric) {
+    List<MethodSymbol> candidates = resolveNoArgumentCallCandidates(receiverType, methodName, env);
+    if (candidates == null || candidates.size() == 1) {
+      return candidates;
+    }
+    com.sun.tools.javac.code.Types javacTypes =
+        com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
+    Type upperBound = (Type) TypesUtils.upperBoundForMemberLookup(receiverType);
+    MethodSymbol merged = mergeAbstracts(candidates, upperBound, javacTypes, preferNonGeneric);
+    if (merged == null) {
+      return null;
+    }
+    List<MethodSymbol> methods = new ArrayList<>(candidates.size());
+    methods.add(merged);
+    for (MethodSymbol method : candidates) {
+      if (method != merged) {
+        methods.add(method);
+      }
+    }
+    return methods;
+  }
+
+  /**
+   * Finds the methods that a call {@code receiver.methodName()} might invoke, as javac's
+   * Resolve.findMethod and Resolve.mostSpecific do, before javac merges several abstract methods.
+   *
+   * @param receiverType the type of the receiver expression
+   * @param methodName the name of the method
+   * @param env the processing environment
+   * @return null if the call invokes no method. Otherwise, a list containing the one method that
+   *     takes precedence over the others, or else several methods, none of which takes precedence
+   *     over another, in the order that javac stores them in a Resolve.AmbiguityError, which {@link
+   *     #mergeAbstracts} chooses among.
+   */
+  private static @Nullable List<MethodSymbol> resolveNoArgumentCallCandidates(
+      TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
     TypeMirror upperBound = TypesUtils.upperBoundForMemberLookup(receiverType);
     if (upperBound.getKind() != TypeKind.DECLARED
         && upperBound.getKind() != TypeKind.INTERSECTION) {
@@ -1394,19 +1429,7 @@ public final class ElementUtils {
     if (ambiguous.isEmpty()) {
       return null;
     }
-    MethodSymbol merged =
-        mergeAbstracts(ambiguous, (Type) upperBound, javacTypes, preferNonGeneric);
-    if (merged == null) {
-      return null;
-    }
-    List<MethodSymbol> methods = new ArrayList<>(ambiguous.size());
-    methods.add(merged);
-    for (MethodSymbol method : ambiguous) {
-      if (method != merged) {
-        methods.add(method);
-      }
-    }
-    return methods;
+    return ambiguous;
   }
 
   /**
@@ -1531,9 +1554,9 @@ public final class ElementUtils {
     List<MethodSymbol> inOrder = new ArrayList<>(ambiguous);
     Collections.reverse(inOrder);
     // JLS 15.12.2.5 permits choosing any of the methods that have the most specific return type.
-    // Prefer one that is not generic:  the desugared call that uses the result has no type
-    // arguments, and inferring them would require a path to the call, which does not exist.
-    // The sort is stable, so it otherwise keeps javac's order.
+    // If requested, prefer one that is not generic:  the desugared call that uses the result has
+    // no type arguments, and inferring them would require a path to the call, which does not
+    // exist.  The sort is stable, so it otherwise keeps javac's order.
     if (preferNonGeneric) {
       inOrder.sort(Comparator.comparing((MethodSymbol m) -> !m.getTypeParameters().isEmpty()));
     }
