@@ -20,6 +20,26 @@ public class UnattributedGetterSeonly {
     h.marker = null;
     h.items[h.slot()] = null;
   }
+
+  // `C.this`, within a method of `C`, is the method's receiver.
+  @SideEffectsOnly({"#1.marker", "#1.items[#1.qualifiedThisSlot()]"})
+  static void assignNullThenAssignQualifiedThisSlot(UnattributedHolder h) {
+    h.marker = null;
+    h.items[h.qualifiedThisSlot()] = null;
+  }
+
+  @SideEffectsOnly({"#1.marker", "#1.items[#1.tableSlot()]"})
+  static void assignNullThenAssignChainSlot(UnattributedHolder h) {
+    h.marker = null;
+    h.items[h.tableSlot()] = null;
+  }
+
+  @SideEffectsOnly({"#1.table", "#1.items[#1.tableSlot()]"})
+  static void reassignTableThenAssignChainSlot(UnattributedHolder h, UnattributedTable t) {
+    h.table = t;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.items[h.tableSlot()] = null;
+  }
 }
 
 class UnattributedNode {
@@ -30,6 +50,8 @@ final class UnattributedHolder {
   UnattributedNode next;
   UnattributedNode marker;
   UnattributedNode[] items;
+  int index;
+  UnattributedTable table;
 
   @Pure
   UnattributedNode getNext() {
@@ -40,4 +62,18 @@ final class UnattributedHolder {
   int slot() {
     return 0;
   }
+
+  @Pure
+  int qualifiedThisSlot() {
+    return UnattributedHolder.this.index;
+  }
+
+  @Pure
+  int tableSlot() {
+    return this.table.index;
+  }
+}
+
+class UnattributedTable {
+  int index;
 }
