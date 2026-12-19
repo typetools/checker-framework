@@ -1,5 +1,7 @@
 package cfgconstruction;
 
+import com.sun.source.tree.ExpressionStatementTree;
+import com.sun.source.tree.Tree;
 import com.sun.source.tree.TryTree;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -593,7 +595,9 @@ public class CFGConstruction {
    * into the block that starts the copy are the labels of the exceptional edges out of the block
    * that ends it. Thus, an exception that enters a copy is rethrown to its own catch block, which
    * {@link #checkRethrowsToDistinctHandlers} checks, rather than to the catch block of another
-   * exception.
+   * exception. Also checks that each copy is a chain of blocks that does not revisit a block, and
+   * that every exception that the call in the try block throws enters one of the copies and goes
+   * nowhere else (see {@link #checkCallEntersOnlyCopies}).
    *
    * @param cfg a control flow graph
    * @param copyEnds the blocks that end the exceptional finally-block copies, as returned by {@link
@@ -603,6 +607,9 @@ public class CFGConstruction {
   private static void checkCopiesRethrowWhatEntersThem(
       ControlFlowGraph cfg, List<ExceptionBlock> copyEnds, int labelsPerCopy) {
     Set<Block> copyEndsFound = new HashSet<>();
+    Set<Block> copyStarts = new HashSet<>();
+    // The try statement whose finally block assigns `finished`.
+    @Nullable TryTree finishedTry = null;
     for (Block copyStart : cfg.getAllBlocks()) {
       List<Node> nodes = copyStart.getNodes();
       if (nodes.isEmpty()
@@ -613,9 +620,19 @@ public class CFGConstruction {
           || !tryTree.getFinallyBlock().toString().contains("finished = true")) {
         continue;
       }
+      copyStarts.add(copyStart);
+      finishedTry = tryTree;
       // The finally block is straight-line code, so the copy is a chain of blocks.
+      Set<Block> visited = new HashSet<>();
       @Nullable Block block = copyStart;
       while (block != null && !copyEnds.contains(block)) {
+        if (!visited.add(block)) {
+          throw new Error(
+              "Expected the copy that starts with "
+                  + copyStart
+                  + " to be a chain of blocks, but it revisits "
+                  + block);
+        }
         block =
             block instanceof SingleSuccessorBlock singleSuccessorBlock
                 ? singleSuccessorBlock.getSuccessor()
@@ -656,6 +673,62 @@ public class CFGConstruction {
     }
     if (!copyEndsFound.equals(new HashSet<>(copyEnds))) {
       throw new Error("Expected to find the start of each copy, found " + copyEndsFound.size());
+    }
+    if (finishedTry == null) {
+      throw new Error("Expected a copy of the finally block that assigns finished");
+    }
+    checkCallEntersOnlyCopies(cfg, finishedTry, copyStarts);
+  }
+
+  /**
+   * Checks that every exceptional edge of the call in the try block of {@code tryTree} leads only
+   * to the start of an exceptional copy of the finally block of {@code tryTree}, and that every such
+   * copy is entered by such an edge. Thus, no exception that the call throws bypasses the finally
+   * block, as by an edge directly to a catch block.
+   *
+   * @param cfg a control flow graph
+   * @param tryTree a try statement whose try block consists of a single call
+   * @param copyStarts the blocks that start the exceptional copies of the finally block of {@code
+   *     tryTree}
+   */
+  private static void checkCallEntersOnlyCopies(
+      ControlFlowGraph cfg, TryTree tryTree, Set<Block> copyStarts) {
+    Tree call =
+        ((ExpressionStatementTree) tryTree.getBlock().getStatements().get(0)).getExpression();
+    Set<Block> copiesEntered = new HashSet<>();
+    int numCalls = 0;
+    for (Block block : cfg.getAllBlocks()) {
+      if (block instanceof ExceptionBlock exceptionBlock
+          && exceptionBlock.getNode() instanceof MethodInvocationNode invocation
+          && invocation.getTree() == call) {
+        numCalls++;
+        for (Map.Entry<TypeMirror, Set<Block>> entry :
+            exceptionBlock.getExceptionalSuccessors().entrySet()) {
+          Set<Block> successors = entry.getValue();
+          if (successors.size() != 1 || !copyStarts.contains(successors.iterator().next())) {
+            throw new Error(
+                "Expected the "
+                    + entry.getKey()
+                    + " edge of "
+                    + call
+                    + " to lead only to a copy of the finally block, found "
+                    + successors);
+          }
+          copiesEntered.addAll(successors);
+        }
+      }
+    }
+    if (numCalls != 1) {
+      throw new Error("Expected 1 node for " + call + ", found " + numCalls);
+    }
+    if (!copiesEntered.equals(copyStarts)) {
+      throw new Error(
+          "Expected "
+              + call
+              + " to enter each of the "
+              + copyStarts.size()
+              + " copies of the finally block, found "
+              + copiesEntered.size());
     }
   }
 
