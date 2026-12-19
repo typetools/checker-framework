@@ -89,6 +89,11 @@ public class MalformedSideEffectsOnly {
     h.lists[i + 1].add("x");
   }
 
+  // An array index of type long is not an int.
+  @SideEffectsOnly("#1.lists[#2 + 1L]")
+  // :: error: (flowexpr.parse.error.sideeffectsonly)
+  void longIndex(Holder h, int i) {}
+
   @SideEffectsOnly("#1.getPureAt(-#2)")
   void deterministicOperationArgument(Holder h, int i) {
     h.getPureAt(-i).add("x");
