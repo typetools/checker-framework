@@ -21,6 +21,7 @@ import org.checkerframework.dataflow.analysis.ConditionalTransferResult;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
+import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.InstanceOfNode;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
@@ -30,8 +31,12 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NullLiteralNode;
 import org.checkerframework.dataflow.cfg.node.ReturnNode;
 import org.checkerframework.dataflow.cfg.node.ThrowNode;
+import org.checkerframework.dataflow.cfg.node.TypeCastNode;
+import org.checkerframework.dataflow.expression.ClassName;
+import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
@@ -387,9 +392,84 @@ public class NullnessTransfer
     // The receiver of an instance method access is non-null. A static method access does not
     // ensure that the receiver is non-null.
     if (!n.isStatic()) {
-      makeNonNull(result, n.getReceiver());
+      Node receiver = n.getReceiver();
+      makeNonNull(result, receiver);
+      // If the receiver is a reference cast, as in `((Boolean) b).booleanValue()` or the unboxing
+      // of `(Boolean) b` in `((Boolean) b) && flag`, then the cast's operand is non-null too:  a
+      // reference cast does not change the reference, and the method access immediately follows
+      // the cast.
+      while (receiver instanceof TypeCastNode cast && isReferenceCast(cast)) {
+        receiver = cast.getOperand();
+        makeNonNull(result, receiver);
+      }
+      makeAssignmentTargetsNonNull(result, receiver);
     }
     return result;
+  }
+
+  /**
+   * If {@code node}, whose value is non-null, is an assignment, then makes its target non-null,
+   * and likewise for each assignment nested in its right-hand side, as in {@code (b = (c =
+   * other)).booleanValue()} or the unboxing of the condition of {@code if (b = other)}. Each such
+   * target holds the value of {@code node}, provided that it is stable: no evaluation follows the
+   * assignment except that of the enclosing assignments, and those write the same value. This
+   * method does not refine a right-hand side that is not an assignment, because the enclosing
+   * assignments might change what it denotes, as in {@code (x = x.next).hashCode()}.
+   *
+   * @param result the transfer result to update
+   * @param node a node whose value is non-null
+   */
+  private void makeAssignmentTargetsNonNull(
+      TransferResult<NullnessValue, NullnessStore> result, Node node) {
+    while (true) {
+      if (node instanceof TypeCastNode cast && isReferenceCast(cast)) {
+        node = cast.getOperand();
+      } else if (node instanceof AssignmentNode assignment) {
+        Node target = assignment.getTarget();
+        if (isStableAssignmentTarget(target)) {
+          makeNonNull(result, target);
+        }
+        node = assignment.getExpression();
+      } else {
+        return;
+      }
+    }
+  }
+
+  /**
+   * Returns true if {@code cast} converts a reference to a reference type, so that its value is
+   * the same reference as its operand.
+   *
+   * @param cast a cast
+   * @return true if {@code cast} is a reference cast
+   */
+  private static boolean isReferenceCast(TypeCastNode cast) {
+    return !cast.getType().getKind().isPrimitive()
+        && !cast.getOperand().getType().getKind().isPrimitive();
+  }
+
+  /**
+   * Returns true if {@code target}, the target of an assignment, denotes the same variable after
+   * the assignment as when it was evaluated. That is the case for a local variable, and for a field
+   * of {@code this} or a static field. It might not be the case for another target, because the
+   * right-hand side of the assignment might change what the target denotes. For example, in {@code
+   * p.f = (p = q).g}, the assignment writes the field {@code f} of the original value of {@code
+   * p}, so after the assignment, {@code p.f} is the field {@code f} of {@code q}.
+   *
+   * @param target the target of an assignment
+   * @return true if {@code target} denotes the same variable after the assignment as when it was
+   *     evaluated
+   */
+  private static boolean isStableAssignmentTarget(Node target) {
+    JavaExpression je = JavaExpression.fromNode(target);
+    if (je instanceof LocalVariable) {
+      return true;
+    }
+    if (je instanceof FieldAccess fieldAccess) {
+      JavaExpression fieldReceiver = fieldAccess.getReceiver();
+      return fieldReceiver instanceof ThisReference || fieldReceiver instanceof ClassName;
+    }
+    return false;
   }
 
   @Override
@@ -452,6 +532,12 @@ public class NullnessTransfer
       makeNonNull(result, receiver);
     }
 
+    // The rest of this method uses the tree.  A call in a custom CFG, such as an unboxing call,
+    // might have no tree.  An unboxing call has no arguments and is not a call to Map.get.
+    if (tree == null) {
+      return result;
+    }
+
     // For all formal parameters with a non-null annotation, make the actual argument non-null.
     // The point of this is to prevent cascaded errors -- the Nullness Checker will issue a
     // warning for the method invocation, but not for subsequent uses of the argument.  See test
@@ -479,7 +565,7 @@ public class NullnessTransfer
         isKeyFor = assumeKeyFor;
       }
       if (isKeyFor) {
-        AnnotatedTypeMirror receiverType = nullnessTypeFactory.getReceiverType(n.getTree());
+        AnnotatedTypeMirror receiverType = nullnessTypeFactory.getReceiverType(tree);
         if (!isValueTypeNullable(receiverType)) {
           makeNonNull(result, n);
           refineToNonNull(result);
