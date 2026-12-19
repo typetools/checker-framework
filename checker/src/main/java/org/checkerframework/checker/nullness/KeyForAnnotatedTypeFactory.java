@@ -23,6 +23,8 @@ import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.framework.flow.CFAbstractAnalysis;
@@ -304,14 +306,36 @@ public class KeyForAnnotatedTypeFactory
     /**
      * {@inheritDoc}
      *
-     * <p>Rewrites {@code super} as {@code this}, where doing so does not change what the expression
-     * denotes (see {@link JavaExpression#superToThis}). {@code super} and {@code this} denote the
-     * same map, but the KeyFor hierarchy compares map expressions as strings. So the two must be
-     * written the same way for a key for either one to be a key for the other.
+     * <p>Rewrites the map {@code super} as {@code this}; see {@link #normalizeMap}.
      */
     @Override
     protected JavaExpression transform(JavaExpression javaExpr) {
-      return JavaExpression.superToThis(javaExpr);
+      return normalizeMap(javaExpr);
     }
+  }
+
+  /**
+   * Returns the given map expression, written so that it can be compared as a string to other map
+   * expressions. If {@code mapExpr} is {@code super}, returns {@code this}; otherwise returns {@code
+   * mapExpr}.
+   *
+   * <p>{@code super} and {@code this} denote the same map, but the KeyFor hierarchy compares map
+   * expressions as strings. So the two must be written the same way for a key for either one to be
+   * a key for the other.
+   *
+   * <p>A use of {@code super} within a larger expression, such as {@code super.map}, is not
+   * rewritten. A field access stores its field, but its string does not distinguish a field {@code
+   * map} of the superclass from a field {@code map} of the current class that hides it, so {@code
+   * this.map} might denote a different map than {@code super.map} does. The lookup of a map in
+   * {@code NullnessTransfer} also writes such an expression as {@code super.map}.
+   *
+   * @param mapExpr a map expression
+   * @return {@code this} if {@code mapExpr} is {@code super}, otherwise {@code mapExpr}
+   */
+  public static JavaExpression normalizeMap(JavaExpression mapExpr) {
+    if (mapExpr instanceof SuperReference) {
+      return new ThisReference(mapExpr.getType());
+    }
+    return mapExpr;
   }
 }

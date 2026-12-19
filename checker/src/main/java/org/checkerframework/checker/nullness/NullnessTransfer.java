@@ -32,8 +32,6 @@ import org.checkerframework.dataflow.cfg.node.ReturnNode;
 import org.checkerframework.dataflow.cfg.node.ThrowNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
-import org.checkerframework.dataflow.expression.SuperReference;
-import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
@@ -475,20 +473,13 @@ public class NullnessTransfer
     if (nullnessTypeFactory.isMapGet(n)) {
       boolean isKeyFor;
       if (keyForTypeFactory != null) {
-        JavaExpression mapJe = JavaExpression.fromNode(receiver);
-        // Viewpoint adaptation to a call such as `super.containsKey(k)` replaces the callee's
-        // `this` by the caller's `this`, so a postcondition of `containsKey` such as
-        // `@EnsuresKeyForIf(map = "this")` names the map `this`.  `super` and `this` denote the
-        // same object, so a key for either one is a key for the map, whichever of the two is the
-        // receiver.
-        ExpressionTree keyTree = methodArgs.get(0);
-        if (mapJe instanceof ThisReference || mapJe instanceof SuperReference) {
-          isKeyFor =
-              keyForTypeFactory.isKeyForMap("this", keyTree)
-                  || keyForTypeFactory.isKeyForMap("super", keyTree);
-        } else {
-          isKeyFor = keyForTypeFactory.isKeyForMap(mapJe.toString(), keyTree);
-        }
+        // `super` and `this` denote the same map.  The KeyFor Checker writes the map `super` as
+        // `this`, both in a declared `@KeyFor` annotation and in a key that a call such as
+        // `super.containsKey(k)` refines, so a key for either one is a key for the map, whichever
+        // of the two is the receiver.
+        String mapName =
+            KeyForAnnotatedTypeFactory.normalizeMap(JavaExpression.fromNode(receiver)).toString();
+        isKeyFor = keyForTypeFactory.isKeyForMap(mapName, methodArgs.get(0));
       } else {
         isKeyFor = assumeKeyFor;
       }
