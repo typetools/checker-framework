@@ -518,12 +518,27 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         LambdaExpressionTree lambdaTree = ((UnderlyingAST.CFGLambda) underlyingAST).getLambdaTree();
         if (lambdaTree.getBodyKind() == LambdaExpressionTree.BodyKind.EXPRESSION) {
           TypeMirror returnType = getReturnType(lambdaTree);
-          if (returnType.getKind() != TypeKind.VOID) {
-            finalNode = assignConvert(finalNode, returnType);
+          Node convertedNode =
+              (returnType.getKind() == TypeKind.VOID)
+                  ? finalNode
+                  : assignConvert(finalNode, returnType);
+          ExpressionTree bodyTree = (ExpressionTree) lambdaTree.getBody();
+          Node resultNode = new LambdaResultExpressionNode(bodyTree, convertedNode);
+          @SuppressWarnings("interning:not.interned") // identity comparison of nodes
+          boolean isConverted = convertedNode != finalNode;
+          if (!isConverted || !treeToCfgNodes.containsKey(bodyTree)) {
+            extendWithNode(resultNode);
+          } else {
+            // The result node has the value after conversion, so like the conversion nodes, it
+            // belongs in the lookup map for implicitly converted values.  Otherwise, a lookup of
+            // the
+            // body tree would merge the values before and after conversion, such as `int` and
+            // `Integer` for `Supplier<Integer> s = () -> 1`.
+            treeToImplicitlyConvertedCfgNodes
+                .computeIfAbsent(bodyTree, k -> new IdentityArraySet<>(1))
+                .add(resultNode);
+            extendWithExtendedNode(new NodeHolder(resultNode));
           }
-          Node resultNode =
-              new LambdaResultExpressionNode((ExpressionTree) lambdaTree.getBody(), finalNode);
-          extendWithNode(resultNode);
         }
       }
 

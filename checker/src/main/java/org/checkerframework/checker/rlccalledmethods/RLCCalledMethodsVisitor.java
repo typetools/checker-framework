@@ -520,7 +520,8 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
         continue;
       }
       // A return statement that cannot return `result`, such as `return false;` (possibly boxed)
-      // for `result` true, need not satisfy the postcondition.
+      // for `result` true, need not satisfy the postcondition.  The superclass skips the same
+      // return statements.
       if (!canReturn(returnStore.returnNode(), result)) {
         continue;
       }
