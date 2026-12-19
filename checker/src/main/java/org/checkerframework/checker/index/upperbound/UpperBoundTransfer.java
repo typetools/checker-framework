@@ -1127,11 +1127,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
   /**
    * Returns true if the value of {@code operand}, an operand of a comparison, is the result of a
-   * primitive conversion or cast that might round the value, possibly through assignments and exact
-   * widening conversions (see {@link #isExactWidening}), as for {@code (double) l} or {@code d = l}
-   * where {@code d} is a {@code double} and {@code l} is a {@code long}. Returns false for an exact
-   * widening of a value that is not itself converted, as for a {@code float} variable {@code f} in
-   * {@code limit == f}, where {@code limit} is a {@code double}.
+   * primitive conversion or cast that might round the value, possibly through assignments, exact
+   * widening conversions (see {@link #isExactWidening}), and casts to the type of their operand, as
+   * for {@code (double) l} or {@code d = l} where {@code d} is a {@code double} and {@code l} is a
+   * {@code long}. Returns false for an exact widening of a value that is not itself converted, as
+   * for a {@code float} variable {@code f} in {@code limit == f}, where {@code limit} is a {@code
+   * double}, and for a cast of a value to its own type, as for {@code (double) limit}.
    *
    * @param operand an operand of a comparison
    * @return true if the value of {@code operand} is the result of a conversion or cast that might
@@ -1144,6 +1145,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         node = assignment.getExpression();
       } else if (node instanceof WideningConversionNode widening && isExactWidening(widening)) {
         node = widening.getOperand();
+      } else if (node instanceof TypeCastNode cast
+          && cast.getType().getKind().isPrimitive()
+          && cast.getType().getKind() == cast.getOperand().getType().getKind()) {
+        // A cast to the type of its operand, as in `(@LTLengthOf("a") double) limit` for a
+        // `double` `limit`, does not change the value.  The operand itself might convert a value,
+        // as in `(double) (d = l)` for a `long` `l`.
+        node = cast.getOperand();
       } else {
         return node instanceof WideningConversionNode
             || node instanceof NarrowingConversionNode
