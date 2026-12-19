@@ -65,6 +65,27 @@ public class ReassignedFieldSeonly {
     p.children[0].value++;
   }
 
+  // Elements at different constant indexes are different slots, even of the same array.
+  @SideEffectsOnly("#1")
+  static void assignElementThenWriteThroughOtherElement(Node[] a, Node q) {
+    a[0] = q;
+    a[1].value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignElementThenWriteThroughSameElement(Node[] a, Node q) {
+    a[0] = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[0].value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignElementThenWriteThroughUnknownElement(Node[] a, Node q, int i) {
+    a[0] = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[i].value++;
+  }
+
   @SideEffectsOnly("#1.next")
   static void reassignNewThenCall(Node p) {
     p.next = new Node();

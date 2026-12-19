@@ -58,6 +58,7 @@ import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
+import org.checkerframework.dataflow.expression.ValueLiteral;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.dataflow.util.PurityChecker;
 import org.checkerframework.dataflow.util.PurityKind;
@@ -1448,13 +1449,55 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         if (fieldAccess.getField().equals(targetAccess.getField())) {
           return true;
         }
-      } else if (e instanceof ArrayAccess
-          && target instanceof ArrayAccess
-          && mightBeSameArraySlot(e.getType(), target.getType())) {
+      } else if (e instanceof ArrayAccess arrayAccess
+          && target instanceof ArrayAccess targetArrayAccess
+          && mightBeSameArraySlot(arrayAccess, targetArrayAccess)) {
         return true;
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if the given array accesses might denote the same array slot. Two accesses whose
+   * indexes are different integral literals, such as {@code a[0]} and {@code b[1]}, never do, even
+   * if {@code a} and {@code b} are the same array. Otherwise, this compares the types of the
+   * elements, as {@link #mightBeSameArraySlot(TypeMirror, TypeMirror)} does.
+   *
+   * @param access1 an array access
+   * @param access2 an array access
+   * @return true if {@code access1} and {@code access2} might denote the same array slot
+   */
+  private static boolean mightBeSameArraySlot(ArrayAccess access1, ArrayAccess access2) {
+    Long index1 = integralLiteralValue(access1.getIndex());
+    Long index2 = integralLiteralValue(access2.getIndex());
+    if (index1 != null && index2 != null && !index1.equals(index2)) {
+      return false;
+    }
+    return mightBeSameArraySlot(access1.getType(), access2.getType());
+  }
+
+  /**
+   * Returns the value of the given expression, if it is an integral literal.
+   *
+   * @param expr an expression
+   * @return the value of {@code expr} if it is an integral literal, otherwise null
+   */
+  private static @Nullable Long integralLiteralValue(JavaExpression expr) {
+    if (!(expr instanceof ValueLiteral literal)) {
+      return null;
+    }
+    Object value = literal.getValue();
+    if (value instanceof Integer
+        || value instanceof Long
+        || value instanceof Short
+        || value instanceof Byte) {
+      return ((Number) value).longValue();
+    } else if (value instanceof Character c) {
+      return (long) c.charValue();
+    } else {
+      return null;
+    }
   }
 
   /**
