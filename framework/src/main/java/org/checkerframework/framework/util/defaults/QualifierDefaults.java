@@ -471,6 +471,79 @@ public class QualifierDefaults {
   }
 
   /**
+   * Applies to {@code type} the defaults in the lexical scope of {@code typeTree}, a type tree that
+   * is part of a larger type tree, such as the prefix {@code Sub<String>} of {@code
+   * Sub<String>.Inner}. The scope is the nearest declaration (variable, method, or class) that
+   * encloses {@code typeTree}. Unlike {@link #annotate(Tree, AnnotatedTypeMirror)}, this method
+   * does not take defaults from the scope of the class that {@code typeTree} names, and it applies
+   * defaults even though {@code typeTree} is within an {@link
+   * com.sun.source.tree.AnnotatedTypeTree}, as in {@code Sub<String>.@NonNull Inner}.
+   *
+   * <p>Does nothing if {@code typeTree} is not in the current compilation unit, or if it is within
+   * an annotation.
+   *
+   * @param typeTree a type tree within a larger type tree
+   * @param type the type of {@code typeTree}, to which this method applies defaults
+   */
+  public void annotateTypeTreeInLexicalScope(Tree typeTree, AnnotatedTypeMirror type) {
+    TreePath path = atypeFactory.getPath(typeTree);
+    if (path == null) {
+      return;
+    }
+    Element scope = null;
+    Tree prev = null;
+    loop:
+    for (Tree t : path) {
+      switch (t.getKind()) {
+        case ANNOTATION -> {
+          return;
+        }
+        case VARIABLE -> {
+          VariableTree vtree = (VariableTree) t;
+          @SuppressWarnings("interning:not.interned") // check whether prev is the initializer
+          boolean inInitializer = prev == vtree.getInitializer();
+          // As in `nearestEnclosingExceptLocal`, an initializer is in the scope of its variable
+          // only
+          // if the variable has a @DefaultQualifier annotation.
+          if (!(prev instanceof ModifiersTree)
+              && (!inInitializer || hasDefaultQualifierAnnotation(vtree))) {
+            scope = TreeUtils.elementFromDeclaration(vtree);
+            break loop;
+          }
+        }
+        case METHOD -> {
+          scope = TreeUtils.elementFromDeclaration((MethodTree) t);
+          break loop;
+        }
+        case CLASS, RECORD, ENUM, INTERFACE, ANNOTATION_TYPE -> {
+          scope = TreeUtils.elementFromDeclaration((ClassTree) t);
+          break loop;
+        }
+        default -> {} // Do nothing.
+      }
+      prev = t;
+    }
+    if (scope == null) {
+      return;
+    }
+    applyDefaultsElement(scope, type);
+  }
+
+  /**
+   * Returns true if the variable declared by {@code vtree} has a {@code @DefaultQualifier} or
+   * {@code @DefaultQualifier.List} annotation.
+   *
+   * @param vtree a variable declaration
+   * @return true if the variable has a {@code @DefaultQualifier} or {@code @DefaultQualifier.List}
+   *     annotation
+   */
+  private boolean hasDefaultQualifierAnnotation(VariableTree vtree) {
+    Element elt = TreeUtils.elementFromDeclaration(vtree);
+    return atypeFactory.getDeclAnnotation(elt, DefaultQualifier.class) != null
+        || atypeFactory.getDeclAnnotation(elt, DefaultQualifier.List.class) != null;
+  }
+
+  /**
    * Determines the nearest enclosing element for a tree by climbing the tree toward the root and
    * obtaining the element for the first declaration (variable, method, or class) that encloses the
    * tree. Initializers of local variables are handled in a special way: within an initializer we
@@ -504,14 +577,8 @@ public class QualifierDefaults {
           ExpressionTree vtreeInit = vtree.getInitializer();
           @SuppressWarnings("interning:not.interned") // check cached value
           boolean sameAsPrev = (vtreeInit != null && prev == vtreeInit);
-          if (sameAsPrev) {
-            Element elt = TreeUtils.elementFromDeclaration((VariableTree) t);
-            AnnotationMirror d = atypeFactory.getDeclAnnotation(elt, DefaultQualifier.class);
-            AnnotationMirror ds = atypeFactory.getDeclAnnotation(elt, DefaultQualifier.List.class);
-
-            if (d == null && ds == null) {
-              break;
-            }
+          if (sameAsPrev && !hasDefaultQualifierAnnotation(vtree)) {
+            break;
           }
           if (prev != null && prev instanceof ModifiersTree) {
             // Annotations are modifiers. We do not want to apply the local variable
