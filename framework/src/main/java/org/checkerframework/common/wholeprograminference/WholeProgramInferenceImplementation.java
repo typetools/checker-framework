@@ -332,6 +332,11 @@ public class WholeProgramInferenceImplementation<T> implements WholeProgramInfer
     for (int i = 0; i < numArguments; i++) {
       Node arg = arguments.get(i);
       Tree argTree = arg.getTree();
+      if (argTree == null) {
+        // The CFG gives each argument a tree; it gives the array that holds the arguments of a
+        // call in variable-arity mode an artificial NewArrayTree.
+        throw new TypeSystemError("No tree for argument %s of %s", arg, invocationTree);
+      }
 
       VariableElement ve;
       boolean varargsParam = i >= params.size() - 1 && methodElt.isVarArgs();
