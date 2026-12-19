@@ -418,8 +418,8 @@ public class Test {
   // class is final.  So close() can throw only an IntegerTaggedException, never the
   // UntaggedException that the try block throws, and the addSuppressed() call for that primary
   // exception cannot throw IllegalArgumentException.
-  public void selfSuppressionFinalResource(
-      FinalGenericResource<IntegerTaggedException> resource) throws IOException {
+  public void selfSuppressionFinalResource(FinalGenericResource<IntegerTaggedException> resource)
+      throws IOException {
     try (FinalGenericResource<IntegerTaggedException> r = resource) {
       throwUntagged();
     }
