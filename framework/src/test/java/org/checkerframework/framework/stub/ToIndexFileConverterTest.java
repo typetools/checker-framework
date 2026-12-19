@@ -2905,6 +2905,49 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A member type that a classpath class declares but that cannot be loaded, because its superclass
+   * is not on the classpath, still shadows a type that a later import on demand makes available.
+   * The stub file does not declare the class {@code Owner}, so the converter consults its class
+   * file. As a control, when {@code Owner} declares no member type {@code N}, the later import on
+   * demand supplies {@code N}.
+   */
+  @Test
+  public void testOnDemandImportOfUnloadableClasspathMemberTypeShadowsLaterImport()
+      throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadableondemand";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} class Owner { public static class N extends Missing {} }"
+              + " class Other {}",
+          "Owner",
+          "Owner$N",
+          "Other");
+      String[] stub = {
+        "package q;",
+        "import " + pkg + ".OWNER.*;",
+        "import r.*;",
+        "class C {",
+        "  void m(N x) {}",
+        "}",
+        "package r;",
+        "public class N {}"
+      };
+      String[] controlStub = stub.clone();
+      controlStub[1] = controlStub[1].replace("OWNER", "Other");
+      assertMethod(convert(controlStub), "C", "m(Lr/N;)V");
+      stub[1] = stub[1].replace("OWNER", "Owner");
+      String jaif = convert(stub);
+      assertNoMethod(jaif, "C", "m(Lr/N;)V");
+      assertMethod(jaif, "C", "m(LN;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * The converter does not read the {@code @Target} of an annotation interface from a class whose
    * binary name it guessed from a member type that cannot be loaded. The classpath class {@code C}
    * declares a member type {@code N}, which cannot be loaded because its superclass is not on the

@@ -2045,6 +2045,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     String firstBinaryName = loadClassBinaryName(prefix + "." + identifiers[0]);
     Class<?> first = firstBinaryName == null ? null : loadClass(firstBinaryName);
     if (first == null) {
+      if (classpathTypeDeclaresMemberType(prefix, identifiers[0])) {
+        // The type that `prefix` names declares a member type that the first identifier names, but
+        // that member type cannot be loaded, so whether the import makes it available cannot be
+        // determined.  If it does, then a later import must not supply the name.
+        throw new UndeterminedNameException();
+      }
       return null;
     }
     @DotSeparatedIdentifiers String importPackage = importPackage(cu);
@@ -2083,6 +2089,30 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // A name whose later identifier names no member type yields null, so that a later import can
     // supply the name.
     return loadClass(result) == null ? null : result;
+  }
+
+  /**
+   * Returns true if {@code typeName} names a class on the classpath that declares, according to its
+   * class file, a member type named {@code identifier}, even if that member type cannot be loaded.
+   *
+   * @param typeName a package or type name, such as the prefix of an import on demand
+   * @param identifier the simple name of a member type
+   * @return true if {@code typeName} names a class on the classpath that declares a member type
+   *     named {@code identifier}, false if it does not or if {@code typeName} names no class
+   * @throws UndeterminedNameException if {@code typeName} names a class on the classpath, but
+   *     whether it declares a member type named {@code identifier} cannot be determined
+   */
+  private static boolean classpathTypeDeclaresMemberType(
+      @FullyQualifiedName String typeName, @Identifier String identifier) {
+    try {
+      String ownerBinaryName = loadClassBinaryName(typeName);
+      Class<?> owner = ownerBinaryName == null ? null : loadClass(ownerBinaryName);
+      return owner != null && declaresMemberTypeNamed(owner, identifier);
+    } catch (LinkageError | SecurityException e) {
+      // The class file of the class that `typeName` names, or of one of its member types, cannot
+      // be read, or a member type of that class is inconsistent with its class file.
+      throw new UndeterminedNameException();
+    }
   }
 
   /**
