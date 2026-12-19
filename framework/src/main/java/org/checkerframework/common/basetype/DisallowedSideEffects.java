@@ -132,8 +132,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     is -1. This is usually {@code expr}. It differs if {@code expr} overapproximates what the
    *     call modifies, as the receiver of a call overapproximates a field of the receiver's
    *     enclosing instance (see {@link #atCallSite}): then this is the assigned field or element,
-   *     with an unknown
-   *     receiver or array.
+   *     with an unknown receiver or array.
    * @param singleExecutionSite the tree that performs the side effect, provided that it executes at
    *     most once per execution of the code being checked; otherwise null. For an assignment, see
    *     {@link #sideEffectsOnlyPermitsModification}. For a call, the side effects of the call
@@ -2230,9 +2229,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   @SuppressWarnings("interning:not.interned") // `atCallSite` is `receiver` only if overapproximated
   private static @Nullable JavaExpression callAssignmentTarget(
-      JavaExpression atDeclaration,
-      JavaExpression atCallSite,
-      @Nullable JavaExpression receiver) {
+      JavaExpression atDeclaration, JavaExpression atCallSite, @Nullable JavaExpression receiver) {
     if (!calleeMightAssign(atDeclaration)) {
       return null;
     }
