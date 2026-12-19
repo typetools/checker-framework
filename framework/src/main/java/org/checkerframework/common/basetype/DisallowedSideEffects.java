@@ -241,8 +241,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * The class of the object that {@code this} denotes in the code being checked, or null if it is
-   * not known. It is null if the code is static, or if the class has an enclosing instance, whose
-   * {@code this} might be written as a {@link ThisReference} too.
+   * not known. It is null if the code is static, or if the class is neither a top-level class nor a
+   * member class. If the class has an enclosing instance, then the {@code this} of that enclosing
+   * instance might be written as a {@link ThisReference} too; see {@link #receiverType}.
    *
    * <p>The type of a {@link ThisReference} need not be this class. For example, for an unqualified
    * use {@code next} of a field that a superclass {@code Base} declares, the {@link ThisReference}
@@ -584,8 +585,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return null;
     }
     NestingKind nesting = classElt.getNestingKind();
-    if (!(nesting == NestingKind.TOP_LEVEL || nesting == NestingKind.MEMBER)
-        || TypesUtils.hasEnclosingType(classElt.asType())) {
+    if (!(nesting == NestingKind.TOP_LEVEL || nesting == NestingKind.MEMBER)) {
       return null;
     }
     return classElt;
@@ -1339,6 +1339,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (isAssignmentTarget) {
       for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
         if (canonicalExpr.syntacticEquals(seOnlyExpression)
+            && !haveIncompatibleThisRoots(canonicalExpr, seOnlyExpression)
             && !mightChangeIndexWithin(seOnlyExpression, singleExecutionSite)) {
           isListedTarget = true;
           break;
@@ -1362,7 +1363,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (!isListedTarget) {
       boolean reachedThroughListed = false;
       for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
+        // `ThisReference.syntacticEquals` ignores types, so `containsAsReceiver` does not
+        // distinguish `Outer.this` from `this`.
         if (modified.containsAsReceiver(provider, seOnlyExpression)
+            && !haveIncompatibleThisRoots(modified, seOnlyExpression)
             && !mightChangeIndexWithin(seOnlyExpression, singleExecutionSite)) {
           reachedThroughListed = true;
           break;
@@ -1875,7 +1879,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // that class:  either an overriding method or the inherited one.  The call's method element
       // need not be that implementation; for example, viewpoint adaptation keeps the method of the
       // callee's annotation even when the receiver's type is a final subclass that overrides it.
-      TypeMirror receiverType = call.getReceiver().getType();
+      // For an unqualified call of an inherited method, `receiverType` is the class of `this`
+      // rather than the class that declares the method.
+      TypeMirror receiverType = receiverType(call.getReceiver());
       if (!isFinalClassType(receiverType)) {
         return null;
       }
@@ -2095,16 +2101,22 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns the type of the given receiver of a field access. This is the receiver's own type,
-   * except for a {@code this} whose class is {@link #thisClass}: then it is that class, even if the
-   * {@link ThisReference} has a supertype, as it does for an unqualified use of an inherited field.
+   * Returns the type of the given receiver of a field access or method call. This is the
+   * receiver's own type, except for a {@code this} that denotes the object of class {@link
+   * #thisClass}: then it is that class, even if the {@link ThisReference} has a supertype, as it
+   * does for an unqualified use of an inherited field or method.
    *
-   * <p>Within the code being checked, such a {@link ThisReference} denotes the object that {@link
-   * #thisClass} describes: that class has no enclosing instance, and the {@code this} of a class
-   * declared within the code being checked is not the receiver of an assignment target; see {@link
-   * LocalAssignmentScanner#isFieldOfNestedObject}.
+   * <p>Within the code being checked, a {@link ThisReference} whose type is a supertype of {@link
+   * #thisClass} denotes the object that {@link #thisClass} describes, unless the class of an
+   * enclosing instance, which {@code Outer.this} denotes, is a subtype of that type too. (The
+   * {@code this} of a class declared within the code being checked is not the receiver of an
+   * assignment target; see {@link LocalAssignmentScanner#isFieldOfNestedObject}.) For example, in a
+   * non-static member class
+   * {@code Inner} that extends {@code Base}, the receiver of an unqualified use {@code next} of a
+   * field that {@code Base} declares is an {@code Inner}, unless the class that encloses {@code
+   * Inner} is a subtype of {@code Base} too.
    *
-   * @param receiver the receiver of a field access
+   * @param receiver the receiver of a field access or method call
    * @return the type of the object that {@code receiver} denotes
    */
   private TypeMirror receiverType(JavaExpression receiver) {
@@ -2113,11 +2125,39 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (classElt != null && receiver instanceof ThisReference) {
       Types types = checker.getTypeUtils();
       TypeMirror classType = types.erasure(classElt.asType());
-      if (types.isSubtype(classType, types.erasure(type))) {
+      TypeMirror erasedType = types.erasure(type);
+      if (types.isSubtype(classType, erasedType)
+          && !hasEnclosingInstanceOfSubtype(classElt, erasedType)) {
         return classType;
       }
     }
     return type;
+  }
+
+  /**
+   * Returns true if an instance of the given class has an enclosing instance, directly or
+   * transitively, whose class is a subtype of the given type.
+   *
+   * @param classElt a class
+   * @param type an erased type
+   * @return true if an enclosing instance of an instance of {@code classElt} might have type {@code
+   *     type}
+   */
+  private boolean hasEnclosingInstanceOfSubtype(TypeElement classElt, TypeMirror type) {
+    Types types = checker.getTypeUtils();
+    for (Element enclosing = classElt;
+        enclosing != null && !ElementUtils.isStatic(enclosing);
+        enclosing = enclosing.getEnclosingElement()) {
+      Element outer = enclosing.getEnclosingElement();
+      if (!(outer instanceof TypeElement outerClass)) {
+        // A top-level class has no enclosing instance.  `thisClass` is not a local class.
+        return false;
+      }
+      if (types.isSubtype(types.erasure(outerClass.asType()), type)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

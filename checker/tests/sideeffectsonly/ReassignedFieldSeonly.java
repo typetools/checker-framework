@@ -1150,6 +1150,62 @@ public class ReassignedFieldSeonly {
         // :: error: (purity.incorrect.sideeffectsonly)
         this.next.value++;
       }
+
+      // Permission to modify `this` is not permission to modify `OuterBase.this`.
+      @SideEffectsOnly("this")
+      void assignOuterWithOnlyThisPermitted() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        OuterBase.this.next = null;
+      }
+
+      @SideEffectsOnly("this")
+      void assignThisWithOnlyThisPermitted() {
+        this.next = null;
+      }
+
+      // `OuterBase` is a `Base` too, so the checker conservatively treats the receiver of an
+      // unqualified `next` as possibly `OuterBase.this`, and it uses the receiver's declared type
+      // `Base`, which might be a `Right`.
+      @SideEffectsOnly({"this", "#1"})
+      void assignInheritedThenWriteThroughRight(Right right) {
+        next = SHARED;
+        // :: error: (purity.incorrect.sideeffectsonly)
+        right.next.value++;
+      }
+    }
+  }
+
+  // The enclosing instance of an `InnerLeft` is a `ReassignedFieldSeonly`, which is not a `Base`,
+  // so the receiver of an unqualified inherited field is an `InnerLeft`, which cannot be a `Right`.
+  class InnerLeft extends Base {
+    @SideEffectsOnly({"this", "#1"})
+    void assignInheritedThenWriteThroughRight(Right right) {
+      next = SHARED;
+      right.next.value++;
+    }
+
+    @SideEffectsOnly({"this", "#1"})
+    void assignThisInheritedThenWriteThroughRight(Right right) {
+      this.next = SHARED;
+      right.next.value++;
+    }
+  }
+
+  static final class GettableChild extends Gettable {
+    int count;
+
+    // The receiver of the unqualified call is a `GettableChild`, which is final, so the call runs
+    // the inherited `getNext()`, which returns `next`.  Incrementing `count` does not change it.
+    @SideEffectsOnly("this")
+    void incrementThenWriteThroughInheritedGetter() {
+      count++;
+      getNext().value++;
+    }
+
+    @SideEffectsOnly("this")
+    void incrementThenWriteThroughQualifiedInheritedGetter() {
+      count++;
+      this.getNext().value++;
     }
   }
 
