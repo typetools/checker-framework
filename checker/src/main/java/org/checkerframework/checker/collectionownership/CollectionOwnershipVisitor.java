@@ -21,6 +21,7 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.collectionownership.qual.CreatesCollectionObligation;
+import org.checkerframework.checker.mustcall.qual.CreatesMustCallFor;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.resourceleak.MustCallConsistencyAnalyzer;
 import org.checkerframework.checker.resourceleak.ResourceLeakUtils;
@@ -28,6 +29,7 @@ import org.checkerframework.checker.rlccalledmethods.RLCCalledMethodsAnnotatedTy
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
 import org.checkerframework.common.basetype.OverrideChecker;
+import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFValue;
@@ -104,7 +106,76 @@ public class CollectionOwnershipVisitor
   public Void visitMethodInvocation(MethodInvocationTree tree, Void p) {
     // Enforce source-level mutator restrictions before base type-checking.
     checkCreatesCollectionObligationInvocation(tree);
+    checkCreatesMustCallForTargetsNotReassigned(tree);
     return super.visitMethodInvocation(tree, p);
+  }
+
+  /**
+   * Reports {@code collection.mutator.receiver.reassigned} at each receiver or argument of {@code
+   * tree} that is a resource collection and a {@code @CreatesMustCallFor} target of the invocation,
+   * if an argument evaluated after it reassigns the variable that it reads. For example, the
+   * checker reports {@code xs} in {@code refill(xs, (xs = new ArrayList<>()).size())}, where {@code
+   * refill} is annotated {@code @CreatesMustCallFor("#1")}. The callee might insert into the
+   * collection that {@code xs} referred to before the reassignment, but after the invocation {@code
+   * xs} refers to a different collection, so the checker cannot track the collection that the
+   * callee received.
+   *
+   * @param tree a method invocation
+   */
+  private void checkCreatesMustCallForTargetsNotReassigned(MethodInvocationTree tree) {
+    ExecutableElement methodElement = TreeUtils.elementFromUse(tree);
+    RLCCalledMethodsAnnotatedTypeFactory rlAtf =
+        ResourceLeakUtils.getRLCCalledMethodsAnnotatedTypeFactory(atypeFactory);
+    if (rlAtf.getDeclAnnotation(methodElement, CreatesMustCallFor.class) == null
+        && rlAtf.getDeclAnnotation(methodElement, CreatesMustCallFor.List.class) == null) {
+      return;
+    }
+    MethodInvocationNode node =
+        atypeFactory.getFirstNodeOfKindForTree(tree, MethodInvocationNode.class);
+    if (node == null) {
+      return;
+    }
+    List<JavaExpression> targets = atypeFactory.getCreatesMustCallForTargets(node);
+    ExpressionTree receiverTree = TreeUtils.getReceiverTree(tree);
+    if (receiverTree != null
+        && isResourceCollectionTarget(receiverTree, targets)
+        && ResourceLeakUtils.isReceiverReassignedByArgument(tree)) {
+      reportTargetReassigned(receiverTree, methodElement);
+    }
+    List<? extends ExpressionTree> arguments = tree.getArguments();
+    for (int i = 0; i < arguments.size(); i++) {
+      ExpressionTree argument = arguments.get(i);
+      if (isResourceCollectionTarget(argument, targets)
+          && ResourceLeakUtils.isReassignedByLaterArgument(tree, i)) {
+        reportTargetReassigned(argument, methodElement);
+      }
+    }
+  }
+
+  /**
+   * Returns true if {@code expr} is a resource collection and is one of {@code targets}.
+   *
+   * @param expr a receiver or argument of an invocation
+   * @param targets the {@code @CreatesMustCallFor} targets of the invocation
+   * @return true if {@code expr} is a resource collection and is one of {@code targets}
+   */
+  private boolean isResourceCollectionTarget(ExpressionTree expr, List<JavaExpression> targets) {
+    return atypeFactory.isResourceCollection(expr)
+        && targets.contains(JavaExpression.fromTree(TreeUtils.withoutParensOrCasts(expr)));
+  }
+
+  /**
+   * Reports {@code collection.mutator.receiver.reassigned} at {@code expr}.
+   *
+   * @param expr a receiver or argument that a later argument reassigns
+   * @param methodElement the invoked method; used for diagnostics
+   */
+  private void reportTargetReassigned(ExpressionTree expr, ExecutableElement methodElement) {
+    checker.reportError(
+        expr,
+        "collection.mutator.receiver.reassigned",
+        methodElement.getSimpleName().toString(),
+        expr.toString());
   }
 
   /**

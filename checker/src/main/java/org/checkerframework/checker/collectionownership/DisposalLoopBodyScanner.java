@@ -33,7 +33,10 @@ import org.checkerframework.javacutil.TreeUtils;
  *
  * <ul>
  *   <li>assigns to the variable or field that holds the collection, or
- *   <li>makes a call that might mutate the collection, as {@link #mayMutateCollection} defines it.
+ *   <li>makes a call that might mutate the collection, as {@link #mayMutateCollection} defines it,
+ *       or
+ *   <li>calls a constructor that might mutate the collection, as {@link
+ *       #constructorMayMutateCollection} defines it.
  * </ul>
  *
  * <p>Paths that leave the loop early, such as by a {@code break} or an exception, are handled by
@@ -137,6 +140,34 @@ class DisposalLoopBodyScanner extends TreeScanner<Void, Void> {
       rejected = true;
     }
     return super.visitMethodInvocation(tree, p);
+  }
+
+  @Override
+  public Void visitNewClass(NewClassTree tree, Void p) {
+    if (constructorMayMutateCollection(tree)) {
+      rejected = true;
+    }
+    return super.visitNewClass(tree, p);
+  }
+
+  /**
+   * Returns true if the given constructor invocation might mutate the collection: that is, the
+   * collection or an expression that might alias it is an argument or the enclosing instance, and
+   * the invoked constructor is not known to be side-effect-free. For example, {@code new
+   * Sorter(items)} might sort {@code items}.
+   *
+   * @param tree a constructor invocation in the loop body
+   * @return true if {@code tree} might mutate the collection
+   */
+  private boolean constructorMayMutateCollection(NewClassTree tree) {
+    ExpressionTree enclosing = tree.getEnclosingExpression();
+    boolean takesCollection = enclosing != null && canAliasCollection(enclosing);
+    for (ExpressionTree argument : tree.getArguments()) {
+      if (canAliasCollection(argument)) {
+        takesCollection = true;
+      }
+    }
+    return takesCollection && !PurityUtils.isSideEffectFree(coAtf, TreeUtils.elementFromUse(tree));
   }
 
   /**
