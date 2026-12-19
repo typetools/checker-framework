@@ -115,6 +115,10 @@ public class MalformedSideEffectsOnly {
   // :: error: (purity.impure.sideeffectsonly)
   void boxedOperationArgument(Holder h, double d) {}
 
+  @SideEffectsOnly("#1.getPureForObject(#2)")
+  // :: error: (purity.impure.sideeffectsonly)
+  void boxedArgument(Holder h, int i) {}
+
   // An operation denotes no location that a method could modify, so it cannot be the whole
   // expression.
   @SideEffectsOnly("#1 + 1")
