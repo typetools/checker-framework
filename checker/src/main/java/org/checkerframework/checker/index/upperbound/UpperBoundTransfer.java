@@ -384,9 +384,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * is also the case for a conditional expression each of whose arms is such a {@code float} or an
    * exact conversion to {@code float} (see {@link #isExactConversionToFloat}). It is not the case
    * for other {@code float} expressions, such as {@code b ? n : 0f} for an {@code int} {@code n},
-   * which rounds {@code n} but might have its type, or a call to a method whose
-   * return type is {@code @PolyUpperBound}, which might have the type of an argument that the call
-   * rounds.
+   * which rounds {@code n} but might have its type, or a call to a method whose return type is
+   * {@code @PolyUpperBound}, which might have the type of an argument that the call rounds.
    *
    * @param rhs the right-hand side of an assignment to a {@code float} or {@code Float}
    * @return true if the value of {@code rhs} is a {@code float} whose type does not come from an

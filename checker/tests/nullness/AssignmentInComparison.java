@@ -454,6 +454,16 @@ public class AssignmentInComparison {
     }
   }
 
+  // An `Integer[]` is both a `Number[]` and a `Comparable<?>[]`, so `a` and `b` might alias, and
+  // the
+  // right operand might assign `a[0]`.
+  void interfaceArrayAssignmentInRightOperand(@Nullable Number[] a, @Nullable Comparable<?>[] b) {
+    if (a[0] == nonNull(b[0] = null)) {
+      // :: error: [dereference.of.nullable]
+      a[0].toString();
+    }
+  }
+
   // Even if `a` and `b` alias, the right operand assigns a different element than `a[0]`.
   void arrayAssignmentAtDifferentIndexInRightOperand(@Nullable Object[] a, @Nullable Object[] b) {
     if (a[0] == nonNull(b[1] = null)) {
@@ -483,6 +493,15 @@ public class AssignmentInComparison {
       @Nullable Object[][] a, @Nullable Object[] replacement) {
     if (a[0 + 0][0] == nonNull(a[1] = replacement)) {
       a[0 + 0][0].toString();
+    }
+  }
+
+  // The right operand assigns element 1 of `a`, and the left operand reads a field of element `0 +
+  // 0`, which is a constant expression whose value is 0.
+  void elementAssignmentReadFieldAtConstantExpression(
+      AssignmentInComparison[] a, AssignmentInComparison replacement) {
+    if (a[0 + 0].next == nonNull(a[1] = replacement)) {
+      a[0 + 0].next.toString();
     }
   }
 
