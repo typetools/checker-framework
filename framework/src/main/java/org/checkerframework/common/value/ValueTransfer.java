@@ -1938,7 +1938,11 @@ public class ValueTransfer extends CFTransfer {
           (currentValueFromStore == null
               ? atypeFactory.UNKNOWNVAL
               : getValueAnnotation(currentValueFromStore));
-      if (AnnotationUtils.areSameByName(anno, ValueAnnotatedTypeFactory.DOUBLEVAL_NAME)) {
+      // Round the stored annotation whatever the kind of `anno`:  an `@IntRange` for the values of
+      // a `float` that a comparison permits is also incomparable to the unrounded `@IntVal` of an
+      // integer that was converted to the `float`.  `roundToType` returns its argument for a
+      // non-floating-point type.
+      if (TypesUtils.isFloatingPoint(je.getType())) {
         AnnotationMirror roundedAnno = roundToType(currentAnno, je.getType());
         // If `roundedAnno` is `@UnknownVal`, the stored annotation is a range too wide to
         // enumerate; it remains sound, so let `insertValue` keep it.
