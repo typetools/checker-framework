@@ -498,6 +498,32 @@ public class Issue8170 {
 
   static class GetterChild<S extends @Nullable Object> extends GetterParent<S> {}
 
+  // An unannotated type argument of the prefix receives the type-based default, as it does in the
+  // direct form: `Void` is @Nullable.
+  void voidInnerDirect(GetterParent<Void>.Inner i) {
+    // :: error: [assignment]
+    @NonNull Void v = i.get();
+  }
+
+  void voidInnerInherited(GetterChild<Void>.Inner i) {
+    // :: error: [assignment]
+    @NonNull Void v = i.get();
+  }
+
+  // An unannotated type argument of the prefix within a wildcard bound receives the bound's
+  // defaults, as it does in the direct form.
+  @DefaultQualifier(value = Nullable.class, locations = TypeUseLocation.UPPER_BOUND)
+  void upperBoundInnerDirect(List<? extends GetterParent<String>.@NonNull Inner> l) {
+    // :: error: [assignment]
+    @NonNull String s = l.get(0).get();
+  }
+
+  @DefaultQualifier(value = Nullable.class, locations = TypeUseLocation.UPPER_BOUND)
+  void upperBoundInnerInherited(List<? extends GetterChild<String>.@NonNull Inner> l) {
+    // :: error: [assignment]
+    @NonNull String s = l.get(0).get();
+  }
+
   // An unannotated type argument of the prefix receives the defaults at the use site, as it does in
   // the direct form `GetterParent<String>.Inner` (see `innerDefaultQualifier`), not the defaults in
   // the scope of `GetterParent`.
