@@ -74,6 +74,28 @@ public class EnclosingInstanceSeonly {
     }
   }
 
+  // A member interface is static, so its `this` has no enclosing instance.
+  interface Bumper {
+    @SideEffectsOnly("this")
+    void bump();
+  }
+
+  class Bumping implements Bumper {
+    // Inherits `@SideEffectsOnly("this")`, which covers the enclosing instance of a `Bumping`.
+    @Override
+    public void bump() {
+      modificationCount++;
+    }
+
+    // `bump` may modify the enclosing instance, even though the interface that declares its
+    // annotation has no enclosing instance.
+    @SideEffectsOnly("this")
+    Bumping() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bump();
+    }
+  }
+
   class Child {
     // A caller of a constructor disregards the constructor's modifications of `this`, which is a
     // new object, so `this` does not cover the enclosing instance, which existed before the call.

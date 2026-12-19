@@ -739,21 +739,47 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return Collections.emptyList();
     }
     List<TypeMirror> result = new ArrayList<>(1);
+    // The callee's annotation might be declared in a supertype, such as a top-level interface,
+    // whose `this` has no enclosing instance.  The method that runs is that of the object under
+    // construction, whose `this` covers the enclosing instances of the class being constructed.
+    addEnclosingInstanceTypes(calleeThisType, result);
+    addEnclosingInstanceTypes(thisType, result);
+    return result;
+  }
+
+  /**
+   * Adds to {@code result} the types of the enclosing instances of an object of the given class,
+   * innermost first, other than those that {@code result} already contains.
+   *
+   * @param classType the type of a class
+   * @param result the list to add to
+   */
+  private void addEnclosingInstanceTypes(TypeMirror classType, List<TypeMirror> result) {
+    Types types = checker.getTypeUtils();
     // A local or anonymous class is enclosed by a method, constructor, or initializer, which is
     // in turn enclosed by a class.  A static declaration has no enclosing instance, so neither does
     // anything declared within it; see `TypesUtils.hasEnclosingInstanceOfType`.
-    for (Element e = TypesUtils.getTypeElement(calleeThisType);
+    for (Element e = TypesUtils.getTypeElement(classType);
         e != null && !ElementUtils.isStatic(e); ) {
       Element enclosing = e.getEnclosingElement();
       if (enclosing == null || enclosing.getKind() == ElementKind.PACKAGE) {
         break;
       }
       if (enclosing instanceof TypeElement enclosingClass) {
-        result.add(enclosingClass.asType());
+        TypeMirror enclosingType = enclosingClass.asType();
+        boolean present = false;
+        for (TypeMirror t : result) {
+          if (types.isSameType(types.erasure(t), types.erasure(enclosingType))) {
+            present = true;
+            break;
+          }
+        }
+        if (!present) {
+          result.add(enclosingType);
+        }
       }
       e = enclosing;
     }
-    return result;
   }
 
   /**
