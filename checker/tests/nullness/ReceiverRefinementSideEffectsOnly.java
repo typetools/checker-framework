@@ -79,8 +79,7 @@ public class ReceiverRefinementSideEffectsOnly {
 
   // `other` might be `holder.child`, which is reachable from `holder`, so the call might make its
   // receiver null, though the types of `other` and `holder` are unrelated.
-  void sideEffectsOnlyReceiverReachableFromArgument(Child other, Holder holder)
-      throws IOException {
+  void sideEffectsOnlyReceiverReachableFromArgument(Child other, Holder holder) throws IOException {
     // :: error: (dereference.of.nullable)
     other.f.clearChildFOrThrow(holder);
     // :: error: (dereference.of.nullable)

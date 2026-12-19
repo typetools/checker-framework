@@ -71,4 +71,22 @@ public class GetClassFromTypeTest {
         task.getTypes().getArrayType(getTypeElement(task, "java.util.Map.Entry").asType());
     Assert.assertEquals(Map.Entry[].class, TypesUtils.getClassFromType(arrayType));
   }
+
+  /** A class whose static initializer throws an exception. */
+  static class ThrowingInitializer {
+    /** A field whose initializer throws NumberFormatException. */
+    static final int VALUE = Integer.parseInt("not a number");
+
+    /** Creates a new ThrowingInitializer. */
+    ThrowingInitializer() {}
+  }
+
+  /** A class whose static initializer throws yields its class, without running the initializer. */
+  @Test
+  public void testThrowingInitializer() {
+    Assert.assertEquals(
+        ThrowingInitializer.class,
+        getClassFromTypeOf(
+            "org.checkerframework.javacutil.GetClassFromTypeTest.ThrowingInitializer"));
+  }
 }

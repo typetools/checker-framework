@@ -658,11 +658,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                     || isDefaultMethodBlockedByAbstractClassMethod(
                         iteratorType, iteratorElem, iteratorMethodName));
         if (resolvedMayNotRun
-            && someSupertypeMethodModifiesNothing(iteratorType, iteratorMethodName)) {
-          // The method that runs is declared in a subtype of the iterator's type, so it overrides
-          // every public or protected method with the same signature in a supertype, and it obeys
-          // all their contracts.  If one of them modifies nothing, so does the method that runs,
-          // even if resolution chose another one, such as one with a more specific return type.
+            && someSupertypeClassMethodModifiesNothing(iteratorType, iteratorMethodName)) {
+          // The method that runs is a method that a class declares, or it overrides that method,
+          // and the override check makes it obey that method's contract.  If that method modifies
+          // nothing, so does the method that runs, even if resolution chose another one, such as a
+          // default method with a more specific return type.
+          // A method that an interface declares gives no such guarantee:  the method that runs
+          // might be inherited from a superclass that does not implement the interface, and no
+          // override check relates the two methods.
           continue;
         }
         if (iteratorElem == null
@@ -755,19 +758,20 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if some supertype of {@code type} (including {@code type} itself) declares a
-   * public or protected instance method that is named {@code methodName}, takes no arguments, and
-   * modifies nothing. A method declared in a subtype of {@code type} that takes no arguments and is
-   * named {@code methodName} overrides every such method.
+   * Returns true if some supertype of {@code type} (including {@code type} itself) is a class that
+   * declares a public or protected instance method that is named {@code methodName}, takes no
+   * arguments, and modifies nothing. The method that runs for a no-argument call named {@code
+   * methodName} on a value of type {@code type} is every such method or overrides it.
    *
    * @param type a type
    * @param methodName the name of a method
-   * @return true if some supertype of {@code type} declares a public or protected instance method
-   *     that is named {@code methodName}, takes no arguments, and modifies nothing
+   * @return true if some supertype of {@code type} is a class that declares a public or protected
+   *     instance method that is named {@code methodName}, takes no arguments, and modifies nothing
    */
-  protected boolean someSupertypeMethodModifiesNothing(TypeMirror type, String methodName) {
+  protected boolean someSupertypeClassMethodModifiesNothing(TypeMirror type, String methodName) {
     for (ExecutableElement m : supertypeMethods(type, methodName)) {
-      if (modifiesNothing(m)) {
+      TypeElement declaringType = ElementUtils.enclosingTypeElement(m);
+      if (declaringType != null && !declaringType.getKind().isInterface() && modifiesNothing(m)) {
         return true;
       }
     }
@@ -916,9 +920,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * what the {@link SideEffectsOnly} annotation of the method being checked permits.
    *
    * <p>The method that runs overrides each of the declarations, so it obeys the contract of each of
-   * them. If any of them modifies nothing, then neither does the call. Otherwise, each declaration
-   * that has a side-effect contract is checked, so that no contract hides an effect that another
-   * contract reveals. If none of them has a contract, then the call might modify arbitrary state.
+   * them. If a class declares one of them and that declaration modifies nothing, then the call
+   * modifies nothing. A declaration in an interface gives no such guarantee: the method that runs
+   * might be inherited from a superclass that does not implement the interface, and no override
+   * check relates the two methods. Otherwise, this method checks each declaration that has a
+   * side-effect contract, so that no contract hides an effect that another contract reveals. If
+   * none of them has a contract, then the call might modify arbitrary state.
    *
    * @param node the tree to report an error at
    * @param declarations the declarations that the implicit call might invoke, as returned by {@link
@@ -930,7 +937,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected void checkImplicitCall(
       Tree node, List<ExecutableElement> declarations, @Nullable JavaExpression receiver) {
     for (ExecutableElement declaration : declarations) {
-      if (modifiesNothing(declaration)) {
+      TypeElement declaringType = ElementUtils.enclosingTypeElement(declaration);
+      if (declaringType != null
+          && !declaringType.getKind().isInterface()
+          && modifiesNothing(declaration)) {
         return;
       }
     }
