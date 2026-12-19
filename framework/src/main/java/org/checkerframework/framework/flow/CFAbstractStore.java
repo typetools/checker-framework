@@ -1443,10 +1443,13 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     // denotes an element of a different array at each evaluation, so a value for it in the store
     // describes the initial contents of each such array.  The assignment writes the element of only
     // the array that this evaluation created.  By contrast, `(new int[][] {row})[0][0]` denotes
-    // `row[0]` at each evaluation.
+    // `row[0]` at each evaluation.  Likewise, an index whose value might depend on the identity of
+    // a fresh array, as in `a[pick(new int[1])]` for a pure method `pick`, might select a different
+    // element at each evaluation.
     if (!arrayAccess.containsUnknown()
         && val != null
-        && !mayDenoteDifferentArrays(arrayAccess.getArray())) {
+        && !mayDenoteDifferentArrays(arrayAccess.getArray())
+        && !mayDependOnFreshArrayIdentity(arrayAccess.getIndex())) {
       // Only store information about final fields (where the receiver is
       // also fixed) if concurrent semantics are enabled.
       if (sequentialSemantics) {
@@ -1465,8 +1468,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * that an initializer selects from existing arrays, as in {@code (new int[][] {row})[0]}, which
    * denotes {@code row} at each evaluation. Nor is it the case for a row of an array that does not
    * itself denote a different array at each evaluation, as in {@code matrix[(new int[0]).length]},
-   * whose array creation supplies only the index. This method is conservative: it returns true for
-   * any other expression that contains an array creation, such as {@code id(new int[1])}.
+   * whose array creation supplies only the length that is the index, unless the index's value might
+   * depend on the identity of a fresh array, as in {@code matrix[pick(new int[1])]} for a pure
+   * method {@code pick} (see {@link #mayDependOnFreshArrayIdentity}). This method is conservative:
+   * it returns true for any other expression that contains an array creation, such as {@code id(new
+   * int[1])}.
    *
    * @param array the array of an array access
    * @return true if {@code array} might denote a different array at each evaluation
@@ -1493,11 +1499,54 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         }
         return outer.getInitializers().isEmpty();
       }
-      // The row is an existing row of the array that `rowAccess.getArray()` denotes, whatever the
-      // index is, so it denotes a different array at each evaluation only if that array does.
-      return mayDenoteDifferentArrays(rowAccess.getArray());
+      // The row is an existing row of the array that `rowAccess.getArray()` denotes, so it denotes
+      // a different array at each evaluation only if that array does or if the index might select
+      // a different row at each evaluation.
+      return mayDependOnFreshArrayIdentity(rowAccess.getIndex())
+          || mayDenoteDifferentArrays(rowAccess.getArray());
     }
     return true;
+  }
+
+  /**
+   * Returns true if the value of the given expression might depend on the identity of an array that
+   * it creates, and therefore might differ at each evaluation, even if the expression is
+   * deterministic. For example, the value of {@code pick(new int[1])}, for a pure method {@code
+   * pick} that returns {@code System.identityHashCode(key) & 1}, might differ at each evaluation.
+   * By contrast, the length of a fresh array, as in {@code (new int[0]).length}, does not depend on
+   * its identity. This method is conservative: it returns true for any other use of an array
+   * creation, such as {@code (new int[] {i})[0]}.
+   *
+   * @param expr an expression, such as the index of an array access
+   * @return true if the value of {@code expr} might depend on the identity of an array that it
+   *     creates
+   */
+  private static boolean mayDependOnFreshArrayIdentity(JavaExpression expr) {
+    if (!expr.containsOfClass(ArrayCreation.class)) {
+      return false;
+    }
+    boolean[] found = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+        if (fieldAccess.getReceiver() instanceof ArrayCreation arrayCreation
+            && fieldAccess.getField().getSimpleName().contentEquals("length")) {
+          // The length of the fresh array does not depend on its identity, but its dimensions and
+          // initializers might.
+          scan(arrayCreation.getDimensions(), unused);
+          scan(arrayCreation.getInitializers(), unused);
+          return null;
+        }
+        return super.visitFieldAccess(fieldAccess, unused);
+      }
+
+      @Override
+      protected Void visitArrayCreation(ArrayCreation arrayCreation, Void unused) {
+        found[0] = true;
+        return null;
+      }
+    }.scan(expr, null);
+    return found[0];
   }
 
   /**
