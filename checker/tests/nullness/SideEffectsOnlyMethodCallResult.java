@@ -80,6 +80,25 @@ public class SideEffectsOnlyMethodCallResult {
       // :: error: (dereference.of.nullable)
       box.content.toString();
     }
+
+    @Nullable String label;
+
+    @SideEffectsOnly("this.get().content")
+    void clearGetContent() {
+      get().content = null;
+    }
+
+    // The callee writes only field `content` of whatever `get()` returns, so it cannot change
+    // `label`, though `get()` might return an object that `this` reaches.
+    void labelSurvivesClearGetContent() {
+      if (label != null) {
+        box.content = new Object();
+        clearGetContent();
+        label.length();
+        // :: error: (dereference.of.nullable)
+        box.content.toString();
+      }
+    }
   }
 
   static class Base {

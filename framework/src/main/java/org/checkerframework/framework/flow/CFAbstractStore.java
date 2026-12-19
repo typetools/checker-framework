@@ -337,9 +337,53 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       // field that hides `f`.
       JavaExpression exprWithThis = JavaExpression.superToThis(expr);
       return sideEffectsOnlyExpressions.stream()
-          .anyMatch(seOnly -> mayChangeValue(exprWithThis, seOnly));
+          .anyMatch(
+              seOnly ->
+                  mightReadWrittenField(exprWithThis, seOnly)
+                      && mayChangeValue(exprWithThis, seOnly));
     }
     return true;
+  }
+
+  /**
+   * Returns false if {@code seOnlyExpr} is an access of a field {@code f}, and {@code expr} neither
+   * accesses {@code f} (the same element, not merely the same name) nor calls a method. Otherwise,
+   * returns true.
+   *
+   * <p>A method that side-effects only {@code seOnlyExpr} writes field {@code f} of some object, so
+   * it cannot change the value of an expression that reads no field {@code f}, directly or through
+   * a method call. This test keeps {@link #mayChangeValueThroughCallResult} from discarding such an
+   * expression merely because it contains the receiver or an argument of a call: for example, a
+   * call to a {@code @SideEffectsOnly("this.get().content")} method keeps the refinement of {@code
+   * this.label}, though it discards that of {@code this.box.content}.
+   *
+   * <p>This test is applied only to a stored expression, not within {@link #mayChangeValue}. There,
+   * {@link #mayReach} uses {@link #mayChangeValue} to approximate whether the receiver or an
+   * argument of a stored method call reaches {@code seOnlyExpr}, and a receiver that reaches the
+   * object whose field {@code f} is written need not itself access {@code f}.
+   *
+   * @param expr an expression whose value is stored in this store
+   * @param seOnlyExpr an expression that might be modified
+   * @return false if {@code seOnlyExpr} is a field access and {@code expr} contains neither an
+   *     access of that field nor a method call
+   */
+  private static boolean mightReadWrittenField(JavaExpression expr, JavaExpression seOnlyExpr) {
+    if (!(seOnlyExpr instanceof FieldAccess seOnlyFieldAccess)
+        || expr.containsOfClass(MethodCall.class)) {
+      return true;
+    }
+    VariableElement seOnlyField = seOnlyFieldAccess.getField();
+    boolean[] found = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+        if (fieldAccess.getField().equals(seOnlyField)) {
+          found[0] = true;
+        }
+        return super.visitFieldAccess(fieldAccess, unused);
+      }
+    }.scan(expr, null);
+    return found[0];
   }
 
   /**
