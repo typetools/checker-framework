@@ -1237,8 +1237,12 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     // `boxes[holder.arr.length].arr = v`, then the assignment might change which element the
     // receiver denotes:  if `holder` is `boxes[0]`, then afterward `boxes[holder.arr.length]` might
     // denote a different element than the one whose field was assigned.  Likewise if an index
-    // contains a method call, which might read the field.
-    if (!fieldAccess.containsUnknown() && val != null && !indexInReceiverReadsField(fieldAccess)) {
+    // contains a method call, which might read the field.  removeConflicting has removed any value
+    // for `fieldAccess`; do not store a new one.
+    if (indexInReceiverReadsField(fieldAccess, fieldAccess)) {
+      return;
+    }
+    if (!fieldAccess.containsUnknown() && val != null) {
       // Only store information about final fields (where the receiver is
       // also fixed) if concurrent semantics are enabled.
       if (sequentialSemantics
@@ -1251,8 +1255,15 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
 
   /**
    * Returns true if an array index within the receiver of {@code fieldAccess} contains an access of
-   * the field that {@code fieldAccess} accesses, as {@code boxes[holder.arr.length].arr} does, or a
-   * method call (which might read the field), as {@code boxes[holder.index()].arr} does.
+   * the field that {@code written} accesses, as {@code boxes[holder.arr.length].arr} does if {@code
+   * written} is {@code boxes[holder.arr.length].arr}, or a method call (which might read the
+   * field), as {@code boxes[holder.index()].arr} does. Assigning {@code written} might change the
+   * value of such an index, and so which variable {@code fieldAccess} denotes. An access of the
+   * field through a receiver that cannot be an alias of the receiver of {@code written} (see {@link
+   * #canAlias}) does not count: if {@code boxes} is a {@code Left[]} and {@code holder} is a {@code
+   * Right}, where {@code Left} and {@code Right} are unrelated final classes that inherit the field
+   * {@code arr}, then assigning {@code boxes[holder.arr.length].arr} does not change {@code
+   * holder.arr}.
    *
    * <p>This does not examine other parts of the receiver. For example, in {@code n.next.next = v},
    * if {@code n.next} is {@code n}, then afterward {@code n.next.next} denotes a different field
@@ -1260,11 +1271,14 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * false positive warnings.
    *
    * @param fieldAccess a field access
-   * @return true if an array index within the receiver of {@code fieldAccess} accesses the same
-   *     field or contains a method call
+   * @param written the target of a field assignment
+   * @return true if an array index within the receiver of {@code fieldAccess} accesses the field
+   *     that {@code written} accesses, or contains a method call
    */
-  private static boolean indexInReceiverReadsField(FieldAccess fieldAccess) {
-    VariableElement field = fieldAccess.getField();
+  private boolean indexInReceiverReadsField(FieldAccess fieldAccess, FieldAccess written) {
+    VariableElement field = written.getField();
+    JavaExpression writtenReceiver = written.getReceiver();
+    JavaExpression receiver = fieldAccess.getReceiver();
     boolean[] found = {false};
     JavaExpressionScanner<Boolean> scanner =
         new JavaExpressionScanner<Boolean>() {
@@ -1277,7 +1291,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
 
           @Override
           protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Boolean inIndex) {
-            if (inIndex && fieldAccessExpr.getField().equals(field)) {
+            if (inIndex
+                && fieldAccessExpr.getField().equals(field)
+                && canAlias(fieldAccessExpr.getReceiver(), writtenReceiver)) {
               found[0] = true;
             }
             return super.visitFieldAccess(fieldAccessExpr, inIndex);
@@ -1293,7 +1309,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
             return super.visitMethodCall(methodCallExpr, inIndex);
           }
         };
-    scanner.scan(fieldAccess.getReceiver(), false);
+    scanner.scan(receiver, false);
     return found[0];
   }
 
@@ -1350,7 +1366,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *                 value, if that was less precise). However, this is only necessary if the field
    *                 <em>g</em> is not final.
    *   <li value="2">Remove any abstract values for field accesses <em>b.g</em> where {@code
-   *                 fieldAccess} might alias any expression in the receiver <em>b</em>.
+   *                 fieldAccess} might alias any expression in the receiver <em>b</em>, or where an
+   *                 array index in <em>b</em> might read the field <em>f</em>, as {@code
+   *                 boxes[index()].g} does if {@code index()} reads <em>f</em>.
    *   <li value="3">Remove any information about method calls, including about iterated collection
    *                 elements whose reference is a method call.
    *   <li value="4">Remove any abstract values for an array access <em>b[i]</em> where {@code
@@ -1369,7 +1387,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       FieldAccess otherFieldAccess = entry.getKey();
       V otherVal = entry.getValue();
       // case 2:
-      if (otherFieldAccess.getReceiver().containsModifiableAliasOf(this, fieldAccess)) {
+      if (otherFieldAccess.getReceiver().containsModifiableAliasOf(this, fieldAccess)
+          // The assignment might change an index in the receiver, and so which variable
+          // `otherFieldAccess` denotes, as for `boxes[index()].value` if `index()` reads `value`.
+          || indexInReceiverReadsField(otherFieldAccess, fieldAccess)) {
         fieldValuesIterator.remove(); // remove information completely
       }
       // case 1:

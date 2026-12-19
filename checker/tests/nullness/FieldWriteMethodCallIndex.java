@@ -27,4 +27,60 @@ public class FieldWriteMethodCallIndex {
     boxes[0].value = new Object();
     boxes[0].value.toString();
   }
+
+  // The refinement from the test, as well as the one from the assignment, is discarded:  after
+  // the assignment, `boxes[h.index()]` might denote a different element.
+  void methodCallInIndexWithExistingRefinement(
+      FieldWriteMethodCallIndex[] boxes, FieldWriteMethodCallIndex h) {
+    if (boxes[h.index()].value != null) {
+      boxes[h.index()].value = new Object();
+      // :: error: [dereference.of.nullable]
+      boxes[h.index()].value.toString();
+    }
+  }
+
+  static class StringBox {
+    @Nullable String value;
+
+    @Pure
+    int index() {
+      return value == null ? 0 : 1;
+    }
+  }
+
+  // If `other` is `h` and `boxes[1].value` is null, then the assignment changes `h.index()`, after
+  // which `boxes[h.index()]` denotes `boxes[1]`.  The refinement from the test must be discarded,
+  // even though a `StringBox[]` and a `String` cannot be aliases.
+  void writeChangesIndexOfOtherRefinement(StringBox[] boxes, StringBox h, StringBox other) {
+    if (boxes[h.index()].value != null) {
+      other.value = "x";
+      // :: error: [dereference.of.nullable]
+      boxes[h.index()].value.toString();
+    }
+  }
+
+  // An index that reads no field is not changed by the assignment, so the refinement is kept.
+  void writeKeepsRefinementWithLiteralIndex(StringBox[] boxes, StringBox other) {
+    if (boxes[0].value != null) {
+      other.value = "x";
+      boxes[0].value.toString();
+    }
+  }
+
+  static class Base {
+    Object @Nullable [] arr;
+  }
+
+  static final class Left extends Base {}
+
+  static final class Right extends Base {}
+
+  // `holder` cannot be an element of `boxes`, so assigning the field `arr` of an element does not
+  // change `holder.arr`, and the refinement is kept.
+  void indexReadsFieldOfNonAliasingReceiver(Left[] boxes, Right holder) {
+    if (holder.arr != null) {
+      boxes[holder.arr.length].arr = new Object[1];
+      boxes[holder.arr.length].arr.toString();
+    }
+  }
 }

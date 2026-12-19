@@ -47,6 +47,13 @@ public abstract class AbstractAnalysis<
   /** True if the analysis is currently running. */
   protected boolean isRunning = false;
 
+  /**
+   * True if the transfer function is being re-run for a node after the analysis has completed, as
+   * by {@code runAnalysisFor}. Such a replay does not change {@link #finalLocalValues}, which is
+   * part of the result of the completed analysis.
+   */
+  protected boolean isReplaying = false;
+
   /** The transfer function for regular nodes. */
   // TODO: make final. Currently, the transferFunction has a reference to the analysis, so it
   //  can't be created until the Analysis is initialized.
@@ -69,6 +76,16 @@ public abstract class AbstractAnalysis<
 
   /** Map from (effectively final) local variable elements to their abstract value. */
   protected final HashMap<VariableElement, V> finalLocalValues = new HashMap<>();
+
+  /**
+   * Map from (effectively final) local variable elements to the abstract value that each
+   * assignment to the variable most recently produced, or null if that assignment produced no
+   * value. A blank final local variable might be assigned by several assignments, as on the two
+   * branches of an if statement. {@link #finalLocalValues} maps the variable to the least upper
+   * bound of these values, or does not contain the variable if any of the values is null.
+   */
+  protected final HashMap<VariableElement, IdentityHashMap<AssignmentNode, @Nullable V>>
+      finalLocalAssignmentValues = new HashMap<>();
 
   /**
    * The node that is currently handled in the analysis (if it is running). The following invariant
@@ -210,10 +227,7 @@ public abstract class AbstractAnalysis<
               inputs,
               cfg.getTreeLookup(),
               cfg.getPostfixNodeLookup(),
-              // A copy, because a later query such as getStoreAfter re-runs the transfer function
-              // (see runAnalysisFor), which calls callTransferFunction, which updates
-              // finalLocalValues according to only the re-run assignment.
-              new HashMap<>(finalLocalValues));
+              finalLocalValues);
     }
     return getResultCache;
   }
@@ -526,17 +540,30 @@ public abstract class AbstractAnalysis<
     setCurrentNode(node);
     TransferResult<V, S> transferResult = node.accept(transferFunction, transferInput);
     setCurrentNode(null);
-    if (node instanceof AssignmentNode assignment) {
+    // A replay sees only the re-run assignment, so it must not change the completed result.
+    if (!isReplaying && node instanceof AssignmentNode assignment) {
       // store the flow-refined value effectively for final local variables
       Node lhst = assignment.getTarget();
       if (lhst instanceof LocalVariableNode lhs) {
         VariableElement elem = lhs.getElement();
         if (ElementUtils.isEffectivelyFinal(elem)) {
-          V resval = transferResult.getResultValue();
-          if (resval != null) {
-            finalLocalValues.put(elem, resval);
+          // A blank final local variable might be assigned on several paths, so join the values
+          // of all its assignments.  An assignment's value replaces the value that an earlier
+          // visit of the same assignment produced.
+          IdentityHashMap<AssignmentNode, @Nullable V> assignmentValues =
+              finalLocalAssignmentValues.computeIfAbsent(elem, e -> new IdentityHashMap<>());
+          assignmentValues.put(assignment, transferResult.getResultValue());
+          @Nullable V joined = null;
+          for (@Nullable V value : assignmentValues.values()) {
+            if (value == null) {
+              joined = null;
+              break;
+            }
+            joined = joined == null ? value : joined.leastUpperBound(value);
+          }
+          if (joined != null) {
+            finalLocalValues.put(elem, joined);
           } else {
-            // Do not keep a value that an earlier visit of the assignment produced.
             finalLocalValues.remove(elem);
           }
         }
@@ -580,6 +607,7 @@ public abstract class AbstractAnalysis<
     inputs.clear();
     nodeValues.clear();
     finalLocalValues.clear();
+    finalLocalAssignmentValues.clear();
     this.cfg = cfg;
     getResultCache = null;
   }
