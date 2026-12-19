@@ -47,6 +47,13 @@ public abstract class AbstractAnalysis<
   /** True if the analysis is currently running. */
   protected boolean isRunning = false;
 
+  /**
+   * True if the transfer function is being re-run for a node after the analysis has completed, as
+   * by {@code runAnalysisFor}. Such a replay does not change {@link #finalLocalValues}, which is
+   * part of the result of the completed analysis.
+   */
+  protected boolean isReplaying = false;
+
   /** The transfer function for regular nodes. */
   // TODO: make final. Currently, the transferFunction has a reference to the analysis, so it
   //  can't be created until the Analysis is initialized.
@@ -210,10 +217,7 @@ public abstract class AbstractAnalysis<
               inputs,
               cfg.getTreeLookup(),
               cfg.getPostfixNodeLookup(),
-              // A copy, because a later query such as getStoreAfter re-runs the transfer function
-              // (see runAnalysisFor), which calls callTransferFunction, which updates
-              // finalLocalValues according to only the re-run assignment.
-              new HashMap<>(finalLocalValues));
+              finalLocalValues);
     }
     return getResultCache;
   }
@@ -526,7 +530,8 @@ public abstract class AbstractAnalysis<
     setCurrentNode(node);
     TransferResult<V, S> transferResult = node.accept(transferFunction, transferInput);
     setCurrentNode(null);
-    if (node instanceof AssignmentNode assignment) {
+    // A replay sees only the re-run assignment, so it must not change the completed result.
+    if (!isReplaying && node instanceof AssignmentNode assignment) {
       // store the flow-refined value effectively for final local variables
       Node lhst = assignment.getTarget();
       if (lhst instanceof LocalVariableNode lhs) {

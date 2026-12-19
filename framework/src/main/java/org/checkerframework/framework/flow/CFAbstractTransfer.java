@@ -674,6 +674,13 @@ public abstract class CFAbstractTransfer<
    * where {@code i} is less than the length of the old {@code this.a}, {@code j} is not less than
    * the length of the new one.
    *
+   * <p>The facts of {@code value} are written where {@code variable} is declared. Code that
+   * encloses the class in which {@code variable} is declared has a different {@code this}, so the
+   * facts cannot be parsed there. For example, a fact "this.f" about {@code L.this.f}, where {@code
+   * L} is a local class, would parse as an access of a different field {@code f} of the enclosing
+   * class. So, for an assignment in such code, only the text of the facts is examined (see {@link
+   * DependentTypesHelper#mightName(String, VariableElement, TreePath)}).
+   *
    * @param value the value of {@code variable} when it was initialized
    * @param variable an effectively final local variable
    * @return {@code value} without the facts that might name a variable that the code in which
@@ -685,14 +692,40 @@ public abstract class CFAbstractTransfer<
     if (!analysis.getTypeFactory().getDependentTypesHelper().hasDependentAnnotations()) {
       return value;
     }
+    ClassTree declaringClass =
+        enclosingClass(analysis.getTypeFactory().declarationFromElement(variable));
     V result = value;
     for (Tree scope : declaringScopes(variable)) {
-      result = withoutFactsNaming(result, variablesAssignedInScope(scope));
+      List<AssignedVariable> assigned = variablesAssignedInScope(scope);
+      @SuppressWarnings("interning:not.interned") // reference equality of class trees
+      boolean sameClass = declaringClass != null && enclosingClass(scope) == declaringClass;
+      if (!sameClass) {
+        List<AssignedVariable> textOnly = new ArrayList<>(assigned.size());
+        for (AssignedVariable a : assigned) {
+          textOnly.add(new AssignedVariable(a.variable(), null));
+        }
+        assigned = textOnly;
+      }
+      result = withoutFactsNaming(result, assigned);
       if (result == null) {
         return null;
       }
     }
     return result;
+  }
+
+  /**
+   * Returns the innermost class that encloses {@code tree}, or null if it is not known.
+   *
+   * @param tree a tree, or null
+   * @return the innermost class that encloses {@code tree}, or null if it is not known
+   */
+  private @Nullable ClassTree enclosingClass(@Nullable Tree tree) {
+    if (tree == null) {
+      return null;
+    }
+    TreePath path = analysis.getTypeFactory().getPath(tree);
+    return path == null ? null : TreePathUtil.enclosingClass(path);
   }
 
   /**

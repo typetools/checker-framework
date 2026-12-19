@@ -995,6 +995,32 @@ public class Reassignment {
     }
   }
 
+  // The method reassigns the field `f` of the local class `L`, which the refined type of the
+  // captured variable `j` names as "this.f", after the lambda expression is created.  Within the
+  // method, "this.f" would denote the field `f` of `Reassignment`, but the lambda body must still
+  // not use the refined type.
+  void localClassFieldReassignedAfterLambdaCreation(int i) {
+    class L {
+      int[] f = new int[1];
+      Runnable r = () -> {};
+
+      void prepare(int k) {
+        if (k >= 0 && k < this.f.length) {
+          final int j = k;
+          r =
+              () -> {
+                // :: error: [array.access.unsafe.high.range]
+                this.f[j] = 1;
+              };
+        }
+      }
+    }
+    L l = new L();
+    l.prepare(i);
+    l.f = new int[0];
+    l.r.run();
+  }
+
   // If `holder` is `boxes[0]` and its array is empty, then the assignment writes `boxes[0].arr`,
   // but afterward `boxes[holder.arr.length]` denotes `boxes[2]`, so the assignment must not give
   // `boxes[holder.arr.length].arr` a length.
