@@ -82,6 +82,34 @@ public class MalformedSideEffectsOnly {
   // :: error: (purity.impure.sideeffectsonly)
   void sideEffectingDeterministicCall(Holder h) {}
 
+  // An operation on primitives whose operands are deterministic is deterministic, so it can serve
+  // as an array index or as an argument.
+  @SideEffectsOnly("#1.lists[#2 + 1]")
+  void deterministicOperationIndex(Holder h, int i) {
+    h.lists[i + 1].add("x");
+  }
+
+  @SideEffectsOnly("#1.getPureAt(-#2)")
+  void deterministicOperationArgument(Holder h, int i) {
+    h.getPureAt(-i).add("x");
+  }
+
+  // An operation is deterministic only if its operands are deterministic too.
+  @SideEffectsOnly("#1.lists[#1.size() + 1]")
+  // :: error: (purity.impure.sideeffectsonly)
+  void nondeterministicOperand(Holder h) {}
+
+  // A string concatenation creates a new object each time it is evaluated.
+  @SideEffectsOnly("#1.getPureFor(#2 + \"x\")")
+  // :: error: (purity.impure.sideeffectsonly)
+  void stringConcatenationArgument(Holder h, String s) {}
+
+  // An operation denotes no location that a method could modify, so it cannot be the whole
+  // expression.
+  @SideEffectsOnly("#1 + 1")
+  // :: error: (purity.impure.sideeffectsonly)
+  void operationAsWholeExpression(int i) {}
+
   static class Holder {
     java.util.List<String>[] lists;
 
@@ -96,6 +124,11 @@ public class MalformedSideEffectsOnly {
 
     @Pure
     java.util.List<String> getPureAt(int i) {
+      throw new Error("not called");
+    }
+
+    @Pure
+    java.util.List<String> getPureFor(String s) {
       throw new Error("not called");
     }
 
