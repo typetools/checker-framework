@@ -82,12 +82,13 @@ boxing call, when the input has a then-store and an else-store); for boolean
 operands, `visitBitwiseAnd()`, `visitBitwiseOr()`, `visitBitwiseXor()`,
 `visitEqualTo()`, and `visitNotEqual()` (but `visitEqualTo()` and
 `visitNotEqual()` still call `visitNode()` when neither operand has type
-`boolean`, as for two `Boolean`s or two type variables bounded by `Boolean`,
-which Java compares by reference); and, for a boolean literal that is the right
-operand of `==`, `!=`, `&`, `|`, or `^` (possibly within parentheses, `!`
-operators, casts, and explicit calls to `booleanValue()`), when the input has a
-then-store and an else-store, `visitValueLiteral()`.  A subclass that overrides
-`visitNode()` must also override these methods to keep its behavior for them.
+`boolean`, as when each is a boxed `Boolean` or a type variable bounded by
+`Boolean`, which Java compares by reference); and, for a boolean literal that is
+the right operand of `==`, `!=`, `&`, `|`, or `^` (possibly within parentheses,
+`!` operators, casts, and explicit calls to `booleanValue()`), when the input
+has a then-store and an else-store, `visitValueLiteral()`.  A subclass that
+overrides `visitNode()` must also override these methods to keep its behavior
+for them.
 
 `CFAbstractTransfer.visitLambdaResultExpression()` no longer calls the transfer
 function of the lambda's result node; it uses the value that the result node
