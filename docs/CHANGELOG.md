@@ -48,11 +48,13 @@ method returns no qualifier for it, the result has the qualifier from the first
 stage, not the qualifier of the converted value.  For example, suppose that
 the adaptation method maps the type factory's qualifier `@B` to top and returns
 no qualifier for the converted value.  If the adaptation method returns a
-qualifier for the store's value, then the result is top (or the adapted
-qualifier of the store's value, if it is more specific), not `@B`.  If the
-adaptation method returns no qualifier for the store's value, then the store's
-value has the more specific of `@B` and the store's unadapted qualifier, so
-the result is `@B` even if the store's value is top.  For a
+qualifier for the store's value, then the result is that adapted qualifier
+(the more specific of it and top):  for example, top if the store's value
+adapts to top, and `@B` only if the store's value adapts to `@B`.  If the
+adaptation method returns no qualifier for the store's value, then the result
+is the more specific of `@B` and the store's unadapted qualifier:  for example,
+`@B` if the store's value is top, and `@A` if the store's value is `@A` and
+`@A` is more specific than `@B`.  For a
 conversion other than of an enhanced for loop's element, the type factory's
 value is the declared return type of the conversion method, such as
 `Integer.valueOf()`.  For the conversion of an enhanced for loop's element, the
