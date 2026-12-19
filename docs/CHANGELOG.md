@@ -56,6 +56,35 @@ unboxing conversion.  A type system that adapts qualifiers at boxing or
 unboxing should override those methods rather than `getBoxedType()` and
 `getUnboxedType()`.
 
+Dataflow analysis gives the result of a boxing or unboxing conversion the more
+specific of the qualifiers of the converted value, of the type factory's value,
+and of the store's value, each adapted by
+`AnnotatedTypeFactory.getBoxedAnnotations()` and
+`AnnotatedTypeFactory.getUnboxedAnnotations()`.  If the adapted qualifier of
+the converted value is incomparable with the others, the result has the adapted
+qualifier of the converted value.  Where the adaptation method returns no
+qualifier, dataflow falls back in two stages.  First, it adapts the type
+factory's value and the store's value; in a hierarchy for which the adaptation
+method returns no qualifier for one of them, that one has the more specific of
+the unadapted qualifiers of the type factory's value and of the store's value.
+Second, it adapts the converted value; in a hierarchy for which the adaptation
+method returns no qualifier for it, the result has the qualifier from the first
+stage, not the qualifier of the converted value.  For example, if the
+adaptation method maps the type factory's qualifier `@B` to top and returns no
+qualifier for the converted value, then the result is top (or the adapted
+qualifier of the store's value, if it is more specific), not `@B`.  With the
+default type factory, the type factory's value is the declared return type of
+the conversion method, such as `Integer.valueOf()`, including for the
+conversion of an enhanced for loop's element.  A type factory can refine the
+type that it computes for that call, so its value can differ.  For a converted
+value whose type is a type variable, such as `T` for `T extends @Odd Integer`,
+in a hierarchy in which the converted value has no qualifier, dataflow passes
+the qualifier of the bound, such as `@Odd`, to the adaptation method, which
+might preserve it.  In a hierarchy in which the converted value has a
+qualifier, dataflow passes that qualifier instead.  Dataflow analysis limits the
+result to the qualifier upper bound of the result type, so the result might
+differ from the qualifier that the adaptation method returns.
+
 New methods in `JavaExpression`:
 
 * `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
