@@ -12,6 +12,7 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
@@ -24,6 +25,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.util.AnnotatedTypeProjection;
 import org.checkerframework.framework.util.AnnotatedTypes;
@@ -285,10 +287,14 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * javacTypeArg} is a type argument, which can be a wildcard that contains {@code
    * projectedTypeArg}. A wildcard with a lower bound is handled by {@link
    * #copyQualifiersToLowerBoundedWildcard} if possible. Otherwise, the upper bound of such a
-   * wildcard gets the qualifiers of the upper bound of {@code projectedTypeArg}, and its lower
-   * bound gets the bottom qualifiers. For example, if {@code projectedTypeArg} is {@code @Nullable
-   * Object} and {@code javacTypeArg} is {@code ? super String}, then the result is {@code ?
-   * super @NonNull String extends @Nullable Object}.
+   * wildcard gets the qualifiers of the upper bound of {@code projectedTypeArg}. If the wildcard
+   * has an explicit lower bound, that lower bound gets the qualifiers of the lower bound of {@code
+   * projectedTypeArg}; otherwise, its lower bound gets the bottom qualifiers. For example, if
+   * {@code projectedTypeArg} is {@code @Nullable Object} and {@code javacTypeArg} is {@code ? super
+   * String}, the result is {@code ? super @Nullable String extends @Nullable Object}. The lower
+   * bound of a type that is not a wildcard or a type variable is the type itself. Every value whose
+   * qualifiers are those of the lower bound of {@code projectedTypeArg} can be stored in a
+   * container whose type argument is {@code projectedTypeArg}.
    *
    * @param projectedTypeArg a type argument whose qualifiers to copy
    * @param javacTypeArg the type argument into which to copy the qualifiers; side-effected by this
@@ -309,18 +315,21 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       if (copyQualifiersToLowerBoundedWildcard(projectedTypeArg, javacWildcard, f)) {
         return true;
       }
-      // Otherwise, give the lower bound the bottom qualifiers, as below.  Bottom primary qualifiers
-      // on a lower bound such as the `List<String>` of `? super List<String>` would not make it a
-      // subtype of `projectedTypeArg`, because its type arguments are invariant.  Handle only a
-      // lower bound whose qualifiers are its primary qualifiers.  For the same reason, do not
-      // handle a lower bound such as `Strings` (declared as `Strings extends ArrayList<String>`)
-      // whose supertype has fixed type arguments that might be compared against those of
-      // `projectedTypeArg`.
+      // Otherwise, copy primary qualifiers to the lower bound, as below.  Copying primary
+      // qualifiers to a lower bound such as the `List<String>` of `? super List<String>` would not
+      // make it a subtype of `projectedTypeArg`, because its type arguments are invariant.  Handle
+      // only a lower bound whose qualifiers are its primary qualifiers.  For the same reason, do
+      // not handle a lower bound such as `Strings` (declared as `Strings extends
+      // ArrayList<String>`) whose supertype has fixed type arguments that might be compared
+      // against those of `projectedTypeArg`.
       // Test the Java type before creating the annotated lower bound:  javac's type for a `var`
       // binding can have a lower bound such as `Outer<CAP#1>.In` whose enclosing type has kind
       // NULL, and the Checker Framework cannot create an annotated type for it.
       if (javacLowerJava.getKind() != TypeKind.DECLARED
-          || !((DeclaredType) javacLowerJava).getTypeArguments().isEmpty()
+          // A raw type has no type arguments, but its annotated type has wildcard type arguments.
+          || !((TypeElement) ((DeclaredType) javacLowerJava).asElement())
+              .getTypeParameters()
+              .isEmpty()
           || ((DeclaredType) javacLowerJava).getEnclosingType().getKind() != TypeKind.NONE
           || hasGenericSupertype(javacLowerJava, projectedTypeArg.getUnderlyingType(), f.types)) {
         return false;
@@ -336,6 +345,21 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       return false;
     }
     javacLower.replaceAnnotations(f.getQualifierHierarchy().getBottomAnnotations());
+    if (javacLowerJava == null) {
+      return true;
+    }
+    AnnotatedTypeMirror projectedLower = projectedTypeArg;
+    while (true) {
+      if (projectedLower.getKind() == TypeKind.WILDCARD) {
+        projectedLower = ((AnnotatedWildcardType) projectedLower).getSuperBound();
+      } else if (projectedLower.getKind() == TypeKind.TYPEVAR) {
+        projectedLower = ((AnnotatedTypeVariable) projectedLower).getLowerBound();
+      } else {
+        break;
+      }
+    }
+    // A hierarchy in which `projectedLower` has no primary qualifier keeps the bottom qualifier.
+    javacLower.replaceAnnotations(projectedLower.getPrimaryAnnotations());
     return true;
   }
 

@@ -89,13 +89,15 @@ public class RecordPatternNullableComponent {
   }
 
   // javac gives `xs` the Java type List<? super String>.  `xs` has that Java type with the upper
-  // bound qualifier of the inferred type argument: List<? super @NonNull String extends @Nullable
-  // Object>.
+  // and lower bound qualifiers of the inferred type argument: List<? super @Nullable String extends
+  // @Nullable Object>.
   void varPatternKeepsJavacSuperWildcard(Supplier<List<@Nullable Object>> s) {
     if (s instanceof Box<? extends List<? super String>>(var xs)) {
       // :: error: [dereference.of.nullable]
       xs.get(0).toString();
       xs.add("hello");
+      xs.add(null);
+      // :: error: [assignment]
       xs = new ArrayList<@NonNull CharSequence>();
       xs = new ArrayList<@Nullable CharSequence>();
     }
