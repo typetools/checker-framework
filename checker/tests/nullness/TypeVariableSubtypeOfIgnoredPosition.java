@@ -134,6 +134,33 @@ public class TypeVariableSubtypeOfIgnoredPosition {
     takeIHolder2(nonNullU, nble, h);
   }
 
+  interface Pair<P1 extends @Nullable Object, P2 extends @Nullable Object> {}
+
+  interface NonNullPairIHolder2<U extends @Nullable Object>
+      extends IHolder2<Pair<@NonNull U, @NonNull String>, @NonNull String> {}
+
+  interface NullablePairIHolder2<U extends @Nullable Object>
+      extends IHolder2<Pair<@Nullable U, @Nullable String>, @NonNull String> {}
+
+  static <B extends @Nullable Object> void takePairIHolder2(
+      Box<@NonNull B> b, B other, IHolder2<Pair<B, @Nullable String>, @NonNull String> h) {}
+
+  // The first type argument of IHolder2<Pair<B, @Nullable String>, @NonNull String> contains the
+  // inference variable B, but its type argument @Nullable String is fixed.  Only the second
+  // component, NullablePairIHolder2<U>, agrees with that fixed type argument, so inference views H
+  // through it, which makes B @Nullable U.
+  static <U extends @Nullable Object, H extends NonNullPairIHolder2<U> & NullablePairIHolder2<U>>
+      void testIntersectionAgreeingNestedArgument(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takePairIHolder2(nonNullU, nble, h);
+  }
+
+  static <U extends @Nullable Object, H extends NullablePairIHolder2<U> & NonNullPairIHolder2<U>>
+      void testIntersectionAgreeingNestedArgumentReversed(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takePairIHolder2(nonNullU, nble, h);
+  }
+
   static <B extends @Nullable Object> void takeIHolder2First(
       IHolder2<B, @Nullable String> h, Box<@NonNull B> b, B other) {}
 
