@@ -61,6 +61,59 @@ public class TryWithResourcesMergedThrows {
     }
   }
 
+  abstract static class ThrowsClassTypeParameter<E extends Exception> implements AutoCloseable {
+    @Override
+    public abstract void close() throws E;
+  }
+
+  interface GenericIOExceptionClose<T> {
+    <X extends IOException> void close() throws X;
+  }
+
+  // RawGenericBoth inherits GenericIOExceptionClose.close() from a raw supertype, so as a member of
+  // RawGenericBoth it is not generic and throws IOException.  javac adapts the throws clauses to
+  // that declaration, not to
+  // ThrowsClassTypeParameter.close():  it erases `throws E` to `throws Exception`, so close()
+  // throws IOException.
+  @SuppressWarnings("rawtypes")
+  abstract static class RawGenericBoth<E extends Exception> extends ThrowsClassTypeParameter<E>
+      implements GenericIOExceptionClose {}
+
+  <E extends Exception> void rawGenericCheckedException(RawGenericBoth<E> r) {
+    @Nullable Object o = null;
+    try (r) {
+    } catch (IOException e) {
+      // :: error: [dereference.of.nullable]
+      o.toString();
+    }
+  }
+
+  interface ThrowsTypeParameter<E extends Exception> extends AutoCloseable {
+    @Override
+    void close() throws E;
+  }
+
+  // close() has one declaration, whose throws clause is the receiver's type argument, so close()
+  // throws no checked exception.
+  void typeParameterThrows(ThrowsTypeParameter<RuntimeException> t) {
+    @Nullable Object o = null;
+    try (ThrowsTypeParameter<RuntimeException> r = t) {
+    } catch (RuntimeException e) {
+    } catch (Exception e) {
+      // This is dead code, because close() throws no checked exception.
+      o.toString();
+    }
+  }
+
+  void typeParameterThrowsIOException(ThrowsTypeParameter<IOException> t) {
+    @Nullable Object o = null;
+    try (ThrowsTypeParameter<IOException> r = t) {
+    } catch (IOException e) {
+      // :: error: [dereference.of.nullable]
+      o.toString();
+    }
+  }
+
   abstract static class Terminates {
     @TerminatesExecution
     public abstract void close();
