@@ -3902,7 +3902,9 @@ public abstract class CFAbstractTransfer<
       written.addStringConversions(
           compoundAssignmentTree.getVariable(), compoundAssignmentTree.getExpression());
     }
-    return written.mayChange(JavaExpression.fromNode(lhs), true)
+    // Normalize constant indices, as `WrittenLocations.add` does for the written locations, so that
+    // a write to `a[1]` does not relocate the target `a[0 + 0]`.
+    return written.mayChange(withConstantIndex(JavaExpression.fromNode(lhs), lhs.getTree()), true)
         || ownWriteMayRelocateTarget(assignment);
   }
 
@@ -3925,7 +3927,7 @@ public abstract class CFAbstractTransfer<
     JavaExpression lhsExpr = JavaExpression.fromNode(lhs);
     WrittenLocations written = new WrittenLocations();
     written.add(lhsExpr, lhs.getTree());
-    return written.mayChange(lhsExpr, true);
+    return written.mayChange(withConstantIndex(lhsExpr, lhs.getTree()), true);
   }
 
   @Override
@@ -4306,8 +4308,8 @@ public abstract class CFAbstractTransfer<
    * <p>Returns true if the switch cannot be found.
    *
    * @param n a case
-   * @return true if an earlier case of the switch that contains {@code n} has a guard or a record
-   *     pattern
+   * @return true if an earlier case of the switch that contains {@code n} has a guard that might
+   *     write a location or a record pattern
    */
   @SuppressWarnings("interning:not.interned") // reference equality of trees
   private boolean earlierCasesMayWrite(CaseNode n) {
@@ -4330,8 +4332,13 @@ public abstract class CFAbstractTransfer<
       if (earlier == caseTree) {
         return false;
       }
-      if (CaseUtils.getGuard(earlier) != null) {
-        return true;
+      ExpressionTree guard = CaseUtils.getGuard(earlier);
+      if (guard != null) {
+        WrittenLocations guardWrites = new WrittenLocations();
+        guardWrites.scan(guard, null);
+        if (!guardWrites.isEmpty()) {
+          return true;
+        }
       }
       for (Tree label : CaseUtils.getLabels(earlier)) {
         if (TreeUtils.isDeconstructionPatternTree(label)) {
