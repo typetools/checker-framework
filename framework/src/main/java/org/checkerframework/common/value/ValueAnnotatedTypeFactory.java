@@ -2,6 +2,7 @@ package org.checkerframework.common.value;
 
 import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.IntersectionTypeTree;
 import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TypeCastTree;
@@ -934,7 +935,7 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    *     {@code @Unsigned} annotation
    */
   /*package-private*/ static boolean isUnsignedCast(TypeCastTree tree) {
-    if (tree.getType().getKind() == Tree.Kind.INTERSECTION_TYPE
+    if (tree.getType() instanceof IntersectionTypeTree
         || TypeKindUtils.primitiveOrBoxedToTypeKind(TreeUtils.typeOf(tree)) == null) {
       // An `@Unsigned` annotation is irrelevant to a cast to a reference type such as `Object`, and
       // `getExplicitAnnotationTrees` does not support every cast type, such as `Integer & B`.
