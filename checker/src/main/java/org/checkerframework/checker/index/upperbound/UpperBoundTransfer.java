@@ -339,8 +339,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Returns the given value, without the part of a {@link LessThanLengthOf} or polymorphic qualifier
-   * that might not hold after rounding (see {@link #discardBoundOfFloat} and {@link
+   * Returns the given value, without the part of a {@link LessThanLengthOf} or polymorphic
+   * qualifier that might not hold after rounding (see {@link #discardBoundOfFloat} and {@link
    * #boundAfterRounding}).
    *
    * @param value the value of the right-hand side of an assignment to a {@code float} or {@code
@@ -395,8 +395,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Returns true if the given value, of type {@code double}, might be the result of a conversion
-   * of a {@code long} to {@code double}, which might round the value up, so that the bound of the
+   * Returns true if the given value, of type {@code double}, might be the result of a conversion of
+   * a {@code long} to {@code double}, which might round the value up, so that the bound of the
    * {@code long} might not hold for it. Looks through widening and narrowing conversions, casts,
    * and the arms of a conditional expression. For example, returns true for {@code l}, {@code
    * (double) l}, and {@code b ? l : d} for a {@code long} {@code l} and a {@code double} {@code d}.
@@ -1031,10 +1031,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * rounding to {@code float} might make a value greater than its bound, or if the value of {@code
    * left} is the result of a conversion that might round it (see {@link #convertsValue}), such as
    * the conversion of a {@code long} to {@code double}, because the rounded value might not satisfy
-   * the bound of the unrounded value. Refines neither
-   * the operands of an arithmetic operation in {@code right}, because floating-point arithmetic
-   * rounds, nor {@code right} with a literal or polymorphic qualifier of {@code left}, because such
-   * a qualifier denotes an exact value.
+   * the bound of the unrounded value. Refines neither the operands of an arithmetic operation in
+   * {@code right}, because floating-point arithmetic rounds, nor {@code right} with a literal or
+   * polymorphic qualifier of {@code left}, because such a qualifier denotes an exact value.
    *
    * @param left the greater or equal operand of a floating-point comparison
    * @param leftAnno the upper bound annotation of {@code left}

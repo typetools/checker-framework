@@ -1018,8 +1018,10 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * float} has: the least upper bound for {@code b ? i : 33554432f} is {@code @DoubleVal({16777217,
    * 33554432})}. This method rounds each value of an {@link IntVal} or {@link DoubleVal}
    * annotation, and each bound of an {@link IntRange} annotation, to {@code float}. Rounding is
-   * monotonic, so the rounded range contains the rounded value of each value in the range. An
-   * annotation whose values are all represented exactly is returned unchanged.
+   * monotonic, so the rounded range contains the rounded value of each value in the range. A {@link
+   * DoubleVal} value that might be a {@code long} that was already rounded to {@code double} can
+   * round to either of two {@code float}s, and the result contains both. An annotation whose values
+   * are all represented exactly is returned unchanged.
    *
    * @param exprAnno an annotation of a value that a cast or a widening conversion converts
    * @param exprType the type of the value that the cast or conversion converts
@@ -1050,7 +1052,23 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       return createIntValAnnotation(rounded);
     } else if (AnnotationUtils.areSameByName(exprAnno, DOUBLEVAL_NAME)) {
       List<Double> values = getDoubleValues(exprAnno);
-      List<Double> rounded = CollectionsP.mapList(v -> (double) (float) v.doubleValue(), values);
+      List<Double> rounded = new ArrayList<>(values.size());
+      for (Double v : values) {
+        double dv = v;
+        float f = (float) dv;
+        rounded.add((double) f);
+        // A value might be a `long` that a join already rounded to `double`, as for `b ? l : 0f`
+        // where `l` is a `long`.  Rounding the `long` to `double` and then to `float` can differ
+        // from rounding it to `float` directly, but only if the `double` is halfway between two
+        // `float`s, and only if the `long` is not exactly representable as a `double`.  In that
+        // case, the run-time value might be either `float`, so include both.
+        if (Math.abs(dv) > 0x1p53 && Math.abs(dv) <= 0x1p63 && (double) f != dv) {
+          float other = Math.nextAfter(f, dv);
+          if (dv - (double) f == (double) other - dv) {
+            rounded.add((double) other);
+          }
+        }
+      }
       if (rounded.equals(values)) {
         return exprAnno;
       }

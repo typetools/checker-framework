@@ -1442,8 +1442,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * because it contains an array creation that might create the array that it denotes. That is the
    * case for an array creation itself, as in {@code new int[1]}, and for a row of a fresh array
    * that the creation allocates, as in {@code (new int[1][1])[0]}, or that an initializer creates,
-   * as in {@code (new int[][] {new int[1]})[0]}. It is not the case for a row of a fresh array
-   * that an initializer selects from existing arrays, as in {@code (new int[][] {row})[0]}, which
+   * as in {@code (new int[][] {new int[1]})[0]}. It is not the case for a row of a fresh array that
+   * an initializer selects from existing arrays, as in {@code (new int[][] {row})[0]}, which
    * denotes {@code row} at each evaluation. This method is conservative: it returns true for any
    * other expression that contains an array creation, such as {@code id(new int[1])}.
    *
