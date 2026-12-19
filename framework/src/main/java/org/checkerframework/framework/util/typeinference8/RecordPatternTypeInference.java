@@ -89,9 +89,9 @@ public class RecordPatternTypeInference {
    * @param impossibleMatch true if the record pattern is nested and no value of {@code matchedType}
    *     can match it, so its accessors are never invoked; see {@link #createImpossibleMatchResult}
    * @param patternType the inferred type of the record pattern, which is the receiver type of each
-   *     implicit accessor call; if inference failed or {@code impossibleMatch} is true, the Java type of the record pattern with
-   *     default annotations, except that its primary qualifiers are those of {@code matchedType},
-   *     limited to the qualifier upper bound of the record class
+   *     implicit accessor call; if inference failed or {@code impossibleMatch} is true, the Java
+   *     type of the record pattern with default annotations, except that its primary qualifiers are
+   *     those of {@code matchedType}, limited to the qualifier upper bound of the record class
    * @param componentTypes the types of the record components as members of {@code patternType},
    *     before upward projection, in declaration order
    */
