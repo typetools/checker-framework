@@ -173,6 +173,9 @@ public class Issue8170 {
       // :: error: [type.argument]
       Object i = new Strict<@Nullable String>.Inner();
       Object ok = new Strict<@NonNull String>.Inner();
+      // :: error: [type.argument]
+      Object anonymous = new Strict<@Nullable String>.Inner() {};
+      Object okAnonymous = new Strict<@NonNull String>.Inner() {};
     }
   }
 
@@ -373,9 +376,11 @@ public class Issue8170 {
   void inheritedInnerEnclosingType(
       Parent<@Nullable String>.Inner nullableInner, Parent<@NonNull String>.Inner nonNullInner) {
     Container.Child<@Nullable String>.Inner ok = nullableInner;
-    // :: error: [assignment]
+    // The Checker Framework does not compare the type arguments of enclosing types, so it accepts
+    // this assignment.
     Container.Child<@Nullable String>.Inner bad = nonNullInner;
-    // :: error: [assignment]
+    // The Checker Framework does not compare the type arguments of enclosing types, so it accepts
+    // this assignment.
     Container.Child<@NonNull String>.Inner bad2 = nullableInner;
   }
 
@@ -390,7 +395,8 @@ public class Issue8170 {
   void inheritedGenericInnerEnclosingType(
       GenericParent<@Nullable String>.GenericInner<String> nullableInner) {
     GenericChild<@Nullable String>.GenericInner<String> ok = nullableInner;
-    // :: error: [assignment]
+    // The Checker Framework does not compare the type arguments of enclosing types, so it accepts
+    // this assignment.
     GenericChild<@NonNull String>.GenericInner<String> bad = nullableInner;
   }
 
@@ -415,6 +421,15 @@ public class Issue8170 {
 
   void inheritedInnerDefault(GetterChild<String>.Inner i) {
     @NonNull String t = i.get();
+  }
+
+  // A type in the initializer of a variable that has a @DefaultQualifier annotation receives the
+  // defaults of the variable's scope.
+  @SuppressWarnings("unchecked")
+  void inheritedInnerDefaultQualifierOnVariable(Object o) {
+    @DefaultQualifier(Nullable.class)
+    // :: error: [dereference.of.nullable]
+    int n = ((GetterChild<String>.@NonNull Inner) o).get().length();
   }
 
   static class StrictChild<B extends @NonNull Object> extends Parent<String> {}

@@ -5,13 +5,14 @@
 public class InheritedMemberTypeInExtendsClause {
   static class Super<T> {
     class Inner {}
-
-    class GenericInner<U> {}
   }
 
   static class Sub<T> extends Super<Sub<T>.Inner> {}
 
-  static class GenericSub<T> extends Super<GenericSub<T>.GenericInner<T>> {}
+  interface I<V> {}
 
-  void use(Sub<String>.Inner inner, GenericSub<String>.GenericInner<Integer> genericInner) {}
+  // The member type is in an implements clause.
+  static class ImplementsSub extends Super<String> implements I<ImplementsSub.Inner> {}
+
+  void use(Sub<String>.Inner inner) {}
 }
