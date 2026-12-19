@@ -453,6 +453,26 @@ public class Reassignment {
     }
   }
 
+  static class RowHolder {
+    int @MinLen(1) [][] rows = new int[1][];
+
+    @org.checkerframework.dataflow.qual.Pure
+    static @IntRange(from = 0, to = 0) int zero() {
+      return 0;
+    }
+  }
+
+  // The left operand reads `holder` before it reassigns `holder`, so afterward
+  // `holder.rows[Reassignment.RowHolder.zero()]` might denote a different sequence than the one
+  // that was compared.  The equality must not give it the same length as `b`.
+  @SuppressWarnings("static") // the static method `zero` is called on an expression
+  void equalityOperandReassignsVariableItNames(RowHolder holder, RowHolder other, int[] b) {
+    if (holder.rows[(holder = other).zero()].length == b.length) {
+      // :: error: [assignment]
+      int @SameLen("holder.rows[Reassignment.RowHolder.zero()]") [] out = b;
+    }
+  }
+
   // A postfix decrement in an operand of an equality test reassigns the variable that the type of
   // the other operand names.
   void postfixDecrementInEquality(@LessThan("#2") int i, int end) {
@@ -640,6 +660,80 @@ public class Reassignment {
         // :: error: [array.access.unsafe.high.range]
         pick(new Object[0]).arr[j] = 0;
       }
+    }
+  }
+
+  // A pure method that might choose a holder based on the identity of its varargs array.
+  @org.checkerframework.dataflow.qual.Pure
+  SharedHolder pickAny(Object... keys) {
+    return SharedHolder.shared;
+  }
+
+  // Each call to `pickAny()` passes a different, freshly created varargs array, so the two calls
+  // might return different holders, and the assignment is not a self-assignment.
+  void varargsArrayInReceiverIsNotSelfAssignment(int i, int j) {
+    if (i >= 0 && i < pickAny().arr.length) {
+      if (i == (j = first(i, pickAny().arr = pickAny().arr))) {
+        // :: error: [array.access.unsafe.high.range]
+        pickAny().arr[j] = 0;
+      }
+    }
+  }
+
+  static int which = 0;
+
+  static class InitWhich {
+    static int trigger = initialize();
+
+    static int initialize() {
+      which = 1;
+      return 0;
+    }
+  }
+
+  // A pure method that might choose a holder based on its arguments.
+  @org.checkerframework.dataflow.qual.Pure
+  SharedHolder pick(int key, int other) {
+    return SharedHolder.shared;
+  }
+
+  // Reading `InitWhich.trigger` might initialize `InitWhich`, which changes `which` after the
+  // left-hand side has read it, so the two calls to `pick` might return different holders, and the
+  // assignment is not a self-assignment.
+  void classInitializationInArgumentIsNotSelfAssignment(int i, int j) {
+    if (i >= 0 && i < pick(which, InitWhich.trigger).arr.length) {
+      if (i
+          == (j =
+              first(i, pick(which, InitWhich.trigger).arr = pick(which, InitWhich.trigger).arr))) {
+        // :: error: [array.access.unsafe.high.range]
+        pick(which, InitWhich.trigger).arr[j] = 0;
+      }
+    }
+  }
+
+  // `Reassignment` is initialized wherever its code runs, so reading its static field `which`
+  // initializes no class, and the assignment is a self-assignment.
+  void currentClassStaticFieldSelfAssignmentKeepsRefinement(int i, int j) {
+    if (i >= 0 && i < pick(which, 0).arr.length) {
+      if (i == (j = first(i, pick(which, 0).arr = pick(which, 0).arr))) {
+        pick(which, 0).arr[j] = 0;
+      }
+    }
+  }
+
+  // The target's index reads `box.n` and then reassigns `box`.  The Java expression for the target
+  // omits the qualifier `(box = other)` of the static field `width`, so afterward it denotes an
+  // element selected by the new `box.n`, which might differ from the element that was assigned.
+  void targetIndexReassignsVariableItNames(
+      int @MinLen(21) [][] rows,
+      Box box,
+      Box other,
+      @NonNegative int n,
+      @IntRange(from = 0, to = 100) int i) {
+    rows[box.n + (box = other).width] = new int[n];
+    if (i < n) {
+      // :: error: [array.access.unsafe.high.range]
+      rows[box.n + Box.width][i] = 0;
     }
   }
 
@@ -890,6 +984,54 @@ public class Reassignment {
     }
   }
 
+  static class Parent {
+    Holder child = new Holder();
+  }
+
+  @org.checkerframework.checker.index.qual.Positive int positiveOfObject(Object x) {
+    return 1;
+  }
+
+  // A dimension reassigns `p.child`, the receiver of the target, after the target was evaluated.
+  // Afterward, `p.child.arr` denotes the field of a different object than the one that was
+  // assigned, so no bound on its length is established.
+  void dimensionReassignsReceiverOfFieldTarget(Parent p, Holder other, int n) {
+    if (n >= 0 && n <= 100) {
+      p.child.arr = new int[positiveOfObject(p.child = other) + n];
+      // :: error: [assignment]
+      @LTLengthOf("p.child.arr") int k = n;
+    }
+  }
+
+  // An operand of an equality test reassigns `a`, which the refined type of `b` names.  That fact
+  // is ignored, but the equality still gives `c`, which `a` now refers to, the same length as `b`.
+  void equalityKeepsRelationshipNotNamingReassignedVariable(int[] a, int[] b, int[] c) {
+    if (b.length == a.length) {
+      if (b == (a = c)) {
+        int @SameLen("b") [] d = c;
+      }
+    }
+  }
+
+  // The refined type of `b` names both `a`, which an operand of the equality test reassigns, and
+  // `d`.  The equality ignores the fact about `a`, but keeps the fact about `d`.
+  void equalityKeepsOtherFactOfStaleAnnotation(int[] a, int[] b, int[] c, int[] d) {
+    if (b.length == a.length && b.length == d.length) {
+      if (b == (a = c)) {
+        int @SameLen("d") [] e = c;
+      }
+    }
+  }
+
+  // Reassigning the local variable `java` does not discard a refined type that names the class
+  // `java.io.File`, whose package name starts with the same identifier.
+  void packageNameKeepsRefinement(int i, int java) {
+    if (i >= 0 && i < File.separator.length()) {
+      java = 1;
+      File.separator.charAt(i);
+    }
+  }
+
   @org.checkerframework.dataflow.qual.Pure
   SharedHolder pickLong(long key) {
     return SharedHolder.shared;
@@ -1131,6 +1273,16 @@ public class Reassignment {
     }
   }
 
+  // The argument `value = ONE` of an annotation in an operand of an equality test is not an
+  // assignment of a variable, so the equality gives `j` the refined type of `i`.
+  void annotationArgumentInIntEquality(int[] a, int @MinLen(1) [] b, int i, int j) {
+    if (i >= 0 && i < a.length) {
+      if (i == (j = first(i, (int @MinLen(value = ONE) []) b))) {
+        a[j] = 0;
+      }
+    }
+  }
+
   int[] pickSecond(int x, int[] y) {
     return y;
   }
@@ -1266,6 +1418,14 @@ public class Reassignment {
     }
   }
 
+  // No variable is reassigned, so the allocation gives the operand `sizes[box.n]` a bound.
+  void dimensionOperandWithStableKey(@NonNegative int @MinLen(11) [] sizes, Box box, int i) {
+    int[] out = new int[sizes[box.n] + 1];
+    if (i >= 0 && i <= sizes[box.n]) {
+      out[i] = 0;
+    }
+  }
+
   static class OuterWithField {
     int[] g;
 
@@ -1285,8 +1445,65 @@ public class Reassignment {
     }
   }
 
+  static class OuterWithAliasedHolder {
+    Holder h = new Holder();
+
+    class InnerWithHolder {
+      SharedHolder h = new SharedHolder();
+
+      // The refined type of `i` names `OuterWithAliasedHolder.this.h.arr`, which is printed as
+      // "this.h.arr".  In `InnerWithHolder`, that text denotes the field `arr` of a
+      // `SharedHolder`, but the assignment to the field `arr` of a `Holder` must still discard the
+      // refined type.
+      void enclosingFieldChainDiscardsRefinement(Holder alias, int i) {
+        if (i >= 0 && i < OuterWithAliasedHolder.this.h.arr.length) {
+          alias.arr = new int[0];
+          // :: error: [array.access.unsafe.high.range]
+          OuterWithAliasedHolder.this.h.arr[i] = 0;
+        }
+      }
+    }
+  }
+
+  static class HidingSubclass extends Reassignment {
+    int[] f;
+
+    // The field `f` that this class declares hides the inherited field `super.f`.  This class has
+    // no enclosing instance, so "super.f" denotes the inherited field, and assigning `this.f` does
+    // not discard a refined type that names `super.f`.
+    void hidingFieldWriteKeepsInheritedFieldRefinement(int i, int[] c) {
+      if (i >= 0 && i < super.f.length) {
+        this.f = c;
+        super.f[i] = 0;
+      }
+    }
+  }
+
   static class HasLengthField {
     int length;
+
+    // The anonymous class assigns the field `length` of `holder`, which is not the length of the
+    // array `arr`, so the equality gives `j` the refined type of `i`, which names `arr.length`.
+    void anonymousClassAssignsLengthField(
+        int[] arr, HasLengthField holder, int i, int j, int candidate) {
+      if (i < arr.length) {
+        if (i
+            == (j =
+                first(
+                    candidate,
+                    new Object() {
+                      {
+                        holder.length = 0;
+                      }
+                    }))) {
+          @LessThan("arr.length") int checked = j;
+        }
+      }
+    }
+
+    int first(int x, Object o) {
+      return x;
+    }
 
     // The `length` of an array is not the field `length`.
     void arrayLengthIsNotField(int[] a, @LessThan("#1.length") int i) {
@@ -1715,5 +1932,68 @@ public class Reassignment {
       java = 1;
       File.separator.charAt(i);
     }
+  }
+
+  static class Select {}
+
+  static class Picker {
+    @org.checkerframework.dataflow.qual.Pure
+    @IntRange(from = 0, to = 0) int Select() {
+      return 0;
+    }
+  }
+
+  // The local variable `Reassignment` obscures the class `Reassignment`, so
+  // `Reassignment.Select()` is a call of a method of the local variable, not a use of the class
+  // `Reassignment.Select`.  Reassigning the local variable must discard the refined type of `n`.
+  void localNamedLikeClassWithMethodCall(
+      int @MinLen(1) [][] rows, Picker Reassignment, Picker other, int n) {
+    if (n >= 0 && n < rows[Reassignment.Select()].length) {
+      Reassignment = other;
+      // :: error: [array.access.unsafe.high.range]
+      rows[Reassignment.Select()][n] = 0;
+    }
+  }
+
+  // The method writes the field `h.arr` after the outer lambda expression creates the inner one
+  // and before the inner one runs, so the inner lambda body must not use the refined type of `j`.
+  void methodWritesFieldBetweenNestedLambdas(Holder h, int i) {
+    java.util.function.Supplier<Runnable> outer =
+        () -> {
+          if (i >= 0 && i < h.arr.length) {
+            final int j = i;
+            return () -> {
+              // :: error: [array.access.unsafe.high.range]
+              h.arr[j] = 1;
+            };
+          }
+          return () -> {};
+        };
+    Runnable inner = outer.get();
+    h.arr = new int[0];
+    inner.run();
+  }
+
+  // The refined type of `j` names `h.f`, where `h` is a `HolderA`.  At the write of `a.f`, the
+  // name `h` denotes a different local variable, a `HolderB`.  The write must still discard the
+  // refined type of `j`.
+  void laterBlockReusesLocalName(HolderA a, HolderB b, int i) {
+    Runnable r = () -> {};
+    {
+      final HolderA h = a;
+      if (i >= 0 && i < h.f.length) {
+        final int j = i;
+        r =
+            () -> {
+              // :: error: [array.access.unsafe.high.range]
+              h.f[j] = 1;
+            };
+      }
+    }
+    {
+      HolderB h = b;
+      a.f = new int[0];
+    }
+    r.run();
   }
 }
