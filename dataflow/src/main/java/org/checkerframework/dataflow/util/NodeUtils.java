@@ -140,7 +140,7 @@ public final class NodeUtils {
     }
     if (n instanceof BooleanLiteralNode bln) {
       return bln.getValue() != negated;
-    } else if (n instanceof MethodInvocationNode min && isBooleanUnboxingCall(min)) {
+    } else if (n instanceof MethodInvocationNode min && isUnboxingCall(min)) {
       // An unboxing call has no side effects and equals its receiver.
       Boolean receiverValue = constantBooleanValue(min.getTarget().getReceiver());
       return receiverValue == null ? null : receiverValue != negated;
@@ -158,9 +158,11 @@ public final class NodeUtils {
   /**
    * Returns true if the given boolean expression can evaluate to {@code value}. Returns false only
    * if the expression certainly does not evaluate to {@code value}. For example, {@code (b ^ true)
-   * & false} cannot evaluate to true, whatever the value of {@code b}.
+   * & false} cannot evaluate to true, whatever the value of {@code b}. The expression may be the
+   * boxing conversion of a boolean expression, as for {@code return false;} in a method that
+   * returns {@code Boolean}.
    *
-   * @param n a node for a boolean expression
+   * @param n a node for a boolean expression, or for its boxing conversion
    * @param value a boolean value
    * @return true if {@code n} can evaluate to {@code value}
    */
@@ -184,9 +186,13 @@ public final class NodeUtils {
           | ((operandValues & CAN_BE_FALSE) != 0 ? CAN_BE_TRUE : 0);
     } else if (n instanceof BooleanLiteralNode bln) {
       return bln.getValue() ? CAN_BE_TRUE : CAN_BE_FALSE;
-    } else if (n instanceof MethodInvocationNode min && isBooleanUnboxingCall(min)) {
+    } else if (n instanceof MethodInvocationNode min && isUnboxingCall(min)) {
       // An unboxing call equals its receiver.
       return possibleBooleanValues(min.getTarget().getReceiver());
+    } else if (n instanceof MethodInvocationNode min && min.isBoxing()) {
+      // A boxing conversion that the CFG builder inserted, as for `return false;` in a method that
+      // returns `Boolean`, equals its argument.
+      return possibleBooleanValues(min.getArgument(0));
     } else if (n instanceof BinaryOperationNode bon
         // An operator of another type, such as `==` on two boxed operands, which Java compares by
         // reference, is not handled.
@@ -225,13 +231,18 @@ public final class NodeUtils {
   }
 
   /**
-   * Returns true if the given node is a call to {@code Boolean.booleanValue()}, such as the CFG
-   * builder inserts to unbox a {@code Boolean} operand whose other operand is a primitive.
+   * Returns true if the given node is an unboxing call. That is the case if {@link
+   * MethodInvocationNode#isUnboxing} says so, or if the node is a call to {@code
+   * Boolean.booleanValue()}, which a custom CFG might create without marking it as an unboxing
+   * call.
    *
    * @param n a method invocation node
-   * @return true if {@code n} is a call to {@code Boolean.booleanValue()}
+   * @return true if {@code n} is an unboxing call
    */
-  private static boolean isBooleanUnboxingCall(MethodInvocationNode n) {
+  private static boolean isUnboxingCall(MethodInvocationNode n) {
+    if (n.isUnboxing()) {
+      return true;
+    }
     ExecutableElement method = n.getTarget().getMethod();
     return n.getArguments().isEmpty()
         && method.getSimpleName().contentEquals("booleanValue")
