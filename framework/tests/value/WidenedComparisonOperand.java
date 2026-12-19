@@ -52,6 +52,16 @@ public class WidenedComparisonOperand {
     }
   }
 
+  void longRangeEqualsTwoToThe63(
+      @IntRange(from = 9223372036854775700L, to = Long.MAX_VALUE) long l) {
+    double d = 0x1p63;
+    if (l == d) {
+      // `(double) Long.MAX_VALUE` is 2^63.
+      // :: error: (assignment)
+      @IntVal(42) long x = l;
+    }
+  }
+
   void intRangeLessThanFloatExact(@IntRange(from = 0, to = 100) int i) {
     float f = 10.5f;
     if (i < f) {
