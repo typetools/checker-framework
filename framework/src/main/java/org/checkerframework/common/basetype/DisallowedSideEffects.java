@@ -755,9 +755,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * what the {@link SideEffectsOnly} annotation of the method being checked permits.
    *
    * <p>The method that runs overrides each of the declarations, so it obeys the contract of each of
-   * them. If any of them modifies nothing, then neither does the call. Otherwise, each declaration
-   * that has a side-effect contract is checked, so that no contract hides an effect that another
-   * contract reveals. If none of them has a contract, then the call might modify arbitrary state.
+   * them. If any of them modifies nothing, then neither does the call. If the {@link
+   * SideEffectsOnly} annotation of the method being checked covers everything that the contract of
+   * any of them permits (see {@link #isCoveredImplicitCall}), then the call's side effects are
+   * permitted. Otherwise, each declaration that has a side-effect contract is checked, so that no
+   * contract hides an effect that another contract reveals. If none of them has a contract, then
+   * the call might modify arbitrary state.
    *
    * @param node the tree to report an error at
    * @param declarations the declarations that the implicit call might invoke, as returned by {@link
@@ -769,7 +772,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected void checkImplicitCall(
       Tree node, List<ExecutableElement> declarations, @Nullable JavaExpression receiver) {
     for (ExecutableElement declaration : declarations) {
-      if (modifiesNothing(declaration)) {
+      if (modifiesNothing(declaration) || isCoveredImplicitCall(declaration, receiver)) {
         return;
       }
     }
@@ -784,6 +787,60 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // This reports that the call might modify arbitrary state.
       checkImplicitCall(node, declarations.get(0), receiver);
     }
+  }
+
+  /**
+   * Returns true if the {@link SideEffectsOnly} annotation of the method being checked covers every
+   * expression that the contract of the given declaration permits an implicit call on the given
+   * receiver to modify. Then the call's side effects are permitted, because the method that runs
+   * obeys that contract. Reports no error.
+   *
+   * <p>An expression counts as covered only if it is listed in the annotation of the method being
+   * checked or reached through one of the listed expressions, or if it cannot be modified at all.
+   * An expression that is dismissed because it denotes an object that no caller can refer to, such
+   * as the receiver {@code this} of a call whose receiver is null or a freshly allocated object,
+   * does not count: another declaration's contract might reveal that the call modifies an object
+   * reached through that object, which might have existed before the call.
+   *
+   * @param declaration a declaration that the implicit call might invoke
+   * @param receiver the receiver of the call, or null if the receiver is an object that no caller
+   *     can refer to
+   * @return true if the annotation of the method being checked covers everything that {@code
+   *     declaration}'s contract permits the call to modify
+   */
+  protected boolean isCoveredImplicitCall(
+      ExecutableElement declaration, @Nullable JavaExpression receiver) {
+    Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
+        checker.getTypeFactory().getSideEffectsOnlyExpressionMap(declaration);
+    if (seOnlyExpressionStrings == null) {
+      return false;
+    }
+    for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
+      ExecutableElement declaringMethod = entry.getKey();
+      for (String exprString : entry.getValue()) {
+        JavaExpression atDeclaration;
+        try {
+          atDeclaration = StringToJavaExpression.atMethodDecl(exprString, declaringMethod, checker);
+        } catch (JavaExpressionParseException ex) {
+          return false;
+        }
+        // As in `normalizeCalleeSideEffectsOnlyExpression`, but without reporting an error.
+        atDeclaration = JavaExpression.superToThisExceptCallReceivers(atDeclaration);
+        if (atDeclaration.containsOfClass(SuperReference.class)) {
+          return false;
+        }
+        if (receiver == null && atDeclaration.containsOfClass(ThisReference.class)) {
+          // The expression is, or is reached through, an object that no caller can refer to.
+          return false;
+        }
+        JavaExpression atCallSite =
+            receiver == null ? atDeclaration : withReceiver(atDeclaration, receiver);
+        if (atCallSite.isModifiableByOtherCode() && !isCoveredByAnnotation(atCallSite)) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   /**

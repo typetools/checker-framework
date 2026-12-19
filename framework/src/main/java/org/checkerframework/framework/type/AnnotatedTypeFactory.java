@@ -2937,13 +2937,16 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Returns the element type of {@code alternative}, one of the alternatives of the union type of
-   * {@code expression}, which is a multi-catch parameter. This is the type of {@code
-   * expression.iterator().next()} when {@code expression} is an instance of {@code alternative}.
+   * {@code expression}, which is a multi-catch parameter. This is the element type that checking
+   * an enhanced for loop over {@code expression} uses when {@code expression} has type {@code
+   * alternative}: the type argument of {@code alternative} as a subtype of {@link Iterable}. It
+   * might be a supertype of the return type of {@code next()}, if {@code alternative} overrides
+   * {@code iterator()} to return an iterator with a more specific element type.
    *
    * @param expression a multi-catch parameter whose type implements {@link Iterable}
    * @param alternative one of the alternatives of the union type of {@code expression}
-   * @return the type of {@code expression.iterator().next()} when {@code expression} is an instance
-   *     of {@code alternative}
+   * @return the element type that checking an enhanced for loop over {@code expression} uses when
+   *     {@code expression} has type {@code alternative}
    */
   public AnnotatedTypeMirror getIterableElementTypeOfAlternative(
       ExpressionTree expression, AnnotatedTypeMirror alternative) {
