@@ -351,13 +351,16 @@ public abstract class CFAbstractTransfer<
         // expression, might reassign a variable that the value of the captured variable names,
         // after the lambda expression is created.  The lambda body might run after that
         // reassignment.
+        // The facts of the captured values were established in the class that encloses the lambda
+        // expression, or were inherited from the class that declares the captured variable.
+        @Nullable ClassTree captureClass = enclosingClass(lambda.getLambdaTree());
         Iterator<Map.Entry<LocalVariable, V>> localIterator =
             store.localVariableValues.entrySet().iterator();
         while (localIterator.hasNext()) {
           Map.Entry<LocalVariable, V> entry = localIterator.next();
           @Nullable V value =
               withoutFactsNamingVariablesAssignedInScope(
-                  entry.getValue(), entry.getKey().getElement(), lambdaScopes);
+                  entry.getValue(), entry.getKey().getElement(), lambdaScopes, captureClass);
           if (value == null) {
             localIterator.remove();
           } else {
@@ -624,7 +627,7 @@ public abstract class CFAbstractTransfer<
         while (enclosingMethodOfCurrentMethod != null) {
           if (enclosingMethodOfVariableDeclaration.equals(enclosingMethodOfCurrentMethod)) {
             @Nullable V value =
-                withoutFactsNamingVariablesAssignedInScope(e.getValue(), elem, useScopes);
+                withoutFactsNamingVariablesAssignedInScope(e.getValue(), elem, useScopes, null);
             if (value != null) {
               LocalVariable l = new LocalVariable(elem);
               store.insertValue(l, value);
@@ -689,6 +692,13 @@ public abstract class CFAbstractTransfer<
    * class. So, for an assignment in such code, only the text of the facts is examined (see {@link
    * DependentTypesHelper#mightName(String, VariableElement, TreePath)}).
    *
+   * <p>A value that a lambda expression captures might also contain facts that were established in
+   * the class that encloses the lambda expression ({@code captureClass}), such as a fact "this.h.f"
+   * about the field {@code h} of a local class, where the class that declares {@code variable} has
+   * a different field {@code h}. The value does not record which facts were established where, so
+   * the facts are parsed only in code whose class is both the class that declares {@code variable}
+   * and {@code captureClass}; elsewhere, only the text of the facts is examined.
+   *
    * <p>The code that uses the value might not be within any of those scopes, and it, or the code
    * that encloses it, might also assign such a variable. For example, a method of a local class
    * that is declared where {@code variable} is might create a lambda expression that uses {@code
@@ -699,17 +709,21 @@ public abstract class CFAbstractTransfer<
    * @param variable an effectively final local variable
    * @param useScopes the bodies of the code that uses the value and of the code that encloses it
    *     (see {@link #enclosingScopes})
+   * @param captureClass the class that encloses the lambda expression that captured {@code value},
+   *     or null if {@code value} is the value of {@code variable} when it was initialized
    * @return {@code value} without the facts that might name a variable that the code in which
    *     {@code variable} is declared, or code that encloses it, assigns, or that one of {@code
    *     useScopes} assigns, or null if no informative value remains
    */
   private @Nullable V withoutFactsNamingVariablesAssignedInScope(
-      V value, VariableElement variable, List<Tree> useScopes) {
+      V value, VariableElement variable, List<Tree> useScopes, @Nullable ClassTree captureClass) {
     if (!analysis.getTypeFactory().getDependentTypesHelper().hasDependentAnnotations()) {
       return value;
     }
     ClassTree declaringClass =
         enclosingClass(analysis.getTypeFactory().declarationFromElement(variable));
+    @SuppressWarnings("interning:not.interned") // reference equality of class trees
+    boolean factsHaveOneClass = captureClass == null || captureClass == declaringClass;
     // A scope is examined once, even if it both declares `variable` and contains the use.
     List<Tree> scopes = new ArrayList<>(declaringScopes(variable));
     for (Tree useScope : useScopes) {
@@ -723,7 +737,8 @@ public abstract class CFAbstractTransfer<
     for (Tree scope : scopes) {
       List<AssignedVariable> assigned = variablesAssignedInScope(scope);
       @SuppressWarnings("interning:not.interned") // reference equality of class trees
-      boolean sameClass = declaringClass != null && enclosingClass(scope) == declaringClass;
+      boolean sameClass =
+          factsHaveOneClass && declaringClass != null && enclosingClass(scope) == declaringClass;
       if (!sameClass) {
         List<AssignedVariable> textOnly = new ArrayList<>(assigned.size());
         for (AssignedVariable a : assigned) {

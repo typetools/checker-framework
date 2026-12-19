@@ -1625,4 +1625,83 @@ public class Reassignment {
       l.go();
     }
   }
+
+  static class StaticArrayField {
+    static int[] a = new int[1];
+  }
+
+  // A method of a local class writes the field `StaticArrayField.a`, which the refined type of the
+  // captured variable `j` names, and then creates a lambda expression that uses `j`.
+  void localClassMethodWritesStaticFieldBeforeLambdaCreation(int i) {
+    if (i >= 0 && i < StaticArrayField.a.length) {
+      final int j = i;
+      class L {
+        Runnable make() {
+          StaticArrayField.a = new int[0];
+          return () -> {
+            // :: error: [array.access.unsafe.high.range]
+            StaticArrayField.a[j] = 1;
+          };
+        }
+      }
+      new L().make().run();
+    }
+  }
+
+  static class OuterWithHolderB {
+    HolderB h = new HolderB();
+
+    // The lambda expression captures `j`, whose refined type names "this.h.f", in the local class
+    // `L`, whose field `h` is a `HolderA`.  The enclosing method writes `alias.f`, which might be
+    // `this.h.f` of `L`, though in `OuterWithHolderB` "this.h.f" names a field of a `HolderB`.  The
+    // write must discard the refined type of `j`.
+    void localClassFieldHidesOuterField(HolderA alias, int i) {
+      final int j = i;
+      class L {
+        HolderA h = alias;
+
+        Runnable prepare() {
+          if (j >= 0 && j < this.h.f.length) {
+            return () -> {
+              // :: error: [array.access.unsafe.high.range]
+              this.h.f[j] = 1;
+            };
+          }
+          return () -> {};
+        }
+      }
+      Runnable r = new L().prepare();
+      alias.f = new int[0];
+      r.run();
+    }
+  }
+
+  static class WithLengthField {
+    int length = 0;
+  }
+
+  // The refined type of `j` names `rows[h.length]`, where `h` is a `WithLengthField`.  At the write
+  // of `alias.length`, the name `h` denotes a different local variable, an array, so "h.length"
+  // parses as the length of an array.  The write must still discard the refined type of `j`.
+  void laterBlockReusesLocalNameAsArray(int[][] rows, WithLengthField alias, int i) {
+    Runnable r = () -> {};
+    {
+      final WithLengthField h = alias;
+      // :: error: [array.access.unsafe.low] :: error: [array.access.unsafe.high]
+      if (i >= 0 && i < rows[h.length].length) {
+        final int j = i;
+        r =
+            () -> {
+              // :: error: [array.access.unsafe.low] :: error: [array.access.unsafe.high]
+              // :: error: [array.access.unsafe.high.range]
+              rows[h.length][j] = 1;
+            };
+      }
+    }
+    {
+      int[] h = new int[0];
+      alias.length = 1;
+    }
+    r.run();
+  }
 }
