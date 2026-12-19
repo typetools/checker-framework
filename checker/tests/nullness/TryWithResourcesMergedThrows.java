@@ -1,0 +1,92 @@
+// When the type of a resource inherits several `close()` methods, none of which overrides
+// another, the implicit `close()` call may throw only the checked exceptions that every one of
+// them permits, after the throws clause of a generic `close()` is erased.  The implicit
+// `close()` call terminates execution if any one of them is annotated @TerminatesExecution.
+
+import java.io.IOException;
+import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.qual.TerminatesExecution;
+
+public class TryWithResourcesMergedThrows {
+  abstract static class NoThrows {
+    public abstract void close();
+  }
+
+  interface ThrowsIOException extends AutoCloseable {
+    @Override
+    void close() throws IOException;
+  }
+
+  abstract static class Both extends NoThrows implements ThrowsIOException {}
+
+  void noCheckedException(Both b) {
+    @Nullable Object o = null;
+    try (Both r = b) {
+    } catch (RuntimeException e) {
+    } catch (Exception e) {
+      // This is dead code, because close() throws no checked exception.
+      o.toString();
+    }
+  }
+
+  void checkedException(ThrowsIOException t) throws Exception {
+    @Nullable Object o = null;
+    try (ThrowsIOException r = t) {
+    } catch (RuntimeException e) {
+    } catch (Exception e) {
+      // :: error: [dereference.of.nullable]
+      o.toString();
+    }
+  }
+
+  abstract static class ThrowsIOExceptionClass {
+    public abstract void close() throws IOException;
+  }
+
+  interface GenericClose {
+    <E extends Exception> void close() throws E;
+  }
+
+  abstract static class GenericBoth extends ThrowsIOExceptionClass
+      implements GenericClose, AutoCloseable {}
+
+  // The throws clause of GenericClose.close() is erased to Exception, so close() may throw
+  // IOException.
+  void genericCheckedException(GenericBoth g) throws Exception {
+    @Nullable Object o = null;
+    try (GenericBoth r = g) {
+    } catch (IOException e) {
+      // :: error: [dereference.of.nullable]
+      o.toString();
+    }
+  }
+
+  abstract static class Terminates {
+    @TerminatesExecution
+    public abstract void close();
+  }
+
+  abstract static class TerminatesAutoCloseable extends Terminates implements AutoCloseable {}
+
+  void terminatingClose() {
+    @Nullable Object o = null;
+    // The initializer is non-null, so close() is called.
+    try (TerminatesAutoCloseable r =
+        new TerminatesAutoCloseable() {
+          @Override
+          public void close() {
+            throw new Error();
+          }
+        }) {}
+    // This is dead code, because close() terminates execution.
+    o.toString();
+  }
+
+  void terminatingCloseNullable(@Nullable TerminatesAutoCloseable t) {
+    @Nullable Object o = null;
+    try (TerminatesAutoCloseable r = t) {}
+    // The resource might be null, and a null resource is not closed, so this is reachable.
+    // :: error: [dereference.of.nullable]
+    o.toString();
+  }
+}

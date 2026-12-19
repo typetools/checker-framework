@@ -105,6 +105,246 @@ public class DesugaredCalls {
     for (String s : r) {}
   }
 
+  // A type that inherits `iterator()` from two unrelated interfaces calls the one with the more
+  // specific return type, `StringIterable.iterator()`, regardless of the order of the interfaces.
+  // So the iterator is a `LoggingIterator`, whose `next()` modifies `DesugaredCalls.log`.  If the
+  // check instead used the iterator type `Iterator<String>`, whose `next()` modifies only the
+  // iterator, then it would report no error.
+  interface StringIterable {
+    @SideEffectFree
+    LoggingIterator iterator();
+  }
+
+  interface UnannotatedIterableInterface extends Iterable<String> {
+    @Override
+    Iterator<String> iterator();
+  }
+
+  interface StringIterableFirst extends StringIterable, UnannotatedIterableInterface {}
+
+  interface StringIterableLast extends UnannotatedIterableInterface, StringIterable {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverStringIterableFirst(StringIterableFirst r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (String s : r) {}
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverStringIterableLast(StringIterableLast r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (String s : r) {}
+  }
+
+  // The iterator of a `GenericIterable<I>` has type `I`.  The check uses the `hasNext()` and
+  // `next()` methods of the type argument for `I`, not those of its bound.
+  abstract static class LoggingIterator implements Iterator<String> {
+    // `Iterator.next()` is `@SideEffectsOnly("this")`.
+    @Override
+    @SideEffectsOnly("DesugaredCalls.log")
+    // :: error: (purity.sideeffectsonly.overriding)
+    public abstract String next();
+  }
+
+  abstract static class NonLoggingIterator extends LoggingIterator {
+    @Override
+    @SideEffectFree
+    public abstract String next();
+  }
+
+  abstract static class GenericIterable<I extends LoggingIterator> implements Iterable<String> {
+    @Override
+    @SideEffectFree
+    public abstract I iterator();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverNonLoggingIterator(GenericIterable<NonLoggingIterator> r) {
+    for (String s : r) {}
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverLoggingIterator(GenericIterable<LoggingIterator> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (String s : r) {}
+  }
+
+  // `next()` of a `Both` resolves to `StringNext.next()`, whose return type is more specific than
+  // that of `Iterator<Object>.next()`.  `StringNext.next()` has no side-effect annotation, but the
+  // method that runs also overrides `Iterator.next()`, so it obeys `Iterator.next()`'s contract.
+  interface StringNext {
+    String next();
+  }
+
+  interface Both extends Iterator<Object>, StringNext {}
+
+  abstract static class Source<I extends Iterator<Object>> implements Iterable<Object> {
+    @Override
+    @SideEffectFree
+    public abstract I iterator();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverUnannotatedMoreSpecificNext(Source<Both> r) {
+    for (Object o : r) {}
+  }
+
+  // The same, but the bound of the iterator's type parameter declares a `next()` whose contract is
+  // more specific than `Iterator.next()`'s.  The method that runs overrides `LoggingObjectNext`'s,
+  // so the check uses that contract rather than `Iterator.next()`'s.
+  interface LoggingObjectNext extends Iterator<Object> {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.log")
+    // :: error: (purity.sideeffectsonly.overriding)
+    Object next();
+  }
+
+  interface LoggingBoth extends LoggingObjectNext, StringNext {}
+
+  abstract static class LoggingSource<I extends LoggingObjectNext> implements Iterable<Object> {
+    @Override
+    @SideEffectFree
+    public abstract I iterator();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverUnannotatedMoreSpecificLoggingNext(LoggingSource<LoggingBoth> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // `BackedBoth` inherits `BackedIterator.next()` and the unrelated `NarrowNext.next()`.
+  // Resolution chooses `NarrowNext.next()` for its more specific return type, but the method that
+  // runs also overrides `BackedIterator.next()`, whose contract reveals a modification of
+  // `this.backing`, which might be an object that existed before the loop.
+  abstract static class BackedIterator implements Iterator<Object> {
+    List<Object> backing;
+
+    @Override
+    @SideEffectsOnly("this.backing")
+    public abstract Object next();
+  }
+
+  interface NarrowNext {
+    @SideEffectsOnly("this")
+    String next();
+  }
+
+  abstract static class BackedBoth extends BackedIterator implements NarrowNext {}
+
+  abstract static class BackedSource<I extends BackedIterator> implements Iterable<Object> {
+    @Override
+    @SideEffectFree
+    public abstract I iterator();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverBackedBoth(BackedSource<BackedBoth> r) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // `MergedIterable` inherits `SideEffectFreeIterableBase.iterator()` and the unrelated
+  // `PlainIterable.iterator()`, which have the same return type.  Whichever one resolution chooses,
+  // the method that runs overrides both, so it obeys the `@SideEffectFree` contract.
+  abstract static class SideEffectFreeIterableBase implements Iterable<String> {
+    @Override
+    @SideEffectFree
+    public abstract Iterator<String> iterator();
+  }
+
+  interface PlainIterable {
+    Iterator<String> iterator();
+  }
+
+  abstract static class MergedIterable extends SideEffectFreeIterableBase
+      implements PlainIterable {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverMergedIterable(MergedIterable r) {
+    for (String s : r) {}
+  }
+
+  // The iterator of a raw `IntersectionIterable` has the erased type `Iterator`, but it is still an
+  // `I`, so the check uses `LoggingNext.next()`, which `I` inherits, not `Iterator.next()`.
+  interface LoggingNext extends Iterator<String> {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.log")
+    // :: error: (purity.sideeffectsonly.overriding)
+    String next();
+  }
+
+  abstract static class IntersectionIterable<I extends Iterator<String> & LoggingNext>
+      implements Iterable<String> {
+    @Override
+    @SideEffectFree
+    public abstract I iterator();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverRawIntersectionIterable(IntersectionIterable r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // The same, for a multi-catch parameter whose alternatives share a superclass that implements a
+  // raw generic interface.  The members of a union type are those of its least upper bound, which
+  // is raw here, so the check uses `LoggingNext.next()`.
+  interface IntersectionIterableInterface<I extends Iterator<String> & LoggingNext>
+      extends Iterable<String> {
+    @Override
+    @SideEffectFree
+    I iterator();
+  }
+
+  @SuppressWarnings("serial")
+  abstract static class RawIterableException extends Exception
+      implements IntersectionIterableInterface {}
+
+  @SuppressWarnings("serial")
+  abstract static class RawIterableExceptionA extends RawIterableException {}
+
+  @SuppressWarnings("serial")
+  abstract static class RawIterableExceptionB extends RawIterableException {}
+
+  @SideEffectFree
+  void throwsRawIterableExceptions() throws RawIterableExceptionA, RawIterableExceptionB {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverRawMultiCatch() {
+    try {
+      throwsRawIterableExceptions();
+    } catch (RawIterableExceptionA | RawIterableExceptionB e) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      for (Object o : e) {}
+    }
+  }
+
+  // A class that inherits an abstract `iterator()` from its superclass and a default `iterator()`
+  // from an interface.  Resolution chooses the superclass's method, whose return type is more
+  // specific, so the check uses `LoggingIterator.next()`.
+  abstract static class AbstractLoggingIterable {
+    @SideEffectFree
+    public abstract LoggingIterator iterator();
+  }
+
+  interface DefaultIterable extends Iterable<String> {
+    @Override
+    @SideEffectFree
+    default Iterator<String> iterator() {
+      return null;
+    }
+  }
+
+  abstract static class AbstractAndDefault extends AbstractLoggingIterable
+      implements DefaultIterable {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverAbstractAndDefault(AbstractAndDefault r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (String s : r) {}
+  }
+
   static class Resource implements AutoCloseable {
     @SideEffectsOnly("this")
     Resource() {}
@@ -146,6 +386,54 @@ public class DesugaredCalls {
   @SideEffectsOnly("this")
   void tryWithResourcesOnFreshResource() {
     try (SelfClosingResource r = new SelfClosingResource()) {}
+  }
+
+  // As for `MergedIterable`, the method that runs overrides both `close()` methods, so it obeys the
+  // `@SideEffectFree` contract.
+  abstract static class SideEffectFreeCloseableBase implements AutoCloseable {
+    @Override
+    @SideEffectFree
+    public abstract void close();
+  }
+
+  interface PlainCloseable {
+    void close();
+  }
+
+  abstract static class MergedCloseable extends SideEffectFreeCloseableBase
+      implements PlainCloseable {}
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnMergedCloseable(MergedCloseable c) {
+    try (MergedCloseable r = c) {}
+  }
+
+  // The method that runs overrides both `close()` methods, so it modifies only `this.f`, which the
+  // caller's annotation covers, even though it does not cover `this`.
+  abstract static class FieldCloseableBase implements AutoCloseable {
+    List<String> f;
+
+    @Override
+    @SideEffectsOnly("this.f")
+    public abstract void close();
+  }
+
+  interface ThisCloseable {
+    @SideEffectsOnly("this")
+    void close();
+  }
+
+  abstract static class MergedFieldCloseable extends FieldCloseableBase implements ThisCloseable {}
+
+  @SideEffectsOnly("#1.f")
+  void tryWithResourcesOnMergedFieldCloseable(MergedFieldCloseable c) {
+    try (c) {}
+  }
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnMergedFieldCloseableNotPermitted(MergedFieldCloseable c) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
   }
 
   @SideEffectsOnly("this")
