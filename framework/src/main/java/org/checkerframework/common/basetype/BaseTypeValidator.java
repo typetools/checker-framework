@@ -870,8 +870,57 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
     visitedNodes.put(type, defaultResult);
     scan(type.getExtendsBound(), isSuper ? tree : boundTree);
     scan(type.getSuperBound(), isSuper ? boundTree : tree);
+    scanEnclosingTypeOfBound(explicitBound, boundTree);
     visitedNodes.put(type, defaultResult);
     return null;
+  }
+
+  /**
+   * Issues an error for each defect in the enclosing type of {@code bound}, the explicit bound of a
+   * wildcard, if {@code boundTree} is a parameterized type tree. For example, for the wildcard
+   * {@code ? extends @Tainted Outer<String>.Inner<Integer>}, this method validates {@code @Tainted
+   * Outer<String>}. When {@link #visitDeclared} scans a declared type with the parameterized type
+   * tree that writes it, it scans only the type arguments, not the enclosing type.
+   *
+   * @param bound the explicit bound of a wildcard
+   * @param boundTree the tree that writes {@code bound}
+   */
+  private void scanEnclosingTypeOfBound(AnnotatedTypeMirror bound, Tree boundTree) {
+    if (!(bound instanceof AnnotatedDeclaredType declaredBound)) {
+      return;
+    }
+    AnnotatedDeclaredType enclosingType = declaredBound.getEnclosingType();
+    if (enclosingType == null) {
+      return;
+    }
+    Tree typeTree = boundTree;
+    if (typeTree instanceof AnnotatedTypeTree annotatedTypeTree) {
+      typeTree = annotatedTypeTree.getUnderlyingType();
+    }
+    if (!(typeTree instanceof ParameterizedTypeTree parameterizedTypeTree)) {
+      // `visitDeclared` scans the enclosing type of a bound that some other tree writes, as is the
+      // member select `Outer<String>.Inner`.
+      return;
+    }
+    // Report each error at the tree that writes the enclosing type, if there is one.
+    Tree enclosingTypeTree = boundTree;
+    Tree clazz = parameterizedTypeTree.getType();
+    if (clazz instanceof AnnotatedTypeTree annotatedTypeTree) {
+      clazz = annotatedTypeTree.getUnderlyingType();
+    }
+    if (clazz instanceof MemberSelectTree memberSelectTree) {
+      ExpressionTree prefixTree = memberSelectTree.getExpression();
+      TypeMirror prefixType = TreeUtils.typeOf(prefixTree);
+      // The prefix might be a package, or a subclass of the enclosing type that inherits the
+      // member type.
+      if (prefixType != null
+          && prefixType.getKind() == TypeKind.DECLARED
+          && TypesUtils.isErasedSameType(
+              prefixType, enclosingType.getUnderlyingType(), atypeFactory.types)) {
+        enclosingTypeTree = prefixTree;
+      }
+    }
+    scan(enclosingType, enclosingTypeTree);
   }
 
   /**
