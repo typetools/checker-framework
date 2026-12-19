@@ -1239,8 +1239,8 @@ public class CollectionOwnershipAnnotatedTypeFactory
      *
      * @param type a receiver or parameter type, which this method side-effects
      * @param method the method whose receiver or parameter type is {@code type}
-     * @param paramIndex the index of the parameter whose type is {@code type}, or -1 if {@code type}
-     *     is the receiver type
+     * @param paramIndex the index of the parameter whose type is {@code type}, or -1 if {@code
+     *     type} is the receiver type
      */
     private void defaultToNotOwningCollection(
         AnnotatedTypeMirror type, ExecutableElement method, int paramIndex) {
