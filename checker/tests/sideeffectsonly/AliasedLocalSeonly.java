@@ -979,6 +979,9 @@ public class AliasedLocalSeonly {
           }
         };
     this.savedBox = h;
+    // `this.savedBox` is assigned a new object, a field of which might be an object that existed
+    // before the call.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.savedBox.row[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
@@ -1004,6 +1007,8 @@ public class AliasedLocalSeonly {
     RowWrapper[] box = {new RowWrapper(a)};
     RowWrapper w = box[0];
     this.savedWrapper = w;
+    // The code assigns `this.savedWrapper` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.savedWrapper.row[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);

@@ -180,6 +180,31 @@ public class AliasedLocalSeonlyEdgeCases {
     modifyChild(b);
   }
 
+  // The constructor of a local class runs where the object is created, so a `catch` clause that
+  // encloses the creation might catch a value that the constructor throws.
+  @SideEffectsOnly("this")
+  void freshExceptionThrownByLocalConstructor(Cell n) {
+    CellException a = new CellException();
+    a.child = new Cell[] {new Cell()};
+    CellException b = a;
+    try {
+      class Raising {
+        @SideEffectFree
+        Raising() {
+          throw a;
+        }
+      }
+      new Raising();
+    } catch (CellException ex) {
+      this.saved = ex;
+    }
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.saved.child[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyChild(b);
+  }
+
   // A lambda body does not run where the lambda is declared, so a `catch` clause that encloses the
   // declaration cannot catch a value that the body throws.
   @SideEffectsOnly("this")
