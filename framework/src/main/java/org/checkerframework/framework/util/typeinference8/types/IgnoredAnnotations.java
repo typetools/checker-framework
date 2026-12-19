@@ -387,9 +387,8 @@ final class IgnoredAnnotations {
    */
   static boolean enclosingTypesAreMutualSubtypes(
       AnnotatedTypeMirror atm1, AnnotatedTypeMirror atm2, Java8InferenceContext context) {
-    // The type hierarchy does not compare enclosing types, so
-    // Java8InferenceContext#areMutualSubtypes
-    // does not either.
+    // The type hierarchy compares the type arguments of enclosing types but not their primary
+    // annotations, so Java8InferenceContext#areMutualSubtypes does not compare those annotations.
     return allCorrespondingPositionsMatch(
         atm1,
         atm2,

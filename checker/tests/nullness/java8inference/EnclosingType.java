@@ -97,6 +97,8 @@ public class EnclosingType {
   }
 
   void useOther(Outer<@Nullable String>.Inner inner, @NonNull String nn) {
+    // `inner`, an `Outer<@Nullable String>.Inner`, is not an `Outer<@NonNull String>.Inner`.
+    // :: error: (argument)
     Outer<@NonNull String>.Inner c = id(inner);
     Object o = fromInner(inner);
     twoUses(inner, nn);
