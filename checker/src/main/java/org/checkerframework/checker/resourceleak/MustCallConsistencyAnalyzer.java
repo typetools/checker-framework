@@ -2804,8 +2804,7 @@ public class MustCallConsistencyAnalyzer {
         // will satisfy them.  Here we are overly cautious and only track final fields.  In
         // the future we could perhaps relax this guard with careful handling for field
         // reassignments.
-        Tree lhsTree = lhs.getTree();
-        if (ElementUtils.isFinal(lhsElement) && lhsTree != null) {
+        if (ElementUtils.isFinal(lhsElement)) {
           addAliasToObligationsContainingVar(
               obligations,
               rhsVar,
@@ -4886,7 +4885,7 @@ public class MustCallConsistencyAnalyzer {
             if (!initializesLoopVariable) {
               Set<Obligation> obligationsBefore =
                   obligations.isEmpty() ? null : new LinkedHashSet<>(obligations);
-              updateObligationsForAssignment(obligations, cfg, assignmentNode);
+              updateObligationsForAssignment(obligations, assignmentNode);
               if (obligationsBefore != null && obligations.isEmpty()) {
                 AccumulationStore storeBefore = cmAtf.getStoreBefore(assignmentNode);
                 calledMethodsBeforeOverwrite =
