@@ -105,6 +105,561 @@ public class DesugaredCalls {
     for (String s : r) {}
   }
 
+  // A type that inherits `iterator()` from two unrelated interfaces calls the one with the more
+  // specific return type, `StringIterable.iterator()`, regardless of the order of the interfaces.
+  interface StringIterable {
+    @SideEffectFree
+    StringIterator iterator();
+  }
+
+  interface UnannotatedIterableInterface extends Iterable<String> {
+    @Override
+    Iterator<String> iterator();
+  }
+
+  interface StringIterableFirst extends StringIterable, UnannotatedIterableInterface {}
+
+  interface StringIterableLast extends UnannotatedIterableInterface, StringIterable {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverStringIterableFirst(StringIterableFirst r) {
+    for (String s : r) {}
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverStringIterableLast(StringIterableLast r) {
+    for (String s : r) {}
+  }
+
+  // The iterator of a `GenericIterable<I>` has type `I`.  The check uses the `hasNext()` and
+  // `next()` methods of the type argument for `I`, not those of its bound.
+  abstract static class LoggingIterator implements Iterator<String> {
+    // `Iterator.next()` is `@SideEffectsOnly("this")`.
+    @Override
+    @SideEffectsOnly("DesugaredCalls.log")
+    // :: error: (purity.sideeffectsonly.overriding)
+    public abstract String next();
+  }
+
+  abstract static class NonLoggingIterator extends LoggingIterator {
+    @Override
+    @SideEffectFree
+    public abstract String next();
+  }
+
+  abstract static class GenericIterable<I extends LoggingIterator> implements Iterable<String> {
+    @Override
+    @SideEffectFree
+    public abstract I iterator();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverNonLoggingIterator(GenericIterable<NonLoggingIterator> r) {
+    for (String s : r) {}
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverLoggingIterator(GenericIterable<LoggingIterator> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (String s : r) {}
+  }
+
+  // `next()` of a `Both` resolves to `StringNext.next()`, whose return type is more specific than
+  // that of `Iterator<Object>.next()`.  `StringNext.next()` has no side-effect annotation, but the
+  // method that runs also overrides `Iterator.next()`, so it obeys `Iterator.next()`'s contract.
+  interface StringNext {
+    String next();
+  }
+
+  interface Both extends Iterator<Object>, StringNext {}
+
+  abstract static class Source<I extends Iterator<Object>> implements Iterable<Object> {
+    @Override
+    @SideEffectFree
+    public abstract I iterator();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverUnannotatedMoreSpecificNext(Source<Both> r) {
+    for (Object o : r) {}
+  }
+
+  // `next()` of a `LoggingAndStringNext` resolves to `StringNext.next()`, which has no side-effect
+  // annotation.  The method that runs also overrides `LoggingObjectNext.next()`, so it obeys that
+  // method's contract, which reveals more than `Iterator.next()`'s does.
+  interface LoggingObjectNext extends Iterator<Object> {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.log")
+    // :: error: (purity.sideeffectsonly.overriding)
+    Object next();
+  }
+
+  interface LoggingAndStringNext extends LoggingObjectNext, StringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverLoggingAndUnannotatedMoreSpecificNext(Source<LoggingAndStringNext> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // Likewise, if the `next()` that resolution chooses has a contract, the contract of another
+  // supertype's `next()` still applies.  The method that runs obeys both contracts, so it has only
+  // the side effects that both permit.  `ThisStringNext.next()` permits modifying only the
+  // iterator, which no caller can observe, so the call has no visible side effect.
+  interface ThisStringNext {
+    @SideEffectsOnly("this")
+    String next();
+  }
+
+  interface LoggingAndThisStringNext extends LoggingObjectNext, ThisStringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverLoggingAndAnnotatedMoreSpecificNext(Source<LoggingAndThisStringNext> r) {
+    for (Object o : r) {}
+  }
+
+  // The same holds if a subinterface redeclares `next()` without an annotation:  the redeclared
+  // method inherits what both contracts permit, which is nothing visible.
+  interface RedeclaredLoggingAndThisStringNext extends LoggingObjectNext, ThisStringNext {
+    @Override
+    String next();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverRedeclaredNext(Source<RedeclaredLoggingAndThisStringNext> r) {
+    for (Object o : r) {}
+  }
+
+  // Likewise, a `@SideEffectFree` contract permits no side effect at all.
+  interface SideEffectFreeStringNext {
+    @SideEffectFree
+    String next();
+  }
+
+  interface LoggingAndSideEffectFreeStringNext
+      extends LoggingObjectNext, SideEffectFreeStringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverLoggingAndSideEffectFreeNext(Source<LoggingAndSideEffectFreeStringNext> r) {
+    for (Object o : r) {}
+  }
+
+  // If both contracts permit modifying `DesugaredCalls.log`, then the call might modify it.
+  interface LoggingStringNext {
+    @SideEffectsOnly("DesugaredCalls.log")
+    String next();
+  }
+
+  interface LoggingAndLoggingStringNext extends LoggingObjectNext, LoggingStringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverLoggingAndLoggingNext(Source<LoggingAndLoggingStringNext> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // `next()` of a `ThisAndLoggingStringNext` resolves to `LoggingStringNext.next()`, for its more
+  // specific return type.  The method that runs also overrides `ThisObjectNext.next()`, which
+  // permits modifying only the iterator, so the call has no visible side effect, though
+  // `LoggingStringNext.next()` permits modifying `DesugaredCalls.log`.
+  interface ThisObjectNext extends Iterator<Object> {
+    @Override
+    @SideEffectsOnly("this")
+    Object next();
+  }
+
+  interface ThisAndLoggingStringNext extends ThisObjectNext, LoggingStringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverThisAndLoggingMoreSpecificNext(Source<ThisAndLoggingStringNext> r) {
+    for (Object o : r) {}
+  }
+
+  // The bound of the iterator's type parameter declares a `next()` whose contract is more specific
+  // than `Iterator.next()`'s, and resolution chooses the unannotated `StringNext.next()`.  The
+  // method that runs overrides `LoggingObjectNext`'s, so the check uses that contract rather than
+  // `Iterator.next()`'s.
+  interface LoggingBoth extends LoggingObjectNext, StringNext {}
+
+  abstract static class LoggingSource<I extends LoggingObjectNext> implements Iterable<Object> {
+    @Override
+    @SideEffectFree
+    public abstract I iterator();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverUnannotatedMoreSpecificLoggingNext(LoggingSource<LoggingBoth> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // `BackedBoth` inherits `BackedIterator.next()` and the unrelated `NarrowNext.next()`.
+  // Resolution chooses `NarrowNext.next()` for its more specific return type, but the method that
+  // runs also overrides `BackedIterator.next()`, whose contract reveals a modification of
+  // `this.backing`, which might be an object that existed before the loop.
+  abstract static class BackedIterator implements Iterator<Object> {
+    List<Object> backing;
+
+    @Override
+    @SideEffectsOnly("this.backing")
+    public abstract Object next();
+  }
+
+  interface NarrowNext {
+    @SideEffectsOnly("this")
+    String next();
+  }
+
+  abstract static class BackedBoth extends BackedIterator implements NarrowNext {}
+
+  abstract static class BackedSource<I extends BackedIterator> implements Iterable<Object> {
+    @Override
+    @SideEffectFree
+    public abstract I iterator();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverBackedBoth(BackedSource<BackedBoth> r) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // `MergedIterable` inherits `SideEffectFreeIterableBase.iterator()` and the unrelated
+  // `PlainIterable.iterator()`, which have the same return type.  Whichever one resolution chooses,
+  // the method that runs overrides both, so it obeys the `@SideEffectFree` contract.
+  abstract static class SideEffectFreeIterableBase implements Iterable<String> {
+    @Override
+    @SideEffectFree
+    public abstract Iterator<String> iterator();
+  }
+
+  interface PlainIterable {
+    Iterator<String> iterator();
+  }
+
+  abstract static class MergedIterable extends SideEffectFreeIterableBase
+      implements PlainIterable {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverMergedIterable(MergedIterable r) {
+    for (String s : r) {}
+  }
+
+  // The method that runs obeys both `iterator()` contracts.  One permits modifying only
+  // `DesugaredCalls.log` and the other only `DesugaredCalls.holder`, so the call modifies neither.
+  interface LoggingIterable extends Iterable<String> {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.log")
+    Iterator<String> iterator();
+  }
+
+  interface HolderIterable {
+    @SideEffectsOnly("DesugaredCalls.holder")
+    Iterator<String> iterator();
+  }
+
+  interface LoggingAndHolderIterable extends LoggingIterable, HolderIterable {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverLoggingAndHolderIterable(LoggingAndHolderIterable r) {
+    for (String s : r) {}
+  }
+
+  // The iterator of a raw `IntersectionIterable` has the erased type `Iterator`, but it is still an
+  // `I`, so the check uses `LoggingNext.next()`, which `I` inherits, not `Iterator.next()`.
+  interface LoggingNext extends Iterator<String> {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.log")
+    // :: error: (purity.sideeffectsonly.overriding)
+    String next();
+  }
+
+  abstract static class IntersectionIterable<I extends Iterator<String> & LoggingNext>
+      implements Iterable<String> {
+    @Override
+    @SideEffectFree
+    public abstract I iterator();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverRawIntersectionIterable(IntersectionIterable r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // The same, for a multi-catch parameter whose alternatives share a superclass that implements a
+  // raw generic interface.  The members of a union type are those of its least upper bound, which
+  // is raw here, so the check uses `LoggingNext.next()`.
+  interface IntersectionIterableInterface<I extends Iterator<String> & LoggingNext>
+      extends Iterable<String> {
+    @Override
+    @SideEffectFree
+    I iterator();
+  }
+
+  @SuppressWarnings("serial")
+  abstract static class RawIterableException extends Exception
+      implements IntersectionIterableInterface {}
+
+  @SuppressWarnings("serial")
+  abstract static class RawIterableExceptionA extends RawIterableException {}
+
+  @SuppressWarnings("serial")
+  abstract static class RawIterableExceptionB extends RawIterableException {}
+
+  @SideEffectFree
+  void throwsRawIterableExceptions() throws RawIterableExceptionA, RawIterableExceptionB {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverRawMultiCatch() {
+    try {
+      throwsRawIterableExceptions();
+    } catch (RawIterableExceptionA | RawIterableExceptionB e) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      for (Object o : e) {}
+    }
+  }
+
+  // A class that inherits an abstract `iterator()` from its superclass and a default `iterator()`
+  // from an interface.  Resolution chooses the superclass's method, whose return type is more
+  // specific, so the check uses `LoggingIterator.next()`.
+  abstract static class AbstractLoggingIterable {
+    @SideEffectFree
+    public abstract LoggingIterator iterator();
+  }
+
+  interface DefaultIterable extends Iterable<String> {
+    @Override
+    @SideEffectFree
+    default Iterator<String> iterator() {
+      return null;
+    }
+  }
+
+  abstract static class AbstractAndDefault extends AbstractLoggingIterable
+      implements DefaultIterable {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverAbstractAndDefault(AbstractAndDefault r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (String s : r) {}
+  }
+
+  // `CombinedIterator` inherits `LoggingNextBase.next()`, which overrides `ThisObjectNext.next()`
+  // in `CombinedIterator`, though not in `LoggingNextBase`.  The method that runs is
+  // `LoggingNextBase.next()` or an override of it.  `LoggingNextBase.next()` need not obey the
+  // contract of `ThisObjectNext.next()`, so the call might modify `DesugaredCalls.log`.
+  static class LoggingNextBase {
+    @SideEffectsOnly("DesugaredCalls.log")
+    public Object next() {
+      throw new java.util.NoSuchElementException();
+    }
+
+    @Pure
+    public boolean hasNext() {
+      return false;
+    }
+  }
+
+  abstract static class CombinedIterator extends LoggingNextBase implements ThisObjectNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverInheritedOverride(Source<CombinedIterator> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // The same, for an iterator whose type is a type variable bounded by both `LoggingNextBase` and
+  // `ThisObjectNext`.  A class whose instances have that type, such as `CombinedIterator`, inherits
+  // `LoggingNextBase.next()`, which need not obey the contract of `ThisObjectNext.next()`.
+  @SideEffectsOnly("this")
+  <I extends LoggingNextBase & ThisObjectNext> void enhancedForOverIntersectionBound(Source<I> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // `ShadowingLoggingNext.next()` overrides `LoggingNextBase.next()`, so `LoggingNextBase.next()`
+  // is not a member of a type bounded by `ShadowingLoggingNext & ThisObjectNext`, and it does not
+  // override `ThisObjectNext.next()` in a class whose instances have that type.  The method that
+  // runs obeys the contracts of both `ShadowingLoggingNext.next()` and `ThisObjectNext.next()`,
+  // which together permit no visible side effect.
+  abstract static class ShadowingLoggingNext extends LoggingNextBase {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.log")
+    public abstract Object next();
+  }
+
+  @SideEffectsOnly("this")
+  <I extends ShadowingLoggingNext & ThisObjectNext> void enhancedForOverShadowedIntersectionBound(
+      Source<I> r) {
+    for (Object o : r) {}
+  }
+
+  // As for `CombinedIterator`, but the inherited `next()` has no side-effect annotation, so the
+  // call might modify arbitrary state.
+  static class UnannotatedNextBase {
+    public Object next() {
+      log.add("next");
+      throw new java.util.NoSuchElementException();
+    }
+
+    @Pure
+    public boolean hasNext() {
+      return false;
+    }
+  }
+
+  abstract static class UnannotatedCombinedIterator extends UnannotatedNextBase
+      implements ThisObjectNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverInheritedUnannotatedOverride(Source<UnannotatedCombinedIterator> r) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // A contract that cannot be parsed does not displace the contract of the method that it
+  // overrides, which the method that runs obeys too.  That contract permits modifying only
+  // `DesugaredCalls.log`, which the enclosing method's annotation permits.
+  abstract static class LoggingParentIterator implements Iterator<Object> {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.log")
+    // :: error: (purity.sideeffectsonly.overriding)
+    public abstract Object next();
+  }
+
+  abstract static class UnparseableChildIterator extends LoggingParentIterator {
+    @Override
+    @SideEffectsOnly("this.noSuchField")
+    // :: error: (flowexpr.parse.error.sideeffectsonly)
+    public abstract Object next();
+  }
+
+  @SideEffectsOnly("DesugaredCalls.log")
+  void enhancedForOverUnparseableChild(Source<UnparseableChildIterator> r) {
+    for (Object o : r) {}
+  }
+
+  // Two contracts that are not syntactically equal can still permit a common side effect.
+  // `HolderObjectNext.next()` permits modifying `DesugaredCalls.holder` and everything reached
+  // through it, and `HolderItemsStringNext.next()` permits modifying `DesugaredCalls.holder.items`.
+  // Both permit modifying `DesugaredCalls.holder.items`, so the call might modify it.
+  static class Holder {
+    List<String> items = new ArrayList<>();
+  }
+
+  static Holder holder = new Holder();
+
+  interface HolderObjectNext extends Iterator<Object> {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.holder")
+    // :: error: (purity.sideeffectsonly.overriding)
+    Object next();
+  }
+
+  interface HolderItemsStringNext {
+    @SideEffectsOnly("DesugaredCalls.holder.items")
+    String next();
+  }
+
+  interface HolderAndHolderItemsNext extends HolderObjectNext, HolderItemsStringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverOverlappingContracts(Source<HolderAndHolderItemsNext> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // The same, where the common side effect is reached through a call.  The contracts are
+  // intersected before the side effects that the enclosing method permits are removed, so the
+  // intersection retains `DesugaredCalls.State.shared().items`, though the result of
+  // `DesugaredCalls.State.shared()` is not itself a location that the loop could modify.
+  static class State {
+    static final State SHARED = new State();
+
+    List<String> items = new ArrayList<>();
+
+    @Pure
+    static State shared() {
+      return SHARED;
+    }
+  }
+
+  interface SharedObjectNext extends Iterator<Object> {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.State.shared()")
+    // :: error: (purity.sideeffectsonly.overriding)
+    Object next();
+  }
+
+  interface SharedItemsStringNext {
+    @SideEffectsOnly("DesugaredCalls.State.shared().items")
+    String next();
+  }
+
+  interface SharedAndSharedItemsNext extends SharedObjectNext, SharedItemsStringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverContractsReachedThroughCall(Source<SharedAndSharedItemsNext> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // A static field denotes the same location however its class is written.  `LogSub.log` is
+  // `DesugaredCalls.log`, so both contracts permit modifying `DesugaredCalls.log`.
+  static class LogSub extends DesugaredCalls {}
+
+  interface LoggingViaSubclassStringNext {
+    @SideEffectsOnly("DesugaredCalls.LogSub.log")
+    String next();
+  }
+
+  interface LoggingAndLoggingViaSubclassNext
+      extends LoggingObjectNext, LoggingViaSubclassStringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverStaticFieldWrittenTwoWays(Source<LoggingAndLoggingViaSubclassNext> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // `@SideEffectsOnly("this")` permits modifying everything reached through `this`, so the method
+  // that runs, which obeys both `BackedNext.next()`'s and `ThisObjectNext.next()`'s contracts,
+  // might modify `this.backing`.  That might be an object that existed before the loop, and no
+  // expression at the call site denotes it.
+  abstract static class BackedNext {
+    Object backing = new Object();
+
+    @SideEffectsOnly("this.backing")
+    public abstract Object next();
+  }
+
+  abstract static class BackedAndThisIterator extends BackedNext implements ThisObjectNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverBackedAndThisContracts(Source<BackedAndThisIterator> r) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // A contract that cannot be used causes no error if another contract shows that the call has no
+  // visible side effect.  `BackedNext.next()`'s contract cannot be adapted to the iterator, but the
+  // method that runs also obeys `SideEffectFreeObjectNext.next()`'s contract, which permits no side
+  // effect at all.
+  interface SideEffectFreeObjectNext extends Iterator<Object> {
+    @Override
+    @SideEffectFree
+    Object next();
+  }
+
+  abstract static class BackedAndSideEffectFreeIterator extends BackedNext
+      implements SideEffectFreeObjectNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverBackedAndSideEffectFreeContracts(Source<BackedAndSideEffectFreeIterator> r) {
+    for (Object o : r) {}
+  }
+
   static class Resource implements AutoCloseable {
     @SideEffectsOnly("this")
     Resource() {}
@@ -146,6 +701,46 @@ public class DesugaredCalls {
   @SideEffectsOnly("this")
   void tryWithResourcesOnFreshResource() {
     try (SelfClosingResource r = new SelfClosingResource()) {}
+  }
+
+  // As for `MergedIterable`, the method that runs overrides both `close()` methods, so it obeys the
+  // `@SideEffectFree` contract.
+  abstract static class SideEffectFreeCloseableBase implements AutoCloseable {
+    @Override
+    @SideEffectFree
+    public abstract void close();
+  }
+
+  interface PlainCloseable {
+    void close();
+  }
+
+  abstract static class MergedCloseable extends SideEffectFreeCloseableBase
+      implements PlainCloseable {}
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnMergedCloseable(MergedCloseable c) {
+    try (MergedCloseable r = c) {}
+  }
+
+  // As for `LoggingAndHolderIterable`, the method that runs obeys both `close()` contracts, which
+  // together permit no side effect.
+  interface LoggingCloseable extends AutoCloseable {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.log")
+    void close();
+  }
+
+  interface HolderCloseable {
+    @SideEffectsOnly("DesugaredCalls.holder")
+    void close();
+  }
+
+  interface LoggingAndHolderCloseable extends LoggingCloseable, HolderCloseable {}
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnLoggingAndHolderCloseable(LoggingAndHolderCloseable c) {
+    try (LoggingAndHolderCloseable r = c) {}
   }
 
   @SideEffectsOnly("this")

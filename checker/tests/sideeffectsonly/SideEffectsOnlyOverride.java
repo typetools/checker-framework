@@ -63,14 +63,22 @@ public class SideEffectsOnlyOverride {
   }
 
   /**
-   * A method that overrides methods in two supertypes inherits the union of what they permit, which
-   * is more than either one of them permits -- even though the method writes no annotation of its
-   * own. One error is issued for each supertype.
+   * A method that overrides methods in two supertypes inherits what both of them permit, which is
+   * no more than either one of them permits. Here, neither `#1.inner` nor `#1.g` is reached through
+   * the other, so the method inherits permission to side-effect nothing.
    */
   static class SubOfTwo extends Super implements I {
     @Override
-    // :: error: purity.sideeffectsonly.overriding :: error: purity.sideeffectsonly.overriding
     public void m(Cell c) {}
+  }
+
+  /** The body of `SubOfTwoModifies.m` side-effects `#1.g`, which `Super.m` does not permit. */
+  static class SubOfTwoModifies extends Super implements I {
+    @Override
+    public void m(Cell c) {
+      // :: error: purity.incorrect.sideeffectsonly
+      c.g = null;
+    }
   }
 
   /** A supertype without `@SideEffectsOnly` constrains nothing. */
