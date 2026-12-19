@@ -333,4 +333,40 @@ public class IntelliJAnnotationParserTest {
     Assert.assertNull(parsePrimitive("NaN", TypeKind.DOUBLE));
     Assert.assertNull(parsePrimitive("1e999", TypeKind.DOUBLE));
   }
+
+  @Test
+  public void testParsePrimitiveLiteralFloatingUnderflow() {
+    // A nonzero literal that rounds to zero is rejected.
+    Assert.assertNull(parsePrimitive("1e-50f", TypeKind.FLOAT));
+    Assert.assertNull(parsePrimitive("1e-50f", TypeKind.DOUBLE));
+    Assert.assertNull(parsePrimitive("1e-999", TypeKind.DOUBLE));
+    Assert.assertNull(parsePrimitive("0x1p-9999", TypeKind.DOUBLE));
+    // A zero literal is accepted, whatever its exponent.
+    Assert.assertEquals(Double.valueOf(0.0), parsePrimitive("0e-999", TypeKind.DOUBLE));
+    Assert.assertEquals(Double.valueOf(0.0), parsePrimitive("0.000", TypeKind.DOUBLE));
+    Assert.assertEquals(Float.valueOf(0.0f), parsePrimitive("0x0p-9999f", TypeKind.FLOAT));
+    // A subnormal literal is accepted.
+    Assert.assertEquals(Float.valueOf(1e-45f), parsePrimitive("1e-45f", TypeKind.FLOAT));
+    Assert.assertEquals(Double.valueOf(4.9e-324), parsePrimitive("4.9e-324", TypeKind.DOUBLE));
+  }
+
+  @Test
+  public void testTranslateUnicodeEscapes() {
+    Assert.assertEquals("abc", IntelliJAnnotationParser.translateUnicodeEscapes("abc"));
+    Assert.assertEquals("A", IntelliJAnnotationParser.translateUnicodeEscapes("\\u0041"));
+    Assert.assertEquals("A", IntelliJAnnotationParser.translateUnicodeEscapes("\\uuu0041"));
+    // A translated backslash begins an ordinary escape sequence.
+    Assert.assertEquals("\"\\n\"", IntelliJAnnotationParser.translateUnicodeEscapes("\"\\u005cn\""));
+    Assert.assertEquals("\n", IntelliJAnnotationParser.stripQuotes("\"\\n\""));
+    // A translated backslash does not begin another Unicode escape.
+    Assert.assertEquals(
+        "\\u0041", IntelliJAnnotationParser.translateUnicodeEscapes("\\u005cu0041"));
+    // An escaped backslash does not begin a Unicode escape.
+    Assert.assertEquals("\\\\u0041", IntelliJAnnotationParser.translateUnicodeEscapes("\\\\u0041"));
+    // A translated quotation mark delimits a string.
+    Assert.assertEquals(
+        "{\"a\", \"b\"}", IntelliJAnnotationParser.translateUnicodeEscapes("{\\u0022a\", \"b\"}"));
+    Assert.assertNull(IntelliJAnnotationParser.translateUnicodeEscapes("\\u00"));
+    Assert.assertNull(IntelliJAnnotationParser.translateUnicodeEscapes("\\u00g1"));
+  }
 }

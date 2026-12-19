@@ -391,8 +391,14 @@ public final class IntelliJAnnotationParser {
       }
       String memberName =
           valElem.hasAttribute("name") ? valElem.getAttribute("name").trim() : "value";
-      String valStr = valElem.getAttribute("val").trim();
-      String problem = setBuilderValue(builder, memberName, valStr, annoTypeElt, processingEnv);
+      String rawValStr = valElem.getAttribute("val").trim();
+      // As in Java source code, Unicode escapes are translated before the value is tokenized and
+      // before other escape sequences are interpreted.
+      String valStr = translateUnicodeEscapes(rawValStr);
+      String problem =
+          valStr == null
+              ? String.format("malformed Unicode escape in '%s'", rawValStr)
+              : setBuilderValue(builder, memberName, valStr.trim(), annoTypeElt, processingEnv);
       if (problem != null) {
         checker.messageOnce(
             Diagnostic.Kind.WARNING,
@@ -554,7 +560,6 @@ public final class IntelliJAnnotationParser {
    * @return the constant of {@code enumType} that {@code name} names, or null if there is none
    */
   private static @Nullable VariableElement enumConstant(String name, TypeElement enumType) {
-    String expected = enumType.getQualifiedName().toString();
     // A '$' either separates names in the qualifier or is part of the constant's simple name, as
     // in CASH$VALUE.  So, try every '.' or '$' as the end of the qualifier, and also try no
     // qualifier.
@@ -565,8 +570,7 @@ public final class IntelliJAnnotationParser {
           continue;
         }
         // The constant is qualified by its enum type, which must be the expected enum type.
-        String owner = name.substring(0, separator).replace('$', '.');
-        if (!(expected.equals(owner) || expected.endsWith("." + owner))) {
+        if (!namesType(name.substring(0, separator), enumType)) {
           continue;
         }
       }
@@ -579,6 +583,40 @@ public final class IntelliJAnnotationParser {
       }
     }
     return null;
+  }
+
+  /**
+   * Returns true if {@code owner} names {@code type}. {@code owner} is the type's simple name, or is
+   * qualified by some or all of its enclosing types and package. A nested type's name is separated
+   * from its enclosing type's name by '.', as in a canonical name, or by '$', as in a binary name.
+   * A '$' that is part of a type's simple name is not a separator: {@code p.Mode$Kind} names the
+   * top-level type {@code Mode$Kind} in package {@code p}, or the type {@code Kind} nested in
+   * {@code p.Mode}, but not a top-level type {@code Kind}.
+   *
+   * @param owner a possibly-qualified type name
+   * @param type a type
+   * @return true if {@code owner} names {@code type}
+   */
+  private static boolean namesType(String owner, TypeElement type) {
+    String simpleName = type.getSimpleName().toString();
+    if (!owner.endsWith(simpleName)) {
+      return false;
+    }
+    String rest = owner.substring(0, owner.length() - simpleName.length());
+    if (rest.isEmpty()) {
+      return true;
+    }
+    char separator = rest.charAt(rest.length() - 1);
+    rest = rest.substring(0, rest.length() - 1);
+    Element enclosing = type.getEnclosingElement();
+    if (enclosing instanceof TypeElement enclosingType) {
+      return (separator == '.' || separator == '$') && namesType(rest, enclosingType);
+    } else if (enclosing instanceof PackageElement pkg) {
+      String pkgName = pkg.getQualifiedName().toString();
+      return separator == '.' && (pkgName.equals(rest) || pkgName.endsWith("." + rest));
+    } else {
+      return false;
+    }
   }
 
   /** A regular expression for a sequence of decimal digits, possibly with underscores. */
@@ -708,15 +746,19 @@ public final class IntelliJAnnotationParser {
         try {
           // These methods accept a trailing "f", "F", "d", or "D" and hexadecimal notation.
           // A float literal is rounded to float, then widened to double if the element is double.
+          // Java rejects a literal that is too large, and a nonzero literal that rounds to zero.
           if (isFloatLiteral) {
             float f = Float.parseFloat(digits);
-            if (Float.isInfinite(f)) {
+            if (Float.isInfinite(f) || (f == 0 && hasNonzeroSignificand(digits))) {
               return null;
             }
             return kind == TypeKind.FLOAT ? (Object) f : (Object) (double) f;
           } else {
             double d = Double.parseDouble(digits);
-            return Double.isInfinite(d) ? null : (Object) d;
+            if (Double.isInfinite(d) || (d == 0 && hasNonzeroSignificand(digits))) {
+              return null;
+            }
+            return d;
           }
         } catch (NumberFormatException e) {
           return null;
@@ -726,6 +768,41 @@ public final class IntelliJAnnotationParser {
         return null;
       }
     }
+  }
+
+  /**
+   * Returns true if the significand of a floating-point literal is nonzero. That is, the literal
+   * represents a nonzero mathematical value, though it might round to zero. For example, this
+   * returns true for {@code 1e-999} and false for {@code 0e-999}.
+   *
+   * @param literal a floating-point literal that matches {@link #FLOATING_LITERAL}, without
+   *     underscores and without whitespace
+   * @return true if the significand of {@code literal} contains a nonzero digit
+   */
+  private static boolean hasNonzeroSignificand(String literal) {
+    String s = literal.toLowerCase(Locale.ROOT);
+    if (s.startsWith("+") || s.startsWith("-")) {
+      s = s.substring(1);
+    }
+    String significand;
+    if (s.startsWith("0x")) {
+      // A hexadecimal floating-point literal always has a binary exponent, introduced by "p".
+      int p = s.indexOf('p');
+      significand = s.substring(2, p == -1 ? s.length() : p);
+    } else {
+      int e = s.indexOf('e');
+      significand = e == -1 ? s : s.substring(0, e);
+      if (significand.endsWith("f") || significand.endsWith("d")) {
+        significand = significand.substring(0, significand.length() - 1);
+      }
+    }
+    for (int i = 0; i < significand.length(); i++) {
+      char c = significand.charAt(i);
+      if (c != '0' && c != '.') {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -1018,20 +1095,25 @@ public final class IntelliJAnnotationParser {
     } else {
       literalArg = literalType;
     }
+    // A class literal's type argument is raw, as in Class<ArrayList> for ArrayList.class.  Compare
+    // it to the unerased bound or type argument, as javac does:  IntegerList.class is not
+    // assignable to Class<? extends List<String>> if IntegerList implements List<Integer>, and
+    // List.class is not assignable to Class<List<String>>.
     TypeMirror typeArg = typeArgs.get(0);
     if (typeArg.getKind() == TypeKind.WILDCARD) {
       WildcardType wildcard = (WildcardType) typeArg;
       TypeMirror extendsBound = wildcard.getExtendsBound();
       TypeMirror superBound = wildcard.getSuperBound();
       if (extendsBound != null) {
-        return types.isSubtype(literalArg, types.erasure(extendsBound));
+        return types.isSubtype(literalArg, extendsBound);
       } else if (superBound != null) {
+        // The literal's type argument is raw, so erasing the bound is exact.
         return types.isSubtype(types.erasure(superBound), literalArg);
       } else {
         return true;
       }
     }
-    return types.isSameType(literalArg, types.erasure(typeArg));
+    return types.isSameType(literalArg, typeArg);
   }
 
   /**
@@ -1173,6 +1255,51 @@ public final class IntelliJAnnotationParser {
       return StringsP.unescapeJava(body);
     }
     return s;
+  }
+
+  /**
+   * Translates the Unicode escapes in {@code s}, as Java does before tokenizing source code (JLS
+   * 3.3). A backslash begins a Unicode escape only if it is preceded by an even number of
+   * contiguous backslashes in {@code s}. A backslash that results from translating a Unicode
+   * escape does not begin another escape. Other escape sequences, such as a backslash followed by
+   * "n", are left alone. For example, a backslash followed by "u005cn" is translated to a
+   * backslash followed by "n", which denotes a newline in a string literal.
+   *
+   * @param s a string
+   * @return {@code s} with its Unicode escapes translated, or null if {@code s} contains a
+   *     malformed Unicode escape
+   */
+  /*package-private*/ static @Nullable String translateUnicodeEscapes(String s) {
+    if (s.indexOf('\\') == -1) {
+      return s;
+    }
+    StringBuilder sb = new StringBuilder(s.length());
+    // The number of contiguous backslashes in s that immediately precede index i.
+    int precedingBackslashes = 0;
+    int i = 0;
+    while (i < s.length()) {
+      char c = s.charAt(i);
+      if (c == '\\'
+          && precedingBackslashes % 2 == 0
+          && i + 1 < s.length()
+          && s.charAt(i + 1) == 'u') {
+        int hexStart = i + 1;
+        while (hexStart < s.length() && s.charAt(hexStart) == 'u') {
+          hexStart++;
+        }
+        if (hexStart + 4 > s.length() || !isHexDigits(s.substring(hexStart, hexStart + 4))) {
+          return null;
+        }
+        sb.append((char) Integer.parseInt(s.substring(hexStart, hexStart + 4), 16));
+        i = hexStart + 4;
+        precedingBackslashes = 0;
+      } else {
+        sb.append(c);
+        precedingBackslashes = (c == '\\') ? precedingBackslashes + 1 : 0;
+        i++;
+      }
+    }
+    return sb.toString();
   }
 
   /**
