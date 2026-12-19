@@ -25,9 +25,12 @@ import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.JavaExpressionScanner;
+import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.source.SourceChecker;
@@ -354,6 +357,14 @@ public abstract class CFAbstractAnalysis<
                       && JavaExpression.isCallersOwnReceiver(
                           invocationTree, enclosingClassOf(methodInvocationNode), types),
                   atypeFactory);
+          if (atDeclaration != null && hasArrayIndexContainingSuper(parsed)) {
+            // The store does not discard the refinement of an array element that might be the
+            // same element as a side-effected one without being syntactically equal to it, such
+            // as `this.boxes[0]` for `this.boxes[this.index()]`; see
+            // `CFAbstractStore.mayChangeValue`.  The callee's `super.index()` cannot be written
+            // at the call site, so treat it as unknown, which discards every refinement.
+            atDeclaration = null;
+          }
           if (atDeclaration == null) {
             // The expression contains a call such as `super.m()` whose result no expression at
             // the call site denotes.
@@ -415,6 +426,30 @@ public abstract class CFAbstractAnalysis<
     }
 
     return seOnlyExpressions;
+  }
+
+  /**
+   * Returns true if the index of some array access in {@code expr} contains {@code super}, as in
+   * {@code this.boxes[super.index()]}.
+   *
+   * @param expr an expression
+   * @return true if the index of some array access in {@code expr} contains {@code super}
+   */
+  private static boolean hasArrayIndexContainingSuper(JavaExpression expr) {
+    if (!expr.containsOfClass(SuperReference.class) || !expr.containsOfClass(ArrayAccess.class)) {
+      return false;
+    }
+    boolean[] found = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitArrayAccess(ArrayAccess arrayAccess, Void unused) {
+        if (arrayAccess.getIndex().containsOfClass(SuperReference.class)) {
+          found[0] = true;
+        }
+        return super.visitArrayAccess(arrayAccess, unused);
+      }
+    }.scan(expr, null);
+    return found[0];
   }
 
   /**
