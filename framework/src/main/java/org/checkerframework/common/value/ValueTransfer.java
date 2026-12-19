@@ -645,7 +645,7 @@ public class ValueTransfer extends CFTransfer {
       return result;
     }
     // `anno` is null if `value` has no Value Checker annotation; then there is nothing to round.
-    @Nullable AnnotationMirror anno = getValueAnnotation(value);
+    AnnotationMirror anno = getValueAnnotation(value);
     if (anno == null) {
       return result;
     }
