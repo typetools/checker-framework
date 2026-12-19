@@ -84,6 +84,11 @@ class CreatesMustCallForThroughSuper {
           };
     }
 
+    // "Sub.super" denotes the object under construction, as "super" does.
+    Sub(String s) {
+      Sub.super.reset();
+    }
+
     Sub(char c) {
       new Object() {
         {
@@ -182,6 +187,43 @@ class CreatesMustCallForThroughSuper {
     @CreatesMustCallFor("this")
     void superReset() {
       super.reset();
+    }
+
+    @CreatesMustCallFor("this")
+    void qualifiedSuperReset() {
+      Sub.super.reset();
+    }
+
+    // A reset through "this", "super", or "Sub.super" discards the fact that close() was called.
+    @CreatesMustCallFor("this")
+    @EnsuresCalledMethods(value = "this", methods = "close")
+    // :: error: [contracts.postcondition]
+    void closeThenThisReset() throws IOException {
+      this.close();
+      this.reset();
+    }
+
+    @CreatesMustCallFor("this")
+    @EnsuresCalledMethods(value = "this", methods = "close")
+    // :: error: [contracts.postcondition]
+    void closeThenSuperReset() throws IOException {
+      this.close();
+      super.reset();
+    }
+
+    @CreatesMustCallFor("this")
+    @EnsuresCalledMethods(value = "this", methods = "close")
+    // :: error: [contracts.postcondition]
+    void closeThenQualifiedSuperReset() throws IOException {
+      this.close();
+      Sub.super.reset();
+    }
+
+    @CreatesMustCallFor("this")
+    @EnsuresCalledMethods(value = "this", methods = "close")
+    void superResetThenClose() throws IOException {
+      super.reset();
+      this.close();
     }
 
     @CreatesMustCallFor("this")
@@ -317,6 +359,12 @@ class CreatesMustCallForThroughSuper {
         }
       }
 
+      // "Sub.super" denotes the enclosing Sub object, which "Sub.this" also denotes.
+      @CreatesMustCallFor("Sub.this")
+      void resetThroughQualifiedSuper() {
+        Sub.super.reset();
+      }
+
       @CreatesMustCallFor("Sub.this")
       void reassignThroughQualifiedThis() throws IOException {
         if (Sub.this.is == null) {
@@ -356,6 +404,24 @@ class CreatesMustCallForThroughSuper {
     }
 
     class InnerSub extends Base {
+      // "Sub.super" denotes the enclosing Sub object, which is not under construction.
+      InnerSub() {
+        // :: error: [reset.not.owning]
+        Sub.super.reset();
+      }
+
+      // "Sub.super" denotes the enclosing Sub object, not this InnerSub object.
+      @CreatesMustCallFor("this")
+      void resetOuterThroughQualifiedSuperCreatesMustCallForThis() {
+        // :: error: [reset.not.owning]
+        Sub.super.reset();
+      }
+
+      @CreatesMustCallFor("Sub.this")
+      void resetOuterThroughQualifiedSuper() {
+        Sub.super.reset();
+      }
+
       // "super" denotes this InnerSub object, not the enclosing Sub object.
       @CreatesMustCallFor("Sub.this")
       // :: error: [incompatible.creates.mustcall.for]
@@ -389,12 +455,33 @@ class CreatesMustCallForThroughSuper {
     void close() throws IOException;
   }
 
+  // An interface-qualified "super", such as "Resettable.super", denotes "this":  the interface
+  // name selects a default method, not an enclosing object.
   static class ResettableSub extends Base implements Resettable {
-    // The checker does not treat a qualified "super", such as "Resettable.super", as "this".
+    ResettableSub() {
+      Resettable.super.resetDefault();
+    }
+
     @CreatesMustCallFor("this")
     void qualifiedSuperReset() {
-      // :: error: [reset.not.owning]
       Resettable.super.resetDefault();
+    }
+
+    @CreatesMustCallFor("this")
+    @EnsuresCalledMethods(value = "this", methods = "close")
+    // :: error: [contracts.postcondition]
+    void closeThenQualifiedSuperReset() throws IOException {
+      this.close();
+      Resettable.super.resetDefault();
+    }
+
+    class InnerOfResettableSub {
+      // "Resettable.super" can qualify only a direct superinterface of the innermost enclosing
+      // class, so it cannot denote an enclosing object; "ResettableSub.super" denotes one.
+      @CreatesMustCallFor("ResettableSub.this")
+      void resetOuterThroughQualifiedSuper() {
+        ResettableSub.super.reset();
+      }
     }
   }
 }

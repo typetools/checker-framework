@@ -80,6 +80,7 @@ import org.checkerframework.dataflow.cfg.node.ObjectCreationNode;
 import org.checkerframework.dataflow.cfg.node.ReturnNode;
 import org.checkerframework.dataflow.cfg.node.SuperNode;
 import org.checkerframework.dataflow.cfg.node.ThisNode;
+import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
@@ -885,7 +886,8 @@ public class MustCallConsistencyAnalyzer {
    *
    * @param node a method invocation
    * @param unmatchableTargets a list to which this method adds the qualified {@code Outer.this}
-   *     targets of an inherited method that a {@code this} or {@code super} receiver invokes
+   *     targets of an inherited method that a {@code this} or (possibly qualified) {@code super}
+   *     receiver invokes
    * @return the targets of the {@code @CreatesMustCallFor} annotations of the method that {@code
    *     node} invokes, viewpoint-adapted to the invocation, other than the ones that this method
    *     adds to {@code unmatchableTargets}
@@ -896,7 +898,10 @@ public class MustCallConsistencyAnalyzer {
         CreatesMustCallForToJavaExpression.getCreatesMustCallForExpressionsAtInvocation(
             node, cmAtf, cmAtf);
     JavaExpression receiver = JavaExpression.fromNode(node.getTarget().getReceiver());
-    if (!(receiver instanceof ThisReference || receiver instanceof SuperReference)) {
+    // A (possibly qualified) `super`, as in `super.m()`, `Outer.super.m()`, or `Iface.super.m()`.
+    boolean isSuperReceiver =
+        receiver instanceof SuperReference || qualifierOfQualifiedSuper(receiver) != null;
+    if (!(receiver instanceof ThisReference || isSuperReceiver)) {
       return adaptedTargets;
     }
     ExecutableElement method = node.getTarget().getMethod();
@@ -905,7 +910,7 @@ public class MustCallConsistencyAnalyzer {
     // of the part of the receiver that the declaring class constructs, as for a subclass whose
     // constructor invokes `other.super()`.  A `super` receiver always invokes an inherited method.
     boolean isInherited =
-        receiver instanceof SuperReference
+        isSuperReceiver
             || !Objects.equals(TypesUtils.getTypeElement(receiver.getType()), declaringClass);
     MustCallAnnotatedTypeFactory mcAtf = cmAtf.getTypeFactoryOfSubchecker(MustCallChecker.class);
     List<JavaExpression> result = new ArrayList<>(adaptedTargets.size());
@@ -1023,9 +1028,19 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Returns {@code expression}, or {@code this} if {@code expression} is {@code super}. The two
-   * denote the same object, so a {@code @CreatesMustCallFor("this")} method can call a
-   * {@code @CreatesMustCallFor("this")} method through {@code super}, as in {@code super.reset()}.
+   * Returns {@code expression}, or the {@code this} reference that denotes the same object if
+   * {@code expression} is a (possibly qualified) {@code super}. Thus, a method annotated as
+   * {@code @CreatesMustCallFor("this")} can call a {@code @CreatesMustCallFor("this")} method
+   * through {@code super}, as in {@code super.reset()}.
+   *
+   * <ul>
+   *   <li>An unqualified {@code super}, or an interface-qualified {@code Iface.super}, denotes the
+   *       innermost enclosing object, {@code this}. In {@code Iface.super}, the interface name
+   *       selects a default method of a direct superinterface of the innermost enclosing class; it
+   *       does not name an enclosing object.
+   *   <li>A class-qualified {@code Outer.super} denotes the object that {@code Outer.this} denotes,
+   *       which is an enclosing object if {@code Outer} is not the innermost enclosing class.
+   * </ul>
    *
    * <p>{@link JavaExpression#superToThis} does not suffice, because the {@code this} reference that
    * it returns has the type of the superclass. {@link #areSame} compares {@code this} references by
@@ -1035,20 +1050,46 @@ public class MustCallConsistencyAnalyzer {
    * @param expression an element of an invoked method's {@code @CreatesMustCallFor} annotation,
    *     viewpoint-adapted to the invocation
    * @param invocationPath the path to the invocation
-   * @return {@code expression}, or, if {@code expression} is {@code super}, a {@code this}
-   *     reference whose type is the class that encloses the invocation, as it is in the
-   *     {@code @CreatesMustCallFor} annotation of a method of that class
+   * @return {@code expression}, or, if {@code expression} is a (possibly qualified) {@code super},
+   *     a {@code this} reference whose type is the class whose object {@code expression} denotes,
+   *     as it is in the {@code @CreatesMustCallFor} annotation of a method of that class
    */
   private static JavaExpression superToThisOfEnclosingClass(
       JavaExpression expression, TreePath invocationPath) {
-    if (!(expression instanceof SuperReference)) {
+    TypeElement qualifier = qualifierOfQualifiedSuper(expression);
+    if (qualifier != null && !qualifier.getKind().isInterface()) {
+      // A class-qualified `Outer.super` denotes `Outer.this`.
+      return new ThisReference(qualifier.asType());
+    }
+    if (!(expression instanceof SuperReference) && qualifier == null) {
       return expression;
     }
+    // An unqualified `super`, or an interface-qualified `Iface.super`, denotes `this`.
     ClassTree enclosingClass = TreePathUtil.enclosingClass(invocationPath);
     if (enclosingClass == null) {
       return expression;
     }
     return new ThisReference(TreeUtils.typeOf(enclosingClass));
+  }
+
+  /**
+   * If {@code expression} is a qualified {@code super}, as in {@code Outer.super} or {@code
+   * Iface.super}, returns the class or interface that qualifies it. Otherwise, returns null. The
+   * CFG represents a qualified {@code super} as a field access whose field is named "super" and
+   * whose receiver is a class name, so {@link JavaExpression#fromNode} converts it to a {@link
+   * FieldAccess} rather than to a {@link SuperReference}.
+   *
+   * @param expression an expression
+   * @return the class or interface that qualifies {@code expression} if it is a qualified {@code
+   *     super}; otherwise null
+   */
+  public static @Nullable TypeElement qualifierOfQualifiedSuper(JavaExpression expression) {
+    if (expression instanceof FieldAccess fieldAccess
+        && fieldAccess.getReceiver() instanceof ClassName className
+        && fieldAccess.getField().getSimpleName().contentEquals("super")) {
+      return TypesUtils.getTypeElement(className.getType());
+    }
+    return null;
   }
 
   /**
@@ -1732,8 +1773,10 @@ public class MustCallConsistencyAnalyzer {
             lhs instanceof FieldAccessNode lhsFan && !ElementUtils.isStatic(lhsElement)
                 ? thisClassOfReceiver(lhsFan.getReceiver(), assignmentPath)
                 : null;
+        boolean receiverIsUnderConstruction =
+            isUnderConstruction(receiverThisClass, assignmentPath);
         Set<MethodExitKind> toClear;
-        if (isUnderConstruction(receiverThisClass, assignmentPath)) {
+        if (receiverIsUnderConstruction) {
           toClear = Collections.singleton(MethodExitKind.NORMAL_RETURN);
         } else {
           toClear = MethodExitKind.ALL;
@@ -1760,7 +1803,21 @@ public class MustCallConsistencyAnalyzer {
         // constructor (but the other owning fields might not actually have had their
         // obligations fulfilled). See test cases checker/tests/resourceleak/TwoOwningMCATest.java
         // and checker/tests/resourceleak/SuperFieldAssignmentInConstructor.java for examples.
-        if (enclosingType != null && hasAtMostOneOwningField(enclosingType)) {
+        // Assigning to a static field never clears a must-call alias obligation:  a static field
+        // is not part of the object, so closing the object need not close the static field.  See
+        // checker/tests/resourceleak-permitstaticowning/StaticOwningFieldMustCallAlias.java.
+        // In a constructor, assigning to a field of an object other than the one that the
+        // constructor returns, as in `other.field`, never clears a must-call alias obligation:
+        // closing the returned object need not close that field.  See
+        // checker/tests/resourceleak/MustCallAliasNotThis.java.
+        Tree enclosingMethodOrLambda = TreePathUtil.enclosingMethodOrLambda(assignmentPath);
+        boolean inConstructor =
+            enclosingMethodOrLambda instanceof MethodTree enclosingMethod
+                && TreeUtils.isConstructor(enclosingMethod);
+        if (enclosingType != null
+            && !ElementUtils.isStatic(lhsElement)
+            && hasAtMostOneOwningField(enclosingType)
+            && (receiverIsUnderConstruction || !inConstructor)) {
           removeObligationsContainingVar(
               obligations, rhsVar, MustCallAliasHandling.NO_SPECIAL_HANDLING, toClear);
         } else {
