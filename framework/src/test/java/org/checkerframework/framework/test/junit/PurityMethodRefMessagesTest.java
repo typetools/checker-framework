@@ -41,6 +41,7 @@ public class PurityMethodRefMessagesTest {
           "import org.checkerframework.dataflow.qual.Deterministic;",
           "import org.checkerframework.dataflow.qual.Pure;",
           "import org.checkerframework.dataflow.qual.SideEffectFree;",
+          "import org.checkerframework.dataflow.qual.SideEffectsOnly;",
           "public class MethodRefMessages {",
           "  @FunctionalInterface",
           "  interface PureFunc {",
@@ -70,13 +71,38 @@ public class PurityMethodRefMessagesTest {
           "  void distinct() {",
           "    DistinctTarget f = MethodRefMessages::myMethod;",
           "  }",
+          "  static class Box {",
+          "    int f;",
+          "  }",
+          "  interface FirstOfTwoMutator {",
+          "    @SideEffectsOnly(\"#1\")",
+          "    void apply(Box b1, Box b2);",
+          "  }",
+          "  interface SecondOfTwoMutator {",
+          "    @SideEffectsOnly(\"#2\")",
+          "    void apply(Box b1, Box b2);",
+          "  }",
+          "  interface EitherOfTwoMutator extends FirstOfTwoMutator, SecondOfTwoMutator {}",
+          "  @SideEffectsOnly({\"#1\", \"#2\"})",
+          "  static void mutatesBoth(Box b1, Box b2) {",
+          "    b1.f = 1;",
+          "    b2.f = 1;",
+          "  }",
+          "  void sideEffectsOnly() {",
+          "    EitherOfTwoMutator m = MethodRefMessages::mutatesBoth;",
+          "  }",
           "}");
 
   /** The line of {@link #SOURCE} that contains the method reference in {@code overlapping()}. */
-  private static final long OVERLAPPING_LINE = 28;
+  private static final long OVERLAPPING_LINE = 29;
 
   /** The line of {@link #SOURCE} that contains the method reference in {@code distinct()}. */
-  private static final long DISTINCT_LINE = 31;
+  private static final long DISTINCT_LINE = 32;
+
+  /**
+   * The line of {@link #SOURCE} that contains the method reference in {@code sideEffectsOnly()}.
+   */
+  private static final long SIDE_EFFECTS_ONLY_LINE = 52;
 
   /** Holds the source file and class files. JUnit deletes it after each test. */
   @Rule public TemporaryFolder temporaryFolder = new TemporaryFolder();
@@ -102,6 +128,24 @@ public class PurityMethodRefMessagesTest {
     Assert.assertTrue(
         "no error names DetFunc: " + distinct,
         distinct.stream().anyMatch(m -> m.contains("DetFunc") && !m.contains("SefFunc")));
+  }
+
+  /**
+   * If two declarations permit different {@code @SideEffectsOnly} expressions, and the referenced
+   * method violates each, there is one error for each declaration.
+   */
+  @Test
+  public void oneErrorPerDistinctSideEffectsOnlyRequirement() {
+    List<String> messages = messagesOnLine(methodRefErrors(), SIDE_EFFECTS_ONLY_LINE);
+    Assert.assertEquals("errors for EitherOfTwoMutator: " + messages, 2, messages.size());
+    Assert.assertTrue(
+        "no error names FirstOfTwoMutator: " + messages,
+        messages.stream()
+            .anyMatch(m -> m.contains("FirstOfTwoMutator") && !m.contains("SecondOfTwoMutator")));
+    Assert.assertTrue(
+        "no error names SecondOfTwoMutator: " + messages,
+        messages.stream()
+            .anyMatch(m -> m.contains("SecondOfTwoMutator") && !m.contains("FirstOfTwoMutator")));
   }
 
   /**

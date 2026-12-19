@@ -541,6 +541,13 @@ public final class PurityChecker {
   public static @Nullable ExecutableElement implementationOf(
       TypeMirror type, ExecutableElement paramFunction, ProcessingEnvironment env) {
     Elements elements = env.getElementUtils();
+    TypeElement paramFunctionOwner = (TypeElement) paramFunction.getEnclosingElement();
+    if (!hasMembersOf(type, paramFunctionOwner, env.getTypeUtils())) {
+      // A method that a supertype of `paramFunction`'s class declares is not an implementation of
+      // `paramFunction`, even if `paramFunction` overrides it:  an object of type `type` need not
+      // have `paramFunction` as a member.
+      return null;
+    }
     TypeMirror functionalType = functionalInterfaceType(type, env);
     if (functionalType != null) {
       ExecutableElement function = TypesUtils.findFunction(functionalType, env);
@@ -576,6 +583,35 @@ public final class PurityChecker {
       }
     }
     return abstractMatch;
+  }
+
+  /**
+   * Returns true if every object of type {@code type} is an instance of {@code owner}, as far as
+   * erased types show. For an intersection type, it suffices that one bound is.
+   *
+   * @param type a type
+   * @param owner a class or interface
+   * @param types the type utilities
+   * @return true if every object of type {@code type} is an instance of {@code owner}
+   */
+  private static boolean hasMembersOf(TypeMirror type, TypeElement owner, Types types) {
+    if (type.getKind() == TypeKind.TYPEVAR) {
+      type = TypesUtils.upperBound(type);
+    }
+    if (type.getKind() == TypeKind.INTERSECTION) {
+      for (TypeMirror bound : ((IntersectionType) type).getBounds()) {
+        if (hasMembersOf(bound, owner, types)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (type.getKind() != TypeKind.DECLARED) {
+      // Such as the null type, which is a subtype of every reference type.  `implementationOf`
+      // handles it.
+      return true;
+    }
+    return types.isSubtype(types.erasure(type), types.erasure(owner.asType()));
   }
 
   /**

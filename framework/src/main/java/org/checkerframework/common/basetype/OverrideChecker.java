@@ -35,6 +35,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseTypeVisitor.CallableDeclaration;
 import org.checkerframework.common.basetype.BaseTypeVisitor.FoundRequired;
 import org.checkerframework.dataflow.expression.ArrayAccess;
+import org.checkerframework.dataflow.expression.BinaryOperation;
 import org.checkerframework.dataflow.expression.FormalParameter;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionConverter;
@@ -878,13 +879,16 @@ public class OverrideChecker {
    * <p>For an unbound reference, {@code this} and {@code super} are the interface method's first
    * parameter, except that a method call {@code super.m()} has no counterpart if {@code m} can be
    * overridden: it invokes the superclass's {@code m} directly, whereas a call on the parameter
-   * dispatches virtually. For a constructor reference, the expression {@code this} is dropped,
-   * because the object under construction did not exist before the call. An expression that is
-   * reached through that object, such as {@code this.f}, may denote an object that existed before
-   * the call, but the interface method's annotation cannot name it; this method returns null in
-   * that case. For a bound or {@code super} reference, {@code this} is the bound receiver, which
-   * the interface method's annotation cannot name either; this method returns null in that case
-   * too.
+   * dispatches virtually. (It does have a counterpart if every receiver is an instance of a final
+   * class that does not override {@code m}.) A parameter, or an element {@code #n[k]}, also has no
+   * counterpart if the conversion from the interface method's argument might change its value, as
+   * a primitive narrowing conversion might. For a constructor reference, the expression {@code
+   * this} is dropped, because the object under construction did not exist before the call. An
+   * expression that is reached through that object, such as {@code this.f}, may denote an object
+   * that existed before the call, but the interface method's annotation cannot name it; this method
+   * returns null in that case. For a bound or {@code super} reference, {@code this} is the bound
+   * receiver, which the interface method's annotation cannot name either; this method returns null
+   * in that case too.
    *
    * <p>This method requires that {@link #overriderTree} is a method reference.
    *
@@ -922,6 +926,14 @@ public class OverrideChecker {
     // Set to true if an expression uses the varargs array other than through a constant index.
     // That array is created for the call, so it has no counterpart at the interface method.
     boolean[] usesVarargsArray = {false};
+    // Whether the referenced method might reassign an element of its varargs array, as computed by
+    // `varargsElementsMightBeReassigned`, or null if not yet computed.  It is computed at most once
+    // per call of this method, because the computation scans the referenced method's body.
+    @Nullable Boolean[] varargsElementsMightBeReassigned = {null};
+    // The receiver of a call through the method reference, or null if not yet computed.
+    @Nullable ReferenceReceiver[] cachedReceiver = {null};
+    List<? extends AnnotatedTypeMirror> superParameterTypes = overridden.getParameterTypes();
+    List<? extends AnnotatedTypeMirror> subParameterTypes = overrider.getParameterTypes();
     JavaExpressionConverter converter =
         new JavaExpressionConverter() {
           @Override
@@ -930,11 +942,19 @@ public class OverrideChecker {
               usesVarargsArray[0] = true;
               return new Unknown(parameter.getType());
             }
+            int superIndex = parameter.getIndex() - 1 + shift;
+            if (!conversionPreservesValue(
+                superParameterTypes.get(superIndex).getUnderlyingType(),
+                subParameterTypes.get(parameter.getIndex() - 1).getUnderlyingType())) {
+              // The referenced method's parameter might hold a different value than the interface
+              // method's argument, such as a rounded `float` for an `int` argument.
+              return new Unknown(parameter.getType());
+            }
             // The referenced method's parameter holds the interface method's argument throughout
             // the referenced method's body:  `BaseTypeVisitor.checkSideEffectsOnlyAnnotation`
             // requires that a parameter that its `@SideEffectsOnly` annotation names is
             // effectively final.
-            return superParameters.get(parameter.getIndex() - 1 + shift);
+            return superParameters.get(superIndex);
           }
 
           @Override
@@ -946,20 +966,38 @@ public class OverrideChecker {
             if (varargsAdapted
                 && arrayAccess.getArray() instanceof FormalParameter array
                 && array.getIndex() == subParameterCount
-                && arrayAccess.getIndex() instanceof ValueLiteral indexLiteral
-                && indexLiteral.getValue() instanceof Integer k) {
+                && constantIntegerValue(arrayAccess.getIndex()) instanceof Integer k) {
               // The index of the interface method's parameter that is element 0.
               int firstVarargsIndex = subParameterCount - 1 + shift;
               // Compare `k` before adding to it, because the sum can overflow.
               if (k >= 0 && k < superParameters.size() - firstVarargsIndex) {
-                ReferenceReceiver receiver = referenceReceiver(methodsThatRunReference());
-                if (visitor.varargsElementsMightBeReassigned(
-                    overrider.getElement(),
-                    receiver.type(),
-                    receiver.exactClass(),
-                    methodRefKind == MemberReferenceKind.SUPER)) {
+                Boolean mightBeReassigned = varargsElementsMightBeReassigned[0];
+                if (mightBeReassigned == null) {
+                  ReferenceReceiver receiver = cachedReceiver[0];
+                  if (receiver == null) {
+                    receiver = referenceReceiver(methodsThatRunReference());
+                    cachedReceiver[0] = receiver;
+                  }
+                  mightBeReassigned =
+                      visitor.varargsElementsMightBeReassigned(
+                          overrider.getElement(),
+                          receiver.type(),
+                          receiver.exactClass(),
+                          methodRefKind == MemberReferenceKind.SUPER);
+                  varargsElementsMightBeReassigned[0] = mightBeReassigned;
+                }
+                if (mightBeReassigned) {
                   // The parameters correspond, but the element might not hold the argument when
                   // the effect occurs.  Do not report that the parameters do not correspond.
+                  return new Unknown(arrayAccess.getType());
+                }
+                TypeMirror subVarargsType =
+                    subParameterTypes.get(subParameterCount - 1).getUnderlyingType();
+                if (subVarargsType.getKind() != TypeKind.ARRAY
+                    || !conversionPreservesValue(
+                        superParameterTypes.get(firstVarargsIndex + k).getUnderlyingType(),
+                        ((ArrayType) subVarargsType).getComponentType())) {
+                  // The element might hold a different value than the interface method's argument.
                   return new Unknown(arrayAccess.getType());
                 }
                 return superParameters.get(firstVarargsIndex + k);
@@ -982,6 +1020,20 @@ public class OverrideChecker {
                 // invokes the same method as `super.m()` does.  Translate the receiver as for
                 // `super.f`.
                 return super.visitMethodCall(methodCall, unused);
+              }
+              if (methodRefKind.isUnbound()) {
+                ReferenceReceiver receiver = cachedReceiver[0];
+                if (receiver == null) {
+                  receiver = referenceReceiver(methodsThatRunReference());
+                  cachedReceiver[0] = receiver;
+                }
+                if (visitor.isFinalClassImplementing(
+                    receiver.type(), methodCall.getElement(), receiver.exactClass())) {
+                  // Every receiver is an instance of a final class that does not override `m`, so
+                  // a call of `m` on the interface method's parameter invokes the same method as
+                  // `super.m()` does.
+                  return super.visitMethodCall(methodCall, unused);
+                }
               }
               // `super.m()` invokes the superclass's `m` directly, but a call on the interface
               // method's parameter dispatches on the run-time class of the receiver, which might
@@ -1037,6 +1089,76 @@ public class OverrideChecker {
       result.add(converted);
     }
     return result;
+  }
+
+  /**
+   * Returns true if converting a value of type {@code from} to type {@code to}, as a method
+   * reference converts an argument of the interface method to a parameter of the referenced method,
+   * yields the same value. A reference conversion yields the same object. A primitive conversion
+   * might not: converting the {@code int} 16777217 to {@code float} yields 16777216. This method
+   * conservatively returns false for every conversion that involves a primitive type, except an
+   * identity conversion and a boxing or unboxing conversion between a primitive type and its box.
+   *
+   * @param from the type of the interface method's parameter
+   * @param to the type of the referenced method's parameter
+   * @return true if the conversion from {@code from} to {@code to} yields the same value
+   */
+  private boolean conversionPreservesValue(TypeMirror from, TypeMirror to) {
+    if (!from.getKind().isPrimitive() && !to.getKind().isPrimitive()) {
+      return true;
+    }
+    TypeMirror fromValue = primitiveValueType(from);
+    TypeMirror toValue = primitiveValueType(to);
+    return fromValue != null && toValue != null && types.isSameType(fromValue, toValue);
+  }
+
+  /**
+   * Returns the given type if it is primitive, its unboxed type if it is a boxed primitive, and
+   * null otherwise.
+   *
+   * @param type a type
+   * @return the primitive type whose values {@code type} holds, or null
+   */
+  private @Nullable TypeMirror primitiveValueType(TypeMirror type) {
+    if (type.getKind().isPrimitive()) {
+      return type;
+    }
+    if (TypesUtils.isBoxedPrimitive(type)) {
+      return types.unboxedType(type);
+    }
+    return null;
+  }
+
+  /**
+   * Returns the value of {@code expr} if it is an integer constant, such as {@code 0} or {@code 0 +
+   * 1}, or null otherwise.
+   *
+   * @param expr an expression
+   * @return the value of {@code expr} if it is an integer constant, or null
+   */
+  private static @Nullable Integer constantIntegerValue(JavaExpression expr) {
+    if (expr instanceof ValueLiteral literal) {
+      return literal.getValue() instanceof Integer i ? i : null;
+    }
+    if (expr instanceof BinaryOperation binary) {
+      Integer left = constantIntegerValue(binary.getLeft());
+      Integer right = constantIntegerValue(binary.getRight());
+      if (left == null || right == null) {
+        return null;
+      }
+      try {
+        return switch (binary.getOperationKind()) {
+          case PLUS -> Math.addExact(left, right);
+          case MINUS -> Math.subtractExact(left, right);
+          case MULTIPLY -> Math.multiplyExact(left, right);
+          default -> null;
+        };
+      } catch (ArithmeticException e) {
+        // Overflow:  the index is not an in-bounds slot anyway.
+        return null;
+      }
+    }
+    return null;
   }
 
   /**

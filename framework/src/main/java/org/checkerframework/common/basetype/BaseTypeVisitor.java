@@ -2400,7 +2400,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *     not be final
    * @return true if {@code type} is a final class that does not override {@code method}
    */
-  private boolean isFinalClassImplementing(
+  boolean isFinalClassImplementing(
       @Nullable TypeMirror type, ExecutableElement method, boolean exactClass) {
     if (type != null) {
       type = TypesUtils.upperBound(type);
@@ -3884,7 +3884,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * <p>A lambda parameter that an expression names must be effectively final.
    *
-   * <p>A lambda whose interface method is {@code @SideEffectFree} or {@code @Pure} is not checked.
+   * <p>A call can run the lambda through any method that {@link #methodsThatRun} returns, such as a
+   * method of another bound of an intersection cast, not only through the interface method. So the
+   * body is checked separately against the annotation that applies to each of those methods.
+   *
+   * <p>A lambda whose interface method is {@code @SideEffectFree} or {@code @Pure} is not checked
+   * against that method's annotation.
    *
    * @param tree a lambda expression
    */
@@ -3893,15 +3898,40 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       return;
     }
     ExecutableElement interfaceMethod = atypeFactory.getFunctionTypeFromTree(tree).getElement();
-    // The interface method might inherit the annotation rather than declare it, and
-    // `@SideEffectsOnly` is not inherited as an annotation, so `getDeclAnnotation` would not find
-    // it; see `AnnotatedTypeFactory.getSideEffectsOnlyExpressionMap`.
-    Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
-        atypeFactory.getSideEffectsOnlyExpressionMap(interfaceMethod);
-    if (seOnlyExpressionStrings == null
-        || getPureOrSideEffectFreeAnnotation(interfaceMethod) != null) {
-      return;
+    // The annotations that have been checked, so that one that several methods share, such as one
+    // that they inherit from the same method, is checked only once.
+    List<Map<ExecutableElement, List<String>>> checked = new ArrayList<>();
+    for (ExecutableElement method : methodsThatRun(tree, interfaceMethod)) {
+      // The method might inherit the annotation rather than declare it, and `@SideEffectsOnly` is
+      // not inherited as an annotation, so `getDeclAnnotation` would not find it; see
+      // `AnnotatedTypeFactory.getSideEffectsOnlyExpressionMap`.
+      Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
+          atypeFactory.getSideEffectsOnlyExpressionMap(method);
+      if (seOnlyExpressionStrings == null
+          || getPureOrSideEffectFreeAnnotation(method) != null
+          || checked.contains(seOnlyExpressionStrings)) {
+        continue;
+      }
+      checked.add(seOnlyExpressionStrings);
+      checkLambdaSideEffectsOnly(tree, method, seOnlyExpressionStrings);
     }
+  }
+
+  /**
+   * Checks that the body of {@code tree} side-effects at most the expressions that {@code
+   * seOnlyExpressionStrings}, the {@code @SideEffectsOnly} annotation that applies to {@code
+   * interfaceMethod}, lists. See {@link #checkLambdaSideEffectsOnly(LambdaExpressionTree)}.
+   *
+   * @param tree a lambda expression
+   * @param interfaceMethod a method through which a call can run {@code tree}
+   * @param seOnlyExpressionStrings the {@code @SideEffectsOnly} expressions that apply to {@code
+   *     interfaceMethod}, as {@link AnnotatedTypeFactory#getSideEffectsOnlyExpressionMap} returns
+   *     them
+   */
+  private void checkLambdaSideEffectsOnly(
+      LambdaExpressionTree tree,
+      ExecutableElement interfaceMethod,
+      Map<ExecutableElement, List<String>> seOnlyExpressionStrings) {
     List<? extends VariableTree> lambdaParameters = tree.getParameters();
     if (interfaceMethod.getParameters().size() != lambdaParameters.size()) {
       // javac rejects a lambda whose arity differs from that of the interface method that the
@@ -4082,10 +4112,15 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (registered == null) {
       return;
     }
-    for (LambdaExpressionTree lambda : registered) {
+    try {
       if (argumentsChecked) {
-        checkUnconsumedFunctionalArgumentRequirements(lambda);
-      } else {
+        for (LambdaExpressionTree lambda : registered) {
+          checkUnconsumedFunctionalArgumentRequirements(lambda);
+        }
+      }
+    } finally {
+      // Discard every requirement, even if reporting one of them threw an exception.
+      for (LambdaExpressionTree lambda : registered) {
         functionalArgumentRequirements.remove(lambda);
       }
     }
