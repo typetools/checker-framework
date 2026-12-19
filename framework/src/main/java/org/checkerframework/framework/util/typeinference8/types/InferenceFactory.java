@@ -39,6 +39,8 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.interning.qual.Interned;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -142,7 +144,7 @@ public class InferenceFactory {
       MemberReferenceTree memRef,
       Java8InferenceContext context,
       Theta map,
-      List<Variable> classTypeArgVars) {
+      @Growable @IteratorPolyMod List<Variable> classTypeArgVars) {
     TypeMirror enclosingTypeMirror = typeMirror.getEnclosingType();
     if (enclosingTypeMirror.getKind() == TypeKind.DECLARED) {
       AnnotatedDeclaredType enclosingType = type.getEnclosingType();
@@ -179,7 +181,7 @@ public class InferenceFactory {
    * @param result the list of type arguments to add to
    */
   private static void addCapturedTypeArguments(
-      AnnotatedDeclaredType type, List<AnnotatedTypeMirror> result) {
+      AnnotatedDeclaredType type, @Growable List<AnnotatedTypeMirror> result) {
     AnnotatedDeclaredType enclosingType = type.getEnclosingType();
     if (enclosingType != null) {
       addCapturedTypeArguments(enclosingType, result);

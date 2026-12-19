@@ -78,6 +78,11 @@ import org.checkerframework.afu.scenelib.el.LocalLocation;
 import org.checkerframework.afu.scenelib.el.TypePathEntry;
 import org.checkerframework.afu.scenelib.io.IndexFileParser;
 import org.checkerframework.afu.scenelib.io.IndexFileWriter;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.BinaryName;
 import org.checkerframework.checker.signature.qual.ClassGetName;
@@ -185,7 +190,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * because a JavaParser node's {@code equals} and {@code hashCode} compare its whole subtree,
    * which is expensive.
    */
-  private final IdentityHashMap<CompilationUnit, ImportContext> importContexts =
+  private final @Modifiable IdentityHashMap<CompilationUnit, ImportContext> importContexts =
       new IdentityHashMap<>();
 
   /**
@@ -204,14 +209,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * #ToIndexFileConverter(PackageDeclaration, List, AScene) public constructor} creates, which
    * knows only the compilation unit in which each name is written.
    */
-  private final Map<@DotSeparatedIdentifiers String, List<CompilationUnit>>
+  private final @Modifiable Map<@DotSeparatedIdentifiers String, List<CompilationUnit>>
       compilationUnitsByPackage = new HashMap<>();
 
   /**
    * A cache for {@link #getTargets}. Maps the binary name of an annotation interface to the element
    * types in its {@code @Target} meta-annotation, or to null if they cannot be determined.
    */
-  private final Map<@BinaryName String, @Nullable List<ElementType>> getTargetsCache =
+  private final @Modifiable Map<@BinaryName String, @Nullable List<ElementType>> getTargetsCache =
       new HashMap<>();
 
   /**
@@ -222,8 +227,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * declares affect the result. It is an identity map because a JavaParser node's {@code equals}
    * and {@code hashCode} compare its whole subtree, which is expensive.
    */
-  private final IdentityHashMap<
-          CompilationUnit, Map<@FullyQualifiedName String, Cached<@Nullable @BinaryName String>>>
+  private final @Modifiable IdentityHashMap<
+          CompilationUnit,
+          @Growable @Replaceable Map<
+              @FullyQualifiedName String, Cached<@Nullable @BinaryName String>>>
       resolveCache = new IdentityHashMap<>();
 
   /**
@@ -232,7 +239,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * identity map because a JavaParser node's {@code equals} and {@code hashCode} compare its whole
    * subtree, which is expensive.
    */
-  private final IdentityHashMap<TypeDeclaration<?>, Map<@Identifier String, TypeDeclaration<?>>>
+  private final @Modifiable IdentityHashMap<
+          TypeDeclaration<?>, Map<@Identifier String, TypeDeclaration<?>>>
       memberTypeDeclarationCache = new IdentityHashMap<>();
 
   /**
@@ -241,7 +249,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * because a JavaParser node's {@code equals} and {@code hashCode} compare its whole subtree,
    * which is expensive.
    */
-  private final IdentityHashMap<CompilationUnit, Map<@Identifier String, TypeDeclaration<?>>>
+  private final @Modifiable IdentityHashMap<
+          CompilationUnit, Map<@Identifier String, TypeDeclaration<?>>>
       topLevelTypeCache = new IdentityHashMap<>();
 
   /**
@@ -250,15 +259,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * because a JavaParser node's {@code equals} and {@code hashCode} compare its whole subtree,
    * which is expensive.
    */
-  private final IdentityHashMap<TypeDeclaration<?>, @Nullable Class<?>> classpathClassCache =
-      new IdentityHashMap<>();
+  private final @Modifiable IdentityHashMap<TypeDeclaration<?>, @Nullable Class<?>>
+      classpathClassCache = new IdentityHashMap<>();
 
   /**
    * The type declarations of the stub file whose inherited member types are being sought by {@link
    * #inheritedMemberType}. It prevents infinite recursion on a malformed stub file whose
    * inheritance is cyclic.
    */
-  private final Set<TypeDeclaration<?>> inheritanceVisiting =
+  private final @Growable @Shrinkable Set<TypeDeclaration<?>> inheritanceVisiting =
       Collections.newSetFromMap(new IdentityHashMap<>());
 
   /**
@@ -284,7 +293,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * computes a result to cache, and on exit adds the set's elements to the set that it replaced, if
    * any.
    */
-  private @Nullable Set<TypeDeclaration<?>> inheritanceVisited = null;
+  private @Nullable @Growable Set<TypeDeclaration<?>> inheritanceVisited = null;
 
   /**
    * A cached result, together with the type declarations of the stub file whose inherited member
@@ -302,8 +311,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * A cache for {@link #inheritedMemberType}. Maps a type declaration of the stub file to a map
    * from the other arguments of {@link #inheritedMemberType} to its result.
    */
-  private final IdentityHashMap<
-          TypeDeclaration<?>, Map<InheritedMemberTypeKey, Cached<@Nullable Object>>>
+  private final @Modifiable IdentityHashMap<
+          TypeDeclaration<?>,
+          @Growable @Replaceable Map<InheritedMemberTypeKey, Cached<@Nullable Object>>>
       inheritedMemberTypesCache = new IdentityHashMap<>();
 
   /**
@@ -316,7 +326,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * this map when the outermost call completes. Cyclic inheritance is illegal, so its result need
    * only be some plausible type.
    */
-  private final IdentityHashMap<TypeDeclaration<?>, Map<InheritedMemberTypeKey, @Nullable Object>>
+  private final @Modifiable IdentityHashMap<
+          TypeDeclaration<?>, @Growable @Replaceable Map<InheritedMemberTypeKey, @Nullable Object>>
       inheritedMemberTypesCycleCache = new IdentityHashMap<>();
 
   /**
@@ -365,7 +376,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       importContexts.put(cu, cuContext);
       String pkg = cuContext.pkgName();
       if (pkg != null) {
-        compilationUnitsByPackage.computeIfAbsent(pkg, k -> new ArrayList<>()).add(cu);
+        @SuppressWarnings("modifiability:assignment") // every value is a new ArrayList
+        @Growable @IteratorPolyMod List<CompilationUnit> units =
+            compilationUnitsByPackage.computeIfAbsent(pkg, k -> new ArrayList<>());
+        units.add(cu);
       }
     }
   }
@@ -979,7 +993,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         new GenericVisitorAdapter<String, Void>() {
           // The type parameters whose erasure is being computed.  It prevents infinite recursion
           // on a malformed stub file whose bounds are cyclic, as in `<T extends U, U extends T>`.
-          private final Set<TypeParameter> visiting =
+          private final @Growable @Shrinkable Set<TypeParameter> visiting =
               Collections.newSetFromMap(new IdentityHashMap<>());
 
           @Override

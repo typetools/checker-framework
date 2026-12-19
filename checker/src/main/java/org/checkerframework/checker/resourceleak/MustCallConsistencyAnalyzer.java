@@ -48,6 +48,11 @@ import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.calledmethods.qual.CalledMethods;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.mustcall.CreatesMustCallForToJavaExpression;
 import org.checkerframework.checker.mustcall.MustCallAnnotatedTypeFactory;
 import org.checkerframework.checker.mustcall.MustCallChecker;
@@ -172,14 +177,14 @@ public class MustCallConsistencyAnalyzer {
    * Aliases about which the checker has already reported a resource leak, to avoid duplicate
    * reports.
    */
-  private final Set<ResourceAlias> reportedErrorAliases = new HashSet<>();
+  private final @Modifiable Set<ResourceAlias> reportedErrorAliases = new HashSet<>();
 
   /**
    * Trees at which the checker has already reported a {@code mustcallalias.out.of.scope} error, to
    * avoid duplicate reports when the analysis processes the same exit more than once (for example,
    * after a state gains count keys and is requeued).
    */
-  private final Set<Tree> reportedMustCallAliasOutOfScopeTrees = new HashSet<>();
+  private final @Modifiable Set<Tree> reportedMustCallAliasOutOfScopeTrees = new HashSet<>();
 
   /**
    * The type factory for the Resource Leak Checker, which is used to get called methods types and
@@ -191,13 +196,14 @@ public class MustCallConsistencyAnalyzer {
    * A cache for the result of calling {@code RLCCalledMethodsAnnotatedTypeFactory.getStoreAfter()}
    * on a node. The cache prevents repeatedly computing least upper bounds on stores.
    */
-  private final IdentityHashMap<Node, AccumulationStore> cmStoreAfter = new IdentityHashMap<>();
+  private final @Modifiable IdentityHashMap<Node, AccumulationStore> cmStoreAfter =
+      new IdentityHashMap<>();
 
   /**
    * A cache for the result of calling {@code MustCallAnnotatedTypeFactory.getStoreAfter()} on a
    * node. The cache prevents repeatedly computing least upper bounds on stores.
    */
-  private final IdentityHashMap<Node, CFStore> mcStoreAfter = new IdentityHashMap<>();
+  private final @Modifiable IdentityHashMap<Node, CFStore> mcStoreAfter = new IdentityHashMap<>();
 
   /** The Resource Leak Checker, used to issue errors. */
   private final ResourceLeakChecker checker;
@@ -763,7 +769,9 @@ public class MustCallConsistencyAnalyzer {
    *     throwable class was thrown
    */
   private void updateObligationsForInvocation(
-      Set<Obligation> obligations, Node node, @Nullable TypeMirror exceptionType) {
+      @Growable @Shrinkable @IteratorPolyMod Set<Obligation> obligations,
+      Node node,
+      @Nullable TypeMirror exceptionType) {
     removeObligationsAtOwnershipTransferToParameters(obligations, node, exceptionType);
     if (node instanceof MethodInvocationNode min
         && cmAtf.canCreateObligations()
@@ -804,7 +812,9 @@ public class MustCallConsistencyAnalyzer {
    *     throwable class was thrown
    */
   private void checkCreatesMustCallForInvocation(
-      Set<Obligation> obligations, MethodInvocationNode node, @Nullable TypeMirror exceptionType) {
+      @Growable @Shrinkable @IteratorPolyMod Set<Obligation> obligations,
+      MethodInvocationNode node,
+      @Nullable TypeMirror exceptionType) {
 
     @SuppressWarnings("nullness:assignment") // an invocation node has a tree
     @NonNull MethodInvocationTree invocation = node.getTree();
@@ -1121,7 +1131,7 @@ public class MustCallConsistencyAnalyzer {
    * @return true iff the expression is valid, as defined above
    */
   private boolean isValidCreatesMustCallForExpression(
-      Set<Obligation> obligations,
+      @Growable @Shrinkable @IteratorPolyMod Set<Obligation> obligations,
       JavaExpression expression,
       Tree invocation,
       TreePath invocationPath,
@@ -1277,7 +1287,10 @@ public class MustCallConsistencyAnalyzer {
    * @param count true if -AcountMustCall should count the result as a found obligation
    */
   /*package-private*/ void updateObligationsWithInvocationResult(
-      Set<Obligation> obligations, Node node, @Nullable TypeMirror exceptionType, boolean count) {
+      @Growable @Shrinkable @IteratorPolyMod Set<Obligation> obligations,
+      Node node,
+      @Nullable TypeMirror exceptionType,
+      boolean count) {
     @SuppressWarnings("nullness:assignment") // an invocation node has a tree
     @NonNull Tree tree = node.getTree();
     // Only track the result of the call if there is a temporary variable for the call node
@@ -1290,7 +1303,7 @@ public class MustCallConsistencyAnalyzer {
 
     // `mustCallAliases` is a (possibly-empty) list of arguments passed in a MustCallAlias
     // position.
-    List<Node> mustCallAliases = getMustCallAliasArgumentNodes(node);
+    @Growable @IteratorPolyMod List<Node> mustCallAliases = getMustCallAliasArgumentNodes(node);
     // If call returns @This, add the receiver to mustCallAliases.
     boolean returnsThis =
         node instanceof MethodInvocationNode && cmAtf.returnsThis((MethodInvocationTree) tree);
@@ -1404,7 +1417,9 @@ public class MustCallConsistencyAnalyzer {
    * @return true iff the result of {@code node} should be tracked in {@code obligations}
    */
   public boolean shouldTrackInvocationResult(
-      Set<Obligation> obligations, Node node, boolean isMustCallInference) {
+      @Growable @Shrinkable @IteratorPolyMod Set<Obligation> obligations,
+      Node node,
+      boolean isMustCallInference) {
     Tree callTree = node.getTree();
     if (callTree instanceof NewClassTree newClassTree) {
       // Constructor results from new expressions are tracked as long as the declared type has
@@ -1476,7 +1491,9 @@ public class MustCallConsistencyAnalyzer {
    *     throwable class was thrown
    */
   private void removeObligationsAtOwnershipTransferToParameters(
-      Set<Obligation> obligations, Node node, @Nullable TypeMirror exceptionType) {
+      @Growable @Shrinkable @IteratorPolyMod Set<Obligation> obligations,
+      Node node,
+      @Nullable TypeMirror exceptionType) {
 
     if (exceptionType != null) {
       // Do not transfer ownership if the called method throws an exception.
@@ -1542,7 +1559,9 @@ public class MustCallConsistencyAnalyzer {
    * @param node a return node, which must have an expression
    */
   private void updateObligationsForOwningReturn(
-      Set<Obligation> obligations, ControlFlowGraph cfg, ReturnNode node) {
+      @Growable @Shrinkable @IteratorPolyMod Set<Obligation> obligations,
+      ControlFlowGraph cfg,
+      ReturnNode node) {
     if (isTransferOwnershipAtReturn(cfg) && !finallyCanDiscardReturnedValue(node.getTree())) {
       @SuppressWarnings("nullness:assignment") // the return node has an expression
       @NonNull Node returnExpr = node.getResult();
@@ -1622,7 +1641,7 @@ public class MustCallConsistencyAnalyzer {
      * encloses the statement, so this scanner has entered the target if it is within the scanned
      * tree.
      */
-    private final Set<Tree> entered = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final @Growable Set<Tree> entered = Collections.newSetFromMap(new IdentityHashMap<>());
 
     /** Creates a JumpOutScanner. */
     JumpOutScanner() {}
@@ -1721,7 +1740,8 @@ public class MustCallConsistencyAnalyzer {
    * @param assignmentNode the assignment
    */
   private void updateObligationsForAssignment(
-      Set<Obligation> obligations, AssignmentNode assignmentNode) {
+      @Growable @Shrinkable @IteratorPolyMod Set<Obligation> obligations,
+      AssignmentNode assignmentNode) {
     Node lhs = assignmentNode.getTarget();
     Tree lhsTree = lhs.getTree();
     if (lhsTree == null) {
@@ -1878,8 +1898,10 @@ public class MustCallConsistencyAnalyzer {
    * @param newAlias a new {@link ResourceAlias} to add
    */
   private void addAliasToObligationsContainingVar(
-      Set<Obligation> obligations, LocalVariableNode var, ResourceAlias newAlias) {
-    Iterator<Obligation> it = obligations.iterator();
+      @Growable @Shrinkable @IteratorPolyMod Set<Obligation> obligations,
+      LocalVariableNode var,
+      ResourceAlias newAlias) {
+    @Shrinkable Iterator<Obligation> it = obligations.iterator();
     List<Obligation> newObligations = new ArrayList<>();
 
     while (it.hasNext()) {
@@ -1907,7 +1929,7 @@ public class MustCallConsistencyAnalyzer {
    * @param var a variable
    */
   /*package-private*/ void removeObligationsContainingVar(
-      Set<Obligation> obligations, LocalVariableNode var) {
+      @Growable @Shrinkable @IteratorPolyMod Set<Obligation> obligations, LocalVariableNode var) {
     removeObligationsContainingVar(
         obligations, var, MustCallAliasHandling.NO_SPECIAL_HANDLING, MethodExitKind.ALL);
   }
@@ -1945,13 +1967,13 @@ public class MustCallConsistencyAnalyzer {
    * @param whatToClear the kind of Obligations to remove
    */
   private void removeObligationsContainingVar(
-      Set<Obligation> obligations,
+      @Growable @Shrinkable @IteratorPolyMod Set<Obligation> obligations,
       LocalVariableNode var,
       MustCallAliasHandling mustCallAliasHandling,
       Set<MethodExitKind> whatToClear) {
     List<Obligation> newObligations = new ArrayList<>();
 
-    Iterator<Obligation> it = obligations.iterator();
+    @Shrinkable Iterator<Obligation> it = obligations.iterator();
     while (it.hasNext()) {
       Obligation obligation = it.next();
 
@@ -1997,7 +2019,10 @@ public class MustCallConsistencyAnalyzer {
    *     RLCCalledMethodsAnnotatedTypeFactory#getTempVarForNode})
    */
   /*package-private*/ void updateObligationsForPseudoAssignment(
-      Set<Obligation> obligations, Node node, LocalVariableNode lhsVar, Node rhs) {
+      @Growable @Shrinkable @IteratorPolyMod Set<Obligation> obligations,
+      Node node,
+      LocalVariableNode lhsVar,
+      Node rhs) {
     // Replacements to eventually perform in Obligations.  This map is kept to avoid a
     // ConcurrentModificationException in the loop below.
     Map<Obligation, Obligation> replacements = new LinkedHashMap<>();
@@ -2093,7 +2118,8 @@ public class MustCallConsistencyAnalyzer {
    * @param obligations current tracked Obligations
    * @param node an assignment to a non-final, owning field
    */
-  private void checkReassignmentToOwningField(Set<Obligation> obligations, AssignmentNode node) {
+  private void checkReassignmentToOwningField(
+      @Growable @Shrinkable @IteratorPolyMod Set<Obligation> obligations, AssignmentNode node) {
 
     Node lhsNode = node.getTarget();
 
@@ -2569,7 +2595,7 @@ public class MustCallConsistencyAnalyzer {
    *     #removeCastsAndGetTmpVarIfPresent(Node)} on the argument(s) passed in corresponding
    *     position(s). Otherwise, returns an empty List.
    */
-  private List<Node> getMustCallAliasArgumentNodes(Node callNode) {
+  private @Modifiable @IteratorPolyMod List<Node> getMustCallAliasArgumentNodes(Node callNode) {
     Preconditions.checkArgument(
         callNode instanceof MethodInvocationNode || callNode instanceof ObjectCreationNode);
     List<Node> result = new ArrayList<>();
@@ -2785,8 +2811,8 @@ public class MustCallConsistencyAnalyzer {
       ControlFlowGraph cfg,
       Set<Obligation> incomingObligations,
       Block currentBlock,
-      Map<BlockWithObligations, BlockWithObligations> visited,
-      Deque<BlockWithObligations> worklist) {
+      @Growable @Replaceable Map<BlockWithObligations, BlockWithObligations> visited,
+      @Growable Deque<BlockWithObligations> worklist) {
     // For each successor block that isn't caused by an ignored exception type, this loop
     // computes the set of Obligations that should be propagated to it and then adds it to the
     // worklist if any of its resource aliases are still in scope in the successor block. If
@@ -2840,12 +2866,12 @@ public class MustCallConsistencyAnalyzer {
    * @param worklist current worklist
    */
   private void propagateObligationsToSuccessorBlock(
-      Set<Obligation> obligations,
+      @Growable @Shrinkable @IteratorPolyMod Set<Obligation> obligations,
       Block currentBlock,
       Block successor,
       @Nullable TypeMirror exceptionType,
-      Map<BlockWithObligations, BlockWithObligations> visited,
-      Deque<BlockWithObligations> worklist) {
+      @Growable @Replaceable Map<BlockWithObligations, BlockWithObligations> visited,
+      @Growable Deque<BlockWithObligations> worklist) {
     List<Node> currentBlockNodes = currentBlock.getNodes();
     // successorObligations eventually contains the Obligations to propagate to successor.
     // The loop below mutates it.
@@ -3324,7 +3350,8 @@ public class MustCallConsistencyAnalyzer {
    * @param obligations a set of Obligations, which this method side-effects
    * @param obligation the Obligation to add
    */
-  private static void addObligation(Set<Obligation> obligations, Obligation obligation) {
+  private static void addObligation(
+      @Growable @Shrinkable @IteratorPolyMod Set<Obligation> obligations, Obligation obligation) {
     if (obligations.add(obligation)) {
       return;
     }
@@ -3364,8 +3391,8 @@ public class MustCallConsistencyAnalyzer {
    */
   private void propagate(
       BlockWithObligations state,
-      Map<BlockWithObligations, BlockWithObligations> visited,
-      Deque<BlockWithObligations> worklist) {
+      @Growable @Replaceable Map<BlockWithObligations, BlockWithObligations> visited,
+      @Growable Deque<BlockWithObligations> worklist) {
     BlockWithObligations previous = visited.get(state);
     if (previous != null) {
       if (!countMustCall) {

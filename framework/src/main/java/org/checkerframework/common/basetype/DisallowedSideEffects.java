@@ -40,6 +40,9 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.ArrayCreation;
@@ -75,7 +78,8 @@ import org.plumelib.util.IPair;
 public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /** Expressions the method side-effects that are not in its {@link SideEffectsOnly} annotation. */
-  protected final List<IPair<Tree, JavaExpression>> disallowedSideEffects = new ArrayList<>(2);
+  protected final @Modifiable @IteratorPolyMod List<IPair<Tree, JavaExpression>>
+      disallowedSideEffects = new ArrayList<>(2);
 
   /**
    * List of expressions specified as annotation arguments in the {@link SideEffectsOnly} annotation
@@ -1328,7 +1332,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   private static Set<VariableElement> freshLocals(LocalAssignmentScanner localAssignments) {
     Set<VariableElement> result = new HashSet<>(2);
-    for (Map.Entry<VariableElement, List<ExpressionTree>> entry :
+    for (Map.Entry<VariableElement, @Growable @IteratorPolyMod List<ExpressionTree>> entry :
         localAssignments.assignedValues.entrySet()) {
       VariableElement local = entry.getKey();
       if (localAssignments.otherwiseAssigned.contains(local)) {
@@ -1396,14 +1400,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * The values assigned to each local variable, by a declaration's initializer or by an
      * assignment. A local variable that is never so assigned is absent.
      */
-    final Map<VariableElement, List<ExpressionTree>> assignedValues = new HashMap<>(2);
+    final @Modifiable Map<VariableElement, @Growable @IteratorPolyMod List<ExpressionTree>>
+        assignedValues = new HashMap<>(2);
 
     /**
      * The local variables that are assigned a value that is not recorded in {@link
      * #assignedValues}: the target of a compound assignment, and the variable of an enhanced {@code
      * for} loop, which each iteration assigns.
      */
-    final Set<VariableElement> otherwiseAssigned = new HashSet<>(2);
+    final @Modifiable Set<VariableElement> otherwiseAssigned = new HashSet<>(2);
 
     /** Creates a LocalAssignmentScanner. */
     LocalAssignmentScanner() {}

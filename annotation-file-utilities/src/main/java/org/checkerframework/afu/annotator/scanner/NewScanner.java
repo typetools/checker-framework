@@ -9,6 +9,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.checkerframework.checker.formatter.qual.FormatMethod;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 
 /**
  * NewScanner scans the source tree and determines the index of a given new, where the i^th index
@@ -27,7 +30,7 @@ public final class NewScanner extends CommonScanner {
   private record PathAndTree(TreePath path, Tree tree) {}
 
   /** A cache of the results of {@link #indexOfNewTree}. */
-  private static final Map<PathAndTree, Integer> cache = new HashMap<>();
+  private static final @Modifiable Map<PathAndTree, Integer> cache = new HashMap<>();
 
   /**
    * Computes the index of the given new tree amongst all new trees inside its method, using 0-based
@@ -106,7 +109,8 @@ public final class NewScanner extends CommonScanner {
   }
 
   /** For each method, all the locations where {@code new} instructions exist. */
-  private static Map<String, List<Integer>> methodNameToNewOffsets = new HashMap<>();
+  private static @Modifiable Map<String, @Growable @IteratorPolyMod List<Integer>>
+      methodNameToNewOffsets = new HashMap<>();
 
   /**
    * Registers the location of a {@code new} instruction.

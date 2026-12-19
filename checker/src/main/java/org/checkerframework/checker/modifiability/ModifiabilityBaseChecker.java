@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import org.checkerframework.checker.modifiability.iterator.IteratorChecker;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.framework.source.SourceChecker;
 
@@ -39,7 +40,8 @@ public abstract class ModifiabilityBaseChecker extends BaseTypeChecker {
       List.of(
           "/org/checkerframework/checker/modifiability/ical4j.astub",
           "/org/checkerframework/checker/modifiability/javaparser.astub",
-          "/org/checkerframework/checker/modifiability/jdk.astub");
+          "/org/checkerframework/checker/modifiability/jdk.astub",
+          "/org/checkerframework/checker/modifiability/plume-util.astub");
 
   /** Creates a new ModifiabilityBaseChecker. */
   protected ModifiabilityBaseChecker() {}
@@ -71,7 +73,7 @@ public abstract class ModifiabilityBaseChecker extends BaseTypeChecker {
   }
 
   @Override
-  protected Set<Class<? extends SourceChecker>> getImmediateSubcheckerClasses() {
+  protected @Modifiable Set<Class<? extends SourceChecker>> getImmediateSubcheckerClasses() {
     Set<Class<? extends SourceChecker>> checkers = super.getImmediateSubcheckerClasses();
     if (usesIteratorChecker()) {
       checkers.add(IteratorChecker.class);

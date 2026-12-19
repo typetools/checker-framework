@@ -33,6 +33,10 @@ import javax.lang.model.util.ElementFilter;
 import org.checkerframework.checker.interning.qual.CompareToMethod;
 import org.checkerframework.checker.interning.qual.EqualsMethod;
 import org.checkerframework.checker.interning.qual.Interned;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.BinaryName;
@@ -757,7 +761,7 @@ public final class AnnotationUtils {
    * @param useDefaults if true, apply default values to the element
    * @return the value of the element with the given name, or null
    */
-  public static <T> @Nullable List<T> getElementValueArrayOrNull(
+  public static <T> @Nullable @Modifiable @IteratorPolyMod List<T> getElementValueArrayOrNull(
       AnnotationMirror anno, CharSequence elementName, Class<T> expectedType, boolean useDefaults) {
     // This implementation permits getElementValue to give a more detailed error message than if
     // getElementValue called getElementValueOrNull and threw an error if the result was null.
@@ -791,7 +795,7 @@ public final class AnnotationUtils {
    *     {@code #getElementValueArray(AnnotationMirror, ExecutableElement, Class, Object)}
    */
   @Deprecated // for use only by the framework
-  public static <T> List<T> getElementValueArray(
+  public static <T> @Modifiable @IteratorPolyMod List<T> getElementValueArray(
       AnnotationMirror anno, CharSequence elementName, Class<T> expectedType, boolean useDefaults) {
     @SuppressWarnings("unchecked")
     List<AnnotationValue> la = getElementValue(anno, elementName, List.class, useDefaults);
@@ -1065,7 +1069,7 @@ public final class AnnotationUtils {
    * @return the value of the element with the given name; it is a new list, so it is safe for
    *     clients to side-effect
    */
-  public static <T> List<T> getElementValueArray(
+  public static <T> @Modifiable @IteratorPolyMod List<T> getElementValueArray(
       AnnotationMirror anno, ExecutableElement element, Class<T> expectedType) {
     AnnotationValue av = anno.getElementValues().get(element);
     if (av == null) {
@@ -1354,7 +1358,8 @@ public final class AnnotationUtils {
    * @param <T> the class of the type
    * @return the annotation value, converted to a list
    */
-  public static <T> List<T> annotationValueToList(AnnotationValue avList, Class<T> expectedType) {
+  public static <T> @Modifiable @IteratorPolyMod List<T> annotationValueToList(
+      AnnotationValue avList, Class<T> expectedType) {
     @SuppressWarnings("unchecked")
     List<? extends AnnotationValue> list = (List<? extends AnnotationValue>) avList.getValue();
     return annotationValueToList(list, expectedType);
@@ -1371,7 +1376,7 @@ public final class AnnotationUtils {
    * @param <T> the class of the type
    * @return the annotation value, converted to a list
    */
-  public static <T> List<T> annotationValueToList(
+  public static <T> @Modifiable @IteratorPolyMod List<T> annotationValueToList(
       List<? extends AnnotationValue> avList, Class<T> expectedType) {
     List<T> result = new ArrayList<>(avList.size());
     for (AnnotationValue a : avList) {
@@ -1409,7 +1414,7 @@ public final class AnnotationUtils {
    * @param <T> the key type
    */
   public static <T extends @NonNull Object> void updateMappingToImmutableSet(
-      Map<T, AnnotationMirrorSet> map, T key, AnnotationMirrorSet newQual) {
+      @Growable @Replaceable Map<T, AnnotationMirrorSet> map, T key, AnnotationMirrorSet newQual) {
 
     AnnotationMirrorSet result = new AnnotationMirrorSet();
     // TODO: if T is also an AnnotationMirror, should we use areSame?

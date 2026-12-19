@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Scanner;
 import javax.annotation.processing.AbstractProcessor;
 import org.checkerframework.checker.initialization.qual.UnderInitialization;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.junit.Assert;
 
 /**
@@ -32,7 +34,7 @@ public abstract class CheckerFrameworkWPIPerDirectoryTest extends CheckerFramewo
    * @param checkerOptions options to pass to the compiler when running tests
    */
   protected CheckerFrameworkWPIPerDirectoryTest(
-      List<File> testFiles,
+      @Shrinkable @IteratorPolyMod List<File> testFiles,
       Class<? extends AbstractProcessor> checker,
       String testDir,
       String... checkerOptions) {
@@ -55,7 +57,7 @@ public abstract class CheckerFrameworkWPIPerDirectoryTest extends CheckerFramewo
           removeFiles.add(testFile);
         }
       }
-      this.testFiles.removeAll(removeFiles);
+      testFiles.removeAll(removeFiles);
     }
   }
 
@@ -72,6 +74,7 @@ public abstract class CheckerFrameworkWPIPerDirectoryTest extends CheckerFramewo
    * @param endswith a string that the absolute path of the target file that should not be
    *     typechecked ends with. Usually, this takes the form "all-systems/ProblematicFile.java".
    */
+  @SuppressWarnings("modifiability:method.invocation") // testFiles is a @Shrinkable argument
   protected void doNotTypecheck(
       @UnderInitialization(CheckerFrameworkPerDirectoryTest.class) CheckerFrameworkWPIPerDirectoryTest this,
       String endswith) {

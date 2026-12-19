@@ -2,6 +2,7 @@ package org.checkerframework.checker.units;
 
 import java.util.NavigableSet;
 import javax.annotation.processing.SupportedOptions;
+import org.checkerframework.checker.modifiability.qual.Growable;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.subtyping.SubtypingChecker;
 
@@ -19,7 +20,7 @@ import org.checkerframework.common.subtyping.SubtypingChecker;
 public class UnitsChecker extends BaseTypeChecker {
 
   @Override
-  public NavigableSet<String> getSuppressWarningsPrefixes() {
+  public @Growable NavigableSet<String> getSuppressWarningsPrefixes() {
     return SubtypingChecker.getSuppressWarningsPrefixes(
         this.visitor, super.getSuppressWarningsPrefixes());
   }

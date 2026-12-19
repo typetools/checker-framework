@@ -10,6 +10,7 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.UnionType;
 import javax.lang.model.util.Types;
+import org.checkerframework.checker.modifiability.qual.Growable;
 
 /**
  * A TryCatchFrame contains an ordered list of catch labels that apply to exceptions with specific
@@ -61,7 +62,7 @@ import javax.lang.model.util.Types;
    * those labels and false if it might propagate still further.
    */
   @Override
-  public boolean possibleLabels(TypeMirror thrown, Set<Label> labels) {
+  public boolean possibleLabels(TypeMirror thrown, @Growable Set<Label> labels) {
     // A conservative approach would be to say that every catch block might execute for any
     // thrown exception, but we try to do better.
     //

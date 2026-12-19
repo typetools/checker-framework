@@ -23,6 +23,9 @@ import org.checkerframework.checker.index.qual.PolySameLen;
 import org.checkerframework.checker.index.qual.SameLen;
 import org.checkerframework.checker.index.qual.SameLenBottom;
 import org.checkerframework.checker.index.qual.SameLenUnknown;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseAnnotatedTypeFactory;
 import org.checkerframework.common.basetype.BaseTypeChecker;
@@ -127,7 +130,7 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
         JavaExpression je = JavaExpression.fromVariableTree(vt);
         String varName = je.toString();
 
-        List<String> exprs =
+        @Growable @Shrinkable @IteratorPolyMod List<String> exprs =
             AnnotationUtils.getElementValueArray(sameLenAnno, sameLenValueElement, String.class);
         exprs.remove(varName);
         if (exprs.isEmpty()) {
@@ -248,7 +251,7 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     @Override
     public AnnotationMirror leastUpperBoundQualifiers(AnnotationMirror a1, AnnotationMirror a2) {
       if (areSameByClass(a1, SameLen.class) && areSameByClass(a2, SameLen.class)) {
-        List<String> a1Val =
+        @Shrinkable @IteratorPolyMod List<String> a1Val =
             AnnotationUtils.getElementValueArray(a1, sameLenValueElement, String.class);
         List<String> a2Val =
             AnnotationUtils.getElementValueArray(a2, sameLenValueElement, String.class);
@@ -330,7 +333,7 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
               sequenceAnno = createSameLen(Collections.singletonList(recString));
             } else if (areSameByClass(sequenceAnno, SameLen.class)) {
               // Add the sequence whose length is being used to the annotation.
-              List<String> exprs =
+              @Growable @Shrinkable @IteratorPolyMod List<String> exprs =
                   AnnotationUtils.getElementValueArray(
                       sequenceAnno, sameLenValueElement, String.class);
               int index = Collections.binarySearch(exprs, recString);

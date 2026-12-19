@@ -6,6 +6,7 @@ import java.util.NavigableSet;
 import java.util.Set;
 import java.util.TreeSet;
 import javax.annotation.processing.SupportedOptions;
+import org.checkerframework.checker.modifiability.qual.Growable;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
 import org.checkerframework.framework.source.SourceVisitor;
@@ -41,7 +42,7 @@ public final class SubtypingChecker extends BaseTypeChecker {
    *     executed by checker
    * @return SuppressWarnings prefixes, based on the names of all the qualifiers
    */
-  public static NavigableSet<String> getSuppressWarningsPrefixes(
+  public static @Growable NavigableSet<String> getSuppressWarningsPrefixes(
       SourceVisitor<?, ?> visitor, NavigableSet<String> superSupportedTypeQualifiers) {
     TreeSet<String> result = new TreeSet<>(superSupportedTypeQualifiers);
 
@@ -59,7 +60,7 @@ public final class SubtypingChecker extends BaseTypeChecker {
   }
 
   @Override
-  public NavigableSet<String> getSuppressWarningsPrefixes() {
+  public @Growable NavigableSet<String> getSuppressWarningsPrefixes() {
     return getSuppressWarningsPrefixes(this.visitor, super.getSuppressWarningsPrefixes());
   }
 }

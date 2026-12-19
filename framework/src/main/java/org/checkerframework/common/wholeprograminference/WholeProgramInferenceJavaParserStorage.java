@@ -78,6 +78,10 @@ import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import org.checkerframework.afu.scenelib.util.JVMNames;
 import org.checkerframework.checker.index.qual.Positive;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.BinaryName;
@@ -151,32 +155,34 @@ public class WholeProgramInferenceJavaParserStorage
    * #writeResultsToFile} clears this before writing, because a name that names no type in one
    * annotation processing round might name a generated type in a later round.
    */
-  private final Map<String, @Nullable TypeElement> typeElementCache = new HashMap<>();
+  private final @Modifiable Map<String, @Nullable TypeElement> typeElementCache = new HashMap<>();
 
   /**
    * Maps from binary class name to the wrapper containing the class. Contains all classes in Java
    * source files containing an Element for which an annotation has been inferred.
    */
-  private Map<@BinaryName String, ClassOrInterfaceAnnos> classToAnnos = new HashMap<>();
+  private @Modifiable Map<@BinaryName String, ClassOrInterfaceAnnos> classToAnnos = new HashMap<>();
 
   /** Maps from binary class name to binary names of all supertypes. */
-  private Map<@BinaryName String, Set<@BinaryName String>> supertypesMap = new HashMap<>();
+  private @Modifiable Map<@BinaryName String, @Growable Set<@BinaryName String>> supertypesMap =
+      new HashMap<>();
 
   /** Maps from binary class name to binary names of all known subtypes. */
-  private Map<@BinaryName String, Set<@BinaryName String>> subtypesMap = new HashMap<>();
+  private @Modifiable Map<@BinaryName String, @Growable Set<@BinaryName String>> subtypesMap =
+      new HashMap<>();
 
   /**
    * Files containing classes for which an annotation has been inferred since the last time files
    * were written to disk. Every element of this set is a key in {@link #sourceToAnnos}; {@link
    * #setFileModified} maintains that invariant.
    */
-  private Set<String> modifiedFiles = new HashSet<>();
+  private @Modifiable Set<String> modifiedFiles = new HashSet<>();
 
   /** Mapping from source file to the wrapper for the compilation unit parsed from that file. */
-  private Map<String, CompilationUnitAnnos> sourceToAnnos = new HashMap<>();
+  private @Modifiable Map<String, CompilationUnitAnnos> sourceToAnnos = new HashMap<>();
 
   /** Maps from binary class name to the source file that contains it. */
-  private Map<String, String> classToSource = new HashMap<>();
+  private @Modifiable Map<String, String> classToSource = new HashMap<>();
 
   /** The directory for writing inference output ({@code .ajava} files). */
   private final Path inferOutputDirectory;
@@ -687,7 +693,9 @@ public class WholeProgramInferenceJavaParserStorage
    *     unit
    */
   private static void addDeclaredTypes(
-      TypeDeclaration<?> td, String prefix, List<@BinaryName String> result) {
+      TypeDeclaration<?> td,
+      String prefix,
+      @Growable @IteratorPolyMod List<@BinaryName String> result) {
     @SuppressWarnings("signature:assignment") // string concatenation
     @BinaryName String typeName = prefix + td.getName().asString();
     result.add(typeName);
@@ -1662,7 +1670,7 @@ public class WholeProgramInferenceJavaParserStorage
    * @param types wrappers for classes and interfaces in {@code compilationUnit}
    */
   public record CompilationUnitAnnos(
-      CompilationUnit compilationUnit, List<ClassOrInterfaceAnnos> types)
+      CompilationUnit compilationUnit, @Growable @IteratorPolyMod List<ClassOrInterfaceAnnos> types)
       implements DeepCopyable<CompilationUnitAnnos> {
 
     /**
@@ -1745,13 +1753,13 @@ public class WholeProgramInferenceJavaParserStorage
     /**
      * Mapping from JVM method signatures to the wrapper containing the corresponding executable.
      */
-    public Map<String, CallableDeclarationAnnos> callableDeclarations = new HashMap<>();
+    public @Modifiable Map<String, CallableDeclarationAnnos> callableDeclarations = new HashMap<>();
 
     /** Mapping from field names to wrappers for those fields. */
-    public Map<String, FieldAnnos> fields = new HashMap<>(4);
+    public @Modifiable Map<String, FieldAnnos> fields = new HashMap<>(4);
 
     /** Collection of declared enum constants (empty if not an enum). */
-    public Set<String> enumConstants = new HashSet<>(2);
+    public @Modifiable Set<String> enumConstants = new HashSet<>(2);
 
     /**
      * Annotations on the declaration of the class (note that despite the name, these can also be
@@ -1888,7 +1896,8 @@ public class WholeProgramInferenceJavaParserStorage
      * Inferred annotations for parameter types. The list is initialized the first time any
      * parameter is accessed, and each parameter is initialized the first time it's accessed.
      */
-    private @MonotonicNonNull List<@Nullable AnnotatedTypeMirror> parameterTypes = null;
+    private @MonotonicNonNull @Replaceable @IteratorPolyMod List<@Nullable AnnotatedTypeMirror>
+        parameterTypes = null;
 
     /**
      * A declaration annotation on a formal parameter.
@@ -1899,7 +1908,7 @@ public class WholeProgramInferenceJavaParserStorage
     private record ParamDeclAnno(@Positive int index1based, AnnotationMirror annotation) {}
 
     /** Declaration annotations on the parameters. */
-    private @MonotonicNonNull Set<ParamDeclAnno> paramsDeclAnnos = null;
+    private @MonotonicNonNull @Growable Set<ParamDeclAnno> paramsDeclAnnos = null;
 
     /**
      * Annotations on the callable declaration. This does not include preconditions and
@@ -1912,14 +1921,14 @@ public class WholeProgramInferenceJavaParserStorage
      * are strings representing JavaExpressions, using the same format as a user would in an {@link
      * org.checkerframework.framework.qual.RequiresQualifier} annotation.
      */
-    private @MonotonicNonNull Map<String, InferredDeclared> preconditions = null;
+    private @MonotonicNonNull @Modifiable Map<String, InferredDeclared> preconditions = null;
 
     /**
      * Mapping from expression strings to pairs of (inferred postcondition, declared type). The keys
      * are strings representing JavaExpressions, using the same format as a user would in an {@link
      * org.checkerframework.framework.qual.EnsuresQualifier} annotation.
      */
-    private @MonotonicNonNull Map<String, InferredDeclared> postconditions = null;
+    private @MonotonicNonNull @Modifiable Map<String, InferredDeclared> postconditions = null;
 
     /**
      * Creates a wrapper for the given method or constructor declaration.
@@ -2310,7 +2319,7 @@ public class WholeProgramInferenceJavaParserStorage
    * @param orig the map to copy
    * @return a deep copy of the map
    */
-  private static @Nullable Map<String, InferredDeclared> deepCopyMapOfStringToPair(
+  private static @Nullable @Modifiable Map<String, InferredDeclared> deepCopyMapOfStringToPair(
       @Nullable Map<String, InferredDeclared> orig) {
     if (orig == null) {
       return null;

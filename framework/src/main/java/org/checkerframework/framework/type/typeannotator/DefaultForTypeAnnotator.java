@@ -15,6 +15,9 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.qual.DefaultFor;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
@@ -44,19 +47,21 @@ import org.checkerframework.javacutil.TypesUtils;
 public class DefaultForTypeAnnotator extends TypeAnnotator {
 
   /** Map from {@link TypeKind} to annotations. */
-  private final Map<TypeKind, AnnotationMirrorSet> typeKinds;
+  private final @Growable @Replaceable Map<TypeKind, AnnotationMirrorSet> typeKinds;
 
   /** Map from {@link AnnotatedTypeMirror} classes to annotations. */
-  private final Map<Class<? extends AnnotatedTypeMirror>, AnnotationMirrorSet> atmClasses;
+  private final @Growable @Replaceable Map<
+          Class<? extends AnnotatedTypeMirror>, AnnotationMirrorSet>
+      atmClasses;
 
   /** Map from fully qualified class name strings to annotations. */
-  private final Map<String, AnnotationMirrorSet> types;
+  private final @Growable @Replaceable Map<String, AnnotationMirrorSet> types;
 
   /**
    * A list where each element associates an annotation with name regexes and name exception
    * regexes.
    */
-  private final ListOfNameRegexes listOfNameRegexes;
+  private final @Growable ListOfNameRegexes listOfNameRegexes;
 
   /** The {@link QualifierHierarchy}. */
   private final QualifierHierarchy qualHierarchy;
@@ -273,7 +278,7 @@ public class DefaultForTypeAnnotator extends TypeAnnotator {
     static final long serialVersionUID = 20200218L;
 
     /** Creates a new ListOfNameRegexes. */
-    ListOfNameRegexes() {}
+    @Growable ListOfNameRegexes() {}
 
     /**
      * Updates this list from the {@code names} and {@code namesExceptions} fields of a @DefaultFor
@@ -285,7 +290,7 @@ public class DefaultForTypeAnnotator extends TypeAnnotator {
     @SuppressWarnings(
         "regex:argument") // annotation element values; validity checked by PatternSyntaxException
     // catch
-    void add(AnnotationMirror theQual, DefaultFor defaultFor) {
+    void add(@Growable ListOfNameRegexes this, AnnotationMirror theQual, DefaultFor defaultFor) {
       if (defaultFor.names().length != 0) {
         NameRegexes thisName = new NameRegexes(theQual);
         for (String nameRegex : defaultFor.names()) {
@@ -352,10 +357,10 @@ public class DefaultForTypeAnnotator extends TypeAnnotator {
     final AnnotationMirror anno;
 
     /** The name regexes. */
-    final List<Pattern> names = new ArrayList<>(0);
+    final @Growable @IteratorPolyMod List<Pattern> names = new ArrayList<>(0);
 
     /** The name exception regexes. */
-    final List<Pattern> namesExceptions = new ArrayList<>(0);
+    final @Growable @IteratorPolyMod List<Pattern> namesExceptions = new ArrayList<>(0);
 
     /**
      * Constructs a NameRegexes from a @DefaultFor annotation.

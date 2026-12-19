@@ -17,6 +17,11 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.QualifierHierarchy;
@@ -65,7 +70,7 @@ public class Java8InferenceContext {
    * Previously created type variable to inference variable maps, stored as a map from invocation
    * expression to Theta.
    */
-  public final Map<ExpressionTree, Theta> maps;
+  public final @Growable @Replaceable Map<ExpressionTree, Theta> maps;
 
   /** Number of non-capture variables in this inference problem. */
   private int variableCount = 1;
@@ -149,7 +154,8 @@ public class Java8InferenceContext {
    *
    * @see InvocationTypeInference#getLambdaParameterType(VariableElement)
    */
-  public final Map<VariableElement, LambdaParamTarget> lambdaParamTargets = new HashMap<>();
+  public final @Modifiable Map<VariableElement, LambdaParamTarget> lambdaParamTargets =
+      new HashMap<>();
 
   /**
    * The method invocations, class instance creations, and method references that need unchecked
@@ -162,7 +168,8 @@ public class Java8InferenceContext {
    * javac. The invocation type of each expression in this set has an erased return type (JLS
    * 15.12.2.6).
    */
-  public final Set<ExpressionTree> needUncheckedConversion = new LinkedHashSet<>();
+  public final @Growable @Shrinkable @IteratorPolyMod Set<ExpressionTree> needUncheckedConversion =
+      new LinkedHashSet<>();
 
   /**
    * Records where each parameter of an implicitly typed lambda gets its type from.

@@ -17,6 +17,7 @@ import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.TypeVisitor;
 import javax.lang.model.type.UnionType;
 import javax.lang.model.type.WildcardType;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.javacutil.TypesUtils;
 
 /** Helper class for determining if a type contains an inference variable. */
@@ -59,10 +60,10 @@ public final class ContainsInferenceVariable {
 
     /** Type variables in {@code typeVariables} that have been found. */
     // default visibility to allow direct access from getContainedTypeVariables
-    final LinkedHashSet<TypeVariable> foundVariables = new LinkedHashSet<>();
+    final @Modifiable LinkedHashSet<TypeVariable> foundVariables = new LinkedHashSet<>();
 
     /** A set of types that have been visited. Used to prevent infinite recursion. */
-    private final Set<TypeMirror> visitedTypes = new HashSet<>();
+    private final @Modifiable Set<TypeMirror> visitedTypes = new HashSet<>();
 
     /**
      * Creates the visitor.

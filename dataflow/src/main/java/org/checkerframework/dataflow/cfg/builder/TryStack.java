@@ -6,6 +6,8 @@ import java.util.StringJoiner;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.UnionType;
+import org.checkerframework.checker.modifiability.qual.SeqGrowable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.plumelib.util.ArraySet;
 
 /**
@@ -18,7 +20,7 @@ import org.plumelib.util.ArraySet;
   protected final Label exitLabel;
 
   /** The try frames. */
-  protected final ArrayDeque<TryFrame> frames;
+  protected final @SeqGrowable @Shrinkable ArrayDeque<TryFrame> frames;
 
   /**
    * Constructs a TryStack.

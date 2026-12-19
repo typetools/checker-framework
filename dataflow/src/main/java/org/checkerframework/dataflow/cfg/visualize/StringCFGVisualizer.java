@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.StringJoiner;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.checker.nullness.qual.KeyFor;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.AbstractValue;
@@ -79,7 +81,8 @@ public class StringCFGVisualizer<
   public String visualizeNodes(
       Set<Block> blocks, ControlFlowGraph cfg, @Nullable Analysis<V, S, T> analysis) {
     StringJoiner sjStringNodes = new StringJoiner(lineSeparator);
-    IdentityHashMap<Block, List<Integer>> processOrder = getProcessOrder(cfg);
+    IdentityHashMap<Block, @Growable @IteratorPolyMod List<Integer>> processOrder =
+        getProcessOrder(cfg);
 
     // Generate all the Nodes.
     for (@KeyFor("processOrder") Block v : blocks) {

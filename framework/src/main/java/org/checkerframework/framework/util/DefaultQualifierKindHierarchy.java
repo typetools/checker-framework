@@ -16,6 +16,9 @@ import java.util.TreeSet;
 import org.checkerframework.checker.initialization.qual.UnderInitialization;
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
 import org.checkerframework.checker.interning.qual.Interned;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.KeyFor;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -171,7 +174,8 @@ public class DefaultQualifierKindHierarchy implements QualifierKindHierarchy {
     this.qualifierKinds = new ArrayList<>(nameToQualifierKind.values());
     Collections.sort(qualifierKinds);
 
-    Map<DefaultQualifierKind, Set<DefaultQualifierKind>> directSuperMap = createDirectSuperMap();
+    Map<DefaultQualifierKind, @Growable Set<DefaultQualifierKind>> directSuperMap =
+        createDirectSuperMap();
     if (bottom != null) {
       setBottom(bottom, directSuperMap);
     }
@@ -195,7 +199,7 @@ public class DefaultQualifierKindHierarchy implements QualifierKindHierarchy {
   @RequiresNonNull({"this.qualifierKinds", "this.tops", "this.bottoms"})
   protected void verifyHierarchy(
       @UnderInitialization DefaultQualifierKindHierarchy this,
-      Map<DefaultQualifierKind, Set<DefaultQualifierKind>> directSuperMap) {
+      @Growable @Replaceable Map<DefaultQualifierKind, @Growable Set<DefaultQualifierKind>> directSuperMap) {
     for (DefaultQualifierKind qualifierKind : qualifierKinds) {
       boolean isPoly = qualifierKind.isPoly();
       boolean hasSubtypeOfAnno = directSuperMap.containsKey(qualifierKind);
@@ -275,9 +279,9 @@ public class DefaultQualifierKindHierarchy implements QualifierKindHierarchy {
    * @return a mapping from each {@link QualifierKind} to a set of its direct super qualifiers
    */
   @RequiresNonNull({"this.nameToQualifierKind", "this.qualifierKinds"})
-  protected Map<DefaultQualifierKind, Set<DefaultQualifierKind>> createDirectSuperMap(
-      @UnderInitialization DefaultQualifierKindHierarchy this) {
-    Map<DefaultQualifierKind, Set<DefaultQualifierKind>> directSuperMap = new TreeMap<>();
+  protected @Modifiable Map<DefaultQualifierKind, @Growable Set<DefaultQualifierKind>>
+      createDirectSuperMap(@UnderInitialization DefaultQualifierKindHierarchy this) {
+    Map<DefaultQualifierKind, @Growable Set<DefaultQualifierKind>> directSuperMap = new TreeMap<>();
     for (DefaultQualifierKind qualifierKind : qualifierKinds) {
       SubtypeOf subtypeOfMetaAnno =
           qualifierKind.getAnnotationClass().getAnnotation(SubtypeOf.class);
@@ -315,7 +319,7 @@ public class DefaultQualifierKindHierarchy implements QualifierKindHierarchy {
   private void setBottom(
       @UnderInitialization DefaultQualifierKindHierarchy this,
       Class<? extends Annotation> bottom,
-      Map<DefaultQualifierKind, Set<DefaultQualifierKind>> directSuperMap) {
+      @Growable @Replaceable Map<DefaultQualifierKind, @Growable Set<DefaultQualifierKind>> directSuperMap) {
     DefaultQualifierKind bottomKind =
         nameToQualifierKind.get(QualifierKindHierarchy.annotationClassName(bottom));
     if (bottomKind == null) {
@@ -348,7 +352,7 @@ public class DefaultQualifierKindHierarchy implements QualifierKindHierarchy {
    */
   private Set<DefaultQualifierKind> createTopsSet(
       @UnderInitialization DefaultQualifierKindHierarchy this,
-      Map<DefaultQualifierKind, Set<DefaultQualifierKind>> directSuperMap) {
+      Map<DefaultQualifierKind, @Growable Set<DefaultQualifierKind>> directSuperMap) {
     Set<DefaultQualifierKind> tops = new TreeSet<>();
     directSuperMap.forEach((qualifierKind, superQuals) -> {
       if (superQuals.isEmpty()) {
@@ -371,7 +375,7 @@ public class DefaultQualifierKindHierarchy implements QualifierKindHierarchy {
    */
   private Set<DefaultQualifierKind> createBottomsSet(
       @UnderInitialization DefaultQualifierKindHierarchy this,
-      Map<DefaultQualifierKind, Set<DefaultQualifierKind>> directSuperMap) {
+      Map<DefaultQualifierKind, @Growable Set<DefaultQualifierKind>> directSuperMap) {
     Set<DefaultQualifierKind> bottoms = new HashSet<>(directSuperMap.keySet());
     for (Set<DefaultQualifierKind> superKinds : directSuperMap.values()) {
       bottoms.removeAll(superKinds);
@@ -429,10 +433,12 @@ public class DefaultQualifierKindHierarchy implements QualifierKindHierarchy {
    * @param directSuperMap a mapping from a {@link QualifierKind} to a set of its direct super
    *     qualifier kinds; created by {@link #createDirectSuperMap()}
    */
+  @SuppressWarnings(
+      "modifiability:method.invocation") // each bottom's strictSuperTypes is a TreeSet
   @RequiresNonNull({"this.qualifierKinds", "this.tops", "this.bottoms"})
   protected void initializeQualifierKindFields(
       @UnderInitialization DefaultQualifierKindHierarchy this,
-      Map<DefaultQualifierKind, Set<DefaultQualifierKind>> directSuperMap) {
+      Map<DefaultQualifierKind, @Growable Set<DefaultQualifierKind>> directSuperMap) {
     for (DefaultQualifierKind qualifierKind : directSuperMap.keySet()) {
       if (!qualifierKind.isPoly()) {
         qualifierKind.strictSuperTypes = findAllTheSupers(qualifierKind, directSuperMap);
@@ -492,7 +498,7 @@ public class DefaultQualifierKindHierarchy implements QualifierKindHierarchy {
   private Set<QualifierKind> findAllTheSupers(
       @UnderInitialization DefaultQualifierKindHierarchy this,
       @KeyFor("#2") QualifierKind qualifierKind,
-      Map<DefaultQualifierKind, Set<DefaultQualifierKind>> directSuperMap) {
+      Map<DefaultQualifierKind, @Growable Set<DefaultQualifierKind>> directSuperMap) {
 
     Set<QualifierKind> allSupers = new TreeSet<>(directSuperMap.get(qualifierKind));
 
@@ -677,12 +683,13 @@ public class DefaultQualifierKindHierarchy implements QualifierKindHierarchy {
    * @param operationName "lub" or "glb"; used only for error messages
    */
   private static void addToMapOfMap(
-      Map<QualifierKind, Map<QualifierKind, QualifierKind>> map,
+      @Growable Map<QualifierKind, Map<QualifierKind, QualifierKind>> map,
       QualifierKind qual1,
       QualifierKind qual2,
       QualifierKind value,
       String operationName) {
-    Map<QualifierKind, QualifierKind> qual1Map = map.computeIfAbsent(qual1, k -> new HashMap<>());
+    @SuppressWarnings("modifiability:assignment") // every value is a new HashMap
+    @Growable @Replaceable Map<QualifierKind, QualifierKind> qual1Map = map.computeIfAbsent(qual1, k -> new HashMap<>());
     QualifierKind existingValue = qual1Map.get(qual2);
     if (existingValue == null) {
       qual1Map.put(qual2, value);

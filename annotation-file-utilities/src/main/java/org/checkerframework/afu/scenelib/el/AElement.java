@@ -8,6 +8,7 @@ import java.util.StringJoiner;
 import org.checkerframework.afu.scenelib.Annotation;
 import org.checkerframework.afu.scenelib.util.coll.VivifyingMap;
 import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.modifiability.qual.Replaceable;
 
@@ -25,7 +26,7 @@ public class AElement implements Cloneable {
    * The top-level annotations directly on this element. Annotations on subelements are in those
    * subelements' {@code tlAnnotationsHere} sets, not here.
    */
-  public final @Modifiable Set<Annotation> tlAnnotationsHere;
+  public final @Modifiable @IteratorPolyMod Set<Annotation> tlAnnotationsHere;
 
   // TODO: What about methods; is `type` the return type?
   /**
@@ -204,8 +205,7 @@ public class AElement implements Cloneable {
    * @param <K> the type of the map keys
    * @return a new vivifying map from keys to {@link AElement}s
    */
-  @SuppressWarnings("modifiability:return") // The anonymous subclass's constructor result
-  // is the top qualifier, so it does not propagate the backing map's @Modifiable type.
+  @SuppressWarnings("modifiability:return") // an anonymous class instantiation has the top type
   static <K extends Object> @Modifiable VivifyingMap<K, AElement> newVivifyingLHMap_AE() {
     return new VivifyingMap<>(new LinkedHashMap<>()) {
       @Override
@@ -220,9 +220,16 @@ public class AElement implements Cloneable {
     };
   }
 
-  // Different from the above in that the elements are guaranteed to
-  // contain a non-null "type" field.
-  static <K extends Object> VivifyingMap<K, AElement> newVivifyingLHMap_AET() {
+  /**
+   * Returns a new {@link LinkedHashMap}-backed map from keys to {@link AElement}s, which vivifies
+   * missing values. Unlike {@link #newVivifyingLHMap_AE}, each vivified element has a non-null
+   * "type" field.
+   *
+   * @param <K> the type of the map keys
+   * @return a new vivifying map from keys to {@link AElement}s
+   */
+  @SuppressWarnings("modifiability:return") // an anonymous class instantiation has the top type
+  static <K extends Object> @Modifiable VivifyingMap<K, AElement> newVivifyingLHMap_AET() {
     return new VivifyingMap<>(new LinkedHashMap<>()) {
       @Override
       public AElement createValueFor(K k) {

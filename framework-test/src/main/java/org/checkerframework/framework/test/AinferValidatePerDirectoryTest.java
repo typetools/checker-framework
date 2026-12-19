@@ -9,6 +9,8 @@ import java.nio.file.Paths;
 import java.util.List;
 import java.util.stream.Collectors;
 import javax.annotation.processing.AbstractProcessor;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.common.value.qual.StringVal;
 
 /**
@@ -51,7 +53,7 @@ public class AinferValidatePerDirectoryTest extends CheckerFrameworkWPIPerDirect
    * @param checkerOptions options to pass to the compiler when running tests
    */
   protected AinferValidatePerDirectoryTest(
-      List<File> testFiles,
+      @Shrinkable @IteratorPolyMod List<File> testFiles,
       Class<? extends AbstractProcessor> checker,
       String checkerShortName,
       String testDir,

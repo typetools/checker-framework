@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Set;
 import org.checkerframework.afu.scenelib.type.Type;
 import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 /**
@@ -30,7 +32,9 @@ public class ConstructorInsertion extends TypedInsertion {
    * @param innerTypeInsertions the inner types to go on this constructor
    */
   public ConstructorInsertion(
-      Type type, Criteria criteria, @Growable List<Insertion> innerTypeInsertions) {
+      Type type,
+      Criteria criteria,
+      @Growable @Shrinkable @IteratorPolyMod List<Insertion> innerTypeInsertions) {
     super(type, criteria, true, innerTypeInsertions);
   }
 

@@ -13,6 +13,10 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
 import javax.tools.Diagnostic;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
@@ -95,7 +99,7 @@ public abstract class CFAbstractAnalysis<
       FieldAccess fieldDecl, V declared, @Nullable V initializer) {}
 
   /** Initial abstract types for fields. */
-  protected final List<FieldInitialValue<V>> fieldValues;
+  protected final @Growable @Shrinkable @IteratorPolyMod List<FieldInitialValue<V>> fieldValues;
 
   /** The associated processing environment. */
   protected final ProcessingEnvironment env;
@@ -117,7 +121,7 @@ public abstract class CFAbstractAnalysis<
    * so a hash map keyed by {@code equals} could return one call site's expressions for another. The
    * same node object is passed on every dataflow iteration, so identity keys still hit.
    */
-  private final IdentityHashMap<MethodInvocationNode, @Nullable List<JavaExpression>>
+  private final @Modifiable IdentityHashMap<MethodInvocationNode, @Nullable List<JavaExpression>>
       sideEffectsOnlyExpressionsCache = new IdentityHashMap<>();
 
   /**
@@ -133,7 +137,8 @@ public abstract class CFAbstractAnalysis<
    * <p>Expressions that fail to parse are not cached: the exception is reported once per call site,
    * and such expressions are rare.
    */
-  private final Map<SeOnlyParseCacheKey, JavaExpression> seOnlyParseCache = new HashMap<>(2);
+  private final @Modifiable Map<SeOnlyParseCacheKey, JavaExpression> seOnlyParseCache =
+      new HashMap<>(2);
 
   /**
    * A key for {@link #seOnlyParseCache}: an expression of a {@code @SideEffectsOnly} annotation,

@@ -31,6 +31,9 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Deterministic;
 import org.checkerframework.dataflow.qual.Pure;
@@ -175,7 +178,7 @@ public final class PurityChecker {
    *     functional-interface parameters; empty if {@code method} is null or has no purity
    *     annotation
    */
-  public static EnumSet<PurityKind> functionalParameterKinds(
+  public static @Modifiable @IteratorPolyMod EnumSet<PurityKind> functionalParameterKinds(
       AnnotationProvider annoProvider,
       @Nullable ExecutableElement method,
       ProcessingEnvironment env) {
@@ -489,20 +492,23 @@ public final class PurityChecker {
     public record ImpurityReason(Tree tree, String msgId) {}
 
     /** Reasons that the referenced method is not side-effect-free. */
-    protected final List<ImpurityReason> notSEFreeReasons = new ArrayList<>(1);
+    protected final @Modifiable @IteratorPolyMod List<ImpurityReason> notSEFreeReasons =
+        new ArrayList<>(1);
 
     /** Reasons that the referenced method is not deterministic. */
-    protected final List<ImpurityReason> notDetReasons = new ArrayList<>(1);
+    protected final @Modifiable @IteratorPolyMod List<ImpurityReason> notDetReasons =
+        new ArrayList<>(1);
 
     /** Reasons that the referenced method is not side-effect-free and deterministic. */
-    protected final List<ImpurityReason> notBothReasons = new ArrayList<>(1);
+    protected final @Modifiable @IteratorPolyMod List<ImpurityReason> notBothReasons =
+        new ArrayList<>(1);
 
     /**
      * Contains the varieties of purity that the expression has. Starts out with the purities that a
      * method body can be analyzed for ({@link PurityKind#SIDE_EFFECT_FREE} and {@link
      * PurityKind#DETERMINISTIC}), and elements are removed from it as violations are found.
      */
-    protected EnumSet<PurityKind> kinds =
+    protected @Shrinkable @IteratorPolyMod EnumSet<PurityKind> kinds =
         EnumSet.of(PurityKind.SIDE_EFFECT_FREE, PurityKind.DETERMINISTIC);
 
     /**

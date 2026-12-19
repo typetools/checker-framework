@@ -14,6 +14,9 @@ import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.Element;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
 
@@ -40,7 +43,7 @@ public abstract class SourceVisitor<R, P> extends TreePathScanner<R, P> {
   protected CompilationUnitTree root;
 
   /** The trees that are annotated with {@code @SuppressWarnings}. */
-  public final List<Tree> treesWithSuppressWarnings;
+  public final @Growable @Shrinkable @IteratorPolyMod List<Tree> treesWithSuppressWarnings;
 
   /** True if a warning should be issued for unneeded warning suppressions. */
   private final boolean warnUnneededSuppressions;

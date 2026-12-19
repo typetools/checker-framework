@@ -3,6 +3,8 @@ package org.checkerframework.afu.scenelib;
 import java.util.Map;
 import java.util.Set;
 import org.checkerframework.afu.scenelib.el.AnnotationDef;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.signature.qual.BinaryName;
 
 /**
@@ -31,9 +33,13 @@ public final class AnnotationFactory {
   /**
    * Returns an {@link AnnotationBuilder}. Tries to look up the AnnotationDef in adefs; if not
    * found, inserts in adefs.
+   *
+   * @param a the annotation whose type is the type of the annotation to be built
+   * @param adefs a cache of known AnnotationDef objects; this method might add to it
+   * @return an {@link AnnotationBuilder} for an annotation of the same type as {@code a}
    */
   public AnnotationBuilder beginAnnotation(
-      java.lang.annotation.Annotation a, Map<String, AnnotationDef> adefs) {
+      java.lang.annotation.Annotation a, @Growable @Replaceable Map<String, AnnotationDef> adefs) {
     AnnotationDef def = AnnotationDef.fromClass(a.annotationType(), adefs);
     return new AnnotationBuilder(def, "Annotation " + a.annotationType());
   }

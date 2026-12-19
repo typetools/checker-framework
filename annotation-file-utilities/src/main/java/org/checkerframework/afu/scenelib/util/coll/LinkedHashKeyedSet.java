@@ -4,6 +4,10 @@ import java.util.AbstractSet;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 /**
@@ -19,16 +23,18 @@ public class LinkedHashKeyedSet<K, V> extends AbstractSet<V> implements KeyedSet
 
   /** The map that backs this set. */
   // Not declared as Map because some implementations of Map prohibit null keys.
-  private final LinkedHashMap<K, V> theMap = new LinkedHashMap<>();
+  private final @Modifiable LinkedHashMap<K, V> theMap = new LinkedHashMap<>();
 
   /** The values in the set. Implemented as a view into the map. */
-  final Collection<V> theValues = theMap.values();
+  final @Shrinkable @IteratorPolyMod Collection<V> theValues = theMap.values();
 
   /**
    * Constructs a {@link LinkedHashKeyedSet} that uses the given {@link Keyer} to obtain keys for
    * elements.
+   *
+   * @param keyer the keyer that produces a key for each value
    */
-  public LinkedHashKeyedSet(Keyer<? extends K, ? super V> keyer) {
+  public @Modifiable LinkedHashKeyedSet(Keyer<? extends K, ? super V> keyer) {
     this.keyer = keyer;
   }
 
@@ -42,8 +48,10 @@ public class LinkedHashKeyedSet<K, V> extends AbstractSet<V> implements KeyedSet
     return theValues.contains(o);
   }
 
+  /** An iterator over the values of this set. */
   private class KeyedSetIterator implements Iterator<V> {
-    private final Iterator<V> itr = theValues.iterator();
+    /** The iterator over the values of the backing map. */
+    private final @Shrinkable Iterator<V> itr = theValues.iterator();
 
     @Override
     public boolean hasNext() {
@@ -58,11 +66,12 @@ public class LinkedHashKeyedSet<K, V> extends AbstractSet<V> implements KeyedSet
 
     @Override
     @SideEffectsOnly("this")
-    public void remove() {
+    public void remove(LinkedHashKeyedSet<K, V>.@Shrinkable KeyedSetIterator this) {
       itr.remove();
     }
 
-    KeyedSetIterator() {}
+    /** Creates a KeyedSetIterator. */
+    @Shrinkable KeyedSetIterator() {}
   }
 
   @Override
@@ -88,6 +97,8 @@ public class LinkedHashKeyedSet<K, V> extends AbstractSet<V> implements KeyedSet
    * @param old the element to be removed, if {@code behavior} is REPLACE
    * @return true if an element was removed
    */
+  @SuppressWarnings("modifiability:method.invocation") // REPLACE removes an element, then
+  // adds its replacement
   private boolean checkAdd(int behavior, V old) {
     return switch (behavior) {
       case REPLACE -> {
@@ -117,19 +128,19 @@ public class LinkedHashKeyedSet<K, V> extends AbstractSet<V> implements KeyedSet
 
   @Override
   @SideEffectsOnly("this")
-  public boolean add(V o) {
+  public boolean add(@Growable LinkedHashKeyedSet<K, V> this, V o) {
     return add(o, THROW_EXCEPTION, IGNORE) == null;
   }
 
   @Override
   @SideEffectsOnly("this")
-  public boolean remove(Object o) {
+  public boolean remove(@Shrinkable LinkedHashKeyedSet<K, V> this, Object o) {
     return theValues.remove(o);
   }
 
   @Override
   @SideEffectsOnly("this")
-  public boolean addAll(Collection<? extends V> c) {
+  public boolean addAll(@Growable LinkedHashKeyedSet<K, V> this, Collection<? extends V> c) {
     boolean changed = false;
     for (V o : c) {
       changed |= add(o);
@@ -139,7 +150,7 @@ public class LinkedHashKeyedSet<K, V> extends AbstractSet<V> implements KeyedSet
 
   @Override
   @SideEffectsOnly("this")
-  public void clear() {
+  public void clear(@Shrinkable LinkedHashKeyedSet<K, V> this) {
     theValues.clear();
   }
 

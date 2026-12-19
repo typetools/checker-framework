@@ -2,6 +2,8 @@ package org.checkerframework.dataflow.constantpropagation;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store;
 import org.checkerframework.dataflow.cfg.node.IntegerLiteralNode;
@@ -16,14 +18,19 @@ import org.plumelib.util.MapsP;
 public class ConstantPropagationStore implements Store<ConstantPropagationStore> {
 
   /** Information about variables gathered so far. */
-  private final Map<Node, Constant> contents;
+  private final @Growable @Replaceable Map<Node, Constant> contents;
 
   /** Creates a new ConstantPropagationStore. */
   public ConstantPropagationStore() {
     contents = new LinkedHashMap<>();
   }
 
-  protected ConstantPropagationStore(Map<Node, Constant> contents) {
+  /**
+   * Creates a new ConstantPropagationStore that uses {@code contents}, without copying it.
+   *
+   * @param contents information about variables; the store side-effects it
+   */
+  protected ConstantPropagationStore(@Growable @Replaceable Map<Node, Constant> contents) {
     this.contents = contents;
   }
 
@@ -59,7 +66,7 @@ public class ConstantPropagationStore implements Store<ConstantPropagationStore>
 
   @Override
   public ConstantPropagationStore leastUpperBound(ConstantPropagationStore other) {
-    Map<Node, Constant> newContents =
+    @Growable @Replaceable Map<Node, Constant> newContents =
         ArrayMap.newArrayMapOrLinkedHashMap(contents.size() + other.contents.size());
 
     // go through all of the information of the other class

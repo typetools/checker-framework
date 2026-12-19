@@ -23,6 +23,7 @@ import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.WildcardType;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.javacutil.TypeAnnotationUtils;
 import org.checkerframework.javacutil.trees.TreeBuilder;
 
@@ -37,7 +38,7 @@ public class CFTreeBuilder extends TreeBuilder {
    * To avoid infinite recursions, record each wildcard that has been converted to a tree. This set
    * is cleared each time {@link #buildAnnotatedType(TypeMirror)} is called.
    */
-  private final Set<WildcardType> visitedWildcards = new HashSet<>();
+  private final @Modifiable Set<WildcardType> visitedWildcards = new HashSet<>();
 
   /**
    * Creates a {@code CFTreeBuilder}.
