@@ -35,6 +35,7 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
@@ -601,37 +602,286 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     //   `Iterator<T> i = expr.iterator(); while (i.hasNext()) { T x = i.next(); ... }`
     // so it calls `iterator()` on `expr`, then `hasNext()` and `next()` on the iterator.
     if (iterableType.getKind() != TypeKind.ARRAY) {
-      ExecutableElement iteratorMethod =
-          ElementUtils.resolveNoArgumentCall(
+      List<ExecutableElement> iteratorMethods =
+          ElementUtils.resolveNoArgumentCallDeclarations(
               iterableType, "iterator", checker.getProcessingEnvironment());
-      if (iteratorMethod == null) {
+      if (iteratorMethods.isEmpty()) {
         checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", "iterator");
         return super.visitEnhancedForLoop(node, aVoid);
       }
+      // The method that javac's resolution chooses, which determines the type of the iterator.
+      ExecutableElement iteratorMethod = iteratorMethods.get(0);
       // A `new` expression has no `JavaExpression` representation, but the object it creates is
       // one that no caller can refer to, which is what a null receiver denotes.
       checkImplicitCall(
           node,
-          iteratorMethod,
+          iteratorMethods,
           isNewObjectTree(iterableExpr) ? null : expressionFromTree(iterableExpr));
       // The receiver of `hasNext()` and `next()` is the iterator.  Only the compiler-generated
       // variable `i` refers to the iterator, and `iterator()` is assumed to return a new object, so
       // no caller can observe a modification of the iterator itself, such as advancing it.  A null
       // receiver denotes such an object.  Anything else that `hasNext()` or `next()` modifies is
       // still checked.
-      TypeMirror iteratorType = iteratorMethod.getReturnType();
+      // javac's translation (JLS 14.14.2), like the CFG, calls `Iterator.hasNext()` and
+      // `Iterator.next()`.  This check instead uses the methods of the type that `iterator()`
+      // returns, which dispatch reaches at run time, because their specifications can reveal more
+      // side effects.  For example, `@SideEffectsOnly("this.backing")` on an override of `next()`
+      // reveals a modification of `this.backing`, which might be an object that existed before the
+      // loop.  `Iterator.next()`'s `@SideEffectsOnly("this")` hides that modification, because no
+      // caller can observe a modification of the new iterator.
+      // For a raw receiver, the member's return type is erased (JLS 4.8), which would lose the
+      // bounds of a class type parameter such as `I` in `class C<I extends Iterator<String> &
+      // Special>`, whose `iterator()` returns `I`.  The object that `iterator()` returns is still
+      // an `I`, so use the declared return type, whose bounds reveal the methods that dispatch
+      // reaches.
+      TypeMirror iteratorType =
+          TypesUtils.isRawCall(iterableType, iteratorMethod, checker.getProcessingEnvironment())
+              ? iteratorMethod.getReturnType()
+              : TypesUtils.substituteMethodReturnType(
+                  iteratorMethod, iterableType, checker.getProcessingEnvironment());
       for (String iteratorMethodName : new String[] {"hasNext", "next"}) {
-        ExecutableElement iteratorElem =
-            ElementUtils.resolveNoArgumentCall(
+        // If the iterator's type inherits several abstract declarations of the method, such as
+        // `Iterator<Object>.next()` and an unrelated interface's `String next()`, then the method
+        // that runs overrides each of them, so the check uses the contract of each of them.
+        List<ExecutableElement> iteratorElems =
+            ElementUtils.resolveNoArgumentCallDeclarations(
                 iteratorType, iteratorMethodName, checker.getProcessingEnvironment());
-        if (iteratorElem == null) {
+        // The method that javac's resolution chooses.
+        ExecutableElement iteratorElem = iteratorElems.isEmpty() ? null : iteratorElems.get(0);
+        // A default method that resolution chose never runs if a class declares an abstract
+        // method that the default method cannot implement:  every concrete subclass must implement
+        // that abstract method, and the implementation overrides the default method too.  So treat
+        // such a default method like an abstract one.
+        boolean resolvedMayNotRun =
+            iteratorElem != null
+                && (iteratorElem.getModifiers().contains(Modifier.ABSTRACT)
+                    || isDefaultMethodBlockedByAbstractClassMethod(
+                        iteratorType, iteratorElem, iteratorMethodName));
+        if (resolvedMayNotRun
+            && someSupertypeMethodModifiesNothing(iteratorType, iteratorMethodName)) {
+          // The method that runs is declared in a subtype of the iterator's type, so it overrides
+          // every public or protected method with the same signature in a supertype, and it obeys
+          // all their contracts.  If one of them modifies nothing, so does the method that runs,
+          // even if resolution chose another one, such as one with a more specific return type.
+          continue;
+        }
+        if (iteratorElem == null
+            || (!anyHasSideEffectContract(iteratorElems) && resolvedMayNotRun)) {
+          // The abstract (or blocked default) methods that resolution found might have no
+          // side-effect contract even though a method that they override does.  For example, the
+          // iterator's type might override `next()` without a side-effect annotation, or it might
+          // extend both `Iterator<Object>` and an unrelated interface that declares an unannotated
+          // `String next()`.  The method that runs overrides the method of the declared return type
+          // of
+          // `iterator()`, and `Iterator`'s method, so it obeys their contracts.  Prefer the
+          // declared return type's method, whose contract may be more specific than `Iterator`'s,
+          // which is the contract of the call that javac's translation makes.
+          // A concrete method (including a default method) that resolution chose might be the
+          // method that runs, such as an unannotated `next()` that the iterator's class inherits
+          // from a superclass that does not implement `Iterator`.  No override check relates it to
+          // `Iterator.next()`, so its own (unknown) contract is used.
+          // First, prefer the contracts other than `Iterator`'s that supertypes of the substituted
+          // iterator type declare.  The declared return type of `iterator()` might be a type
+          // variable whose bound does not reveal them, as for `I` in `Source<I extends
+          // Iterator<Object>>` when the iterator's type is `Source<Both>`.  The method that runs
+          // obeys every one of those contracts, so check each of them.
+          List<ExecutableElement> substitutedElems =
+              supertypeMethodsWithSideEffectsOnly(iteratorType, iteratorMethodName);
+          List<ExecutableElement> declaredElems =
+              !substitutedElems.isEmpty()
+                  ? substitutedElems
+                  : ElementUtils.resolveNoArgumentCallDeclarations(
+                      iteratorMethod.getReturnType(),
+                      iteratorMethodName,
+                      checker.getProcessingEnvironment());
+          if (anyHasSideEffectContract(declaredElems)) {
+            iteratorElems = declaredElems;
+          } else {
+            ExecutableElement interfaceElem = iteratorInterfaceMethod(iteratorMethodName);
+            iteratorElems =
+                interfaceElem == null
+                    ? Collections.emptyList()
+                    : Collections.singletonList(interfaceElem);
+          }
+        }
+        if (iteratorElems.isEmpty()) {
           checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", iteratorMethodName);
         } else {
-          checkImplicitCall(node, iteratorElem, null);
+          checkImplicitCall(node, iteratorElems, null);
         }
       }
     }
     return super.visitEnhancedForLoop(node, aVoid);
+  }
+
+  /**
+   * Returns true if {@code method} is a default method that never runs on a value of type {@code
+   * type}, because some supertype of {@code type} that is a class declares an abstract method named
+   * {@code methodName} that takes no arguments. Every concrete subclass must implement that
+   * abstract method, and the implementation overrides {@code method}.
+   *
+   * @param type a type
+   * @param method a method that resolution chose for a call named {@code methodName} on a receiver
+   *     of type {@code type}
+   * @param methodName the name of {@code method}
+   * @return true if {@code method} is a default method that an abstract method of a class blocks
+   */
+  protected boolean isDefaultMethodBlockedByAbstractClassMethod(
+      TypeMirror type, ExecutableElement method, String methodName) {
+    if (!method.getModifiers().contains(Modifier.DEFAULT)) {
+      return false;
+    }
+    for (ExecutableElement m : supertypeMethods(type, methodName)) {
+      TypeElement declaringType = ElementUtils.enclosingTypeElement(m);
+      if (m.getModifiers().contains(Modifier.ABSTRACT)
+          && declaringType != null
+          && !declaringType.getKind().isInterface()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if the given method has a side-effect contract: it is assumed or annotated to
+   * modify nothing, or a {@link SideEffectsOnly} annotation applies to it.
+   *
+   * @param elt a method
+   * @return true if the given method has a side-effect contract
+   */
+  protected boolean hasSideEffectContract(ExecutableElement elt) {
+    return modifiesNothing(elt)
+        || checker.getTypeFactory().getSideEffectsOnlyExpressionMap(elt) != null;
+  }
+
+  /**
+   * Returns true if some supertype of {@code type} (including {@code type} itself) declares a
+   * public or protected instance method that is named {@code methodName}, takes no arguments, and
+   * modifies nothing. A method declared in a subtype of {@code type} that takes no arguments and is
+   * named {@code methodName} overrides every such method.
+   *
+   * @param type a type
+   * @param methodName the name of a method
+   * @return true if some supertype of {@code type} declares a public or protected instance method
+   *     that is named {@code methodName}, takes no arguments, and modifies nothing
+   */
+  protected boolean someSupertypeMethodModifiesNothing(TypeMirror type, String methodName) {
+    for (ExecutableElement m : supertypeMethods(type, methodName)) {
+      if (modifiesNothing(m)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the public or protected instance methods that some supertype of {@code type} (including
+   * {@code type} itself) declares, that are named {@code methodName}, and that take no arguments. A
+   * method declared in a subtype of {@code type} that takes no arguments and is named {@code
+   * methodName} overrides every such method.
+   *
+   * @param type a type
+   * @param methodName the name of a method
+   * @return the public or protected instance methods of the supertypes of {@code type} that are
+   *     named {@code methodName} and take no arguments, starting with those of the most specific
+   *     types
+   */
+  protected List<ExecutableElement> supertypeMethods(TypeMirror type, String methodName) {
+    ProcessingEnvironment env = checker.getProcessingEnvironment();
+    TypeMirror upperBound = TypesUtils.upperBoundForMemberLookup(type);
+    List<TypeMirror> bounds = new ArrayList<>();
+    if (upperBound.getKind() == TypeKind.INTERSECTION) {
+      bounds.addAll(((IntersectionType) upperBound).getBounds());
+    } else {
+      bounds.add(upperBound);
+    }
+    List<ExecutableElement> result = new ArrayList<>();
+    for (TypeMirror bound : bounds) {
+      if (bound.getKind() != TypeKind.DECLARED) {
+        continue;
+      }
+      TypeElement boundElt = (TypeElement) ((DeclaredType) bound).asElement();
+      for (TypeElement supertype : ElementUtils.getAllSupertypes(boundElt, env)) {
+        for (ExecutableElement m : ElementFilter.methodsIn(supertype.getEnclosedElements())) {
+          Set<Modifier> modifiers = m.getModifiers();
+          if (m.getSimpleName().contentEquals(methodName)
+              && m.getParameters().isEmpty()
+              && !modifiers.contains(Modifier.STATIC)
+              && (modifiers.contains(Modifier.PUBLIC) || modifiers.contains(Modifier.PROTECTED))
+              && !result.contains(m)) {
+            result.add(m);
+          }
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns the methods that some supertype of {@code type} declares, as {@link #supertypeMethods}
+   * finds them, to which a {@link SideEffectsOnly} annotation of a method other than a method of
+   * {@code java.util.Iterator} applies. A method that overrides all of them obeys all of their
+   * contracts, so a caller must check each of them: one contract might hide an effect that another
+   * contract reveals.
+   *
+   * @param type a type
+   * @param methodName the name of a method
+   * @return the methods of the supertypes of {@code type} to which a {@code SideEffectsOnly}
+   *     annotation of a method other than a method of {@code java.util.Iterator} applies; empty if
+   *     there are none
+   */
+  protected List<ExecutableElement> supertypeMethodsWithSideEffectsOnly(
+      TypeMirror type, String methodName) {
+    List<ExecutableElement> result = new ArrayList<>();
+    for (ExecutableElement m : supertypeMethods(type, methodName)) {
+      Map<ExecutableElement, List<String>> seOnlyMap =
+          checker.getTypeFactory().getSideEffectsOnlyExpressionMap(m);
+      if (seOnlyMap == null) {
+        continue;
+      }
+      for (ExecutableElement annotated : seOnlyMap.keySet()) {
+        TypeElement declaringType = ElementUtils.enclosingTypeElement(annotated);
+        if (declaringType != null
+            && !declaringType.getQualifiedName().contentEquals("java.util.Iterator")) {
+          result.add(m);
+          break;
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if any of the given methods has a side-effect contract, as determined by {@link
+   * #hasSideEffectContract}.
+   *
+   * @param elts methods
+   * @return true if any of the given methods has a side-effect contract
+   */
+  protected boolean anyHasSideEffectContract(List<ExecutableElement> elts) {
+    for (ExecutableElement elt : elts) {
+      if (hasSideEffectContract(elt)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the no-argument method of {@code java.util.Iterator} with the given name, or null if
+   * there is no such method.
+   *
+   * @param methodName the name of a method of {@code java.util.Iterator}
+   * @return the method of {@code java.util.Iterator} with the given name, or null
+   */
+  protected @Nullable ExecutableElement iteratorInterfaceMethod(String methodName) {
+    TypeElement iteratorElt =
+        checker.getProcessingEnvironment().getElementUtils().getTypeElement("java.util.Iterator");
+    if (iteratorElt == null) {
+      return null;
+    }
+    return ElementUtils.resolveNoArgumentCall(
+        iteratorElt.asType(), methodName, checker.getProcessingEnvironment());
   }
 
   @Override
@@ -648,16 +898,53 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       } else {
         resourceExpr = expressionFromTree((ExpressionTree) resource);
       }
-      ExecutableElement closeMethod =
-          ElementUtils.resolveNoArgumentCall(
+      List<ExecutableElement> closeMethods =
+          ElementUtils.resolveNoArgumentCallDeclarations(
               TreeUtils.typeOf(resource), "close", checker.getProcessingEnvironment());
-      if (closeMethod == null) {
+      if (closeMethods.isEmpty()) {
         checker.reportErrorOnce(resource, "purity.unknown.sideeffectsonly", "close");
       } else {
-        checkImplicitCall(resource, closeMethod, resourceExpr);
+        checkImplicitCall(resource, closeMethods, resourceExpr);
       }
     }
     return super.visitTry(node, aVoid);
+  }
+
+  /**
+   * Checks a call that the compiler introduces when it desugars the source code, where the invoked
+   * method might be any of several declarations, and records any side effect of it that is beyond
+   * what the {@link SideEffectsOnly} annotation of the method being checked permits.
+   *
+   * <p>The method that runs overrides each of the declarations, so it obeys the contract of each of
+   * them. If any of them modifies nothing, then neither does the call. Otherwise, each declaration
+   * that has a side-effect contract is checked, so that no contract hides an effect that another
+   * contract reveals. If none of them has a contract, then the call might modify arbitrary state.
+   *
+   * @param node the tree to report an error at
+   * @param declarations the declarations that the implicit call might invoke, as returned by {@link
+   *     ElementUtils#resolveNoArgumentCallDeclarations}; non-empty
+   * @param receiver the receiver of the call, or null if the receiver is an object that no caller
+   *     can refer to: one that the desugaring created, or one that a {@code new} expression in the
+   *     code being checked created
+   */
+  protected void checkImplicitCall(
+      Tree node, List<ExecutableElement> declarations, @Nullable JavaExpression receiver) {
+    for (ExecutableElement declaration : declarations) {
+      if (modifiesNothing(declaration)) {
+        return;
+      }
+    }
+    boolean checkedAny = false;
+    for (ExecutableElement declaration : declarations) {
+      if (hasSideEffectContract(declaration)) {
+        checkImplicitCall(node, declaration, receiver);
+        checkedAny = true;
+      }
+    }
+    if (!checkedAny) {
+      // This reports that the call might modify arbitrary state.
+      checkImplicitCall(node, declarations.get(0), receiver);
+    }
   }
 
   /**

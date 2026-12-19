@@ -133,7 +133,7 @@ public class ForwardAnalysisImpl<
         // Propagate store to exceptional successors
         for (Map.Entry<TypeMirror, Set<Block>> e : eb.getExceptionalSuccessors().entrySet()) {
           TypeMirror cause = e.getKey();
-          if (isIgnoredExceptionType(cause)) {
+          if (isIgnoredExceptionalEdge(node, cause)) {
             continue;
           }
           S exceptionalStore = transferResult.getExceptionalStore(cause);

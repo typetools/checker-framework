@@ -73,27 +73,36 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.ReferenceType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
+import javax.lang.model.type.UnionType;
+import javax.lang.model.type.WildcardType;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.interning.qual.FindDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store.FlowRule;
 import org.checkerframework.dataflow.cfg.UnderlyingAST;
+import org.checkerframework.dataflow.cfg.node.AddSuppressedMarkerNode;
 import org.checkerframework.dataflow.cfg.node.AnyPatternNode;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
 import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
@@ -139,6 +148,7 @@ import org.checkerframework.dataflow.cfg.node.LongLiteralNode;
 import org.checkerframework.dataflow.cfg.node.MarkerNode;
 import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
+import org.checkerframework.dataflow.cfg.node.MethodInvocationNode.BoxingConversion;
 import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NotEqualNode;
@@ -168,6 +178,8 @@ import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.cfg.node.UnsignedRightShiftNode;
 import org.checkerframework.dataflow.cfg.node.VariableDeclarationNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
+import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.qual.AssertMethod;
 import org.checkerframework.dataflow.qual.TerminatesExecution;
 import org.checkerframework.javacutil.AnnotationProvider;
@@ -177,6 +189,7 @@ import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.SystemUtil;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TreeUtils.MemberReferenceKind;
 import org.checkerframework.javacutil.TreeUtilsAfterJava17.CaseUtils;
 import org.checkerframework.javacutil.TreeUtilsAfterJava17.DeconstructionPatternUtils;
 import org.checkerframework.javacutil.TypeAnnotationUtils;
@@ -297,6 +310,19 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   private SwitchBuilder switchBuilder;
 
   /**
+   * The method invocations whose receiver might be null, so that the invocation might throw a
+   * {@code NullPointerException} after it evaluates its arguments. {@link #visitMethodInvocation}
+   * adds an invocation before it translates the invocation's arguments, and {@link
+   * #treatMethodAsAssert} reads this set.
+   */
+  private final Set<MethodInvocationTree> invocationsWithNullableReceiver =
+      Collections.newSetFromMap(new IdentityHashMap<>());
+
+  /** The switch expressions none of whose results may be null. */
+  private final Set<SwitchExpressionNode> neverNullSwitchExpressions =
+      Collections.newSetFromMap(new IdentityHashMap<>());
+
+  /**
    * The threshold on the number of nodes in extra exceptional copies of finally blocks. Once the
    * extra copies contain this many nodes, new exception types that reach a finally block share one
    * exceptional copy of that finally block. This is not a strict maximum: the count is checked
@@ -377,6 +403,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /** The ClassCastException type. */
   protected final TypeMirror classCastExceptionType;
 
+  /** The Error type. */
+  protected final TypeMirror errorType;
+
+  /** The IllegalArgumentException type. */
+  protected final TypeMirror illegalArgumentExceptionType;
+
   /** The Iterable type (erased). */
   protected final TypeMirror iterableType;
 
@@ -400,6 +432,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
   /** The String type. */
   protected final TypeMirror stringType;
+
+  /** The Throwable type. */
+  protected final TypeMirror throwableType;
 
   /**
    * Supertypes of all unchecked exceptions. The size is 2 and the contents are {@code
@@ -470,6 +505,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     arrayIndexOutOfBoundsExceptionType = getTypeMirror(ArrayIndexOutOfBoundsException.class);
     assertionErrorType = getTypeMirror(AssertionError.class);
     classCastExceptionType = getTypeMirror(ClassCastException.class);
+    errorType = getTypeMirror(Error.class);
+    illegalArgumentExceptionType = getTypeMirror(IllegalArgumentException.class);
     iterableType = types.erasure(getTypeMirror(Iterable.class));
     negativeArraySizeExceptionType = getTypeMirror(NegativeArraySizeException.class);
     nullPointerExceptionType = getTypeMirror(NullPointerException.class);
@@ -478,10 +515,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     classFormatErrorType = maybeGetTypeMirror(ClassFormatError.class);
     noClassDefFoundErrorType = maybeGetTypeMirror(NoClassDefFoundError.class);
     stringType = getTypeMirror(String.class);
+    throwableType = getTypeMirror(Throwable.class);
 
     uncheckedExceptionTypes = new ArraySet<>(2);
     uncheckedExceptionTypes.add(getTypeMirror(RuntimeException.class));
-    uncheckedExceptionTypes.add(getTypeMirror(Error.class));
+    uncheckedExceptionTypes.add(errorType);
     newArrayExceptionTypes = new ArraySet<>(2);
     newArrayExceptionTypes.add(negativeArraySizeExceptionType);
     if (outOfMemoryErrorType != null) {
@@ -687,6 +725,20 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   protected void extendWithNode(Node node) {
     addToLookupMap(node);
     extendWithExtendedNode(new NodeHolder(node));
+  }
+
+  /**
+   * Extend the list of extended nodes with a node that might throw a {@code NullPointerException}.
+   *
+   * @param node the node to add
+   * @param mayThrowNullPointerException true if the node might throw a {@code NullPointerException}
+   */
+  private void extendWithNode(Node node, boolean mayThrowNullPointerException) {
+    if (mayThrowNullPointerException) {
+      extendWithNodeWithException(node, nullPointerExceptionType);
+    } else {
+      extendWithNode(node);
+    }
   }
 
   /**
@@ -924,7 +976,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       handleArtificialTree(valueOfCall);
       Node boxed =
           new MethodInvocationNode(
-              valueOfCall, valueOfAccess, Collections.singletonList(node), getCurrentPath());
+              valueOfCall,
+              valueOfAccess,
+              Collections.singletonList(node),
+              getCurrentPath(),
+              BoxingConversion.BOXING);
       boxed.setInSource(false);
       // Add Throwable to account for unchecked exceptions
       addToImplicitlyConvertedLookupMap(node.getTree(), boxed);
@@ -952,15 +1008,22 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       handleArtificialTree(primValueSelect);
       MethodAccessNode primValueAccess = new MethodAccessNode(primValueSelect, node);
       primValueAccess.setInSource(false);
-      // Method access may throw NullPointerException
-      insertNodeWithExceptionsAfter(
-          primValueAccess, Collections.singleton(nullPointerExceptionType), node);
+      if (mayBeNull(node)) {
+        insertNodeWithExceptionsAfter(
+            primValueAccess, Collections.singleton(nullPointerExceptionType), node);
+      } else {
+        insertNodeAfter(primValueAccess, node);
+      }
 
       MethodInvocationTree primValueCall = treeBuilder.buildMethodInvocation(primValueSelect);
       handleArtificialTree(primValueCall);
       Node unboxed =
           new MethodInvocationNode(
-              primValueCall, primValueAccess, Collections.emptyList(), getCurrentPath());
+              primValueCall,
+              primValueAccess,
+              Collections.emptyList(),
+              getCurrentPath(),
+              BoxingConversion.UNBOXING);
       unboxed.setInSource(false);
 
       // Add Throwable to account for unchecked exceptions
@@ -1841,8 +1904,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       exprType = TypesUtils.upperBound(exprType);
 
       assert (exprType instanceof DeclaredType) : "an Iterable must be a DeclaredType";
-      DeclaredType declaredExprType = (DeclaredType) exprType;
-      declaredExprType.getTypeArguments();
 
       MemberSelectTree iteratorSelect = treeBuilder.buildIteratorMethodAccess(expression);
       handleArtificialTree(iteratorSelect);
@@ -1851,7 +1912,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       handleArtificialTree(iteratorCall);
 
       VariableTree iteratorVariable =
-          createEnhancedForLoopIteratorVariable(iteratorCall, variableElement);
+          createIteratorVariableForEnhancedForLoop(iteratorCall, variableElement);
       handleArtificialTree(iteratorVariable);
 
       VariableDeclarationNode iteratorVariableDecl = new VariableDeclarationNode(iteratorVariable);
@@ -1861,27 +1922,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
       Node expressionNode = scan(expression, p);
 
-      MethodAccessNode iteratorAccessNode = new MethodAccessNode(iteratorSelect, expressionNode);
-      iteratorAccessNode.setInSource(false);
-      extendWithNode(iteratorAccessNode);
+      // As for an invocation in source code, the method access throws the NullPointerException
+      // for a null receiver, so every exceptional successor of the invocation has a non-null
+      // receiver.  The same holds for hasNext() and next() below.
       MethodInvocationNode iteratorCallNode =
-          new MethodInvocationNode(
-              iteratorCall, iteratorAccessNode, Collections.emptyList(), getCurrentPath());
-      iteratorCallNode.setInSource(false);
-      // The iterator() call gets exceptional successors only if it terminates execution.
-      // Exceptional successors in general would cause Resource Leak Checker false positives:  on
-      // an exceptional successor of iterator(), the iterator variable is unassigned, and where
-      // that path merges with one on which the iterator variable is a @MustCallAlias of the
-      // Iterable (such as an exceptional successor of hasNext() or next()), the checker cannot
-      // determine the iterator variable's must-call type.  If iterator() terminates execution,
-      // then hasNext() and next() are unreachable, so no such merge occurs.
-      if (annotationProvider.getDeclAnnotation(
-              iteratorCallNode.getTarget().getMethod(), TerminatesExecution.class)
-          != null) {
-        extendWithMethodInvocationNode(iteratorCallNode);
-      } else {
-        extendWithNode(iteratorCallNode);
-      }
+          extendWithArtificialCall(iteratorCall, expressionNode, NullReceiver.THROWS);
 
       translateAssignment(
           iteratorVariable, new LocalVariableNode(iteratorVariable), iteratorCallNode);
@@ -1898,19 +1943,22 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       MemberSelectTree hasNextSelect = treeBuilder.buildHasNextMethodAccess(iteratorUse1);
       handleArtificialTree(hasNextSelect);
 
-      MethodAccessNode hasNextAccessNode =
-          new MethodAccessNode(hasNextSelect, iteratorReceiverNode);
-      hasNextAccessNode.setInSource(false);
-      extendWithNode(hasNextAccessNode);
-
       MethodInvocationTree hasNextCall = treeBuilder.buildMethodInvocation(hasNextSelect);
       handleArtificialTree(hasNextCall);
 
-      MethodInvocationNode hasNextCallNode =
-          new MethodInvocationNode(
-              hasNextCall, hasNextAccessNode, Collections.emptyList(), getCurrentPath());
-      hasNextCallNode.setInSource(false);
-      extendWithMethodInvocationNode(hasNextCallNode);
+      // The iterator is null only if iterator() returned null, and in that case the first call to
+      // hasNext() throws NullPointerException.  The edge is kept because the CFG builder does not
+      // know whether iterator() can return null:  it treats the result of iterator() like the
+      // result of any other method invocation in source code, such as `getList().size()`, whose
+      // dereference also has a NullPointerException edge.  Later calls cannot throw
+      // NullPointerException, but the CFG has a single node for every call to hasNext(), so it
+      // treats every call as possibly throwing it.  A client that examines the exception types of
+      // edges sees this edge.  For example, the Resource Leak Checker, when its
+      // -AresourceLeakIgnoredExceptions option does not ignore NullPointerException, may report
+      // a resource that is open across the loop as leaked along this edge, even if iterator()
+      // never returns null.  That is the same over-approximation that it makes for a source-code
+      // dereference of a method's result.
+      extendWithArtificialCall(hasNextCall, iteratorReceiverNode, NullReceiver.THROWS);
       extendWithExtendedNode(new ConditionalJump(loopEntry, loopExit));
 
       // Loop body, starting with declaration of the loop iteration variable
@@ -1927,23 +1975,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       MemberSelectTree nextSelect = treeBuilder.buildNextMethodAccess(iteratorUse2);
       handleArtificialTree(nextSelect);
 
-      MethodAccessNode nextAccessNode = new MethodAccessNode(nextSelect, iteratorReceiverNode2);
-      nextAccessNode.setInSource(false);
-      extendWithNode(nextAccessNode);
-
       MethodInvocationTree nextCall = treeBuilder.buildMethodInvocation(nextSelect);
       handleArtificialTree(nextCall);
 
       MethodInvocationNode nextCallNode =
-          new MethodInvocationNode(
-              nextCall, nextAccessNode, Collections.emptyList(), getCurrentPath());
+          // hasNext() was just called on the same iterator, so the iterator is not null.
+          extendWithArtificialCall(nextCall, iteratorReceiverNode2, NullReceiver.IMPOSSIBLE);
       // If the type of iteratorVariable is a capture, its type tree may be missing
       // annotations, so save the expression in the node so that the full type can be
       // found later.
       nextCallNode.setIterableExpression(expression);
       nextCallNode.setEnhancedForLoop(tree);
-      nextCallNode.setInSource(false);
-      extendWithMethodInvocationNode(nextCallNode);
 
       AssignmentNode assignNode =
           translateAssignment(variable, new LocalVariableNode(variable), nextCallNode);
@@ -1963,7 +2005,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // TODO: Shift any labels after the initialization of the
       // temporary array variable.
 
-      VariableTree arrayVariable = createEnhancedForLoopArrayVariable(expression, variableElement);
+      VariableTree arrayVariable =
+          createArrayVariableForEnhancedForLoop(expression, variableElement);
       handleArtificialTree(arrayVariable);
 
       VariableDeclarationNode arrayVariableNode = new VariableDeclarationNode(arrayVariable);
@@ -1993,9 +2036,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       translateAssignment(indexVariable, new LocalVariableNode(indexVariable), zeroNode);
 
       // The array variable is never reassigned, so only the first access to its length can throw
-      // NullPointerException.  Represent that first access before the loop, and the access in the
-      // loop condition without the exception.
-      if (mayBeNull(expression)) {
+      // NullPointerException.  Represent that first access before the loop, and represent the
+      // access in the loop condition without the exception.
+      if (mayBeNull(expressionNode)) {
         extendWithArrayLengthAccess(arrayVariable, true);
       }
 
@@ -2092,6 +2135,106 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
+   * Returns true if the value of the given node may be null. Returns false only if the kind of the
+   * node guarantees that its value is never null, whatever the values of variables. For example,
+   * {@code this}, the result of {@code new}, and a call to {@code Integer.valueOf} are never null.
+   * An enum constant may be null, because it can be read during class initialization before it is
+   * assigned. A type name, as in {@code String.valueOf(x)}, is never null because it has no value.
+   * A final or multi-catch exception parameter is never null, because it holds the caught exception
+   * and cannot be reassigned.
+   *
+   * @param node a node of reference type, or a type name
+   * @return true if the value of the node may be null; false if it is never null
+   */
+  private boolean mayBeNull(Node node) {
+    if (node instanceof LocalVariableNode local) {
+      VariableElement var = local.getElement();
+      return !(var.getKind() == ElementKind.EXCEPTION_PARAMETER
+          && (var.getModifiers().contains(Modifier.FINAL)
+              || var.asType().getKind() == TypeKind.UNION));
+    }
+    if (node instanceof ThisNode
+        || node instanceof SuperNode
+        || node instanceof ClassNameNode
+        || node instanceof ObjectCreationNode
+        || node instanceof ArrayCreationNode
+        || node instanceof StringLiteralNode
+        || node instanceof StringConcatenateNode
+        || node instanceof FunctionalInterfaceNode) {
+      return false;
+    } else if (node instanceof FieldAccessNode fieldAccess) {
+      // A class literal, a qualified `this`, or a qualified `super`.
+      String fieldName = fieldAccess.getFieldName();
+      return !(fieldName.equals("class") || fieldName.equals("this") || fieldName.equals("super"));
+    } else if (node instanceof MethodInvocationNode invocation) {
+      return !isBoxedPrimitiveValueOf(invocation.getTarget().getMethod());
+    } else if (node instanceof TypeCastNode cast) {
+      return mayBeNull(cast.getOperand());
+    } else if (node instanceof TernaryExpressionNode ternary) {
+      return mayBeNull(ternary.getThenOperand()) || mayBeNull(ternary.getElseOperand());
+    } else if (node instanceof SwitchExpressionNode switchExpression) {
+      return !neverNullSwitchExpressions.contains(switchExpression);
+    } else if (node instanceof AssignmentNode assignment) {
+      return mayBeNull(assignment.getExpression());
+    } else {
+      return true;
+    }
+  }
+
+  /**
+   * Returns true if the given method is a static {@code valueOf} method of a boxed primitive type,
+   * such as {@code Integer.valueOf}. Such a method never returns null.
+   *
+   * @param method a method
+   * @return true if the method is a static {@code valueOf} method of a boxed primitive type
+   */
+  private static boolean isBoxedPrimitiveValueOf(ExecutableElement method) {
+    return ElementUtils.isStatic(method)
+        && method.getSimpleName().contentEquals("valueOf")
+        && TypesUtils.isBoxedPrimitive(method.getEnclosingElement().asType());
+  }
+
+  /**
+   * Returns true if accessing the given member through the given receiver may throw a {@code
+   * NullPointerException}.
+   *
+   * @param member the accessed field or method
+   * @param receiver the receiver of the access
+   * @return true if the access may throw a {@code NullPointerException}
+   */
+  private boolean accessMayThrowNullPointerException(Element member, Node receiver) {
+    return !ElementUtils.isStatic(member) && mayBeNull(receiver);
+  }
+
+  /**
+   * Returns the given type without its primary annotations, but with the annotations on its type
+   * arguments and array components. A variable declared with the result is refined by its
+   * initializer, like a local variable whose declared type has no primary annotations. Returns
+   * {@code type} itself if it is neither an array type nor a declared type. Does not side-effect
+   * {@code type}.
+   *
+   * @param type a type
+   * @return the type without its primary annotations; may be {@code type} itself
+   */
+  protected TypeMirror withoutPrimaryAnnotations(TypeMirror type) {
+    if (type instanceof ArrayType arrayType) {
+      // getArrayType always creates a new, unannotated type.
+      return types.getArrayType(arrayType.getComponentType());
+    } else if (type instanceof DeclaredType declaredType) {
+      TypeElement typeElement = (TypeElement) declaredType.asElement();
+      TypeMirror[] typeArgs = declaredType.getTypeArguments().toArray(new TypeMirror[0]);
+      TypeMirror enclosingType = declaredType.getEnclosingType();
+      if (enclosingType instanceof DeclaredType enclosingDeclaredType) {
+        return types.getDeclaredType(enclosingDeclaredType, typeElement, typeArgs);
+      } else {
+        return types.getDeclaredType(typeElement, typeArgs);
+      }
+    } else {
+      return type;
+    }
+  }
+
+  /**
    * Returns the declaration of a new, uniquely named variable that holds the iterator of an
    * enhanced for loop over an {@code Iterable}.
    *
@@ -2101,9 +2244,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *     variable has the same enclosing element
    * @return the declaration of the new iterator variable
    */
-  protected VariableTree createEnhancedForLoopIteratorVariable(
+  protected VariableTree createIteratorVariableForEnhancedForLoop(
       MethodInvocationTree iteratorCall, VariableElement variableElement) {
-    TypeMirror iteratorType = TreeUtils.typeOf(iteratorCall);
+    TypeMirror iteratorType = withoutPrimaryAnnotations(TreeUtils.typeOf(iteratorCall));
 
     // Declare and initialize a new, unique iterator variable
     VariableTree iteratorVariable =
@@ -2150,9 +2293,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *     variable has the same enclosing element
    * @return the declaration of the new array variable
    */
-  protected VariableTree createEnhancedForLoopArrayVariable(
+  protected VariableTree createArrayVariableForEnhancedForLoop(
       ExpressionTree expression, VariableElement variableElement) {
-    TypeMirror arrayType = TreeUtils.typeOf(expression);
+    TypeMirror arrayType = withoutPrimaryAnnotations(TreeUtils.typeOf(expression));
 
     // Declare and initialize a temporary array variable
     VariableTree arrayVariable =
@@ -2181,23 +2324,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     handleArtificialTree(lengthSelect);
     FieldAccessNode lengthAccessNode = new FieldAccessNode(lengthSelect, arrayNode);
     lengthAccessNode.setInSource(false);
-    if (mayThrowNullPointerException) {
-      extendWithNodeWithException(lengthAccessNode, nullPointerExceptionType);
-    } else {
-      extendWithNode(lengthAccessNode);
-    }
+    extendWithNode(lengthAccessNode, mayThrowNullPointerException);
     return lengthAccessNode;
-  }
-
-  /**
-   * Returns false if the expression is never null, judging from its syntax.
-   *
-   * @param expression an expression of reference type
-   * @return false if the expression is never null; true if it might be null
-   */
-  private static boolean mayBeNull(ExpressionTree expression) {
-    expression = TreeUtils.withoutParens(expression);
-    return !(expression instanceof NewClassTree || expression instanceof NewArrayTree);
   }
 
   @Override
@@ -2264,11 +2392,48 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      */
     private AssignmentNode selectorExprAssignment;
 
+    /** True if some result of the switch expression may be null. */
+    private boolean someResultMayBeNull = false;
+
     /**
      * If {@link #switchTree} is a switch expression, then this is a result variable: the synthetic
      * variable that all results of {@code #switchTree} are assigned to. Otherwise, this is null.
      */
     private @Nullable VariableTree switchExprVarTree;
+
+    /**
+     * True if the CFG built so far contains code that might have side effects, such as the guard of
+     * some case of {@link #switchTree} or a record accessor that a deconstruction pattern invokes,
+     * that calls a method that is not side-effect-free, after the evaluation of the selector
+     * expression. If so, the selector expression might no longer denote the value that the switch
+     * tests.
+     */
+    private boolean sideEffectSinceSelector = false;
+
+    /**
+     * True if the CFG built so far contains code that might have side effects that the CFG does not
+     * represent, such as a deconstruction pattern that calls a record accessor that is not
+     * side-effect-free, after the evaluation of the selector expression. If so, a store's value for
+     * the switch temporary variable might be stale.
+     */
+    private boolean unrepresentedSideEffectSinceSelector = false;
+
+    /**
+     * Records the side effects of evaluating a case label or a guard, which runs after the
+     * evaluation of the selector expression, in {@link #sideEffectSinceSelector} and {@link
+     * #unrepresentedSideEffectSinceSelector}.
+     *
+     * @param sideEffects the side effects of evaluating a case label or a guard, as computed by
+     *     {@link SideEffectScanner#sideEffects}
+     */
+    private void noteSideEffects(SideEffectScanner.SideEffects sideEffects) {
+      if (sideEffects.mightHaveSideEffects()) {
+        sideEffectSinceSelector = true;
+      }
+      if (sideEffects == SideEffectScanner.SideEffects.UNREPRESENTED) {
+        unrepresentedSideEffectSinceSelector = true;
+      }
+    }
 
     /**
      * Constructs a SwitchBuilder.
@@ -2382,6 +2547,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
             new SwitchExpressionNode(
                 TreeUtils.typeOf(switchTree), switchExpressionTree, switchExprVarUseNode);
         extendWithNode(switchExpressionNode);
+        if (!someResultMayBeNull) {
+          neverNullSwitchExpressions.add(switchExpressionNode);
+        }
         return switchExpressionNode;
       } else {
         return null;
@@ -2394,11 +2562,20 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      * #selectorExprAssignment}. It can later be used to refine the selector expression in case
      * bodies.
      *
-     * <p>This method unboxes a selector to which unboxing conversion applies, such as one whose
-     * type is {@code Integer}, a type variable such as {@code T extends Integer}, or an
-     * intersection type such as {@code Integer & Comparable<Integer>} (see {@link
-     * TypesUtils#boxedPrimitiveForUnboxing}), unless the switch has a {@code case null} label. Such
-     * a switch does not throw {@code NullPointerException} if its selector is null.
+     * <p>If the switch has no {@code case null} label, a null selector throws {@code
+     * NullPointerException}. This method unboxes a selector to which unboxing conversion applies,
+     * such as one whose type is {@code Integer}, a type variable such as {@code T extends Integer},
+     * or an intersection type such as {@code Integer & Comparable<Integer>} (see {@link
+     * TypesUtils#boxedPrimitiveForUnboxing}), and the unboxing throws it. For any other reference
+     * selector that might be null, the assigned expression is a {@link NullChkNode} of the selector
+     * expression.
+     *
+     * <p>A {@link NullChkNode} of the selector expression, or the unboxing of it, refines the
+     * selector expression to non-null. If a guard or a case label might change the value of the
+     * selector expression (see {@link #matchingMayChangeSelector}), then that refinement could be
+     * stale in a case body. In that case, this method neither unboxes nor null-checks the selector
+     * expression; instead, it null-checks the synthetic variable, after the assignment to it. That
+     * null check still throws NullPointerException if the selector is null.
      */
     private void buildSelector() {
       // Create a synthetic variable to which the switch selector expression will be assigned
@@ -2423,12 +2600,23 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       extendWithNode(selectorVarUseNode);
 
       Node selectorExprNode = scan(selectorExprTree, null);
+      // If true, null-check the synthetic variable after the assignment to it, rather than
+      // null-checking the selector expression.
+      boolean nullCheckSelectorVar = false;
+      // A switch without a null label throws NullPointerException when its selector is null.
       // If the switch has a `case null` label, a null selector does not throw a
       // NullPointerException, so do not unbox the selector.  Unboxing would insert a synthetic
       // method invocation on the selector, which would make dataflow treat the selector as non-null
       // and would make case refinement apply to the invocation rather than to the selector.
-      if (!TreeUtils.hasNullCaseLabel(switchTree)) {
-        selectorExprNode = unbox(selectorExprNode);
+      if (!selectorExprType.getKind().isPrimitive() && !TreeUtils.hasNullCaseLabel(switchTree)) {
+        if (matchingMayChangeSelector()) {
+          nullCheckSelectorVar = mayBeNull(selectorExprNode);
+        } else if (TypesUtils.isUnboxable(selectorExprType, types)) {
+          // Unboxing throws the NullPointerException.
+          selectorExprNode = unbox(selectorExprNode);
+        } else if (mayBeNull(selectorExprNode)) {
+          selectorExprNode = buildNullCheck(selectorExprTree, selectorExprNode);
+        }
       }
 
       AssignmentTree assign = treeBuilder.buildAssignment(selectorVarUseTree, selectorExprTree);
@@ -2437,6 +2625,79 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       selectorExprAssignment = new AssignmentNode(assign, selectorVarUseNode, selectorExprNode);
       selectorExprAssignment.setInSource(false);
       extendWithNode(selectorExprAssignment);
+
+      if (nullCheckSelectorVar) {
+        IdentifierTree selectorVarUseTree2 = treeBuilder.buildVariableUse(selectorVarTree);
+        handleArtificialTree(selectorVarUseTree2);
+        LocalVariableNode selectorVarUseNode2 = new LocalVariableNode(selectorVarUseTree2);
+        selectorVarUseNode2.setInSource(false);
+        extendWithNode(selectorVarUseNode2);
+        buildNullCheck(selectorVarUseTree2, selectorVarUseNode2);
+      }
+    }
+
+    /**
+     * Extends the CFG with a {@link NullChkNode}, which throws NullPointerException if its operand
+     * is null.
+     *
+     * @param operandTree the tree for the operand of the null check
+     * @param operandNode the node for the operand of the null check
+     * @return the null check node
+     */
+    private NullChkNode buildNullCheck(ExpressionTree operandTree, Node operandNode) {
+      UnaryTree nullCheckTree = treeBuilder.buildNullCheck(operandTree);
+      handleArtificialTree(nullCheckTree);
+      NullChkNode nullCheckNode = new NullChkNode(nullCheckTree, operandNode);
+      nullCheckNode.setInSource(false);
+      extendWithNodeWithException(nullCheckNode, nullPointerExceptionType);
+      return nullCheckNode;
+    }
+
+    /**
+     * Returns true if a guard or a case label of {@link #switchTree} might change the value of the
+     * selector expression, after the selector value has been assigned to the synthetic variable.
+     * That is the case if other code might change the value of the selector expression, and some
+     * guard or case label might have side effects according to {@link SideEffectScanner}. A case
+     * label has side effects if it is a deconstruction pattern that invokes a record accessor that
+     * might have side effects.
+     *
+     * <p>If this returns true, the null check of the selector must not refine the selector
+     * expression: the selector expression might no longer evaluate to the value that the labels are
+     * matched against.
+     *
+     * @return true if a guard or a case label might change the value of the selector expression
+     */
+    private boolean matchingMayChangeSelector() {
+      if (!selectorMayBeChangedByOtherCode()) {
+        return false;
+      }
+      for (CaseTree caseTree : caseTrees) {
+        for (Tree label : CaseUtils.getLabels(caseTree)) {
+          if (SideEffectScanner.sideEffects(label, annotationProvider).mightHaveSideEffects()) {
+            return true;
+          }
+        }
+        ExpressionTree guardTree = CaseUtils.getGuard(caseTree);
+        if (guardTree != null
+            && SideEffectScanner.sideEffects(guardTree, annotationProvider)
+                .mightHaveSideEffects()) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /**
+     * Returns true if other code might change the value of the selector expression. That is the
+     * case if the selector expression can be assigned by other code, or if it contains a method
+     * call, whose result might depend on state that other code changes.
+     *
+     * @return true if other code might change the value of the selector expression
+     */
+    private boolean selectorMayBeChangedByOtherCode() {
+      JavaExpression selectorExpr = JavaExpression.fromTree(selectorExprTree);
+      return selectorExpr.isAssignableByOtherCode()
+          || selectorExpr.containsOfClass(MethodCall.class);
     }
 
     /**
@@ -2463,21 +2724,75 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     }
 
     /**
+     * Returns the nodes of a guard that might have a side effect (see {@link
+     * SideEffectScanner#nodeMightHaveSideEffects}), or null if there are none. The caller has just
+     * built the nodes of a guard that might have a side effect. If no node of the guard has a side
+     * effect, then the side effect occurs at no node, and the result is null.
+     *
+     * @param guardStart the index in {@link #nodeList} of the first extended node of the guard
+     * @return the nodes of the guard that might have a side effect, or null if there are none
+     */
+    private @Nullable Set<Node> guardSideEffectNodes(int guardStart) {
+      Set<Node> result = Collections.newSetFromMap(new IdentityHashMap<>());
+      for (ExtendedNode extendedNode : nodeList.subList(guardStart, nodeList.size())) {
+        if (extendedNode instanceof NodeHolder
+            || extendedNode instanceof NodeWithExceptionsHolder) {
+          Node node = extendedNode.getNode();
+          if (SideEffectScanner.nodeMightHaveSideEffects(node, annotationProvider)) {
+            result.add(node);
+          }
+        }
+      }
+      return result.isEmpty() ? null : result;
+    }
+
+    /**
+     * Returns true if a label of {@code caseTree} is a type pattern that is unconditional for the
+     * type of the switch selector expression (JLS 14.30.3), such as {@code case List<String> l}
+     * when the selector expression has type {@code List<String>}, and the switch has no {@code case
+     * null} label. Such a pattern matches every non-null value, and the switch throws {@code
+     * NullPointerException} for a null value before testing any label. If the switch has a {@code
+     * case null} label, a null value skips this case and reaches that label, even if that label
+     * comes after this case.
+     *
+     * <p>This method returns false if the selector expression or the pattern has a primitive type,
+     * for which the rules of unconditional patterns differ.
+     *
+     * @param caseTree a case of the switch
+     * @return true if a label of {@code caseTree} is an unconditional type pattern and the switch
+     *     has no {@code case null} label
+     */
+    private boolean hasUnconditionalPattern(CaseTree caseTree) {
+      TypeMirror selectorExprType = TreeUtils.typeOf(selectorExprTree);
+      if (selectorExprType.getKind().isPrimitive() || TreeUtils.hasNullCaseLabel(switchTree)) {
+        return false;
+      }
+      for (Tree label : CaseUtils.getLabels(caseTree)) {
+        if (label instanceof BindingPatternTree bindingPattern) {
+          TypeMirror patternType = TreeUtils.typeOf(bindingPattern.getVariable());
+          if (!patternType.getKind().isPrimitive()
+              && types.isSubtype(types.erasure(selectorExprType), types.erasure(patternType))) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    /**
      * Builds the CFG for the given case tree.
      *
      * @param caseTree a case tree whose CFG to build
      * @param index the index of the case tree in {@link #caseBodyLabels}
-     * @param isLastCaseOfExhaustive true if this is the last case of an exhaustive switch
-     *     statement, with no fallthrough to it. In other words, no test of the labels is necessary.
+     * @param isLastCaseOfExhaustive true if this is the last case of an exhaustive switch statement
+     *     or switch expression that has no default case. The CFG omits the test of this case's
+     *     labels, but not of the labels of the switch's earlier cases.
      */
     private void buildCase(CaseTree caseTree, int index, boolean isLastCaseOfExhaustive) {
       boolean isDefaultCase = CaseUtils.isDefaultCaseTree(caseTree);
-      // If true, no test of labels is necessary.
-      // Unfortunately, if isLastCaseOfExhaustive==TRUE, no flow-sensitive refinement from the
-      // labels occurs within the body of the CaseNode (but refinement from the guard does).  In the
-      // future, that can be performed, but it requires addition of InfeasibleExitBlock, a new
-      // SpecialBlock in the CFG.
       boolean isTerminalCase = isDefaultCase || isLastCaseOfExhaustive;
+      // The CFG omits the test of labels that match every value that reaches them.
+      boolean labelsUntested = isLastCaseOfExhaustive || hasUnconditionalPattern(caseTree);
 
       Label thisBodyLabel = caseBodyLabels[index];
       Label nextBodyLabel = caseBodyLabels[index + 1];
@@ -2487,21 +2802,52 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // Handle the case labels and the guard.
       if (!isDefaultCase) {
         ArrayList<Node> exprs = new ArrayList<>();
+        boolean labelsMightHaveSideEffects = false;
         for (Tree exprTree : CaseUtils.getLabels(caseTree)) {
           exprs.add(scan(exprTree, null));
+          SideEffectScanner.SideEffects labelSideEffects =
+              SideEffectScanner.sideEffects(exprTree, annotationProvider);
+          if (labelSideEffects.mightHaveSideEffects()) {
+            // Matching a record pattern invokes record accessors, which might have side effects,
+            // even if the match fails.  sideEffects also examines nested record patterns.
+            labelsMightHaveSideEffects = true;
+          }
+          noteSideEffects(labelSideEffects);
         }
 
-        if (!isLastCaseOfExhaustive) {
-          extendWithNode(new CaseNode(caseTree, selectorExprAssignment, exprs, env.getTypeUtils()));
+        ExpressionTree guardTree = CaseUtils.getGuard(caseTree);
+        SideEffectScanner.SideEffects guardSideEffects =
+            guardTree == null
+                ? SideEffectScanner.SideEffects.NONE
+                : SideEffectScanner.sideEffects(guardTree, annotationProvider);
+        boolean guardMightHaveSideEffects = guardSideEffects.mightHaveSideEffects();
+
+        CaseNode caseNode =
+            new CaseNode(
+                caseTree,
+                selectorExprAssignment,
+                exprs,
+                labelsUntested,
+                sideEffectSinceSelector,
+                unrepresentedSideEffectSinceSelector,
+                labelsMightHaveSideEffects,
+                guardMightHaveSideEffects,
+                env.getTypeUtils());
+        extendWithNode(caseNode);
+        if (!labelsUntested) {
           Label labelsMatchLabel = new Label();
           extendWithExtendedNode(new ConditionalJump(labelsMatchLabel, nextCaseLabel));
           addLabelForNextNode(labelsMatchLabel);
         }
 
         // The guard is evaluated only if the labels match.
-        ExpressionTree guardTree = CaseUtils.getGuard(caseTree);
         if (guardTree != null) {
+          int guardStart = nodeList.size();
           unbox(scan(guardTree, null));
+          noteSideEffects(guardSideEffects);
+          if (guardMightHaveSideEffects) {
+            caseNode.setGuardSideEffectNodes(guardSideEffectNodes(guardStart));
+          }
           if (!isLastCaseOfExhaustive) {
             extendWithExtendedNode(new ConditionalJump(thisBodyLabel, nextCaseLabel));
           } else {
@@ -2580,6 +2926,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // `Object o = switch (x) { default -> 1; };`.
       Node resultExprNode =
           assignConvert(scan(resultExpression, null), switchExprVarUseNode.getType());
+      someResultMayBeNull |= mayBeNull(resultExprNode);
 
       AssignmentTree assign = treeBuilder.buildAssignment(switchExprVarUseTree, resultExpression);
       handleArtificialTree(assign);
@@ -2737,6 +3084,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           finallyLabel,
           exceptionalFinallyFrame,
           () -> scan(finallyBlock, p),
+          primaryExceptionTypes -> scan(finallyBlock, p),
           oldReturnTargetLC,
           oldBreakTargetLC,
           oldYieldTargetLC,
@@ -2804,7 +3152,20 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     Label doneLabel = new Label();
     Label finallyLabel = new Label();
 
-    TryFinallyFrame exceptionalFinallyFrame = new TryFinallyFrame(types);
+    // An exception that is pending when the synthetic finally block closes the resource is the
+    // primary exception.  A primary exception whose type close might throw gets a different copy of
+    // the synthetic finally block than one whose type close cannot throw, because only the former
+    // copy has an IllegalArgumentException edge (see addSuppressingCloseCallForResource).
+    // Whether close might throw the primary exception itself depends on the exceptions that close
+    // might throw at run time, which the throws clause that labels the edges of the close call
+    // might not cover (see runtimeThrownTypesBoundOfClose).
+    List<? extends TypeMirror> throwsClauseOfClose = throwsClauseOfClose(resourceDeclarationTree);
+    List<? extends TypeMirror> runtimeThrownTypesOfClose =
+        runtimeThrownTypesBoundOfClose(resourceDeclarationTree);
+    TryFinallyFrame exceptionalFinallyFrame =
+        new TryFinallyFrame(
+            types,
+            type -> mayThrowSameException(Collections.singleton(type), runtimeThrownTypesOfClose));
     tryStack.pushFrame(exceptionalFinallyFrame);
 
     returnTargetLC = new LabelCell();
@@ -2834,13 +3195,22 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     extendWithExtendedNode(new UnconditionalJump(finallyLabel));
 
-    // Generate the finally block that closes the resource
+    // Generate the finally block that closes the resource.
     handleFinally(
         resourceDeclarationTree,
         doneLabel,
         finallyLabel,
         exceptionalFinallyFrame,
-        () -> addCloseCallForResource(resourceDeclarationTree, p),
+        () ->
+            addCloseCallForResource(
+                resourceDeclarationTree, throwsClauseOfClose, Collections.emptySet(), p),
+        primaryExceptionTypes ->
+            addSuppressingCloseCallForResource(
+                resourceDeclarationTree,
+                primaryExceptionTypes,
+                throwsClauseOfClose,
+                runtimeThrownTypesOfClose,
+                p),
         oldReturnTargetLC,
         oldBreakTargetLC,
         oldYieldTargetLC,
@@ -2855,23 +3225,75 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * Adds a synthetic {@code close} call to the CFG to close some resource variable declared or used
    * in a try-with-resources.
    *
-   * @param resourceDeclarationTree the resource declaration, or the variable or field that is the
+   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
+   * @param throwsClauseOfClose the types in the {@code throws} clause of {@code close}, as a member
+   *     of the type of the resource (see {@link #throwsClauseOfClose})
+   * @param suppressingExceptionTypes the possible types of an exception that suppresses any
+   *     exception that the {@code close} call throws, or the empty set if there is none. If {@code
+   *     close} terminates execution (see {@link #implicitCallTerminatesExecution}), these types
+   *     label exceptional edges of the call, in addition to the types of the exceptions that the
+   *     call might throw (see {@link MethodInvocationNode#getSuppressingExceptionTypes()});
+   *     otherwise, they are not used.
    * @param p the value to pass to calls to {@code scan}
    */
-  private void addCloseCallForResource(Tree resourceDeclarationTree, Void p) {
-    // The receiver of close() is a use of the resource variable or field.
-    Tree receiverTree;
-    Node receiverNode;
+  private void addCloseCallForResource(
+      Tree resourceDeclarationTree,
+      List<? extends TypeMirror> throwsClauseOfClose,
+      Set<TypeMirror> suppressingExceptionTypes,
+      Void p) {
+    Node receiverNode = addCloseReceiver(resourceDeclarationTree, p);
+    addCloseCallForResource(
+        resourceDeclarationTree, receiverNode, throwsClauseOfClose, suppressingExceptionTypes);
+  }
+
+  /**
+   * Adds the receiver of a synthetic {@code close} call to the CFG: a use of the resource variable,
+   * or the resource expression. Unlike a try-with-resources statement, which evaluates a resource
+   * expression only once, the CFG evaluates it again for each {@code close} call.
+   *
+   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
+   *     resource
+   * @param p the value to pass to calls to {@code scan}
+   * @return the node for the receiver of {@code close}
+   */
+  private Node addCloseReceiver(Tree resourceDeclarationTree, Void p) {
     if (resourceDeclarationTree instanceof VariableTree variableTree) {
-      receiverTree = treeBuilder.buildVariableUse(variableTree);
+      Tree receiverTree = treeBuilder.buildVariableUse(variableTree);
       handleArtificialTree(receiverTree);
-      receiverNode = new LocalVariableNode(receiverTree);
+      Node receiverNode = new LocalVariableNode(receiverTree);
       receiverNode.setInSource(false);
       extendWithNode(receiverNode);
+      return receiverNode;
     } else {
-      receiverTree = resourceDeclarationTree;
-      receiverNode = scan(resourceDeclarationTree, p);
+      return scan(resourceDeclarationTree, p);
+    }
+  }
+
+  /**
+   * Adds a synthetic {@code close} call on the given receiver to the CFG, as {@link
+   * #addCloseCallForResource(Tree, List, Set, Void)} does.
+   *
+   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
+   *     resource
+   * @param receiverNode the receiver of {@code close}, which {@link #addCloseReceiver} returned
+   * @param throwsClauseOfClose the types in the {@code throws} clause of {@code close}, as a member
+   *     of the type of the resource (see {@link #throwsClauseOfClose})
+   * @param suppressingExceptionTypes the possible types of an exception that suppresses any
+   *     exception that the {@code close} call throws, or the empty set if there is none
+   */
+  private void addCloseCallForResource(
+      Tree resourceDeclarationTree,
+      Node receiverNode,
+      List<? extends TypeMirror> throwsClauseOfClose,
+      Set<TypeMirror> suppressingExceptionTypes) {
+    // The receiver of close() is a use of the resource variable or field.
+    Tree receiverTree =
+        resourceDeclarationTree instanceof VariableTree
+            ? receiverNode.getTree()
+            : resourceDeclarationTree;
+    if (receiverTree == null) {
+      throw new BugInCF("no tree for receiver %s of close", receiverNode);
     }
 
     MemberSelectTree closeSelect =
@@ -2883,10 +3305,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     // A try-with-resources statement calls close() only if the resource is non-null (JLS
     // 14.20.3.1).  A resource variable is final, so it is non-null if its initializer is.
-    boolean resourceMayBeNull =
-        !(resourceDeclarationTree instanceof VariableTree variableTree
-            && variableTree.getInitializer() != null
-            && !mayBeNull(variableTree.getInitializer()));
+    boolean resourceMayBeNull = true;
+    if (resourceDeclarationTree instanceof VariableTree variableTree
+        && variableTree.getInitializer() != null) {
+      Set<Node> initializerNodes = treeToCfgNodes.get(variableTree.getInitializer());
+      resourceMayBeNull =
+          initializerNodes == null
+              || initializerNodes.isEmpty()
+              || initializerNodes.stream().anyMatch(this::mayBeNull);
+    }
     Label afterCloseLabel = new Label();
     if (resourceMayBeNull) {
       LiteralTree nullTree = treeBuilder.buildNullLiteral();
@@ -2911,19 +3338,695 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       addLabelForNextNode(closeLabel);
     }
 
-    MethodAccessNode closeAccessNode = new MethodAccessNode(closeSelect, receiverNode);
-    closeAccessNode.setInSource(false);
-    extendWithNode(closeAccessNode);
     // The current path leads to the try statement.  The path of the close() call leads to the
     // resource, which is a child of the try statement.
     TreePath resourcePath = new TreePath(getCurrentPath(), resourceDeclarationTree);
-    MethodInvocationNode closeCallNode =
-        new MethodInvocationNode(closeCall, closeAccessNode, Collections.emptyList(), resourcePath);
-    closeCallNode.setInSource(false);
-    extendWithMethodInvocationNode(closeCallNode);
+    ExecutableElement closeMethod = TreeUtils.elementFromUse(closeCall);
+    // The close() call terminates execution if any close() declaration that it might invoke is
+    // annotated @TerminatesExecution.
+    boolean closeTerminatesExecution =
+        implicitCallTerminatesExecution(closeMethod, (ExpressionTree) receiverTree);
+    // The suppressing exception types label edges only if close() terminates execution (see
+    // addSuppressingCloseCallForResource).
+    Set<TypeMirror> extraExceptionTypes =
+        closeTerminatesExecution ? suppressingExceptionTypes : Collections.emptySet();
+    // extendWithArtificialCall marks the call as terminating execution if closeTerminatesExecution
+    // is true.
+    extendWithArtificialCall(
+        closeCall,
+        receiverNode,
+        NullReceiver.IMPOSSIBLE,
+        throwsClauseOfClose,
+        extraExceptionTypes,
+        resourcePath);
 
     if (resourceMayBeNull) {
       addLabelForNextNode(afterCloseLabel);
+    }
+  }
+
+  /** What happens when the receiver of a call that desugars a statement is null. */
+  private enum NullReceiver {
+    /** The receiver may be null, and then the call throws a {@code NullPointerException}. */
+    THROWS,
+    /**
+     * The receiver is never null, for a reason that its syntax does not show, such as being a final
+     * variable whose initializer is never null. For a receiver whose syntax shows that it is never
+     * null, such as {@code this}, {@code IMPOSSIBLE} and {@code THROWS} are equivalent.
+     */
+    IMPOSSIBLE
+  }
+
+  /**
+   * Extends the CFG with a call that has no arguments and that desugars a statement, such as the
+   * call to {@code iterator()} in an enhanced for loop. The call may throw the exceptions of its
+   * effective throws clause (see {@link ElementUtils#getThrownTypesOfNoArgumentCall}): if the
+   * receiver's type inherits several declarations of the method, then the call may throw only the
+   * checked exceptions that every one of them permits, and the call terminates execution if any one
+   * of them is annotated {@link TerminatesExecution}.
+   *
+   * @param call the call
+   * @param receiver the receiver of the call
+   * @param nullReceiver what happens when the receiver is null. If the receiver is never null, such
+   *     as {@code this}, the call does not throw a {@code NullPointerException}, regardless of this
+   *     argument.
+   * @return the node for the call
+   */
+  private MethodInvocationNode extendWithArtificialCall(
+      MethodInvocationTree call, Node receiver, NullReceiver nullReceiver) {
+    // Use the effective throws clause of the call, as a member of the receiver's type.  It can
+    // differ from the throws clause of the declaration of the invoked method; see
+    // ElementUtils.getThrownTypesOfNoArgumentCall.
+    MemberSelectTree select = (MemberSelectTree) call.getMethodSelect();
+    List<? extends TypeMirror> thrownTypes =
+        ElementUtils.getThrownTypesOfNoArgumentCall(
+            TypesUtils.upperBoundForMemberLookup(TreeUtils.typeOf(select.getExpression())),
+            select.getIdentifier().toString(),
+            env);
+    if (thrownTypes == null) {
+      thrownTypes = TreeUtils.elementFromUse(call).getThrownTypes();
+    }
+    return extendWithArtificialCall(
+        call, receiver, nullReceiver, thrownTypes, Collections.emptySet(), getCurrentPath());
+  }
+
+  /**
+   * Extends the CFG with a call that has no arguments and that desugars a statement, such as the
+   * call to {@code iterator()} in an enhanced for loop. The call terminates execution if any
+   * declaration that it might invoke is annotated {@link TerminatesExecution} (see {@link
+   * #implicitCallTerminatesExecution}).
+   *
+   * @param call the call
+   * @param receiver the receiver of the call
+   * @param nullReceiver what happens when the receiver is null. If the receiver is never null, such
+   *     as {@code this}, the call does not throw a {@code NullPointerException}, regardless of this
+   *     argument.
+   * @param thrownTypes the checked exceptions that the call might throw. They might differ from the
+   *     {@code throws} clause of the declaration of the called method, as for a member of a
+   *     parameterized type or a method that the receiver's type inherits from several interfaces.
+   * @param suppressingExceptionTypes the possible types of an exception that suppresses any
+   *     exception that the call throws, or the empty set if there is none. These types label
+   *     exceptional edges of the call, in addition to the types of the exceptions that the call
+   *     might throw (see {@link MethodInvocationNode#getSuppressingExceptionTypes()}).
+   * @param treePath the path to the call
+   * @return the node for the call
+   */
+  private MethodInvocationNode extendWithArtificialCall(
+      MethodInvocationTree call,
+      Node receiver,
+      NullReceiver nullReceiver,
+      List<? extends TypeMirror> thrownTypes,
+      Set<TypeMirror> suppressingExceptionTypes,
+      TreePath treePath) {
+    MethodAccessNode accessNode =
+        new MethodAccessNode((MemberSelectTree) call.getMethodSelect(), receiver);
+    accessNode.setInSource(false);
+    extendWithNode(accessNode, nullReceiver == NullReceiver.THROWS && mayBeNull(receiver));
+    MethodInvocationNode callNode =
+        new MethodInvocationNode(call, accessNode, Collections.emptyList(), treePath);
+    callNode.setInSource(false);
+    callNode.setSuppressingExceptionTypes(suppressingExceptionTypes);
+    ExecutableElement method = callNode.getTarget().getMethod();
+    ExtendedNode extendedNode =
+        extendWithInvocationNode(callNode, method, thrownTypes, suppressingExceptionTypes);
+    if (implicitCallTerminatesExecution(
+        method, ((MemberSelectTree) call.getMethodSelect()).getExpression())) {
+      extendedNode.setTerminatesExecution(true);
+    }
+    return callNode;
+  }
+
+  /**
+   * Adds a synthetic {@code close} call to the CFG, as {@link #addCloseCallForResource} does, for
+   * the path on which an exception (the primary exception) reached the synthetic finally block of a
+   * try-with-resources statement. On that path, the statement suppresses any exception that {@code
+   * close} throws, by calling {@code addSuppressed} on the primary exception, and then it rethrows
+   * the primary exception (JLS 14.20.3.1). So every exceptional successor of the {@code close} call
+   * is an {@link AddSuppressedMarkerNode}, which models the call to {@code addSuppressed}. That
+   * node might throw {@code IllegalArgumentException}, which {@code addSuppressed} throws if {@code
+   * close} threw the primary exception itself; otherwise it reaches the rethrow of the primary
+   * exception. The node throws {@code IllegalArgumentException} only if some possible type of the
+   * primary exception overlaps some type of the exceptions that {@code close} might throw at run
+   * time (see {@link #runtimeThrownTypesBoundOfClose}, and the unchecked exception types); the
+   * extra types that label edges of the call do not count. Like any method call, the node might
+   * also throw {@code Error}.
+   *
+   * <p>If {@code close} terminates execution, the possible types of the primary exception label
+   * exceptional edges of the call, which lead to the rethrow, in addition to the types of the
+   * exceptions that {@code close} might throw. So an analysis that ignores some exception types
+   * follows those edges, with the exceptional store of the call, whenever it follows the rethrow of
+   * the primary exception -- even if it ignores every exception that {@code close} might throw.
+   * Otherwise, the analysis would consider the rethrow of the primary exception unreachable. If
+   * {@code close} does not terminate execution, the rethrow is reachable from the normal successor
+   * of the call, and the call has no such extra edges. Such edges would carry the exceptional store
+   * of the call, which lacks the normal postconditions of {@code close}, to the rethrow, even if
+   * {@code close} might throw only exceptions that the analysis ignores.
+   *
+   * <p>The label of each of those edges is not the type of the exception that {@code close} throws:
+   * control flows along the edge when {@code close} throws an exception of any type. So the call
+   * records these labels (see {@link MethodInvocationNode#getSuppressingExceptionTypes()}). An
+   * analysis must not apply, on those edges, a fact that holds only when {@code close} throws an
+   * exception of a particular type, such as an exceptional postcondition of {@code close}. The
+   * normal successor of the call, if any, is unaffected.
+   *
+   * <p>If {@code close} terminates execution, the call has no normal successor, but its exceptional
+   * successors still reach the rethrow of the primary exception. That models termination by
+   * throwing an exception. (If {@code close} terminates execution by exiting the JVM, the primary
+   * exception does not propagate, but the CFG conservatively permits it to.)
+   *
+   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
+   *     resource
+   * @param primaryExceptionTypes the possible types of the primary exception; the primary exception
+   *     is an instance of one of them
+   * @param throwsClauseOfClose the types in the {@code throws} clause of {@code close}, as a member
+   *     of the type of the resource (see {@link #throwsClauseOfClose})
+   * @param runtimeThrownTypesOfClose a bound on the checked exceptions that {@code close} might
+   *     throw at run time (see {@link #runtimeThrownTypesBoundOfClose})
+   * @param p the value to pass to calls to {@code scan}
+   */
+  private void addSuppressingCloseCallForResource(
+      Tree resourceDeclarationTree,
+      Set<TypeMirror> primaryExceptionTypes,
+      List<? extends TypeMirror> throwsClauseOfClose,
+      List<? extends TypeMirror> runtimeThrownTypesOfClose,
+      Void p) {
+    // The statement evaluates a resource expression only once, before the try block, so the
+    // statement does not suppress an exception from that evaluation.  The CFG evaluates the
+    // expression again for the close call (see addCloseReceiver); an exception from that
+    // evaluation goes to the enclosing handlers, not to the suppression handler.
+    Node receiverNode = addCloseReceiver(resourceDeclarationTree, p);
+    Label suppressedLabel = new Label();
+    tryStack.pushFrame(
+        new TryCatchFrame(
+            types,
+            Collections.singletonList(
+                new TryCatchFrame.CatchLabel(throwableType, suppressedLabel))));
+    addCloseCallForResource(
+        resourceDeclarationTree, receiverNode, throwsClauseOfClose, primaryExceptionTypes);
+    tryStack.popFrame();
+    Label afterSuppressionLabel = new Label();
+    extendWithExtendedNode(new UnconditionalJump(afterSuppressionLabel));
+
+    // The catch block calls addSuppressed on the primary exception, which throws
+    // IllegalArgumentException if close threw the primary exception itself.  That is possible
+    // only if the primary exception has a type that close might throw at run time.
+    addLabelForNextNode(suppressedLabel);
+    MarkerNode addSuppressedNode =
+        new AddSuppressedMarkerNode(
+            resourceDeclarationTree,
+            "addSuppressed for resource #" + TreeUtils.treeUids.get(resourceDeclarationTree),
+            env.getTypeUtils());
+    // Like any method, addSuppressed might throw an Error, such as an OutOfMemoryError when it
+    // allocates the list of suppressed exceptions.  It throws no other RuntimeException:  the
+    // exception that close threw is not null.
+    Set<TypeMirror> addSuppressedExceptionTypes = new ArraySet<>(2);
+    addSuppressedExceptionTypes.add(errorType);
+    if (mayThrowSameException(primaryExceptionTypes, runtimeThrownTypesOfClose)) {
+      addSuppressedExceptionTypes.add(illegalArgumentExceptionType);
+    }
+    extendWithNodeWithExceptions(addSuppressedNode, addSuppressedExceptionTypes);
+
+    addLabelForNextNode(afterSuppressionLabel);
+  }
+
+  /**
+   * Returns the types in the {@code throws} clause of the {@code close} method of the resource that
+   * {@code resourceDeclarationTree} declares or names, as {@link
+   * ElementUtils#getThrownTypesOfNoArgumentCall} computes them. The result can differ from the
+   * {@code throws} clause of the declaration of {@code close}. For example, if the resource has
+   * type {@code R<IOException>} and {@code R<E extends Exception>} declares {@code void close()
+   * throws E}, the result is {@code [IOException]}, not {@code [E]}. If the type of the resource
+   * inherits {@code void close() throws IOException} and {@code void close() throws SQLException}
+   * from two interfaces, the result is empty.
+   *
+   * <p>If the type of the resource is an intersection type, as for {@code var r = (I & J) o}, then
+   * javac's Flow.visitTry resolves {@code close} separately as a member of each bound that is a
+   * subtype of {@code AutoCloseable}, and the implicit call might throw the exceptions of each.
+   * This method does the same, so if {@code I} and {@code J} declare {@code void close() throws
+   * IOException} and {@code void close() throws SQLException}, then the result is {@code
+   * [IOException, SQLException]}. A type variable or declared type with the same bounds, such as
+   * {@code K extends I, J}, instead inherits a single merged {@code close}, so the result for it is
+   * empty.
+   *
+   * <p>If the resource is a multi-catch parameter, as {@code e} in {@code catch (A | B e)}, then
+   * its type is a union type, and javac uses the least upper bound of the alternatives. If that is
+   * an intersection type, then the result contains the exceptions of the {@code close} of each
+   * bound, as for {@code var r = (I & J) o}.
+   *
+   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
+   *     resource
+   * @return the types in the {@code throws} clause of {@code close}, as a member of the type of the
+   *     resource
+   */
+  private List<? extends TypeMirror> throwsClauseOfClose(Tree resourceDeclarationTree) {
+    return thrownTypesOfClose(
+        resourceDeclarationTree,
+        type -> ElementUtils.getThrownTypesOfNoArgumentCall(type, "close", env),
+        /* intersect= */ false);
+  }
+
+  /**
+   * Returns a bound on the checked exceptions that the {@code close} method of the resource that
+   * {@code resourceDeclarationTree} declares or names might throw at run time, as {@link
+   * ElementUtils#getRuntimeThrownTypesBoundOfNoArgumentCall} computes it. Unlike {@link
+   * #throwsClauseOfClose}, which gives the labels of the exceptional edges of the {@code close}
+   * call, the result accounts for exceptions that the method that runs might throw even though the
+   * substituted {@code throws} clause does not permit them. For example, if the resource has type
+   * {@code R<?, ?>}, where {@code R<E extends Exception, F extends Exception>} inherits {@code void
+   * close() throws E} and {@code void close() throws F}, then {@link #throwsClauseOfClose} is empty
+   * but the result is {@code [Exception]}. The result is used to decide whether {@code close} might
+   * throw the primary exception itself.
+   *
+   * <p>If the type of the resource is an intersection type, as for {@code var r = (I & J) o}, then
+   * the {@code close} method that runs overrides the {@code close} method of each bound, so it can
+   * throw only the checked exceptions that all of them permit. So, unlike {@link
+   * #throwsClauseOfClose}, the result is the intersection of the bounds' results: if {@code I} and
+   * {@code J} declare {@code void close() throws FileNotFoundException} and {@code void close()
+   * throws SQLException}, the result is empty. That holds even if {@code J} is not a subtype of
+   * {@code AutoCloseable}.
+   *
+   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
+   *     resource
+   * @return a bound on the checked exceptions that {@code close} might throw at run time
+   */
+  private List<? extends TypeMirror> runtimeThrownTypesBoundOfClose(Tree resourceDeclarationTree) {
+    return thrownTypesOfClose(
+        resourceDeclarationTree,
+        type -> ElementUtils.getRuntimeThrownTypesBoundOfNoArgumentCall(type, "close", env),
+        /* intersect= */ true);
+  }
+
+  /**
+   * Returns the thrown types of the {@code close} method of the resource that {@code
+   * resourceDeclarationTree} declares or names, as {@code thrownTypesOfMember} computes them for
+   * the type of the resource, or for each bound of an intersection type. For an intersection type,
+   * the result is the union of the thrown types of the bounds that are subtypes of {@code
+   * AutoCloseable} (see {@link #throwsClauseOfClose}) if {@code intersect} is false, and the
+   * intersection (as in JLS 15.12.2.5) of the thrown types of the bounds that have an instance
+   * {@code close()} method if {@code intersect} is true. A bound that is not a subtype of {@code
+   * AutoCloseable} counts in the latter case, because the {@code close} method that runs overrides
+   * its {@code close()} method too.
+   *
+   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
+   *     resource
+   * @param thrownTypesOfMember computes the thrown types of {@code close} as a member of a given
+   *     type, or returns null if the type has no {@code close} method
+   * @param intersect if true, intersect the thrown types of the bounds of an intersection type
+   *     rather than taking their union
+   * @return the thrown types of {@code close}
+   */
+  private List<? extends TypeMirror> thrownTypesOfClose(
+      Tree resourceDeclarationTree,
+      Function<TypeMirror, @Nullable List<TypeMirror>> thrownTypesOfMember,
+      boolean intersect) {
+    TypeMirror resourceType = TreeUtils.typeOf(resourceDeclarationTree);
+    if (resourceType.getKind() == TypeKind.UNION) {
+      // Do not use TypesUtils.upperBoundForMemberLookup, which would also replace a type variable
+      // such as `K extends I, J` by its intersection bound.
+      resourceType = ((Type.UnionClassType) resourceType).getLub();
+    }
+    if (resourceType.getKind() != TypeKind.INTERSECTION) {
+      List<TypeMirror> result = thrownTypesOfMember.apply(resourceType);
+      if (result == null) {
+        throw new BugInCF(
+            "no close method for %s of type %s", resourceDeclarationTree, resourceType);
+      }
+      return result;
+    }
+    TypeMirror autoCloseable = types.erasure(getTypeMirror(AutoCloseable.class));
+    List<TypeMirror> result = null;
+    for (TypeMirror bound : ((IntersectionType) resourceType).getBounds()) {
+      // javac resolves close() only in the bounds that are subtypes of AutoCloseable, so those
+      // give the labels of the edges.  But the close() method that runs also overrides the
+      // instance close() method of every other bound, so it obeys that method's throws clause
+      // too.  A bound that has no such method does not constrain the result.
+      if (!intersect && !types.isSubtype(types.erasure(bound), autoCloseable)) {
+        continue;
+      }
+      List<TypeMirror> thrownTypes = thrownTypesOfMember.apply(bound);
+      if (thrownTypes == null) {
+        continue;
+      }
+      if (result == null) {
+        result = new ArrayList<>();
+        addAllIfAbsent(thrownTypes, result);
+      } else if (intersect) {
+        List<TypeMirror> intersection = new ArrayList<>();
+        for (TypeMirror thrownType : result) {
+          if (isSubtypeOfAny(thrownType, thrownTypes)) {
+            addAllIfAbsent(Collections.singletonList(thrownType), intersection);
+          }
+        }
+        for (TypeMirror thrownType : thrownTypes) {
+          if (isSubtypeOfAny(thrownType, result)) {
+            addAllIfAbsent(Collections.singletonList(thrownType), intersection);
+          }
+        }
+        result = intersection;
+      } else {
+        addAllIfAbsent(thrownTypes, result);
+      }
+    }
+    if (result == null) {
+      throw new BugInCF("no close method for %s of type %s", resourceDeclarationTree, resourceType);
+    }
+    return result;
+  }
+
+  /**
+   * Adds to {@code result} each type in {@code toAdd} that is not the same type as a type in {@code
+   * result}.
+   *
+   * @param toAdd the types to add
+   * @param result a list of types; side-effected by this method
+   */
+  private void addAllIfAbsent(List<? extends TypeMirror> toAdd, List<TypeMirror> result) {
+    for (TypeMirror t : toAdd) {
+      if (result.stream().noneMatch(other -> types.isSameType(other, t))) {
+        result.add(t);
+      }
+    }
+  }
+
+  /**
+   * Returns true if {@code t} is a subtype of some type in {@code others}.
+   *
+   * @param t a type
+   * @param others types
+   * @return true if {@code t} is a subtype of some type in {@code others}
+   */
+  private boolean isSubtypeOfAny(TypeMirror t, List<? extends TypeMirror> others) {
+    for (TypeMirror other : others) {
+      if (types.isSubtype(t, other)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if the {@code throws} clause {@code thrownTypes}, together with the unchecked
+   * exception types, permits a method to throw an instance of one of {@code exceptionTypes}. That
+   * is, returns true if some class might be a subtype of both one of {@code exceptionTypes} and a
+   * type in {@code thrownTypes} or an unchecked exception type (see {@link
+   * #mayHaveCommonSubclass}). This method treats a union type, such as the type of the parameter of
+   * {@code catch (IOException | SQLException e)}, as its alternatives.
+   *
+   * @param exceptionTypes the possible types of an exception
+   * @param thrownTypes the types in the {@code throws} clause of a method
+   * @return true if {@code thrownTypes} and the unchecked exception types permit a method to throw
+   *     an instance of one of {@code exceptionTypes}
+   */
+  private boolean mayThrowSameException(
+      Set<TypeMirror> exceptionTypes, List<? extends TypeMirror> thrownTypes) {
+    List<TypeMirror> mayThrow =
+        new ArrayList<>(thrownTypes.size() + uncheckedExceptionTypes.size());
+    mayThrow.addAll(thrownTypes);
+    mayThrow.addAll(uncheckedExceptionTypes);
+    List<TypeMirror> alternatives = new ArrayList<>(exceptionTypes.size());
+    for (TypeMirror exceptionType : exceptionTypes) {
+      // The erasure of a union type is the least upper bound of its alternatives, such as
+      // `Exception` for `IOException | SQLException`, which overlaps more types than any
+      // alternative does.
+      if (exceptionType instanceof UnionType unionType) {
+        alternatives.addAll(unionType.getAlternatives());
+      } else {
+        alternatives.add(exceptionType);
+      }
+    }
+    for (TypeMirror exceptionType : alternatives) {
+      for (TypeMirror thrownType : mayThrow) {
+        if (mayHaveCommonSubclass(exceptionType, thrownType)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if some class might be a subtype of both {@code exceptionType} and {@code
+   * thrownType}. A type variable, such as one in a {@code throws} clause, is treated as its upper
+   * bound, and an intersection type as its bounds, each of which must have a common subclass with
+   * the other type. For example, no class is a subtype of both {@code E extends IOException & Tag}
+   * and a final class that extends {@code IOException} but does not implement {@code Tag}. Nor is
+   * any class a subtype of both {@code Tag<String>} and a final class that implements {@code
+   * Tag<Integer>}, or even a non-final one, because a class cannot implement two different
+   * parameterizations of the same interface. A final class that implements a raw type, such as
+   * {@code Tag}, might be a {@code Tag<String>} by an unchecked conversion. A sealed type has a
+   * common subclass with the other type only if one of its permitted subclasses does.
+   *
+   * @param exceptionType the type of an exception, or a bound of one
+   * @param thrownType a type in a {@code throws} clause, or a bound of one
+   * @return true if some class might be a subtype of both {@code exceptionType} and {@code
+   *     thrownType}
+   */
+  private boolean mayHaveCommonSubclass(TypeMirror exceptionType, TypeMirror thrownType) {
+    if (exceptionType instanceof TypeVariable typeVariable) {
+      return mayHaveCommonSubclass(typeVariable.getUpperBound(), thrownType);
+    }
+    if (exceptionType instanceof IntersectionType intersectionType) {
+      for (TypeMirror bound : intersectionType.getBounds()) {
+        if (!mayHaveCommonSubclass(bound, thrownType)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (thrownType instanceof TypeVariable typeVariable) {
+      return mayHaveCommonSubclass(exceptionType, typeVariable.getUpperBound());
+    }
+    if (thrownType instanceof IntersectionType intersectionType) {
+      for (TypeMirror bound : intersectionType.getBounds()) {
+        if (!mayHaveCommonSubclass(exceptionType, bound)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    TypeMirror exceptionErased = types.erasure(exceptionType);
+    TypeMirror thrownErased = types.erasure(thrownType);
+    Element thrownElement = types.asElement(thrownErased);
+    Element exceptionElement = types.asElement(exceptionErased);
+    // A final class that has no type parameters has no subclass other than itself, so the two types
+    // have a common subclass only if that class is a subtype of the other type.  Erasure would
+    // discard the type arguments of the other type:  a final class that implements Tag<Integer> is
+    // not a subtype of Tag<String>.  If those type arguments contain a type variable, which might
+    // denote any type, compare the erased types instead.
+    if (isFinalClassWithoutTypeParameters(thrownElement) && !containsTypeVariable(exceptionType)) {
+      return isSubtypeUnchecked(thrownErased, exceptionType);
+    }
+    if (isFinalClassWithoutTypeParameters(exceptionElement) && !containsTypeVariable(thrownType)) {
+      return isSubtypeUnchecked(exceptionErased, thrownType);
+    }
+    // A class cannot be a subtype of two different parameterizations of the same generic type
+    // (JLS 8.1.5), so no subclass of a class that implements Tag<Integer> implements Tag<String>.
+    // Erasure would discard that distinction.
+    if (haveConflictingParameterizations(exceptionType, thrownType)) {
+      return false;
+    }
+    if (types.isSubtype(exceptionErased, thrownErased)
+        || types.isSubtype(thrownErased, exceptionErased)) {
+      return true;
+    }
+    // A class has a single superclass, but a subclass of one type might implement the other type
+    // if that is an interface, unless the first type is a final class.
+    if (thrownElement == null || exceptionElement == null) {
+      return true;
+    }
+    // Every subclass of a sealed type is a subtype of one of its permitted subclasses, so the two
+    // types have a common subclass only if one of those permitted subclasses has one with the
+    // other type.
+    if (exceptionElement instanceof TypeElement exceptionTypeElement
+        && exceptionTypeElement.getModifiers().contains(Modifier.SEALED)) {
+      return anyPermittedSubclass(
+          exceptionTypeElement, permitted -> mayHaveCommonSubclass(permitted, thrownType));
+    }
+    if (thrownElement instanceof TypeElement thrownTypeElement
+        && thrownTypeElement.getModifiers().contains(Modifier.SEALED)) {
+      return anyPermittedSubclass(
+          thrownTypeElement, permitted -> mayHaveCommonSubclass(exceptionType, permitted));
+    }
+    boolean thrownIsInterface = thrownElement.getKind().isInterface();
+    boolean exceptionIsInterface = exceptionElement.getKind().isInterface();
+    return (thrownIsInterface && !exceptionElement.getModifiers().contains(Modifier.FINAL))
+        || (exceptionIsInterface && !thrownElement.getModifiers().contains(Modifier.FINAL));
+  }
+
+  /**
+   * Returns true if {@code predicate} holds for the erasure of some permitted subclass of the
+   * sealed type {@code sealedElement}. If the permitted subclasses are not known, returns true.
+   *
+   * @param sealedElement a sealed class or interface
+   * @param predicate a predicate on types
+   * @return true if {@code predicate} holds for the erasure of some permitted subclass of {@code
+   *     sealedElement}, or if the permitted subclasses are not known
+   */
+  private boolean anyPermittedSubclass(TypeElement sealedElement, Predicate<TypeMirror> predicate) {
+    List<? extends TypeMirror> permittedSubclasses = sealedElement.getPermittedSubclasses();
+    if (permittedSubclasses.isEmpty()) {
+      return true;
+    }
+    for (TypeMirror permitted : permittedSubclasses) {
+      if (predicate.test(types.erasure(permitted))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if a value of type {@code sub} is assignable to {@code sup}, possibly with an
+   * unchecked conversion (JLS 5.1.9). That holds if {@code sub} is a subtype of {@code sup}, or if
+   * it is a subtype of the erasure of {@code sup} and has no supertype that is a parameterization
+   * of the same generic type as {@code sup} with different type arguments. For example, a class
+   * that implements the raw type {@code Tag} is assignable to {@code Tag<String>}, but a class that
+   * implements {@code Tag<Integer>} is not.
+   *
+   * @param sub a type
+   * @param sup a type
+   * @return true if {@code sub} is assignable to {@code sup}, possibly with an unchecked conversion
+   */
+  private boolean isSubtypeUnchecked(TypeMirror sub, TypeMirror sup) {
+    return types.isSubtype(sub, sup)
+        || (types.isSubtype(sub, types.erasure(sup))
+            && !haveConflictingParameterizations(sub, sup));
+  }
+
+  /**
+   * Returns true if {@code a} and {@code b} (or their supertypes) are different parameterizations
+   * of the same generic type, such as {@code Tag<String>} and {@code Tag<Integer>}. Then no class
+   * is a subtype of both (JLS 8.1.5). Only parameterizations whose type arguments contain no type
+   * variable and no wildcard are compared; for others, the result is false.
+   *
+   * @param a a type
+   * @param b a type
+   * @return true if {@code a} and {@code b} have conflicting parameterizations of a generic
+   *     supertype
+   */
+  private boolean haveConflictingParameterizations(TypeMirror a, TypeMirror b) {
+    if (a.getKind() != TypeKind.DECLARED || b.getKind() != TypeKind.DECLARED) {
+      return false;
+    }
+    Map<Element, TypeMirror> aSupertypes = parameterizedSupertypes(a);
+    if (aSupertypes.isEmpty()) {
+      return false;
+    }
+    for (TypeMirror bSupertype : parameterizedSupertypes(b).values()) {
+      TypeMirror aSupertype = aSupertypes.get(types.asElement(bSupertype));
+      if (aSupertype != null && !types.isSameType(aSupertype, bSupertype)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the parameterized supertypes of {@code type}, including {@code type} itself, whose type
+   * arguments contain no type variable and no wildcard, keyed by the element of the generic type.
+   *
+   * @param type a declared type
+   * @return the parameterized supertypes of {@code type}
+   */
+  private Map<Element, TypeMirror> parameterizedSupertypes(TypeMirror type) {
+    Map<Element, TypeMirror> result = new HashMap<>();
+    Set<Element> visited = new HashSet<>();
+    List<TypeMirror> worklist = new ArrayList<>();
+    worklist.add(type);
+    while (!worklist.isEmpty()) {
+      TypeMirror t = worklist.remove(worklist.size() - 1);
+      if (t.getKind() != TypeKind.DECLARED) {
+        continue;
+      }
+      Element element = types.asElement(t);
+      if (element == null || !visited.add(element)) {
+        continue;
+      }
+      if (!((DeclaredType) t).getTypeArguments().isEmpty() && !containsTypeVariableOrWildcard(t)) {
+        result.put(element, t);
+      }
+      worklist.addAll(types.directSupertypes(t));
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if {@code type} contains a type variable or a wildcard, possibly as a type
+   * argument or a type argument of an enclosing type.
+   *
+   * @param type a type
+   * @return true if {@code type} contains a type variable or a wildcard
+   */
+  private static boolean containsTypeVariableOrWildcard(TypeMirror type) {
+    switch (type.getKind()) {
+      case TYPEVAR, WILDCARD -> {
+        return true;
+      }
+      case ARRAY -> {
+        return containsTypeVariableOrWildcard(((ArrayType) type).getComponentType());
+      }
+      case DECLARED -> {
+        DeclaredType declaredType = (DeclaredType) type;
+        for (TypeMirror typeArgument : declaredType.getTypeArguments()) {
+          if (containsTypeVariableOrWildcard(typeArgument)) {
+            return true;
+          }
+        }
+        return containsTypeVariableOrWildcard(declaredType.getEnclosingType());
+      }
+      default -> {
+        return false;
+      }
+    }
+  }
+
+  /**
+   * Returns true if {@code element} is a final class that has no type parameters.
+   *
+   * @param element an element, or null
+   * @return true if {@code element} is a final class that has no type parameters
+   */
+  private static boolean isFinalClassWithoutTypeParameters(@Nullable Element element) {
+    return element instanceof TypeElement typeElement
+        && typeElement.getKind().isClass()
+        && typeElement.getModifiers().contains(Modifier.FINAL)
+        && typeElement.getTypeParameters().isEmpty();
+  }
+
+  /**
+   * Returns true if {@code type} contains a type variable, possibly as a type argument, a bound of
+   * a wildcard, or a type argument of an enclosing type.
+   *
+   * @param type a type
+   * @return true if {@code type} contains a type variable
+   */
+  private static boolean containsTypeVariable(TypeMirror type) {
+    switch (type.getKind()) {
+      case TYPEVAR -> {
+        return true;
+      }
+      case ARRAY -> {
+        return containsTypeVariable(((ArrayType) type).getComponentType());
+      }
+      case WILDCARD -> {
+        WildcardType wildcardType = (WildcardType) type;
+        TypeMirror extendsBound = wildcardType.getExtendsBound();
+        TypeMirror superBound = wildcardType.getSuperBound();
+        return (extendsBound != null && containsTypeVariable(extendsBound))
+            || (superBound != null && containsTypeVariable(superBound));
+      }
+      case DECLARED -> {
+        DeclaredType declaredType = (DeclaredType) type;
+        for (TypeMirror typeArgument : declaredType.getTypeArguments()) {
+          if (containsTypeVariable(typeArgument)) {
+            return true;
+          }
+        }
+        return containsTypeVariable(declaredType.getEnclosingType());
+      }
+      default -> {
+        return false;
+      }
     }
   }
 
@@ -2940,7 +4043,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param exceptionalFinallyFrame the frame that the exceptions of the try block and of the catch
    *     blocks reach; its labels are the entries of the finally-block copies for when the try block
    *     or a catch block throws an exception
-   * @param finallyBlockCFGGenerator generates CFG nodes and edges for the finally block
+   * @param finallyBlockCFGGenerator generates CFG nodes and edges for the finally block, for each
+   *     path except the ones on which an exception reaches the finally block
+   * @param exceptionalFinallyBlockCFGGenerator generates CFG nodes and edges for the finally block,
+   *     for the paths on which an exception reaches the finally block; its argument is the types of
+   *     the exceptions that reach the copy of the finally block and that the copy rethrows
    * @param oldReturnTargetLC the return target label cell of the code that encloses the try
    *     statement. This method assigns it to {@link #returnTargetLC} before it generates any copy
    *     of the finally block, and the copy for a return jumps to its label at the end.
@@ -2969,6 +4076,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       Label finallyLabel,
       TryFinallyFrame exceptionalFinallyFrame,
       Runnable finallyBlockCFGGenerator,
+      Consumer<Set<TypeMirror>> exceptionalFinallyBlockCFGGenerator,
       LabelCell oldReturnTargetLC,
       LabelCell oldBreakTargetLC,
       @Nullable LabelCell oldYieldTargetLC,
@@ -3035,11 +4143,23 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // thrown while a resource is open is caught by a catch block that closes the resource, and
     // another exception, thrown after the resource is closed, propagates out of the method.
     //
+    // Until the budget is used up, two types also get different copies if the predicate
+    // `getCopyDiscriminator()` of `exceptionalFinallyFrame` differs on them, because then the
+    // copies themselves have different edges.  Likewise, two types get different copies if the
+    // predicate of an enclosing finally block that they reach differs on them.  The enclosing frame
+    // gives each type its own label, so it would put the two types in different copies of its own
+    // finally block anyway, but if they shared a copy of this finally block, then the store on the
+    // edges by which the enclosing copies differ, such as the IllegalArgumentException edge of the
+    // synthetic finally block of a try-with-resources statement, would merge in the store of the
+    // other type.
+    //
     // The number of copies grows exponentially with the depth of the nesting of finally blocks in
     // finally blocks.  To bound that growth, once the copies beyond the first copy for each finally
     // block have contributed EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET nodes, the groups that do not
-    // yet have a copy share a single copy, which rethrows each of their exceptions.
+    // yet have a copy share a single copy, which rethrows each of their exceptions -- or two
+    // copies, one for each value of the predicate `getCopyDiscriminator()`, if it differs on them.
     List<RethrowGroup> groups = new ArrayList<>(rethrowGroups(exceptionalFinallyFrame));
+    Predicate<TypeMirror> copyDiscriminator = exceptionalFinallyFrame.getCopyDiscriminator();
 
     for (int i = 0; i < groups.size(); i++) {
       // Making the previous copies, and the copies of finally blocks nested in them, might have
@@ -3047,9 +4167,20 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       if (i < groups.size() - 1
           && extraExceptionalFinallyNodes >= EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET) {
         List<RethrowGroup> remainingGroups = groups.subList(i, groups.size());
-        RethrowGroup sharedGroup = RethrowGroup.merge(remainingGroups);
+        // All the types of a group give the same value of the predicate.
+        List<RethrowGroup> discriminatorFalse = new ArrayList<>();
+        List<RethrowGroup> discriminatorTrue = new ArrayList<>();
+        for (RethrowGroup remainingGroup : remainingGroups) {
+          TypeMirror someType = remainingGroup.types().iterator().next();
+          (copyDiscriminator.test(someType) ? discriminatorTrue : discriminatorFalse)
+              .add(remainingGroup);
+        }
         remainingGroups.clear();
-        groups.add(sharedGroup);
+        for (List<RethrowGroup> toMerge : List.of(discriminatorFalse, discriminatorTrue)) {
+          if (!toMerge.isEmpty()) {
+            groups.add(RethrowGroup.merge(toMerge));
+          }
+        }
       }
       RethrowGroup group = groups.get(i);
       boolean isExtraCopy = i > 0;
@@ -3068,7 +4199,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
                   + TreeUtils.treeUids.get(markerTree),
               env.getTypeUtils()));
 
-      finallyBlockCFGGenerator.run();
+      exceptionalFinallyBlockCFGGenerator.accept(group.types());
 
       NodeWithExceptionsHolder throwing =
           extendWithNodeWithExceptions(
@@ -3183,19 +4314,24 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Returns the types of the exceptions that reach the given frame, grouped by where a
    * finally-block copy rethrows them. Two types are in the same group if and only if {@link
-   * TryStack#possibleLabelsPastFinally} returns the same set of labels for each of them.
+   * TryStack#possibleLabelsPastFinally} returns the same set of labels for each of them, {@link
+   * TryFinallyFrame#getCopyDiscriminator} of {@code frame} returns the same value for each of them,
+   * and {@link TryStack#copyDiscriminatorsPastFinally} returns the same values for each of them.
    *
    * @param frame a frame for a finally block, which the CFG builder has popped from the try stack
    * @return the groups, in a deterministic order; the copy-entry label of each type is its label in
    *     {@code frame}. Empty if no exception reaches {@code frame}.
    */
   private Collection<RethrowGroup> rethrowGroups(TryFinallyFrame frame) {
-    Map<Set<Label>, RethrowGroup> groups = new LinkedHashMap<>();
+    Map<List<Object>, RethrowGroup> groups = new LinkedHashMap<>();
     for (Map.Entry<TypeMirror, Label> entry : frame.getExceptionLabels().entrySet()) {
       TypeMirror type = entry.getKey();
-      groups
-          .computeIfAbsent(tryStack.possibleLabelsPastFinally(type), labels -> new RethrowGroup())
-          .add(type, entry.getValue());
+      List<Object> key =
+          List.of(
+              tryStack.possibleLabelsPastFinally(type),
+              frame.getCopyDiscriminator().test(type),
+              tryStack.copyDiscriminatorsPastFinally(type));
+      groups.computeIfAbsent(key, k -> new RethrowGroup()).add(type, entry.getValue());
     }
     return groups.values();
   }
@@ -3410,7 +4546,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     Node expression = scan(tree.getExpression(), p);
     TypeMirror exception = expression.getType();
     if (exception.getKind() == TypeKind.NULL) {
-      // `throw null` throws a NullPointerException (JLS 14.18).
+      // `throw null` throws a NullPointerException (JLS 14.18).  The null type must not reach
+      // TryCatchFrame.possibleLabels, which requires a declared type or a type variable.
       exception = nullPointerExceptionType;
     }
     ThrowNode throwsNode = new ThrowNode(tree, expression, env.getTypeUtils());
@@ -3529,12 +4666,21 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * Translates a method marked as {@link AssertMethod} into CFG nodes corresponding to an {@code
    * assert} statement.
    *
+   * <p>If {@code tree} is in {@link #invocationsWithNullableReceiver}, then on the path on which
+   * the assertion fails, the call might throw a {@code NullPointerException} instead of invoking
+   * the method. (On the other path, the call's method access throws it.) Like the {@code
+   * AssertionError} on that path, this {@code NullPointerException} is thrown before any argument
+   * that follows the condition is evaluated, though at run time the call evaluates every argument
+   * first. Modeling that would require evaluating the later arguments on both paths, or branching
+   * after them, which would lose the refinement from the condition.
+   *
    * @param tree the method invocation tree for a method marked as {@link AssertMethod}
    * @param assertMethodTuple the assert method tuple for the method
    * @param condition the boolean expression node for the argument that the method tests
    */
   protected void treatMethodAsAssert(
       MethodInvocationTree tree, AssertMethodTuple assertMethodTuple, Node condition) {
+    boolean nullReceiverThrows = invocationsWithNullableReceiver.contains(tree);
 
     // all necessary labels
     Label thenLabel = new Label();
@@ -3545,7 +4691,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     addLabelForNextNode(assertMethodTuple.isAssertFalse ? thenLabel : elseLabel);
     AssertionErrorNode assertNode =
         new AssertionErrorNode(tree, condition, null, assertMethodTuple.exceptionType);
-    extendWithNode(assertNode);
+    extendWithNode(assertNode, nullReceiverThrows);
     NodeWithExceptionsHolder exNode =
         extendWithNodeWithException(
             new ThrowNode(null, assertNode, env.getTypeUtils()), assertMethodTuple.exceptionType);
@@ -3577,16 +4723,18 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     List<? extends ExpressionTree> actualExprs = tree.getArguments();
 
-    // Look up method to invoke and possibly throw NullPointerException
+    // The receiver is evaluated before the arguments.
     Node receiver = getReceiver(methodSelect);
 
     MethodAccessNode target = new MethodAccessNode(methodSelect, method, receiver);
-
-    if (ElementUtils.isStatic(method) || receiver instanceof ThisNode) {
-      // No NullPointerException can be thrown, use normal node
-      extendWithNode(target);
-    } else {
-      extendWithNodeWithException(target, nullPointerExceptionType);
+    boolean nullReceiverThrows = accessMayThrowNullPointerException(method, receiver);
+    // A qualified superclass constructor invocation such as `outer.super(...)` throws the
+    // NullPointerException for a null `outer` before it evaluates the arguments (JLS 8.8.7.1).
+    boolean receiverTestedFirst = TreeUtils.isSuperConstructorCall(tree);
+    if (receiverTestedFirst) {
+      extendWithNode(target, nullReceiverThrows);
+    } else if (nullReceiverThrows) {
+      invocationsWithNullableReceiver.add(tree);
     }
 
     List<Node> arguments;
@@ -3599,7 +4747,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // See also BaseTypeVisitor.visitMethodInvocation and QualifierPolymorphism.annotate.
       arguments = Collections.emptyList();
     } else {
+      // For an AssertMethod, the path on which the assertion fails does not reach `target`, so
+      // treatMethodAsAssert gives that path its own NullPointerException edge for a null receiver.
       arguments = convertCallArguments(tree, method, TreeUtils.typeFromUse(tree), actualExprs);
+    }
+
+    if (!receiverTestedFirst) {
+      // Look up the method to invoke, which tests the receiver for nullness after the arguments
+      // are evaluated.  The NullPointerException for a null receiver is thrown here rather than by
+      // the MethodInvocationNode, so its exceptional store is the one before the call, without any
+      // postcondition of the method, which never ran.
+      extendWithNode(target, nullReceiverThrows);
     }
 
     // TODO: lock the receiver for synchronized methods
@@ -3618,7 +4776,34 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param node an invocation
    */
   private void extendWithMethodInvocationNode(MethodInvocationNode node) {
-    extendWithInvocationNode(node, node.getTarget().getMethod());
+    ExecutableElement method = node.getTarget().getMethod();
+    extendWithInvocationNode(node, method, method.getThrownTypes(), Collections.emptySet());
+  }
+
+  /**
+   * Returns true if the given no-argument call that the CFG inserts terminates execution: that is,
+   * if its method or any other declaration that {@link
+   * ElementUtils#resolveNoArgumentCallDeclarations} returns for it is annotated {@link
+   * TerminatesExecution}. Every method that the call dispatches to at run time overrides each of
+   * those declarations, so it obeys the specification of each of them.
+   *
+   * @param method the method that the invocation invokes
+   * @param receiverTree the receiver of the invocation
+   * @return true if the invocation terminates execution
+   */
+  private boolean implicitCallTerminatesExecution(
+      ExecutableElement method, ExpressionTree receiverTree) {
+    if (annotationProvider.getDeclAnnotation(method, TerminatesExecution.class) != null) {
+      return true;
+    }
+    for (ExecutableElement declaration :
+        ElementUtils.resolveNoArgumentCallDeclarations(
+            TreeUtils.typeOf(receiverTree), method.getSimpleName().toString(), env)) {
+      if (annotationProvider.getDeclAnnotation(declaration, TerminatesExecution.class) != null) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -3628,20 +4813,33 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *
    * @param node a method invocation or object creation
    * @param executable the method or constructor that {@code node} invokes
+   * @param thrownTypes the checked exceptions that the invocation might throw. They might differ
+   *     from the {@code throws} clause of {@code executable}'s declaration, as for a member of a
+   *     parameterized type or a method that the receiver's type inherits from several interfaces.
+   * @param extraExceptionTypes types that label exceptional edges of {@code node}, in addition to
+   *     the types of the exceptions that the invocation might throw
+   * @return the extended node that contains {@code node}
    */
-  private void extendWithInvocationNode(Node node, ExecutableElement executable) {
-    List<? extends TypeMirror> thrownTypes = executable.getThrownTypes();
+  private ExtendedNode extendWithInvocationNode(
+      Node node,
+      ExecutableElement executable,
+      List<? extends TypeMirror> thrownTypes,
+      Set<TypeMirror> extraExceptionTypes) {
     Set<TypeMirror> thrownSet =
-        ArraySet.newArraySetOrLinkedHashSet(thrownTypes.size() + uncheckedExceptionTypes.size());
+        ArraySet.newArraySetOrLinkedHashSet(
+            thrownTypes.size() + uncheckedExceptionTypes.size() + extraExceptionTypes.size());
     // Add exceptions explicitly mentioned in the throws clause.
     thrownSet.addAll(thrownTypes);
     // Add types to account for unchecked exceptions
     thrownSet.addAll(uncheckedExceptionTypes);
+    // Add the extra types that label exceptional edges.
+    thrownSet.addAll(extraExceptionTypes);
 
     ExtendedNode extendedNode = extendWithNodeWithExceptions(node, thrownSet);
     if (annotationProvider.getDeclAnnotation(executable, TerminatesExecution.class) != null) {
       extendedNode.setTerminatesExecution(true);
     }
+    return extendedNode;
   }
 
   @Override
@@ -3654,6 +4852,19 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     Node enclosingExprNode;
     if (enclosingExpr != null) {
       enclosingExprNode = scan(enclosingExpr, p);
+      // A qualified class instance creation, such as `outer.new Inner(x = "ready")`, throws a
+      // NullPointerException if the qualifying expression is null (JLS 15.9.4).  It throws that
+      // exception before it evaluates the arguments, so the edge for it leaves a marker node that
+      // precedes the arguments:  a handler that the edge reaches does not see the effects of the
+      // arguments, such as the assignment to `x`.
+      if (mayBeNull(enclosingExprNode)) {
+        extendWithNodeWithException(
+            new MarkerNode(
+                tree,
+                "null check of the enclosing instance #" + TreeUtils.treeUids.get(tree),
+                env.getTypeUtils()),
+            nullPointerExceptionType);
+      }
     } else if (enclosingType.getKind() == TypeKind.DECLARED) {
       // This is an inner class (instance nested class).
       // As there is no explicit enclosing expression, create a node for the implicit this
@@ -3684,7 +4895,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     Node node =
         new ObjectCreationNode(tree, enclosingExprNode, constructorNode, arguments, classbody);
-    extendWithInvocationNode(node, constructor);
+    extendWithInvocationNode(
+        node, constructor, constructor.getThrownTypes(), Collections.emptySet());
 
     return node;
   }
@@ -3764,12 +4976,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       target.setLValue();
 
       Element element = TreeUtils.elementFromUse(variable);
-      if (ElementUtils.isStatic(element) || receiver instanceof ThisNode) {
-        // No NullPointerException can be thrown, use normal node
-        extendWithNode(target);
-      } else {
-        extendWithNodeWithException(target, nullPointerExceptionType);
-      }
+      extendWithNode(target, accessMayThrowNullPointerException(element, receiver));
 
       // add assignment node
       assignmentNode = new AssignmentNode(tree, target, expression);
@@ -4551,7 +5758,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     Node array = scan(tree.getExpression(), p);
     Node index = unaryNumericPromotion(scan(tree.getIndex(), p));
     Node arrayAccess = new ArrayAccessNode(tree, array, index);
-    extendWithNodeWithExceptions(arrayAccess, arrayAccessExceptionTypes);
+    extendWithNodeWithExceptions(
+        arrayAccess,
+        mayBeNull(array)
+            ? arrayAccessExceptionTypes
+            : Collections.singleton(arrayIndexOutOfBoundsExceptionType));
     return arrayAccess;
   }
 
@@ -4577,14 +5788,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     Node node = new FieldAccessNode(tree, expr);
 
     Element element = TreeUtils.elementFromUse(tree);
-    if (ElementUtils.isStatic(element)
-        || expr instanceof ImplicitThisNode
-        || expr instanceof ExplicitThisNode) {
-      // No NullPointerException can be thrown, use normal node
-      extendWithNode(node);
-    } else {
-      extendWithNodeWithException(node, nullPointerExceptionType);
-    }
+    extendWithNode(node, accessMayThrowNullPointerException(element, expr));
 
     return node;
   }
@@ -4592,12 +5796,21 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   @Override
   public Node visitMemberReference(MemberReferenceTree tree, Void p) {
     Tree enclosingExpr = tree.getQualifierExpression();
+    Node qualifier = null;
     if (enclosingExpr != null) {
-      scan(enclosingExpr, p);
+      qualifier = scan(enclosingExpr, p);
     }
 
+    // Creating a bound method reference, such as `expr::method`, throws a NullPointerException if
+    // the qualifier is null (JLS 15.13.3).  Other kinds of member reference have a type or `super`
+    // as their qualifier.  On normal completion, the result is never null.
+    boolean mayThrowNullPointerException =
+        qualifier != null
+            && MemberReferenceKind.getMemberReferenceKind(tree) == MemberReferenceKind.BOUND
+            && mayBeNull(qualifier);
+
     Node node = new FunctionalInterfaceNode(tree);
-    extendWithNode(node);
+    extendWithNode(node, mayThrowNullPointerException);
 
     return node;
   }

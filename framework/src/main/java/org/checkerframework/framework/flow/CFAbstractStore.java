@@ -289,6 +289,30 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   }
 
   /**
+   * Returns true if the method call {@code methodInvocationNode} might change the abstract value of
+   * {@code expr}, ignoring whether {@link GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}
+   * is set. If that field is set, then {@link #updateForMethodCall} discards the refinement of
+   * {@code expr} exactly when this method returns true.
+   *
+   * @param methodInvocationNode a method call
+   * @param expr an expression
+   * @return true if the method call might change the abstract value of {@code expr}
+   */
+  public boolean isSideEffectedByMethodCall(
+      MethodInvocationNode methodInvocationNode, JavaExpression expr) {
+    ExecutableElement method = methodInvocationNode.getTarget().getMethod();
+    if (analysis.atypeFactory.isSideEffectFree(method)) {
+      return false;
+    }
+    JavaExpression unrefinableReceiverJe =
+        analysis.atypeFactory.hasDoesNotUnrefineReceiver(method)
+            ? JavaExpression.fromNode(methodInvocationNode.getTarget().getReceiver())
+            : null;
+    return isSideEffected(
+        expr, unrefinableReceiverJe, analysis.getSideEffectsOnlyExpressions(methodInvocationNode));
+  }
+
+  /**
    * Returns true if a method call might change the abstract value of the given expression, so its
    * refinement should be discarded.
    *
@@ -349,7 +373,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * {@code x} can change {@code x.f}.
    *
    * <p>It is also the case when {@code expr} contains a method call through which {@code
-   * seOnlyExpr} is reached; see {@link #callMayChangeValue}.
+   * seOnlyExpr} is reached; see {@code callMayChangeValue}.
    *
    * <p>This method is unsound for two array accesses that might denote the same element without
    * containing one another. It returns false for {@code a[i]} and {@code a[0]}, so the refinement
@@ -358,17 +382,17 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * same, unless the two index expressions are known to differ.
    *
    * <p>It is also the case when {@code seOnlyExpr} is a field access and {@code expr} contains an
-   * access of the same field on a receiver that might be the same object; see {@link
-   * #containsAliasedFieldAccess}. For example, after a call {@code s.m()} to a method that is
+   * access of the same field on a receiver that might be the same object; see {@code
+   * containsAliasedFieldAccess}. For example, after a call {@code s.m()} to a method that is
    * annotated as {@code @SideEffectsOnly("this.f")} or {@code @SideEffectsOnly("super.f")}, the
    * side-effected expression is {@code s.f}, and the refinement of {@code this.f} is discarded
    * because {@code s} might be {@code this}.
    *
-   * @param expr an expression whose value is stored in this store
+   * @param expr an expression whose value is stored in a store
    * @param seOnlyExpr an expression that might be modified
    * @return true if modifying {@code seOnlyExpr} might change the value of {@code expr}
    */
-  private boolean mayChangeValue(JavaExpression expr, JavaExpression seOnlyExpr) {
+  public boolean mayChangeValue(JavaExpression expr, JavaExpression seOnlyExpr) {
     return expr.containsSyntacticEqualJavaExpression(seOnlyExpr)
         || containsAliasedFieldAccess(expr, seOnlyExpr)
         || callMayChangeValue(expr, seOnlyExpr);
