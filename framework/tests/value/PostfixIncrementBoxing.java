@@ -1,7 +1,8 @@
 import org.checkerframework.common.value.qual.IntVal;
 
 // Boxing the result of a postfix increment or decrement follows the increment or decrement, so an
-// Error thrown by the boxing leaves the variable incremented or decremented.  The boxed value is the
+// Error thrown by the boxing leaves the variable incremented or decremented.  The boxed value is
+// the
 // value before the increment or decrement.
 public class PostfixIncrementBoxing {
   void boxedInVariableInitializer() {

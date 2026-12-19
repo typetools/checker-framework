@@ -2521,9 +2521,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns true if the given return statement can return {@code result}. Returns false only if
-   * the returned value certainly does not equal {@code result}, as for a boolean literal or {@code
-   * (b ^ true) & false}, possibly boxed, as in a method that returns {@code Boolean}. For such an
+   * Returns true if the given return statement can return {@code result}. Returns false only if the
+   * returned value certainly does not equal {@code result}, as for a boolean literal or {@code (b ^
+   * true) & false}, possibly boxed, as in a method that returns {@code Boolean}. For such an
    * impossible outcome, the store at the return statement is an arbitrary placeholder, so a
    * conditional postcondition for {@code result} need not hold there.
    *
