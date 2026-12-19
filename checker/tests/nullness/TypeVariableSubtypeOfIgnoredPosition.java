@@ -107,6 +107,85 @@ public class TypeVariableSubtypeOfIgnoredPosition {
     takeIHolder2(nonNullU, nble, h);
   }
 
+  interface NullableNonNullIHolder2<U extends @Nullable Object>
+      extends IHolder2<@Nullable U, @NonNull String> {}
+
+  interface NonNullNullableIHolder2<U extends @Nullable Object>
+      extends IHolder2<@NonNull U, @Nullable String> {}
+
+  // Only the second component, NonNullNullableIHolder2<U>, agrees with the type argument
+  // @Nullable String, but it would make B @NonNull U, which conflicts with the lower bound
+  // @Nullable U of B, from `nble`.  So inference views H through the first component, which makes
+  // B @Nullable U.  The type hierarchy accepts H as a subtype of IHolder2<@Nullable U, @Nullable
+  // String> because IHolder2 is an interface, so it compares only primary annotations.
+  static <
+          U extends @Nullable Object,
+          H extends NullableNonNullIHolder2<U> & NonNullNullableIHolder2<U>>
+      void testIntersectionAgreeingComponentInconsistent(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takeIHolder2(nonNullU, nble, h);
+  }
+
+  static <
+          U extends @Nullable Object,
+          H extends NonNullNullableIHolder2<U> & NullableNonNullIHolder2<U>>
+      void testIntersectionAgreeingComponentInconsistentReversed(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takeIHolder2(nonNullU, nble, h);
+  }
+
+  interface Pair<P1 extends @Nullable Object, P2 extends @Nullable Object> {}
+
+  interface NonNullPairIHolder2<U extends @Nullable Object>
+      extends IHolder2<Pair<@NonNull U, @NonNull String>, @NonNull String> {}
+
+  interface NullablePairIHolder2<U extends @Nullable Object>
+      extends IHolder2<Pair<@Nullable U, @Nullable String>, @NonNull String> {}
+
+  static <B extends @Nullable Object> void takePairIHolder2(
+      Box<@NonNull B> b, B other, IHolder2<Pair<B, @Nullable String>, @NonNull String> h) {}
+
+  // The first type argument of IHolder2<Pair<B, @Nullable String>, @NonNull String> contains the
+  // inference variable B, but its type argument @Nullable String is fixed.  Only the second
+  // component, NullablePairIHolder2<U>, agrees with that fixed type argument, so inference views H
+  // through it, which makes B @Nullable U.
+  static <U extends @Nullable Object, H extends NonNullPairIHolder2<U> & NullablePairIHolder2<U>>
+      void testIntersectionAgreeingNestedArgument(Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takePairIHolder2(nonNullU, nble, h);
+  }
+
+  static <U extends @Nullable Object, H extends NullablePairIHolder2<U> & NonNullPairIHolder2<U>>
+      void testIntersectionAgreeingNestedArgumentReversed(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takePairIHolder2(nonNullU, nble, h);
+  }
+
+  static <B extends @Nullable Object> void takeIHolder2First(
+      IHolder2<B, @Nullable String> h, Box<@NonNull B> b, B other) {}
+
+  static <B extends @Nullable Object> void takeIHolder2AndB(IHolder2<B, @Nullable String> h, B b) {}
+
+  // As above, but the intersection-typed argument comes before the argument that gives B the lower
+  // bound @Nullable U, so inference reduces H <: IHolder2<B, @Nullable String> before B has that
+  // lower bound.  Inference must still view H through the first component.
+  static <
+          U extends @Nullable Object,
+          H extends NullableNonNullIHolder2<U> & NonNullNullableIHolder2<U>>
+      void testIntersectionAgreeingComponentInconsistentFirst(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takeIHolder2First(h, nonNullU, nble);
+    takeIHolder2AndB(h, nble);
+  }
+
+  static <
+          U extends @Nullable Object,
+          H extends NonNullNullableIHolder2<U> & NullableNonNullIHolder2<U>>
+      void testIntersectionAgreeingComponentInconsistentFirstReversed(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takeIHolder2First(h, nonNullU, nble);
+    takeIHolder2AndB(h, nble);
+  }
+
   // Both components of the upper bound of H are subtypes of IHolder2, with different type
   // arguments.  Inference accepts H as a subtype of IHolder2<B, @Nullable String>.  Because
   // IHolder2
