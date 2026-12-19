@@ -471,6 +471,20 @@ public class QualifierDefaults {
   }
 
   /**
+   * Returns true if the variable declared by {@code vtree} has a {@code @DefaultQualifier} or
+   * {@code @DefaultQualifier.List} annotation.
+   *
+   * @param vtree a variable declaration
+   * @return true if the variable has a {@code @DefaultQualifier} or {@code @DefaultQualifier.List}
+   *     annotation
+   */
+  private boolean hasDefaultQualifierAnnotation(VariableTree vtree) {
+    Element elt = TreeUtils.elementFromDeclaration(vtree);
+    return atypeFactory.getDeclAnnotation(elt, DefaultQualifier.class) != null
+        || atypeFactory.getDeclAnnotation(elt, DefaultQualifier.List.class) != null;
+  }
+
+  /**
    * Determines the nearest enclosing element for a tree by climbing the tree toward the root and
    * obtaining the element for the first declaration (variable, method, or class) that encloses the
    * tree. Initializers of local variables are handled in a special way: within an initializer we
@@ -504,14 +518,8 @@ public class QualifierDefaults {
           ExpressionTree vtreeInit = vtree.getInitializer();
           @SuppressWarnings("interning:not.interned") // check cached value
           boolean sameAsPrev = (vtreeInit != null && prev == vtreeInit);
-          if (sameAsPrev) {
-            Element elt = TreeUtils.elementFromDeclaration((VariableTree) t);
-            AnnotationMirror d = atypeFactory.getDeclAnnotation(elt, DefaultQualifier.class);
-            AnnotationMirror ds = atypeFactory.getDeclAnnotation(elt, DefaultQualifier.List.class);
-
-            if (d == null && ds == null) {
-              break;
-            }
+          if (sameAsPrev && !hasDefaultQualifierAnnotation(vtree)) {
+            break;
           }
           if (prev != null && prev instanceof ModifiersTree) {
             // Annotations are modifiers. We do not want to apply the local variable
