@@ -71,10 +71,14 @@ method returns no qualifier for one of them, that one has the more specific of
 the unadapted qualifiers of the type factory's value and of the store's value.
 Second, it adapts the converted value; in a hierarchy for which the adaptation
 method returns no qualifier for it, the result has the qualifier from the first
-stage, not the qualifier of the converted value.  For example, if the
-adaptation method maps the type factory's qualifier `@B` to top and returns no
-qualifier for the converted value, then the result is top (or the adapted
-qualifier of the store's value, if it is more specific), not `@B`.  For a
+stage, not the qualifier of the converted value.  For example, suppose that
+the adaptation method maps the type factory's qualifier `@B` to top and returns
+no qualifier for the converted value.  If the adaptation method returns a
+qualifier for the store's value, then the result is top (or the adapted
+qualifier of the store's value, if it is more specific), not `@B`.  If the
+adaptation method returns no qualifier for the store's value, then the store's
+value has the more specific of `@B` and the store's unadapted qualifier, so
+the result is `@B` even if the store's value is top.  For a
 conversion other than of an enhanced for loop's element, the type factory's
 value is the declared return type of the conversion method, such as
 `Integer.valueOf()`.  For the conversion of an enhanced for loop's element, the
