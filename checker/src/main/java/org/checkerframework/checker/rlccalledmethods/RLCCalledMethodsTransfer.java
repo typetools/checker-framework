@@ -98,6 +98,22 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
   }
 
   /**
+   * {@inheritDoc}
+   *
+   * <p>Returns false if {@code node} is a temporary variable, because no source code can assign to
+   * a temporary variable. Returning early also avoids computing the {@code TreePath} of the
+   * temporary variable's tree, which is not in the source; searching for that path would scan the
+   * whole compilation unit.
+   */
+  @Override
+  protected boolean mightHaveBeenReassigned(Node node, JavaExpression target, int invocationIndex) {
+    if (rlTypeFactory.isTempVar(node)) {
+      return false;
+    }
+    return super.mightHaveBeenReassigned(node, target, invocationIndex);
+  }
+
+  /**
    * Clears the called-methods stores, including the exceptional stores, of all information about
    * the target if an @CreatesMustCallFor method is invoked and the type factory can create
    * obligations. Otherwise, does nothing.
