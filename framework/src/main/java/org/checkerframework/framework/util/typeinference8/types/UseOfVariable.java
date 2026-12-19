@@ -184,15 +184,27 @@ public class UseOfVariable extends AbstractType {
 
   /**
    * Adds a qualifier bound for the variable that this is a use of, if this use does not have a
-   * primary annotation.
+   * primary annotation and does not ignore annotations. A use that ignores annotations relates only
+   * Java types, so no qualifier bound is added.
    *
    * @param kind the kind of bound
    * @param annotations the qualifiers to add
    */
   public void addQualifierBound(BoundKind kind, Set<? extends AbstractQualifier> annotations) {
-    if (!hasPrimaryAnno) {
+    if (hasVariableQualifiers()) {
       variable.getBounds().addQualifierBound(kind, annotations);
     }
+  }
+
+  /**
+   * Returns true if this use's primary annotations are those of the variable that this is a use of:
+   * that is, if this use has no primary annotation and does not ignore annotations. Only then does
+   * a qualifier bound on this use constrain the variable.
+   *
+   * @return true if this use's primary annotations are those of its variable
+   */
+  boolean hasVariableQualifiers() {
+    return !hasPrimaryAnno && !ignoreAnnotations;
   }
 
   /**
@@ -212,18 +224,41 @@ public class UseOfVariable extends AbstractType {
   }
 
   /**
-   * Adds a bound for the variable that this is a use of. If this use has a primary annotation, then
-   * the bound added is a copy of {@code bound} that ignores its primary annotations; a lower
-   * bound's primary annotations are bottom and an upper bound's are top, and an {@code EQUAL} bound
-   * that is not a type variable is added as both an upper and a lower bound instead.
+   * Adds a bound for the variable that this is a use of. If this use has a primary annotation, or
+   * ignores annotations, then the bound added is a copy of {@code bound} that ignores its primary
+   * annotations; a lower bound's primary annotations are bottom and an upper bound's are top. If
+   * this use has a primary annotation, then an {@code EQUAL} bound that is not a type variable is
+   * added as both an upper and a lower bound instead; otherwise, such a bound's primary annotations
+   * are bottom.
    *
    * @param parent the constraint whose reduction created this bound
    * @param kind the kind of bound
    * @param bound the type of the bound
    */
   public void addBound(Constraint parent, BoundKind kind, AbstractType bound) {
-    if (!hasPrimaryAnno) {
+    if (hasVariableQualifiers()) {
       variable.getBounds().addBound(parent, kind, bound);
+    } else if (!hasPrimaryAnno) {
+      // This use ignores annotations: it is, for example, the lower bound `U` of a variable `T`
+      // that comes from the formula `U <: @Nullable T`.  Its relation to `bound` is a relation of
+      // Java types only, so the bound ignores its primary annotations.  As in the next case, a
+      // lower or upper bound gets bottom or top primary annotations, so that it does not narrow the
+      // variable's instantiation.  An EQUAL bound gives only the variable's Java type; see
+      // AbstractType#ignoreAnnotations.  Its root annotations are nonetheless used: the bound can
+      // become the variable's instantiation, and Resolution#resolveIgnoredAnnotations lubs it as
+      // a lower bound (see VariableBounds#findProperLowerAndIgnoringEqualBounds).  So it gets
+      // bottom root annotations too, as a lower bound does, unless it is a type variable, whose
+      // annotations are not a single qualifier; the next case keeps such a bound unchanged too.
+      AbstractType boundCopy = copyIgnoringPrimaryAnnotations(bound);
+      QualifierHierarchy qh = context.typeFactory.getQualifierHierarchy();
+      AnnotatedTypeMirror boundCopyATM = boundCopy.getAnnotatedType();
+      if (kind == BoundKind.LOWER
+          || (kind == BoundKind.EQUAL && boundCopyATM.getKind() != TypeKind.TYPEVAR)) {
+        boundCopyATM.replaceAnnotations(qh.getBottomAnnotations());
+      } else if (kind == BoundKind.UPPER) {
+        boundCopyATM.replaceAnnotations(qh.getTopAnnotations());
+      }
+      variable.getBounds().addBound(parent, kind, boundCopy);
     } else {
       // If the use has a primary annotation, then mark the bound so that the annotations will be
       // ignored. Also, set to bottom or top, unless the bound is a type variable. This way if all

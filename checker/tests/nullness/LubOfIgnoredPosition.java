@@ -56,13 +56,64 @@ public class LubOfIgnoredPosition {
     // Both inputs have an ignored position at the component type.
     pick2(arrOf(nonNullU, nn), arrOf(nonNullU, nn))[0].toString();
     // TODO: This should be a dereference.of.nullable error.  The least upper bound keeps the origin
-    // of only the first input, so applying instantiations to it gives the component type the
-    // instantiation of only the first input's B, which is @NonNull U.  See the TODO in
-    // InferenceFactory#withOriginOf.
+    // of only one input, so applying instantiations to it gives the component type the
+    // instantiation of only that input's B, which is @NonNull U.  See the TODO in
+    // InferenceFactory#withOriginOfEither.
     // :: error: (argument)
     pick2(arrOf(nonNullU, nn), arrOf(nonNullU, nble))[0].toString();
     // :: error: (dereference.of.nullable)
     pick2(arrOf(nonNullU, nble), arrOf(nonNullU, nn))[0].toString();
+  }
+
+  static class Parent<T extends @Nullable Object> {
+    T get() {
+      throw new RuntimeException();
+    }
+  }
+
+  static class Child<T extends @Nullable Object> extends Parent<T> {}
+
+  static <B extends @Nullable Object> Child<B>[] childArrOfN(Box<@Nullable B> b, B other) {
+    throw new RuntimeException();
+  }
+
+  static <B extends @Nullable Object> Child<? extends B>[] wildcardChildArrOfN(
+      Box<@Nullable B> b, B other) {
+    throw new RuntimeException();
+  }
+
+  // The component types of the arrays are of different classes, so the type argument of Child, an
+  // ignored position, corresponds to that of Parent only when Child is viewed as Parent.  The
+  // ignored position has the annotation @Nullable, and the real one is @NonNull.
+  static <U extends @Nullable Object> void testArrayComponentSupertype(
+      Box<@Nullable U> nullableU,
+      @NonNull U nn,
+      Parent<@NonNull U>[] nonNullParentArr,
+      Parent<? extends @NonNull U>[] wildcardNonNullParentArr) {
+    Parent<@NonNull U>[] r1 = pick2(childArrOfN(nullableU, nn), nonNullParentArr);
+    Parent<@NonNull U>[] r2 = pick2(nonNullParentArr, childArrOfN(nullableU, nn));
+    pick2(wildcardChildArrOfN(nullableU, nn), wildcardNonNullParentArr)[0].get().toString();
+    pick2(wildcardNonNullParentArr, wildcardChildArrOfN(nullableU, nn))[0].get().toString();
+  }
+
+  static <B extends @Nullable Object> Parent<B>[] parentArrOfN(Box<@Nullable B> b, B other) {
+    throw new RuntimeException();
+  }
+
+  // As in testArrayComponentSupertype, but the input with the ignored position is the one whose
+  // component type is the supertype.  The real annotation @NonNull of the Child type argument must
+  // be kept in the least upper bound, rather than being treated as ignored.
+  static <U extends @Nullable Object> void testArrayComponentSubtypeHasRealAnnotation(
+      Box<@Nullable U> nullableU,
+      @NonNull U nn,
+      Child<@NonNull U>[] nonNullChildArr,
+      Parent<@NonNull U>[] nonNullParentArr) {
+    pick2(parentArrOfN(nullableU, nn), nonNullChildArr)[0].get().toString();
+    pick2(nonNullChildArr, parentArrOfN(nullableU, nn))[0].get().toString();
+    pick3(parentArrOfN(nullableU, nn), nonNullChildArr, nonNullParentArr)[0].get().toString();
+    pick3(nonNullChildArr, parentArrOfN(nullableU, nn), nonNullParentArr)[0].get().toString();
+    Parent<@NonNull U>[] r1 = pick2(parentArrOfN(nullableU, nn), nonNullChildArr);
+    Parent<@NonNull U>[] r2 = pick2(nonNullChildArr, parentArrOfN(nullableU, nn));
   }
 
   // The least upper bound of three types does not depend on their order.
