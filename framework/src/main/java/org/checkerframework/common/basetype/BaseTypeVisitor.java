@@ -2787,7 +2787,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         for (AnnotatedTypeMirror alternative :
             ((AnnotatedUnionType) iterableType).getAlternatives()) {
           AnnotatedTypeMirror alternativeElementType =
-              atypeFactory.getIterableElementType(tree.getExpression(), alternative);
+              atypeFactory.getIterableElementTypeOfAlternative(tree.getExpression(), alternative);
           if (!commonAssignmentCheck(
               var, alternativeElementType, tree.getExpression(), "enhancedfor")) {
             break;
