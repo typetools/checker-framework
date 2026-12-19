@@ -940,6 +940,10 @@ public class MustCallConsistencyAnalyzer {
       }
       if (!isQualifiedOuterThis) {
         target = target.atMethodInvocation(node);
+        if (target instanceof Unknown) {
+          // The call to getCreatesMustCallForExpressionsAtInvocation above issues an error.
+          continue;
+        }
       }
       // ThisReference#equals ignores the type, so compare with areSame.
       boolean isDuplicate = false;
@@ -2480,7 +2484,8 @@ public class MustCallConsistencyAnalyzer {
    * Returns the class whose {@code this} the given receiver denotes, or null if the receiver is not
    * a {@code this} or {@code super}, qualified or not. An unqualified {@code super} denotes the
    * innermost enclosing object; an implicit {@code this} can denote an enclosing object, and its
-   * type says which.
+   * type says which. A cast does not change the object that its operand denotes, so {@code ((C)
+   * this)} denotes the object that {@code this} denotes.
    *
    * @param receiver the receiver of a field access
    * @param path the path to the field access
@@ -2488,6 +2493,7 @@ public class MustCallConsistencyAnalyzer {
    *     not a {@code this} or {@code super}
    */
   private static @Nullable TypeElement thisClassOfReceiver(Node receiver, TreePath path) {
+    receiver = NodeUtils.removeCasts(receiver);
     if (receiver instanceof SuperNode) {
       return innermostEnclosingClass(path);
     }
