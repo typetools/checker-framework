@@ -539,6 +539,7 @@ public class Issue8170 {
 
   // A type in the initializer of a variable that has a @DefaultQualifier annotation receives the
   // defaults of the variable's scope.
+  @SuppressWarnings("unchecked")
   void inheritedInnerDefaultQualifierOnVariable(Object o) {
     @DefaultQualifier(Nullable.class)
     // :: error: [dereference.of.nullable]
