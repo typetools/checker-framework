@@ -592,6 +592,22 @@ to add an additional exception to the set of ignored exceptions, use one of thes
   -AresourceLeakIgnoredExceptions="default,=package.MyCustomException"
 \end{verbatim}
 
+\noindent
+The default set of ignored exceptions (when the option is not supplied, or
+when its value contains \<default>) has one more effect, which an explicit
+list of the same exception types does not have.  When a try-with-resources
+statement is propagating an exception and the implicit \<close()> call
+throws, the statement calls \<addSuppressed()> on the propagating exception.
+That call throws an \<IllegalArgumentException> if \<close()> threw the very
+exception that is propagating.  The default set ignores that possibility, as
+run-time misbehavior.  With an explicit list that omits \<default>, the
+Resource Leak Checker follows the \<IllegalArgumentException> from
+\<addSuppressed()> unless the list ignores that exception type, so it might
+report a resource that remains open on that path.  However, the Resource
+Leak Checker does not follow that path if the list ignores every exception
+type that the \<close()> call might throw (including \<RuntimeException> and
+\<Error>), because then it never reaches the call to \<addSuppressed()>.
+
 
 \sectionAndLabel{Closing a resource only if an operation fails}{resource-leak-success-flag}
 

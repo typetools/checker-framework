@@ -1,6 +1,7 @@
 package javaexpression;
 
 import java.util.ArrayList;
+import java.util.List;
 import org.checkerframework.framework.testchecker.javaexpression.qual.FlowExp;
 
 public class TypeVariableBoxedBound<T extends Integer, B extends Boolean> {
@@ -35,6 +36,12 @@ public class TypeVariableBoxedBound<T extends Integer, B extends Boolean> {
       U u, V v, ArrayList<String> a, Runnable r, @FlowExp("#1==#2") String s) {
     @FlowExp("u==v") String q = s;
     @FlowExp("a == r") Object o = null;
+  }
+
+  // Each call's return type is a distinct captured type variable, and neither is a subtype of the
+  // other, but a cast can convert one to the other.
+  void referenceEqualityCaptured(List<?> list) {
+    @FlowExp("list.get(0) == list.get(0)") Object o = null;
   }
 
   void shiftChar(Character c, long d, @FlowExp("#1<<#2") String s) {

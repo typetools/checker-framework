@@ -93,4 +93,30 @@ public class TypeVarUnboxing {
   <T extends Byte> void incompleteIntRange(@IntRange(from = 0) T t) {
     @IntRange(from = 0, to = 127) byte result = t;
   }
+
+  <T extends @IntVal(3) Integer> void enhancedForWideningTypeVar(
+      T[] array, java.util.List<T> list) {
+    for (long x : array) {
+      @IntVal(3) long y = x;
+    }
+    for (long x : list) {
+      @IntVal(3) long y = x;
+      // :: error: [assignment]
+      @IntVal(4) long z = x;
+    }
+  }
+
+  <U extends @IntVal(1) Integer> void enhancedForWildcardBoundedByTypeVar(
+      java.util.List<? extends U> list, java.util.Map<String, ? extends U> map) {
+    for (int x : list) {
+      @IntVal(1) int y = x;
+      // :: error: [assignment]
+      @IntVal(2) int z = x;
+    }
+    for (int x : map.values()) {
+      @IntVal(1) int y = x;
+      // :: error: [assignment]
+      @IntVal(2) int z = x;
+    }
+  }
 }
