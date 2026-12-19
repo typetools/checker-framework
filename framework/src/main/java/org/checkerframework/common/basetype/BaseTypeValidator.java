@@ -8,6 +8,7 @@ import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.IntersectionTypeTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.Tree;
@@ -644,11 +645,12 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    * Returns the parameterized type tree or member select tree that {@code tree} contains as its
    * declared type, or null if there is none. This method looks through a variable declaration to
    * its type, a method declaration to its return type, a type cast to its type, an annotated type
-   * to its underlying type, an array type to its component type, and an unqualified class instance
-   * creation to the type that it instantiates. For example, for the variable declaration {@code
-   * List<String> @Nullable [] a}, this method returns {@code List<String>}; for the type cast
-   * {@code (Outer<String>.Inner) o} and for {@code new Outer<String>.Inner()}, it returns {@code
-   * Outer<String>.Inner}.
+   * to its underlying type, an array type to its component type, an unqualified class instance
+   * creation to the type that it instantiates, and an array creation to its element type. For
+   * example, for the variable declaration {@code List<String> @Nullable [] a}, this method returns
+   * {@code List<String>}; for the type cast {@code (Outer<String>.Inner) o} and for {@code new
+   * Outer<String>.Inner()}, it returns {@code Outer<String>.Inner}; and for the array creation
+   * {@code new Outer<?>.Inner[0]}, it returns {@code Outer<?>.Inner}.
    *
    * @param tree a tree
    * @return the parameterized type tree or member select tree within {@code tree}, or null if there
@@ -673,8 +675,13 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
           // In `outer.new Inner()`, the receiver `outer` is an expression, not a written type.
           && newClassTree.getEnclosingExpression() == null) {
         typeTree = newClassTree.getIdentifier();
+      } else if (typeTree instanceof NewArrayTree newArrayTree) {
+        // The element type is null for an array initializer that does not write a type, as is
+        // `{a, b}` in `Object[] arr = {a, b};`.
+        typeTree = newArrayTree.getType();
       } else {
-        // `typeTree` is null, as for the return type of a constructor, or some other tree.
+        // `typeTree` is null, as for the return type of a constructor or for an array initializer
+        // that does not write a type, or `typeTree` is some other tree.
         return null;
       }
     }
@@ -1096,8 +1103,57 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
     visitedNodes.put(type, defaultResult);
     scan(type.getExtendsBound(), isSuper ? tree : boundTree);
     scan(type.getSuperBound(), isSuper ? boundTree : tree);
+    scanEnclosingTypeOfBound(explicitBound, boundTree);
     visitedNodes.put(type, defaultResult);
     return null;
+  }
+
+  /**
+   * Issues an error for each defect in the enclosing type of {@code bound}, the explicit bound of a
+   * wildcard, if {@code boundTree} is a parameterized type tree. For example, for the wildcard
+   * {@code ? extends @Tainted Outer<String>.Inner<Integer>}, this method validates {@code @Tainted
+   * Outer<String>}. When {@link #visitDeclared} scans a declared type with the parameterized type
+   * tree that writes it, it scans only the type arguments, not the enclosing type.
+   *
+   * @param bound the explicit bound of a wildcard
+   * @param boundTree the tree that writes {@code bound}
+   */
+  private void scanEnclosingTypeOfBound(AnnotatedTypeMirror bound, Tree boundTree) {
+    if (!(bound instanceof AnnotatedDeclaredType declaredBound)) {
+      return;
+    }
+    AnnotatedDeclaredType enclosingType = declaredBound.getEnclosingType();
+    if (enclosingType == null) {
+      return;
+    }
+    Tree typeTree = boundTree;
+    if (typeTree instanceof AnnotatedTypeTree annotatedTypeTree) {
+      typeTree = annotatedTypeTree.getUnderlyingType();
+    }
+    if (!(typeTree instanceof ParameterizedTypeTree parameterizedTypeTree)) {
+      // `visitDeclared` scans the enclosing type of a bound that some other tree writes, as is the
+      // member select `Outer<String>.Inner`.
+      return;
+    }
+    // Report each error at the tree that writes the enclosing type, if there is one.
+    Tree enclosingTypeTree = boundTree;
+    Tree clazz = parameterizedTypeTree.getType();
+    if (clazz instanceof AnnotatedTypeTree annotatedTypeTree) {
+      clazz = annotatedTypeTree.getUnderlyingType();
+    }
+    if (clazz instanceof MemberSelectTree memberSelectTree) {
+      ExpressionTree prefixTree = memberSelectTree.getExpression();
+      TypeMirror prefixType = TreeUtils.typeOf(prefixTree);
+      // The prefix might be a package, or a subclass of the enclosing type that inherits the
+      // member type.
+      if (prefixType != null
+          && prefixType.getKind() == TypeKind.DECLARED
+          && TypesUtils.isErasedSameType(
+              prefixType, enclosingType.getUnderlyingType(), atypeFactory.types)) {
+        enclosingTypeTree = prefixTree;
+      }
+    }
+    scan(enclosingType, enclosingTypeTree);
   }
 
   /**
