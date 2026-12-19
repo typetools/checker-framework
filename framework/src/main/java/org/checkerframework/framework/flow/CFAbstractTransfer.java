@@ -1543,6 +1543,10 @@ public abstract class CFAbstractTransfer<
     WrittenLocations locationsWrittenUntilComparison = null;
     // The writes that `node` itself performs, if it is not an assignment.
     WrittenLocations ownWrites = new WrittenLocations();
+    // The call that is the innermost receiver of `node`, if `node` is a chain of field accesses
+    // such as `holder().item`, and the writes that the call itself performs.
+    ReceiverCall receiverCall = null;
+    WrittenLocations receiverCallWrites = new WrittenLocations();
     List<Node> result = new ArrayList<>(candidates.size());
     for (Node candidate : candidates) {
       JavaExpression expr = JavaExpression.fromNode(candidate);
@@ -1561,10 +1565,16 @@ public abstract class CFAbstractTransfer<
               && tree != null
               && !(expr instanceof FieldAccess fa && fa.isStatic())) {
             MethodInvocationTree staticCall = staticMethodInvocation(expr, tree);
+            receiverCall = staticCall == null ? receiverCallOfFieldAccesses(expr, tree) : null;
             if (staticCall != null) {
               for (ExpressionTree argument : staticCall.getArguments()) {
                 locationsWrittenUntilComparison.scan(argument, null);
               }
+            } else if (receiverCall != null) {
+              // The field accesses perform no writes.  The writes of the call itself are checked
+              // separately below.
+              receiverCall.tree().accept(locationsWrittenUntilComparison, null);
+              receiverCallWrites.addOwnWrites(receiverCall.tree());
             } else {
               tree.accept(locationsWrittenUntilComparison, null);
             }
@@ -1581,6 +1591,11 @@ public abstract class CFAbstractTransfer<
         // call, the writes do not otherwise matter: a deterministic method returns the same value
         // when it is called again on the same receiver and arguments.
         if (ownWrites.operandMayChange(expr)) {
+          continue;
+        }
+        // Likewise for the writes of the call in `holder().item` (see
+        // `receiverCallOfFieldAccesses`).
+        if (receiverCall != null && receiverCallWrites.operandMayChange(receiverCall.call())) {
           continue;
         }
       }
@@ -1669,6 +1684,59 @@ public abstract class CFAbstractTransfer<
         // method.
         && mc.getElement().equals(TreeUtils.elementFromUse(methodInvocationTree))) {
       return methodInvocationTree;
+    }
+    return null;
+  }
+
+  /**
+   * A call to a method that is not static and that is the innermost receiver of a chain of
+   * accesses of non-static fields, as {@code holder()} is in {@code holder().inner.item}.
+   *
+   * @param call the expression for the method call
+   * @param tree the tree for the method call
+   */
+  private record ReceiverCall(MethodCall call, MethodInvocationTree tree) {}
+
+  /**
+   * Returns the call that is the innermost receiver of the given expression, if the expression is
+   * a chain of accesses of non-static fields whose innermost receiver is a call to a method that is
+   * not static, as {@code holder().inner.item} is. Otherwise returns null.
+   *
+   * <p>The writes that such a call itself performs precede the reads of the fields, so the values
+   * that the reads yield, and that a comparison tests, reflect them. A later evaluation of the
+   * chain evaluates the call again, and the store accounts for the writes of that evaluation. So
+   * the writes of the call matter only if they might change its receiver or an argument, which a
+   * later evaluation reads again: as for any refinement of the result of a call, a deterministic
+   * method returns the same value when it is called again on the same receiver and arguments. For
+   * example, a call {@code holder()} that writes only an unrelated counter does not change the
+   * value of {@code holder().item}.
+   *
+   * @param expr an expression
+   * @param tree the tree for {@code expr}
+   * @return the call that is the innermost receiver of {@code expr}, or null
+   */
+  private static @Nullable ReceiverCall receiverCallOfFieldAccesses(
+      JavaExpression expr, Tree tree) {
+    boolean isFieldAccess = false;
+    JavaExpression current = expr;
+    Tree currentTree = tree;
+    while (current instanceof FieldAccess fa
+        && !fa.isStatic()
+        && currentTree instanceof ExpressionTree currentExpressionTree
+        && TreeUtils.withoutParens(currentExpressionTree) instanceof MemberSelectTree select) {
+      isFieldAccess = true;
+      current = fa.getReceiver();
+      currentTree = select.getExpression();
+    }
+    if (isFieldAccess
+        && current instanceof MethodCall mc
+        && !ElementUtils.isStatic(mc.getElement())
+        && currentTree instanceof ExpressionTree currentExpressionTree
+        && TreeUtils.withoutParens(currentExpressionTree) instanceof MethodInvocationTree callTree
+        // `current` might instead be an implicit conversion of `callTree`, such as a call to an
+        // unboxing method.
+        && mc.getElement().equals(TreeUtils.elementFromUse(callTree))) {
+      return new ReceiverCall(mc, callTree);
     }
     return null;
   }

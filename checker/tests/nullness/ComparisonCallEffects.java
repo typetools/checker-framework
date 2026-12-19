@@ -232,6 +232,22 @@ public class ComparisonCallEffects {
 
   Cursor current = new Cursor();
 
+  interface CursorSource {
+    // Increments `ComparisonCallEffects.count`.
+    @Deterministic
+    @SideEffectsOnly("ComparisonCallEffects.count")
+    Cursor cursor();
+  }
+
+  // The writes of a call that is the receiver of a field access precede the read of the field.
+  // They do not change the receiver of the call, so a later evaluation of the call returns the same
+  // object.
+  void fieldOfCallResult(CursorSource s) {
+    if (s.cursor().value != null) {
+      s.cursor().value.toString();
+    }
+  }
+
   // The first call to `read()` might reassign `current`, so the second call might be on a
   // different object.
   void repeatedCallMightChangeItsReceiver() {
