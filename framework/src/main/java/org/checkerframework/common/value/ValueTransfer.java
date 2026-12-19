@@ -8,8 +8,10 @@ import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.value.qual.ArrayLen;
 import org.checkerframework.common.value.qual.ArrayLenRange;
@@ -642,7 +644,11 @@ public class ValueTransfer extends CFTransfer {
     if (value == null || TypeKindUtils.primitiveOrBoxedToTypeKind(operandType) != TypeKind.FLOAT) {
       return result;
     }
+    // `anno` is null if `value` has no Value Checker annotation; then there is nothing to round.
     AnnotationMirror anno = getValueAnnotation(value);
+    if (anno == null) {
+      return result;
+    }
     AnnotationMirror rounded = atypeFactory.roundToFloat(anno, operandType);
     if (!AnnotationUtils.areSame(rounded, anno)) {
       result.setResultValue(
@@ -1338,9 +1344,9 @@ public class ValueTransfer extends CFTransfer {
     // `(float) 16777217` is 16777216f.  Refining an operand by its widened values could
     // therefore store a value that the operand never has.
     List<? extends Number> lefts =
-        getNumericalValues(JavaExpression.fromNode(leftNode).getType(), leftAnno);
+        getNumericalValues(numericType(JavaExpression.fromNode(leftNode).getType()), leftAnno);
     List<? extends Number> rights =
-        getNumericalValues(JavaExpression.fromNode(rightNode).getType(), rightAnno);
+        getNumericalValues(numericType(JavaExpression.fromNode(rightNode).getType()), rightAnno);
 
     if (lefts == null || rights == null) {
       // Appropriately handle bottom when something is compared to bottom.
@@ -1362,8 +1368,10 @@ public class ValueTransfer extends CFTransfer {
     List<Number> thenRightVals = new ArrayList<>(numResultValues);
     List<Number> elseRightVals = new ArrayList<>(numResultValues);
 
-    List<? extends Number> widenedLefts = NumberUtils.castNumbers(leftNode.getType(), lefts);
-    List<? extends Number> widenedRights = NumberUtils.castNumbers(rightNode.getType(), rights);
+    List<? extends Number> widenedLefts =
+        NumberUtils.castNumbers(numericType(leftNode.getType()), lefts);
+    List<? extends Number> widenedRights =
+        NumberUtils.castNumbers(numericType(rightNode.getType()), rights);
     for (int leftIndex = 0; leftIndex < lefts.size(); leftIndex++) {
       NumberMath nmLeft = NumberMath.getNumberMath(widenedLefts.get(leftIndex));
       for (int rightIndex = 0; rightIndex < rights.size(); rightIndex++) {
@@ -1395,6 +1403,38 @@ public class ValueTransfer extends CFTransfer {
     createAnnotationFromResultsAndAddToStore(elseStore, elseRightVals, rightNode);
 
     return resultValues;
+  }
+
+  /**
+   * Returns a numeric type for a comparison operand of the given type. That is the type itself if
+   * it is a primitive or boxed numeric type, and otherwise, for a type variable or intersection
+   * type, the first of its bounds that is one, as {@code Integer} for a type variable {@code T
+   * extends Integer}. A switch selector whose type is such a type variable keeps that type when the
+   * switch has a {@code case null} label, so the comparison of the selector with a constant has an
+   * operand of that type.
+   *
+   * @param type the type of a comparison operand
+   * @return a primitive or boxed numeric type for {@code type}, or {@code type} itself if there is
+   *     none
+   */
+  private static TypeMirror numericType(TypeMirror type) {
+    if (TypeKindUtils.primitiveOrBoxedToTypeKind(type) != null) {
+      return type;
+    }
+    if (type.getKind() == TypeKind.TYPEVAR) {
+      TypeMirror upperBound = ((TypeVariable) type).getUpperBound();
+      TypeMirror result = numericType(upperBound);
+      return TypeKindUtils.primitiveOrBoxedToTypeKind(result) != null ? result : type;
+    }
+    if (type.getKind() == TypeKind.INTERSECTION) {
+      for (TypeMirror bound : ((IntersectionType) type).getBounds()) {
+        TypeMirror result = numericType(bound);
+        if (TypeKindUtils.primitiveOrBoxedToTypeKind(result) != null) {
+          return result;
+        }
+      }
+    }
+    return type;
   }
 
   /**
@@ -1660,9 +1700,10 @@ public class ValueTransfer extends CFTransfer {
    * precision of {@code float} for both floating-point types. The check does not apply to a
    * floating-point literal, whose annotation describes its run-time value: {@code (double)
    * 20_000_000f} does not round. Nor does it apply to a {@link
-   * org.checkerframework.common.value.qual.DoubleVal} annotation whose integral values a {@code
-   * float} can represent exactly, because such an annotation describes run-time values: if {@code
-   * d} is {@code @DoubleVal(20_000_000.0)}, then {@code d} is 20000000.0.
+   * org.checkerframework.common.value.qual.DoubleVal} annotation of a {@code double}, nor to one of
+   * a {@code float} whose integral values a {@code float} can represent exactly, because such an
+   * annotation describes run-time values: if {@code d} is {@code @DoubleVal(16777217.0)}, then
+   * {@code d} is 16777217.0.
    *
    * @param node a node
    * @param anno the annotation of {@code node}'s value, or null if it is unknown
@@ -1705,12 +1746,30 @@ public class ValueTransfer extends CFTransfer {
         }
         if (anno != null
             && AnnotationUtils.areSameByName(anno, ValueAnnotatedTypeFactory.DOUBLEVAL_NAME)) {
-          // A @DoubleVal annotation is stale only if it contains an integer that a `float` cannot
-          // represent exactly, as the least upper bound for `b ? i : 2.5f` might.  Otherwise, its
-          // values are run-time values, as for `double d = 20_000_000.0;`.
+          // The @DoubleVal annotation of a `double` describes its run-time values, as for
+          // `double d = 16777217.0;`:  `visitWideningConversion` and a cast round the annotation of
+          // a `float` that is converted to `double`.
+          if (kind == TypeKind.DOUBLE) {
+            return false;
+          }
+          // A @DoubleVal annotation of a `float` is stale only if it contains an integer that a
+          // `float` cannot represent exactly, as the least upper bound for `b ? i : 2.5f` might.
+          // Otherwise, its values are run-time values, as for `float f = 20_000_000f;`.
           for (Double value : atypeFactory.getDoubleValues(anno)) {
             double v = value;
             if (v == Math.rint(v) && (double) (float) v != v) {
+              return true;
+            }
+          }
+          return false;
+        }
+        if (anno != null
+            && AnnotationUtils.areSameByName(anno, ValueAnnotatedTypeFactory.INTVAL_NAME)) {
+          // An @IntVal annotation is stale only if it contains an integer that a `float` cannot
+          // represent exactly, as for `float f = i;` where `i` is 16777217.  Otherwise, its values
+          // are run-time values, as for `float f = i;` where `i` is 20_000_000.
+          for (Long value : atypeFactory.getIntValues(anno)) {
+            if (!isExactlyRepresentableAsFloat(value)) {
               return true;
             }
           }
@@ -1755,6 +1814,24 @@ public class ValueTransfer extends CFTransfer {
       return null;
     }
     return getValueAnnotation(value);
+  }
+
+  /**
+   * Returns true if a {@code float} can represent the given integer exactly. That is the case if
+   * the integer, divided by its greatest power-of-two factor, has a magnitude of at most 24 bits,
+   * which is the number of bits in the significand of a {@code float}, including the implicit
+   * leading bit.
+   *
+   * @param value an integer
+   * @return true if converting {@code value} to {@code float} does not round it
+   */
+  private static boolean isExactlyRepresentableAsFloat(long value) {
+    if (value == 0) {
+      return true;
+    }
+    // For Long.MIN_VALUE, which is -2^63, the quotient is 1.
+    long oddPart = value / Long.lowestOneBit(value);
+    return Math.abs(oddPart) < (1L << 24);
   }
 
   /**
@@ -1861,7 +1938,11 @@ public class ValueTransfer extends CFTransfer {
           (currentValueFromStore == null
               ? atypeFactory.UNKNOWNVAL
               : getValueAnnotation(currentValueFromStore));
-      if (AnnotationUtils.areSameByName(anno, ValueAnnotatedTypeFactory.DOUBLEVAL_NAME)) {
+      // Round the stored annotation whatever the kind of `anno`:  an `@IntRange` for the values of
+      // a `float` that a comparison permits is also incomparable to the unrounded `@IntVal` of an
+      // integer that was converted to the `float`.  `roundToType` returns its argument for a
+      // non-floating-point type.
+      if (TypesUtils.isFloatingPoint(je.getType())) {
         AnnotationMirror roundedAnno = roundToType(currentAnno, je.getType());
         // If `roundedAnno` is `@UnknownVal`, the stored annotation is a range too wide to
         // enumerate; it remains sound, so let `insertValue` keep it.
@@ -1903,18 +1984,27 @@ public class ValueTransfer extends CFTransfer {
    * even though the comparison is true. So, if {@code type} is floating-point, this method returns
    * a {@code @DoubleVal} annotation for the values of {@code anno} converted to {@code type}, as
    * the comparison converts them. It returns {@code anno} itself if the conversion does not round
-   * any of its values, {@code @UnknownVal} for a range of integers that is too wide to enumerate,
-   * and {@code anno} itself for any other annotation.
+   * any of its values, and {@code @UnknownVal} for a range of integers that is too wide to
+   * enumerate.
+   *
+   * <p>Likewise, the store might give a {@code float} expression a {@code @DoubleVal} annotation
+   * with a value that no {@code float} has, as for {@code b ? i : 33554432f} where {@code i} is
+   * {@code @IntVal(16777217)}. If {@code type} is {@code float}, this method rounds each value of a
+   * {@code @DoubleVal} annotation to {@code float}. It returns {@code anno} itself for any other
+   * annotation.
    *
    * @param anno the annotation of an expression of type {@code type}
    * @param type the type of the expression
    * @return an annotation for the values of {@code anno} converted to {@code type}, if {@code type}
-   *     is floating-point, {@code anno} is an annotation for integers, and the conversion might
-   *     round them; otherwise {@code anno}
+   *     is floating-point, {@code anno} is an annotation for integers or {@code @DoubleVal}, and
+   *     the conversion might round them; otherwise {@code anno}
    */
   private AnnotationMirror roundToType(AnnotationMirror anno, TypeMirror type) {
     if (!TypesUtils.isFloatingPoint(type)) {
       return anno;
+    }
+    if (AnnotationUtils.areSameByName(anno, ValueAnnotatedTypeFactory.DOUBLEVAL_NAME)) {
+      return atypeFactory.roundToFloat(anno, type);
     }
     AnnotationMirror intValAnno =
         atypeFactory.isIntRange(anno) ? atypeFactory.convertIntRangeToIntVal(anno) : anno;
