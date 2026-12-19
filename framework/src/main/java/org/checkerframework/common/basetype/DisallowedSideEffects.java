@@ -35,6 +35,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiPredicate;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
@@ -314,6 +315,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     Set<VariableElement> freshOrNullLocals = freshLocals(localAssignments);
     freshOrNullLocals.addAll(nullOnlyLocals);
     this.freshLocals = freshOrNullLocals;
+    Set<VariableElement> primitiveArrayLocals =
+        localsAssignedOnly(localAssignments, DisallowedSideEffects::isNewPrimitiveArrayOrNull);
 
     // The targets are classified only after `freshLocals` is computed, because a value that is a
     // fresh local variable is an object that the code being checked created.
@@ -339,8 +342,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           assignment.unqualifiedThisIsOwn(),
           constructorBeingChecked == null ? null : constructorBeingChecked.getEnclosingElement(),
           freshLocals)) {
+        // A local variable whose static type is `Object` might always hold an array of primitives,
+        // as `scratch` does after `Object scratch = new int[1];`.
         if (isPrimitiveArray(store.target().getType())
-            || isPrimitiveArray(TreeUtils.typeOf(TreeUtils.withoutParensOrReferenceCasts(value)))) {
+            || isPrimitiveArray(TreeUtils.typeOf(TreeUtils.withoutParensOrReferenceCasts(value)))
+            || isNewPrimitiveArrayOrNull(value, primitiveArrayLocals)) {
           newPrimitiveArrayAssignmentTargets.add(store);
         } else {
           newAssignmentTargets.add(store);
@@ -1633,9 +1639,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         if (fieldAccess.getField().equals(targetAccess.getField())) {
           return true;
         }
-      } else if (e instanceof ArrayAccess
-          && target instanceof ArrayAccess
-          && mightBeSameArraySlot(e.getType(), target.getType())) {
+      } else if (e instanceof ArrayAccess arrayAccess
+          && target instanceof ArrayAccess targetAccess
+          && mightBeSameArraySlot(arrayAccess, targetAccess)) {
         return true;
       }
     }
@@ -2280,22 +2286,117 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if an array element of type {@code type1} and an array element of type {@code
-   * type2} might be the same slot. A slot that holds a primitive value is never the same slot as
-   * one that holds a reference or a primitive value of a different kind. For example, assigning to
-   * {@code a[0][0]}, for {@code int[][] a}, does not change which array {@code a[0]} denotes.
+   * Returns true if {@code access1} and {@code access2} might denote the same array slot.
+   *
+   * <p>Two array accesses whose indexes are different integral literals, such as {@code a[0]} and
+   * {@code b[1]}, denote different slots, even if {@code a} and {@code b} are the same array.
+   *
+   * <p>Two array accesses denote different slots if no array can hold elements of both of their
+   * types; see {@link #mightBeElementsOfSameArray}. For example, assigning to {@code a[0][0]}, for
+   * {@code int[][] a}, does not change which array {@code a[0]} denotes.
+   *
+   * @param access1 an array access
+   * @param access2 an array access
+   * @return true if {@code access1} and {@code access2} might denote the same array slot
+   */
+  private boolean mightBeSameArraySlot(ArrayAccess access1, ArrayAccess access2) {
+    Long index1 = integralLiteralValue(access1.getIndex());
+    Long index2 = integralLiteralValue(access2.getIndex());
+    if (index1 != null && index2 != null && !index1.equals(index2)) {
+      return false;
+    }
+    return mightBeElementsOfSameArray(access1.getType(), access2.getType());
+  }
+
+  /**
+   * Returns the value of the given expression, if it is an integral literal.
+   *
+   * @param expr an expression
+   * @return the value of {@code expr} if it is an integral literal, otherwise null
+   */
+  private static @Nullable Long integralLiteralValue(JavaExpression expr) {
+    if (!(expr instanceof ValueLiteral literal)) {
+      return null;
+    }
+    Object value = literal.getValue();
+    if (value instanceof Integer
+        || value instanceof Long
+        || value instanceof Short
+        || value instanceof Byte) {
+      return ((Number) value).longValue();
+    } else if (value instanceof Character c) {
+      return (long) c.charValue();
+    } else {
+      return null;
+    }
+  }
+
+  /**
+   * Returns true if one array might hold both an element of static type {@code type1} and an
+   * element of static type {@code type2}. That array's run-time component type is a subtype of both
+   * types. Therefore, the result is false if no type is a subtype of both types:
+   *
+   * <ul>
+   *   <li>A primitive type and a different type, such as {@code int} and {@code long}, or {@code
+   *       int} and {@code Integer}.
+   *   <li>Two classes, neither of which is a subclass of the other, such as {@code Integer} and
+   *       {@code String}.
+   *   <li>An interface and a final class that does not implement it, such as {@code List} and
+   *       {@code String}.
+   *   <li>An array type and a class or interface that is not a supertype of every array type, such
+   *       as {@code int[]} and {@code Integer}.
+   *   <li>Two array types whose component types satisfy this condition, such as {@code Integer[]}
+   *       and {@code String[]}.
+   * </ul>
+   *
+   * <p>The result is true for a type variable or any type other than a primitive, array, or
+   * declared type. For example, an array of static type {@code T[]} might be an {@code Object[]},
+   * if it was created as {@code (T[]) new Object[n]}.
    *
    * @param type1 the type of an array element
    * @param type2 the type of an array element
-   * @return true if array elements of the two types might be the same slot
+   * @return true if one array might hold elements of both types
    */
-  private static boolean mightBeSameArraySlot(TypeMirror type1, TypeMirror type2) {
-    boolean isPrimitive1 = type1.getKind().isPrimitive();
-    boolean isPrimitive2 = type2.getKind().isPrimitive();
-    if (isPrimitive1 || isPrimitive2) {
-      return type1.getKind() == type2.getKind();
+  private boolean mightBeElementsOfSameArray(TypeMirror type1, TypeMirror type2) {
+    TypeKind kind1 = type1.getKind();
+    TypeKind kind2 = type2.getKind();
+    if (kind1.isPrimitive() || kind2.isPrimitive()) {
+      return kind1 == kind2;
     }
-    return true;
+    if (kind1 == TypeKind.ARRAY && kind2 == TypeKind.ARRAY) {
+      return mightBeElementsOfSameArray(
+          ((ArrayType) type1).getComponentType(), ((ArrayType) type2).getComponentType());
+    }
+    boolean isClassOrArray1 = kind1 == TypeKind.ARRAY || kind1 == TypeKind.DECLARED;
+    boolean isClassOrArray2 = kind2 == TypeKind.ARRAY || kind2 == TypeKind.DECLARED;
+    if (!isClassOrArray1 || !isClassOrArray2) {
+      return true;
+    }
+    Types types = checker.getTypeFactory().getProcessingEnv().getTypeUtils();
+    TypeMirror erased1 = types.erasure(type1);
+    TypeMirror erased2 = types.erasure(type2);
+    if (types.isSubtype(erased1, erased2) || types.isSubtype(erased2, erased1)) {
+      return true;
+    }
+    // Neither type is a subtype of the other.  An array type has no subtype other than array
+    // types, and a class has no subtype that is an array type.
+    if (kind1 == TypeKind.ARRAY || kind2 == TypeKind.ARRAY) {
+      return false;
+    }
+    TypeElement elt1 = (TypeElement) ((DeclaredType) type1).asElement();
+    TypeElement elt2 = (TypeElement) ((DeclaredType) type2).asElement();
+    boolean isInterface1 = elt1.getKind().isInterface();
+    boolean isInterface2 = elt2.getKind().isInterface();
+    if (isInterface1 && isInterface2) {
+      return true;
+    } else if (isInterface1) {
+      return !ElementUtils.isFinal(elt2);
+    } else if (isInterface2) {
+      return !ElementUtils.isFinal(elt1);
+    } else {
+      // A class has only one superclass, so no class is a subclass of two unrelated classes.
+      return false;
+    }
   }
 
   /**
@@ -2794,6 +2895,58 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @return the local variables that always hold {@code null}
    */
   private static Set<VariableElement> nullOnlyLocals(LocalAssignmentScanner localAssignments) {
+    return localsAssignedOnly(localAssignments, DisallowedSideEffects::isNullOnly);
+  }
+
+  /**
+   * Returns true if the given expression always evaluates to {@code null} or to an array of
+   * primitives, such as {@code int[]}, that the expression itself creates or that is held by one of
+   * the given local variables. That is, the expression is a {@code new} expression for an array of
+   * primitives, the {@code null} literal, or one of the given local variables, possibly within
+   * parentheses and reference casts, or it is a conditional expression of reference type each of
+   * whose branches is such an expression.
+   *
+   * @param tree an expression tree
+   * @param primitiveArrayLocals local variables that always hold {@code null} or an array of
+   *     primitives that the code being checked created
+   * @return true if the given expression always evaluates to {@code null} or to an array of
+   *     primitives that the code being checked created
+   */
+  private static boolean isNewPrimitiveArrayOrNull(
+      ExpressionTree tree, Set<VariableElement> primitiveArrayLocals) {
+    ExpressionTree t = TreeUtils.withoutParensOrReferenceCasts(tree);
+    return switch (t.getKind()) {
+      case NULL_LITERAL -> true;
+      case NEW_ARRAY -> isPrimitiveArray(TreeUtils.typeOf(t));
+      case IDENTIFIER -> {
+        Element element = TreeUtils.elementFromUse((IdentifierTree) t);
+        yield element instanceof VariableElement && primitiveArrayLocals.contains(element);
+      }
+      case CONDITIONAL_EXPRESSION -> {
+        ConditionalExpressionTree conditional = (ConditionalExpressionTree) t;
+        yield !TreeUtils.typeOf(conditional).getKind().isPrimitive()
+            && isNewPrimitiveArrayOrNull(conditional.getTrueExpression(), primitiveArrayLocals)
+            && isNewPrimitiveArrayOrNull(conditional.getFalseExpression(), primitiveArrayLocals);
+      }
+      default -> false;
+    };
+  }
+
+  /**
+   * Returns the local variables that are assigned only values that satisfy {@code isPermitted},
+   * given that the other local variables in the result satisfy it. For example, if {@code
+   * isPermitted} is {@link #isNullOnly}, then after {@code Node x = null; Node y = x;}, both {@code
+   * x} and {@code y} are in the result. A local variable that is {@linkplain
+   * LocalAssignmentScanner#otherwiseAssigned otherwise assigned} is not in the result.
+   *
+   * @param localAssignments the assignments to local variables in the code being checked
+   * @param isPermitted tests an assigned value, given the local variables that are currently in the
+   *     result
+   * @return the local variables that are assigned only values that satisfy {@code isPermitted}
+   */
+  private static Set<VariableElement> localsAssignedOnly(
+      LocalAssignmentScanner localAssignments,
+      BiPredicate<ExpressionTree, Set<VariableElement>> isPermitted) {
     Set<VariableElement> result = new HashSet<>(2);
     for (VariableElement local : localAssignments.assignedValues.keySet()) {
       if (!localAssignments.otherwiseAssigned.contains(local)) {
@@ -2801,9 +2954,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     // Compute a greatest fixed point.  Removing a local variable from the result can make another
-    // local variable that is assigned its value not always `null`.  The result is sound because
-    // Java's definite assignment rules ensure that every local variable that a value mentions has
-    // already been assigned, so by induction over the execution it holds `null`.
+    // local variable that is assigned its value no longer satisfy `isPermitted`.  The result is
+    // sound because Java's definite assignment rules ensure that every local variable that a value
+    // mentions has already been assigned, so by induction over the execution it holds a value that
+    // satisfies `isPermitted`.
     boolean changed = true;
     while (changed) {
       changed =
@@ -2813,7 +2967,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               return true;
             }
             for (ExpressionTree value : values) {
-              if (!isNullOnly(value, result)) {
+              if (!isPermitted.test(value, result)) {
                 return true;
               }
             }
