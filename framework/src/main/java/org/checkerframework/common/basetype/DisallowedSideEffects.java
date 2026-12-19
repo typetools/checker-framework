@@ -2042,6 +2042,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @return the field that {@code name} denotes, or null if it is not known
    */
   private static @Nullable VariableElement unattributedField(Name name, TypeElement classElt) {
+    // The interfaces that have been searched, so that each is searched only once even if it is
+    // reached along several paths.
+    Set<TypeElement> visitedInterfaces = new HashSet<>();
     for (TypeElement c = classElt; c != null; c = ElementUtils.getSuperClass(c)) {
       for (Element member : c.getEnclosedElements()) {
         if (member.getKind() == ElementKind.FIELD && member.getSimpleName().contentEquals(name)) {
@@ -2051,7 +2054,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       for (TypeMirror iface : c.getInterfaces()) {
         TypeElement ifaceElt = TypesUtils.getTypeElement(iface);
-        if (ifaceElt == null || mightDeclareField(name, ifaceElt)) {
+        if (ifaceElt == null || mightDeclareField(name, ifaceElt, visitedInterfaces)) {
           return null;
         }
       }
@@ -2061,14 +2064,21 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns true if the given interface or one of its superinterfaces might declare a field with
-   * the given name.
+   * the given name. Does not search an interface in {@code visited}, which an earlier search found
+   * to declare no such field, nor its superinterfaces.
    *
    * @param name a simple name
    * @param iface an interface
+   * @param visited the interfaces that have already been searched; this method adds to it
    * @return true if {@code iface} or one of its superinterfaces might declare a field named {@code
    *     name}
    */
-  private static boolean mightDeclareField(Name name, TypeElement iface) {
+  private static boolean mightDeclareField(
+      Name name, TypeElement iface, Set<TypeElement> visited) {
+    if (!visited.add(iface)) {
+      // A search that found a field, or an unresolved interface, would have returned true.
+      return false;
+    }
     for (Element member : iface.getEnclosedElements()) {
       if (member.getKind() == ElementKind.FIELD && member.getSimpleName().contentEquals(name)) {
         return true;
@@ -2076,7 +2086,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     for (TypeMirror superinterface : iface.getInterfaces()) {
       TypeElement superElt = TypesUtils.getTypeElement(superinterface);
-      if (superElt == null || mightDeclareField(name, superElt)) {
+      if (superElt == null || mightDeclareField(name, superElt, visited)) {
         return true;
       }
     }
