@@ -27,4 +27,16 @@ public class FreshArrayElementAssignment {
     (new @Nullable Object[][] {row})[0][0] = "";
     (new @Nullable Object[][] {row})[0][0].toString();
   }
+
+  static class Holder {
+    @Nullable Object[] row = new @Nullable Object[1];
+  }
+
+  // After `h.row` is reassigned, the initializer denotes a different row.
+  void elementOfReassignedExistingRow(Holder h) {
+    (new @Nullable Object[][] {h.row})[0][0] = "";
+    h.row = new @Nullable Object[1];
+    // :: error: (dereference.of.nullable)
+    (new @Nullable Object[][] {h.row})[0][0].toString();
+  }
 }

@@ -177,11 +177,15 @@ class AssignmentInComparison {
     }
   }
 
-  // The call side-effects only the `Class` object that `LabeledList.class` denotes, which is not
-  // the list that `a` denotes.
+  // After viewpoint adaptation, the call's effect is `LabeledList.class`, the same expression as for
+  // an annotation `@SideEffectsOnly("LabeledList.class")`, which permits writes to every object
+  // reached through the static fields of `LabeledList`.  That might be the list that `a` denotes,
+  // so the comparison does not refine `b`.  This is conservative:  `echo` writes only the `Class`
+  // object that its argument denotes.
   void sideEffectsOnlyClassLiteral(@NonEmpty List<String> a) {
     List<String> b;
     if (a == (b = echo(LabeledList.class, a))) {
+      // :: error: [assignment]
       @NonEmpty List<String> m = b;
     }
   }

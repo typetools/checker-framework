@@ -2208,14 +2208,15 @@ public abstract class CFAbstractTransfer<
      *
      * <p>This method returns false if {@code seOnlyExpr} is the null literal (as when the
      * annotation lists a formal parameter and the call passes {@code null}), which denotes no
-     * object, if it is a class literal, which denotes a {@code Class} object, or if {@code
-     * seOnlyExpr} designates an object of primitive type or of an immutable type such as {@code
-     * Integer} or {@code String}, which the call cannot modify. If {@code seOnlyExpr} designates a
-     * location of such a type, the call might reassign the location, which modifies only the object
-     * that holds it (see {@link #holderMayBe}): no object for a static field, the receiver for an
-     * instance field, and the array for an array element. The values of a type variable such as
-     * {@code T extends Integer} are boxed primitives, which are immutable (see {@link
-     * TypesUtils#isUnboxable}).
+     * object, or if {@code seOnlyExpr} designates an object of primitive type or of an immutable
+     * type such as {@code Integer} or {@code String}, which the call cannot modify. If {@code
+     * seOnlyExpr} designates a location of such a type, the call might reassign the location, which
+     * modifies only the object that holds it (see {@link #holderMayBe}): no object for a static
+     * field, the receiver for an instance field, and the array for an array element. The values of
+     * a type variable such as {@code T extends Integer} are boxed primitives, which are immutable
+     * (see {@link TypesUtils#isUnboxable}). If {@code seOnlyExpr} is a class literal, the call
+     * might write the static fields of the class and every object reached through them, so this
+     * method returns true if {@code operand} might be a mutable object.
      *
      * @param seOnlyExpr an expression that a call might side-effect
      * @param operand an expression whose value is an object
@@ -2227,10 +2228,12 @@ public abstract class CFAbstractTransfer<
       if (seOnlyType.getKind() == TypeKind.NULL) {
         return false;
       } else if (seOnlyExpr instanceof ClassName) {
-        // A class literal, such as `Box.class`, is a `ClassName` whose type is that of its operand,
-        // but it denotes a `Class` object, which is not an object of that type.  As for
-        // `CFAbstractStore`, a call that side-effects it modifies no object that `operand` denotes.
-        return false;
+        // An explicit class literal in the annotation, such as `@SideEffectsOnly("State.class")`,
+        // permits writes to the static fields of `State` and to every object reached through
+        // them, which might be the object that `operand` denotes.  A class literal that is passed
+        // as an argument for a formal parameter that the annotation lists is the same
+        // `ClassName`, so it is treated conservatively too.
+        return mayBeMutable(operand.getType());
       } else if (mayBeMutable(seOnlyType)
           && !TypesUtils.isUnboxable(seOnlyType, analysis.getTypes())) {
         return true;
