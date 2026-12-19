@@ -4514,6 +4514,19 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     Node enclosingExprNode;
     if (enclosingExpr != null) {
       enclosingExprNode = scan(enclosingExpr, p);
+      // A qualified class instance creation, such as `outer.new Inner(x = "ready")`, throws a
+      // NullPointerException if the qualifying expression is null (JLS 15.9.4).  It throws that
+      // exception before it evaluates the arguments, so the edge for it leaves a marker node that
+      // precedes the arguments:  a handler that the edge reaches does not see the effects of the
+      // arguments, such as the assignment to `x`.
+      if (mayBeNull(enclosingExprNode)) {
+        extendWithNodeWithException(
+            new MarkerNode(
+                tree,
+                "null check of the enclosing instance #" + TreeUtils.treeUids.get(tree),
+                env.getTypeUtils()),
+            nullPointerExceptionType);
+      }
     } else if (enclosingType.getKind() == TypeKind.DECLARED) {
       // This is an inner class (instance nested class).
       // As there is no explicit enclosing expression, create a node for the implicit this
@@ -4544,17 +4557,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     Node node =
         new ObjectCreationNode(tree, enclosingExprNode, constructorNode, arguments, classbody);
-    // A qualified class instance creation, such as `outer.new Inner()`, throws a
-    // NullPointerException if the qualifying expression is null (JLS 15.9.4).  At run time, it
-    // throws that exception before it evaluates the arguments.  Like the edges for the unchecked
-    // exceptions that the constructor might throw, this edge leaves the object creation, after the
-    // arguments.
-    Set<TypeMirror> nullEnclosingExceptionTypes =
-        enclosingExpr != null && mayBeNull(enclosingExprNode)
-            ? Collections.singleton(nullPointerExceptionType)
-            : Collections.emptySet();
     extendWithInvocationNode(
-        node, constructor, constructor.getThrownTypes(), nullEnclosingExceptionTypes);
+        node, constructor, constructor.getThrownTypes(), Collections.emptySet());
 
     return node;
   }

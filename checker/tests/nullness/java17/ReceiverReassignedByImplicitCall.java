@@ -256,6 +256,26 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
+  abstract class SideEffectFreeAbstractCloseBase {
+    @SideEffectFree
+    public abstract void close();
+  }
+
+  // SideEffectFreeAbstractCloseBase.close() is abstract, so the close() that an object of type T
+  // has implements both it and UncheckedCloseable.close(), and it is side-effect-free.
+  <T extends SideEffectFreeAbstractCloseBase & UncheckedCloseable>
+      void intersectionPureAbstractClassCloseIsPure(int tag, T resource) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
   interface Marker {
     // A static method is not the close() that a try-with-resources statement invokes.  This one
     // is not side-effect-free.

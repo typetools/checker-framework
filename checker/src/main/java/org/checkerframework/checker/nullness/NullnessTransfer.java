@@ -1717,13 +1717,17 @@ public class NullnessTransfer
            * AutoCloseable}, where the class {@code PureBase} declares a public {@code close()}
            * method, {@code PureBase.close()} implements {@code AutoCloseable.close()}.
            *
-           * <p>Second, {@code method} is a method of an interface and {@code other} is an
-           * abstract public method of a class.  The abstract method has no implementation, so
-           * the method that an invocation dispatches to implements both methods, and it must
-           * obey the contract of {@code method}.  For example, for {@code T extends Base &
-           * PureClose}, where the class {@code Base} declares {@code public abstract void
-           * close()} and the interface {@code PureClose} declares a side-effect-free {@code
-           * close()}, every implementation of {@code close()} is side-effect-free.
+           * <p>Second, one of the methods is a method of an interface and the other is an
+           * abstract public method of a class, and the contract of {@code method} is at least as
+           * restrictive as that of {@code other} (see {@link #contractRestrictiveness}).  The
+           * abstract method has no implementation, so the method that an invocation dispatches
+           * to implements both methods, and it must obey both contracts, in particular that of
+           * {@code method}.  For example, for {@code T extends Base & PureClose}, where the class
+           * {@code Base} declares {@code public abstract void close()} and the interface {@code
+           * PureClose} declares a side-effect-free {@code close()}, every implementation of
+           * {@code close()} is side-effect-free; the same holds if the abstract method is the
+           * side-effect-free one.  If the contracts are equally restrictive, the interface
+           * method's contract is the one that is used.
            *
            * @param method a method of a component of an intersection type
            * @param other a method of another component of the intersection type
@@ -1738,9 +1742,33 @@ public class NullnessTransfer
               return false;
             }
             ExecutableElement classMethod = methodIsInterface ? other : method;
-            boolean classMethodIsAbstract = classMethod.getModifiers().contains(Modifier.ABSTRACT);
-            return classMethod.getModifiers().contains(Modifier.PUBLIC)
-                && (methodIsInterface == classMethodIsAbstract);
+            if (!classMethod.getModifiers().contains(Modifier.PUBLIC)) {
+              return false;
+            }
+            if (!classMethod.getModifiers().contains(Modifier.ABSTRACT)) {
+              return !methodIsInterface;
+            }
+            int methodRestrictiveness = contractRestrictiveness(method);
+            int otherRestrictiveness = contractRestrictiveness(other);
+            if (methodRestrictiveness != otherRestrictiveness) {
+              return methodRestrictiveness > otherRestrictiveness;
+            }
+            return methodIsInterface;
+          }
+
+          /*
+           * Returns how restrictive the side-effect contract of the given method is:  2 if it is
+           * side-effect-free, 1 if a {@code @SideEffectsOnly} annotation applies to it, and 0
+           * otherwise.
+           *
+           * @param method a method
+           * @return how restrictive the side-effect contract of {@code method} is
+           */
+          private int contractRestrictiveness(ExecutableElement method) {
+            if (atypeFactory.isSideEffectFree(method)) {
+              return 2;
+            }
+            return atypeFactory.getSideEffectsOnlyExpressionMap(method) != null ? 1 : 0;
           }
 
           /*
