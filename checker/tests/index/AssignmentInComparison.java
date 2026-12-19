@@ -130,6 +130,27 @@ public class AssignmentInComparison {
     }
   }
 
+  static @LTEqLengthOf("#1") int len(int[] array, int unused) {
+    return array.length;
+  }
+
+  // A later argument reassigns `a`, which the return type of `len` names, so the result of the call
+  // is not related to the length of the new value of `a`.
+  static void laterArgumentReassignsDependentReturnBound(int[] a, @NonNegative int i) {
+    int j;
+    if (len(a, (a = new int[0]).length) > (j = i)) {
+      // :: error: [assignment]
+      @LTLengthOf("a") int checked = j;
+    }
+  }
+
+  static void laterArgumentDoesNotReassignDependentReturnBound(int[] a, @NonNegative int i) {
+    int j;
+    if (len(a, 0) > (j = i)) {
+      @LTLengthOf("a") int checked = j;
+    }
+  }
+
   // The right operand reassigns `limit`.  The compared value of `limit` is `a.length`, and the
   // right operand does not reassign `a`, so `i < a.length` does hold.
   static void otherOperandReassignsLargerOperand(int[] a, @NonNegative int i) {
