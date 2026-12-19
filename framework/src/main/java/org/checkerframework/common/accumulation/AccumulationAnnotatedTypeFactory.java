@@ -33,6 +33,7 @@ import java.util.StringJoiner;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.util.Elements;
@@ -68,6 +69,7 @@ import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeSystemError;
+import org.checkerframework.javacutil.TypesUtils;
 import org.checkerframework.javacutil.UserError;
 import org.plumelib.util.CollectionsP;
 
@@ -700,6 +702,8 @@ public abstract class AccumulationAnnotatedTypeFactory
    * Box<@CalledMethodsPredicate("a && !b") Req>} and field {@code f} of {@code Box<T>} has type
    * {@code T}, then the declared type of {@code h.f} is {@code @CalledMethodsPredicate("a && !b")
    * Req}. Likewise if the declared type of {@code h} is a type variable whose upper bound is {@code
+   * Box<@CalledMethodsPredicate("a && !b") Req>}. Likewise if the receiver is {@code this} and the
+   * field is inherited from such a type, as in a class that extends {@code
    * Box<@CalledMethodsPredicate("a && !b") Req>}.
    *
    * @param expr an expression
@@ -714,7 +718,16 @@ public abstract class AccumulationAnnotatedTypeFactory
       TypeKind fieldKind = fieldType.getKind();
       if (!fieldAccess.isStatic()
           && (fieldKind == TypeKind.TYPEVAR || fieldKind == TypeKind.WILDCARD)) {
-        AnnotatedTypeMirror receiverType = declaredType(fieldAccess.getReceiver());
+        JavaExpression receiver = fieldAccess.getReceiver();
+        AnnotatedTypeMirror receiverType;
+        if (receiver instanceof ThisReference) {
+          // The field might be inherited from a generic superclass, as in a class that extends
+          // Box<@CalledMethodsPredicate("a && !b") Req>.
+          TypeElement thisClass = TypesUtils.getTypeElement(receiver.getType());
+          receiverType = thisClass == null ? null : getAnnotatedType(thisClass);
+        } else {
+          receiverType = declaredType(receiver);
+        }
         // For a receiver whose type is a type variable, asMemberOf uses its upper bound.
         if (receiverType != null
             && (receiverType.getKind() == TypeKind.DECLARED
@@ -1144,7 +1157,7 @@ public abstract class AccumulationAnnotatedTypeFactory
             return a2;
           }
         }
-        return createPredicateAnnotation("(" + a1Pred + ") && (" + a2Pred + ")");
+        return boundedConjunction(a1Pred, a2Pred);
       }
 
       List<String> a1Val = getAccumulatedValues(a1);
@@ -1210,6 +1223,14 @@ public abstract class AccumulationAnnotatedTypeFactory
           } else if (isSubtypeQualifiers(a2, a1)) {
             return a1;
           }
+        } else if (isPredicate(a1) && isSubtypeQualifiers(a2, a1)) {
+          // Likewise for an accumulator that satisfies the predicate, as when a loop assigns a
+          // variable whose predicate is "a || b" a value whose type is @CalledMethods("a").  The
+          // accumulator is not returned when the predicate is a subtype of it:  the accumulator is
+          // treated as saying that no other value has been accumulated, but the predicate is not.
+          return a1;
+        } else if (isPredicate(a2) && isSubtypeQualifiers(a1, a2)) {
+          return a2;
         }
         return boundedDisjunction(a1Pred, a2Pred);
       }
@@ -1393,10 +1414,44 @@ public abstract class AccumulationAnnotatedTypeFactory
   }
 
   /**
+   * Returns the conjunction of {@code p1} and {@code p2}, or a weaker predicate if the conjunction
+   * would contain more than {@link #MAX_NAMES_FOR_IMPLICATION} distinct names and a negation or a
+   * {@code false} literal. {@link #isPredicateSubtype} would not decide that such a conjunction
+   * implies any other predicate, not even one of the names that it requires, so a value whose type
+   * is the conjunction would be unusable. In that case, the result is the conjunction of the names
+   * that either predicate requires. That is weaker than the greatest lower bound, which is sound
+   * for a refinement: it retains fewer facts.
+   *
+   * @param p1 a non-empty predicate
+   * @param p2 a non-empty predicate
+   * @return a predicate annotation that implies {@code p1} and {@code p2}, or one that retains the
+   *     names that they require
+   */
+  private AnnotationMirror boundedConjunction(String p1, String p2) {
+    String conjunction = "(" + p1 + ") && (" + p2 + ")";
+    Expression expr;
+    try {
+      expr = simplifyBooleanExpression(StaticJavaParser.parseExpression(conjunction));
+    } catch (ParseProblemException e) {
+      // The visitor reports the unparsable predicate.
+      return createPredicateAnnotation(conjunction);
+    }
+    Set<String> nameSet = new LinkedHashSet<>();
+    for (NameExpr name : expr.findAll(NameExpr.class)) {
+      nameSet.add(name.getNameAsString());
+    }
+    if (nameSet.size() <= MAX_NAMES_FOR_IMPLICATION || isPositive(expr)) {
+      return createPredicateAnnotation(conjunction);
+    }
+    Set<String> required = requiredNames(expr);
+    return createPredicateAnnotation(required.isEmpty() ? "true" : String.join(" && ", required));
+  }
+
+  /**
    * Returns true if {@link #isPredicateSubtype} can decide that {@code e1} and {@code e2} each
    * imply their disjunction: if the disjunction contains at most {@link #MAX_NAMES_FOR_IMPLICATION}
-   * distinct names. With more names, {@link #isPredicateSubtype} accepts only a conjunction of
-   * names as a supertype.
+   * distinct names. With more names, {@link #isPredicateSubtype} accepts a supertype only if the
+   * prospective subtype contains no negation.
    *
    * @param e1 a JavaParser boolean expression
    * @param e2 a JavaParser boolean expression
@@ -1441,10 +1496,12 @@ public abstract class AccumulationAnnotatedTypeFactory
    * <p>If either predicate is unparsable, then this implementation conservatively returns true only
    * if the predicates are equal, if {@code q} is top, or if {@code p} is bottom. If the two
    * predicates contain more than {@link #MAX_NAMES_FOR_IMPLICATION} distinct method names, then
-   * this implementation additionally returns true only if {@code q} is a conjunction of names,
-   * {@code p} contains no negation and no {@code false} literal, and {@code p} requires each name
-   * in {@code q}. Such a {@code p} and each operand in it are satisfiable, and {@link
-   * #requiredNames} computes exactly the names that it implies.
+   * this implementation additionally returns true only if {@code p} contains no negation and no
+   * {@code false} literal, and {@code q} is true whenever the names that {@code p} requires are
+   * true, whatever the values of its other names. For example, such a {@code p} that requires
+   * {@code a} is a subtype of {@code "a || z"}, but not of {@code "a && z"} or {@code "!z"}. Such a
+   * {@code p} and each operand in it are satisfiable, and {@link #requiredNames} computes exactly
+   * the names that it implies. See {@link #isLargePositivePredicateSubtype}.
    *
    * @param p a predicate
    * @param q another predicate
@@ -1476,9 +1533,7 @@ public abstract class AccumulationAnnotatedTypeFactory
       nameSet.add(name.getNameAsString());
     }
     if (nameSet.size() > MAX_NAMES_FOR_IMPLICATION) {
-      // Decide without enumeration the common case of a requirement that names are accumulated.
-      Set<String> qNames = conjoinedNames(qExpr);
-      return qNames != null && isPositive(pExpr) && requiredNames(pExpr).containsAll(qNames);
+      return isLargePositivePredicateSubtype(pExpr, qExpr);
     }
     List<String> names = new ArrayList<>(nameSet);
     // An unsatisfiable p vacuously implies every q, but it does not mean that the value is
@@ -1523,6 +1578,60 @@ public abstract class AccumulationAnnotatedTypeFactory
     }
     // Equality and top were handled above.
     return numUnsatisfied == 0;
+  }
+
+  /**
+   * Decides whether {@code pExpr} implies {@code qExpr} when together they contain too many names
+   * to enumerate. Returns true only if {@code pExpr} contains no negation and no {@code false}
+   * literal, and {@code qExpr} is true whenever the names that {@code pExpr} requires are true,
+   * whatever the values of its other names. Such a {@code pExpr} implies the conjunction of the
+   * names that it requires (see {@link #isPositive}), which implies {@code qExpr}. For example, if
+   * {@code pExpr} requires {@code a}, then it implies {@code "a || z"}, but not {@code "a && z"} or
+   * {@code "!z"}.
+   *
+   * @param pExpr a JavaParser boolean expression whose literals have been folded
+   * @param qExpr a JavaParser boolean expression
+   * @return true if this method decides that {@code pExpr} implies {@code qExpr}
+   */
+  private boolean isLargePositivePredicateSubtype(Expression pExpr, Expression qExpr) {
+    if (!isPositive(pExpr)) {
+      return false;
+    }
+    Set<String> required = requiredNames(pExpr);
+    // Decide without enumeration the common case of a requirement that names are accumulated.
+    Set<String> qNames = conjoinedNames(qExpr);
+    if (qNames != null) {
+      return required.containsAll(qNames);
+    }
+    // The names of qExpr whose values pExpr does not determine.
+    Set<String> freeNameSet = new LinkedHashSet<>();
+    for (NameExpr name : qExpr.findAll(NameExpr.class)) {
+      if (!required.contains(name.getNameAsString())) {
+        freeNameSet.add(name.getNameAsString());
+      }
+    }
+    if (freeNameSet.size() > MAX_NAMES_FOR_IMPLICATION) {
+      return false;
+    }
+    List<String> freeNames = new ArrayList<>(freeNameSet);
+    int numEnvironments = 1 << freeNames.size();
+    // Bit i of environment is set iff the environment maps the ith free name to true.
+    for (int environment = 0; environment < numEnvironments; environment++) {
+      List<String> trueVariables = new ArrayList<>(required);
+      for (int i = 0; i < freeNames.size(); i++) {
+        if ((environment & (1 << i)) != 0) {
+          trueVariables.add(freeNames.get(i));
+        }
+      }
+      try {
+        if (!evaluateBooleanExpression(qExpr, trueVariables)) {
+          return false;
+        }
+      } catch (UserError e) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**

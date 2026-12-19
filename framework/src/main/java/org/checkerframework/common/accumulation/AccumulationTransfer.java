@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
@@ -28,7 +29,9 @@ import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAbstractTransfer;
+import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.QualifierHierarchy;
+import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -274,6 +277,9 @@ public class AccumulationTransfer
             .getReturnType()
             .getPrimaryAnnotationInHierarchy(atypeFactory.top);
     if (returnAnno == null) {
+      returnAnno = adaptedReturnAnnotation(tree, method);
+    }
+    if (returnAnno == null) {
       return;
     }
     if (atypeFactory.isAccumulatorAnnotation(returnAnno)) {
@@ -290,6 +296,32 @@ public class AccumulationTransfer
         accumulateIntoReceivers(node, result, required, 0);
       }
     }
+  }
+
+  /**
+   * Returns the annotation on the return type of the method that {@code tree} invokes, viewpoint
+   * adapted to the type of the receiver. This matters if the declared return type is a type
+   * variable, as for {@code @This B m()} in {@code Base<B>}: for a receiver of type {@code
+   * Base<@CalledMethodsPredicate("a") Impl>}, the result is {@code @CalledMethodsPredicate("a")}.
+   * The result does not account for the flow-refined primary annotation of the receiver.
+   *
+   * @param tree a method invocation
+   * @param method the method that {@code tree} invokes
+   * @return the annotation on the return type of {@code method}, viewpoint-adapted to the type of
+   *     the receiver of {@code tree}; or null if there is none
+   */
+  private @Nullable AnnotationMirror adaptedReturnAnnotation(
+      MethodInvocationTree tree, ExecutableElement method) {
+    AnnotatedTypeMirror receiverType = atypeFactory.getReceiverType(tree);
+    if (receiverType == null
+        || (receiverType.getKind() != TypeKind.DECLARED
+            && receiverType.getKind() != TypeKind.TYPEVAR)) {
+      return null;
+    }
+    return AnnotatedTypes.asMemberOf(
+            atypeFactory.getProcessingEnv().getTypeUtils(), atypeFactory, receiverType, method)
+        .getReturnType()
+        .getPrimaryAnnotationInHierarchy(atypeFactory.top);
   }
 
   /**
@@ -607,9 +639,13 @@ public class AccumulationTransfer
    * assignment to a receiver or argument that the postcondition does not refer to is irrelevant,
    * even if it is syntactically part of {@code expr}: {@code r = t} is irrelevant to a
    * postcondition about {@code this.f} in {@code h.b(r, r = t)}, and {@code h.f = s} is irrelevant
-   * to a postcondition about {@code this.f} in {@code h.b(h.f, h.f = s)}. Like {@link
-   * #mightHaveBeenReassigned}, this method does not consider whether a method invocation in an
-   * argument might change the value of a field.
+   * to a postcondition about {@code this.f} in {@code h.b(h.f, h.f = s)}.
+   *
+   * <p>Unlike {@link #mightHaveBeenReassigned}, this method also considers whether a method or
+   * constructor invocation in a later argument might change the value of a captured field, as in
+   * {@code ensureB(h.f, h.swap())}, where {@code swap()} might assign {@code h.f} after its
+   * original value has been passed. Like {@link #mightHaveBeenReassigned}, this method does not
+   * consider whether the invoked method itself changes the value of an expression.
    */
   @Override
   protected boolean postconditionExpressionMightHaveBeenReassigned(
@@ -629,7 +665,7 @@ public class AccumulationTransfer
     } else {
       return false;
     }
-    if (!atypeFactory.mightAssignTo(expr, arguments)) {
+    if (!atypeFactory.mightChangeValueOf(expr, arguments)) {
       return false;
     }
     // The postcondition's expression as written at the declaration of the invoked method.  It says
@@ -691,7 +727,8 @@ public class AccumulationTransfer
   }
 
   /**
-   * Returns true if evaluating {@code laterTrees} might change the value of {@code capturedTree}.
+   * Returns true if evaluating {@code laterTrees} might change the value of {@code capturedTree},
+   * by an assignment or by a method or constructor invocation that might assign a field.
    *
    * @param capturedTree the receiver or an argument of an invocation
    * @param laterTrees the arguments of the invocation that are evaluated after {@code capturedTree}
@@ -703,7 +740,7 @@ public class AccumulationTransfer
       return false;
     }
     JavaExpression captured = JavaExpression.fromTree(capturedTree);
-    return atypeFactory.mightAssignTo(captured, laterTrees);
+    return atypeFactory.mightChangeValueOf(captured, laterTrees);
   }
 
   /**
