@@ -36,7 +36,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import javax.lang.model.element.AnnotationMirror;
-import javax.lang.model.element.AnnotationValue;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
@@ -2215,31 +2214,17 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns true if an element of the given annotation is, or contains, a string that represents an
-   * error in a Java expression (see {@link DependentTypesError#isExpressionError}). {@link
-   * DependentTypesHelper#convertAnnotationMirror} passes such a string through without parsing it.
+   * Returns true if a Java expression element of the given annotation contains a string that
+   * represents an error in a Java expression (see {@link DependentTypesError#isExpressionError}).
+   * {@link DependentTypesHelper#convertAnnotationMirror} passes such a string through without
+   * parsing it. A string in an element that is not a Java expression, such as that of a qualifier
+   * that has no Java expression elements, is not considered.
    *
    * @param anno an annotation
-   * @return true if an element of {@code anno} is or contains an expression error string
+   * @return true if a Java expression element of {@code anno} contains an expression error string
    */
-  private static boolean containsExpressionError(AnnotationMirror anno) {
-    for (AnnotationValue value : anno.getElementValues().values()) {
-      Object v = value.getValue();
-      if (v instanceof String s) {
-        if (DependentTypesError.isExpressionError(s)) {
-          return true;
-        }
-      } else if (v instanceof List<?> list) {
-        for (Object element : list) {
-          if (element instanceof AnnotationValue av
-              && av.getValue() instanceof String s
-              && DependentTypesError.isExpressionError(s)) {
-            return true;
-          }
-        }
-      }
-    }
-    return false;
+  private boolean containsExpressionError(AnnotationMirror anno) {
+    return analysis.atypeFactory.getDependentTypesHelper().hasExpressionError(anno);
   }
 
   /**
