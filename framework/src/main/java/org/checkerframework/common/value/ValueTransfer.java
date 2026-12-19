@@ -645,7 +645,7 @@ public class ValueTransfer extends CFTransfer {
       return result;
     }
     // `anno` is null if `value` has no Value Checker annotation; then there is nothing to round.
-    @Nullable AnnotationMirror anno = getValueAnnotation(value);
+    AnnotationMirror anno = getValueAnnotation(value);
     if (anno == null) {
       return result;
     }
@@ -1343,10 +1343,15 @@ public class ValueTransfer extends CFTransfer {
     // `float`).  The comparison compares the widened values, but widening can round a value, as
     // `(float) 16777217` is 16777216f.  Refining an operand by its widened values could
     // therefore store a value that the operand never has.
+    // The annotation of a `float` operand might have a value that no `float` has, which converting
+    // to `float` can round to either of two `float`s; `roundToFloat` keeps both.  See
+    // `ValueAnnotatedTypeFactory.roundToFloat`.
+    TypeMirror leftType = numericType(JavaExpression.fromNode(leftNode).getType());
+    TypeMirror rightType = numericType(JavaExpression.fromNode(rightNode).getType());
     List<? extends Number> lefts =
-        getNumericalValues(numericType(JavaExpression.fromNode(leftNode).getType()), leftAnno);
+        getNumericalValues(leftType, atypeFactory.roundToFloat(leftAnno, leftType));
     List<? extends Number> rights =
-        getNumericalValues(numericType(JavaExpression.fromNode(rightNode).getType()), rightAnno);
+        getNumericalValues(rightType, atypeFactory.roundToFloat(rightAnno, rightType));
 
     if (lefts == null || rights == null) {
       // Appropriately handle bottom when something is compared to bottom.
@@ -1695,10 +1700,12 @@ public class ValueTransfer extends CFTransfer {
    * that the type cannot represent exactly. Such a range might come from an earlier conversion that
    * the range does not reflect: after {@code float f = i;} where {@code i} is {@code @IntRange(from
    * = 16777217, to = 16777219)}, {@code f} has that range but might be 16777216f, and so might
-   * {@code (int) f}. The earlier conversion might have rounded to {@code float} even if the
-   * expression has type {@code double}, as in {@code double d = (float) i;}, so this check uses the
-   * precision of {@code float} for both floating-point types. The check does not apply to a
-   * floating-point literal, whose annotation describes its run-time value: {@code (double)
+   * {@code (int) f}. Likewise, after {@code double d = l;}, the range of {@code d} might contain an
+   * integer that a {@code double} cannot represent exactly. The check uses the precision of the
+   * type of the expression: a conversion of a {@code float} to {@code double}, as in {@code double
+   * d = (float) i;}, rounds the annotation of the {@code float}, so the annotation of a {@code
+   * double} is not stale with respect to the precision of {@code float}. The check does not apply
+   * to a floating-point literal, whose annotation describes its run-time value: {@code (double)
    * 20_000_000f} does not round. Nor does it apply to a {@link
    * org.checkerframework.common.value.qual.DoubleVal} annotation of a {@code double}, nor to one of
    * a {@code float} whose integral values a {@code float} can represent exactly, because such an
@@ -1737,9 +1744,11 @@ public class ValueTransfer extends CFTransfer {
           return false;
         }
         // `node` is not a conversion, but its value might have been rounded by an earlier
-        // conversion whose result the store does not round, as in `float f = i;`.  If so, its
-        // range might not contain its value.  That conversion might have been to `float` even if
-        // `node` is a `double`, as in `double d = (float) i;`, so use the precision of `float`.
+        // conversion whose result the store does not round, as in `float f = i;` or `double d =
+        // l;`.  If so, its range might not contain its value.  A conversion of a `float` to
+        // `double`, as in `double d = (float) i;`, rounds the annotation of the `float`
+        // (`visitWideningConversion` and a cast do so), so the precision of the type of `node`
+        // determines whether its annotation might be stale.
         TypeKind kind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
         if (kind == null || !TypeKindUtils.isFloatingPoint(kind)) {
           return false;
@@ -1765,17 +1774,18 @@ public class ValueTransfer extends CFTransfer {
         }
         if (anno != null
             && AnnotationUtils.areSameByName(anno, ValueAnnotatedTypeFactory.INTVAL_NAME)) {
-          // An @IntVal annotation is stale only if it contains an integer that a `float` cannot
-          // represent exactly, as for `float f = i;` where `i` is 16777217.  Otherwise, its values
-          // are run-time values, as for `float f = i;` where `i` is 20_000_000.
+          // An @IntVal annotation is stale only if it contains an integer that the type of `node`
+          // cannot represent exactly, as for `float f = i;` where `i` is 16777217.  Otherwise, its
+          // values are run-time values, as for `float f = i;` where `i` is 20_000_000, or for
+          // `double d = i;` where `i` is 16777217.
           for (Long value : atypeFactory.getIntValues(anno)) {
-            if (!isExactlyRepresentableAsFloat(value)) {
+            if (!isExactlyRepresentable(value, kind)) {
               return true;
             }
           }
           return false;
         }
-        return mightConvertInexactly(TypeKind.LONG, TypeKind.FLOAT, range);
+        return mightConvertInexactly(TypeKind.LONG, kind, range);
       }
       TypeKind fromKind = TypeKindUtils.primitiveOrBoxedToTypeKind(operand.getType());
       TypeKind toKind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
@@ -1817,21 +1827,22 @@ public class ValueTransfer extends CFTransfer {
   }
 
   /**
-   * Returns true if a {@code float} can represent the given integer exactly. That is the case if
-   * the integer, divided by its greatest power-of-two factor, has a magnitude of at most 24 bits,
-   * which is the number of bits in the significand of a {@code float}, including the implicit
-   * leading bit.
+   * Returns true if the given floating-point type can represent the given integer exactly. That is
+   * the case if the integer, divided by its greatest power-of-two factor, has a magnitude of at
+   * most the number of bits in the significand of the type, including the implicit leading bit: 24
+   * for {@code float} and 53 for {@code double}.
    *
    * @param value an integer
-   * @return true if converting {@code value} to {@code float} does not round it
+   * @param kind {@link TypeKind#FLOAT} or {@link TypeKind#DOUBLE}
+   * @return true if converting {@code value} to the type {@code kind} does not round it
    */
-  private static boolean isExactlyRepresentableAsFloat(long value) {
+  private static boolean isExactlyRepresentable(long value, TypeKind kind) {
     if (value == 0) {
       return true;
     }
     // For Long.MIN_VALUE, which is -2^63, the quotient is 1.
     long oddPart = value / Long.lowestOneBit(value);
-    return Math.abs(oddPart) < (1L << 24);
+    return Math.abs(oddPart) < (1L << (kind == TypeKind.FLOAT ? 24 : 53));
   }
 
   /**
@@ -1957,18 +1968,24 @@ public class ValueTransfer extends CFTransfer {
       // a `float` that a comparison permits is also incomparable to the unrounded `@IntVal` of an
       // integer that was converted to the `float`.  `roundToType` returns its argument for a
       // non-floating-point type.
+      // True if the stored annotation is a range that is too wide to enumerate and that might
+      // contain integers that were not rounded to the type of `je`.
+      boolean storedWideRange = false;
       if (TypesUtils.isFloatingPoint(je.getType())) {
         AnnotationMirror roundedAnno = roundToType(currentAnno, je.getType());
-        // If `roundedAnno` is `@UnknownVal`, the stored annotation is a range too wide to
-        // enumerate; it remains sound, so let `insertValue` keep it.
-        if (!AnnotationUtils.areSame(roundedAnno, currentAnno)
-            && !AnnotationUtils.areSame(roundedAnno, atypeFactory.UNKNOWNVAL)) {
-          // The stored annotation is for unrounded integers, so it might be incomparable to the
-          // greatest lower bound below, in which case `insertValue` would keep the stored
-          // annotation and discard the greatest lower bound.  The greatest lower bound
-          // incorporates `roundedAnno`, so discard the stored annotation.  The Constant Value
-          // Checker has a single qualifier hierarchy, so no other qualifier is lost.
-          store.clearValue(je);
+        if (!AnnotationUtils.areSame(roundedAnno, currentAnno)) {
+          if (AnnotationUtils.areSame(roundedAnno, atypeFactory.UNKNOWNVAL)) {
+            // The stored annotation is a range too wide to enumerate.  It remains sound, so
+            // `insertValue` may keep it, unless the greatest lower bound below is more precise.
+            storedWideRange = true;
+          } else {
+            // The stored annotation is for unrounded integers, so it might be incomparable to the
+            // greatest lower bound below, in which case `insertValue` would keep the stored
+            // annotation and discard the greatest lower bound.  The greatest lower bound
+            // incorporates `roundedAnno`, so discard the stored annotation.  The Constant Value
+            // Checker has a single qualifier hierarchy, so no other qualifier is lost.
+            store.clearValue(je);
+          }
         }
         currentAnno = roundedAnno;
       }
@@ -1979,6 +1996,16 @@ public class ValueTransfer extends CFTransfer {
           qualHierarchy.greatestLowerBoundShallow(
               convertToTypeOf(anno, je), je.getType(), currentAnno, je.getType());
       if (newAnno != null) {
+        if (storedWideRange
+            && (AnnotationUtils.areSameByName(newAnno, ValueAnnotatedTypeFactory.DOUBLEVAL_NAME)
+                || AnnotationUtils.areSameByName(newAnno, ValueAnnotatedTypeFactory.INTVAL_NAME))) {
+          // The stored range might be incomparable to `newAnno`, as `@IntRange(from = 268435457,
+          // to = 268435468)` is to `@DoubleVal(268435456)` for a `float` that is converted from an
+          // `int` in that range and then compared to 268435456d.  Then `insertValue` would keep
+          // the stored range.  `newAnno` is a finite set of the values that the comparison
+          // permits, so it is more precise; discard the stored range.
+          store.clearValue(je);
+        }
         store.insertValue(je, newAnno);
       }
 
