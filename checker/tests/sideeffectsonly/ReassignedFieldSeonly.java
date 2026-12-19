@@ -301,9 +301,12 @@ public class ReassignedFieldSeonly {
     reassignAndClear(new Node[] {saved}, p);
   }
 
-  // Another call's assignment to `p.next` still counts.
+  // Another call's assignment to `p.next` still counts.  Conversely, `setNext` might modify the
+  // object that `p.next` denotes, which `reassignAndClear` might have assigned, as in
+  // `callReassignInLoop`.
   @SideEffectsOnly("#1.next")
   static void callWithArrayOfLocalCopyAfterReassign(Node p) {
+    // :: error: (purity.incorrect.sideeffectsonly)
     setNext(p, SHARED);
     Node saved = p.next;
     // :: error: (purity.incorrect.sideeffectsonly)
