@@ -10,10 +10,12 @@ import java.util.Set;
 import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
+import org.checkerframework.framework.type.TypeHierarchy;
 import org.checkerframework.framework.util.typeinference8.types.AbstractQualifier;
 import org.checkerframework.framework.util.typeinference8.types.AbstractType;
 import org.checkerframework.framework.util.typeinference8.types.InferenceType;
 import org.checkerframework.framework.util.typeinference8.types.ProperType;
+import org.checkerframework.framework.util.typeinference8.types.QualifierVar;
 import org.checkerframework.framework.util.typeinference8.types.UseOfVariable;
 import org.checkerframework.framework.util.typeinference8.types.Variable;
 import org.checkerframework.framework.util.typeinference8.types.VariableBounds;
@@ -223,6 +225,7 @@ public class Typing extends TypeConstraint {
    */
   private ReductionResult reduceSubtyping(Java8InferenceContext context) {
     if (S.isProper() && T.isProper()) {
+      addQualifierBoundsOfIgnoredComponents(context);
       ReductionResult isSubtype = ((ProperType) S).isSubType((ProperType) T);
       if (isSubtype == ConstraintSet.TRUE) {
         return ConstraintSet.TRUE;
@@ -261,7 +264,7 @@ public class Typing extends TypeConstraint {
 
     return switch (T.getTypeKind()) {
       case DECLARED -> reduceSubtypeClass(context);
-      case ARRAY -> reduceSubtypeArray();
+      case ARRAY -> reduceSubtypeArray(context);
       case WILDCARD, TYPEVAR -> reduceSubtypeTypeVariable();
       case INTERSECTION -> reduceSubtypingIntersection();
       default -> ConstraintSet.FALSE;
@@ -296,7 +299,14 @@ public class Typing extends TypeConstraint {
       // looking at the type arguments that capture conversion would have changed.
       AbstractType capturedS =
           !T.isRaw() && S.isProper() && S.isWildcardParameterizedType() ? S.capture(context) : S;
-      AbstractType sAsSuper = capturedS.asSuper(T.getJavaType());
+      // If S is, or has as its upper bound, an intersection type, then several of its bounds can
+      // be subtypes of the class of T.  They give the same Java type but can differ in their
+      // annotations, and S is a subtype of T if any of them is.  So prefer a bound that agrees
+      // with the proper type arguments of T over the first such bound, which javac uses.
+      AbstractType sAsSuper = T.isRaw() ? null : capturedS.asSuperThroughAgreeingBound(T);
+      if (sAsSuper == null) {
+        sAsSuper = capturedS.asSuper(T.getJavaType());
+      }
       if (sAsSuper == null) {
         return ConstraintSet.FALSE;
       } else if (sAsSuper.isRaw() || T.isRaw()) {
@@ -373,12 +383,104 @@ public class Typing extends TypeConstraint {
   }
 
   /**
+   * If array subtyping is invariant (see {@link TypeHierarchy#hasInvariantArrayComponents}) and
+   * {@code S} and {@code T} are proper array types, adds the qualifier bounds that {@link
+   * #reduceSubtypeArray} adds to a use of a variable as a component type:
+   *
+   * <ul>
+   *   <li>If the origin of {@code S} (see {@link ProperType#getOrigin}) is an array type whose
+   *       component type is a use of a variable, then this method adds the qualifiers of the
+   *       component type of {@code T} as a qualifier lower bound of that variable.
+   *   <li>If the origin of {@code T} is an array type whose component type is a use of a variable,
+   *       then this method adds the qualifiers of the component type of {@code S} as a qualifier
+   *       upper bound of that variable.
+   * </ul>
+   *
+   * <p>This method does the same for corresponding component types of the component types, at each
+   * level of nesting, as {@link #reduceSubtypeArray} does when it recurs on a component subtype
+   * constraint.
+   *
+   * <p>This method adds no bound from a component type that ignores annotations.
+   *
+   * <p>An instantiation that ignores annotations, such as the one that the use {@code Box<@NonNull
+   * B>} gives a variable B, can make an array type such as {@code B[]} proper before this
+   * constraint is reduced, so {@link #reduceSubtypeArray} never sees the use of B. The annotations
+   * of the proper component type are not B's, so without these bounds B would get no qualifier
+   * bound from the array, although the type hierarchy compares the component types for equality.
+   *
+   * @param context the context
+   */
+  private void addQualifierBoundsOfIgnoredComponents(Java8InferenceContext context) {
+    if (!context.typeFactory.getTypeHierarchy().hasInvariantArrayComponents()) {
+      return;
+    }
+    addQualifierBoundsOfIgnoredComponents(S, T);
+  }
+
+  /**
+   * If {@code sub} and {@code sup} are proper array types, adds the qualifier bounds described in
+   * {@link #addQualifierBoundsOfIgnoredComponents(Java8InferenceContext)} for {@code sub} and
+   * {@code sup}, and then, if their component types are array types, for those component types,
+   * recursively. The type hierarchy compares the component types of two arrays for equality, so it
+   * compares their nested component types for equality too, and a use of a variable such as the
+   * {@code B} in {@code B[][]} is the component type of an origin only at the innermost level.
+   *
+   * <p>This method does not descend into a component type whose annotations are ignored.
+   *
+   * @param sub the subtype; a proper type
+   * @param sup the supertype; a proper type
+   */
+  private static void addQualifierBoundsOfIgnoredComponents(AbstractType sub, AbstractType sup) {
+    if (sub.getTypeKind() != TypeKind.ARRAY || sup.getTypeKind() != TypeKind.ARRAY) {
+      return;
+    }
+    AbstractType sComponentType = sub.getComponentType();
+    AbstractType tComponentType = sup.getComponentType();
+    if (sComponentType == null || tComponentType == null) {
+      return;
+    }
+    AbstractType sOrigin = sub.getOrigin();
+    AbstractType sOriginComponent = sOrigin == null ? null : sOrigin.getComponentType();
+    if (sOriginComponent != null
+        && sOriginComponent.isUseOfVariable()
+        && !tComponentType.ignoreAnnotations) {
+      ((UseOfVariable) sOriginComponent)
+          .addQualifierBound(
+              BoundKind.LOWER,
+              AbstractQualifier.removeUnsolvedPolymorphic(tComponentType.getQualifiers()));
+    }
+    AbstractType tOrigin = sup.getOrigin();
+    AbstractType tOriginComponent = tOrigin == null ? null : tOrigin.getComponentType();
+    if (tOriginComponent != null
+        && tOriginComponent.isUseOfVariable()
+        && !sComponentType.ignoreAnnotations) {
+      ((UseOfVariable) tOriginComponent)
+          .addQualifierBound(
+              BoundKind.UPPER,
+              AbstractQualifier.removeUnsolvedPolymorphic(sComponentType.getQualifiers()));
+    }
+    if (!sComponentType.ignoreAnnotations
+        && !tComponentType.ignoreAnnotations
+        && sComponentType.isProper()
+        && tComponentType.isProper()) {
+      addQualifierBoundsOfIgnoredComponents(sComponentType, tComponentType);
+    }
+  }
+
+  /**
    * Returns the result of reducing this constraint, assuming it is a subtyping constraint where
    * {@code T} is an array type. See JLS 18.2.3.
    *
+   * <p>If array subtyping is invariant (see {@link TypeHierarchy#hasInvariantArrayComponents}), the
+   * component types of the two arrays must be equal in the qualifier hierarchy, not merely
+   * subtypes. The subtype constraint between the component types relates their qualifiers in one
+   * direction, so this method also adds qualifier constraints and qualifier bounds that relate them
+   * in the other direction; see {@link #addInvariantQualifierConstraints}.
+   *
+   * @param context an inference context
    * @return the result of reducing the constraint
    */
-  private ReductionResult reduceSubtypeArray() {
+  private ReductionResult reduceSubtypeArray(Java8InferenceContext context) {
     AbstractType msArrayType = S.getMostSpecificArrayType();
     if (msArrayType == null) {
       return ConstraintSet.FALSE;
@@ -390,7 +492,82 @@ public class Typing extends TypeConstraint {
       assert sComponentType != null : "@AssumeAssertion(nullness): msArrayType is an array type";
       AbstractType tComponentType = T.getComponentType();
       assert tComponentType != null : "@AssumeAssertion(nullness): T is an array type";
-      return new Typing(this, sComponentType, tComponentType, Kind.SUBTYPE);
+      Typing componentSubtype = new Typing(this, sComponentType, tComponentType, Kind.SUBTYPE);
+      if (!context.typeFactory.getTypeHierarchy().hasInvariantArrayComponents()) {
+        return componentSubtype;
+      }
+      ConstraintSet constraintSet = new ConstraintSet();
+      constraintSet.add(componentSubtype);
+      addInvariantQualifierConstraints(constraintSet, sComponentType, tComponentType);
+      return constraintSet;
+    }
+  }
+
+  /**
+   * Adds qualifier bounds and qualifier constraints that require the primary qualifiers of {@code
+   * sup} to be subtypes of those of {@code sub}, where {@code sub} and {@code sup} are the
+   * component types of two arrays. Together with the subtype constraint {@code sub <: sup}, which
+   * relates the qualifiers in the other direction, this requires the qualifiers to be equal.
+   *
+   * <ul>
+   *   <li>If {@code sub} is a use of a variable, adds the qualifiers of {@code sup} to the variable
+   *       as a lower qualifier bound.
+   *   <li>If {@code sup} is a use of a variable, adds the qualifiers of {@code sub} to the variable
+   *       as an upper qualifier bound.
+   *   <li>If neither is a use of a variable, adds to {@code set} a {@link Kind#QUALIFIER_SUBTYPE}
+   *       constraint between each two qualifiers in the same hierarchy of which at least one is a
+   *       {@link QualifierVar}.
+   * </ul>
+   *
+   * A qualifier bound is added only if the use has no primary annotation (see {@link
+   * UseOfVariable#addQualifierBound}). This method adds nothing if {@code sub} or {@code sup}
+   * ignores annotations.
+   *
+   * @param set the constraint set to add to
+   * @param sub a type whose Java type is a subtype of that of {@code sup}
+   * @param sup a type whose Java type is a supertype of that of {@code sub}
+   */
+  private static void addInvariantQualifierConstraints(
+      ConstraintSet set, AbstractType sub, AbstractType sup) {
+    // This method relates qualifiers rather than adding the constraint `sup <: sub`, because that
+    // constraint reduces to false when the Java type of `sup` is a strict supertype of that of
+    // `sub`, as `Number` is of `Integer`.
+
+    // TODO: A use of a variable without a primary annotation, and a type variable without a
+    // primary annotation, have no qualifiers.  If one of the two types is such a use and the other
+    // is a type variable without a primary annotation or another such use, then this method
+    // relates nothing.  The subtype constraint `sub <: sup` relates their qualifiers in one
+    // direction only, so inference can choose qualifiers for the two that differ, as
+    // -AinvariantArrays forbids.  Fixing this requires a qualifier bound that relates a variable to
+    // another variable or to a type variable, rather than to a set of qualifiers.
+
+    if (sub.ignoreAnnotations || sup.ignoreAnnotations) {
+      return;
+    }
+    Set<? extends AbstractQualifier> subQualifiers =
+        AbstractQualifier.removeUnsolvedPolymorphic(sub.getQualifiers());
+    Set<? extends AbstractQualifier> supQualifiers =
+        AbstractQualifier.removeUnsolvedPolymorphic(sup.getQualifiers());
+    if (sub.isUseOfVariable()) {
+      ((UseOfVariable) sub).addQualifierBound(BoundKind.LOWER, supQualifiers);
+    }
+    if (sup.isUseOfVariable()) {
+      ((UseOfVariable) sup).addQualifierBound(BoundKind.UPPER, subQualifiers);
+    }
+    if (sub.isUseOfVariable() || sup.isUseOfVariable()) {
+      return;
+    }
+    // Do not relate two concrete qualifiers.  Whether they match does not depend on the type
+    // arguments that are inferred.  The type-checker compares them and issues a more informative
+    // error message than inference could; see Expression#reduceProperType.
+    for (AbstractQualifier supQualifier : supQualifiers) {
+      for (AbstractQualifier subQualifier : subQualifiers) {
+        if ((supQualifier instanceof QualifierVar || subQualifier instanceof QualifierVar)
+            && supQualifier.sameHierarchy(subQualifier)
+            && !supQualifier.equals(subQualifier)) {
+          set.add(new QualifierTyping(supQualifier, subQualifier, Kind.QUALIFIER_SUBTYPE));
+        }
+      }
     }
   }
 
