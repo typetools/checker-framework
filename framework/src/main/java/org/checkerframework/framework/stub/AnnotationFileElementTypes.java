@@ -2,6 +2,7 @@ package org.checkerframework.framework.stub;
 
 import com.sun.source.tree.CompilationUnitTree;
 import io.github.classgraph.ClassGraph;
+import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
@@ -146,6 +147,8 @@ public class AnnotationFileElementTypes {
    *   <li>Stub files returned by {@link BaseTypeChecker#getExtraStubFiles} (treated like those
    *       listed in @StubFiles annotation)
    *   <li>Stub files provided via {@code -Astubs} compiler option
+   *   <li>IntelliJ IDEA external annotations provided via {@code -AintellijAnnotations} compiler
+   *       option
    * </ol>
    *
    * <p>If a type is annotated with a qualifier from the same hierarchy in more than one stub file,
@@ -182,9 +185,6 @@ public class AnnotationFileElementTypes {
         // This preps but does not parse the JDK files (except package-info.java files).
         // The JDK source code files will be parsed later, on demand.
         prepJdkStubs();
-        // prepping the JDK parses all package-info.java files, which sets the `parsing` field
-        // to false, so re-set it to true.
-        parsing = true;
       }
 
       // 3. Stub files listed in @StubFiles annotation on the checker
@@ -203,6 +203,16 @@ public class AnnotationFileElementTypes {
         parseAnnotationFiles(
             SystemUtil.pathSeparatorSplitter.splitToList(stubsOption),
             AnnotationFileType.COMMAND_LINE_STUB);
+      }
+
+      // 6. Annotations provided via -AintellijAnnotations command-line option
+      // Do not consider options passed only to a subchecker, such as
+      // -ASubchecker_intellijAnnotations=..., which apply only to that subchecker.
+      String intellijAnnotationsOption =
+          checker.getOptionsNoSubcheckers().get("intellijAnnotations");
+      if (intellijAnnotationsOption != null) {
+        parseIntellijAnnotations(
+            SystemUtil.pathSeparatorSplitter.splitToList(intellijAnnotationsOption));
       }
     } finally {
       parsing = false;
@@ -296,6 +306,87 @@ public class AnnotationFileElementTypes {
           Diagnostic.Kind.WARNING, "Could not read ajava file: " + ajavaPath + ": " + e);
     } finally {
       parsing = false;
+    }
+  }
+
+  /**
+   * Parses IntelliJ annotation files.
+   *
+   * @param intellijAnnotationPaths list of files, directories, or jars/zips to parse
+   */
+  public void parseIntellijAnnotations(List<String> intellijAnnotationPaths) {
+    if (intellijAnnotationPaths.isEmpty()) {
+      return;
+    }
+    boolean wasParsing = parsing;
+    parsing = true;
+    try {
+      ProcessingEnvironment processingEnv = factory.getProcessingEnv();
+      if (stubDebug) {
+        AnnotationFileParser.stubDebugStatic(
+            processingEnv, "AFET.parseIntellijAnnotations(%s)", intellijAnnotationPaths);
+      }
+      SourceChecker checker = factory.getChecker();
+      for (String path : intellijAnnotationPaths) {
+        File location = AnnotationFileUtil.findFileSystemLocation(path);
+        if (location == null) {
+          checker.messageOnce(
+              Diagnostic.Kind.ERROR, "IntelliJ IDEA annotations file not found: " + path);
+          continue;
+        }
+        // Parse each resource as it is found, so that the contents of all the annotation files
+        // in an archive need not be in memory at once.  Count every resource, including
+        // unreadable ones, which are reported when they are parsed.
+        int[] numResources = {0};
+        AnnotationFileUtil.forEachAnnotationFile(
+            location,
+            AnnotationFileType.INTELLIJ_ANNOTATIONS,
+            resource -> {
+              numResources[0]++;
+              parseIntellijAnnotationResource(resource);
+            },
+            archive ->
+                checker.messageOnce(
+                    Diagnostic.Kind.NOTE,
+                    "Not reading archive "
+                        + archive
+                        + ", which is within directory "
+                        + path
+                        + "; to read it, name the archive itself"));
+        if (numResources[0] == 0) {
+          // The path exists but contains no annotations.xml file, so the user gets no
+          // annotations from it.  That is most likely a mistake, so warn rather than issuing a
+          // note, which javac does not display by default.
+          checker.messageOnce(
+              Diagnostic.Kind.WARNING, "No annotations.xml file found within " + path);
+        }
+      }
+    } finally {
+      parsing = wasParsing;
+    }
+  }
+
+  /**
+   * Parses the given IntelliJ IDEA annotation file. Issues an error if it cannot be read.
+   *
+   * @param resource an IntelliJ IDEA annotation file
+   */
+  private void parseIntellijAnnotationResource(AnnotationFileResource resource) {
+    try (BufferedInputStream annotationFileStream =
+        new BufferedInputStream(resource.getInputStream())) {
+      IntelliJAnnotationParser.parseAnnotationsXml(
+          resource.getDescription(),
+          annotationFileStream,
+          factory,
+          factory.getProcessingEnv(),
+          annotationFileAnnos,
+          this::maybeParseEnclosingJdkClass);
+    } catch (IOException e) {
+      factory
+          .getChecker()
+          .messageOnce(
+              Diagnostic.Kind.ERROR,
+              "Could not read IntelliJ IDEA annotations: " + resource.getDescription() + ": " + e);
     }
   }
 
@@ -853,6 +944,8 @@ public class AnnotationFileElementTypes {
    * @param path path to file to parse
    */
   private void parseJdkStubFile(Path path) {
+    // This method can be called while an IntelliJ IDEA annotation file is being parsed.
+    boolean wasParsing = parsing;
     parsing = true;
     try (InputStream jdkStub = Files.newInputStream(path)) {
       AnnotationFileParser.parseJdkFileAsStub(
@@ -864,7 +957,7 @@ public class AnnotationFileElementTypes {
     } catch (IOException e) {
       throw new BugInCF("cannot open the jdk stub file " + path, e);
     } finally {
-      parsing = false;
+      parsing = wasParsing;
     }
   }
 
@@ -879,6 +972,8 @@ public class AnnotationFileElementTypes {
     }
 
     JarURLConnection connection = getJarURLConnectionToJdk();
+    // This method can be called while an IntelliJ IDEA annotation file is being parsed.
+    boolean wasParsing = parsing;
     parsing = true;
     try (JarFile jarFile = connection.getJarFile()) {
       try (InputStream jdkStub = jarFile.getInputStream(jarFile.getJarEntry(jarEntryName))) {
@@ -892,7 +987,7 @@ public class AnnotationFileElementTypes {
     } catch (BugInCF e) {
       throw new BugInCF("Exception while parsing " + jarEntryName + ": " + e.getMessage(), e);
     } finally {
-      parsing = false;
+      parsing = wasParsing;
     }
 
     if (stubDebug) {
