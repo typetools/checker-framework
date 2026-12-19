@@ -1267,7 +1267,9 @@ public abstract class CFAbstractTransfer<
   private boolean sameConversions(Node left, Node right, Map<Node, Node> compared) {
     Node previous = compared.get(left);
     if (previous != null) {
-      return previous == right;
+      @SuppressWarnings("interning:not.interned") // `compared` maps to nodes by identity
+      boolean sameNode = previous == right;
+      return sameNode;
     }
     boolean same;
     if (left.getClass() != right.getClass()) {

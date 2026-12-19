@@ -1505,8 +1505,8 @@ public class DependentTypesHelper {
    * where {@code pick} takes a variable number of arguments, passes a different array to each call
    * (see {@link #createsVarargsArray}), {@code pick(1000).arr = pick(1000).arr}, where {@code pick}
    * takes an {@code Integer}, might pass a different object to each call (see {@link
-   * #boxesArgument}), and reading a static field might run a class initializer
-   * that reassigns a variable that was read earlier (see {@link #mightInitializeClass}).
+   * #boxesArgument}), and reading a static field might run a class initializer that reassigns a
+   * variable that was read earlier (see {@link #mightInitializeClass}).
    *
    * <p>The caller must check that the two sides of the assignment perform the same conversions,
    * because a conversion might change the value, as in {@code end = (int) end} where {@code end} is
@@ -1538,9 +1538,9 @@ public class DependentTypesHelper {
    * selects which variable {@code target} denotes: the receiver of a field access, or the array or
    * the index of an array access. Java evaluates the selectors of the left-hand side before the
    * right-hand side, so if another thread reassigns {@code k} in between, then {@code rows[k] =
-   * rows[k]} might assign one element the value of another. A selector that is a local variable,
-   * as {@code k} is in that assignment if {@code rows} and {@code k} are local variables, cannot
-   * be reassigned by another thread.
+   * rows[k]} might assign one element the value of another. A selector that is a local variable, as
+   * {@code k} is in that assignment if {@code rows} and {@code k} are local variables, cannot be
+   * reassigned by another thread.
    *
    * @param targetTree the left-hand side of an assignment
    * @param valueTree the right-hand side of the assignment
@@ -1733,12 +1733,12 @@ public class DependentTypesHelper {
 
   /**
    * Returns true if other code, such as another thread, might reassign a variable in an expression
-   * that selects which variable {@code target} denotes: the receiver of a field access, or the array
-   * or the index of an array access.
+   * that selects which variable {@code target} denotes: the receiver of a field access, or the
+   * array or the index of an array access.
    *
    * @param target the Java expression for the left-hand side of an assignment
-   * @return true if other code might reassign a variable that selects which variable {@code
-   *     target} denotes
+   * @return true if other code might reassign a variable that selects which variable {@code target}
+   *     denotes
    */
   private static boolean selectorIsAssignableByOtherCode(JavaExpression target) {
     if (target instanceof FieldAccess fieldAccess) {
@@ -2527,7 +2527,7 @@ public class DependentTypesHelper {
         // the field that was accessed.
         JavaExpression receiver = fieldAccessExpr.getReceiver();
         if (accessed.equals(field)
-            || (accessed.getSimpleName().equals(field.getSimpleName())
+            || (accessed.getSimpleName().contentEquals(field.getSimpleName())
                 && isRootedInThis(receiver)
                 && mightHaveEnclosingInstance(path))) {
           found = true;
@@ -2562,8 +2562,7 @@ public class DependentTypesHelper {
 
   /**
    * Returns true if {@code expression} is {@code this} or {@code super}, or a field access or an
-   * array access whose receiver or array is such an expression, as "this.h" and "this.rows[0]"
-   * are.
+   * array access whose receiver or array is such an expression, as "this.h" and "this.rows[0]" are.
    *
    * @param expression a Java expression
    * @return true if {@code expression} is {@code this} or {@code super}, or a chain of field and

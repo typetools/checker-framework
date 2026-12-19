@@ -519,9 +519,7 @@ public class Reassignment {
     if (i >= 0 && i < pick(which, InitWhich.trigger).arr.length) {
       if (i
           == (j =
-              first(
-                  i,
-                  pick(which, InitWhich.trigger).arr = pick(which, InitWhich.trigger).arr))) {
+              first(i, pick(which, InitWhich.trigger).arr = pick(which, InitWhich.trigger).arr))) {
         // :: error: [array.access.unsafe.high.range]
         pick(which, InitWhich.trigger).arr[j] = 0;
       }

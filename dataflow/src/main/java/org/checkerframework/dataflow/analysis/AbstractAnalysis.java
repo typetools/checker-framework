@@ -516,8 +516,8 @@ public abstract class AbstractAnalysis<
    * This method requires a {@code transferInput} that the method can modify.
    *
    * <p>During the fixpoint computation, this also records the value of an assignment to an
-   * effectively final local variable in {@link #finalLocalValues}. A replay of the transfer function
-   * to answer a query about a store (see {@code runAnalysisFor}) does not change {@link
+   * effectively final local variable in {@link #finalLocalValues}. A replay of the transfer
+   * function to answer a query about a store (see {@code runAnalysisFor}) does not change {@link
    * #finalLocalValues}: the analysis result shares that map, and the replay of one of several
    * assignments to the variable would replace or remove the value that the fixpoint computation
    * recorded.

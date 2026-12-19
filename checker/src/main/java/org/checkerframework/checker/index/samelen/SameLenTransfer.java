@@ -273,16 +273,15 @@ public class SameLenTransfer extends CFTransfer {
   /**
    * Returns {@code anno} without each expression that might name a variable that {@code
    * firstOperand} or {@code secondOperand} assigns. For example, if an operand assigns {@code a}
-   * and {@code anno} is {@code @SameLen({"a", "d"})}, then the result is {@code @SameLen("d")}:
-   * the fact about {@code a} might describe its old value, but the fact about {@code d} remains
-   * true. Returns top if no expression remains, or if {@code anno} is not a {@code @SameLen}
-   * annotation but might name an assigned variable.
+   * and {@code anno} is {@code @SameLen({"a", "d"})}, then the result is {@code @SameLen("d")}: the
+   * fact about {@code a} might describe its old value, but the fact about {@code d} remains true.
+   * Returns top if no expression remains, or if {@code anno} is not a {@code @SameLen} annotation
+   * but might name an assigned variable.
    *
    * @param anno an annotation in the SameLen hierarchy
    * @param firstOperand the first operand of an equality operator
    * @param secondOperand the second operand of the equality operator
-   * @return {@code anno} without each expression that might name a variable that an operand
-   *     assigns
+   * @return {@code anno} without each expression that might name a variable that an operand assigns
    */
   private AnnotationMirror withoutExpressionsAssignedIn(
       AnnotationMirror anno, Node firstOperand, Node secondOperand) {
