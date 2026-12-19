@@ -11,6 +11,40 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+New method `TreeUtils.isVariableTypeInferred()` returns true if a
+variable's type is not written in source code.  On JDK 22 and later,
+`AnnotatedTypeMirror.getExplicitAnnotations()` can return annotations that are
+not written in source code for such a variable, so a check that uses
+`getExplicitAnnotations()` to find the type annotations written on a variable
+declaration should skip such a variable.  Such a variable can still have
+declaration annotations written in source code, such as `@A var x = 1;`.
+
+`CFAbstractTransfer.createTransferResult()` now merges the input's then-store
+and else-store:  the result's then-store and else-store are both their least
+upper bound.  Use it when the input's then-store and else-store describe an
+earlier node, such as an operand.  New method
+`CFAbstractTransfer.createTransferResultKeepingStores()` keeps the input's
+then-store and else-store; use it when they describe the current node, as for a
+cast.
+
+These methods of `CFAbstractTransfer` no longer call `visitNode()`:
+`visitConditionalAnd()`, `visitConditionalNot()`, `visitConditionalOr()`,
+`visitMarker()`, `visitReturn()`, `visitTernaryExpression()`,
+`visitTypeCast()`; for boolean operands, `visitBitwiseAnd()`,
+`visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`, and
+`visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
+`visitNode()` when neither operand has type `boolean`, as when each is a boxed
+`Boolean` or a type variable bounded by `Boolean`, which Java compares by
+reference); and, for a boolean literal that is the right operand of `==`, `!=`,
+`&`, `|`, or `^` (possibly within parentheses, `!` operators, and casts), when
+the input has a then-store and an else-store, `visitValueLiteral()`.  A subclass
+that overrides `visitNode()` must also override these methods to keep its
+behavior for them.
+
+`CFAbstractTransfer.visitLambdaResultExpression()` no longer calls the transfer
+function of the lambda's result node; it uses the value that the result node
+already computed.
+
 `CFAbstractStore.canAlias()` is now final.  It calls the new method
 `CFAbstractAnalysis.canAlias()`, which calls the new method
 `TypesUtils.canAlias()`.  To change the aliasing judgment, override
@@ -26,19 +60,25 @@ Dataflow analysis gives the result of a boxing or unboxing conversion the more
 specific of the qualifiers of the converted value, of the type factory's value,
 and of the store's value, each adapted by
 `AnnotatedTypeFactory.getBoxedAnnotations()` and
-`AnnotatedTypeFactory.getUnboxedAnnotations()`.  If the adapted qualifier of
-the converted value is incomparable with the others, the result has the adapted
-qualifier of the converted value.  Where the adaptation method returns no
+`AnnotatedTypeFactory.getUnboxedAnnotations()` and then limited to the
+qualifier upper bound of the result type.  Dataflow analysis compares these
+limited qualifiers:  if the limited qualifier of the converted value is
+incomparable with the others, the result has the limited qualifier of the
+converted value.  Where the adaptation method returns no
 qualifier, dataflow falls back in two stages.  First, it adapts the type
 factory's value and the store's value; in a hierarchy for which the adaptation
 method returns no qualifier for one of them, that one has the more specific of
 the unadapted qualifiers of the type factory's value and of the store's value.
 Second, it adapts the converted value; in a hierarchy for which the adaptation
 method returns no qualifier for it, the result has the qualifier from the first
-stage, not the qualifier of the converted value.  For example, if the
-adaptation method maps the type factory's qualifier `@B` to top and returns no
-qualifier for the converted value, then the result is top (or the adapted
-qualifier of the store's value, if it is more specific), not `@B`.  For a
+stage, not the qualifier of the converted value.  For example, suppose that
+the adaptation method maps the type factory's qualifier `@B` to top and returns
+no qualifier for the converted value.  If the adaptation method returns a
+qualifier for the store's value, then the result is top (or the adapted
+qualifier of the store's value, if it is more specific), not `@B`.  If the
+adaptation method returns no qualifier for the store's value, then the store's
+value has the more specific of `@B` and the store's unadapted qualifier, so
+the result is `@B` even if the store's value is top.  For a
 conversion other than of an enhanced for loop's element, the type factory's
 value is the declared return type of the conversion method, such as
 `Integer.valueOf()`.  For the conversion of an enhanced for loop's element, the
@@ -51,9 +91,11 @@ variable) and the adaptation method returns none, it falls back to the
 declared return type of the unboxing method, such as `Integer.intValue()`.
 For an element whose type is a type variable, such as `T` for `T extends @Odd
 Integer`, dataflow passes the qualifier of the bound, such as `@Odd`, to the
-adaptation method, which might preserve it.  Dataflow analysis limits the
-result to the qualifier upper bound of the result type, so the result might
-differ from the qualifier that the adaptation method returns.
+adaptation method, which might preserve it.  Because dataflow analysis limits
+each qualifier, after the fallback, before comparing them, the result might
+differ from the qualifier that the adaptation method returns, and from the
+result of limiting the qualifier that the comparison of the unlimited
+qualifiers would choose.
 
 New methods in `JavaExpression`:
 
@@ -77,6 +119,11 @@ type pattern never matches, such as null.
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
 returns true for a pattern variable nested in a record pattern.
+
+`QualifierPolymorphism.resolve(AnnotatedExecutableType, AnnotatedExecutableType)`
+takes an additional first argument, the member reference.
+
+Removed `AnnotatedTypes.expandVarargsParametersFromTypes()`.
 
 Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
 `isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
