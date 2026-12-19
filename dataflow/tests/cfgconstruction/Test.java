@@ -311,6 +311,30 @@ public class Test {
     }
   }
 
+  interface GenericCloseThrowsIOException<T> {
+    <U> void close() throws IOException;
+  }
+
+  // As a member of this type, the close() of the raw supertype is erased to
+  // `void close() throws IOException`, so it has the same signature as GenericResource's close().
+  @SuppressWarnings("rawtypes")
+  interface CloseThrowsTypeVariableAndRawGeneric<E extends Exception>
+      extends GenericResource<E>, GenericCloseThrowsIOException {}
+
+  // javac merges the two declarations of close(), starting from GenericCloseThrowsIOException's.
+  // Because that declaration is generic, javac erases GenericResource's `throws E` to
+  // `throws Exception` before intersecting it with `throws IOException`, so the implicit close()
+  // call throws IOException.  Starting from GenericResource's declaration, which is not generic,
+  // would intersect `throws E` with `throws IOException` and lose the IOException edge.  This test
+  // uses the type variable E, not a type argument such as IOException, because substituting
+  // IOException for E would make the two throws clauses agree.
+  public <E extends Exception> void closeOfTypeVariableAndRawGeneric(
+      CloseThrowsTypeVariableAndRawGeneric<E> resource) {
+    try (CloseThrowsTypeVariableAndRawGeneric<E> r = resource) {
+    } catch (IOException e) {
+    }
+  }
+
   static class ExceptionA extends Exception {}
 
   static class ExceptionB extends Exception {}
