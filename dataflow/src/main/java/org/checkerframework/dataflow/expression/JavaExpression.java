@@ -523,7 +523,8 @@ public abstract class JavaExpression {
     List<JavaExpression> argumentsJe =
         argumentTreesToJavaExpressions(
             TreeUtils.getSuperConstructor(newClassTree), newClassTree, newClassTree.getArguments());
-    return ViewpointAdaptJavaExpression.viewpointAdapt(this, receiverJe, argumentsJe);
+    return ViewpointAdaptJavaExpression.viewpointAdaptToConstructorInvocation(
+        this, receiverJe, argumentsJe);
   }
 
   //
