@@ -5,6 +5,17 @@
 // @Pure for `Child.run`, and therefore not for `Parent.run` either, even though nothing that is
 // passed to `Parent.run` constrains it.  Otherwise, the validation run would report
 // purity.functional.argument.
+//
+// This test checks only the end-to-end result.  It does not isolate the check in
+// `BaseTypeVisitor.kindsSafeToInferWithInheritors` that infers only the written purity kinds for a
+// method such as `Parent.run`, whose parameter has a class type variable as its type.  That check
+// protects overriders that are not in the program being analyzed.  An overrider in the program,
+// such as `Child.run` or `Impl.run`, is itself visited, and inference records `@Impure` for the
+// method that it overrides, because the overrider's functional-interface parameter would make any
+// other purity annotation newly constrain its callers.  Whole-program inference takes the least
+// upper bound of that and of what a lambda contributes, so `Parent.run` is inferred `@Impure` even
+// without the check.  This test harness analyzes every file in the test directory, so it cannot
+// contain an overrider that is not in the program.
 
 public class PurityInferenceInheritingFunctionalMethod {
 
