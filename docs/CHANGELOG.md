@@ -11,6 +11,19 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+`CFAbstractTransfer.splitAssignments()` is deprecated and final; it still
+returns the operands of an assignment, structurally.  New method
+`CFAbstractTransfer.nodesWithValueOf()` returns the nodes whose value a
+comparison may refine.  An override of `splitAssignments()` that customizes
+comparison refinement should override `nodesWithValueOf()` instead; an override
+that serves another purpose should become a separate method.  New method
+`CFAbstractTransfer.nodesWithValueOfWhenAssignmentCompletes()` is like
+`nodesWithValueOf()`, but for a fact that holds when an enclosing assignment
+completes rather than when an enclosing comparison completes.  New method
+`CFAbstractTransfer.targetMayDenoteDifferentLocation()` returns true if the
+right-hand side of an assignment might change which location the expression
+for its target denotes, as `h = other` does in `h.a = new int[(h = other).n]`.
+
 New method `TreeUtils.isVariableTypeInferred()` returns true if a
 variable's type is not written in source code.  On JDK 22 and later,
 `AnnotatedTypeMirror.getExplicitAnnotations()` can return annotations that are

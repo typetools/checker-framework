@@ -1,0 +1,490 @@
+import org.checkerframework.checker.index.qual.LTEqLengthOf;
+import org.checkerframework.checker.index.qual.LTLengthOf;
+import org.checkerframework.checker.index.qual.PolyUpperBound;
+
+// A non-strict or equality floating-point comparison might hold only because it rounds an integral
+// operand. If `i` is 16777217 and `a.length` is 16777216, then `(f = i) <= a.length` and
+// `(f = i) == a.length` are true, because both operands round to 16777216.0f, but `i` is greater
+// than `a.length`.
+public class FloatingPointUpperBoundRounding {
+
+  void lessThanOrEqualFloat(int[] a, int i) {
+    float f;
+    if ((f = i) <= a.length) {
+      // :: error: (assignment)
+      @LTEqLengthOf("a") int j = i;
+    }
+  }
+
+  void greaterThanOrEqualFloat(int[] a, int i) {
+    float f;
+    if (a.length >= (f = i)) {
+      // :: error: (assignment)
+      @LTEqLengthOf("a") int j = i;
+    }
+  }
+
+  void equalFloat(int[] a, int i) {
+    float f;
+    if ((f = i) == a.length) {
+      // :: error: (assignment)
+      @LTEqLengthOf("a") int j = i;
+    }
+  }
+
+  void notEqualFloat(int[] a, int i) {
+    float f;
+    if ((f = i) != a.length) {
+    } else {
+      // :: error: (assignment)
+      @LTEqLengthOf("a") int j = i;
+    }
+  }
+
+  // An equality comparison of two `double`s converts neither operand, so it does not round.
+  void equalDoubles(int[] a, @LTLengthOf("#1") double limit, double d) {
+    if (limit == d) {
+      @LTLengthOf("a") double e = d;
+    }
+  }
+
+  // A non-strict comparison of two `double`s converts neither operand, so it does not round.
+  void lessThanOrEqualDoubles(int[] a, @LTLengthOf("#1") double limit, double d) {
+    if (d <= limit) {
+      @LTLengthOf("a") double e = d;
+    }
+    if (limit >= d) {
+      @LTLengthOf("a") double e = d;
+    }
+  }
+
+  // Floating-point subtraction rounds, so a non-strict comparison of a difference of `double`s
+  // does not refine the operands of the subtraction.
+  void lessThanOrEqualDoubleSubtraction(int[] a, @LTLengthOf("#1") double limit, double d, int z) {
+    if (d - z <= limit) {
+      // :: error: (assignment)
+      @LTLengthOf(value = "a", offset = "-z") double e = d;
+    }
+  }
+
+  // An equality comparison of two `Double`s compares their identities.
+  void equalBoxedDoubles(int[] a, @LTLengthOf("#1") Double limit, Double d) {
+    if (limit == d) {
+      @LTLengthOf("a") Double e = d;
+    }
+  }
+
+  // Converting `l` to `double` might round it.
+  void equalDoubleAndConvertedLong(int[] a, @LTLengthOf("#1") double limit, long l) {
+    double d;
+    if (limit == (d = l)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") long m = l;
+    }
+  }
+
+  // Converting `f` to `double` is exact, so the comparison does not round.
+  void equalDoubleAndFloat(int[] a, @LTLengthOf("#1") double limit, float f) {
+    if (limit == f) {
+      @LTLengthOf("a") float copy = f;
+    }
+  }
+
+  // Converting `i` to `double` is exact, so the comparison does not round.
+  void equalDoubleAndInt(int[] a, @LTLengthOf("#1") double limit, int i) {
+    if (limit == i) {
+      @LTLengthOf("a") int copy = i;
+    }
+  }
+
+  // Converting `n` to `float` might round it, even though converting the `float` to `double` is
+  // exact.
+  void equalDoubleAndRoundedFloat(int[] a, @LTLengthOf("#1") double limit, int n) {
+    float f;
+    if (limit == (f = n)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int m = n;
+    }
+  }
+
+  // A conditional expression of type `float` might round its integral operand, so its value might
+  // be greater than `n`.
+  void equalDoubleAndConditionalFloat(
+      int[] a, @LTLengthOf("#1") int n, @LTLengthOf("#1") float bounded, boolean b, double d) {
+    if (d == (b ? n : bounded)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") double e = d;
+    }
+  }
+
+  // The comparison converts neither operand, but the conditional expression might round `n`.  If
+  // `n` is 67108870, `a.length` is 67108871, and `b` is true, then the conditional expression is
+  // 67108872.0f, so `x == (b ? n : bounded)` is true for `x` equal to 67108872.0f.
+  void equalFloatAndConditionalFloat(
+      int[] a, @LTLengthOf("#1") int n, @LTLengthOf("#1") float bounded, boolean b, float x) {
+    if (x == (b ? n : bounded)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") float e = x;
+    }
+  }
+
+  void equalInt(int[] a, int i) {
+    int k;
+    if ((k = i) == a.length) {
+      @LTEqLengthOf("a") int j = i;
+    }
+  }
+
+  void lessThanOrEqualInt(int[] a, int i) {
+    int k;
+    if ((k = i) <= a.length) {
+      @LTEqLengthOf("a") int j = i;
+    }
+  }
+
+  // Copying a `float` does not round it, so the copy keeps its bound.
+  void copyFloat(int[] a, @LTLengthOf("#1") float bounded) {
+    float copy = bounded;
+    @LTLengthOf("a") float use = copy;
+  }
+
+  // Converting `n` to `float` might round it up, so `f` does not keep its bound.
+  void convertIntToFloat(int[] a, @LTLengthOf("#1") int n) {
+    float f = n;
+    // :: error: (assignment)
+    @LTLengthOf("a") float use = f;
+  }
+
+  // Converting `s` to `float` is exact, so `f` keeps its bound.
+  void convertShortToFloat(int[] a, @LTLengthOf("#1") short s) {
+    float f = s;
+    @LTLengthOf("a") float use = f;
+  }
+
+  // A strict comparison holds for the unrounded operands too, because rounding is monotonic.
+  void lessThanFloat(int[] a, int i) {
+    float f;
+    if ((f = i) < a.length) {
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  void greaterThanDouble(int[] a, int i) {
+    double d;
+    if (a.length > (d = i)) {
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // The type of `f` is the type of `n`, but rounding makes `f` greater than `n`.  If `n` is
+  // 67108870, `a.length` is 67108871, and `i` is 67108871, then `f` is 67108872.0f, so
+  // `(f = n) > (d = i)` is true, but `i` is not less than `a.length`.
+  void greaterThanRoundedFloat(int[] a, @LTLengthOf("#1") int n, int i) {
+    float f;
+    double d;
+    if ((f = n) > (d = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // The comparison `(double) f > i` implies that `i` is less than `f`, but rounding might make `f`
+  // greater than `n`.  If `n` is 67108870 and `i` and `a.length` are 67108871, then `f` is
+  // 67108872.0f, so the comparison is true, but `i` is not less than `a.length`.  (In `f > i`, by
+  // contrast, Java would round `i` to a `float` too.)
+  void greaterThanFloatVariableNoAssignment(int[] a, @LTLengthOf("#1") int n, int i) {
+    float f = n;
+    if ((double) f > i) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  void greaterThanFloatVariable(int[] a, @LTLengthOf("#1") int n, int i) {
+    float f = n;
+    double d;
+    if (f > (d = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // Widening `f` to `double` keeps the value that rounding gave it.
+  void greaterThanRoundedFloatInDouble(int[] a, @LTLengthOf("#1") int n, int i) {
+    float f;
+    double d;
+    double e;
+    if ((d = (f = n)) > (e = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // Widening `f` to `double` in a separate statement also keeps the value that rounding gave it.
+  void greaterThanRoundedFloatInDoubleVariable(int[] a, @LTLengthOf("#1") int n, int i) {
+    float f = n;
+    double d = f;
+    double e;
+    if (d > (e = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // Converting `n` to `float` and then to `double` is exact, so `d` has the value and the bound of
+  // `n`.
+  void greaterThanExactFloatInDoubleVariable(int[] a, @LTLengthOf("#1") short n, int i) {
+    float f = n;
+    double d = f;
+    double e;
+    if (d > (e = i)) {
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  void greaterThanRoundedFloatCastToDouble(int[] a, @LTLengthOf("#1") int n, int i) {
+    float f;
+    double e;
+    if ((double) (f = n) > (e = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // The cast to `float` might round `n` up, and `d` holds the rounded value.  If `n` is 67108870
+  // and
+  // `a.length` is 67108871, then `d` is 67108872.0.
+  void greaterThanCastToFloatInDoubleVariable(int[] a, @LTLengthOf("#1") int n, int i) {
+    double d = (float) n;
+    // :: error: (assignment)
+    @LTLengthOf("a") double copy = d;
+    double e;
+    if (d > (e = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // Casting `s` to `float` is exact, so `f` and `d` keep the bound of `s`.
+  void castShortToFloat(int[] a, @LTLengthOf("#1") short s, @LTLengthOf("#1") char c) {
+    float f = (float) s;
+    @LTLengthOf("a") float useF = f;
+    double d = (float) s;
+    @LTLengthOf("a") double useD = d;
+    double e = (float) c;
+    @LTLengthOf("a") double useE = e;
+  }
+
+  // `limit > i` does not imply `limit >= i + 1` if `limit` is fractional.  If `n` is 9, `limit` is
+  // 9.5, `i` is 9, and `a.length` is 10, then `limit > i` is true, but `i + 1` is not less than
+  // `a.length`.
+  void greaterThanFractional(int[] a, @LTLengthOf("#1") int n, int i) {
+    double limit = n + 0.5;
+    if (limit > i) {
+      // `i` is less than `a.length`, but the Upper Bound Checker gives `i` the offset -0.5, which
+      // does not imply that.
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+      // :: error: (assignment)
+      @LTLengthOf(value = "a", offset = "1") int k = i;
+    }
+  }
+
+  // `limit > (f = i)` does not imply that `i` is less than `limit`, because rounding might make `f`
+  // less than `i`.  If `n` is 16777216, `limit` is 16777216.5, `i` is 16777217, and `a.length` is
+  // 16777217, then `f` is 16777216.0f, so `limit > (f = i)` is true, but `i` is not less than
+  // `a.length`.
+  void greaterThanFractionalRoundedFloat(int[] a, @LTLengthOf("#1") int n, int i) {
+    double limit = n + 0.5;
+    float f;
+    if (limit > (f = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // `copy < limit` does not imply `copy + 1 <= limit` if `limit` is fractional.  If `limit` is 9.5,
+  // `i` is 9, and `a.length` is 10, then `limit > (copy = i)` is true, but `copy + 1` is not less
+  // than `a.length`.
+  void greaterThanFractionalParameter(int[] a, @LTLengthOf("#1") double limit, int i) {
+    int copy;
+    if (limit > (copy = i)) {
+      @LTLengthOf("a") int j = copy;
+      // :: error: (assignment)
+      @LTLengthOf(value = "a", offset = "1") int k = copy;
+    }
+  }
+
+  static void requireBound(int[] a, @LTLengthOf("#1") double x) {}
+
+  // The `float` overload of Math.min rounds `n`, which might make it greater than its bound.  If
+  // `n` is 67108870 and `a.length` is 67108871, then `Math.min(n, 67108872.0f)` is 67108872.0f.
+  // The call is an argument, rather than the right-hand side of an assignment, so that the test
+  // checks the type of the call itself.
+  void mathMinFloatOverload(int[] a, @LTLengthOf("#1") int n) {
+    // :: error: (argument)
+    requireBound(a, Math.min(n, 67108872.0f));
+  }
+
+  // The `double` overload of Math.min does not round an `int`.
+  void mathMinDoubleOverload(int[] a, @LTLengthOf("#1") int n, double x) {
+    requireBound(a, Math.min(n, x));
+    @LTLengthOf("a") double e = Math.min(n, x);
+  }
+
+  @LTLengthOf("#1") float boundedFloat(int[] a, @LTLengthOf("#1") float f) {
+    return f;
+  }
+
+  // The declared bound of the result of `boundedFloat` holds for the returned `float`, so it holds
+  // after the result is widened to `double`.
+  void declaredFloatResult(int[] a, @LTLengthOf("#1") float f, int i) {
+    double d = boundedFloat(a, f);
+    @LTLengthOf("a") double copy = d;
+    double e;
+    if (boundedFloat(a, f) > (e = i)) {
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  @PolyUpperBound float polyFloat(@PolyUpperBound float f) {
+    return f;
+  }
+
+  // The call converts `n` to `float`, which might round it up, but the result has the type of `n`.
+  void polymorphicFloatResult(int[] a, @LTLengthOf("#1") int n, int i) {
+    double d = polyFloat(n);
+    // :: error: (assignment)
+    @LTLengthOf("a") double copy = d;
+    double e;
+    if (polyFloat(n) > (e = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // The inner conditional expression, of type `float`, rounds `n`, though its type is the type of
+  // `n`.  If `n` is 67108870 and `i` and `a.length` are 67108871, then with both flags true, the
+  // comparison is true, but `copy` is not less than `a.length`.
+  void nestedConditionalRounds(
+      int[] a,
+      @LTLengthOf("#1") int n,
+      @LTLengthOf("#1") float boundedF,
+      @LTLengthOf("#1") double boundedD,
+      boolean outer,
+      boolean inner,
+      int i) {
+    double copy;
+    if ((outer ? (inner ? n : boundedF) : boundedD) >= (copy = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") double checked = copy;
+    }
+    if ((outer ? (inner ? n : boundedF) : boundedD) > (copy = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+    if ((outer ? (float) n : boundedD) > (copy = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+    double d = outer ? (float) n : boundedD;
+    // :: error: (assignment)
+    @LTLengthOf("a") double e = d;
+  }
+
+  // No arm of the conditional expression is rounded, so its bound holds for its value.
+  void nestedConditionalDoesNotRound(
+      int[] a,
+      @LTLengthOf("#1") int n,
+      @LTLengthOf("#1") float boundedF,
+      @LTLengthOf("#1") double boundedD,
+      boolean outer,
+      boolean inner,
+      int i) {
+    double copy;
+    if ((outer ? (inner ? boundedD : n) : boundedF) >= (copy = i)) {
+      @LTLengthOf("a") double checked = copy;
+    }
+    if ((outer ? (inner ? boundedD : n) : boundedF) > (copy = i)) {
+      @LTLengthOf("a") int j = i;
+    }
+    double d = outer ? (inner ? boundedD : n) : boundedF;
+    @LTLengthOf("a") double e = d;
+  }
+
+  // The declared bound of the `float` parameter `limit` holds for its value.  Rounding `i` to a
+  // `float` is monotonic and does not change `limit`, so `limit > i` implies that `i` is less than
+  // `limit`.  But `limit` might be fractional, so `i + 1` might not be less than `a.length`.
+  void greaterThanFloatParameter(int[] a, @LTLengthOf("#1") float limit, float x, int i) {
+    if (limit > x) {
+      @LTLengthOf("a") float copy = x;
+    }
+    if (limit > i) {
+      @LTLengthOf("a") int j = i;
+      // :: error: (assignment)
+      @LTLengthOf(value = "a", offset = "1") int k = i;
+    }
+    if (limit >= x) {
+      @LTEqLengthOf("a") float copy = x;
+    }
+  }
+
+  void greaterThanInt(int[] a, @LTLengthOf("#1") int limit, int i) {
+    if (limit > i) {
+      @LTLengthOf(value = "a", offset = "1") int k = i;
+    }
+  }
+
+  // Floating-point arithmetic rounds `i` before subtracting.  If `i` is 16777217 and `a.length` is
+  // 16777216, then `(f = i) - 1` is 16777215.0f, which is less than `a.length`, but `i - 1` is not.
+  void lessThanFloatSubtraction(int[] a, int i) {
+    float f;
+    if ((f = i) - 1 < a.length) {
+      // :: error: (assignment)
+      @LTEqLengthOf("a") int j = i;
+    }
+  }
+
+  void lessThanFloatAddition(int[] a, int i, int z) {
+    float f;
+    if ((f = i) + z < a.length) {
+      // :: error: (assignment)
+      @LTLengthOf(value = "a", offset = "z") int j = i;
+    }
+  }
+
+  // Copying a `float` does not round it, so the copy keeps its bound.
+  @PolyUpperBound float copyFloat(@PolyUpperBound float f) {
+    float g = f;
+    return g;
+  }
+
+  @PolyUpperBound float copyBoxedFloat(@PolyUpperBound Float f) {
+    float g = f;
+    return g;
+  }
+
+  // A conditional expression of type `float` might round its integral operand.  The other operand
+  // satisfies the bound, so only the conversion of `n` can invalidate it.
+  void conditionalRoundsInt(
+      int[] a, @LTLengthOf("#1") int n, @LTLengthOf("#1") float bounded, boolean b) {
+    float g = b ? n : bounded;
+    // :: error: (assignment)
+    @LTLengthOf("a") float h = g;
+  }
+
+  // A conditional expression of type `float` whose operands are not rounded keeps their common
+  // bound.
+  void conditionalOfFloats(
+      int[] a, @LTLengthOf("#1") float x, @LTLengthOf("#1") float y, boolean b) {
+    float g = b ? x : y;
+    @LTLengthOf("a") float h = g;
+  }
+
+  void lessThanIntSubtraction(int[] a, int i) {
+    int k;
+    if ((k = i) - 1 < a.length) {
+      @LTEqLengthOf("a") int j = i;
+    }
+  }
+}
