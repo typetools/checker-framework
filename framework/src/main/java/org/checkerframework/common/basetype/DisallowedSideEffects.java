@@ -2806,7 +2806,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     active.add(objectExpr);
     try {
-      for (JavaExpression value : values) {
+      for (JavaExpression value : withoutDuplicateLocals(values)) {
         JavaExpression substituted =
             canonicalize(
                 withRoot(objectExpr, value), thisType, checker.getTypeFactory(), representatives);
@@ -2845,23 +2845,76 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the given chain of non-static field accesses and array accesses, with the given
-   * expression in place of the expression that the chain starts from. For example, for {@code
-   * alias.next.items[i]} and {@code p}, this returns {@code p.next.items[i]}.
+   * expression in place of the local variable that the chain starts from, both in the chain and in
+   * each array index. For example, for {@code alias.next.items[alias.index]} and {@code p}, this
+   * returns {@code p.next.items[p.index]}.
    *
-   * @param expr a chain of non-static field accesses and array accesses
+   * @param expr a chain of non-static field accesses and array accesses that starts from a local
+   *     variable
    * @param root the expression to start the result from
    * @return {@code expr}, starting from {@code root}
    */
   private static JavaExpression withRoot(JavaExpression expr, JavaExpression root) {
+    JavaExpression oldRoot = chainRoot(expr);
+    JavaExpressionConverter indexConverter =
+        new JavaExpressionConverter() {
+          @Override
+          protected JavaExpression visitLocalVariable(LocalVariable localVarExpr, Void unused) {
+            return localVarExpr.equals(oldRoot) ? root : localVarExpr;
+          }
+        };
+    return withRoot(expr, root, indexConverter);
+  }
+
+  /**
+   * Returns the given chain of non-static field accesses and array accesses, with the given
+   * expression in place of the expression that the chain starts from, and with each array index
+   * converted by the given converter.
+   *
+   * @param expr a chain of non-static field accesses and array accesses
+   * @param root the expression to start the result from
+   * @param indexConverter converts each array index
+   * @return {@code expr}, starting from {@code root}
+   */
+  private static JavaExpression withRoot(
+      JavaExpression expr, JavaExpression root, JavaExpressionConverter indexConverter) {
     if (expr instanceof FieldAccess fieldAccess && !fieldAccess.isStatic()) {
       return new FieldAccess(
-          withRoot(fieldAccess.getReceiver(), root), fieldAccess.getType(), fieldAccess.getField());
+          withRoot(fieldAccess.getReceiver(), root, indexConverter),
+          fieldAccess.getType(),
+          fieldAccess.getField());
     } else if (expr instanceof ArrayAccess arrayAccess) {
       return new ArrayAccess(
-          arrayAccess.getType(), withRoot(arrayAccess.getArray(), root), arrayAccess.getIndex());
+          arrayAccess.getType(),
+          withRoot(arrayAccess.getArray(), root, indexConverter),
+          indexConverter.convert(arrayAccess.getIndex()));
     } else {
       return root;
     }
+  }
+
+  /**
+   * Returns the given values of a local variable, without duplicate local variables. A conditional
+   * expression whose branches are the same local variable, as in {@code flag ? a : a}, yields that
+   * local variable twice; checking it once suffices. Other values are retained even if they are
+   * equal, because {@link JavaExpression#equals} does not distinguish {@code this} from an
+   * enclosing instance.
+   *
+   * @param values the values that are assigned to a local variable
+   * @return {@code values}, without duplicate local variables
+   */
+  private static List<JavaExpression> withoutDuplicateLocals(List<JavaExpression> values) {
+    if (values.size() < 2) {
+      return values;
+    }
+    List<JavaExpression> result = new ArrayList<>(values.size());
+    Set<JavaExpression> seenLocals = new HashSet<>(values.size());
+    for (JavaExpression value : values) {
+      if (!(value instanceof LocalVariable) || seenLocals.add(value)) {
+        result.add(value);
+      }
+    }
+    return result;
   }
 
   /**
@@ -2956,7 +3009,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     active.add(target);
     try {
-      for (JavaExpression value : values) {
+      for (JavaExpression value : withoutDuplicateLocals(values)) {
         if (!isPermittedListedTarget(
             canonicalize(
                 withRoot(target, value), thisType, checker.getTypeFactory(), representatives),
@@ -3188,9 +3241,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * permits modifying the stored object and the objects that are reached through it, as for {@code
    * p.next = p.prev}. A store of an object that the code being checked created counts, unless the
    * object is an array of primitives: a field of the new object might be an object that existed
-   * before the call, as for {@code p.next = new Node(q)}. No object is reached through an array of
-   * primitives, such as an {@code int[]}, so this returns false for one. Nor is any object reached
-   * through a value of primitive type.
+   * before the call, as for {@code p.next = new Node(q)}. No modifiable object is reached through
+   * an array of primitives or of immutable objects, such as an {@code int[]} or a {@code String[]},
+   * so this returns false for one. Nor is any object reached through a value of primitive type.
    *
    * <p>The stores include the assignments that a call in the code being checked, other than {@code
    * call}, might perform, in the sense of {@link SideEffect#callAssignmentTarget}. The value that
@@ -3207,8 +3260,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     permitted into a field or element of an object that is reached through {@code objectExpr}
    */
   private boolean mightStoreUnpermittedBelow(JavaExpression objectExpr, int call) {
-    if (objectExpr.getType().getKind().isPrimitive() || isPrimitiveArray(objectExpr.getType())) {
-      // No object is reached through a value of primitive type or an array of primitives.
+    TypeMirror objectType = objectExpr.getType();
+    if (objectType.getKind().isPrimitive()
+        || (objectType.getKind() == TypeKind.ARRAY
+            && TypesUtils.isImmutableTypeInJdk(((ArrayType) objectType).getComponentType()))) {
+      // No modifiable object is reached through a value of primitive type, nor through an array of
+      // primitives or of immutable objects, such as an `int[]` or a `String[]`.
       return false;
     }
     for (SideEffect callSideEffect : callAssignments) {
@@ -3325,21 +3382,78 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     JavaExpression canonicalExpr =
         canonicalize(objectExpr, thisType, checker.getTypeFactory(), representatives);
+    // `containsAsReceiver` assumes that a side-effect-free method returns a part of its receiver.
+    // If a call's method is known to return some other expression, such as a static field, then
+    // the result is reached through that expression instead.
+    JavaExpression resolvedExpr = withReturnedFieldsResolved(canonicalExpr);
     AnnotationProvider provider = checker.getTypeFactory();
     for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
       if (canonicalExpr.containsAsReceiver(provider, seOnlyExpression)
           && containsAsReceiverSameInstances(
               canonicalExpr, seOnlyExpression, thisType, thisCoversEnclosingInstances)
           && !mightChangeIndexWithin(seOnlyExpression, call, singleExecutionSite)) {
-        return true;
+        if (resolvedExpr == canonicalExpr) {
+          return true;
+        }
+        JavaExpression resolvedSeOnly = withReturnedFieldsResolved(seOnlyExpression);
+        if (resolvedExpr.containsAsReceiver(provider, resolvedSeOnly)
+            && containsAsReceiverSameInstances(
+                resolvedExpr, resolvedSeOnly, thisType, thisCoversEnclosingInstances)) {
+          return true;
+        }
       }
     }
     for (LocalVariable local : sideEffectsOnlyReceiverLocals) {
-      if (canonicalExpr.containsAsReceiver(provider, local)) {
+      if (canonicalExpr.containsAsReceiver(provider, local)
+          && resolvedExpr.containsAsReceiver(provider, local)) {
         return true;
       }
     }
     return false;
+  }
+
+  /**
+   * Returns the given expression, with each method call in it, or in its chain of receivers and
+   * arrays, replaced by the {@linkplain #fieldsReturnedByCall chain of fields} that the call is
+   * known to return. A call whose result is not known, or whose method returns a literal, is
+   * retained. Returns {@code expr} itself if nothing is replaced.
+   *
+   * <p>For example, if a final method {@code shared()} has the body {@code return GLOBAL;}, then
+   * this returns {@code C.GLOBAL.value} for {@code p.shared().value}, which is not reached through
+   * {@code p}.
+   *
+   * @param expr a canonicalized expression
+   * @return {@code expr}, with each known method call result in its receiver chain resolved
+   */
+  private JavaExpression withReturnedFieldsResolved(JavaExpression expr) {
+    if (expr instanceof FieldAccess fieldAccess && !fieldAccess.isStatic()) {
+      JavaExpression receiver = withReturnedFieldsResolved(fieldAccess.getReceiver());
+      return receiver == fieldAccess.getReceiver()
+          ? expr
+          : new FieldAccess(receiver, fieldAccess.getType(), fieldAccess.getField());
+    } else if (expr instanceof ArrayAccess arrayAccess) {
+      JavaExpression array = withReturnedFieldsResolved(arrayAccess.getArray());
+      return array == arrayAccess.getArray()
+          ? expr
+          : new ArrayAccess(arrayAccess.getType(), array, arrayAccess.getIndex());
+    } else if (expr instanceof MethodCall methodCall) {
+      JavaExpression receiver = withReturnedFieldsResolved(methodCall.getReceiver());
+      MethodCall call =
+          receiver == methodCall.getReceiver()
+              ? methodCall
+              : new MethodCall(
+                  methodCall.getType(),
+                  methodCall.getElement(),
+                  receiver,
+                  methodCall.getArguments());
+      JavaExpression returned = fieldsReturnedByCall(call);
+      if (returned != null && !(returned instanceof ValueLiteral)) {
+        return returned;
+      }
+      return call;
+    } else {
+      return expr;
+    }
   }
 
   /**
@@ -5487,6 +5601,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         && localAssignments.deepContentAssignedValues.isEmpty()
         && untrackedStoreValues.isEmpty()
         && !localAssignments.storesInDeferredBody
+        && localAssignments.ownFieldStoreClasses.isEmpty()
         && sets.unpermitted.isEmpty()) {
       // Nothing can put a local variable in the result.
       return sets.unpermitted;
@@ -5535,6 +5650,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (publishedContentsUnknown) {
         for (VariableElement local : published) {
           changed |= sets.addDeepUnpermitted(local);
+        }
+      } else if (!localAssignments.ownFieldStoreClasses.isEmpty()) {
+        // A store into a field of an object of a nested class changes only such an object.
+        for (VariableElement local : published) {
+          if (mightHoldObjectOf(local.asType(), localAssignments.ownFieldStoreClasses)) {
+            changed |= sets.addDeepUnpermitted(local);
+          }
         }
       }
       for (Map.Entry<VariableElement, List<ExpressionTree>> entry :
@@ -5608,6 +5730,35 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param value the stored value
    */
   private record UntrackedStore(@Nullable VariableElement container, ExpressionTree value) {}
+
+  /**
+   * Returns true if a value of the given type might be, or might be an array whose elements
+   * (possibly nested) might be, an object of one of the given classes. Returns true for any type
+   * other than an array type, because an object of such a type might reach an object of the classes
+   * through its fields.
+   *
+   * @param type the type of a local variable
+   * @param classes classes declared within the code being checked
+   * @return true if a value of {@code type} might be or contain an object of one of {@code classes}
+   */
+  private boolean mightHoldObjectOf(TypeMirror type, Set<TypeElement> classes) {
+    if (type.getKind() != TypeKind.ARRAY) {
+      return true;
+    }
+    TypeMirror component = type;
+    while (component.getKind() == TypeKind.ARRAY) {
+      component = ((ArrayType) component).getComponentType();
+    }
+    if (component.getKind().isPrimitive()) {
+      return false;
+    }
+    for (TypeElement c : classes) {
+      if (mightBeSameObject(c.asType(), component)) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   /**
    * The sets of local variables that {@link DisallowedSideEffects#localsWithNonFreshContents}
@@ -5822,6 +5973,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           for (VariableElement object : new ArrayList<>(indirect)) {
             if (!object.equals(reader)) {
               changed |= contents.computeIfAbsent(reader, k -> new HashSet<>(2)).add(object);
+              // The object that the reader holds might itself reach `object` only through an
+              // object that no local variable holds, as the `OuterBox` in `OuterBox[] box = {new
+              // OuterBox(new RowWrapper(a))}; OuterBox o = box[0];` reaches the array that `a`
+              // holds through the new `RowWrapper`.  So a read from it, as in `RowWrapper w =
+              // o.wrapper;`, might reach `object` too.
+              changed |=
+                  indirectContents.computeIfAbsent(reader, k -> new HashSet<>(2)).add(object);
               changed |= containmentPairs.add(IPair.of(reader, object));
             }
           }
@@ -6602,8 +6760,20 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * x.saved = a}. The scanner records no facts about the body's own local variables, so such a
      * store is treated as one that might put any object into the contents of any object that has
      * escaped (see {@link #escaped}).
+     *
+     * <p>This is false for a store into a field of the object of a class that is declared within
+     * the code being checked, as in {@code this.own = b}; see {@link #ownFieldStoreClasses}.
      */
     boolean storesInDeferredBody = false;
+
+    /**
+     * The classes, declared within the code being checked, whose body stores a value that might be
+     * a modifiable object into a field of an object of the class, as in {@code this.own = b}. Such
+     * a store changes only an object of one of these classes. If such an object escapes, the store
+     * might put any object into it, but the store does not change an escaped array whose elements
+     * cannot be objects of these classes.
+     */
+    final Set<TypeElement> ownFieldStoreClasses = new HashSet<>(0);
 
     /**
      * The local variables that are assigned a new object that might hold a value that the code does
@@ -6724,6 +6894,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      */
     private final ArrayDeque<List<List<VariableElement>>> savedCatchParameters =
         new ArrayDeque<>(1);
+
+    /**
+     * For each local or anonymous class that is declared in the code being checked, the values that
+     * its constructors, instance initializers, and field initializers might throw, and those that
+     * its superclass's might throw if that is also such a class. Creating an object of the class
+     * runs that code, so a {@code catch} clause that encloses the creation might catch them; see
+     * {@link #visitNewClass}.
+     */
+    private final Map<TypeElement, List<ExpressionTree>> creationThrows = new HashMap<>(1);
 
     /**
      * The local variables that each named local class that is declared in the code being checked
@@ -7377,7 +7556,84 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // The new object might have an enclosing instance, which is `this` or is reached from it.
         thisMightEscape = true;
       }
-      return super.visitNewClass(node, aVoid);
+      super.visitNewClass(node, aVoid);
+      // The constructor of a local or anonymous class runs here, not where the class is declared,
+      // so a `catch` clause that encloses this expression might catch a value that it throws.  An
+      // anonymous class body is scanned by `super.visitNewClass`, which records its values.
+      @Nullable TypeElement createdClass =
+          node.getClassBody() == null
+              ? classElt
+              : TreeUtils.elementFromDeclaration(node.getClassBody());
+      if (createdClass != null) {
+        List<ExpressionTree> thrown = creationThrows.get(createdClass);
+        if (thrown != null) {
+          for (ExpressionTree alternative : thrown) {
+            linkThrownValue(alternative);
+          }
+        }
+      }
+      return null;
+    }
+
+    /**
+     * Returns the values that creating an object of the given local or anonymous class might throw
+     * from code in the class's body: its constructors, instance initializers, and instance field
+     * initializers, but not code within a lambda body or class body nested in them. Also includes
+     * the values that the superclass's such code might throw, if the superclass is a local class
+     * that this scanner has already visited. Each conditional or {@code switch} expression is split
+     * into its {@linkplain #thrownAlternatives alternatives}.
+     *
+     * @param node the declaration of a local or anonymous class
+     * @param classElt the element for {@code node}
+     * @return the values that creating an object of the class might throw
+     */
+    private List<ExpressionTree> creationThrows(ClassTree node, TypeElement classElt) {
+      List<ExpressionTree> result = new ArrayList<>(0);
+      TreeScanner<Void, Void> throwCollector =
+          new TreeScanner<>() {
+            @Override
+            public Void visitThrow(ThrowTree t, Void p) {
+              super.visitThrow(t, p);
+              result.addAll(thrownAlternatives(t.getExpression()));
+              return null;
+            }
+
+            @Override
+            public Void visitLambdaExpression(LambdaExpressionTree t, Void p) {
+              // The lambda body does not run here.
+              return null;
+            }
+
+            @Override
+            public Void visitClass(ClassTree t, Void p) {
+              // A nested class body does not run here.
+              return null;
+            }
+          };
+      for (Tree member : node.getMembers()) {
+        if (member instanceof MethodTree method) {
+          if (TreeUtils.isConstructor(method) && method.getBody() != null) {
+            throwCollector.scan(method.getBody(), null);
+          }
+        } else if (member instanceof BlockTree block) {
+          if (!block.isStatic()) {
+            throwCollector.scan(block, null);
+          }
+        } else if (member instanceof VariableTree field) {
+          if (!field.getModifiers().getFlags().contains(Modifier.STATIC)
+              && field.getInitializer() != null) {
+            throwCollector.scan(field.getInitializer(), null);
+          }
+        }
+      }
+      @Nullable TypeElement superclass = ElementUtils.getSuperClass(classElt);
+      if (superclass != null) {
+        List<ExpressionTree> superThrows = creationThrows.get(superclass);
+        if (superThrows != null) {
+          result.addAll(superThrows);
+        }
+      }
+      return result;
     }
 
     @Override
@@ -7438,6 +7694,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (classElt != null && classElt.getNestingKind() == NestingKind.LOCAL) {
         localClassCaptures.put(classElt, capturedLocals(node));
         localClassEnclosingInstanceUses.put(classElt, enclosingInstanceUse(node));
+      }
+      if (classElt != null
+          && (classElt.getNestingKind() == NestingKind.LOCAL
+              || classElt.getNestingKind() == NestingKind.ANONYMOUS)) {
+        creationThrows.put(classElt, creationThrows(node, classElt));
       }
       enterDeferredBody(node);
       try {
@@ -7886,11 +8147,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // the code being checked, as in `this.own = b`.  It changes only that object, which is not
         // the object that any captured local variable holds, and it publishes the stored value
         // only if that object is published.  Publishing that object publishes the local
-        // variables that its class captures.
-        storesInDeferredBody = true;
+        // variables that its class captures.  It can change no escaped array.
         Set<VariableElement> mentioned = mentionedLocals(value);
         boolean isOwnFieldStore = isFieldOfNestedObject(target);
-        if (!isOwnFieldStore) {
+        if (isOwnFieldStore) {
+          // The object might be one of any enclosing nested class.
+          ownFieldStoreClasses.addAll(nestedClasses);
+        } else {
+          storesInDeferredBody = true;
           mentioned.addAll(mentionedLocals(target, true));
         }
         if (deferredBodyCaptures.containsAll(mentioned)) {

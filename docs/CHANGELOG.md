@@ -17,8 +17,12 @@ because the callee might modify an object that is reached through the new
 object, and that object might have existed before the call.  For example, in a
 constructor annotated `@SideEffectsOnly("this")`, the checker reports
 `items.add(1)` if the class declares `List<Integer> items = new ArrayList<>();`.
-The check does not issue the error if the new object is an array of primitives,
-such as `new int[1]`, which refers to no other object.
+The check does not issue the error if the field's declared type, or the static
+type of the assigned expression after removing parentheses and casts between
+reference types, is an array of primitives, such as `int[]`:  such an array
+refers to no other object.  For example, `p.data = new int[1];` qualifies, but
+`Object fresh = new int[1]; p.data = fresh;` does not if `p.data` has type
+`Object`.
 
 ### Changes for type system implementers
 
@@ -116,7 +120,13 @@ use `sideEffectsOnlyPermitsModification(SideEffect)` instead.
 `JavaExpression`; a subclass that overrode the old version must override the new
 version instead.  `DisallowedSideEffects.calleeSideEffectedExpressions()` and
 `constructorSideEffectedExpressions()` take an additional argument, an integer
-that identifies the call, and return a list of `SideEffect`.
+that identifies the call, and return a list of `SideEffect`.  A `SideEffect`
+for a store has the assignment tree as its `singleExecutionSite` only if the
+store executes at most once per execution of the code being checked, and has
+`null` otherwise.  A non-null `singleExecutionSite` exempts that store from the
+check for changes to its own receiver or index; a store that can execute
+repeatedly must not get that exemption, because an earlier execution, such as in
+a previous loop iteration, might have changed either one.
 
 ### Closed issues
 

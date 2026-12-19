@@ -1005,6 +1005,21 @@ public class ReassignedFieldSeonly {
     p.children[p.index] = null;
   }
 
+  // The alias is replaced in the index as well as in the array.
+  @SideEffectsOnly("#1.children[#1.index]")
+  static void assignIndexedElementThroughAlias(Indexed p) {
+    Indexed a = p;
+    a.children[a.index] = null;
+  }
+
+  @SideEffectsOnly({"#1.index", "#1.children[#1.index]"})
+  static void reassignIndexThenAssignElementThroughAlias(Indexed p) {
+    Indexed a = p;
+    p.index = 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a.children[a.index] = null;
+  }
+
   // An increment or a compound assignment changes the value of an index, too.
   @SideEffectsOnly({"#1.index", "#1.children[#1.index]"})
   static void incrementIndexThenWrite(Indexed p) {
@@ -1369,6 +1384,55 @@ public class ReassignedFieldSeonly {
   @SideEffectsOnly("#1.getNode()")
   static void assignThroughFieldGetter(GetterHolder h) {
     h.getNode().value = 1;
+  }
+
+  @SideEffectsOnly("#1")
+  static void clearLabels(String[] labels) {
+    labels[0] = null;
+  }
+
+  // No modifiable object is reached through an array of immutable objects, so the store to `p.next`
+  // is not below `labels`.
+  @SideEffectsOnly({"#1", "#2.next"})
+  static void reassignThenClearImmutableArray(String[] labels, Node p, Node outside) {
+    p.next = outside;
+    clearLabels(labels);
+  }
+
+  static final class GlobalGetter {
+    Node next;
+
+    @Pure
+    Node shared() {
+      return SHARED;
+    }
+
+    @Pure
+    Node getNext() {
+      return this.next;
+    }
+  }
+
+  // The getter returns a static field, which is not reached through its receiver.
+  @SideEffectsOnly("#1")
+  static void writeThroughAliasOfGlobalGetter(GlobalGetter p) {
+    Node a = p.shared();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a.value++;
+  }
+
+  // The getter returns a field of its receiver, which is reached through its receiver.
+  @SideEffectsOnly("#1")
+  static void writeThroughAliasOfFieldGetter(GlobalGetter p) {
+    Node a = p.getNext();
+    a.value++;
+  }
+
+  // The getter returns `this.next`, so a store to another field does not change its result.
+  @SideEffectsOnly({"#1.other", "#1.getNext()"})
+  static void reassignOtherFieldThenWriteThroughQualifiedGetter(GetterHolder h) {
+    h.other = SHARED;
+    h.getNext().value++;
   }
 
   static class NodeBase {

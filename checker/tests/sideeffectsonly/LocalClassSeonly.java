@@ -141,7 +141,7 @@ public class LocalClassSeonly {
 
   // A store into a field of an object of the local class changes only that object, so it neither
   // modifies nor publishes the array that the class captures.
-  @SideEffectsOnly({})
+  @SideEffectsOnly("this")
   void ownFieldStoreInLocalClass() {
     Cell[] a = new Cell[1];
     class Local {
@@ -154,6 +154,28 @@ public class LocalClassSeonly {
       int len() {
         return a.length;
       }
+
+      @SideEffectsOnly("this")
+      void set(Cell b) {
+        this.own = b;
+      }
+    }
+    clearFirst(a);
+  }
+
+  Cell[] savedCells;
+
+  // A store into a field of an object of the local class does not change a published array, which
+  // is not an object of that class.
+  @SideEffectsOnly("this.savedCells")
+  void ownFieldStoreInLocalClassWithPublishedArray() {
+    Cell[] a = new Cell[1];
+    this.savedCells = a;
+    class Local {
+      Cell own;
+
+      @SideEffectFree
+      Local() {}
 
       @SideEffectsOnly("this")
       void set(Cell b) {
