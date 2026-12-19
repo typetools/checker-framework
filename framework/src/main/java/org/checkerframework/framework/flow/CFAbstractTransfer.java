@@ -2276,7 +2276,7 @@ public abstract class CFAbstractTransfer<
         throw new BugInCF("Not a field access or array access: " + location);
       }
       while (true) {
-        if (analysis.canAlias(holder, operand)) {
+        if (mayBeSameObject(holder, operand)) {
           return true;
         }
         if (holder instanceof FieldAccess holderField && !holderField.isStatic()) {
@@ -2286,6 +2286,59 @@ public abstract class CFAbstractTransfer<
         } else {
           return false;
         }
+      }
+    }
+
+    /**
+     * Returns true if the two expressions might denote the same object. This is more conservative
+     * than {@link CFAbstractAnalysis#canAlias}, which judges by erased types and so returns false
+     * for two unrelated types even if one object can have both because one of them is an interface
+     * (see {@link TypesUtils#canAlias}). For example, an {@code Integer} is both a {@code Number}
+     * and a {@code Comparable}, and an {@code Integer[]} is both a {@code Number[]} and a {@code
+     * Comparable[]}. This method returns true for such types (see {@link #mayHaveCommonSubtype}).
+     *
+     * @param a an expression
+     * @param b another expression
+     * @return true if {@code a} and {@code b} might denote the same object
+     */
+    private boolean mayBeSameObject(JavaExpression a, JavaExpression b) {
+      return analysis.canAlias(a, b) || mayHaveCommonSubtype(a.getType(), b.getType());
+    }
+
+    /**
+     * Returns true if the two types are class or interface types, or arrays with the same number
+     * of dimensions of such types, and some class might be a subtype of both because at least one
+     * of them is an interface: either both are interfaces, or one is an interface and the other is
+     * a class that is not final. Returns false for any other types, for which {@link
+     * CFAbstractAnalysis#canAlias} decides.
+     *
+     * @param a a type
+     * @param b another type
+     * @return true if a class might implement interface {@code a} or {@code b} and be a subtype of
+     *     the other
+     */
+    private boolean mayHaveCommonSubtype(TypeMirror a, TypeMirror b) {
+      TypeMirror typeA = a;
+      TypeMirror typeB = b;
+      while (typeA.getKind() == TypeKind.ARRAY && typeB.getKind() == TypeKind.ARRAY) {
+        typeA = ((ArrayType) typeA).getComponentType();
+        typeB = ((ArrayType) typeB).getComponentType();
+      }
+      if (typeA.getKind() != TypeKind.DECLARED || typeB.getKind() != TypeKind.DECLARED) {
+        return false;
+      }
+      TypeElement elementA = (TypeElement) ((DeclaredType) typeA).asElement();
+      TypeElement elementB = (TypeElement) ((DeclaredType) typeB).asElement();
+      boolean aIsInterface = elementA.getKind().isInterface();
+      boolean bIsInterface = elementB.getKind().isInterface();
+      if (aIsInterface && bIsInterface) {
+        return true;
+      } else if (aIsInterface) {
+        return !elementB.getModifiers().contains(Modifier.FINAL);
+      } else if (bIsInterface) {
+        return !elementA.getModifiers().contains(Modifier.FINAL);
+      } else {
+        return false;
       }
     }
 
@@ -3103,7 +3156,7 @@ public abstract class CFAbstractTransfer<
         // Distinct constant indices denote distinct elements, even of the same array.
         return false;
       }
-      return analysis.canAlias(written.getArray(), aa.getArray());
+      return mayBeSameObject(written.getArray(), aa.getArray());
     }
 
     /**

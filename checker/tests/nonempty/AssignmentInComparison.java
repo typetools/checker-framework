@@ -99,6 +99,26 @@ class AssignmentInComparison {
     }
   }
 
+  static class OpenSource {
+    int counter;
+
+    @SideEffectsOnly("this.counter")
+    List<String> getList(List<String> l) {
+      counter++;
+      return l;
+    }
+  }
+
+  // A subclass of `OpenSource` might implement `List`, so `source` might be the list that `a`
+  // denotes.
+  void sideEffectsOnlyPrimitiveFieldOfNonFinalObject(@NonEmpty List<String> a, OpenSource source) {
+    List<String> b;
+    if (a == (b = source.getList(a))) {
+      // :: error: [assignment]
+      @NonEmpty List<String> m = b;
+    }
+  }
+
   static class CountingList extends ArrayList<String> {
     int counter;
 
