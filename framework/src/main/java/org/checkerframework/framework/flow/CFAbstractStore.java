@@ -1442,7 +1442,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * because it contains an array creation that might create the array that it denotes. That is the
    * case for an array creation itself, as in {@code new int[1]}, and for a row of a fresh array
    * that the creation allocates, as in {@code (new int[1][1])[0]}, or that an initializer creates,
-   * as in {@code (new int[][] {new int[1]})[0]}. It is not the case for a row of a fresh array
+   * as in {@code (new int[][] {new int[1]})[0]}, or that an initializer might obtain from a method
+   * call, as in {@code (new int[][] {make()})[0]}. It is not the case for a row of a fresh array
    * that an initializer selects from existing arrays, as in {@code (new int[][] {row})[0]}, which
    * denotes {@code row} at each evaluation. This method is conservative: it returns true for any
    * other expression that contains an array creation, such as {@code id(new int[1])}.
@@ -1458,10 +1459,13 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         && rowAccess.getArray() instanceof ArrayCreation outer
         && outer.getDimensions().isEmpty()
         && !rowAccess.getIndex().containsOfClass(ArrayCreation.class)) {
-      // The row is one of the initializers, none of which is evaluated again by a later
-      // evaluation of `array` unless it contains an array creation.
+      // The row is one of the initializers, each of which a later evaluation of `array` evaluates
+      // again.  An initializer denotes the same array at each evaluation unless it contains an
+      // array creation or a method call, which might return a fresh array, as `make()` might in
+      // `(new int[][] {make()})[0]`.
       for (JavaExpression initializer : outer.getInitializers()) {
-        if (initializer.containsOfClass(ArrayCreation.class)) {
+        if (initializer.containsOfClass(ArrayCreation.class)
+            || initializer.containsOfClass(MethodCall.class)) {
           return true;
         }
       }
