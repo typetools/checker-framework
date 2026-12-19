@@ -2631,13 +2631,15 @@ public class DependentTypesHelper {
    * {@code h} parses as an access of the field {@code f} of a different class. That can happen only
    * in a class that has an enclosing instance (see {@link #hasEnclosingInstance}). Likewise, an
    * access of a field with the same name as {@code field} whose receiver is rooted at a local
-   * variable (see {@link #isRootedAtLocalVariable}) counts, other than an array's {@code length}:
-   * at {@code path}, the local variable's name might denote a different variable than where the
-   * expression was written. Otherwise, only an access of {@code field} itself counts. In a class
-   * that has an enclosing instance, a call of {@code String.length()} whose receiver is rooted at
-   * {@code this} or {@code super} counts as a method call that might read {@code field}, as does a
-   * call of {@code String.length()} whose receiver is rooted at a local variable that might not be
-   * the one that the expression named where it was written (see {@link #mightDenoteAnotherLocal}).
+   * variable (see {@link #isRootedAtLocalVariable}) counts: at {@code path}, the local variable's
+   * name might denote a different variable than where the expression was written. An array's {@code
+   * length} does not count, unless that local variable might not be the one that the expression
+   * named where it was written (see {@link #mightDenoteAnotherLocal}). Otherwise, only an access of
+   * {@code field} itself counts. In a class that has an enclosing instance, a call of {@code
+   * String.length()} whose receiver is rooted at {@code this} or {@code super} counts as a method
+   * call that might read {@code field}, as does a call of {@code String.length()} whose receiver is
+   * rooted at a local variable that might not be the one that the expression named where it was
+   * written (see {@link #mightDenoteAnotherLocal}).
    *
    * @param expression a standardized Java expression, such as "a.length" or "this.f"
    * @param field a field
@@ -2674,15 +2676,21 @@ public class DependentTypesHelper {
         // Similarly, a local variable at `path` might not be the one that the expression named
         // where it was written:  a later block might declare a different local variable with the
         // same name and a different type, so "h.f" parses as an access of a different field `f`.
-        // An array's `length`, however, is not a field that an assignment can change.
+        // An array's `length`, however, is not a field that an assignment can change, unless the
+        // receiver's root local variable might have been a different variable where the
+        // expression was written:  "h.length" might have been written where `h` was a variable
+        // whose class has a field `length`, and a later block might declare an `int[] h`.
         JavaExpression receiver = fieldAccessExpr.getReceiver();
         boolean sameName = accessed.getSimpleName().contentEquals(field.getSimpleName());
+        LocalVariable rootLocal = rootLocalVariable(receiver);
         if (accessed.equals(field)
             || (sameName && mightHideEnclosingFields && isRootedAtThisOrSuper(receiver))
             || (sameName
                 && isRootedAtLocalVariable(receiver)
                 && !(receiver.getType().getKind() == TypeKind.ARRAY
-                    && accessed.getSimpleName().contentEquals("length")))) {
+                    && accessed.getSimpleName().contentEquals("length")
+                    && rootLocal != null
+                    && !mightDenoteAnotherLocal(rootLocal, path)))) {
           found = true;
         }
         return super.visitFieldAccess(fieldAccessExpr, p);
