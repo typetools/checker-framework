@@ -210,8 +210,8 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * <p>This method returns false, after possibly side-effecting {@code javacType}, if {@code
    * javacType} has a part that this method does not handle: a wildcard whose lower bound is not a
    * declared type without type arguments, a captured type variable, or any other part that differs
-   * from the corresponding part of {@code projected} and is not a declared type, an array type, or a
-   * wildcard.
+   * from the corresponding part of {@code projected} and is not a declared type, an array type, or
+   * a wildcard.
    *
    * @param projected a type whose qualifiers to copy
    * @param javacType the type into which to copy the qualifiers; side-effected by this method
@@ -279,8 +279,8 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * changing the Java type of {@code javacTypeArg}. Like {@link #copyQualifiers}, but {@code
    * javacTypeArg} is a type argument, which can be a wildcard that contains {@code
    * projectedTypeArg}. The upper bound of such a wildcard gets the qualifiers of the upper bound of
-   * {@code projectedTypeArg}, and its lower bound gets the bottom qualifiers. For example, if {@code
-   * projectedTypeArg} is {@code @Nullable Object} and {@code javacTypeArg} is {@code ? super
+   * {@code projectedTypeArg}, and its lower bound gets the bottom qualifiers. For example, if
+   * {@code projectedTypeArg} is {@code @Nullable Object} and {@code javacTypeArg} is {@code ? super
    * String}, the result is {@code ? super @NonNull String extends @Nullable Object}.
    *
    * @param projectedTypeArg a type argument whose qualifiers to copy

@@ -5819,9 +5819,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Returns the annotated types of the accessors of the record components of a record pattern whose
-   * type is {@code patternType}, in declaration order. Each accessor type is a member of the capture
-   * of {@code patternType}, with polymorphic qualifiers resolved: the type of an invocation of the
-   * accessor on a receiver of that captured type.
+   * type is {@code patternType}, in declaration order. Each accessor type is a member of the
+   * capture of {@code patternType}, with polymorphic qualifiers resolved: the type of an invocation
+   * of the accessor on a receiver of that captured type.
    *
    * @param patternType the type of a record pattern
    * @return the annotated types of the accessors of the record components
