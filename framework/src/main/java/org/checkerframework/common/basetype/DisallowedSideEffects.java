@@ -872,9 +872,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * modified, but its enclosing instances are not: they existed before the call. So each enclosing
    * instance must be checked separately.
    *
-   * <p>Only the enclosing instances of a member class are returned. The result is empty if the code
-   * being checked is not a constructor, if the callee is a constructor, if {@code atDeclaration} is
-   * not the callee's own {@code this}, or if the receiver is not the object under construction.
+   * <p>The callee's class might be a member, local, or anonymous class; a class that is declared in
+   * a static context has no enclosing instance. The result is empty if the code being checked is
+   * not a constructor, if the callee is a constructor, if {@code atDeclaration} is not the callee's
+   * own {@code this}, or if the receiver is not the object under construction.
    *
    * @param atDeclaration an expression written at the declaration of the callee, normalized by
    *     {@link #normalizeCalleeSideEffectsOnlyExpression}
@@ -898,13 +899,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return Collections.emptyList();
     }
     List<TypeMirror> result = new ArrayList<>(1);
-    for (TypeElement c = TypesUtils.getTypeElement(calleeThisType);
-        c != null && c.getNestingKind() == NestingKind.MEMBER && !ElementUtils.isStatic(c); ) {
-      if (!(c.getEnclosingElement() instanceof TypeElement enclosing)) {
+    // A local or anonymous class is enclosed by a method, constructor, or initializer, which is
+    // in turn enclosed by a class.  A static declaration has no enclosing instance, so neither does
+    // anything declared within it; see `TypesUtils.hasEnclosingInstanceOfType`.
+    for (Element e = TypesUtils.getTypeElement(calleeThisType);
+        e != null && !ElementUtils.isStatic(e); ) {
+      Element enclosing = e.getEnclosingElement();
+      if (enclosing == null || enclosing.getKind() == ElementKind.PACKAGE) {
         break;
       }
-      result.add(enclosing.asType());
-      c = enclosing;
+      if (enclosing instanceof TypeElement enclosingClass) {
+        result.add(enclosingClass.asType());
+      }
+      e = enclosing;
     }
     return result;
   }
@@ -1176,6 +1183,26 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           if (atCallSite == null) {
             // The error has been reported.
             return;
+          }
+          // As at an explicit call, such as `for (Object o : this)` in a constructor.
+          for (TypeMirror enclosingType :
+              enclosingInstancesCoveredAtObjectUnderConstruction(
+                  atDeclaration, calleeThisType, receiver, invokedElem)) {
+            JavaExpression enclosingAtCallSite =
+                atCallSite(
+                    new ThisReference(enclosingType),
+                    calleeThisType,
+                    receiver,
+                    Collections.emptyList(),
+                    node,
+                    invokedElem);
+            if (enclosingAtCallSite == null) {
+              // The error has been reported.
+              return;
+            }
+            if (isDisallowedSideEffectedExpression(enclosingAtCallSite)) {
+              disallowedSideEffects.add(IPair.of(node, enclosingAtCallSite));
+            }
           }
         }
         if (isDisallowedSideEffectedExpression(atCallSite)) {
