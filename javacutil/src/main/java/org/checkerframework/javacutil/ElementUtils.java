@@ -1062,7 +1062,7 @@ public final class ElementUtils {
    */
   public static @Nullable ExecutableElement resolveNoArgumentCall(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
-    List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env);
+    List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env, true);
     return methods == null ? null : methods.get(0);
   }
 
@@ -1089,7 +1089,7 @@ public final class ElementUtils {
    */
   public static List<ExecutableElement> resolveNoArgumentCallDeclarations(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
-    List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env);
+    List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env, true);
     return methods == null ? Collections.emptyList() : Collections.unmodifiableList(methods);
   }
 
@@ -1105,18 +1105,21 @@ public final class ElementUtils {
    * methods with the same signature, javac merges them into one whose throws clause is the
    * intersection of theirs (JLS 15.12.2.5). For example, if the receiver's type inherits {@code
    * void close()} and {@code void close() throws IOException}, then the call throws no checked
-   * exception. Before the intersection, each throws clause is adapted to that of {@link
-   * #resolveNoArgumentCall}'s result, as javac does: it is erased if that result is not generic but
-   * some merged method is, and its method type parameters are replaced by those of that result if
-   * both are generic. Unlike javac, this method intersects only the checked exception types: the
-   * result contains every unchecked exception type that some merged method declares. Such a type is
-   * erased only if it mentions a type parameter of its method, so a type variable of the receiver's
-   * class, such as {@code F extends RuntimeException}, remains {@code F}. The result contains a
-   * type even if it is a subtype of another type in the result, because each type labels its own
-   * exceptional edge in a CFG, and a client might treat the labels differently. For example, if
-   * both merged methods declare {@code throws Exception, IOException}, then the result is {@code
-   * [Exception, IOException]}, and if both declare {@code throws RuntimeException,
-   * IllegalStateException}, then the result is {@code [RuntimeException, IllegalStateException]}.
+   * exception. Before the intersection, each other throws clause is adapted to that of the merged
+   * method that javac chooses, as javac does: it is erased if that method's type as a member of the
+   * receiver's type is not generic but some merged method is, and its method type parameters are
+   * replaced by those of that method if both are generic. The adaptation is asymmetric, so the
+   * intersection depends on which method javac chooses. That method might differ from {@link
+   * #resolveNoArgumentCall}'s result, which prefers a method that is not generic. Unlike javac,
+   * this method intersects only the checked exception types: the result contains every unchecked
+   * exception type that some merged method declares. Such a type is erased only if it mentions a
+   * type parameter of its method, so a type variable of the receiver's class, such as {@code F
+   * extends RuntimeException}, remains {@code F}. The result contains a type even if it is a
+   * subtype of another type in the result, because each type labels its own exceptional edge in a
+   * CFG, and a client might treat the labels differently. For example, if both merged methods
+   * declare {@code throws Exception, IOException}, then the result is {@code [Exception,
+   * IOException]}, and if both declare {@code throws RuntimeException, IllegalStateException}, then
+   * the result is {@code [RuntimeException, IllegalStateException]}.
    *
    * <p>The result is the throws clause before method type inference. For {@code <E extends
    * Exception> void read() throws E}, the result is {@code [E]}, even though Java infers {@code
@@ -1131,13 +1134,19 @@ public final class ElementUtils {
    */
   public static @Nullable List<TypeMirror> getThrownTypesOfNoArgumentCall(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
-    List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env);
+    // Use javac's choice among merged methods, not resolveNoArgumentCall's.  For example, if the
+    // receiver's type is `C<E>`, where `C<E extends Exception>` extends `B<E>` and raw `A`, whose
+    // declarations are `void close() throws E` and `<U> void close() throws IOException`, then
+    // javac might choose `A.close()`.  It erases the other throws clause to `Exception`, and the
+    // intersection is `[IOException]`.  Starting from `B.close()` would erase `IOException` to
+    // itself, and the intersection of `[E]` and `[IOException]` would be empty.
+    List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env, false);
     if (methods == null) {
       return null;
     }
     Context ctx = InternalUtils.getJavacContext(env);
     com.sun.tools.javac.code.Types javacTypes = com.sun.tools.javac.code.Types.instance(ctx);
-    Type site = javacTypes.capture((Type) TypesUtils.upperBound(receiverType));
+    Type site = javacTypes.capture((Type) TypesUtils.upperBoundForMemberLookup(receiverType));
     MethodSymbol method = methods.get(0);
     Type methodType = javacTypes.memberType(site, method);
     com.sun.tools.javac.util.List<Type> thrownTypes = methodType.getThrownTypes();
@@ -1243,7 +1252,7 @@ public final class ElementUtils {
    */
   public static @Nullable List<TypeMirror> getRuntimeThrownTypesBoundOfNoArgumentCall(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
-    List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env);
+    List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env, false);
     if (methods == null) {
       return null;
     }
@@ -1335,12 +1344,53 @@ public final class ElementUtils {
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
    * @param env the processing environment
+   * @param preferNonGeneric if true, choose among merged methods as {@link #resolveNoArgumentCall}
+   *     does, preferring one that is not generic; if false, choose the one that javac chooses (see
+   *     {@link #mergeAbstracts})
    * @return null if {@link #resolveNoArgumentCall} returns null. Otherwise, a list whose first
    *     element is the method that the call invokes. If javac merged several abstract methods to
    *     choose that one, the other elements are the other merged methods; otherwise, there are no
    *     other elements.
    */
   private static @Nullable List<MethodSymbol> resolveNoArgumentCallMethods(
+      TypeMirror receiverType,
+      String methodName,
+      ProcessingEnvironment env,
+      boolean preferNonGeneric) {
+    List<MethodSymbol> candidates = resolveNoArgumentCallCandidates(receiverType, methodName, env);
+    if (candidates == null || candidates.size() == 1) {
+      return candidates;
+    }
+    com.sun.tools.javac.code.Types javacTypes =
+        com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
+    Type upperBound = (Type) TypesUtils.upperBoundForMemberLookup(receiverType);
+    MethodSymbol merged = mergeAbstracts(candidates, upperBound, javacTypes, preferNonGeneric);
+    if (merged == null) {
+      return null;
+    }
+    List<MethodSymbol> methods = new ArrayList<>(candidates.size());
+    methods.add(merged);
+    for (MethodSymbol method : candidates) {
+      if (method != merged) {
+        methods.add(method);
+      }
+    }
+    return methods;
+  }
+
+  /**
+   * Finds the methods that a call {@code receiver.methodName()} might invoke, as javac's
+   * Resolve.findMethod and Resolve.mostSpecific do, before javac merges several abstract methods.
+   *
+   * @param receiverType the type of the receiver expression
+   * @param methodName the name of the method
+   * @param env the processing environment
+   * @return null if the call invokes no method. Otherwise, a list containing the one method that
+   *     takes precedence over the others, or else several methods, none of which takes precedence
+   *     over another, in the order that javac stores them in a Resolve.AmbiguityError, which {@link
+   *     #mergeAbstracts} chooses among.
+   */
+  private static @Nullable List<MethodSymbol> resolveNoArgumentCallCandidates(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
     TypeMirror upperBound = TypesUtils.upperBoundForMemberLookup(receiverType);
     if (upperBound.getKind() != TypeKind.DECLARED
@@ -1453,18 +1503,7 @@ public final class ElementUtils {
     if (ambiguous.isEmpty()) {
       return null;
     }
-    MethodSymbol merged = mergeAbstracts(ambiguous, (Type) upperBound, javacTypes);
-    if (merged == null) {
-      return null;
-    }
-    List<MethodSymbol> methods = new ArrayList<>(ambiguous.size());
-    methods.add(merged);
-    for (MethodSymbol method : ambiguous) {
-      if (method != merged) {
-        methods.add(method);
-      }
-    }
-    return methods;
+    return ambiguous;
   }
 
   /**
@@ -1554,21 +1593,29 @@ public final class ElementUtils {
    * throws clauses. This method returns the chosen declaration, whose throws clause might be
    * larger; {@link #getThrownTypesOfNoArgumentCall} computes the intersection.
    *
-   * <p>Unlike javac, this method considers the methods that are not generic as members of {@code
-   * site} before those that are. So, if a generic and a non-generic method both qualify, the result
-   * is the non-generic one, even if javac chooses the generic one. A generic method of a raw type
-   * is not generic as a member of it, so it keeps its place in javac's order.
+   * <p>If {@code preferNonGeneric} is true, then, unlike javac, this method considers the methods
+   * that are not generic as members of {@code site} before those that are. So, if a generic and a
+   * non-generic method both qualify, the result is the non-generic one, even if javac chooses the
+   * generic one. A generic method of a raw type is not generic as a member of it, so it keeps its
+   * place in javac's order. Whether a result exists does not depend on {@code preferNonGeneric}.
+   * The intersection of the throws clauses does, so {@link #getThrownTypesOfNoArgumentCall} passes
+   * false.
    *
    * @param ambiguous abstract or default methods with the same signature, none of which takes
    *     precedence over another, in the order that javac stores them in a Resolve.AmbiguityError
    * @param site the upper bound of the receiver type, which inherits the methods; it might be
    *     uncaptured, as is {@code List<?>}
    * @param javacTypes the javac type utilities
+   * @param preferNonGeneric if true, prefer a method that is not generic; if false, return the
+   *     method that javac chooses
    * @return a method that JLS 15.12.2.5 permits javac to choose, or null if javac reports the call
    *     as ambiguous
    */
   private static @Nullable MethodSymbol mergeAbstracts(
-      List<MethodSymbol> ambiguous, Type site, com.sun.tools.javac.code.Types javacTypes) {
+      List<MethodSymbol> ambiguous,
+      Type site,
+      com.sun.tools.javac.code.Types javacTypes,
+      boolean preferNonGeneric) {
     for (MethodSymbol method : ambiguous) {
       if (!isAbstract(method)) {
         // javac reports an ambiguity error.
@@ -1583,20 +1630,27 @@ public final class ElementUtils {
     List<MethodSymbol> javacOrder = new ArrayList<>(ambiguous);
     Collections.reverse(javacOrder);
     // JLS 15.12.2.5 permits choosing any of the methods that have the most specific return type.
-    // Prefer one that is not generic as a member of the site:  the desugared call that uses the
-    // result has no type arguments, and inferring them would require a path to the call, which
-    // does not exist.  A generic method of a raw type is not generic as a member of it, because
-    // its type is erased, so it keeps its place in javac's order, and the result is javac's choice.
-    // Otherwise, too, the methods keep javac's order.
+    // If requested, prefer one that is not generic as a member of the site:  the desugared call
+    // that uses the result has no type arguments, and inferring them would require a path to the
+    // call, which does not exist.  A generic method of a raw type is not generic as a member of it,
+    // because its type is erased, so it keeps its place in javac's order, and the result is javac's
+    // choice.  Otherwise, too, the methods keep javac's order.
     List<MethodSymbol> inOrder = new ArrayList<>(javacOrder.size());
     List<Type> methodTypes = new ArrayList<>(javacOrder.size());
-    for (boolean wantGeneric : new boolean[] {false, true}) {
-      for (MethodSymbol method : javacOrder) {
-        Type methodType = javacTypes.memberType(capturedSite, method);
-        if (methodType.getTypeArguments().isEmpty() != wantGeneric) {
-          inOrder.add(method);
-          methodTypes.add(methodType);
+    if (preferNonGeneric) {
+      for (boolean wantGeneric : new boolean[] {false, true}) {
+        for (MethodSymbol method : javacOrder) {
+          Type methodType = javacTypes.memberType(capturedSite, method);
+          if (methodType.getTypeArguments().isEmpty() != wantGeneric) {
+            inOrder.add(method);
+            methodTypes.add(methodType);
+          }
         }
+      }
+    } else {
+      for (MethodSymbol method : javacOrder) {
+        inOrder.add(method);
+        methodTypes.add(javacTypes.memberType(capturedSite, method));
       }
     }
     // Like javac, choose a method whose signature is a subsignature of every other method's
