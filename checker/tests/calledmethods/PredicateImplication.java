@@ -1109,8 +1109,7 @@ public class PredicateImplication {
   static void requiresB(@CalledMethodsPredicate("b") FluentNotZ f) {}
 
   void fluentPredicateReturnTypeWithManyNames(
-      @CalledMethodsPredicate("x1 && x2 && x3 && x4 && x5 && x6 && x7 && x8 && x9 && x10 && x11")
-          FluentNotZ f) {
+      @CalledMethodsPredicate("x1 && x2 && x3 && x4 && x5 && x6 && x7 && x8 && x9 && x10 && x11") FluentNotZ f) {
     // The conjunction of the receiver's predicate and the return type has more names than the
     // checker enumerates, and it contains a negation.  The type of f.b() still establishes b.
     requiresB(f.b());

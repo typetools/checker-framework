@@ -107,8 +107,7 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
       FieldAccess fieldAccess,
       GenericAnnotatedTypeFactory<AccumulationValue, AccumulationStore, ?, ?> atypeFactory,
       AccumulationValue value) {
-    AccumulationValue result =
-        super.newFieldValueAfterMethodCall(fieldAccess, atypeFactory, value);
+    AccumulationValue result = super.newFieldValueAfterMethodCall(fieldAccess, atypeFactory, value);
     if (result != null) {
       return result;
     }
@@ -138,9 +137,9 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
 
   /**
    * Replaces the value of {@code expr} by the result of accumulating the values in {@code
-   * accumulatorAnno} into {@code predicateAnno}. The new value retains the set of accumulated values
-   * of {@code oldValue}, if any (see {@link AccumulationValue#getAccumulatedValues()}), which can
-   * contain values that a predicate cannot express.
+   * accumulatorAnno} into {@code predicateAnno}. The new value retains the set of accumulated
+   * values of {@code oldValue}, if any (see {@link AccumulationValue#getAccumulatedValues()}),
+   * which can contain values that a predicate cannot express.
    *
    * @param expr an expression
    * @param oldValue the store's value for {@code expr} before the accumulation, or null
