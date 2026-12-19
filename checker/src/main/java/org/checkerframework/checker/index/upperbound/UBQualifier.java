@@ -78,10 +78,26 @@ public abstract class UBQualifier {
       case "org.checkerframework.checker.index.qual.LTOMLengthOf" ->
           parseLTOMLengthOf(am, offset, ubChecker);
       case "org.checkerframework.checker.index.qual.PolyUpperBound" ->
-          // TODO:  Ignores offset.  Should we check that offset is not set?
-          PolyQualifier.POLY;
+          // PolyQualifier cannot represent an offset, and dropping an offset can make the
+          // qualifier claim a smaller upper bound than the value has.
+          isZeroOffset(offset) ? PolyQualifier.POLY : UpperBoundUnknownQualifier.UNKNOWN;
       default -> throw new TypeSystemError("createUBQualifier(%s, %s, ...)", am, offset);
     };
+  }
+
+  /**
+   * Returns true if {@code offset} is null or denotes the integer 0, as do {@code "0"} and {@code
+   * "-0"}.
+   *
+   * @param offset an offset, or null
+   * @return true if {@code offset} is null or denotes the integer 0
+   */
+  private static boolean isZeroOffset(@Nullable String offset) {
+    if (offset == null) {
+      return true;
+    }
+    OffsetEquation eq = OffsetEquation.createOffsetFromJavaExpression(offset);
+    return !eq.hasError() && eq.isOnlyInt() && eq.getIntPart() == 0;
   }
 
   /** A cache for the {@link #nCopiesEmptyString} method. */
