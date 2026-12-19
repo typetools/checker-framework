@@ -153,6 +153,11 @@ import org.checkerframework.javacutil.TypesUtils;
           || !annotationProvider.isSideEffectFree(TreeUtils.elementFromUse(creation.getTree()));
     } else if (node instanceof AssignmentNode) {
       return true;
+    } else if (node instanceof StringConversionNode conversion) {
+      // The CFG builder emits the conversion of the left operand of a string concatenation before
+      // it builds the right operand, so the toString() call occurs at the conversion, before the
+      // right operand is evaluated.
+      return stringConversionMightHaveSideEffects(conversion.getOperand().getType());
     } else if (node instanceof StringConcatenateNode concatenation) {
       return stringConversionMightHaveSideEffects(unconvertedType(concatenation.getLeftOperand()))
           || stringConversionMightHaveSideEffects(unconvertedType(concatenation.getRightOperand()));

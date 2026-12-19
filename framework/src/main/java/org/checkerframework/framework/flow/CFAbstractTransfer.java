@@ -79,6 +79,7 @@ import org.checkerframework.dataflow.cfg.node.NotEqualNode;
 import org.checkerframework.dataflow.cfg.node.NullChkNode;
 import org.checkerframework.dataflow.cfg.node.ObjectCreationNode;
 import org.checkerframework.dataflow.cfg.node.ReturnNode;
+import org.checkerframework.dataflow.cfg.node.StringConcatenateNode;
 import org.checkerframework.dataflow.cfg.node.StringConversionNode;
 import org.checkerframework.dataflow.cfg.node.SwitchExpressionNode;
 import org.checkerframework.dataflow.cfg.node.TernaryExpressionNode;
@@ -2087,8 +2088,10 @@ public abstract class CFAbstractTransfer<
    * <ul>
    *   <li>A record accessor that a record pattern of {@code n}, or of a guard of {@code n}, invokes
    *       might change the selector expression. The CFG does not represent the accessor calls, so
-   *       their effect on the selector expression is applied here. The caller passes true for
-   *       {@code clearModifiable}.
+   *       their effect on the selector expression is applied here. The same holds for a {@code
+   *       toString()} call that string conversion in a guard makes, and for a constructor call in a
+   *       guard, whose side effects the store does not apply. The caller passes true for {@code
+   *       clearModifiable}.
    *   <li>The store does not unrefine a method call whose receiver and arguments are unmodifiable
    *       at a side effect, such as one in a guard, even though the method might read mutable state
    *       that the side effect changes.
@@ -2175,8 +2178,10 @@ public abstract class CFAbstractTransfer<
    * effect. The store does not unrefine a method call whose receiver and arguments are unmodifiable
    * at a side effect, even though the method might read mutable state that the side effect changes;
    * see {@link #clearStaleSelectorValues}. If {@code node} is a record pattern, whose accessor
-   * calls the CFG does not represent, then this method also clears the value of each part that the
-   * accessors might change, such as a field. The analysis calls this method before it calls the
+   * calls the CFG does not represent, a string conversion or concatenation, whose {@code
+   * toString()} calls the CFG does not represent, or an object creation, whose side effects the
+   * store does not apply, then this method also clears the value of each part that such code might
+   * change, such as a field. The analysis calls this method before it calls the
    * transfer function for {@code node}, so that the values are cleared exactly where the side
    * effect occurs: a fact that holds before {@code node} is available to the earlier nodes of the
    * guard, and a fact that {@code node} or a later node establishes, such as a postcondition of a
@@ -2198,8 +2203,15 @@ public abstract class CFAbstractTransfer<
     }
     // A record pattern in the guard, as in `r instanceof R(var c)`, invokes record accessors that
     // the CFG does not represent, so the store does not unrefine the selector expression at them.
-    // Such an accessor might change a selector part that is not a method call, such as a field.
-    boolean clearModifiable = node instanceof DeconstructorPatternNode;
+    // Likewise, string conversion invokes a toString() method that the CFG does not represent, and
+    // the store does not apply the side effects of a constructor.  Such code might change a
+    // selector part that is not a method call, such as a field.  The store applies the effects of
+    // a method invocation, including its postconditions, so it is not handled here.
+    boolean clearModifiable =
+        node instanceof DeconstructorPatternNode
+            || node instanceof ObjectCreationNode
+            || node instanceof StringConversionNode
+            || node instanceof StringConcatenateNode;
     if (input.containsTwoStores()) {
       S thenStore = input.getThenStore();
       S elseStore = input.getElseStore();

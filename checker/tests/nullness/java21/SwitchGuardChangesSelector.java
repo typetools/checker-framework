@@ -68,6 +68,47 @@ public class SwitchGuardChangesSelector {
     }
   }
 
+  static class ClearsStaticField {
+    ClearsStaticField() {
+      staticField = null;
+    }
+
+    @Override
+    public String toString() {
+      staticField = null;
+      return "";
+    }
+  }
+
+  // A constructor in a guard can change the selector field before the case body runs.
+  void constructorInGuard() {
+    if (staticField == null) {
+      return;
+    }
+    switch (staticField) {
+      case Object o when new ClearsStaticField() != null -> {
+        // :: error: [dereference.of.nullable]
+        staticField.toString();
+      }
+      default -> {}
+    }
+  }
+
+  // String conversion in a guard calls toString(), which can change the selector field before the
+  // case body runs.
+  void stringConversionInGuard(ClearsStaticField c) {
+    if (staticField == null) {
+      return;
+    }
+    switch (staticField) {
+      case Object o when ("" + c).isEmpty() -> {
+        // :: error: [dereference.of.nullable]
+        staticField.toString();
+      }
+      default -> {}
+    }
+  }
+
   void noGuard() {
     switch (stringField) {
       case null -> {}
