@@ -3533,6 +3533,59 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * As in {@link #testGuessedClasspathMemberTypeIsNotRead}, but the guess comes from an import on
+   * demand of a stub-declared type rather than from a type in scope. The stub file declares {@code
+   * B}, without member types, in a package that {@code import ...*;} imports, and the classpath has
+   * unrelated top-level classes {@code B$A}, a type-use annotation interface, and {@code B$X}, which
+   * declares a member type {@code Y}. The converter must treat {@code @B.A}, whose targets are
+   * unknown, as a declaration annotation, and must not read the members of {@code B$X} as those of
+   * the superclass of {@code D}.
+   */
+  @Test
+  public void testOnDemandImportGuessIsNotRead() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.ondemandguessread";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE)"
+              + " @interface B$A {}"
+              + " class B$X { public static class Y {} }",
+          "B$A",
+          "B$X",
+          "B$X$Y");
+      String[] stubFileLines = {
+        "package r;",
+        "import " + pkg + ".*;",
+        "class C {",
+        "  void m(@B.A String s) {}",
+        "}",
+        "class D extends B.X {",
+        "  void y(Y y) {}",
+        "}",
+        "package " + pkg + ";",
+        "public class B {}"
+      };
+      AField param =
+          sceneOfStub(stubFileLines)
+              .classes
+              .get("r.C")
+              .methods
+              .get("m(Ljava/lang/String;)V")
+              .parameters
+              .get(0);
+      Assert.assertNotNull("@B.A was not recorded on the parameter", param.lookup("B.A"));
+      Assert.assertNull("@B.A was recorded on the type", param.type.lookup("B.A"));
+      String jaif = convert(stubFileLines);
+      assertNoMethod(jaif, "D", "y(L" + pkg.replace('.', '/') + "/B$X$Y;)V");
+      assertMethod(jaif, "D", "y(LY;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A member type that a classpath class declares, but that cannot be loaded, is the type that a
    * name denotes via an import on demand, even though a later import on demand makes available a
    * type with the same name. Via {@code import p.B.*;}, {@code Map} names the classpath member type
@@ -3611,6 +3664,78 @@ public class ToIndexFileConverterTest {
       String pkgPath = pkg.replace('.', '/');
       assertMethod(jaif, "C", "m(L" + pkgPath + "/I$N;)V");
       assertMethod(jaif, "D", "m(L" + pkgPath + "/I$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A stub member type that omits its access modifier, and whose classpath counterpart cannot be
+   * loaded, has the access that the class file of its enclosing type's counterpart records. The
+   * classpath class {@code Base} declares a private member type {@code N}, which cannot be loaded
+   * because its superclass {@code Missing} is not on the classpath. The stub file declares {@code
+   * Base} and its member type {@code N} without an access modifier. {@code C} extends {@code Base}
+   * and implements the classpath interface {@code I}, which declares {@code N}. {@code Base.N} is
+   * private, so {@code C} does not inherit it, and {@code N} names {@code I.N}.
+   */
+  @Test
+  public void testUnloadableStubMemberTypeWithoutModifierUsesOwnerAccessFlags() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadablestubmemberflags";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class Base { private static class N extends Missing {} }"
+              + " interface I { class N {} }",
+          "Base",
+          "Base$N",
+          "I",
+          "I$N");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class Base {",
+              "  static class N {}",
+              "}",
+              "class C extends Base implements I {",
+              "  void m(N n) {}",
+              "}");
+      String pkgPath = pkg.replace('.', '/');
+      assertNoMethod(jaif, "C", "m(L" + pkgPath + "/Base$N;)V");
+      assertMethod(jaif, "C", "m(L" + pkgPath + "/I$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A class file that cannot be loaded, and that has the binary name of a top-level stub type but
+   * whose InnerClasses attribute shows that it is a member type, is not that stub type's
+   * counterpart, so it does not make the stub type's member types undetermined. The class file of
+   * the member type {@code Owner.N} has a version that is too new for the JVM. The stub file
+   * declares a top-level class {@code Owner$N}, which extends the stub class {@code Base}, which
+   * declares {@code X}. {@code X}, written in the body of {@code Owner$N}, names {@code Base.X}.
+   */
+  @Test
+  public void testUnreadableClassFileOfOtherDeclarationIsNotCounterpart() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unreadableotherdeclaration";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir, pkg, "class Owner { public static class N {} }", "Owner", "Owner$N");
+      makeClassFileVersionUnsupported(packageDir.resolve("Owner$N.class"));
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class Owner$N extends Base {",
+              "  void m(X x) {}",
+              "}",
+              "class Base {",
+              "  static class X {}",
+              "}");
+      assertMethod(jaif, "Owner$N", "m(L" + pkg.replace('.', '/') + "/Base$X;)V");
     } finally {
       deleteRecursively(packageDir);
     }
