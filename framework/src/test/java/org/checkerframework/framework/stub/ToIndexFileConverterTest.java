@@ -3287,9 +3287,9 @@ public class ToIndexFileConverterTest {
   /**
    * The converter does not read the {@code @Target} of an annotation interface from a class whose
    * binary name could only be guessed from a member type that cannot be loaded. The classpath class
-   * {@code C} declares a member type {@code N}, which cannot be loaded because its superclass is not
-   * on the classpath, so the member types that {@code N} inherits are unknown, and its class file
-   * does not list a member type {@code X}. The unrelated top-level annotation interface {@code
+   * {@code C} declares a member type {@code N}, which cannot be loaded because its superclass is
+   * not on the classpath, so the member types that {@code N} inherits are unknown, and its class
+   * file does not list a member type {@code X}. The unrelated top-level annotation interface {@code
    * C$N$X}, whose {@code @Target} is {@code TYPE_USE}, has the binary name of a member type {@code
    * X} of {@code N}. The converter leaves {@code N.X} unresolved and records {@code @N.X} and
    * {@code @C.N.X} as declaration annotations.
@@ -3998,9 +3998,9 @@ public class ToIndexFileConverterTest {
    * As in {@link #testQualifiedNameOfProtectedInheritedMemberType} and {@link
    * #testQualifiedNameOfProtectedMemberTypeInheritedByStubType}, but the class file of the
    * protected member type {@code Base.Inner} is missing. The class file of {@code Base} records
-   * that {@code Inner} is protected, so the search continues past it to the public {@code
-   * I.Inner}. Without another candidate, as for {@code OnlyProtected.Inner}, the converter cannot
-   * load the protected member type, so the name is unresolved.
+   * that {@code Inner} is protected, so the search continues past it to the public {@code I.Inner}.
+   * Without another candidate, as for {@code OnlyProtected.Inner}, the converter cannot load the
+   * protected member type, so the name is unresolved.
    */
   @Test
   public void testUnloadableProtectedMemberTypeIsFallback() throws Exception {

@@ -1898,7 +1898,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       // Interpret the later identifiers as member types only if the first identifier names a
       // top-level type of the current package.  Otherwise, a name such as `p.Foo` could denote a
-      // top-level class `p$Foo` whose name contains `$`.
+      // top-level class `p$Foo` whose name contains `$`.  Replacing each `.` by `$` could yield an
+      // unrelated top-level class whose name contains `$`, or the wrong binary name of an inherited
+      // member type.
       int firstDot = className.indexOf('.');
       @SuppressWarnings("signature") // a top-level type in a package
       @ClassGetName String firstName =
@@ -2481,8 +2483,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * Returns the binary name of the type that {@code identifiers} names, where the first {@code
-   * end} identifiers are a fully qualified name whose class file cannot be read. That class might
+   * Returns the binary name of the type that {@code identifiers} names, where the first {@code end}
+   * identifiers are a fully qualified name whose class file cannot be read. That class might
    * declare or inherit any member type, but its class file lists the member types that it declares,
    * so a member type that it declares, and that can be loaded, is found as for {@link
    * #unloadableMemberChainPrefix}.
@@ -4454,15 +4456,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       return stubDecl;
     }
-    Class<?> result = loadClass(binaryName);
-    if (result == null && unloadableMemberTypeNames.contains(binaryName)) {
+    if (unloadableMemberTypeNames.contains(binaryName)) {
       // The name denotes a member type that a classpath class declares but that cannot be loaded,
       // such as one that an import on demand makes available.  Its member types and supertypes
       // cannot be read, so it might declare or inherit any member type.  It is not an absent
-      // supertype, which a search could skip.
+      // supertype, which a search could skip.  Test this before loading the class, which throws
+      // if its class file cannot be read.
       return UndeterminedMemberType.INSTANCE;
     }
-    return result;
+    return loadClass(binaryName);
   }
 
   /**
