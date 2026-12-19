@@ -306,8 +306,11 @@ public abstract class AbstractType {
    * not consistent would make inference fail.
    *
    * <p>A bound's view agrees with {@code superType} if the type hierarchy accepts the view as a
-   * subtype of {@code superType} with each type argument that is not a proper type replaced by the
-   * view's corresponding type argument.
+   * subtype of {@code superType} with each type argument, at any depth, that is not a proper type
+   * replaced by the view's corresponding type argument (see {@link #replaceInferencePositions}).
+   * The fixed qualifiers within a type argument that contains an inference variable, such as the
+   * {@code @Nullable String} of {@code Pair<B, @Nullable String>}, are kept, so they can
+   * distinguish the bounds.
    *
    * <p>For example, if this type is {@code H extends NonNullIHolder2<U> & NullableIHolder2<U>},
    * where {@code NonNullIHolder2<U>} extends {@code IHolder2<@NonNull U, @NonNull String>} and
@@ -364,7 +367,7 @@ public abstract class AbstractType {
       List<AnnotatedTypeMirror> args = new ArrayList<>(properSuperATM.getTypeArguments());
       for (int i = 0; i < args.size(); i++) {
         if (!superTypeArgs.get(i).isProper()) {
-          args.set(i, viewTypeArgs.get(i).getAnnotatedType());
+          args.set(i, replaceInferencePositions(superTypeArgs.get(i), viewTypeArgs.get(i)));
         }
       }
       properSuperATM.setTypeArguments(args);
@@ -373,6 +376,57 @@ public abstract class AbstractType {
       }
     }
     return firstConsistentView;
+  }
+
+  /**
+   * Returns {@code superArg} with each of its type arguments, at any depth, that contains an
+   * inference variable replaced by the corresponding type argument of {@code viewArg}, so that the
+   * fixed qualifiers of {@code superArg} are kept. For example, if {@code superArg} is {@code
+   * Pair<B, @Nullable String>} for an inference variable B and {@code viewArg} is {@code
+   * Pair<@NonNull U, @NonNull String>}, then the result is {@code Pair<@NonNull U, @Nullable
+   * String>}.
+   *
+   * <p>The primary annotations and the enclosing type of the result are those of {@code viewArg}.
+   * If {@code superArg} is a proper type, the result is {@code superArg}'s annotated type. If
+   * {@code superArg} is not a declared type with the same class and the same number of type
+   * arguments as {@code viewArg} (for example, if it is a use of an inference variable or a
+   * wildcard), then the result is {@code viewArg}'s annotated type.
+   *
+   * @param superArg a type argument of a parameterized type, which need not be a proper type
+   * @param viewArg the corresponding type argument of a view of a type as the class of that
+   *     parameterized type
+   * @return {@code superArg} with the positions that contain inference variables replaced by those
+   *     of {@code viewArg}
+   */
+  private static AnnotatedTypeMirror replaceInferencePositions(
+      AbstractType superArg, AbstractType viewArg) {
+    if (superArg.isProper()) {
+      return superArg.getAnnotatedType();
+    }
+    if (superArg.getTypeKind() == TypeKind.DECLARED
+        && viewArg.getTypeKind() == TypeKind.DECLARED
+        && !superArg.isRaw()
+        && !viewArg.isRaw()
+        && ((DeclaredType) superArg.getJavaType())
+            .asElement()
+            .equals(((DeclaredType) viewArg.getJavaType()).asElement())) {
+      List<AbstractType> superArgArgs = superArg.getTypeArguments();
+      List<AbstractType> viewArgArgs = viewArg.getTypeArguments();
+      if (superArgArgs != null
+          && viewArgArgs != null
+          && !superArgArgs.isEmpty()
+          && superArgArgs.size() == viewArgArgs.size()) {
+        AnnotatedDeclaredType result =
+            (AnnotatedDeclaredType) viewArg.getAnnotatedType().deepCopy();
+        List<AnnotatedTypeMirror> args = new ArrayList<>(superArgArgs.size());
+        for (int i = 0; i < superArgArgs.size(); i++) {
+          args.add(replaceInferencePositions(superArgArgs.get(i), viewArgArgs.get(i)));
+        }
+        result.setTypeArguments(args);
+        return result;
+      }
+    }
+    return viewArg.getAnnotatedType();
   }
 
   /**
