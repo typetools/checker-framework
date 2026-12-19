@@ -84,6 +84,22 @@ public class KeyForReassignedMap {
     }
   }
 
+  <T> T firstOf(T t, Object o) {
+    return t;
+  }
+
+  // The key's type is a type variable, so the fact that `k` is a key for `m` is not an annotation.
+  // The equality must not give `alias` that fact, which names the old `m`.
+  <T extends Object> void typeVariableKeyEqualityWithReassignment(
+      T k, T alias, Map<T, Object> m, Map<T, Object> other) {
+    if (m.containsKey(k)) {
+      if (k == (alias = this.<T>firstOf(k, m = other))) {
+        // :: error: [dereference.of.nullable]
+        m.get(alias).toString();
+      }
+    }
+  }
+
   // The key's type is a type variable, so the fact that `k` is a key for `m` is not an annotation.
   <T extends Object> void typeVariableKey(T k, Map<T, Object> m, Map<T, Object> other) {
     if (m.containsKey(k)) {
@@ -116,6 +132,17 @@ public class KeyForReassignedMap {
       h.next().self().map = h.next().self().map;
       // :: error: [dereference.of.nullable]
       h.next().self().map.get(k).toString();
+    }
+  }
+
+  // The assignment to `m` removes the fact that `rhs` is a key for `m` from the value of the
+  // assignment expression, so `saved` is not known to be a key for the new `m`.  This complements
+  // `assignmentKeepsOtherMap` below, which checks that the fact for another map is kept.
+  <T extends Map<Object, Object>> void assignmentDropsOldMapFact(T rhs, T m) {
+    if (m.containsKey(rhs)) {
+      T saved = (m = rhs);
+      // :: error: [dereference.of.nullable]
+      m.get(saved).toString();
     }
   }
 

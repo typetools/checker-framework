@@ -1518,6 +1518,10 @@ public class DependentTypesHelper {
    * because a conversion might change the value, as in {@code end = (int) end} where {@code end} is
    * a {@code long}: a {@link JavaExpression} does not represent a conversion.
    *
+   * <p>This method assumes concurrent semantics if the {@code -AconcurrentSemantics} command-line
+   * option is given (see {@link #isSelfAssignment(Tree, Tree, JavaExpression, JavaExpression,
+   * boolean)}).
+   *
    * @param targetTree the left-hand side of an assignment
    * @param valueTree the right-hand side of the assignment
    * @param target the Java expression for {@code targetTree}
@@ -1526,6 +1530,38 @@ public class DependentTypesHelper {
    */
   public boolean isSelfAssignment(
       Tree targetTree, Tree valueTree, JavaExpression target, JavaExpression value) {
+    return isSelfAssignment(
+        targetTree,
+        valueTree,
+        target,
+        value,
+        factory.getChecker().hasOption("concurrentSemantics"));
+  }
+
+  /**
+   * Like {@link #isSelfAssignment(Tree, Tree, JavaExpression, JavaExpression)}, but under
+   * concurrent semantics, also returns false if another thread might reassign a variable that
+   * selects which variable {@code target} denotes: the receiver of a field access, or the array or
+   * the index of an array access. Java evaluates the selectors of the left-hand side before the
+   * right-hand side, so if another thread reassigns {@code k} in between, then {@code rows[k] =
+   * rows[k]} might assign one element the value of another. A selector that is a local variable, as
+   * {@code k} is in that assignment if {@code rows} and {@code k} are local variables, cannot be
+   * reassigned by another thread.
+   *
+   * @param targetTree the left-hand side of an assignment
+   * @param valueTree the right-hand side of the assignment
+   * @param target the Java expression for {@code targetTree}
+   * @param value the Java expression for {@code valueTree}
+   * @param concurrentSemantics true if another thread might run between the evaluations of the two
+   *     sides of the assignment
+   * @return true if the assignment does not change the value of {@code target}
+   */
+  public boolean isSelfAssignment(
+      Tree targetTree,
+      Tree valueTree,
+      JavaExpression target,
+      JavaExpression value,
+      boolean concurrentSemantics) {
     return value.syntacticEquals(target)
         && sameObjectReferences(targetTree, valueTree)
         && isPureThroughout(target)
@@ -1533,7 +1569,28 @@ public class DependentTypesHelper {
         && !discardsQualifier(valueTree)
         && !mightYieldFreshObject(targetTree)
         && !mightYieldFreshObject(valueTree)
-        && (isSameNameChain(targetTree, valueTree) || !mightInitializeClass(targetTree, valueTree));
+        && (isSameNameChain(targetTree, valueTree) || !mightInitializeClass(targetTree, valueTree))
+        && !(concurrentSemantics && selectorIsAssignableByOtherCode(target));
+  }
+
+  /**
+   * Returns true if other code, such as another thread, might reassign a variable in an expression
+   * that selects which variable {@code target} denotes: the receiver of a field access, or the
+   * array or the index of an array access.
+   *
+   * @param target the Java expression for the left-hand side of an assignment
+   * @return true if other code might reassign a variable that selects which variable {@code target}
+   *     denotes
+   */
+  private static boolean selectorIsAssignableByOtherCode(JavaExpression target) {
+    if (target instanceof FieldAccess fieldAccess) {
+      return fieldAccess.getReceiver().isAssignableByOtherCode();
+    } else if (target instanceof ArrayAccess arrayAccess) {
+      return arrayAccess.getArray().isAssignableByOtherCode()
+          || arrayAccess.getIndex().isAssignableByOtherCode();
+    } else {
+      return false;
+    }
   }
 
   /**
@@ -2393,14 +2450,14 @@ public class DependentTypesHelper {
     }
     while (matcher.find()) {
       int start = matcher.start();
-      if (start == 0) {
-        return true;
+      if (start != 0) {
+        // Examine the whole code point, which might be a surrogate pair, rather than a char.
+        int previous = code.codePointBefore(start);
+        if (previous == '.' || Character.isJavaIdentifierPart(previous)) {
+          continue;
+        }
       }
-      // Examine the whole code point, which might be a surrogate pair, rather than a char.
-      int previous = code.codePointBefore(start);
-      if (previous != '.'
-          && !Character.isJavaIdentifierPart(previous)
-          && !isQualifiedTypeName(code, start, matcher.end(), variable)) {
+      if (!isQualifiedTypeName(code, start, matcher.end(), variable)) {
         return true;
       }
     }
@@ -2415,7 +2472,8 @@ public class DependentTypesHelper {
    * variable named {@code pkg} is in scope. That is the case if the name is followed by a sequence
    * of "." and identifiers that, with the name, is the canonical name of a type, and the type of
    * {@code variable} has no field with the name of the first of those identifiers (so the text
-   * cannot be an access of a field of {@code variable}).
+   * cannot be an access of a field of {@code variable}). A prefix that is followed by "(" is not a
+   * type name, because it might be a call of a method of {@code variable}.
    *
    * @param code a standardized Java expression, without the contents of its literals
    * @param start the index in {@code code} at which the name of {@code variable} starts
@@ -2449,6 +2507,11 @@ public class DependentTypesHelper {
         if (mightHaveField(variable.asType(), firstMember)) {
           return false;
         }
+      }
+      // A name followed by "(" is a method call, as `p.select()` might be a call of an instance
+      // method of the local variable `p`, even if a type `p.select` exists.
+      if (identifierEnd < code.length() && code.charAt(identifierEnd) == '(') {
+        return false;
       }
       @SuppressWarnings("signature:assignment") // identifiers separated by "."
       @FullyQualifiedName String qualifiedName = code.substring(start, identifierEnd);
@@ -2552,10 +2615,13 @@ public class DependentTypesHelper {
    * which in a class that declares its own field {@code f} parses as an access of that field, and
    * it prints {@code Outer.this.h.f} as "this.h.f", which in a class that declares its own field
    * {@code h} parses as an access of the field {@code f} of a different class. That can happen only
-   * in a class that has an enclosing instance (see {@link #hasEnclosingInstance}); elsewhere, only
-   * an access of {@code field} itself counts. For the same reason, in a class that has an enclosing
-   * instance, a call of {@code String.length()} whose receiver is rooted at {@code this} or {@code
-   * super} counts as a method call that might read {@code field}.
+   * in a class that has an enclosing instance (see {@link #hasEnclosingInstance}). Likewise, an
+   * access of a field with the same name as {@code field} whose receiver is rooted at a local
+   * variable (see {@link #isRootedAtLocalVariable}) counts, other than an array's {@code length}:
+   * at {@code path}, the local variable's name might denote a different variable than where the
+   * expression was written. Otherwise, only an access of {@code field} itself counts. In a class
+   * that has an enclosing instance, a call of {@code String.length()} whose receiver is rooted at
+   * {@code this} or {@code super} counts as a method call that might read {@code field}.
    *
    * @param expression a standardized Java expression, such as "a.length" or "this.f"
    * @param field a field
@@ -2589,10 +2655,18 @@ public class DependentTypesHelper {
         // `super` and `Outer.super`, and for a receiver that is rooted at one of them, as in
         // "this.h.f":  if `h` is a field of `Outer` that a field `h` of the current class hides,
         // then "this.h.f" parses as an access of a different field `f`.
+        // Similarly, a local variable at `path` might not be the one that the expression named
+        // where it was written:  a later block might declare a different local variable with the
+        // same name and a different type, so "h.f" parses as an access of a different field `f`.
+        // An array's `length`, however, is not a field that an assignment can change.
+        JavaExpression receiver = fieldAccessExpr.getReceiver();
+        boolean sameName = accessed.getSimpleName().contentEquals(field.getSimpleName());
         if (accessed.equals(field)
-            || (mightHideEnclosingFields
-                && isRootedAtThisOrSuper(fieldAccessExpr.getReceiver())
-                && accessed.getSimpleName().contentEquals(field.getSimpleName()))) {
+            || (sameName && mightHideEnclosingFields && isRootedAtThisOrSuper(receiver))
+            || (sameName
+                && isRootedAtLocalVariable(receiver)
+                && !(receiver.getType().getKind() == TypeKind.ARRAY
+                    && accessed.getSimpleName().contentEquals("length")))) {
           found = true;
         }
         return super.visitFieldAccess(fieldAccessExpr, p);
@@ -2689,6 +2763,31 @@ public class DependentTypesHelper {
   private static boolean isRootedAtThisOrSuper(JavaExpression expression) {
     while (true) {
       if (expression instanceof ThisReference || expression instanceof SuperReference) {
+        return true;
+      } else if (expression instanceof FieldAccess fieldAccess) {
+        expression = fieldAccess.getReceiver();
+      } else if (expression instanceof ArrayAccess arrayAccess) {
+        expression = arrayAccess.getArray();
+      } else {
+        return false;
+      }
+    }
+  }
+
+  /**
+   * Returns true if {@code expression} is a local variable, or is a chain of field accesses and
+   * array accesses whose innermost receiver or array is a local variable, such as {@code h.g} or
+   * {@code hs[0].g}. Reparsing such an expression at a different location might resolve the local
+   * variable to a different variable with the same name, and so each field in the chain to a
+   * different field.
+   *
+   * @param expression a Java expression
+   * @return true if {@code expression} is a local variable, or a chain of field and array accesses
+   *     rooted at one
+   */
+  private static boolean isRootedAtLocalVariable(JavaExpression expression) {
+    while (true) {
+      if (expression instanceof LocalVariable) {
         return true;
       } else if (expression instanceof FieldAccess fieldAccess) {
         expression = fieldAccess.getReceiver();
