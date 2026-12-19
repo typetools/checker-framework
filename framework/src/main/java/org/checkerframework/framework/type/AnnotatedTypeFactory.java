@@ -2937,8 +2937,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Returns the element type of {@code alternative}, one of the alternatives of the union type of
-   * {@code expression}, which is a multi-catch parameter. This is the element type that checking
-   * an enhanced for loop over {@code expression} uses when {@code expression} has type {@code
+   * {@code expression}, which is a multi-catch parameter. This is the element type that checking an
+   * enhanced for loop over {@code expression} uses when {@code expression} has type {@code
    * alternative}: the type argument of {@code alternative} as a subtype of {@link Iterable}. It
    * might be a supertype of the return type of {@code next()}, if {@code alternative} overrides
    * {@code iterator()} to return an iterator with a more specific element type.

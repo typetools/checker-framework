@@ -682,9 +682,9 @@ public class CFGConstruction {
 
   /**
    * Checks that every exceptional edge of the call in the try block of {@code tryTree} leads only
-   * to the start of an exceptional copy of the finally block of {@code tryTree}, and that every such
-   * copy is entered by such an edge. Thus, no exception that the call throws bypasses the finally
-   * block, as by an edge directly to a catch block.
+   * to the start of an exceptional copy of the finally block of {@code tryTree}, and that every
+   * such copy is entered by such an edge. Thus, no exception that the call throws bypasses the
+   * finally block, as by an edge directly to a catch block.
    *
    * @param cfg a control flow graph
    * @param tryTree a try statement whose try block consists of a single call
