@@ -2028,8 +2028,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * Overriding methods should merely change the annotations on the supertypes, without adding or
    * removing new types.
    *
-   * <p>The default provided implementation adds {@code type} annotations to {@code supertypes}.
-   * This allows the {@code type} and its supertypes to have the qualifiers.
+   * <p>The default implementation copies the annotations of {@code type} to each supertype, so that
+   * {@code type} and its supertypes have the same qualifiers. It does not change the boxed
+   * supertype of a primitive type, whose annotations {@link #getBoxedType} computes.
    *
    * @param type the type whose supertypes are desired
    * @param supertypes the supertypes as specified by the base AnnotatedTypeFactory
@@ -2039,7 +2040,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // Use the effective annotations here to get the correct annotations
     // for type variables and wildcards.
     AnnotationMirrorSet annotations = type.getAnnotations();
+    boolean isPrimitive = type.getKind().isPrimitive();
     for (AnnotatedTypeMirror supertype : supertypes) {
+      if (isPrimitive && supertype.getKind() == TypeKind.DECLARED) {
+        // The boxed type, whose annotations getBoxedType() computes.
+        continue;
+      }
       if (!annotations.equals(supertype.getAnnotations())) {
         supertype.clearPrimaryAnnotations();
         // TODO: is this correct for type variables and wildcards?
@@ -3272,6 +3278,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * qualifier on the declared return type or in the store that this method preserves can still win,
    * if it is more specific than the qualifier that this method gives the value being boxed.
    *
+   * <p>This method may omit a qualifier hierarchy from its result. In each hierarchy that it omits,
+   * dataflow gives an adapted value the qualifier, if any, of the call's unadapted value (the more
+   * specific of the declared return type and the store's value), and then limits it and compares
+   * the adapted values as described below. So, omitting a hierarchy does not necessarily omit a
+   * qualifier in that hierarchy from the result of the boxing conversion.
+   *
    * <p>Dataflow limits each adapted value to the qualifier upper bound of the boxed primitive type
    * before comparing them (see {@link QualifierUpperBounds#limitToBound}), so the result might
    * differ from what this method returns.
@@ -3397,6 +3409,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * adapted receiver (in each hierarchy where they are incomparable, the adapted receiver). So, a
    * qualifier on the declared return type or in the store that this method preserves can still win,
    * if it is more specific than the qualifier that this method gives the receiver.
+   *
+   * <p>This method may omit a qualifier hierarchy from its result. In each hierarchy that it omits,
+   * dataflow gives an adapted value the qualifier, if any, of the call's unadapted value (the more
+   * specific of the declared return type and the store's value), and then limits it and compares
+   * the adapted values as described below. So, omitting a hierarchy does not necessarily omit a
+   * qualifier in that hierarchy from the result of the unboxing conversion.
    *
    * <p>Dataflow limits each adapted value to the qualifier upper bound of the primitive type before
    * comparing them (see {@link QualifierUpperBounds#limitToBound}), so the result might differ from
