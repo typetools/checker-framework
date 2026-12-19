@@ -2238,12 +2238,16 @@ public class ToIndexFileConverterTest {
   /**
    * Returns the name of a source file in which javac accepts the given top-level class
    * declarations: the name of the public top-level class, if there is one, followed by {@code
-   * .java}. javac requires a public top-level class to be declared in a file of that name.
+   * .java}. javac requires a public top-level class to be declared in a file of that name. A
+   * declaration within a comment is ignored.
    *
-   * @param classDeclarations the declarations of top-level classes, at most one of them public
+   * @param classDeclarations the declarations of top-level classes, at most one of them public, and
+   *     containing no string or character literal
    * @return the name of a source file for {@code classDeclarations}
    */
   private static String sourceFileName(String classDeclarations) {
+    // Replace each comment by a space, so that a declaration within it is not matched.
+    classDeclarations = classDeclarations.replaceAll("(?s)/\\*.*?\\*/|//[^\\n]*", " ");
     Matcher matcher = PUBLIC_CLASS_DECLARATION.matcher(classDeclarations);
     // The nesting depth of braces at index `scanned` of `classDeclarations`.
     int depth = 0;
@@ -2538,14 +2542,9 @@ public class ToIndexFileConverterTest {
       writeClassFiles(packageDir, pkg, "class Good {} class Bad {}", "Good", "Bad");
       makeClassFileVersionUnsupported(packageDir.resolve("Bad.class"));
       assertMethod(convert(inheritedMemberTypeStub(pkg + ".Good")), "C", "m(Lq/I$Target;)V");
-      String jaif;
-      try {
-        jaif = convert(inheritedMemberTypeStub(pkg + ".Bad"));
-      } catch (ClassFormatError e) {
-        // Reporting that `Bad` cannot be read is acceptable.
-        return;
-      }
+      String jaif = convert(inheritedMemberTypeStub(pkg + ".Bad"));
       assertNoMethod(jaif, "C", "m(Lq/I$Target;)V");
+      assertMethod(jaif, "C", "m(LTarget;)V");
     } finally {
       deleteRecursively(packageDir);
     }
@@ -3418,12 +3417,13 @@ public class ToIndexFileConverterTest {
 
   /**
    * The converter does not read the {@code @Target} of an annotation interface from a class whose
-   * binary name it guessed from a member type that cannot be loaded. The classpath class {@code C}
-   * declares a member type {@code N}, which cannot be loaded because its superclass is not on the
-   * classpath, so the member types that {@code N} declares or inherits are unknown. The unrelated
-   * top-level annotation interface {@code C$N$X}, whose {@code @Target} is {@code TYPE_USE}, has
-   * the binary name of a member type {@code X} of {@code N}. The converter records {@code @N.X} and
-   * {@code @C.N.X} as declaration annotations. A guess does not affect a later name that denotes
+   * binary name could only be guessed from a member type that cannot be loaded. The classpath class
+   * {@code C} declares a member type {@code N}, which cannot be loaded because its superclass is
+   * not on the classpath, so the member types that {@code N} inherits are unknown, and its class
+   * file does not list a member type {@code X}. The unrelated top-level annotation interface {@code
+   * C$N$X}, whose {@code @Target} is {@code TYPE_USE}, has the binary name of a member type {@code
+   * X} of {@code N}. The converter leaves {@code N.X} unresolved and records {@code @N.X} and
+   * {@code @C.N.X} as declaration annotations. This does not affect a later name that denotes
    * {@code C$N$X} exactly, so the converter records it as a type annotation.
    */
   @Test
@@ -3694,6 +3694,25 @@ public class ToIndexFileConverterTest {
       assertMethod(jaif, "C", "p(L" + pkgPath + "/Outer$Inner;)V");
       assertNoMethod(jaif, "C", "q(L" + pkgPath + "/Outer$Inner$Other;)V");
       assertMethod(jaif, "C", "q(LOuter/Inner/Other;)V");
+
+      // The stub file also declares `Outer`.
+      jaif =
+          convert(
+              "package " + pkg + ";",
+              "class C {",
+              "  void m(Outer.Inner.Deep x) {}",
+              "  void q(Outer.Inner.Other x) {}",
+              "}",
+              "class Outer {",
+              "  void r(Inner.Deep x) {}",
+              "  void s(Inner.Other x) {}",
+              "}");
+      assertMethod(jaif, "C", "m(L" + pkgPath + "/Outer$Inner$Deep;)V");
+      assertNoMethod(jaif, "C", "q(L" + pkgPath + "/Outer$Inner$Other;)V");
+      assertMethod(jaif, "C", "q(LOuter/Inner/Other;)V");
+      assertMethod(jaif, "Outer", "r(L" + pkgPath + "/Outer$Inner$Deep;)V");
+      assertNoMethod(jaif, "Outer", "s(L" + pkgPath + "/Outer$Inner$Other;)V");
+      assertMethod(jaif, "Outer", "s(LInner/Other;)V");
     } finally {
       deleteRecursively(packageDir);
     }
@@ -3774,13 +3793,28 @@ public class ToIndexFileConverterTest {
     try {
       writeClassFiles(packageDir, pkg, "class Host { static class N {} }", "Host", "Host$N");
       makeClassFileVersionUnsupported(packageDir.resolve("Host.class"));
+      // A top-level class in the package `Host$N`, which a prefix that wrongly named a top-level
+      // class `Host$N` would hide.
+      String targetPkg = pkg + ".Host$N";
+      writeClassFiles(
+          testClassesDirectory(targetPkg), targetPkg, "public class Target {}", "Target");
       String jaif =
           convert(
-              "package q;", //
+              "package q;",
+              "import " + targetPkg + ".Target;",
               "class C {",
               "  void m(" + pkg + ".Host$N x) {}",
+              "  void n(Target x) {}",
+              "  void o(" + pkg + ".Host.N x) {}",
+              "  void p(" + pkg + ".Host.Other x) {}",
               "}");
-      assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Host$N;)V");
+      String pkgPath = pkg.replace('.', '/');
+      assertMethod(jaif, "C", "m(L" + pkgPath + "/Host$N;)V");
+      assertMethod(jaif, "C", "n(L" + targetPkg.replace('.', '/') + "/Target;)V");
+      // The class file of `Host` lists its member type `N`, which can be loaded.
+      assertMethod(jaif, "C", "o(L" + pkgPath + "/Host$N;)V");
+      // `Host` might inherit a member type `Other`, so the name is unresolved.
+      assertMethod(jaif, "C", "p(L" + pkgPath + "/Host/Other;)V");
     } finally {
       deleteRecursively(packageDir);
     }
@@ -4146,6 +4180,60 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * As in {@link #testQualifiedNameOfProtectedInheritedMemberType} and {@link
+   * #testQualifiedNameOfProtectedMemberTypeInheritedByStubType}, but the class file of the
+   * protected member type {@code Base.Inner} is missing. The class file of {@code Base} records
+   * that {@code Inner} is protected, so the search continues past it to the public {@code I.Inner}.
+   * Without another candidate, as for {@code OnlyProtected.Inner}, the converter cannot load the
+   * protected member type, so the name is unresolved.
+   */
+  @Test
+  public void testUnloadableProtectedMemberTypeIsFallback() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadableprotected";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "public class Both extends Base implements I {}"
+              + " class OnlyProtected extends Base {}"
+              + " class Base { protected static class Inner {} }"
+              + " interface I { class Inner {} }",
+          "Both",
+          "OnlyProtected",
+          "Base",
+          "I",
+          "I$Inner");
+      String pkgPath = pkg.replace('.', '/');
+      String jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".*;",
+              "class C {",
+              "  void m(Both.Inner x) {}",
+              "  void n(OnlyProtected.Inner x) {}",
+              "}");
+      assertMethod(jaif, "C", "m(L" + pkgPath + "/I$Inner;)V");
+      assertNoMethod(jaif, "C", "n(L" + pkgPath + "/Base$Inner;)V");
+      assertMethod(jaif, "C", "n(LOnlyProtected/Inner;)V");
+
+      jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".*;",
+              "class C {",
+              "  void m(Both.Inner x) {}",
+              "}",
+              "package " + pkg + ";",
+              "public class Both extends Base implements I {}",
+              "class Base {}");
+      assertMethod(jaif, "C", "m(L" + pkgPath + "/I$Inner;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A fully qualified name whose qualifying type is on the classpath can name a member type that
    * the stub file declares in a supertype of the qualifying type, as a simple name can. So can a
    * name whose qualifying type is a classpath type of the current package.
@@ -4307,13 +4395,28 @@ public class ToIndexFileConverterTest {
       bytes[6] = (byte) 0xFF;
       bytes[7] = (byte) 0xFF;
       Files.write(hostClassFile, bytes);
+      // A top-level class in the package `Host$N`, which a prefix that wrongly named a top-level
+      // class `Host$N` would hide.
+      String targetPkg = pkg + ".Host$N";
+      writeClassFiles(
+          testClassesDirectory(targetPkg), targetPkg, "public class Target {}", "Target");
       String jaif =
           convert(
-              "package q;", //
+              "package q;",
+              "import " + targetPkg + ".Target;",
               "class C {",
               "  void m(" + pkg + ".Host$N x) {}",
+              "  void n(Target x) {}",
+              "  void o(" + pkg + ".Host.N x) {}",
+              "  void p(" + pkg + ".Host.Other x) {}",
               "}");
-      assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Host$N;)V");
+      String pkgPath = pkg.replace('.', '/');
+      assertMethod(jaif, "C", "m(L" + pkgPath + "/Host$N;)V");
+      assertMethod(jaif, "C", "n(L" + targetPkg.replace('.', '/') + "/Target;)V");
+      // The class file of `Host` lists its member type `N`, which can be loaded.
+      assertMethod(jaif, "C", "o(L" + pkgPath + "/Host$N;)V");
+      // `Host` might inherit a member type `Other`, so the name is unresolved.
+      assertMethod(jaif, "C", "p(L" + pkgPath + "/Host/Other;)V");
     } finally {
       deleteRecursively(packageDir);
     }
