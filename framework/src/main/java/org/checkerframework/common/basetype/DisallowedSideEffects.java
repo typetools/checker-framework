@@ -1,20 +1,27 @@
 package org.checkerframework.common.basetype;
 
 import com.sun.source.tree.AnnotationTree;
+import com.sun.source.tree.ArrayAccessTree;
 import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.BinaryTree;
+import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.LambdaExpressionTree;
+import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.SwitchExpressionTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TryTree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
+import com.sun.source.tree.YieldTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
 import com.sun.source.util.TreeScanner;
@@ -22,15 +29,19 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
@@ -43,16 +54,20 @@ import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.ArrayCreation;
+import org.checkerframework.dataflow.expression.BinaryOperation;
 import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.FormalParameter;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionConverter;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
+import org.checkerframework.dataflow.expression.UnaryOperation;
+import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.dataflow.util.PurityChecker;
 import org.checkerframework.dataflow.util.PurityKind;
@@ -93,6 +108,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected final TypeMirror thisType;
 
   /**
+   * True if a permitted {@code this} also permits modification of each enclosing instance, such as
+   * {@code Outer.this}, and of everything reached through it. This is false while checking a
+   * constructor: a caller of the constructor disregards the constructor's modifications of {@code
+   * this}, which is a new object, but an enclosing instance existed before the call.
+   */
+  protected final boolean thisCoversEnclosingInstances;
+
+  /**
    * A cache for {@link #canonicalize}: maps a method and the class of a call's receiver to the
    * method's {@linkplain #dispatchRepresentative representative}.
    */
@@ -104,6 +127,23 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * created. Modifying such an object is not a side effect that is visible to the caller.
    */
   protected final Set<VariableElement> freshLocals;
+
+  /**
+   * The local variables that always hold the value of an expression that the {@link
+   * SideEffectsOnly} annotation permits to be side-effected, such as {@code List<T> list =
+   * this.list;} when the annotation lists {@code this}. Assignments are the only aliasing that
+   * checking of {@code @SideEffectsOnly} considers.
+   */
+  protected final List<LocalVariable> sideEffectsOnlyLocals;
+
+  /**
+   * While a constructor is checked, the local variables that might hold the object under
+   * construction, because they are assigned {@code this} or another such local variable, as {@code
+   * alias} is in {@code Inner alias = this;}. Each is mapped to true if it always holds that object
+   * (or {@code null}), and to false if it might also hold another object. Empty if the code being
+   * checked is not a constructor. See {@link #resolveObjectUnderConstruction}.
+   */
+  private final Map<VariableElement, Boolean> objectUnderConstructionAliases;
 
   /** The checker to use. */
   protected final BaseTypeChecker checker;
@@ -122,6 +162,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param checkedCode the code being checked: the body of the method, plus the instance
    *     initializers if the method is a constructor
    * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param thisCoversEnclosingInstances true if a permitted {@code this} also permits modification
+   *     of each enclosing instance; false if the code being checked is a constructor
    * @param checker the checker to use
    * @param assumeSideEffectFree true if every method should be assumed to be side-effect-free
    * @param assumePureGetters true if every getter should be assumed to be side-effect-free
@@ -130,6 +172,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       List<JavaExpression> sideEffectsOnlyExpressions,
       List<? extends Tree> checkedCode,
       TypeMirror thisType,
+      boolean thisCoversEnclosingInstances,
       BaseTypeChecker checker,
       boolean assumeSideEffectFree,
       boolean assumePureGetters) {
@@ -137,20 +180,158 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         CollectionsP.mapList(
             seOnlyExpression ->
                 canonicalize(
-                    JavaExpression.superToThisExceptCallReceivers(seOnlyExpression),
+                    superToThisExceptCallReceivers(seOnlyExpression, thisType),
                     thisType,
                     checker.getTypeFactory(),
                     representatives),
             sideEffectsOnlyExpressions);
     this.thisType = thisType;
+    this.thisCoversEnclosingInstances = thisCoversEnclosingInstances;
     this.checker = checker;
     LocalAssignmentScanner localAssignments = new LocalAssignmentScanner();
     for (Tree tree : checkedCode) {
       localAssignments.scan(tree, null);
     }
     this.freshLocals = freshLocals(localAssignments);
+    // Use the expressions with `super` replaced by `this`, because `expressionFromTree` so rewrites
+    // the values that are assigned to local variables.
+    this.sideEffectsOnlyLocals =
+        sideEffectsOnlyLocals(
+            localAssignments,
+            sideEffectsOnlyExpressionsFromAnnotation,
+            checker.getTypeFactory(),
+            thisType,
+            thisCoversEnclosingInstances,
+            representatives);
+    this.objectUnderConstructionAliases =
+        thisCoversEnclosingInstances
+            ? Collections.emptyMap()
+            : objectUnderConstructionAliases(localAssignments, thisType);
     this.assumeSideEffectFree = assumeSideEffectFree;
     this.assumePureGetters = assumePureGetters;
+  }
+
+  /**
+   * Returns the local variables that might hold the object under construction, as described for
+   * {@link #objectUnderConstructionAliases}.
+   *
+   * @param localAssignments the assignments to local variables in the constructor being checked
+   * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @return each local variable that might hold the object under construction, mapped to true if it
+   *     always holds that object or {@code null}
+   */
+  private static Map<VariableElement, Boolean> objectUnderConstructionAliases(
+      LocalAssignmentScanner localAssignments, TypeMirror thisType) {
+    // The values that each local variable is assigned.  A local variable that is also assigned
+    // otherwise, such as the variable of an enhanced `for` loop, might hold any object; it is not
+    // in `sideEffectsOnlyLocals`, so a call on it is not permitted anyway.
+    Map<VariableElement, List<JavaExpression>> values = new HashMap<>(2);
+    for (Map.Entry<VariableElement, List<ExpressionTree>> entry :
+        localAssignments.assignedValues.entrySet()) {
+      if (localAssignments.otherwiseAssigned.contains(entry.getKey())) {
+        continue;
+      }
+      List<JavaExpression> localValues = new ArrayList<>(entry.getValue().size());
+      for (ExpressionTree value : entry.getValue()) {
+        addPossibleValues(value, localValues, thisType);
+      }
+      values.put(entry.getKey(), localValues);
+    }
+    // A least fixed point: the local variables that might hold the object under construction.
+    Set<VariableElement> mightHold = new HashSet<>(1);
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (Map.Entry<VariableElement, List<JavaExpression>> entry : values.entrySet()) {
+        if (mightHold.contains(entry.getKey())) {
+          continue;
+        }
+        for (JavaExpression value : entry.getValue()) {
+          if (isObjectUnderConstruction(value, thisType, mightHold)) {
+            mightHold.add(entry.getKey());
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+    // A greatest fixed point: those that hold nothing else.
+    Set<VariableElement> alwaysHold = new HashSet<>(mightHold);
+    changed = true;
+    while (changed) {
+      changed = false;
+      for (Iterator<VariableElement> iter = alwaysHold.iterator(); iter.hasNext(); ) {
+        List<JavaExpression> localValues = values.get(iter.next());
+        assert localValues != null : "@AssumeAssertion(nullness): mightHold is a subset of keys";
+        for (JavaExpression value : localValues) {
+          if (!isObjectUnderConstruction(value, thisType, alwaysHold)) {
+            iter.remove();
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+    Map<VariableElement, Boolean> result = new HashMap<>(mightHold.size());
+    for (VariableElement local : mightHold) {
+      result.put(local, alwaysHold.contains(local));
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if the given expression is {@code this}, which in a constructor is the object
+   * under construction, or one of the given local variables.
+   *
+   * @param expr an expression
+   * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param aliases local variables that hold the object under construction
+   * @return true if {@code expr} is {@code this} or one of {@code aliases}
+   */
+  private static boolean isObjectUnderConstruction(
+      JavaExpression expr, TypeMirror thisType, Set<VariableElement> aliases) {
+    if (expr instanceof ThisReference thisReference) {
+      return !isPossiblyEnclosingInstance(thisReference.getType(), thisType);
+    }
+    return expr instanceof LocalVariable localVariable
+        && aliases.contains(localVariable.getElement());
+  }
+
+  /**
+   * Returns the given receiver of a call, with a local variable that always holds the object under
+   * construction replaced by {@code this}, as {@code alias} is after {@code Inner alias = this;}.
+   *
+   * <p>A call on the object under construction may modify its enclosing instances, which existed
+   * before the call and which a constructor's implicit permission to modify {@code this} does not
+   * cover. The checking of a call distinguishes such a receiver only if it is written as {@code
+   * this}; see {@link #atCallSite}. So the alias is replaced. A local variable that might hold
+   * either the object under construction or another object is replaced by an unknown expression if
+   * that object might have an enclosing instance: no single expression stands for both objects, and
+   * the alias's permission to be modified does not extend to the enclosing instance.
+   *
+   * @param receiver the receiver of a call
+   * @return the receiver, with an alias of the object under construction resolved
+   */
+  private JavaExpression resolveObjectUnderConstruction(JavaExpression receiver) {
+    if (!(receiver instanceof LocalVariable localVariable)) {
+      return receiver;
+    }
+    Boolean always = objectUnderConstructionAliases.get(localVariable.getElement());
+    if (always == null) {
+      return receiver;
+    }
+    if (always) {
+      return new ThisReference(thisType);
+    }
+    for (TypeElement c = TypesUtils.getTypeElement(thisType);
+        c != null;
+        c = TypesUtils.getTypeElement(c.getSuperclass())) {
+      if (c.getNestingKind() != NestingKind.TOP_LEVEL && !ElementUtils.isStatic(c)) {
+        // The object under construction might have an enclosing instance.
+        return new Unknown(receiver.getType(), receiver.toString());
+      }
+    }
+    return receiver;
   }
 
   /**
@@ -242,6 +423,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             seOnlyExpressions,
             checkedCodeTrees,
             constructorElt.getEnclosingElement().asType(),
+            false,
             checker,
             assumeSideEffectFree,
             assumePureGetters);
@@ -323,6 +505,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             sideEffectsOnlyExpressions,
             Collections.singletonList(statement.getLeaf()),
             enclosingClassElt.asType(),
+            true,
             checker,
             assumeSideEffectFree,
             assumePureGetters);
@@ -344,16 +527,137 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the JavaExpression for {@code tree}, rewritten by {@link
-   * JavaExpression#superToThisExceptCallReceivers}. The constructor rewrites the expressions of the
-   * {@link SideEffectsOnly} annotation of the method being checked in the same way, so that this
-   * class can compare them with the result.
+   * #superToThisExceptCallReceivers(JavaExpression, TypeMirror)}. The constructor rewrites the
+   * expressions of the {@link SideEffectsOnly} annotation of the method being checked in the same
+   * way, so that this class can compare them with the result.
+   *
+   * <p>The implicit receiver of an unqualified instance field, as in {@code counter}, or of an
+   * unqualified call to an instance method is the innermost lexically enclosing instance of whose
+   * class the field or method is a member (see {@link
+   * LocalAssignmentScanner#implicitReceiverType}). For example, if a non-static class {@code Inner}
+   * is nested in {@code Outer} and extends it, then within {@code Inner}, the result for {@code
+   * counter}, where {@code Inner} inherits {@code counter} from {@code Outer}, is {@code
+   * this.counter}; it is not {@code Outer.this.counter}. By contrast, {@link
+   * JavaExpression#fromTree} gives the field a {@link ThisReference} whose type is the class that
+   * declares the field, which cannot be distinguished from {@code Outer.this}. This method
+   * determines the receiver for each field and call that is {@code tree} itself or is an array, an
+   * index, a receiver, an argument, or an operand of a unary or binary operator such as {@code +}
+   * within it. For example, the result for {@code pick(index + 1)} differs from the result for
+   * {@code pick(Outer.this.index + 1)}.
+   *
+   * <p>A reference cast is removed from {@code tree} and from each such array, index, receiver,
+   * argument, and operand, as in {@code (Node) o} or {@code ((Node) o).next}. A cast between
+   * reference types does not change which object its operand denotes, so the result denotes the
+   * same value as {@code tree} does if {@code tree} evaluates normally. ({@link
+   * JavaExpression#fromTree} would make the cast an unknown expression.)
    *
    * @param tree an expression tree
+   * @param thisType the type of {@code this} in the code that contains {@code tree}
    * @return the JavaExpression for the tree, written in terms of {@code this} rather than {@code
    *     super} except where {@code super} is the receiver of a method call
    */
-  protected static JavaExpression expressionFromTree(ExpressionTree tree) {
-    return JavaExpression.superToThisExceptCallReceivers(JavaExpression.fromTree(tree));
+  protected static JavaExpression expressionFromTree(ExpressionTree tree, TypeMirror thisType) {
+    ExpressionTree t = TreeUtils.withoutParensOrReferenceCasts(tree);
+    if (t instanceof ArrayAccessTree arrayAccess) {
+      return new ArrayAccess(
+          TreeUtils.typeOf(arrayAccess),
+          expressionFromTree(arrayAccess.getExpression(), thisType),
+          expressionFromTree(arrayAccess.getIndex(), thisType));
+    }
+    if (t instanceof MemberSelectTree memberSelect && isInstanceFieldAccess(memberSelect)) {
+      return new FieldAccess(
+          expressionFromTree(memberSelect.getExpression(), thisType),
+          TreeUtils.typeOf(memberSelect),
+          (VariableElement) TreeUtils.elementFromUse(memberSelect));
+    }
+    if (t instanceof IdentifierTree identifier
+        && !identifier.getName().contentEquals("this")
+        && !identifier.getName().contentEquals("super")
+        && TreeUtils.elementFromUse(identifier) instanceof VariableElement field
+        && field.getKind() == ElementKind.FIELD
+        && !ElementUtils.isStatic(field)) {
+      TypeMirror receiverType = LocalAssignmentScanner.implicitReceiverType(field, thisType);
+      if (receiverType != null) {
+        return new FieldAccess(
+            new ThisReference(receiverType), TreeUtils.typeOf(identifier), field);
+      }
+    }
+    if (t instanceof MethodInvocationTree invocation) {
+      // The call is built here, rather than by `JavaExpression.fromTree`, which would convert the
+      // receiver and the arguments only for them to be converted again by this method.  For nested
+      // calls, that would take time quadratic in the nesting depth.
+      ExecutableElement method = TreeUtils.elementFromUse(invocation);
+      ExpressionTree receiverTree = TreeUtils.getReceiverTree(invocation);
+      JavaExpression receiver;
+      if (ElementUtils.isStatic(method)) {
+        // As in `JavaExpression.fromTree`, the receiver is the class that declares the method.
+        TypeElement declaringClass = ElementUtils.enclosingTypeElement(method);
+        assert declaringClass != null : "@AssumeAssertion(nullness): a method is in a class";
+        receiver = new ClassName(declaringClass.asType());
+      } else if (receiverTree instanceof IdentifierTree identifier
+          && identifier.getName().contentEquals("super")) {
+        // A `super` receiver is retained, because the call does not dispatch virtually.
+        receiver = new SuperReference(thisType);
+      } else {
+        receiver = callSiteReceiver(invocation, method, thisType);
+      }
+      List<JavaExpression> arguments =
+          CollectionsP.mapList(arg -> expressionFromTree(arg, thisType), invocation.getArguments());
+      return new MethodCall(TreeUtils.typeOf(invocation), method, receiver, arguments);
+    }
+    // The operands of an operator are converted by this method, so that an implicit receiver in an
+    // operand, as in `index + 1`, is determined as it is elsewhere.
+    if (t instanceof BinaryTree binary) {
+      return new BinaryOperation(
+          TreeUtils.typeOf(binary),
+          binary.getKind(),
+          expressionFromTree(binary.getLeftOperand(), thisType),
+          expressionFromTree(binary.getRightOperand(), thisType));
+    }
+    if (t instanceof UnaryTree unary) {
+      JavaExpression operand = expressionFromTree(unary.getExpression(), thisType);
+      TypeMirror type = TreeUtils.typeOf(unary);
+      // As in `JavaExpression.fromTree`, a unary plus that does not change the type is omitted.
+      if (unary.getKind() == Tree.Kind.UNARY_PLUS
+          && type.getKind() == operand.getType().getKind()) {
+        return operand;
+      }
+      return new UnaryOperation(type, unary.getKind(), operand);
+    }
+    return superToThisExceptCallReceivers(JavaExpression.fromTree(t), thisType);
+  }
+
+  /**
+   * Returns {@code expr} rewritten by {@link JavaExpression#superToThisExceptCallReceivers}, with
+   * each {@link ThisReference} that replaces an unqualified {@code super} given the type {@code
+   * thisType}.
+   *
+   * <p>An unqualified {@code super} denotes the current instance, but its type is the superclass.
+   * {@link JavaExpression#superToThisExceptCallReceivers} gives the resulting {@link ThisReference}
+   * that type, so if a non-static class {@code Inner} is nested in {@code Outer} and extends it,
+   * then {@link #sameInstance} cannot distinguish the result for {@code super} from {@code
+   * Outer.this}. For example, the result for {@code super.counter} is {@code this.counter}, where
+   * {@code this} has type {@code Inner}, and it does not denote the same location as {@code
+   * Outer.this.counter}.
+   *
+   * @param expr an expression
+   * @param thisType the type of {@code this} in the code that contains {@code expr}
+   * @return the expression, with every use of {@code super} other than as the receiver of a method
+   *     call replaced by {@code this} of type {@code thisType}
+   */
+  private static JavaExpression superToThisExceptCallReceivers(
+      JavaExpression expr, TypeMirror thisType) {
+    if (!expr.containsOfClass(SuperReference.class)) {
+      return expr;
+    }
+    JavaExpression retyped =
+        new JavaExpressionConverter() {
+          @Override
+          protected JavaExpression visitSuperReference(SuperReference superExpr, Void unused) {
+            return new SuperReference(thisType);
+          }
+        }.convert(expr);
+    return JavaExpression.superToThisExceptCallReceivers(retyped);
   }
 
   /**
@@ -369,13 +673,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * @param atDeclaration an expression written in the {@link SideEffectsOnly} annotation of {@code
    *     invokedElem}, or of a method that {@code invokedElem} inherits it from
+   * @param calleeThisType the type of {@code this} in {@code atDeclaration}: the class that
+   *     declares the annotated method
    * @param node the call site; used for diagnostics
    * @param invokedElem the invoked method or constructor; used for diagnostics
    * @return the rewritten expression, or null if it cannot be viewpoint-adapted
    */
   protected @Nullable JavaExpression normalizeCalleeSideEffectsOnlyExpression(
-      JavaExpression atDeclaration, Tree node, ExecutableElement invokedElem) {
-    JavaExpression result = JavaExpression.superToThisExceptCallReceivers(atDeclaration);
+      JavaExpression atDeclaration,
+      TypeMirror calleeThisType,
+      Tree node,
+      ExecutableElement invokedElem) {
+    JavaExpression result = superToThisExceptCallReceivers(atDeclaration, calleeThisType);
     if (result.containsOfClass(SuperReference.class)) {
       checker.reportError(
           node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
@@ -471,10 +780,21 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       ExecutableElement invokedElem,
       Map<ExecutableElement, List<String>> seOnlyExpressionStrings) {
     List<JavaExpression> result = new ArrayList<>(seOnlyExpressionStrings.size());
+    // The receiver and arguments are normalized as `expressionFromTree` normalizes the caller's own
+    // expressions.  At a call of the form `super.m()`, the receiver `super` becomes `this`, which
+    // denotes the same object; every call on the callee's `this` dispatches virtually, and so does
+    // the corresponding call on the caller's `this`.  A call such as `super.pick()` that the caller
+    // writes in an argument keeps its `super`, because it dispatches directly.
+    // (`normalizeCalleeSideEffectsOnlyExpression` rejects any `super` that the callee's annotation
+    // itself contains.)
+    JavaExpression receiver =
+        resolveObjectUnderConstruction(callSiteReceiver(node, invokedElem, thisType));
+    List<JavaExpression> arguments = argumentsFromTrees(invokedElem, node, node.getArguments());
     for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
       // The method whose `@SideEffectsOnly` annotation contains the expressions.  It is the
       // invoked method, unless the invoked method inherits the annotation.
       ExecutableElement declaringMethod = entry.getKey();
+      TypeMirror calleeThisType = declaringMethod.getEnclosingElement().asType();
       for (String exprString : entry.getValue()) {
         JavaExpression atDeclaration;
         try {
@@ -492,43 +812,151 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // this call, because none can be determined.
           return Collections.emptyList();
         }
-        atDeclaration = normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, invokedElem);
+        atDeclaration =
+            normalizeCalleeSideEffectsOnlyExpression(
+                atDeclaration, calleeThisType, node, invokedElem);
         if (atDeclaration == null) {
           // The error has been reported.
           return Collections.emptyList();
         }
         ExpressionTree denotedTree =
             callSiteTree(
-                atDeclaration, invokedElem, TreeUtils.getReceiverTree(node), node.getArguments());
+                atDeclaration,
+                calleeThisType,
+                invokedElem,
+                TreeUtils.getReceiverTree(node),
+                node.getArguments());
         if (denotedTree != null && isNewObjectTree(denotedTree)) {
           // The expression denotes an object that this call site allocates, so no caller can
           // observe a modification of it.
           continue;
         }
-        // The receiver and arguments are normalized as `expressionFromTree` normalizes the
-        // caller's own expressions.  At a call of the form `super.m()`, the receiver `super`
-        // becomes `this`, which denotes the same object; every call on the callee's `this`
-        // dispatches virtually, and so does the corresponding call on the caller's `this`.  A call
-        // such as `super.pick()` that the caller writes in an argument keeps its `super`, because
-        // it dispatches directly.  (`normalizeCalleeSideEffectsOnlyExpression` has already
-        // rejected any `super` that the callee's annotation itself contains.)
-        result.add(
-            atDeclaration.atMethodInvocation(node, JavaExpression::superToThisExceptCallReceivers));
+        JavaExpression atCallSite =
+            atCallSite(atDeclaration, calleeThisType, receiver, arguments, node, invokedElem);
+        if (atCallSite == null) {
+          // The error has been reported.
+          return Collections.emptyList();
+        }
+        result.add(atCallSite);
+        for (TypeMirror enclosingType :
+            enclosingInstancesCoveredAtObjectUnderConstruction(
+                atDeclaration, calleeThisType, receiver, invokedElem)) {
+          JavaExpression enclosingAtCallSite =
+              atCallSite(
+                  new ThisReference(enclosingType),
+                  calleeThisType,
+                  receiver,
+                  arguments,
+                  node,
+                  invokedElem);
+          if (enclosingAtCallSite == null) {
+            // The error has been reported.
+            return Collections.emptyList();
+          }
+          result.add(enclosingAtCallSite);
+        }
       }
     }
     return result;
   }
 
   /**
+   * Returns the types of the enclosing instances, such as {@code Outer.this}, that a callee's
+   * {@link SideEffectsOnly} expression implicitly permits the callee to modify, if the call's
+   * receiver is the object under construction; otherwise, returns an empty list.
+   *
+   * <p>A method whose annotation lists {@code this} may modify each enclosing instance of its
+   * class, because an enclosing instance is reached through {@code this}; see {@link
+   * #containsAsReceiverSameInstances}. When a constructor calls such a method on the object under
+   * construction, as in {@code bump()} or {@code this.bump()}, the receiver is permitted to be
+   * modified, but its enclosing instances are not: they existed before the call. So each enclosing
+   * instance must be checked separately.
+   *
+   * <p>The callee's class might be a member, local, or anonymous class; a class that is declared in
+   * a static context has no enclosing instance. The result is empty if the code being checked is
+   * not a constructor, if the callee is a constructor, if {@code atDeclaration} is not the callee's
+   * own {@code this}, or if the receiver is not the object under construction.
+   *
+   * @param atDeclaration an expression written at the declaration of the callee, normalized by
+   *     {@link #normalizeCalleeSideEffectsOnlyExpression}
+   * @param calleeThisType the type of {@code this} in {@code atDeclaration}
+   * @param receiver the receiver of the call
+   * @param invokedElem the invoked method or constructor
+   * @return the types of the enclosing instances that the callee might modify and that must be
+   *     checked separately
+   */
+  private List<TypeMirror> enclosingInstancesCoveredAtObjectUnderConstruction(
+      JavaExpression atDeclaration,
+      TypeMirror calleeThisType,
+      JavaExpression receiver,
+      ExecutableElement invokedElem) {
+    if (thisCoversEnclosingInstances
+        || invokedElem.getKind() == ElementKind.CONSTRUCTOR
+        || !(atDeclaration instanceof ThisReference calleeThis)
+        || isPossiblyEnclosingInstance(calleeThis.getType(), calleeThisType)
+        || !(receiver instanceof ThisReference receiverThis)
+        || isPossiblyEnclosingInstance(receiverThis.getType(), thisType)) {
+      return Collections.emptyList();
+    }
+    List<TypeMirror> result = new ArrayList<>(1);
+    // A local or anonymous class is enclosed by a method, constructor, or initializer, which is
+    // in turn enclosed by a class.  A static declaration has no enclosing instance, so neither does
+    // anything declared within it; see `TypesUtils.hasEnclosingInstanceOfType`.
+    for (Element e = TypesUtils.getTypeElement(calleeThisType);
+        e != null && !ElementUtils.isStatic(e); ) {
+      Element enclosing = e.getEnclosingElement();
+      if (enclosing == null || enclosing.getKind() == ElementKind.PACKAGE) {
+        break;
+      }
+      if (enclosing instanceof TypeElement enclosingClass) {
+        result.add(enclosingClass.asType());
+      }
+      e = enclosing;
+    }
+    return result;
+  }
+
+  /**
+   * Returns the receiver of the given method or constructor invocation, as {@link
+   * #expressionFromTree} represents it, but with {@code super} replaced by {@code this}. For
+   * example, the receiver of {@code super.m()} is {@code this}, and so is that of {@code
+   * super(...)}.
+   *
+   * @param node a method invocation, or a {@code this(...)} or {@code super(...)} call
+   * @param invokedElem the invoked method or constructor
+   * @param thisType the type of {@code this} in the code that contains {@code node}
+   * @return the receiver of {@code node}
+   */
+  private static JavaExpression callSiteReceiver(
+      MethodInvocationTree node, ExecutableElement invokedElem, TypeMirror thisType) {
+    if (invokedElem.getKind() == ElementKind.CONSTRUCTOR) {
+      return new ThisReference(thisType);
+    }
+    ExpressionTree receiverTree = TreeUtils.getReceiverTree(node);
+    if (receiverTree != null && !ElementUtils.isStatic(invokedElem)) {
+      return expressionFromTree(receiverTree, thisType);
+    }
+    if (receiverTree == null && !ElementUtils.isStatic(invokedElem)) {
+      TypeMirror receiverType = LocalAssignmentScanner.implicitReceiverType(invokedElem, thisType);
+      if (receiverType != null) {
+        return new ThisReference(receiverType);
+      }
+    }
+    return superToThisExceptCallReceivers(JavaExpression.getReceiver(node), thisType);
+  }
+
+  /**
    * Returns the tree at the given call site that the given expression denotes in its entirety: the
-   * receiver if the expression is {@code this}, or the corresponding argument if the expression is
-   * a formal parameter. Returns null if the expression is neither, or if there is no such tree.
+   * receiver if the expression is the callee's own {@code this}, or the corresponding argument if
+   * the expression is a formal parameter. Returns null if the expression is neither, or if there is
+   * no such tree.
    *
    * <p>A larger expression that merely <em>contains</em> {@code this} or a formal parameter, such
    * as {@code this.f}, has no such tree: {@code this.f} denotes a different object than {@code
    * this} does, and that object might have existed before the call.
    *
    * @param atDeclaration an expression written at the declaration of the invoked method
+   * @param calleeThisType the type of {@code this} in {@code atDeclaration}
    * @param invokedElem the invoked method or constructor
    * @param receiverTree the receiver at the call site, or null if there is none
    * @param argTrees the arguments at the call site
@@ -536,11 +964,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   protected static @Nullable ExpressionTree callSiteTree(
       JavaExpression atDeclaration,
+      TypeMirror calleeThisType,
       ExecutableElement invokedElem,
       @Nullable ExpressionTree receiverTree,
       List<? extends ExpressionTree> argTrees) {
-    if (atDeclaration instanceof ThisReference) {
-      return receiverTree;
+    if (atDeclaration instanceof ThisReference thisReference) {
+      return isPossiblyEnclosingInstance(thisReference.getType(), calleeThisType)
+          ? null
+          : receiverTree;
     }
     if (atDeclaration instanceof FormalParameter formalParameter) {
       // `FormalParameter.getIndex` is 1-based.
@@ -613,7 +1044,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       checkImplicitCall(
           node,
           iteratorMethod,
-          isNewObjectTree(iterableExpr) ? null : expressionFromTree(iterableExpr));
+          isNewObjectTree(iterableExpr) ? null : expressionFromTree(iterableExpr, thisType));
       // The receiver of `hasNext()` and `next()` is the iterator.  Only the compiler-generated
       // variable `i` refers to the iterator, and `iterator()` is assumed to return a new object, so
       // no caller can observe a modification of the iterator itself, such as advancing it.  A null
@@ -646,7 +1077,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (resource instanceof VariableTree variableTree) {
         resourceExpr = JavaExpression.fromVariableTree(variableTree);
       } else {
-        resourceExpr = expressionFromTree((ExpressionTree) resource);
+        resourceExpr = expressionFromTree((ExpressionTree) resource, thisType);
       }
       ExecutableElement closeMethod =
           ElementUtils.resolveNoArgumentCall(
@@ -676,6 +1107,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (modifiesNothing(invokedElem)) {
       return;
     }
+    if (receiver != null) {
+      // As at an explicit call, as in `Inner alias = this; try (alias) {}` in a constructor.
+      receiver = resolveObjectUnderConstruction(receiver);
+    }
     AnnotatedTypeFactory atypeFactory = checker.getTypeFactory();
     // The callee might inherit its `@SideEffectsOnly` annotation rather than declare it, and
     // `@SideEffectsOnly` is not inherited as an annotation, so `getDeclAnnotation` would not find
@@ -693,6 +1128,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // The method whose `@SideEffectsOnly` annotation contains the expressions.  It is the
       // invoked method, unless the invoked method inherits the annotation.
       ExecutableElement declaringMethod = entry.getKey();
+      TypeMirror calleeThisType = declaringMethod.getEnclosingElement().asType();
       for (String exprString : entry.getValue()) {
         JavaExpression atDeclaration;
         try {
@@ -707,14 +1143,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               ElementUtils.getSimpleDescription(invokedElem));
           return;
         }
-        atDeclaration = normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, invokedElem);
+        atDeclaration =
+            normalizeCalleeSideEffectsOnlyExpression(
+                atDeclaration, calleeThisType, node, invokedElem);
         if (atDeclaration == null) {
           // The error has been reported.
           return;
         }
         JavaExpression atCallSite;
         if (receiver == null) {
-          if (atDeclaration instanceof ThisReference) {
+          if (atDeclaration instanceof ThisReference thisReference
+              && !isPossiblyEnclosingInstance(thisReference.getType(), calleeThisType)) {
             // The expression is the object that no caller can refer to, so modifying it is not a
             // side effect that is visible to the caller.
             continue;
@@ -733,7 +1172,38 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // The expression mentions no `this`, so viewpoint adaptation would not change it.
           atCallSite = atDeclaration;
         } else {
-          atCallSite = withReceiver(atDeclaration, receiver);
+          atCallSite =
+              atCallSite(
+                  atDeclaration,
+                  calleeThisType,
+                  receiver,
+                  Collections.emptyList(),
+                  node,
+                  invokedElem);
+          if (atCallSite == null) {
+            // The error has been reported.
+            return;
+          }
+          // As at an explicit call, such as `for (Object o : this)` in a constructor.
+          for (TypeMirror enclosingType :
+              enclosingInstancesCoveredAtObjectUnderConstruction(
+                  atDeclaration, calleeThisType, receiver, invokedElem)) {
+            JavaExpression enclosingAtCallSite =
+                atCallSite(
+                    new ThisReference(enclosingType),
+                    calleeThisType,
+                    receiver,
+                    Collections.emptyList(),
+                    node,
+                    invokedElem);
+            if (enclosingAtCallSite == null) {
+              // The error has been reported.
+              return;
+            }
+            if (isDisallowedSideEffectedExpression(enclosingAtCallSite)) {
+              disallowedSideEffects.add(IPair.of(node, enclosingAtCallSite));
+            }
+          }
         }
         if (isDisallowedSideEffectedExpression(atCallSite)) {
           disallowedSideEffects.add(IPair.of(node, atCallSite));
@@ -743,26 +1213,252 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns the given expression with every use of {@code this} replaced by the given receiver.
-   * This is viewpoint adaptation for a call that takes no arguments, so no formal parameter needs
-   * to be replaced.
+   * Returns the given arguments of a method or constructor invocation, each converted by {@link
+   * #expressionFromTree}. If the invocation passes several arguments to a varargs formal parameter,
+   * they are combined into one {@link ArrayCreation}.
    *
-   * @param expr an expression written at a method's declaration
-   * @param receiver the receiver of a call to that method
-   * @return the expression, written at the call site
+   * @param invokedElem the invoked method or constructor
+   * @param invocation the invocation
+   * @param argTrees the arguments of {@code invocation}
+   * @return the arguments, one per formal parameter of {@code invokedElem}
    */
-  protected static JavaExpression withReceiver(JavaExpression expr, JavaExpression receiver) {
-    if (!expr.containsOfClass(ThisReference.class)) {
+  private List<JavaExpression> argumentsFromTrees(
+      ExecutableElement invokedElem,
+      ExpressionTree invocation,
+      List<? extends ExpressionTree> argTrees) {
+    return JavaExpression.argumentTreesToJavaExpressions(
+        invokedElem, invocation, argTrees, arg -> expressionFromTree(arg, thisType));
+  }
+
+  /**
+   * Returns {@code atDeclaration} viewpoint-adapted to a call: each formal parameter is replaced by
+   * the corresponding argument, the callee's own {@code this} is replaced by the receiver, and each
+   * enclosing instance, such as {@code Outer.this}, is replaced by the corresponding enclosing
+   * instance of the receiver. Returns null, after reporting {@code purity.unknown.sideeffectsonly},
+   * if no expression at the call site stands for an enclosing instance.
+   *
+   * <p>An enclosing instance of the receiver can be written at the call site only if the receiver
+   * is {@code this} or an enclosing instance, and its class is the one that declares the callee.
+   * Then the expression for the enclosing instance is the same at the declaration and at the call
+   * site. (The receiver's class might instead inherit the callee from a superclass that is also an
+   * inner class, as {@code Sub} does in {@code class Outer { class Super {} class Sub extends Super
+   * {} }}. An object of class {@code Sub} has two enclosing instances of class {@code Outer}, which
+   * can differ.) At a qualified superclass constructor invocation, such as {@code owner.super()},
+   * the enclosing instance of the superclass is the qualifier; see {@link
+   * #enclosingInstanceAtQualifiedSuperCall}.
+   *
+   * <p>For any other receiver, the result is an overapproximation: the receiver itself. An
+   * enclosing instance is reached through the object that it encloses, as {@link
+   * #containsAsReceiverSameInstances} explains, so an annotation that covers the receiver also
+   * covers what the callee modifies. This does not hold if the receiver is an object that the code
+   * being checked created, including {@code this} in a constructor: modifying such an object is
+   * permitted, but its enclosing instance existed before the call.
+   *
+   * @param atDeclaration an expression written at the declaration of the callee, normalized by
+   *     {@link #normalizeCalleeSideEffectsOnlyExpression}
+   * @param calleeThisType the type of {@code this} in {@code atDeclaration}
+   * @param receiver the receiver of the call
+   * @param arguments the arguments of the call
+   * @param node the call site; used for diagnostics
+   * @param invokedElem the invoked method or constructor; used for diagnostics
+   * @return the expression, written at the call site, or null if it cannot be
+   */
+  private @Nullable JavaExpression atCallSite(
+      JavaExpression atDeclaration,
+      TypeMirror calleeThisType,
+      JavaExpression receiver,
+      List<JavaExpression> arguments,
+      Tree node,
+      ExecutableElement invokedElem) {
+    if (mentionsEnclosingInstance(atDeclaration, calleeThisType)
+        && !(receiver instanceof ThisReference
+            && isSameClass(receiver.getType(), calleeThisType))) {
+      if (node instanceof MethodInvocationTree superCall) {
+        UnaryOperator<JavaExpression> enclosingInstance =
+            enclosingInstanceAtQualifiedSuperCall(atDeclaration, superCall, calleeThisType);
+        if (enclosingInstance != null) {
+          return replaceThisAndParameters(
+              atDeclaration, calleeThisType, receiver, enclosingInstance, arguments);
+        }
+      }
+      boolean receiverIsNew =
+          isFreshlyAllocated(receiver)
+              || receiver.containsUnknown()
+              || (!thisCoversEnclosingInstances
+                  && receiver instanceof ThisReference
+                  && !isPossiblyEnclosingInstance(receiver.getType(), thisType));
+      if (!receiverIsNew && isReachedThroughThis(atDeclaration)) {
+        return receiver;
+      }
+      checker.reportErrorOnce(
+          node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
+      return null;
+    }
+    return replaceThisAndParameters(
+        atDeclaration, calleeThisType, receiver, UnaryOperator.identity(), arguments);
+  }
+
+  /**
+   * Returns a function that maps each enclosing instance, such as {@code Outer.this}, in {@code
+   * atDeclaration} to the expression for it at the given qualified superclass constructor
+   * invocation, such as {@code owner.super(...)}. Returns null if {@code node} is not such an
+   * invocation, or if {@code atDeclaration} mentions an enclosing instance other than the
+   * immediately enclosing instance of the superclass.
+   *
+   * <p>The qualifier is the immediately enclosing instance of the object under construction with
+   * respect to the superclass (JLS 8.8.7.1). For example, if {@code Parent} is an inner member
+   * class of {@code Outer}, then in {@code owner.super()}, which invokes a constructor of {@code
+   * Parent}, the constructor's {@code Outer.this} is {@code owner}. The constructor's own {@code
+   * this} is still the object under construction.
+   *
+   * @param atDeclaration an expression written at the declaration of the invoked constructor
+   * @param node a method invocation, which might be a superclass constructor invocation
+   * @param calleeThisType the type of {@code this} in {@code atDeclaration}: the superclass
+   * @return a function from enclosing instances to their expressions at {@code node}, or null
+   */
+  private @Nullable UnaryOperator<JavaExpression> enclosingInstanceAtQualifiedSuperCall(
+      JavaExpression atDeclaration, MethodInvocationTree node, TypeMirror calleeThisType) {
+    if (!(node.getMethodSelect() instanceof MemberSelectTree methodSelect)
+        || !methodSelect.getIdentifier().contentEquals("super")
+        || TreeUtils.elementFromUse(node).getKind() != ElementKind.CONSTRUCTOR) {
+      return null;
+    }
+    TypeElement superclass = TypesUtils.getTypeElement(calleeThisType);
+    if (superclass == null
+        || superclass.getNestingKind() != NestingKind.MEMBER
+        || ElementUtils.isStatic(superclass)
+        || !(superclass.getEnclosingElement() instanceof TypeElement immediatelyEnclosingClass)) {
+      return null;
+    }
+    TypeMirror immediatelyEnclosingType = immediatelyEnclosingClass.asType();
+    for (ThisReference thisReference : thisReferences(atDeclaration)) {
+      if (isPossiblyEnclosingInstance(thisReference.getType(), calleeThisType)
+          && !isSameClass(thisReference.getType(), immediatelyEnclosingType)) {
+        return null;
+      }
+    }
+    JavaExpression qualifier = expressionFromTree(methodSelect.getExpression(), thisType);
+    return enclosing -> qualifier;
+  }
+
+  /**
+   * Returns {@code expr} with the callee's {@code this}, its enclosing instances, and its formal
+   * parameters replaced.
+   *
+   * @param expr an expression written at the declaration of a method or constructor
+   * @param calleeThisType the type of {@code this} in {@code expr}
+   * @param ownThis the replacement for the callee's own {@code this}
+   * @param enclosingInstance maps an enclosing instance, such as {@code Outer.this}, to its
+   *     replacement
+   * @param arguments the replacements for the formal parameters
+   * @return the expression, with {@code this}, enclosing instances, and formal parameters replaced
+   */
+  private static JavaExpression replaceThisAndParameters(
+      JavaExpression expr,
+      TypeMirror calleeThisType,
+      JavaExpression ownThis,
+      UnaryOperator<JavaExpression> enclosingInstance,
+      List<JavaExpression> arguments) {
+    return new JavaExpressionConverter() {
+      @Override
+      protected JavaExpression visitThisReference(ThisReference thisExpr, Void unused) {
+        return isPossiblyEnclosingInstance(thisExpr.getType(), calleeThisType)
+            ? enclosingInstance.apply(thisExpr)
+            : ownThis;
+      }
+
+      @Override
+      protected JavaExpression visitFormalParameter(FormalParameter parameterExpr, Void unused) {
+        // `FormalParameter.getIndex` is 1-based.
+        int index = parameterExpr.getIndex() - 1;
+        return index < arguments.size() ? arguments.get(index) : parameterExpr;
+      }
+    }.convert(expr);
+  }
+
+  /**
+   * Returns true if the given expression contains a reference to an enclosing instance, such as
+   * {@code Outer.this}.
+   *
+   * @param expr an expression
+   * @param exprThisType the type of {@code this} in {@code expr}
+   * @return true if {@code expr} contains a reference to an enclosing instance
+   */
+  private static boolean mentionsEnclosingInstance(JavaExpression expr, TypeMirror exprThisType) {
+    for (ThisReference thisReference : thisReferences(expr)) {
+      if (isPossiblyEnclosingInstance(thisReference.getType(), exprThisType)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if the given expression is {@code this} or an enclosing instance, or is reached
+   * through one of them by field accesses, array accesses, and method calls.
+   *
+   * @param expr an expression
+   * @return true if {@code expr} is reached through {@code this} or an enclosing instance
+   */
+  private static boolean isReachedThroughThis(JavaExpression expr) {
+    JavaExpression e = expr;
+    while (true) {
+      if (e instanceof FieldAccess fieldAccess) {
+        e = fieldAccess.getReceiver();
+      } else if (e instanceof ArrayAccess arrayAccess) {
+        e = arrayAccess.getArray();
+      } else if (e instanceof MethodCall methodCall) {
+        e = methodCall.getReceiver();
+      } else {
+        return e instanceof ThisReference;
+      }
+    }
+  }
+
+  /**
+   * Returns true if the given types are declared types of the same class or interface.
+   *
+   * @param type1 a type
+   * @param type2 a type
+   * @return true if {@code type1} and {@code type2} are types of the same class or interface
+   */
+  private static boolean isSameClass(TypeMirror type1, TypeMirror type2) {
+    TypeElement class1 = TypesUtils.getTypeElement(type1);
+    return class1 != null && class1.equals(TypesUtils.getTypeElement(type2));
+  }
+
+  /**
+   * Returns the given expression, from a {@link SideEffectsOnly} annotation that a method inherits,
+   * with the {@code this} of the method that declares the annotation replaced by the {@code this}
+   * of the inheriting method.
+   *
+   * <p>The expression is parsed in the scope of the declaring method, so its {@code this} has the
+   * type of the declaring class. In the inheriting method, the annotation applies to that method's
+   * own receiver, whose type is the inheriting class. Without the replacement, if the inheriting
+   * class is nested in the declaring class, as {@code Inner} is in {@code class Outer { void edit()
+   * {} class Inner extends Outer { void edit() {} } }}, then the declaring method's {@code this}
+   * would be mistaken for the enclosing instance {@code Outer.this}. A {@code this} of any other
+   * type, such as an enclosing instance of the declaring class, is not replaced.
+   *
+   * @param expr an expression, parsed in the scope of the declaring method
+   * @param declaringThisType the type of {@code this} in the declaring method
+   * @param inheritingThisType the type of {@code this} in the inheriting method
+   * @return the expression, with the declaring method's {@code this} replaced by that of the
+   *     inheriting method
+   */
+  static JavaExpression inheritedExpression(
+      JavaExpression expr, TypeMirror declaringThisType, TypeMirror inheritingThisType) {
+    if (isSameClass(declaringThisType, inheritingThisType)) {
       return expr;
     }
-    JavaExpressionConverter converter =
-        new JavaExpressionConverter() {
-          @Override
-          protected JavaExpression visitThisReference(ThisReference thisExpr, Void unused) {
-            return receiver;
-          }
-        };
-    return converter.convert(expr);
+    return new JavaExpressionConverter() {
+      @Override
+      protected JavaExpression visitThisReference(ThisReference thisExpr, Void unused) {
+        return isSameClass(thisExpr.getType(), declaringThisType)
+            ? new ThisReference(inheritingThisType)
+            : thisExpr;
+      }
+    }.convert(expr);
   }
 
   /**
@@ -843,6 +1539,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     List<String> exprStrings =
         checker.getTypeFactory().getSideEffectsOnlyExpressions(seOnlyAnnotation);
     List<JavaExpression> result = new ArrayList<>(exprStrings.size());
+    TypeMirror calleeThisType = constructorElt.getEnclosingElement().asType();
     for (String exprString : exprStrings) {
       JavaExpression atDeclaration;
       try {
@@ -855,21 +1552,26 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             ElementUtils.getSimpleDescription(constructorElt));
         return Collections.emptyList();
       }
-      atDeclaration = normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, constructorElt);
+      atDeclaration =
+          normalizeCalleeSideEffectsOnlyExpression(
+              atDeclaration, calleeThisType, node, constructorElt);
       if (atDeclaration == null) {
         // The error has been reported.
         return Collections.emptyList();
       }
-      if (atDeclaration instanceof ThisReference) {
+      if (atDeclaration instanceof ThisReference thisReference
+          && !isPossiblyEnclosingInstance(thisReference.getType(), calleeThisType)) {
         // The expression is the object under construction, which no caller can refer to, so
         // modifying it is not a side effect that is visible to the caller.
         continue;
       }
-      if (atDeclaration.containedOfClass(ThisReference.class) != null) {
-        // The expression is reached through the object under construction.  That object is not
-        // nameable at the call site, so the expression cannot be viewpoint-adapted; and its value
-        // may be an object that existed before the call, so it cannot be dismissed as unobservable
-        // either.
+      UnaryOperator<JavaExpression> enclosingInstance =
+          enclosingInstanceAtCreation(atDeclaration, node, calleeThisType);
+      if (enclosingInstance == null) {
+        // The expression is reached through the object under construction, or through an enclosing
+        // instance of it that is not nameable at the call site.  The object under construction is
+        // not nameable either, so the expression cannot be viewpoint-adapted; and its value may be
+        // an object that existed before the call, so it cannot be dismissed as unobservable.
         checker.reportErrorOnce(
             node,
             "purity.unknown.sideeffectsonly",
@@ -879,15 +1581,89 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // The receiver is null because the code above has already handled every expression that
       // mentions the constructor's `this`.
       ExpressionTree denotedTree =
-          callSiteTree(atDeclaration, constructorElt, null, node.getArguments());
+          callSiteTree(atDeclaration, calleeThisType, constructorElt, null, node.getArguments());
       if (denotedTree != null && isNewObjectTree(denotedTree)) {
         // The expression denotes an object that this call site allocates, so no caller can observe
         // a modification of it.
         continue;
       }
-      result.add(atDeclaration.atConstructorInvocation(node));
+      result.add(
+          replaceThisAndParameters(
+              atDeclaration,
+              calleeThisType,
+              // `atDeclaration` does not mention the object under construction.
+              new ThisReference(calleeThisType),
+              enclosingInstance,
+              argumentsFromTrees(constructorElt, node, node.getArguments())));
     }
     return result;
+  }
+
+  /**
+   * Returns a function that maps each enclosing instance, such as {@code Outer.this}, in {@code
+   * atDeclaration} to the expression for it at the given {@code new} expression. Returns null if
+   * there is no such expression for one of them, or if {@code atDeclaration} mentions the object
+   * under construction.
+   *
+   * <p>For example, for {@code outer.new Inner()}, the function maps {@code Outer.this} to {@code
+   * outer}. For {@code new Inner()}, which passes an enclosing instance that the call site does not
+   * write (JLS 15.9.2), it maps {@code Outer.this} to {@code this} in the code of {@code Outer},
+   * and to {@code Outer.this} in the code of another inner class of {@code Outer}.
+   *
+   * @param atDeclaration an expression written at the declaration of the constructor
+   * @param node a call to the constructor
+   * @param calleeThisType the type of the object under construction
+   * @return a function from enclosing instances to their expressions at {@code node}, or null
+   */
+  private @Nullable UnaryOperator<JavaExpression> enclosingInstanceAtCreation(
+      JavaExpression atDeclaration, NewClassTree node, TypeMirror calleeThisType) {
+    List<ThisReference> thisReferences = thisReferences(atDeclaration);
+    if (thisReferences.isEmpty()) {
+      return UnaryOperator.identity();
+    }
+    for (ThisReference thisReference : thisReferences) {
+      if (!isPossiblyEnclosingInstance(thisReference.getType(), calleeThisType)) {
+        // `atDeclaration` mentions the object under construction.
+        return null;
+      }
+    }
+    TypeElement createdClass = TypesUtils.getTypeElement(calleeThisType);
+    if (createdClass == null) {
+      return null;
+    }
+    if (createdClass.getNestingKind() == NestingKind.LOCAL) {
+      // The call site is within the scope of the local class, so an enclosing instance of the class
+      // is also `this` or an enclosing instance at the call site.
+      return UnaryOperator.identity();
+    }
+    if (!(createdClass.getEnclosingElement() instanceof TypeElement immediatelyEnclosingClass)) {
+      return null;
+    }
+    ExpressionTree enclosingTree = node.getEnclosingExpression();
+    JavaExpression immediatelyEnclosingInstance;
+    if (enclosingTree != null) {
+      immediatelyEnclosingInstance = expressionFromTree(enclosingTree, thisType);
+    } else {
+      TypeMirror enclosingType =
+          LocalAssignmentScanner.implicitReceiverType(createdClass, thisType);
+      if (enclosingType == null) {
+        return null;
+      }
+      immediatelyEnclosingInstance = new ThisReference(enclosingType);
+    }
+    TypeMirror immediatelyEnclosingType = immediatelyEnclosingClass.asType();
+    if (immediatelyEnclosingInstance instanceof ThisReference
+        && isSameClass(immediatelyEnclosingInstance.getType(), immediatelyEnclosingType)) {
+      // The call site is within the immediately enclosing class, so each enclosing instance is
+      // written in the same way there.
+      return UnaryOperator.identity();
+    }
+    for (ThisReference thisReference : thisReferences) {
+      if (!isSameClass(thisReference.getType(), immediatelyEnclosingType)) {
+        return null;
+      }
+    }
+    return enclosing -> immediatelyEnclosingInstance;
   }
 
   /**
@@ -898,8 +1674,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *   <li>The expression's value is modifiable by other code.
    *   <li>The expression is not {@linkplain #isFreshlyAllocated null or an object that the method
    *       being checked created}.
-   *   <li>The expression is not {@linkplain #isCoveredByAnnotation covered} by the {@link
-   *       SideEffectsOnly} annotation.
+   *   <li>Modification to the expression is not {@linkplain #sideEffectsOnlyPermitsModification
+   *       permitted} by the {@link SideEffectsOnly} annotation.
    * </ul>
    *
    * <p>Use this for an expression whose <em>value</em> is mutated, such as an expression that a
@@ -913,7 +1689,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected boolean isDisallowedSideEffectedExpression(JavaExpression expr) {
     return expr.isModifiableByOtherCode()
         && !isFreshlyAllocated(expr)
-        && !isCoveredByAnnotation(expr);
+        && !sideEffectsOnlyPermitsModification(expr);
   }
 
   /**
@@ -925,8 +1701,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *       outside the method being checked. (Assigning to a local variable is not.)
    *   <li>The expression is not {@linkplain #isPartOfFreshlyAllocated part of an object that the
    *       method being checked created}.
-   *   <li>The expression is not {@linkplain #isCoveredByAnnotation covered} by the {@link
-   *       SideEffectsOnly} annotation.
+   *   <li>Modification to the expression is not {@linkplain #sideEffectsOnlyPermitsModification
+   *       permitted} by the {@link SideEffectsOnly} annotation.
    * </ul>
    *
    * @param expr the expression that is assigned to
@@ -936,7 +1712,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected boolean isDisallowedAssignmentTarget(JavaExpression expr) {
     return expr.isAssignableByOtherCode()
         && !isPartOfFreshlyAllocated(expr)
-        && !isCoveredByAnnotation(expr);
+        && !sideEffectsOnlyPermitsModification(expr);
   }
 
   /**
@@ -993,23 +1769,394 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns true if the given expression is listed in the {@link SideEffectsOnly} annotation of the
-   * method being checked or is reached through one of the listed expressions.
+   * method being checked or is reached through one of the listed expressions or through a local
+   * variable in {@link #sideEffectsOnlyLocals}.
    *
    * <p>A static field is not reached through any expression other than its declaring class, even if
    * it is written as {@code p.staticField}: it is not part of any object.
    *
    * @param expr the expression to look for
-   * @return true if the given expression is covered by the {@link SideEffectsOnly} annotation
+   * @return true if modifications to the given expression are permitted by the {@link
+   *     SideEffectsOnly} annotation
    */
-  protected boolean isCoveredByAnnotation(JavaExpression expr) {
-    JavaExpression canonicalExpr =
-        canonicalize(expr, thisType, checker.getTypeFactory(), representatives);
-    for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
-      if (canonicalExpr.containsAsReceiver(checker.getTypeFactory(), seOnlyExpression)) {
+  protected boolean sideEffectsOnlyPermitsModification(JavaExpression expr) {
+    return permitsModification(
+        expr,
+        sideEffectsOnlyExpressionsFromAnnotation,
+        sideEffectsOnlyLocals,
+        checker.getTypeFactory(),
+        thisType,
+        thisCoversEnclosingInstances,
+        representatives);
+  }
+
+  /**
+   * Returns true if the given expression is one of the given expressions or local variables, or is
+   * reached through one of them.
+   *
+   * @param expr the expression to look for
+   * @param seOnlyExpressions expressions from a {@link SideEffectsOnly} annotation
+   * @param sideEffectsOnlyLocals local variables that always hold the value of an expression that
+   *     {@code seOnlyExpressions} permits to be side-effected
+   * @param atypeFactory the type factory, for determining which methods are side-effect-free
+   * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param thisCoversEnclosingInstances true if a permitted {@code this} also permits modification
+   *     of each enclosing instance
+   * @param representatives a cache for {@link #canonicalize}
+   * @return true if the given expressions or local variables permit modification of the given
+   *     expression
+   */
+  private static boolean permitsModification(
+      JavaExpression expr,
+      List<JavaExpression> seOnlyExpressions,
+      List<LocalVariable> sideEffectsOnlyLocals,
+      AnnotatedTypeFactory atypeFactory,
+      TypeMirror thisType,
+      boolean thisCoversEnclosingInstances,
+      Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives) {
+    JavaExpression canonicalExpr = canonicalize(expr, thisType, atypeFactory, representatives);
+    for (JavaExpression seOnlyExpression : seOnlyExpressions) {
+      if (canonicalExpr.containsAsReceiver(atypeFactory, seOnlyExpression)
+          && containsAsReceiverSameInstances(
+              canonicalExpr, seOnlyExpression, thisType, thisCoversEnclosingInstances)) {
+        return true;
+      }
+    }
+    for (LocalVariable sideEffectsOnlyLocal : sideEffectsOnlyLocals) {
+      if (canonicalExpr.containsAsReceiver(atypeFactory, sideEffectsOnlyLocal)) {
         return true;
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if {@code expr} or one of its receivers, in the sense of {@link
+   * JavaExpression#containsAsReceiver}, is syntactically equal to {@code seOnlyExpression} and
+   * every {@code this} reference in it denotes the same object as the corresponding one in {@code
+   * seOnlyExpression}. {@link ThisReference#syntacticEquals} does not distinguish {@code this} from
+   * an enclosing instance such as {@code Outer.this}, so {@link JavaExpression#containsAsReceiver}
+   * treats {@code Outer.this.f} as reached through {@code this}, and treats {@code this.pick(this)}
+   * as reached through {@code this.pick(Outer.this)}. This method distinguishes them by the types
+   * of the {@link ThisReference}s, including those in the receivers, indices, and arguments of the
+   * matched expression.
+   *
+   * <p>An enclosing instance is reached through {@code this}: the compiler stores it in a field of
+   * {@code this}, so {@code Outer.this.f} is {@code this.this$0.f}. Therefore, if {@code
+   * seOnlyExpression} is {@code this} and {@code thisCoversEnclosingInstances} is true, then this
+   * method returns true for {@code Outer.this} and for every expression reached through it. For
+   * example, {@code @SideEffectsOnly("this")} on {@code remove()} of an iterator that is an inner
+   * class of a collection permits {@code remove()} to modify the collection. The converse does not
+   * hold: {@code this} is not reached through {@code Outer.this}, and {@code Outer.this.f} is not
+   * reached through {@code this.f}.
+   *
+   * @param expr an expression
+   * @param seOnlyExpression an expression that {@code expr} contains as a receiver
+   * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param thisCoversEnclosingInstances true if a permitted {@code this} also permits modification
+   *     of each enclosing instance
+   * @return true if {@code expr} contains {@code seOnlyExpression} as a receiver, with every {@code
+   *     this} reference denoting the same object
+   */
+  private static boolean containsAsReceiverSameInstances(
+      JavaExpression expr,
+      JavaExpression seOnlyExpression,
+      TypeMirror thisType,
+      boolean thisCoversEnclosingInstances) {
+    List<ThisReference> seOnlyThisReferences = thisReferences(seOnlyExpression);
+    // True if `seOnlyExpression` is `this`.
+    boolean seOnlyIsThis =
+        seOnlyExpression instanceof ThisReference seOnlyThis
+            && !isPossiblyEnclosingInstance(seOnlyThis.getType(), thisType);
+    JavaExpression e = expr;
+    while (true) {
+      if (seOnlyIsThis && thisCoversEnclosingInstances && e instanceof ThisReference) {
+        // `e` is `this` or an enclosing instance, which is reached through `this`.
+        return true;
+      }
+      if (e.syntacticEquals(seOnlyExpression)
+          && sameInstances(thisReferences(e), seOnlyThisReferences, thisType)) {
+        return true;
+      }
+      if (e instanceof FieldAccess fieldAccess) {
+        e = fieldAccess.getReceiver();
+      } else if (e instanceof ArrayAccess arrayAccess) {
+        e = arrayAccess.getArray();
+      } else if (e instanceof MethodCall methodCall) {
+        e = methodCall.getReceiver();
+      } else if (e instanceof SuperReference) {
+        // A `super` that remains is the receiver of a call such as `super.m()`.  It denotes the
+        // current instance.
+        return seOnlyIsThis || seOnlyExpression instanceof SuperReference;
+      } else {
+        return false;
+      }
+    }
+  }
+
+  /**
+   * Returns the {@link ThisReference}s in the given expression, in a fixed traversal order. Two
+   * syntactically equal expressions yield lists of the same length, whose corresponding elements
+   * are at corresponding positions.
+   *
+   * @param expr an expression
+   * @return the {@link ThisReference}s in {@code expr}
+   */
+  private static List<ThisReference> thisReferences(JavaExpression expr) {
+    List<ThisReference> result = new ArrayList<>(1);
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitThisReference(ThisReference thisExpr, Void unused) {
+        result.add(thisExpr);
+        return null;
+      }
+    }.scan(expr, null);
+    return result;
+  }
+
+  /**
+   * Returns true if each {@link ThisReference} in the first list denotes the same object as the
+   * corresponding one in the second list.
+   *
+   * @param thisReferences1 {@link ThisReference}s
+   * @param thisReferences2 {@link ThisReference}s
+   * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @return true if the corresponding {@link ThisReference}s denote the same objects
+   */
+  private static boolean sameInstances(
+      List<ThisReference> thisReferences1,
+      List<ThisReference> thisReferences2,
+      TypeMirror thisType) {
+    if (thisReferences1.size() != thisReferences2.size()) {
+      return false;
+    }
+    for (int i = 0; i < thisReferences1.size(); i++) {
+      if (!sameInstance(thisReferences1.get(i), thisReferences2.get(i), thisType)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns true if the given {@code this} references denote the same object: both denote {@code
+   * this}, or both denote the enclosing instance of the same class.
+   *
+   * @param thisReference1 a {@link ThisReference}
+   * @param thisReference2 a {@link ThisReference}
+   * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @return true if the given {@code this} references denote the same object
+   */
+  private static boolean sameInstance(
+      ThisReference thisReference1, ThisReference thisReference2, TypeMirror thisType) {
+    boolean isThis1 = !isPossiblyEnclosingInstance(thisReference1.getType(), thisType);
+    boolean isThis2 = !isPossiblyEnclosingInstance(thisReference2.getType(), thisType);
+    if (isThis1 || isThis2) {
+      return isThis1 && isThis2;
+    }
+    // Both might denote an enclosing instance.  They denote the same one if their classes are the
+    // same.
+    return isSameClass(thisReference1.getType(), thisReference2.getType());
+  }
+
+  /**
+   * Returns the local variables upon which {@link SideEffectsOnly} permits side-effecting
+   * operations.
+   *
+   * <p>For example, given {@code @SideEffectsOnly("this")}, then {@code cur} is in the result for
+   * {@code Node cur = this.head; ... cur = cur.next;}: {@code this.head} is reached through {@code
+   * this}, and {@code cur.next} is reached through {@code cur}.
+   *
+   * @param localAssignments the assignments to local variables in the code being checked
+   * @param seOnlyExpressions expressions from a {@link SideEffectsOnly} annotation
+   * @param atypeFactory the type factory, for determining which methods are side-effect-free
+   * @param thisType the type of {@code this} in the code being checked: the class that contains it
+   * @param thisCoversEnclosingInstances true if a permitted {@code this} also permits modification
+   *     of each enclosing instance
+   * @param representatives a cache for {@link #canonicalize}
+   * @return the local variables that always hold the value of an expression that {@code
+   *     seOnlyExpressions} permits to be side-effected
+   */
+  private static List<LocalVariable> sideEffectsOnlyLocals(
+      LocalAssignmentScanner localAssignments,
+      List<JavaExpression> seOnlyExpressions,
+      AnnotatedTypeFactory atypeFactory,
+      TypeMirror thisType,
+      boolean thisCoversEnclosingInstances,
+      Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives) {
+    // A candidate is a local variable whose every assignment is a simple assignment or
+    // initializer, as opposed to a compound assignment such as `x += 1` or the variable of an
+    // enhanced `for` loop.
+    // Maps each candidate local variable to the values that are assigned to it.
+    Map<LocalVariable, List<JavaExpression>> candidates = new HashMap<>(2);
+    for (Map.Entry<VariableElement, List<ExpressionTree>> entry :
+        localAssignments.assignedValues.entrySet()) {
+      VariableElement local = entry.getKey();
+      if (localAssignments.otherwiseAssigned.contains(local)) {
+        continue;
+      }
+      List<JavaExpression> values = new ArrayList<>(entry.getValue().size());
+      for (ExpressionTree value : entry.getValue()) {
+        addPossibleValues(value, values, thisType);
+      }
+      candidates.put(new LocalVariable(local), values);
+    }
+
+    // Start with every candidate, and repeatedly remove any local variable that is assigned a
+    // value that the current set does not permit.  The result is sound because Java's definite
+    // assignment rules ensure that every local variable that a value mentions has already been
+    // assigned, so by induction over the execution it holds a permitted value.
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      List<LocalVariable> candidateLocals = new ArrayList<>(candidates.keySet());
+      Iterator<List<JavaExpression>> itor = candidates.values().iterator();
+      while (itor.hasNext()) {
+        for (JavaExpression value : itor.next()) {
+          if (!permitsModification(
+              value,
+              seOnlyExpressions,
+              candidateLocals,
+              atypeFactory,
+              thisType,
+              thisCoversEnclosingInstances,
+              representatives)) {
+            itor.remove();
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+    return new ArrayList<>(candidates.keySet());
+  }
+
+  /**
+   * Adds to {@code values} the expressions that the given tree might evaluate to: for a conditional
+   * expression, those of both branches; for an assignment expression, those of its right-hand side;
+   * for a {@code switch} expression, those of its {@linkplain #switchResults results}; for an
+   * access to an instance field, the field of each value that the receiver might evaluate to, as
+   * {@code this.left.f} and {@code this.right.f} are for {@code (flag ? this.left : this.right).f};
+   * likewise for an array access, the element of each value that the array might evaluate to; for
+   * the {@code null} literal, nothing; and otherwise the tree itself, without enclosing parentheses
+   * and reference casts, and without reference casts on the arrays and receivers that it accesses
+   * (see {@link #expressionFromTree}).
+   *
+   * <p>The {@code null} literal is omitted because {@code null} has no state to modify: a write
+   * through a variable that holds {@code null} throws an exception before it modifies anything. So
+   * a local variable that is assigned {@code null} as well as permitted expressions is still in
+   * {@link #sideEffectsOnlyLocals}.
+   *
+   * @param tree an expression tree
+   * @param values the list to which to add the expressions
+   * @param thisType the type of {@code this} in the code that contains {@code tree}
+   */
+  private static void addPossibleValues(
+      ExpressionTree tree, List<JavaExpression> values, TypeMirror thisType) {
+    ExpressionTree stripped = TreeUtils.withoutParensOrReferenceCasts(tree);
+    if (stripped instanceof ConditionalExpressionTree conditional) {
+      addPossibleValues(conditional.getTrueExpression(), values, thisType);
+      addPossibleValues(conditional.getFalseExpression(), values, thisType);
+    } else if (stripped instanceof AssignmentTree assignment) {
+      // The value of `x = e` is the value of `e`.  `LocalAssignmentScanner` records the assignment
+      // to `x` separately.
+      addPossibleValues(assignment.getExpression(), values, thisType);
+    } else if (stripped instanceof SwitchExpressionTree switchExpression) {
+      for (ExpressionTree result : switchResults(switchExpression)) {
+        addPossibleValues(result, values, thisType);
+      }
+    } else if (stripped instanceof MemberSelectTree memberSelect
+        && isInstanceFieldAccess(memberSelect)) {
+      // The receiver might be a conditional expression, as in `(flag ? this.left : this.right).f`.
+      // The field is read from each value that the receiver might evaluate to.
+      List<JavaExpression> receivers = new ArrayList<>(1);
+      addPossibleValues(memberSelect.getExpression(), receivers, thisType);
+      TypeMirror fieldType = TreeUtils.typeOf(memberSelect);
+      VariableElement field = (VariableElement) TreeUtils.elementFromUse(memberSelect);
+      for (JavaExpression receiver : receivers) {
+        values.add(new FieldAccess(receiver, fieldType, field));
+      }
+    } else if (stripped instanceof ArrayAccessTree arrayAccess) {
+      // Likewise, the array might be a conditional expression, as in
+      // `(flag ? this.left : this.right)[0]`.  The element is read from each value that the array
+      // might evaluate to, at the same index.
+      List<JavaExpression> arrays = new ArrayList<>(1);
+      addPossibleValues(arrayAccess.getExpression(), arrays, thisType);
+      TypeMirror elementType = TreeUtils.typeOf(arrayAccess);
+      JavaExpression index = expressionFromTree(arrayAccess.getIndex(), thisType);
+      for (JavaExpression array : arrays) {
+        values.add(new ArrayAccess(elementType, array, index));
+      }
+    } else if (stripped.getKind() != Tree.Kind.NULL_LITERAL) {
+      values.add(expressionFromTree(stripped, thisType));
+    }
+  }
+
+  /**
+   * Returns the expressions that the given {@code switch} expression might evaluate to: the
+   * expression of each case of the form {@code case L -> e}, and the operand of each {@code yield}
+   * statement that belongs to the {@code switch} expression. A {@code yield} statement within a
+   * nested {@code switch} expression belongs to that one.
+   *
+   * @param switchExpression a {@code switch} expression
+   * @return the expressions that {@code switchExpression} might evaluate to
+   */
+  private static List<ExpressionTree> switchResults(SwitchExpressionTree switchExpression) {
+    List<ExpressionTree> result = new ArrayList<>(switchExpression.getCases().size());
+    TreeScanner<Void, Void> yieldScanner =
+        new TreeScanner<Void, Void>() {
+          @Override
+          public Void visitYield(YieldTree node, Void aVoid) {
+            result.add(node.getValue());
+            return super.visitYield(node, aVoid);
+          }
+
+          @Override
+          public Void visitSwitchExpression(SwitchExpressionTree node, Void aVoid) {
+            // A `yield` within it belongs to it.  Its selector cannot contain a `yield` statement
+            // that belongs to the enclosing `switch` expression.
+            return null;
+          }
+
+          @Override
+          public Void visitLambdaExpression(LambdaExpressionTree node, Void aVoid) {
+            return null;
+          }
+
+          @Override
+          public Void visitClass(ClassTree node, Void aVoid) {
+            return null;
+          }
+        };
+    for (CaseTree caseTree : switchExpression.getCases()) {
+      if (caseTree.getCaseKind() == CaseTree.CaseKind.RULE
+          && caseTree.getBody() instanceof ExpressionTree body) {
+        result.add(body);
+      } else {
+        // A block or a sequence of statements, in which `yield` statements give the result.  A
+        // `throw` statement gives no result.
+        yieldScanner.scan(caseTree, null);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if the given tree is an access to an instance field, other than a qualified {@code
+   * this} or {@code super}, as {@code p.f} is. {@link #expressionFromTree} represents such an
+   * access as a {@link FieldAccess}.
+   *
+   * @param memberSelect a member select tree
+   * @return true if {@code memberSelect} is an access to an instance field
+   */
+  private static boolean isInstanceFieldAccess(MemberSelectTree memberSelect) {
+    Element field = TreeUtils.elementFromUse(memberSelect);
+    // javac represents a qualified `this` or `super`, as in `Outer.this`, as a field named `this`
+    // or `super`.
+    return field.getKind() == ElementKind.FIELD
+        && !ElementUtils.isStatic(field)
+        && !TreeUtils.isExplicitThisDereference(memberSelect)
+        && !memberSelect.getIdentifier().contentEquals("super");
   }
 
   /**
@@ -1280,9 +2427,81 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     return null;
   }
 
+  /**
+   * Returns true if the given field, method, or member class is a member of the given class: the
+   * class declares it or inherits it (JLS 8.2). A private member is not inherited. A
+   * package-private member is inherited only through a chain of supertypes each of which is in the
+   * member's package: if {@code p.A} declares a package-private member, {@code q.B} extends {@code
+   * p.A}, and {@code p.C} extends {@code q.B}, then neither {@code q.B} nor {@code p.C} inherits
+   * it.
+   *
+   * <p>This does not consider hiding or overriding: the caller passes the member to which a use
+   * resolves.
+   *
+   * @param member a field, method, or member class
+   * @param c a class or interface
+   * @return true if {@code member} is a member of {@code c}
+   */
+  private static boolean isMemberOf(Element member, TypeElement c) {
+    if (!(member.getEnclosingElement() instanceof TypeElement declaringClass)) {
+      return false;
+    }
+    return isMemberOf(member, declaringClass, c, new HashSet<>(4));
+  }
+
+  /**
+   * Returns true if the given member of {@code declaringClass} is a member of {@code c}. See {@link
+   * #isMemberOf(Element, TypeElement)}.
+   *
+   * @param member a field, method, or member class
+   * @param declaringClass the class or interface that declares {@code member}
+   * @param c a class or interface
+   * @param visited the classes and interfaces that this lookup has already examined, such as an
+   *     interface that two supertypes of {@code c} both extend. This method adds {@code c} to it.
+   * @return true if {@code member} is a member of {@code c}, or false if {@code c} is in {@code
+   *     visited}
+   */
+  private static boolean isMemberOf(
+      Element member, TypeElement declaringClass, TypeElement c, Set<TypeElement> visited) {
+    if (c.equals(declaringClass)) {
+      return true;
+    }
+    if (!visited.add(c)) {
+      // The result for `c` does not depend on the path by which the lookup reached it, so the
+      // earlier examination of `c` already determined it.
+      return false;
+    }
+    Set<Modifier> modifiers = member.getModifiers();
+    if (modifiers.contains(Modifier.PRIVATE)) {
+      return false;
+    }
+    // A member of an interface that is not private is public.
+    boolean packagePrivate =
+        !modifiers.contains(Modifier.PUBLIC)
+            && !modifiers.contains(Modifier.PROTECTED)
+            && !declaringClass.getKind().isInterface();
+    if (packagePrivate
+        && !ElementUtils.enclosingPackage(c)
+            .equals(ElementUtils.enclosingPackage(declaringClass))) {
+      return false;
+    }
+    // `c` inherits the member if one of its direct supertypes has it as a member.
+    List<TypeMirror> supertypes = new ArrayList<>(c.getInterfaces().size() + 1);
+    supertypes.add(c.getSuperclass());
+    supertypes.addAll(c.getInterfaces());
+    for (TypeMirror supertype : supertypes) {
+      if (supertype instanceof DeclaredType declaredSupertype
+          && isMemberOf(
+              member, declaringClass, (TypeElement) declaredSupertype.asElement(), visited)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   @Override
   public Void visitAssignment(AssignmentTree node, Void aVoid) {
-    JavaExpression lhs = expressionFromTree(node.getVariable());
+    JavaExpression lhs = expressionFromTree(node.getVariable(), thisType);
     if (isDisallowedAssignmentTarget(lhs)) {
       disallowedSideEffects.add(IPair.of(node, lhs));
     }
@@ -1293,7 +2512,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   public Void visitUnary(UnaryTree node, Void aVoid) {
     switch (node.getKind()) {
       case POSTFIX_INCREMENT, POSTFIX_DECREMENT, PREFIX_INCREMENT, PREFIX_DECREMENT -> {
-        JavaExpression operand = expressionFromTree(node.getExpression());
+        JavaExpression operand = expressionFromTree(node.getExpression(), thisType);
         if (isDisallowedAssignmentTarget(operand)) {
           disallowedSideEffects.add(IPair.of(node, operand));
         }
@@ -1305,7 +2524,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   @Override
   public Void visitCompoundAssignment(CompoundAssignmentTree node, Void aVoid) {
-    JavaExpression lhs = expressionFromTree(node.getVariable());
+    JavaExpression lhs = expressionFromTree(node.getVariable(), thisType);
     if (isDisallowedAssignmentTarget(lhs)) {
       disallowedSideEffects.add(IPair.of(node, lhs));
     }
@@ -1316,6 +2535,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * Returns the local variables that always hold {@code null} or an object that the given code
    * created: those that are assigned only {@linkplain #isNewOrNull {@code new} expressions or
    * {@code null}}.
+   *
+   * <p>A local variable that holds an array is not in the result if the code assigns any other
+   * value to an element of the array, as in {@code a[0] = p}. A callee that modifies the array
+   * might also modify the object that the element holds, which might have existed before the call.
    *
    * <p>Only a {@code new} expression is guaranteed to yield an object that did not exist before the
    * method being checked was called. Any other value might be an object that the caller can also
@@ -1336,6 +2559,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       boolean allNewOrNull = true;
       for (ExpressionTree value : entry.getValue()) {
+        if (!isNewOrNull(value)) {
+          allNewOrNull = false;
+          break;
+        }
+      }
+      for (ExpressionTree value :
+          localAssignments.elementAssignedValues.getOrDefault(local, Collections.emptyList())) {
         if (!isNewOrNull(value)) {
           allNewOrNull = false;
           break;
@@ -1399,6 +2629,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     final Map<VariableElement, List<ExpressionTree>> assignedValues = new HashMap<>(2);
 
     /**
+     * The values assigned to the elements of the array that each local variable holds, as in {@code
+     * a[0] = v}. A local variable with no such assignment is absent.
+     */
+    final Map<VariableElement, List<ExpressionTree>> elementAssignedValues = new HashMap<>(2);
+
+    /**
      * The local variables that are assigned a value that is not recorded in {@link
      * #assignedValues}: the target of a compound assignment, and the variable of an enhanced {@code
      * for} loop, which each iteration assigns.
@@ -1407,6 +2643,40 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
     /** Creates a LocalAssignmentScanner. */
     LocalAssignmentScanner() {}
+
+    /**
+     * Returns the type of the implicit receiver of the given non-static member when it is used
+     * without a qualifier, or null if it cannot be determined. The receiver is the innermost
+     * lexically enclosing instance of whose class the member is a member, whether declared there or
+     * inherited (JLS 15.9.2, 15.12.1). The result is {@code thisType} if that class is the class of
+     * {@code this}, and otherwise the type of the enclosing class, as for {@code Outer.this}.
+     *
+     * <p>For example, if a non-static class {@code Inner} is nested in {@code Outer} and extends
+     * it, then the receiver of an unqualified call {@code bump()} to a method that {@code Inner}
+     * inherits from {@code Outer} is {@code this}, not {@code Outer.this}.
+     *
+     * @param member a non-static field, method, or member class
+     * @param thisType the type of {@code this} in the code that uses {@code member}
+     * @return the type of the implicit receiver, or null if it cannot be determined
+     */
+    static @Nullable TypeMirror implicitReceiverType(Element member, TypeMirror thisType) {
+      if (!(member.getEnclosingElement() instanceof TypeElement)) {
+        return null;
+      }
+      TypeElement thisClass = TypesUtils.getTypeElement(thisType);
+      for (TypeElement c = thisClass; c != null; ) {
+        if (isMemberOf(member, c)) {
+          return Objects.equals(c, thisClass) ? thisType : c.asType();
+        }
+        // Only a non-static member class has an enclosing instance whose class can be found from
+        // the class declaration.  For a local or anonymous class, give up.
+        if (c.getNestingKind() != NestingKind.MEMBER || ElementUtils.isStatic(c)) {
+          return null;
+        }
+        c = c.getEnclosingElement() instanceof TypeElement enclosing ? enclosing : null;
+      }
+      return null;
+    }
 
     @Override
     public Void visitAnnotation(AnnotationTree node, Void aVoid) {
@@ -1430,9 +2700,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // be an object that existed before the method was called.  That assignment does not appear
       // in the source code, so neither `visitVariable` nor `visitAssignment` adds it to
       // `assignedValues`.  Adding the variable to `otherwiseAssigned` prevents the variable from
-      // being treated as fresh.  For example, in `for (Object o : list) { o = new Object(); ... }`,
-      // `o` is not fresh, even though the only assignment in the source code assigns a `new`
-      // expression.
+      // being treated as fresh or as in `sideEffectsOnlyLocals`.  For example, in
+      // `for (Object o : list) { o = new Object(); ... }`, `o` is not fresh, even though the only
+      // assignment in the source code assigns a `new` expression.
       VariableElement local = localVariable(TreeUtils.elementFromDeclaration(node.getVariable()));
       if (local != null) {
         otherwiseAssigned.add(local);
@@ -1442,7 +2712,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
     @Override
     public Void visitAssignment(AssignmentTree node, Void aVoid) {
-      record(TreeUtils.elementFromTree(node.getVariable()), node.getExpression());
+      ExpressionTree target = node.getVariable();
+      ExpressionTree value = node.getExpression();
+      Element assigned = assignedVariable(target);
+      record(assigned, value);
+      if (assigned == null) {
+        // For an array access such as `a[0]`, `elementFromTree` returns the element for `a`.
+        VariableElement array = localVariable(TreeUtils.elementFromTree(target));
+        if (array != null) {
+          elementAssignedValues.computeIfAbsent(array, k -> new ArrayList<>(1)).add(value);
+        }
+      }
       return super.visitAssignment(node, aVoid);
     }
 
@@ -1450,12 +2730,29 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     public Void visitCompoundAssignment(CompoundAssignmentTree node, Void aVoid) {
       // The only compound assignment that applies to a reference type is `+=` on a String.  Its
       // result is a fresh String, but a String cannot be modified, so nothing is gained by
-      // treating the variable as fresh.
-      VariableElement local = localVariable(TreeUtils.elementFromTree(node.getVariable()));
+      // treating the variable as fresh or as in `sideEffectsOnlyLocals`.
+      VariableElement local = localVariable(assignedVariable(node.getVariable()));
       if (local != null) {
         otherwiseAssigned.add(local);
       }
       return super.visitCompoundAssignment(node, aVoid);
+    }
+
+    /**
+     * Returns the variable that an assignment to the given target changes, if the target is a
+     * variable itself, and null otherwise. For example, this returns null for an array access such
+     * as {@code a[0]}: assigning to it changes an element of the array, not the variable {@code a}.
+     * ({@link TreeUtils#elementFromTree} would return the element for {@code a}.)
+     *
+     * @param target the left-hand side of an assignment
+     * @return the variable that the assignment changes, or null if it changes no variable
+     */
+    private static @Nullable Element assignedVariable(ExpressionTree target) {
+      ExpressionTree stripped = TreeUtils.withoutParens(target);
+      if (stripped instanceof IdentifierTree) {
+        return TreeUtils.elementFromTree(stripped);
+      }
+      return null;
     }
 
     /**
