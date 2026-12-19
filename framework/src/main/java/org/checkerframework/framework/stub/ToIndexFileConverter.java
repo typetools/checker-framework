@@ -2607,7 +2607,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     that member type, such as because the class files disagree about whether {@code c} declares
    *     it; or if no class with the member type's binary name is a member type of {@code c}, and
    *     neither the class file of {@code c} nor the member types of {@code c} can be read, so that
-   *     whether {@code c} declares a member type named {@code identifier} cannot be determined
+   *     whether {@code c} declares a member type named {@code identifier} cannot be determined; or
+   *     if no class with the member type's binary name is a member type of {@code c}, and a member
+   *     type that {@code c} lists has a simple name that disagrees with its binary name, as for
+   *     {@link #declaresMemberTypeNamed}
    */
   private static @Nullable Class<?> declaredMemberType(Class<?> c, @Identifier String identifier)
       throws UnloadableMemberTypeException {
@@ -2675,18 +2678,36 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @return true if {@code c} declares a member type named {@code identifier}
    * @throws LinkageError if the class file of {@code c} cannot be read and a member type of {@code
    *     c} cannot be loaded, so that whether {@code c} declares a member type named {@code
-   *     identifier} cannot be determined
+   *     identifier} cannot be determined; or if a member type of {@code c} whose simple name or
+   *     binary name ends with {@code identifier} has a simple name that disagrees with its binary
+   *     name, so that which member type, if any, {@code identifier} names cannot be determined
    */
   private static boolean declaresMemberTypeNamed(Class<?> c, @Identifier String identifier) {
-    Set<String> memberTypeNames = declaredMemberTypeNames.get(c).orElse(null);
-    if (memberTypeNames != null) {
-      return memberTypeNames.contains(identifier);
+    DeclaredMemberTypes memberTypes = declaredMemberTypeNames.get(c).orElse(null);
+    if (memberTypes != null) {
+      if (memberTypes.misnamed().contains(identifier)) {
+        // A member type with that simple name has a different binary name, or a member type with
+        // that binary name has a different simple name.  Neither the binary name nor the absence
+        // of the member type is known.
+        throw new IncompatibleClassChangeError(
+            "A member type of " + c.getName() + " named " + identifier + " is inconsistent");
+      }
+      return memberTypes.names().contains(identifier);
     }
     // The class file of `c` cannot be read, such as because it is not available as a resource.
     // `getDeclaredClasses()` throws a LinkageError if a member type of `c` cannot be loaded; then
     // `c` might declare a member type named `identifier` whose class file is not on the classpath.
+    String binaryName = c.getName() + "$" + identifier;
     for (Class<?> memberType : c.getDeclaredClasses()) {
-      if (memberType.getSimpleName().equals(identifier)) {
+      boolean hasSimpleName = memberType.getSimpleName().equals(identifier);
+      if (hasSimpleName != memberType.getName().equals(binaryName)) {
+        // As above, the member type's simple name disagrees with its binary name.
+        throw new IncompatibleClassChangeError(
+            memberType.getName()
+                + " has the inconsistent simple name "
+                + memberType.getSimpleName());
+      }
+      if (hasSimpleName) {
         return true;
       }
     }
@@ -2694,29 +2715,45 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * The simple names of the member types that each class on the classpath declares, as {@link
+   * The member types that a class declares, according to the InnerClasses attribute of its class
+   * file (JVMS 4.7.6).
+   *
+   * @param names the simple name of each member type that the class declares
+   * @param misnamed the simple names of member types whose entries disagree with their binary
+   *     names: each name {@code N} such that an entry for a member type of the class either gives
+   *     {@code N} as the simple name of a member type whose binary name is not that of the class,
+   *     {@code $}, and {@code N}, or gives that binary name to a member type whose simple name is
+   *     not {@code N}. The binary name of a member type is that of its declaring class, {@code $},
+   *     and its simple name (JLS 13.1), so a class file that was edited or rewritten might have
+   *     such an entry. Which member type, if any, such a name denotes cannot be determined.
+   */
+  private record DeclaredMemberTypes(Set<String> names, Set<String> misnamed) {}
+
+  /**
+   * The member types that each class on the classpath declares, as {@link
    * #readDeclaredMemberTypeNames} returns them, or an empty Optional if the class's class file
    * cannot be read.
    */
-  private static final ClassValue<Optional<Set<String>>> declaredMemberTypeNames =
-      new ClassValue<Optional<Set<String>>>() {
+  private static final ClassValue<Optional<DeclaredMemberTypes>> declaredMemberTypeNames =
+      new ClassValue<Optional<DeclaredMemberTypes>>() {
         @Override
-        protected Optional<Set<String>> computeValue(Class<?> c) {
+        protected Optional<DeclaredMemberTypes> computeValue(Class<?> c) {
           return Optional.ofNullable(readDeclaredMemberTypeNames(c));
         }
       };
 
   /**
    * Returns the simple names of the member types that a class declares, according to the
-   * InnerClasses attribute of its class file (JVMS 4.7.6). Unlike {@link Class#getDeclaredClasses},
-   * this method does not load the member types, so it succeeds even if the class file of a member
-   * type is missing, malformed, or depends on a class that is not on the classpath.
+   * InnerClasses attribute of its class file (JVMS 4.7.6), and the simple names of member types
+   * whose entries disagree with their binary names. Unlike {@link Class#getDeclaredClasses}, this
+   * method does not load the member types, so it succeeds even if the class file of a member type
+   * is missing, malformed, or depends on a class that is not on the classpath.
    *
    * @param c a class on the classpath
-   * @return the simple names of the member types that {@code c} declares, or null if the class file
-   *     of {@code c} cannot be read
+   * @return the member types that {@code c} declares, or null if the class file of {@code c} cannot
+   *     be read
    */
-  private static @Nullable Set<String> readDeclaredMemberTypeNames(Class<?> c) {
+  private static @Nullable DeclaredMemberTypes readDeclaredMemberTypeNames(Class<?> c) {
     try (InputStream stream = openDefiningClassFile(c)) {
       if (stream == null) {
         return null;
@@ -2766,6 +2803,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         }
       }
       Set<String> result = new HashSet<>();
+      Set<String> misnamed = new HashSet<>();
+      String memberPrefix = thisClassName + "$";
       int attributesCount = in.readUnsignedShort();
       for (int i = 0; i < attributesCount; i++) {
         String attributeName = utf8Entries[in.readUnsignedShort()];
@@ -2782,7 +2821,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           return null;
         }
         for (int j = 0; j < numberOfClasses; j++) {
-          in.skipNBytes(2); // inner_class_info_index
+          int innerClassInfoIndex = in.readUnsignedShort();
           int outerClassInfoIndex = in.readUnsignedShort();
           int innerNameIndex = in.readUnsignedShort();
           in.skipNBytes(2); // inner_class_access_flags
@@ -2793,10 +2832,20 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
               && thisClassName.equals(utf8Entries[classNameIndexes[outerClassInfoIndex]])
               && innerName != null) {
             result.add(innerName);
+            String innerClassName = utf8Entries[classNameIndexes[innerClassInfoIndex]];
+            if (!(memberPrefix + innerName).equals(innerClassName)) {
+              // The entry disagrees with the binary name of the member type (JLS 13.1), such as by
+              // giving `O` as the simple name of `B$N`.  Neither `O` nor `N` is known to denote
+              // the member type, nor to denote no member type.
+              misnamed.add(innerName);
+              if (innerClassName != null && innerClassName.startsWith(memberPrefix)) {
+                misnamed.add(innerClassName.substring(memberPrefix.length()));
+              }
+            }
           }
         }
       }
-      return result;
+      return new DeclaredMemberTypes(result, misnamed);
     } catch (IOException | RuntimeException e) {
       // The class file cannot be read, or it is malformed, so that an index is out of bounds.
       return null;
