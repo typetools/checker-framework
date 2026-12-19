@@ -1342,6 +1342,17 @@ public abstract class UBQualifier {
     }
 
     /**
+     * Returns a copy of this qualifier with only the (sequence, offset) pairs whose offset is an
+     * integer, such as {@code 0} or {@code -1}, rather than an expression. Returns UNKNOWN if no
+     * pair remains.
+     *
+     * @return a copy of this qualifier with only the pairs whose offset is an integer
+     */
+    public UBQualifier keepOnlyIntOffsets() {
+      return computeNewOffsets(eq -> eq.isOnlyInt() ? eq : null);
+    }
+
+    /**
      * Generates a new UBQualifier without the given (sequence, offset) pair. Other occurrences of
      * the sequence and the offset might remain in the result, but not together.
      *

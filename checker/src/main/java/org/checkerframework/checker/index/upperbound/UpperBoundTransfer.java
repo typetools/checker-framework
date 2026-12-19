@@ -259,16 +259,59 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (!qualifier.isLessThanLengthQualifier() && !qualifier.isPoly()) {
       return result;
     }
+    AnnotationMirror replacement =
+        atypeFactory.convertUBQualifierToAnnotation(boundAfterRounding(qualifier, node));
     JavaExpression target = JavaExpression.fromNode(node.getTarget());
     if (CFAbstractStore.canInsertJavaExpression(target)) {
       if (result.containsTwoStores()) {
-        result.getThenStore().replaceValue(target, atypeFactory.UNKNOWN);
-        result.getElseStore().replaceValue(target, atypeFactory.UNKNOWN);
+        result.getThenStore().replaceValue(target, replacement);
+        result.getElseStore().replaceValue(target, replacement);
       } else {
-        result.getRegularStore().replaceValue(target, atypeFactory.UNKNOWN);
+        result.getRegularStore().replaceValue(target, replacement);
       }
     }
-    return recreateTransferResult(atypeFactory.UNKNOWN, result);
+    return recreateTransferResult(replacement, result);
+  }
+
+  /**
+   * Returns the part of the given qualifier that holds for the value that the given assignment
+   * stores, if the assignment might round the value (see {@link #mayRoundAssignedValue}).
+   *
+   * <p>If the only rounding is that of a {@code long} to {@code double}, as in {@code double d =
+   * l}, then each bound with an integer offset still holds. If {@code l + k < a.length} for an
+   * {@code int} {@code k}, then {@code l} is less than 2<sup>31</sup> + 2<sup>31</sup>, which is
+   * less than 2<sup>53</sup>, so either {@code l} converts to {@code double} exactly, or {@code l}
+   * is less than -2<sup>53</sup>, and rounding it changes it by at most 1024, so that the rounded
+   * value plus {@code k} is still negative. A bound with an offset that is an expression, such as
+   * {@code @LTLengthOf(value = "a", offset = "x")}, might not hold, because {@code x} might be a
+   * {@code long}. Otherwise, no bound is known to hold.
+   *
+   * @param qualifier the qualifier of the assigned value, a {@link LessThanLengthOf} or polymorphic
+   *     qualifier
+   * @param node an assignment that might round the value that it stores
+   * @return the part of {@code qualifier} that holds for the stored value
+   */
+  private UBQualifier boundAfterRounding(UBQualifier qualifier, AssignmentNode node) {
+    if (qualifier instanceof LessThanLengthOf ltl && onlyRoundsLongToDouble(node)) {
+      return ltl.keepOnlyIntOffsets();
+    }
+    return UpperBoundUnknownQualifier.UNKNOWN;
+  }
+
+  /**
+   * Returns true if the only conversion that might round the value that the given assignment stores
+   * is a conversion of a {@code long} to {@code double} (see {@link #mightRoundLongToDouble}).
+   *
+   * @param node an assignment
+   * @return true if the only rounding of the stored value is that of a {@code long} to {@code
+   *     double}
+   */
+  private boolean onlyRoundsLongToDouble(AssignmentNode node) {
+    TypeKind targetKind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getTarget().getType());
+    Node rhs = node.getExpression();
+    return targetKind == TypeKind.DOUBLE
+        && !boundOfValueMightPrecedeRounding(rhs)
+        && mightRoundLongToDouble(rhs);
   }
 
   /**
@@ -290,26 +333,31 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       @Nullable CFValue rhsValue) {
     CFValue storedValue =
         rhsValue != null && mayRoundAssignedValue(assignment)
-            ? withoutBoundOfFloat(rhsValue)
+            ? withoutBoundOfFloat(rhsValue, assignment)
             : rhsValue;
     super.processCommonAssignment(in, assignment, lhs, rhs, store, storedValue);
   }
 
   /**
-   * Returns the given value, without a {@link LessThanLengthOf} or polymorphic qualifier (see
-   * {@link #discardBoundOfFloat}).
+   * Returns the given value, without the part of a {@link LessThanLengthOf} or polymorphic qualifier
+   * that might not hold after rounding (see {@link #discardBoundOfFloat} and {@link
+   * #boundAfterRounding}).
    *
-   * @param value the value of the right-hand side of an assignment to a {@code float}
-   * @return {@code value}, or an unknown value if {@code value} has a {@link LessThanLengthOf} or
-   *     polymorphic qualifier
+   * @param value the value of the right-hand side of an assignment to a {@code float} or {@code
+   *     double}
+   * @param assignment the assignment
+   * @return {@code value}, or a value with the part of the qualifier that holds after rounding if
+   *     {@code value} has a {@link LessThanLengthOf} or polymorphic qualifier
    */
-  private CFValue withoutBoundOfFloat(CFValue value) {
+  private CFValue withoutBoundOfFloat(CFValue value, AssignmentNode assignment) {
     QualifierHierarchy hierarchy = analysis.getTypeFactory().getQualifierHierarchy();
     UBQualifier qualifier = getUBQualifier(hierarchy, value);
     if (!qualifier.isLessThanLengthQualifier() && !qualifier.isPoly()) {
       return value;
     }
-    return analysis.createSingleAnnotationValue(atypeFactory.UNKNOWN, value.getUnderlyingType());
+    return analysis.createSingleAnnotationValue(
+        atypeFactory.convertUBQualifierToAnnotation(boundAfterRounding(qualifier, assignment)),
+        value.getUnderlyingType());
   }
 
   /**
