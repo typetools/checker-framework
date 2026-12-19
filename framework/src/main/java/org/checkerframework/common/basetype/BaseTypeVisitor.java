@@ -307,7 +307,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * cast that initializes or is assigned to a variable. Reusing the result reports each error in
    * the cast type, such as a "type.argument" error, only once.
    */
-  private final Map<TypeCastTree, Boolean> typeCastValidity = new IdentityHashMap<>();
+  private final IdentityHashMap<TypeCastTree, Boolean> typeCastValidity = new IdentityHashMap<>();
 
   /**
    * The number of seconds that typechecking must take for a single tree, to issue a "slow
