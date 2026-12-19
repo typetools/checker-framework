@@ -1,8 +1,11 @@
 package org.checkerframework.common.value;
 
+import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.IntersectionTypeTree;
 import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TypeCastTree;
 import com.sun.source.util.TreePath;
 import java.lang.annotation.Annotation;
 import java.util.ArrayList;
@@ -924,6 +927,31 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   }
 
   /**
+   * Returns true if {@code tree} is a cast to a primitive or boxed type that is written with an
+   * {@code @Unsigned} annotation, as in {@code (@Unsigned byte) i}.
+   *
+   * @param tree a typecast
+   * @return true if {@code tree} is a cast to a primitive or boxed type that is written with an
+   *     {@code @Unsigned} annotation
+   */
+  /*package-private*/ static boolean isUnsignedCast(TypeCastTree tree) {
+    if (tree.getType() instanceof IntersectionTypeTree
+        || TypeKindUtils.primitiveOrBoxedToTypeKind(TreeUtils.typeOf(tree)) == null) {
+      // An `@Unsigned` annotation is irrelevant to a cast to a reference type such as `Object`, and
+      // `getExplicitAnnotationTrees` does not support every cast type, such as `Integer & B`.
+      return false;
+    }
+    // I would like to call
+    //   ((AnnotatedTypeTree) castTree).hasPrimaryAnnotation(Unsigned.class),
+    // but `Unsigned` is in the checker package and this code is in the common package.
+    List<? extends AnnotationTree> annoTrees =
+        TreeUtils.getExplicitAnnotationTrees(null, tree.getType());
+    List<AnnotationMirror> annos = TreeUtils.annotationsFromTypeAnnotationTrees(annoTrees);
+    return AnnotationUtils.containsSameByName(
+        annos, "org.checkerframework.checker.signedness.qual.Unsigned");
+  }
+
+  /**
    * Returns the annotation of the result of casting a value whose annotation is {@code exprAnno} to
    * {@code castType}. For example, if {@code exprAnno} is {@code @IntRange(from = 200, to = 210)}
    * and {@code castType} is {@code byte}, the result is {@code @IntRange(from = -56, to = -46)}.
@@ -939,6 +967,33 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   /*package-private*/ AnnotationMirror getCastResultAnnotation(
       AnnotationMirror exprAnno, TypeMirror exprType, TypeMirror castType, boolean isUnsigned) {
     exprAnno = saturateToInt(exprAnno, exprType, castType);
+    if (AnnotationUtils.areSameByName(exprAnno, UNKNOWN_NAME)) {
+      // A conversion to an integral type produces a value of that type, whatever the operand's
+      // value.  For example, `(byte) i` is in `@IntRange(from = -128, to = 127)` even if `i` is
+      // unknown.  A cast from a non-numeric type, such as `(Integer) o` for an Object `o`, is a
+      // reference cast rather than a conversion, so this rule does not apply to it.
+      // An unsigned cast, such as `(@Unsigned byte) i`, produces a value in the unsigned range of
+      // the type, such as `@IntRange(from = 0, to = 255)`, as `NumberUtils.castNumbers` does
+      // for known values.
+      TypeKind exprKind = TypeKindUtils.primitiveOrBoxedToTypeKind(exprType);
+      TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
+      if (exprKind != null
+          && TypeKindUtils.isNumericPrimitive(exprKind)
+          && castKind != null
+          && TypeKindUtils.isIntegral(castKind)) {
+        Range castRange =
+            !isUnsigned
+                ? Range.create(castKind)
+                : switch (castKind) {
+                  case BYTE -> Range.create(0, 0xFFL);
+                  case SHORT -> Range.create(0, 0xFFFFL);
+                  case INT -> Range.create(0, 0xFFFFFFFFL);
+                  // castNumbers represents an unsigned long or a char by its signed value.
+                  default -> Range.create(castKind);
+                };
+        return createIntRangeAnnotation(castRange);
+      }
+    }
     Range range = isIntRange(exprAnno) ? getRange(exprAnno) : null;
     if (TypesUtils.isString(castType) || castType.getKind() == TypeKind.ARRAY) {
       // Strings and arrays do not allow conversions
