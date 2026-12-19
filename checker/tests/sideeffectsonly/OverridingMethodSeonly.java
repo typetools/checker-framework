@@ -230,6 +230,52 @@ public class OverridingMethodSeonly {
     }
   }
 
+  static class GBox {
+    Object content;
+
+    @Pure
+    GBox get() {
+      return this;
+    }
+  }
+
+  static class SubGBox extends GBox {
+    GBox inner = new GBox();
+
+    @Override
+    @Pure
+    GBox get() {
+      return inner;
+    }
+  }
+
+  interface CovI {
+    @Pure
+    GBox gbox();
+
+    @SideEffectsOnly("this.gbox().get()")
+    default void clearGet() {
+      gbox().get().content = null;
+    }
+  }
+
+  // `CovC.gbox` has a covariant return type.  In the caller's annotation, `this.gbox().get()` names
+  // `SubGBox.get`; in the callee's, it names `GBox.get`.  On a `CovC`, both run `SubGBox.get`.
+  static class CovC implements CovI {
+    SubGBox b = new SubGBox();
+
+    @Override
+    @Pure
+    public SubGBox gbox() {
+      return b;
+    }
+
+    @SideEffectsOnly("this.gbox().get()")
+    void callsClearGet() {
+      clearGet();
+    }
+  }
+
   // `Inner` is nested in `Outer` and extends it.  Within `Inner`, `Outer.this` is the enclosing
   // instance, which is not `this`, so `Outer.this.box()` is not `this.box()`.
   static class Outer {
@@ -238,6 +284,11 @@ public class OverridingMethodSeonly {
     @Pure
     Box box() {
       return outerBox;
+    }
+
+    @SideEffectsOnly("this.box()")
+    void clear() {
+      box().content = null;
     }
 
     class Inner extends Outer {
@@ -263,6 +314,36 @@ public class OverridingMethodSeonly {
       @SideEffectsOnly("this.box()")
       void clearsThisBox() {
         this.box().content = null;
+      }
+
+      // The implicit receiver of `clear()`, which `Inner` inherits from `Outer`, is `this`, not
+      // `Outer.this`.
+      @SideEffectsOnly("this.box()")
+      void callsInheritedClear() {
+        clear();
+      }
+
+      @SideEffectsOnly("this.box()")
+      void callsInheritedClearExplicitly() {
+        this.clear();
+      }
+    }
+
+    // In the annotation of `Outer.clear`, `this` is `this`, not an enclosing instance, so the
+    // annotation of the overriding method may name the same expression.
+    class InnerOverride extends Outer {
+      Box b = new Box();
+
+      @Override
+      @Pure
+      Box box() {
+        return b;
+      }
+
+      @Override
+      @SideEffectsOnly("this.box()")
+      void clear() {
+        box().content = null;
       }
     }
   }
