@@ -3866,7 +3866,9 @@ public abstract class CFAbstractTransfer<
       written.addStringConversions(
           compoundAssignmentTree.getVariable(), compoundAssignmentTree.getExpression());
     }
-    return written.mayChange(JavaExpression.fromNode(lhs), true)
+    // Normalize constant indices, as `WrittenLocations.add` does for the written locations, so that
+    // a write to `a[1]` does not relocate the target `a[0 + 0]`.
+    return written.mayChange(withConstantIndex(JavaExpression.fromNode(lhs), lhs.getTree()), true)
         || ownWriteMayRelocateTarget(assignment);
   }
 
@@ -3889,7 +3891,7 @@ public abstract class CFAbstractTransfer<
     JavaExpression lhsExpr = JavaExpression.fromNode(lhs);
     WrittenLocations written = new WrittenLocations();
     written.add(lhsExpr, lhs.getTree());
-    return written.mayChange(lhsExpr, true);
+    return written.mayChange(withConstantIndex(lhsExpr, lhs.getTree()), true);
   }
 
   @Override
