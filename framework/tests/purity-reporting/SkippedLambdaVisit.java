@@ -23,6 +23,7 @@ public class SkippedLambdaVisit {
 
   int impureLambdaArgument() {
     // :: error: [purity.functional.argument] :: error: [purityreporting.override]
+    // :: error: [purityreporting.invocation]
     return call(s -> count++);
   }
 
@@ -30,11 +31,25 @@ public class SkippedLambdaVisit {
     // In the second operand, the inner call, in the body of the outer call's lambda argument,
     // finishes before the outer call does.  Each call checks only its own lambda argument.
     // :: error: [purity.functional.argument] :: error: [purityreporting.override]
+    // :: error: [purityreporting.invocation]
     return call(s -> count++) + call(s -> call(t -> 0));
+  }
+
+  int nestedCallInImpureLambda() {
+    // The inner call, in the body of the outer call's impure lambda argument, finishes before the
+    // outer call does.  The outer call, not the inner one, checks the outer lambda's body.
+    // :: error: [purityreporting.invocation]
+    return call(
+        // :: error: [purity.functional.argument]
+        s ->
+            // :: error: [purityreporting.override]
+            count++
+                + call(t -> 0));
   }
 
   Object constructorArgument() {
     // :: error: [purity.functional.argument] :: error: [purityreporting.override]
+    // :: error: [purityreporting.invocation]
     return new SkippedLambdaVisit(s -> count++, 0);
   }
 

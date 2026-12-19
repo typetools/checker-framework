@@ -314,6 +314,15 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   private record FunctionalArgumentRequirements(
       PurityResult bodyPurity, Map<ExecutableElement, EnumSet<PurityKind>> requirements) {}
 
+  /**
+   * The number of method or constructor invocations whose arguments are being checked, and that
+   * will check, when they finish, any requirement in {@link #functionalArgumentRequirements} that
+   * the visit of the lambda did not consume. See {@link #pendingFunctionalArguments}. If it is 0,
+   * as when a subclass calls {@link #checkFunctionalArguments} from its own visit method, then
+   * {@link #checkFunctionalArgument} checks a lambda's body immediately rather than deferring it.
+   */
+  private int functionalArgumentScopeDepth = 0;
+
   /** True if "-AcheckCastElementType" was passed on the command line. */
   private final boolean checkCastElementType;
 
@@ -2012,6 +2021,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           .merge(callee, EnumSet.copyOf(required), BaseTypeVisitor::unionOfPurityKinds);
       if (!r.isPure(required)) {
         reportFunctionalArgumentError(arg, r.getKinds(), required, param, callee);
+      }
+      if (functionalArgumentScopeDepth == 0) {
+        // No invocation will check the requirement if the visit of the lambda does not consume
+        // it, as when a subclass calls `checkFunctionalArguments` from its own visit method.
+        // Check the body now.
+        checkUnconsumedFunctionalArgumentRequirements(lambda);
       }
       return;
     }
@@ -3738,11 +3753,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Returns the lambdas for which {@link #checkFunctionalArgument} has recorded requirements that
    * have not yet been consumed. Call this before {@link #checkFunctionalArguments}, and pass the
-   * result to {@link #finishFunctionalArgumentRequirements} after the arguments are scanned.
+   * result to {@link #finishFunctionalArgumentRequirements} after the arguments are scanned, or to
+   * {@link #discardFunctionalArgumentRequirements} if scanning them throws an exception.
+   *
+   * <p>Also starts a scope in which {@link #checkFunctionalArgument} defers the check of a lambda's
+   * body to the visit of the lambda, or else to {@link #finishFunctionalArgumentRequirements}, which
+   * ends the scope, as {@link #discardFunctionalArgumentRequirements} does.
    *
    * @return the lambdas whose requirements are pending
    */
   private Set<LambdaExpressionTree> pendingFunctionalArguments() {
+    functionalArgumentScopeDepth++;
     return functionalArgumentRequirements.isEmpty()
         ? Collections.emptySet()
         : new HashSet<>(functionalArgumentRequirements.keySet());
@@ -3759,6 +3780,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *     #pendingFunctionalArguments}; their requirements were recorded by an enclosing invocation
    */
   private void finishFunctionalArgumentRequirements(Set<LambdaExpressionTree> pendingBefore) {
+    functionalArgumentScopeDepth--;
     if (functionalArgumentRequirements.isEmpty()) {
       return;
     }
@@ -3781,6 +3803,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *     and are kept
    */
   private void discardFunctionalArgumentRequirements(Set<LambdaExpressionTree> pendingBefore) {
+    functionalArgumentScopeDepth--;
     functionalArgumentRequirements.keySet().retainAll(pendingBefore);
   }
 
