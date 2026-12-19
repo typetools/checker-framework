@@ -3718,10 +3718,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * deterministic {@link JavaExpression}, the assignment is permitted only if no declared type in
    * scope names the reassigned variable. The same is true if {@code valueTree} refers to an
    * enclosing instance, as {@code Outer.this.b} does, because a {@link JavaExpression} prints that
-   * reference as "this"; and if {@code valueTree} has a different static type than {@code
-   * variableTree} and a declared type names the reassigned variable within a larger expression, as
-   * {@code "lookup(x)"} does, because the static type can determine which overloaded method or
-   * hidden field the larger expression accesses.
+   * reference as "this"; if the assignment conversion might change the value, as converting a
+   * {@code long} to a {@code float} does (see {@link #mightChangeValueOnAssignment}); and if {@code
+   * valueTree} has a different static type than {@code variableTree} and a declared type names the
+   * reassigned variable within a larger expression, as {@code "lookup(x)"} does, because the static
+   * type can determine which overloaded method or hidden field the larger expression accesses.
    *
    * <p>A local variable that is definitely unassigned at the reassignment, as {@code i} is in
    * {@code @IndexFor("a") int i; a = c; i = 0;}, is not checked: it has no value yet, and the
@@ -3785,13 +3786,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           || !value.isDeterministic(atypeFactory)
           // A JavaExpression prints a reference to an enclosing instance, such as `Outer.this`, as
           // "this", which in a substituted annotation would denote the current object.
-          || !dependentTypesHelper.refersOnlyToCurrentObject(valueTree)) {
+          || !dependentTypesHelper.refersOnlyToCurrentObject(valueTree)
+          // The assigned value is the converted value of `valueTree`, not `valueTree` itself.
+          || mightChangeValueOnAssignment(variableTree, valueTree)) {
         value = null;
       }
-      sameType =
-          types.isSameType(
-              types.erasure(TreeUtils.typeOf(variableTree)),
-              types.erasure(TreeUtils.typeOf(valueTree)));
+      sameType = haveSameStaticType(variableTree, valueTree);
     }
 
     // The store before the reassignment.  It is computed only when a declared type names the
@@ -3873,6 +3873,62 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
+   * Returns true if {@code variableTree} and {@code valueTree} have the same static type, so
+   * substituting {@code valueTree} for {@code variableTree} within a larger expression does not
+   * change which field or method that expression accesses. Type arguments matter: if {@code x} is
+   * a {@code Box<? extends Number>} and {@code y} is a {@code Box<Integer>}, then {@code
+   * pick(x.item)} and {@code pick(y.item)} can call different overloads of {@code pick}. This
+   * method is conservative: it returns false for types with wildcards, because each capture of a
+   * wildcard is a distinct type.
+   *
+   * @param variableTree the left-hand side of an assignment
+   * @param valueTree the right-hand side of the assignment
+   * @return true if {@code variableTree} and {@code valueTree} have the same static type
+   */
+  private boolean haveSameStaticType(ExpressionTree variableTree, ExpressionTree valueTree) {
+    return types.isSameType(TreeUtils.typeOf(variableTree), TreeUtils.typeOf(valueTree));
+  }
+
+  /**
+   * Returns true if the assignment conversion from the type of {@code valueTree} to the type of
+   * {@code variableTree} might change the value, so the value assigned to {@code variableTree}
+   * might differ from the value of {@code valueTree}. For example, if {@code a} is a {@code float}
+   * and {@code b} is a {@code long}, then after {@code a = b}, {@code a} might not equal {@code b},
+   * because {@code float} cannot represent every {@code long}. A reference assignment, including
+   * one with a boxing or unboxing conversion, does not change the value, and neither does a
+   * widening primitive conversion that is exact.
+   *
+   * @param variableTree the left-hand side of an assignment
+   * @param valueTree the right-hand side of the assignment
+   * @return true if the assignment conversion might change the value of {@code valueTree}
+   */
+  private boolean mightChangeValueOnAssignment(
+      ExpressionTree variableTree, ExpressionTree valueTree) {
+    TypeMirror variableType = TreeUtils.typeOf(variableTree);
+    TypeMirror valueType = TreeUtils.typeOf(valueTree);
+    if (TypesUtils.isBoxedPrimitive(variableType)) {
+      variableType = types.unboxedType(variableType);
+    }
+    if (TypesUtils.isBoxedPrimitive(valueType)) {
+      valueType = types.unboxedType(valueType);
+    }
+    TypeKind to = variableType.getKind();
+    TypeKind from = valueType.getKind();
+    if (!to.isPrimitive() || !from.isPrimitive() || to == from) {
+      return false;
+    }
+    return switch (to) {
+      // A float has a 24-bit significand, so it represents every byte, short, and char exactly.
+      case FLOAT -> !(from == TypeKind.BYTE || from == TypeKind.SHORT || from == TypeKind.CHAR);
+      // A double has a 53-bit significand, so it represents every int exactly, but not every long.
+      case DOUBLE -> from == TypeKind.LONG;
+      // A widening conversion between integral types is exact.  A narrowing conversion in an
+      // assignment context applies only to a constant whose value the target type represents.
+      default -> false;
+    };
+  }
+
+  /**
    * Checks a reassignment of a local variable whose own declared type names the variable, as the
    * component type of {@code a} does in {@code @IndexFor("a") int[] a}. The ordinary assignment
    * check interprets the name as the old value of the variable, but after the assignment the type
@@ -3935,15 +3991,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (dependentTypesHelper.isSelfAssignment(variableTree, valueTree, targetExpr, value)
         || value.containsUnknown()
         || !value.isDeterministic(atypeFactory)
-        || !dependentTypesHelper.refersOnlyToCurrentObject(valueTree)) {
+        || !dependentTypesHelper.refersOnlyToCurrentObject(valueTree)
+        || mightChangeValueOnAssignment(variableTree, valueTree)) {
       return;
     }
     // True if the new value has the same static type as the variable, so substituting it within a
     // larger expression does not change which field or method that expression accesses.
-    boolean sameType =
-        types.isSameType(
-            types.erasure(TreeUtils.typeOf(variableTree)),
-            types.erasure(TreeUtils.typeOf(valueTree)));
+    boolean sameType = haveSameStaticType(variableTree, valueTree);
     AnnotatedTypeMirror requiredType =
         dependentTypesHelper.substitute(declaredType, targetExpr, value, path, !sameType);
     if (requiredType == null

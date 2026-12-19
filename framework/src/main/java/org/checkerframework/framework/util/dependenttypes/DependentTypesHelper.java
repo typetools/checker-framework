@@ -2990,7 +2990,7 @@ public class DependentTypesHelper {
         new JavaExpressionConverter() {
           @Override
           public JavaExpression convert(JavaExpression javaExpr) {
-            if (javaExpr.syntacticEquals(from)) {
+            if (denotesSameVariable(javaExpr, from)) {
               replacedWithin[0] = true;
               return to;
             }
@@ -3002,10 +3002,40 @@ public class DependentTypesHelper {
           JavaExpression expr =
               StringToJavaExpression.atPath(stringExpr, path, factory.getChecker());
           // A whole expression that is `from` is not within a larger expression.
-          return expr.syntacticEquals(from) ? to : replacer.convert(expr);
+          return denotesSameVariable(expr, from) ? to : replacer.convert(expr);
         },
         result);
     return onlyWholeExpressions && replacedWithin[0] ? null : result;
+  }
+
+  /**
+   * Returns true if {@code expr} is syntactically equal to {@code target}, or if both are accesses
+   * of the same field of the current object, as {@code super.a} and {@code this.a} are when the
+   * field {@code a} is inherited.
+   *
+   * @param expr a Java expression
+   * @param target the Java expression for a variable
+   * @return true if {@code expr} denotes the same variable as {@code target}
+   */
+  private static boolean denotesSameVariable(JavaExpression expr, JavaExpression target) {
+    if (expr.syntacticEquals(target)) {
+      return true;
+    }
+    return expr instanceof FieldAccess exprAccess
+        && target instanceof FieldAccess targetAccess
+        && exprAccess.getField().equals(targetAccess.getField())
+        && isCurrentObject(exprAccess.getReceiver())
+        && isCurrentObject(targetAccess.getReceiver());
+  }
+
+  /**
+   * Returns true if {@code receiver} is {@code this} or {@code super}.
+   *
+   * @param receiver the receiver of a field access
+   * @return true if {@code receiver} is {@code this} or {@code super}
+   */
+  private static boolean isCurrentObject(JavaExpression receiver) {
+    return receiver instanceof ThisReference || receiver instanceof SuperReference;
   }
 
   /**

@@ -209,6 +209,18 @@ public class Reassignment {
     j = j + 1;
   }
 
+  // `a = b` converts `b` to a `float`, which might round it down, so `i` might not be less than the
+  // new value of `a` even though `i` is less than `b`.
+  void lossyConversion(@LessThan({"#2", "#3"}) int i, float a, long b) {
+    // :: error: [reassignment.invalidates.type]
+    a = b;
+  }
+
+  // A `double` represents every `int` exactly, so the new value of `a` is the value of `b`.
+  void exactConversion(@LessThan({"#2", "#3"}) int i, double a, int b) {
+    a = b;
+  }
+
   // The declared type of the pattern variable `i` names `a`.
   @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
   void declaredPatternVariable(Object o, int[] a, int[] c) {
@@ -964,6 +976,20 @@ public class Reassignment {
     if (i < c.length) {
       a = c;
       a[i] = 0;
+    }
+  }
+
+  static class SuperFieldBase {
+    int[] arr = new int[0];
+  }
+
+  static class SuperFieldSub extends SuperFieldBase {
+    // `super.arr` and `this.arr` are the same field, and `i` is less than the length of `c`, so `i`
+    // is still an index for `super.arr` after `this.arr = c`.
+    void superFieldRefinedForNewValue(@IndexFor("super.arr") int i, int[] c) {
+      if (i < c.length) {
+        this.arr = c;
+      }
     }
   }
 
@@ -1876,6 +1902,30 @@ public class Reassignment {
       Object x, String s, @IndexFor({"find(#1)", "find(#2)"}) int i) {
     // :: error: [reassignment.invalidates.type]
     x = s;
+  }
+
+  static class GenericBox<T> {
+    T item;
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  int[] find(Number key) {
+    return f;
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  int[] find(Integer key) {
+    return g;
+  }
+
+  // `x` and `y` have the same erasure but different type arguments, so replacing `x` by `y` in
+  // `find(x.item)` would call a different overload of `find`.
+  void declaredOverloadDependsOnTypeArgument(
+      GenericBox<? extends Number> x,
+      GenericBox<Integer> y,
+      @IndexFor({"find(#1.item)", "find(#2.item)"}) int i) {
+    // :: error: [reassignment.invalidates.type]
+    x = y;
   }
 
   // The local variable `java` is not the package `java` in the qualified name `java.io.File`.
