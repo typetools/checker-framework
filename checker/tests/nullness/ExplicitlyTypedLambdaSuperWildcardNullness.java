@@ -324,6 +324,25 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     AnnotatedOccurrence<? super String> a = (List<@Nullable String> xs, String y) -> {};
   }
 
+  // The type variable occurs only at contravariant positions.  The ground type argument is the
+  // least upper bound of the corresponding parts and of the lower bound, because it must be a
+  // supertype of each of them.
+
+  @Covariant({0, 1})
+  interface Duo<A extends @Nullable Object, B extends @Nullable Object> {}
+
+  interface DuoSink<T extends @Nullable Object> {
+    void take(List<? super T> xs);
+  }
+
+  void contravariantAndLowerBound() {
+    DuoSink<? super Duo<@Nullable String, String>> s1 =
+        (List<? super Duo<String, @Nullable String>> xs) -> {};
+    DuoSink<? super Duo<@Nullable String, String>> s2 =
+        (List<? super Duo<@Nullable String, @Nullable String>> xs) -> {};
+    DuoSink<? super Duo<String, String>> s3 = (List<? super Duo<String, String>> xs) -> {};
+  }
+
   // The declared bound of the type parameter refers to another type parameter, or to the type
   // parameter itself.  The bound is checked with the ground type arguments substituted.
 
