@@ -471,6 +471,11 @@ public class VariableBounds {
   /**
    * Adds constraints from complementary bounds.
    *
+   * <p>A qualifier is copied to another variable through a bound that is a use of that variable
+   * only in the hierarchies in which the use has no primary annotation, because a primary
+   * annotation determines the qualifier of the use in its hierarchy; see {@link
+   * UseOfVariable#addQualifierBound}.
+   *
    * @param kind kind of bound
    * @param s qualifiers
    */
@@ -478,28 +483,36 @@ public class VariableBounds {
       BoundKind kind, Set<? extends AbstractQualifier> s) {
     // Copy bound to equal variables
     for (AbstractType t : getBoundsOfKind(BoundKind.EQUAL)) {
-      if (t.isUseOfVariable()) {
-        VariableBounds otherBounds = ((UseOfVariable) t).getVariable().getBounds();
-        otherBounds.getQualifierBoundsOfKind(kind).addAll(s);
-      }
+      copyQualifierBound(t, kind, s);
     }
 
     if (kind == BoundKind.EQUAL || kind == BoundKind.UPPER) {
       for (AbstractType t : getBoundsOfKind(BoundKind.LOWER)) {
-        if (t.isUseOfVariable()) {
-          VariableBounds otherBounds = ((UseOfVariable) t).getVariable().getBounds();
-          otherBounds.getQualifierBoundsOfKind(BoundKind.UPPER).addAll(s);
-        }
+        copyQualifierBound(t, BoundKind.UPPER, s);
       }
     }
 
     if (kind == BoundKind.EQUAL || kind == BoundKind.LOWER) {
       for (AbstractType t : getBoundsOfKind(BoundKind.UPPER)) {
-        if (t.isUseOfVariable()) {
-          VariableBounds otherBounds = ((UseOfVariable) t).getVariable().getBounds();
-          otherBounds.getQualifierBoundsOfKind(BoundKind.LOWER).addAll(s);
-        }
+        copyQualifierBound(t, BoundKind.LOWER, s);
       }
+    }
+  }
+
+  /**
+   * If {@code bound} is a use of a variable, adds to that variable's qualifier bounds of kind {@code
+   * kind} the qualifiers in {@code qualifiers} whose hierarchy has no primary annotation on the use.
+   *
+   * @param bound a bound of this variable
+   * @param kind the kind of qualifier bound to add to the variable that {@code bound} is a use of
+   * @param qualifiers the qualifiers to add
+   */
+  private static void copyQualifierBound(
+      AbstractType bound, BoundKind kind, Set<? extends AbstractQualifier> qualifiers) {
+    if (bound.isUseOfVariable()) {
+      UseOfVariable use = (UseOfVariable) bound;
+      VariableBounds otherBounds = use.getVariable().getBounds();
+      otherBounds.getQualifierBoundsOfKind(kind).addAll(use.inUnannotatedHierarchies(qualifiers));
     }
   }
 

@@ -204,19 +204,34 @@ public class UseOfVariable extends AbstractType {
    * @param annotations the qualifiers to add
    */
   public void addQualifierBound(BoundKind kind, Set<? extends AbstractQualifier> annotations) {
-    if (!hasPrimaryAnno) {
-      variable.getBounds().addQualifierBound(kind, annotations);
-      return;
-    }
-    Set<AbstractQualifier> unannotatedHierarchies = new LinkedHashSet<>();
-    for (AbstractQualifier qualifier : annotations) {
-      if (!annotatedHierarchyNames.contains(qualifier.hierarchyName)) {
-        unannotatedHierarchies.add(qualifier);
-      }
-    }
+    Set<? extends AbstractQualifier> unannotatedHierarchies =
+        inUnannotatedHierarchies(annotations);
     if (!unannotatedHierarchies.isEmpty()) {
       variable.getBounds().addQualifierBound(kind, unannotatedHierarchies);
     }
+  }
+
+  /**
+   * Returns the qualifiers in {@code qualifiers} whose hierarchy has no primary annotation on this
+   * use. Only those qualifiers say anything about the qualifier of the variable that this is a use
+   * of; see {@link #addQualifierBound}.
+   *
+   * @param qualifiers a set of qualifiers
+   * @return the qualifiers in {@code qualifiers} whose hierarchy has no primary annotation on this
+   *     use; possibly {@code qualifiers} itself
+   */
+  public Set<? extends AbstractQualifier> inUnannotatedHierarchies(
+      Set<? extends AbstractQualifier> qualifiers) {
+    if (!hasPrimaryAnno) {
+      return qualifiers;
+    }
+    Set<AbstractQualifier> result = new LinkedHashSet<>();
+    for (AbstractQualifier qualifier : qualifiers) {
+      if (!annotatedHierarchyNames.contains(qualifier.hierarchyName)) {
+        result.add(qualifier);
+      }
+    }
+    return result;
   }
 
   /**
