@@ -3684,6 +3684,108 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * As in {@link #testPrefixWhoseDeclaringClassIsTooNew}, but the class file that is too new is
+   * that of a top-level class {@code Host$Gen}, whose name contains {@code $}. Its class file shows
+   * that it is a top-level class, so the converter finds its member type {@code N}.
+   */
+  @Test
+  public void testTooNewTopLevelClassWhoseNameContainsDollar() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.toonewdollar";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir, pkg, "class Host$Gen { static class N {} }", "Host$Gen", "Host$Gen$N");
+      makeClassFileVersionUnsupported(packageDir.resolve("Host$Gen.class"));
+      String jaif =
+          convert("package q;", "class C {", "  void m(" + pkg + ".Host$Gen.N x) {}", "}");
+      assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Host$Gen$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * As in {@link #testPrefixWhoseDeclaringClassIsTooNew}, but the name {@code Host.N} is written in
+   * the package of {@code Host} or is made available by an import on demand of that package.
+   */
+  @Test
+  public void testTooNewClassInCurrentPackageOrOnDemandImport() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.toonewcontext";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir, pkg, "public class Host { public static class N {} }", "Host", "Host$N");
+      makeClassFileVersionUnsupported(packageDir.resolve("Host.class"));
+      String expected = "m(L" + pkg.replace('.', '/') + "/Host$N;)V";
+      String samePackage =
+          convert("package " + pkg + ";", "class C {", "  void m(Host.N x) {}", "}");
+      assertMethod(samePackage, "C", expected);
+      String onDemand =
+          convert("package q;", "import " + pkg + ".*;", "class D {", "  void m(Host.N x) {}", "}");
+      assertMethod(onDemand, "D", expected);
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * The class file of {@code Host}, which is too new for this JVM, lists a member type {@code N},
+   * but the class file {@code Host$N} on the classpath is that of an unrelated top-level class. The
+   * converter does not resolve {@code Host.N} to that class.
+   */
+  @Test
+  public void testTooNewOwnerWithUnrelatedClassOfMemberBinaryName() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.toonewunrelated";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(packageDir, pkg, "class Host { static class N {} }", "Host");
+      makeClassFileVersionUnsupported(packageDir.resolve("Host.class"));
+      writeClassFiles(packageDir, pkg, "class Host$N {}", "Host$N");
+      String jaif = convert("package q;", "class C {", "  void m(" + pkg + ".Host.N x) {}", "}");
+      String pkgPath = pkg.replace('.', '/');
+      assertNoMethod(jaif, "C", "m(L" + pkgPath + "/Host$N;)V");
+      assertMethod(jaif, "C", "m(L" + pkgPath + "/Host/N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A supertype name whose binary name is a guess, because the stub declaration of {@code B}
+   * declares no member type {@code Missing}, does not denote an unrelated top-level class {@code
+   * B$Missing}, whether that class can be read or its class file is too new for this JVM.
+   */
+  @Test
+  public void testGuessedSupertypeIsNotLoaded() throws Exception {
+    for (boolean tooNew : new boolean[] {false, true}) {
+      String pkg = "org.checkerframework.framework.stub.guessedsuper" + (tooNew ? "toonew" : "");
+      Path packageDir = testClassesDirectory(pkg);
+      try {
+        writeClassFiles(
+            packageDir,
+            pkg,
+            "class B$Missing { public static class Marker {} }",
+            "B$Missing",
+            "B$Missing$Marker");
+        if (tooNew) {
+          makeClassFileVersionUnsupported(packageDir.resolve("B$Missing.class"));
+        }
+        String jaif =
+            convert(
+                "package " + pkg + ";",
+                "class B {}",
+                "class C extends B.Missing {",
+                "  void m(Marker x) {}",
+                "}");
+        assertNoMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/B$Missing$Marker;)V");
+        Assert.assertTrue(jaif, jaif.contains("method m("));
+      } finally {
+        deleteRecursively(packageDir);
+      }
+    }
+  }
+
+  /**
    * As in {@link #testInheritedMemberTypeOfClassWithUnloadableMemberType}, but the class file of
    * the member type {@code N} is too new for this JVM, so reading the member types of {@code B}
    * throws an {@link UnsupportedClassVersionError}. The converter loads {@code B$X} by its binary
