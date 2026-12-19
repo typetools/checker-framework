@@ -301,16 +301,20 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       return copyQualifiers(projectedTypeArg, javacTypeArg, f);
     }
     AnnotatedWildcardType javacWildcard = (AnnotatedWildcardType) javacTypeArg;
-    AnnotatedTypeMirror javacLower = javacWildcard.getSuperBound();
     // Bottom primary qualifiers on a lower bound such as the `List<String>` of `? super
     // List<String>` would not make it a subtype of `projectedTypeArg`, because its type arguments
     // are invariant.  Handle only a lower bound whose qualifiers are its primary qualifiers.
-    if (javacWildcard.getUnderlyingType().getSuperBound() != null
-        && (javacLower.getKind() != TypeKind.DECLARED
-            || !((AnnotatedDeclaredType) javacLower).getTypeArguments().isEmpty()
-            || ((AnnotatedDeclaredType) javacLower).getEnclosingType() != null)) {
+    // Test the Java type before creating the annotated lower bound:  javac's type for a `var`
+    // binding can have a lower bound such as `Outer<CAP#1>.In` whose enclosing type has kind
+    // NULL, and the Checker Framework cannot create an annotated type for it.
+    TypeMirror javacLowerJava = javacWildcard.getUnderlyingType().getSuperBound();
+    if (javacLowerJava != null
+        && (javacLowerJava.getKind() != TypeKind.DECLARED
+            || !((DeclaredType) javacLowerJava).getTypeArguments().isEmpty()
+            || ((DeclaredType) javacLowerJava).getEnclosingType().getKind() != TypeKind.NONE)) {
       return false;
     }
+    AnnotatedTypeMirror javacLower = javacWildcard.getSuperBound();
     AnnotatedTypeMirror projectedUpper =
         projectedTypeArg.getKind() == TypeKind.WILDCARD
             ? ((AnnotatedWildcardType) projectedTypeArg).getExtendsBound()
