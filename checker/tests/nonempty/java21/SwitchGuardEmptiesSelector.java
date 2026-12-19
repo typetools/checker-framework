@@ -389,6 +389,42 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // The first guard empties the list through `saved`, which makes the refinement of `xs` stale.
+  // The second guard makes the list non-empty again through `xs`, so the binding variable of the
+  // last case is non-empty.
+  void sideEffectsOnlyThenPostconditionAssignmentSelectorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when clearOnly(saved) -> {}
+      case List<String> second when ensureOnly(xs) -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The guard empties the list through `xs`, so the refinements of `saved` and of the switch
+  // temporary variable are stale.
+  void sideEffectsOnlyRightAssignmentSelectorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when clearOnly(xs) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(saved);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
   void sideEffectsOnlyAssignmentSelectorRhsLastCase(List<String> xs) {
     if (xs.isEmpty()) {
       return;
@@ -448,8 +484,8 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
-  // The guard changes only `xs`, so it does not unrefine the switch temporary variable.  It
-  // unrefines both parts of the selector, and its postcondition refines `xs`.  That fresh
+  // The guard changes only `xs`, but `saved` and the switch temporary variable are aliases of `xs`,
+  // so the guard unrefines all three, and its postcondition refines `xs`.  That fresh
   // refinement also applies to the alias `saved`, so it refines the binding variable.
   void sideEffectsOnlyPostconditionAssignmentSelectorLastCase(List<String> xs) {
     if (xs.isEmpty()) {
@@ -461,6 +497,45 @@ public class SwitchGuardEmptiesSelector {
       case List<String> last -> {
         requireNonEmpty(xs);
         requireNonEmpty(saved);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The same, but nothing refines `xs` before the switch, so the switch temporary variable holds
+  // `@UnknownNonEmpty`.  That older value must not weaken the guard's fresh postcondition.
+  void sideEffectsOnlyPostconditionAssignmentSelectorUnrefinedLastCase(List<String> xs) {
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when ensureOnly(xs) -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(saved);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The same, but the selector is not an assignment.
+  void sideEffectsOnlyPostconditionUnrefinedLastCase(List<String> xs) {
+    switch (xs) {
+      case List<String> first when ensureOnly(xs) -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // `ensureOnly(xs)` refines the list, and then `clearOnly(xs)` empties it.
+  void sideEffectsOnlyPostconditionThenClearUnrefinedLastCase(List<String> xs) {
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when ensureOnly(xs) || clearOnly(xs) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(saved);
+        // :: error: (argument)
         requireNonEmpty(last);
       }
     }
