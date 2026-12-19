@@ -199,5 +199,16 @@ public class SideEffectsOnlyMethodCallResult {
       h.clearGet();
       local.content.toString();
     }
+
+    static int index;
+
+    // The static field `index` is an `int`, which reaches no mutable object, so clearing whatever
+    // `h.getGlobal()` returns cannot change `values[index]`.
+    void staticPrimitiveIndex(Holder h, @Nullable Box[] values) {
+      if (values[index] != null) {
+        h.clearGlobal();
+        values[index].toString();
+      }
+    }
   }
 }
