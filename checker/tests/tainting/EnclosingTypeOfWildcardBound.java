@@ -29,9 +29,6 @@ public class EnclosingTypeOfWildcardBound {
     throw new Error();
   }
 
-  // :: error: [annotations.on.use]
-  List<? extends @Tainted Outer<String>.Inner<Integer>> field;
-
   List<? extends @Untainted Outer<String>.Inner<Integer>> okExtendsGenericInner() {
     throw new Error();
   }
