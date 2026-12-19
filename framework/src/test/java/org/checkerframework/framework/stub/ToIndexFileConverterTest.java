@@ -3123,6 +3123,62 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A stub member type that merely has the binary name of a classpath member type that a fully
+   * qualified or imported supertype name denotes does not replace that member type, even though the
+   * two have the same simple name. The classpath member type {@code A.B.N} inherits {@code X} from
+   * {@code I}. The stub file declares an unrelated top-level class {@code A$B}, whose member type
+   * {@code N} declares {@code X}. Both {@code N}s have the binary name {@code A$B$N}. {@code X},
+   * written in the body of a stub subclass of {@code A.B.N}, denotes {@code I.X}. As a control,
+   * {@code A$B.N} denotes the stub member type, so {@code X} in the body of its subclass denotes
+   * that member type's {@code X}.
+   */
+  @Test
+  public void testStubMemberTypeWithBinaryNameOfQualifiedClasspathMemberTypeDoesNotReplaceIt()
+      throws Exception {
+    String pkg = "org.checkerframework.framework.stub.qualifiedbinarynamecollision";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "interface I { class X {} }"
+              + " class A { public static class B { public static class N implements I {} } }",
+          "I",
+          "I$X",
+          "A",
+          "A$B",
+          "A$B$N");
+      String pkgPath = pkg.replace('.', '/');
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "public class A$B {",
+              "  public static class N {",
+              "    public static class X {}",
+              "  }",
+              "}",
+              "class C extends " + pkg + ".A.B.N {",
+              "  void m(X x) {}",
+              "}",
+              "package r;",
+              "import " + pkg + ".*;",
+              "class E extends A.B.N {",
+              "  void m(X x) {}",
+              "}",
+              "class G extends A$B.N {",
+              "  void m(X x) {}",
+              "}");
+      for (String className : new String[] {"C", "E"}) {
+        assertNoMethod(jaif, className, "m(L" + pkgPath + "/A$B$N$X;)V");
+        assertMethod(jaif, className, "m(L" + pkgPath + "/I$X;)V");
+      }
+      assertMethod(jaif, "G", "m(L" + pkgPath + "/A$B$N$X;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * Cyclic inheritance, which is illegal, does not make a resolution within a search for an
    * inherited member type depend on the order of the converter's lookups. A search of {@code A} for
    * {@code N} resolves the supertype {@code p.B.M} of {@code A}, and that resolution is cut short

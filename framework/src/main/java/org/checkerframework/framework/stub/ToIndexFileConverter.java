@@ -2929,7 +2929,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // does not.  A name that denotes a type ends with the type's simple name.
     if (stubDecl != null
         && stubDecl.getNameAsString().equals(identifiers[identifiers.length - 1])) {
-      Class<?> clazz = namedClasspathClass(declaration, identifiers);
+      // Without a lexical declaration, the name is found via the package or an import, or it is
+      // fully qualified, so its identifiers cannot be followed from a type in scope.
+      Class<?> clazz =
+          declaration == null
+              ? writtenClasspathClass(typeName, binaryName, stubDecl)
+              : namedClasspathClass(declaration, identifiers);
       if (clazz != null && !isDeclaredLike(stubDecl, clazz)) {
         return clazz;
       }
@@ -2972,6 +2977,82 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       type = classMemberType(enclosingClass, identifiers[i], null);
     }
     return type instanceof Class<?> clazz ? clazz : null;
+  }
+
+  /**
+   * Returns the class on the classpath with the given binary name, if a type name that is written
+   * without a lexical declaration of its first identifier denotes that class rather than the type
+   * declaration of the stub file with the same binary name. Such a name is fully qualified, or is
+   * found via the package or an import, so it is the canonical name of the type that it denotes, or
+   * a suffix of that canonical name that follows a {@code .}. The canonical name of a member type
+   * is that of its enclosing type, {@code .}, and its simple name, so two types with the same
+   * binary name have different canonical names if they are declared differently. For example, the
+   * classpath member type {@code p.A.B.N} and the stub member type {@code N} of a top-level stub
+   * class {@code p.A$B} both have the binary name {@code p.A$B$N}, and {@code p.A.B.N} denotes only
+   * the former.
+   *
+   * <p>A name that is a suffix of neither canonical name, such as one that names an inherited
+   * member type, does not show which type it denotes, so the stub declaration takes precedence for
+   * it.
+   *
+   * @param typeName a type name as written in the stub file, without a lexical declaration of its
+   *     first identifier
+   * @param binaryName the binary name of the type that {@code typeName} denotes
+   * @param stubDecl the type declaration of the stub file whose binary name is {@code binaryName}
+   * @return the class on the classpath whose binary name is {@code binaryName}, if {@code typeName}
+   *     is a suffix of its canonical name but not of that of {@code stubDecl}; otherwise null
+   */
+  private @Nullable Class<?> writtenClasspathClass(
+      String typeName, @BinaryName String binaryName, TypeDeclaration<?> stubDecl) {
+    Class<?> clazz;
+    String canonicalName;
+    try {
+      clazz = loadClass(binaryName);
+      canonicalName = clazz == null ? null : clazz.getCanonicalName();
+    } catch (LinkageError | SecurityException e) {
+      // The class, or a class that declares it, cannot be loaded or read, so the stub declaration
+      // takes precedence.
+      return null;
+    }
+    if (canonicalName == null
+        || !endsWithName(canonicalName, typeName)
+        || endsWithName(stubCanonicalName(stubDecl), typeName)) {
+      return null;
+    }
+    return clazz;
+  }
+
+  /**
+   * Returns true if {@code name} is {@code suffix} or ends with {@code .} followed by {@code
+   * suffix}.
+   *
+   * @param name a type name
+   * @param suffix a type name
+   * @return true if {@code name} is {@code suffix} or ends with {@code .} followed by {@code
+   *     suffix}
+   */
+  private static boolean endsWithName(String name, String suffix) {
+    return name.equals(suffix) || name.endsWith("." + suffix);
+  }
+
+  /**
+   * Returns the canonical name of a type declaration of the stub file: the fully qualified name of a
+   * top-level type, or the canonical name of the enclosing type of a member type followed by {@code
+   * .} and the member type's simple name. For example, if the stub file declares, in package {@code
+   * p}, a top-level class {@code A$B} containing a nested class {@code N}, then this method maps the
+   * declaration of {@code N} to {@code "p.A$B.N"}.
+   *
+   * @param declaration a type declaration in the stub file
+   * @return the canonical name of {@code declaration}
+   */
+  private String stubCanonicalName(TypeDeclaration<?> declaration) {
+    TypeDeclaration<?> enclosing = enclosingTypeDeclaration(declaration);
+    if (enclosing != null) {
+      return stubCanonicalName(enclosing) + "." + declaration.getNameAsString();
+    }
+    String pkg = stubPackage(declaration);
+    String name = declaration.getNameAsString();
+    return pkg.isEmpty() ? name : pkg + "." + name;
   }
 
   /**
