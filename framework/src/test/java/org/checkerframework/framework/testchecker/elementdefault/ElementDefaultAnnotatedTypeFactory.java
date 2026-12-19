@@ -38,10 +38,10 @@ import org.checkerframework.javacutil.TreeUtils;
  *       TypeUseLocation#OTHERWISE}.
  * </ul>
  *
- * <p>The test files then check that such a default composes with the {@code @DefaultQualifier}
- * annotations on the same element and on the element's enclosing scopes, rather than suppressing
- * them, and that it takes precedence over a {@code @DefaultQualifier} annotation on the same
- * element or on an enclosing element, but not over one on a nested element nor, for an {@link
+ * <p>The test files then check that the {@code @DefaultQualifier} annotations on the same element
+ * and on the element's enclosing scopes still apply wherever such a default does not, and that such
+ * a default takes precedence over a {@code @DefaultQualifier} annotation on the same element or on
+ * an enclosing element, but not over one on a nested element nor, for an {@link
  * TypeUseLocation#OTHERWISE} default, over one for a more concrete location.
  */
 public class ElementDefaultAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
