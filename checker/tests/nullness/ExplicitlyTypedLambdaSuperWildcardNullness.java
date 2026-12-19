@@ -8,10 +8,7 @@
 // bound is a subtype of the corresponding part of the lambda's parameter types, then that part
 // supplies the ground type argument, qualifiers included, restricted to the bound of the type
 // parameter.  For example, for `Consumer<? super String> c = (@Nullable Object x) -> {}`, the
-// ground type argument is `@Nullable Object`.  An exception is when the type variable occurs in
-// the functional method's return type at an invariant or contravariant position, and the lambda's
-// parameters accept the lower bound:  then the ground type argument is the lower bound.  See
-// `returnTypeNotCovariant`.
+// ground type argument is `@Nullable Object`.
 //
 // The ground type argument falls back to the lower bound or to javac's type argument in two
 // situations, with different consequences:
@@ -89,6 +86,7 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     UnaryOperator<? super @Nullable String> u1 = (@Nullable Object x) -> x;
     // :: error: [lambda.param]
     UnaryOperator<? super @Nullable String> u2 = (Object x) -> x;
+    UnaryOperator<? super String> u3 = (@Nullable Object x) -> x;
   }
 
   // The lower bound is a type variable whose upper bound is nullable, so the target permits null.
@@ -255,9 +253,8 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     Pair<? super View<? super View<? super String[]>>> p2 =
         (View<? super View<? super @Nullable String[]>> a,
             View<? super View<? super String[]>> b) -> {};
-    // The least upper bound of the two `View<...>[][]` super bounds combines the innermost
-    // component types, `View<? super String[]>` and `View<? super @Nullable String[]>`, by the
-    // greatest lower bound of their super bounds, `String[]`.
+    // The innermost `super` bounds differ only in their array component types, so this fails if
+    // the least upper bound of array types does not combine their component types.
     Pair<? super View<? super View<? super String[]>[][]>> p3 =
         (View<? super View<? super String[]>[][]> a,
             View<? super View<? super @Nullable String[]>[][]> b) -> {};
@@ -486,37 +483,28 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     return (@Nullable CovView<@Nullable String> x) -> result;
   }
 
-  // The type variable occurs in the functional method's return type at an invariant or
-  // contravariant position.  If the lambda's parameters accept the lower bound, then the ground
-  // type argument is the lower bound, `String`, rather than the type of the lambda's parameter,
-  // `@Nullable String`.  The lower bound is more permissive for a result at a contravariant
-  // position.  At an invariant position, neither is more permissive than the other.
+  // The type variable occurs at an invariant position in the functional method's return type.  The
+  // ground type argument is the lambda parameter's type, `@Nullable String`, even though the lower
+  // bound, `String`, is also accepted by the lambda's parameter and would accept the lambda's
+  // result.
 
-  interface ListFactory<T extends @Nullable Object> {
-    List<T> make(T x);
+  interface Factory<T extends @Nullable Object> {
+    InvariantBox<T> make(T x);
   }
 
-  interface SinkFactory<T extends @Nullable Object> {
-    List<? super T> make(T x);
-  }
+  interface InvariantBox<E extends @Nullable Object> {}
 
-  interface ListOp<T extends @Nullable Object> {
-    List<T> apply(List<T> xs);
-  }
-
-  void returnTypeNotCovariant(List<String> strings, List<@Nullable String> nullableStrings) {
-    ListFactory<? super String> f1 = (@Nullable String x) -> strings;
-    // TODO: false positive.  The lambda is a valid `ListFactory<@Nullable String>`, but the ground
-    // type argument is `String`.  Choosing it would require examining the lambda's body.
+  Factory<? super String> invariantReturn(InvariantBox<String> result) {
+    // TODO: false positive.  Grounding does not consider the lambda's result, so it cannot tell
+    // that the lower bound would also be a valid ground type argument.  Preferring the lower bound
+    // whenever the lambda's parameter accepts it would instead reject lambdas such as
+    // `(@Nullable Object x) -> x` whose target is `UnaryOperator<? super String>`.
     // :: error: [return]
-    ListFactory<? super String> f2 = (@Nullable String x) -> nullableStrings;
-    SinkFactory<? super String> s1 = (@Nullable String x) -> strings;
-    SinkFactory<? super String> s2 = (@Nullable String x) -> nullableStrings;
-    // The lambda's parameter does not accept the lower bound, so the ground type argument is the
-    // type argument of the lambda parameter's type, `@Nullable String`.
-    ListOp<? super String> o1 = (List<@Nullable String> xs) -> xs;
-    // :: error: [return]
-    ListOp<? super String> o2 = (List<@Nullable String> xs) -> strings;
+    return (@Nullable String x) -> result;
+  }
+
+  Factory<? super String> invariantReturnNullable(InvariantBox<@Nullable String> result) {
+    return (@Nullable String x) -> result;
   }
 
   static <F, T> Iterable<T> transform(

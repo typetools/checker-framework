@@ -5417,6 +5417,25 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * lowerBound} in that hierarchy as its primary qualifier if it is a declared or array type, whose
    * nested qualifiers the parts constrain, and otherwise the result is null.
    *
+   * <p>TODO: Two refinements would make fewer lambdas incompatible with their ground target type:
+   *
+   * <ul>
+   *   <li>The least upper bound of the parts at contravariant positions could include {@code
+   *       lowerBound}, which is also a lower bound of the ground type argument. For example, for
+   *       target {@code Sink<? super Duo<@Nullable String, String>>}, where {@code Sink<T>}
+   *       declares {@code void take(List<? super T> xs)} and {@code Duo} is covariant in both type
+   *       arguments, the lambda parameter type {@code List<? super Duo<String, @Nullable String>>}
+   *       leads to the ground type argument {@code Duo<String, @Nullable String>}, which is not a
+   *       supertype of {@code lowerBound}; then the lower bound is used, which the lambda parameter
+   *       does not accept. {@code Duo<@Nullable String, @Nullable String>} satisfies both
+   *       constraints.
+   *   <li>An occurrence of {@code typeVariable} whose primary qualifier is in some hierarchies but
+   *       not others, such as {@code @Initialized T} under the Nullness Checker, fixes the primary
+   *       qualifier of the ground type argument only in the hierarchies that it is annotated in.
+   *       But this method treats it as fixing every hierarchy, so the part does not constrain the
+   *       primary qualifier in the other hierarchies either.
+   * </ul>
+   *
    * <p>{@link #makeGroundTargetType} calls this method once for each type variable, so the caller
    * computes {@code functionalParamTypes} and {@code lambdaParamTypes} once and passes them to
    * every call.
@@ -5499,10 +5518,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * positions and of {@code lowerBound}.
    *
    * <p>A part at a contravariant position requires the ground type argument to be a supertype of
-   * the part, and the target requires it to be a supertype of {@code lowerBound}, so the least upper
-   * bound satisfies both. If {@code lowerBound} is already a supertype of every such part, the
-   * result is {@code lowerBound}. The caller checks the result against the declared bound of the
-   * type parameter.
+   * the part, and the target requires it to be a supertype of {@code lowerBound}, so the least
+   * upper bound satisfies both. If {@code lowerBound} is already a supertype of every such part,
+   * the result is {@code lowerBound}. The caller checks the result against the declared bound of
+   * the type parameter.
    *
    * @param parts the parts to combine; not side-effected
    * @param lowerBound the lower bound of the wildcard type argument for the type variable; not
@@ -5780,9 +5799,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @param parts the parts to which this method adds each part of {@code instance} that corresponds
    *     to an occurrence of {@code typeVariable} in {@code type}
    * @param primaryParts a map from each top qualifier to the parts to which this method adds each
-   *     part of {@code instance} that corresponds to an occurrence of {@code typeVariable} in {@code
-   *     type} that has no primary qualifier in that top qualifier's hierarchy, and so constrains the
-   *     primary qualifier of the ground type argument in that hierarchy
+   *     part of {@code instance} that corresponds to an occurrence of {@code typeVariable} in
+   *     {@code type} that has no primary qualifier in that top qualifier's hierarchy, and so
+   *     constrains the primary qualifier of the ground type argument in that hierarchy
    */
   private void addPartsAtTypeVariable(
       AnnotatedTypeMirror type,
