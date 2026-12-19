@@ -105,7 +105,7 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
         // For a varargs call whose trailing arguments are passed individually, each of those
         // arguments corresponds to the component type of the varargs parameter.
         List<AnnotatedTypeMirror> paramTypes =
-            AnnotatedTypes.adaptParameters(atypeFactory, annotatedType, args, tree);
+            AnnotatedTypes.adaptParameters(annotatedType, args, tree);
         assert args.size() == paramTypes.size()
             : "Number of arguments in"
                 + " the method call "
