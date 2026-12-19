@@ -376,11 +376,9 @@ public class Issue8170 {
   void inheritedInnerEnclosingType(
       Parent<@Nullable String>.Inner nullableInner, Parent<@NonNull String>.Inner nonNullInner) {
     Container.Child<@Nullable String>.Inner ok = nullableInner;
-    // The Checker Framework does not compare the type arguments of enclosing types, so it accepts
-    // this assignment.
+    // :: error: [assignment]
     Container.Child<@Nullable String>.Inner bad = nonNullInner;
-    // The Checker Framework does not compare the type arguments of enclosing types, so it accepts
-    // this assignment.
+    // :: error: [assignment]
     Container.Child<@NonNull String>.Inner bad2 = nullableInner;
   }
 
@@ -395,8 +393,7 @@ public class Issue8170 {
   void inheritedGenericInnerEnclosingType(
       GenericParent<@Nullable String>.GenericInner<String> nullableInner) {
     GenericChild<@Nullable String>.GenericInner<String> ok = nullableInner;
-    // The Checker Framework does not compare the type arguments of enclosing types, so it accepts
-    // this assignment.
+    // :: error: [assignment]
     GenericChild<@NonNull String>.GenericInner<String> bad = nullableInner;
   }
 
