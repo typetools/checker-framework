@@ -1,6 +1,8 @@
 package org.checkerframework.common.accumulation;
 
+import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.framework.flow.CFAbstractAnalysis;
 import org.checkerframework.framework.flow.CFAbstractStore;
@@ -57,7 +59,7 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
       if (oldValue != null) {
         for (AnnotationMirror oldAnno : oldValue.getAnnotations()) {
           if (atypeFactory.isPredicate(oldAnno)) {
-            replaceWithAccumulation(expr, oldAnno, newAnno, permitNondeterministic);
+            replaceWithAccumulation(expr, oldValue, oldAnno, newAnno, permitNondeterministic);
             return;
           }
         }
@@ -73,6 +75,7 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
         if (declaredAnno != null && atypeFactory.isPredicate(declaredAnno)) {
           replaceWithAccumulation(
               expr,
+              null,
               atypeFactory.forgetNegativeFacts(declaredAnno),
               newAnno,
               permitNondeterministic);
@@ -85,27 +88,31 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
 
   /**
    * Replaces the value of {@code expr} by the result of accumulating the values in {@code
-   * accumulatorAnno} into {@code predicateAnno}.
+   * accumulatorAnno} into {@code predicateAnno}. The new value retains the set of accumulated values
+   * of {@code oldValue}, if any (see {@link AccumulationValue#getAccumulatedValues()}), which can
+   * contain values that a predicate cannot express.
    *
    * @param expr an expression
+   * @param oldValue the store's value for {@code expr} before the accumulation, or null
    * @param predicateAnno a predicate that describes {@code expr} before the accumulation
    * @param accumulatorAnno an accumulator annotation whose values are accumulated
    * @param permitNondeterministic whether nondeterministic expressions may be inserted
    */
   private void replaceWithAccumulation(
       JavaExpression expr,
+      @Nullable AccumulationValue oldValue,
       AnnotationMirror predicateAnno,
       AnnotationMirror accumulatorAnno,
       boolean permitNondeterministic) {
     AccumulationAnnotatedTypeFactory atypeFactory =
         (AccumulationAnnotatedTypeFactory) analysis.getTypeFactory();
-    AnnotationMirror resultAnno =
-        atypeFactory.accumulateIntoPredicate(
-            predicateAnno, atypeFactory.getAccumulatedValues(accumulatorAnno));
+    List<String> accumulated = atypeFactory.getAccumulatedValues(accumulatorAnno);
+    AnnotationMirror resultAnno = atypeFactory.accumulateIntoPredicate(predicateAnno, accumulated);
+    AccumulationValue resultValue =
+        analysis
+            .createSingleAnnotationValue(resultAnno, expr.getType())
+            .retainingAccumulatedValuesOf(oldValue, accumulated);
     clearValue(expr);
-    insertValue(
-        expr,
-        analysis.createSingleAnnotationValue(resultAnno, expr.getType()),
-        permitNondeterministic);
+    insertValue(expr, resultValue, permitNondeterministic);
   }
 }

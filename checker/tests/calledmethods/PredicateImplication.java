@@ -1044,8 +1044,8 @@ public class PredicateImplication {
     // The store's estimate for choose() comes from the postcondition of m(), which describes the
     // object that the first invocation of choose() returns.  The second invocation might return a
     // different object, on which m() has not been called.
-    choose().m();
+    NondeterministicReq.choose().m();
     // :: error: argument
-    requiresM(choose());
+    requiresM(NondeterministicReq.choose());
   }
 }

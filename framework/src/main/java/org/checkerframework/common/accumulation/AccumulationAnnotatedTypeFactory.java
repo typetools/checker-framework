@@ -1118,15 +1118,33 @@ public abstract class AccumulationAnnotatedTypeFactory
       // rather than being interpreted as predicate syntax, which would claim that a or b has been
       // accumulated.  Omitting it yields a weaker result, which is sound.
       if (isPredicate(a1) || isPredicate(a2)) {
+        // Check for an operand that is top before the conversion, which can convert a non-empty
+        // accumulator to a top predicate.  Otherwise, the result would depend on the order of the
+        // operands:  the glb of the predicate "true" and an accumulator whose element is "a || b"
+        // would be the predicate "true" in one order.
+        if (isTop(a1)) {
+          return a2;
+        } else if (isTop(a2)) {
+          return a1;
+        }
         String a1Pred = convertToPredicateForLub(a1);
         String a2Pred = convertToPredicateForLub(a2);
         if (isTopPredicate(a1Pred) || isBottomPredicate(a2Pred)) {
           return a2;
         } else if (isTopPredicate(a2Pred) || isBottomPredicate(a1Pred)) {
           return a1;
-        } else {
-          return createPredicateAnnotation("(" + a1Pred + ") && (" + a2Pred + ")");
         }
+        if (isPredicate(a1) && isPredicate(a2)) {
+          // Returning the stronger predicate, rather than their conjunction, keeps the predicate
+          // small.  For example, repeated equality tests between two variables whose predicates
+          // are equivalent would otherwise double the size of the predicate each time.
+          if (isSubtypeQualifiers(a1, a2)) {
+            return a1;
+          } else if (isSubtypeQualifiers(a2, a1)) {
+            return a2;
+          }
+        }
+        return createPredicateAnnotation("(" + a1Pred + ") && (" + a2Pred + ")");
       }
 
       List<String> a1Val = getAccumulatedValues(a1);
@@ -1207,6 +1225,22 @@ public abstract class AccumulationAnnotatedTypeFactory
       }
       a1Val.retainAll(a2Val); // intersection
       return createAccumulatorAnnotation(a1Val);
+    }
+
+    /**
+     * Returns true if {@code anno} is top: a predicate such as {@code "true"} that {@link
+     * #isTopPredicate} recognizes, or an accumulator with no values. Unlike checking the result of
+     * {@link #convertToPredicateForLub}, this returns false for a non-empty accumulator whose
+     * values cannot be represented as names.
+     *
+     * @param anno an annotation that is not polymorphic
+     * @return true if {@code anno} is top
+     */
+    private boolean isTop(AnnotationMirror anno) {
+      if (isPredicate(anno)) {
+        return isTopPredicate(getPredicateValue(anno));
+      }
+      return isAccumulatorAnnotation(anno) && getAccumulatedValues(anno).isEmpty();
     }
 
     /**

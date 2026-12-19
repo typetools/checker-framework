@@ -2282,17 +2282,7 @@ public class MustCallConsistencyAnalyzer {
     AccumulationValue cmValue = cmStoreBefore == null ? null : cmStoreBefore.getValue(lhs);
     AnnotationMirror cmAnno = null;
     if (cmValue != null) { // When store contains the lhs
-      Set<String> accumulatedValues = cmValue.getAccumulatedValues();
-      if (accumulatedValues != null) { // type variable or wildcard type
-        cmAnno = cmAtf.createCalledMethods(accumulatedValues.toArray(new String[0]));
-      } else {
-        for (AnnotationMirror anno : cmValue.getAnnotations()) {
-          if (AnnotationUtils.areSameByName(
-              anno, "org.checkerframework.checker.calledmethods.qual.CalledMethods")) {
-            cmAnno = anno;
-          }
-        }
-      }
+      cmAnno = calledMethodsAnnotationOf(cmValue);
     }
     if (cmAnno == null) {
       cmAnno = cmAtf.top;
@@ -3219,19 +3209,11 @@ public class MustCallConsistencyAnalyzer {
       AnnotationMirror cmAnno = null;
 
       if (cmValue != null) { // When store contains the lhs
-        Set<String> accumulatedValues = cmValue.getAccumulatedValues();
         if (cmValue.getAnnotations().contains(cmAtf.bottom)) {
           // A bottom value may also have accumulated values; they are irrelevant.
           cmAnno = cmAtf.bottom;
-        } else if (accumulatedValues != null) { // type variable or wildcard type
-          cmAnno = cmAtf.createCalledMethods(accumulatedValues.toArray(new String[0]));
         } else {
-          for (AnnotationMirror anno : cmValue.getAnnotations()) {
-            if (AnnotationUtils.areSameByName(
-                anno, "org.checkerframework.checker.calledmethods.qual.CalledMethods")) {
-              cmAnno = anno;
-            }
-          }
+          cmAnno = calledMethodsAnnotationOf(cmValue);
         }
       }
       if (cmAnno == null) {
@@ -3288,6 +3270,39 @@ public class MustCallConsistencyAnalyzer {
 
   /** The count keys of an Obligation that -AcountMustCall does not count. */
   private static final ImmutableSet<Object> NOT_COUNTED = ImmutableSet.of(CountMarker.UNCOUNTED);
+
+  /**
+   * Returns the annotation in the Called Methods hierarchy that a store's value represents, for use
+   * with {@link #calledMethodsSatisfyMustCall}. If the value has a set of accumulated values (see
+   * {@link AccumulationValue#getAccumulatedValues()}), the result accounts for the set. A {@code
+   * CalledMethodsPredicate} annotation, which the store holds after a method is called on a value
+   * whose type is a predicate, is used as is, so that the result does not claim that other methods
+   * have not been called.
+   *
+   * @param cmValue a value from a Called Methods store
+   * @return the annotation that {@code cmValue} represents, or null if it has none
+   */
+  private @Nullable AnnotationMirror calledMethodsAnnotationOf(AccumulationValue cmValue) {
+    AnnotationMirror accumulatorAnno = null;
+    AnnotationMirror predicateAnno = null;
+    for (AnnotationMirror anno : cmValue.getAnnotations()) {
+      if (AnnotationUtils.areSameByName(
+          anno, "org.checkerframework.checker.calledmethods.qual.CalledMethods")) {
+        accumulatorAnno = anno;
+      } else if (AnnotationUtils.areSameByName(
+          anno, "org.checkerframework.checker.calledmethods.qual.CalledMethodsPredicate")) {
+        predicateAnno = anno;
+      }
+    }
+    Set<String> accumulatedValues = cmValue.getAccumulatedValues();
+    if (accumulatedValues != null) { // type variable or wildcard type, or a combination
+      if (predicateAnno != null) {
+        return cmAtf.accumulateIntoPredicate(predicateAnno, accumulatedValues);
+      }
+      return cmAtf.createCalledMethods(accumulatedValues.toArray(new String[0]));
+    }
+    return accumulatorAnno != null ? accumulatorAnno : predicateAnno;
+  }
 
   /**
    * Do the called methods represented by the {@link CalledMethods} type {@code cmAnno} include all
