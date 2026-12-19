@@ -2911,7 +2911,9 @@ public class ToIndexFileConverterTest {
    * classpath, so the member types that {@code N} declares or inherits are unknown. The unrelated
    * top-level annotation interface {@code C$N$X}, whose {@code @Target} is {@code TYPE_USE}, has
    * the binary name of a member type {@code X} of {@code N}. The converter records {@code @N.X} and
-   * {@code @C.N.X} as declaration annotations.
+   * {@code @C.N.X} as declaration annotations. The guess does not affect a later reference to the
+   * top-level annotation interface, {@code @C$N$X}, which the converter records as a type
+   * annotation.
    */
   @Test
   public void testGuessedMemberOfUnloadableMemberTypeHasUnknownTargets() throws Exception {
@@ -2933,6 +2935,7 @@ public class ToIndexFileConverterTest {
               "class C {",
               "  void m(@N.X String s) {}",
               "  void n(@C.N.X String s) {}",
+              "  void o(@C$N$X String s) {}",
               "}");
       AClass clazz = scene.classes.get(pkg + ".C");
       AField mParam = clazz.methods.get("m(Ljava/lang/String;)V").parameters.get(0);
@@ -2941,6 +2944,9 @@ public class ToIndexFileConverterTest {
       AField nParam = clazz.methods.get("n(Ljava/lang/String;)V").parameters.get(0);
       Assert.assertNotNull("@C.N.X was not recorded on the parameter", nParam.lookup("C.N.X"));
       Assert.assertNull("@C.N.X was recorded on the type", nParam.type.lookup("C.N.X"));
+      AField oParam = clazz.methods.get("o(Ljava/lang/String;)V").parameters.get(0);
+      Assert.assertNotNull("@C$N$X was not recorded on the type", oParam.type.lookup("C$N$X"));
+      Assert.assertNull("@C$N$X was recorded on the parameter", oParam.lookup("C$N$X"));
     } finally {
       deleteRecursively(packageDir);
     }
@@ -3061,6 +3067,52 @@ public class ToIndexFileConverterTest {
       String pkgPath = pkg.replace('.', '/');
       assertNoMethod(jaif, "C", "m(L" + pkgPath + "/I$Target;)V");
       assertMethod(jaif, "C", "m(LTarget;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * As in {@link #testInheritedMemberTypeSearchStopsAtUnloadableImportedSupertype}, but the stub
+   * file also declares {@code Owner}, without its member type {@code N}. The import on demand finds
+   * the stub declaration of {@code Owner}, and the classpath class {@code Owner} declares {@code
+   * N}, which cannot be loaded. The resolution of {@code Owner.N} yields its binary name, but the
+   * converter must still treat that supertype as undetermined, not as absent, so it must not
+   * resolve {@code Target}, written in the body of {@code C}, to {@code I.Target}. In the body of
+   * {@code D}, which has no supertypes in the stub file, the descriptor of a method whose parameter
+   * type is {@code Owner.N} uses the binary name.
+   */
+  @Test
+  public void testInheritedMemberTypeSearchStopsAtUnloadableMemberOfImportedStubType()
+      throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadablememberofimportedstub";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} class Owner { public static class N extends Missing {} }",
+          "Owner",
+          "Owner$N");
+      String jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".*;",
+              "class C extends Owner.N implements I {",
+              "  void m(Target x) {}",
+              "}",
+              "class D {",
+              "  void n(Owner.N x) {}",
+              "}",
+              "interface I {",
+              "  class Target {}",
+              "}",
+              "package " + pkg + ";",
+              "public class Owner {}");
+      String pkgPath = pkg.replace('.', '/');
+      assertNoMethod(jaif, "C", "m(Lq/I$Target;)V");
+      assertMethod(jaif, "C", "m(LTarget;)V");
+      assertMethod(jaif, "D", "n(L" + pkgPath + "/Owner$N;)V");
     } finally {
       deleteRecursively(packageDir);
     }
