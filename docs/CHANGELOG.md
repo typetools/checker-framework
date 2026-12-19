@@ -48,7 +48,14 @@ expression for its target denotes, as `h = other` does in
 
 To refine an operand of a comparison, an override of
 `CFAbstractTransfer.strengthenAnnotationOfEqualTo` should call the new method
-`CFAbstractTransfer.insertValueForNodesWithValueOf`.
+`CFAbstractTransfer.insertValueForNodesWithValueOf`, rather than inserting a
+value for each node that `nodesWithValueOf()` returns.  For
+`this.mono == sideEffectingCall()`, `nodesWithValueOf()` omits a field that the
+call might write, but `insertValueForNodesWithValueOf` also inserts the value
+that the store keeps for such a field across the call, such as a refinement to
+the target of a monotonic qualifier.  An override that selects its own nodes
+should still call `insertValueForNodesWithValueOf` for the operand, or it loses
+that refinement.
 
 New method `CFAbstractTransfer.mayChangeBeforeComparisonCompletes()` returns a
 test for whether an expression that an operand's type depends on might change

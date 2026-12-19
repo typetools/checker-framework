@@ -38,6 +38,26 @@ public class FloatingPointComparisonLowerBound {
     }
   }
 
+  // The else branch of a floating-point comparison does not imply the inverse comparison:  d might
+  // be NaN, and `(int) Double.NaN` is 0.
+  void elseOfLimitGreaterThanDouble(double d, @Positive int limit) {
+    if (limit > d) {
+      return;
+    } else {
+      // :: error: (assignment)
+      @Positive int pos = (int) d;
+    }
+  }
+
+  void elseOfLimitGreaterThanOrEqualToDouble(double d, @NonNegative int limit) {
+    if (limit >= d) {
+      return;
+    } else {
+      // :: error: (assignment)
+      @Positive int pos = (int) d;
+    }
+  }
+
   void intGreaterThanNonNegative(int i, @NonNegative int limit) {
     if (i > limit) {
       @Positive int pos = i;
