@@ -729,12 +729,22 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       // A `new` expression has no `JavaExpression` representation, but the object it creates is
       // one that no caller can refer to, which is what a null receiver denotes.
-      checkImplicitCallDispatching(
-          node,
-          iteratorMethod,
-          isNewObjectTree(iterableExpr) ? null : expressionFromTree(iterableExpr),
+      @Nullable TypeMirror callerClass = callerClass();
+      boolean receiverIsCallersOwn =
           JavaExpression.isCallersOwnThisOrSuper(
-              iterableExpr, callerClass(), checker.getTypeUtils()));
+              iterableExpr, callerClass, checker.getTypeUtils());
+      JavaExpression receiver;
+      if (receiverIsCallersOwn && callerClass != null) {
+        // The expression might be a cast such as `(Iterable<T>) this`, which `expressionFromTree`
+        // converts to an unknown value.  It denotes the caller's `this`.  The method is still
+        // resolved from the type of `iterableExpr`, so the cast still controls method lookup.
+        receiver = new ThisReference(callerClass);
+      } else if (isNewObjectTree(iterableExpr)) {
+        receiver = null;
+      } else {
+        receiver = expressionFromTree(iterableExpr);
+      }
+      checkImplicitCallDispatching(node, iteratorMethod, receiver, receiverIsCallersOwn);
       // The receiver of `hasNext()` and `next()` is the iterator.  Only the compiler-generated
       // variable `i` refers to the iterator, and `iterator()` is assumed to return a new object, so
       // no caller can observe a modification of the iterator itself, such as advancing it.  A null

@@ -12,6 +12,7 @@ import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.PrimitiveTypeTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.util.SimpleTreeVisitor;
 import com.sun.source.util.TreePath;
@@ -895,6 +896,25 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
       arrayType = TypesUtils.createArrayType(arrayType, env.getTypeUtils());
     }
     return new ArrayCreation(arrayType, dimensions, initializers);
+  }
+
+  // Converts a cast of the literal `null` to a reference type into the literal `null` of that type,
+  // which `ValueLiteral.toString()` prints as such a cast.  Keeping the cast type distinguishes,
+  // for example, `lookup((Object) null)` from `lookup((String) null)`.  There is no
+  // `JavaExpression` for any other cast, so this method throws an exception for it.
+  @Override
+  public JavaExpression visitTypeCast(TypeCastTree exprTree, Void unused) {
+    JavaExpression operand = exprTree.getExpression().accept(this, null);
+    if (operand instanceof ValueLiteral literal && literal.getValue() == null) {
+      JavaExpression castType = exprTree.getType().accept(this, null);
+      if (castType instanceof ClassName className
+          && !className.getType().getKind().isPrimitive()
+          && className.getType().getKind() != TypeKind.VOID) {
+        // The cast to Object selects the `ValueLiteral(TypeMirror, Object)` constructor.
+        return new ValueLiteral(className.getType(), (Object) null);
+      }
+    }
+    return defaultAction(exprTree, unused);
   }
 
   @Override

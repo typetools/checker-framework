@@ -77,6 +77,25 @@ public class EnclosingIterable {
     }
   }
 
+  // A loop over the caller's own `this`, with or without a cast, side-effects only `this`.
+  static class SelfIterable implements Iterable<Object> {
+    @Override
+    @SideEffectsOnly("this")
+    public Iterator<Object> iterator() {
+      return new EmptyIterator();
+    }
+
+    @SideEffectsOnly("this")
+    void loop() {
+      for (Object o : this) {}
+    }
+
+    @SideEffectsOnly("this")
+    void loopCast() {
+      for (Object o : (Iterable<Object>) this) {}
+    }
+  }
+
   static class EmptyIterator implements Iterator<Object> {
     @SideEffectFree
     EmptyIterator() {}

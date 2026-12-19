@@ -299,6 +299,57 @@ public class SideEffectsOnlySuper {
     }
   }
 
+  static class FinalPickBase {
+    @Pure
+    final Box pick(Box b) {
+      return b;
+    }
+  }
+
+  static class FinalPickSub extends FinalPickBase {
+    // `pick` is final, so `super.pick(#1)` is `this.pick(#1)`, which is the argument.
+    @SideEffectsOnly("super.pick(#1)")
+    void clearSuperPick(Box b) {
+      super.pick(b).content = null;
+    }
+  }
+
+  static class FinalPickCaller {
+    // The callee side-effects `s.pick(b)`, which might be `b`.
+    void clearsArgumentViaFinalSuperPick(FinalPickSub s, Box b) {
+      b.content = new Object();
+      s.clearSuperPick(b);
+      // :: error: (dereference.of.nullable)
+      b.content.toString();
+    }
+  }
+
+  static class IndexBase {
+    @Pure
+    int index() {
+      return 0;
+    }
+  }
+
+  static class IndexSub extends IndexBase {
+    Box[] boxes = {new Box()};
+
+    // `super.index()` is 0.
+    @SideEffectsOnly("this.boxes[super.index()]")
+    void clearIndexed() {
+      boxes[super.index()].content = null;
+    }
+
+    // The callee's `this.boxes[super.index()]` might be `boxes[0]`, though the two expressions
+    // differ.
+    void refinesElementClearedByIndexedSuper() {
+      boxes[0].content = new Object();
+      clearIndexed();
+      // :: error: (dereference.of.nullable)
+      boxes[0].content.toString();
+    }
+  }
+
   static class PickCaller {
     // The callee side-effects `b`, so over-approximating its effect by the receiver `s` would be
     // unsound.
