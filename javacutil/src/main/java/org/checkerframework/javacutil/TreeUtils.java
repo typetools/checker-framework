@@ -69,6 +69,7 @@ import com.sun.tools.javac.tree.TreeInfo;
 import com.sun.tools.javac.tree.TreeMaker;
 import com.sun.tools.javac.util.Context;
 import com.sun.tools.javac.util.Position;
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -140,6 +141,13 @@ public final class TreeUtils {
    */
   private static final @Nullable Method TREEMAKER_SELECT;
 
+  /**
+   * The field {@code JCVariableDecl.startPos}, or null if javac has no such field. On JDK 25 and
+   * earlier, javac sets that field to a value other than {@link Position#NOPOS} exactly for a
+   * variable that is declared using {@code var}. JDK 26 and later have no such field.
+   */
+  private static final @Nullable Field JCVARIABLEDECL_STARTPOS = getJCVariableDeclStartPosField();
+
   /** Tree kinds that represent a binary comparison. */
   private static final Set<Tree.Kind> BINARY_COMPARISON_TREE_KINDS =
       EnumSet.of(
@@ -157,6 +165,19 @@ public final class TreeUtils {
       Error err = new AssertionError("Unexpected error in TreeUtils static initializer");
       err.initCause(e);
       throw err;
+    }
+  }
+
+  /**
+   * Returns the field {@code JCVariableDecl.startPos}, or null if javac has no such field.
+   *
+   * @return the field {@code JCVariableDecl.startPos}, or null if javac has no such field
+   */
+  private static @Nullable Field getJCVariableDeclStartPosField() {
+    try {
+      return JCVariableDecl.class.getField("startPos");
+    } catch (NoSuchFieldException e) {
+      return null;
     }
   }
 
@@ -2469,18 +2490,58 @@ public final class TreeUtils {
   }
 
   /**
-   * Returns true if the {@code variableTree} is declared using the {@code var} Java keyword.
+   * Returns true if {@code variableTree} is declared using the {@code var} Java keyword, and on
+   * some JDK versions if {@code variableTree} is a formal parameter of an implicitly typed lambda.
    *
-   * @param variableTree the variableTree to check
-   * @return true if the variableTree is declared using the {@code var} Java keyword
+   * <p>For a formal parameter of an implicitly typed lambda, such as {@code x} in {@code x ->
+   * x.toString()}, the result depends on the JDK version, because different versions of javac
+   * represent the type of such a parameter differently. Before javac attributes the lambda, the
+   * result is true. After javac attributes the lambda, the result is true on JDK 21 and JDK 27, but
+   * false on JDK 25 and JDK 26. To determine on every JDK version whether a variable's type is
+   * written in source code, use {@link #isVariableTypeInferred(TreePath)}.
+   *
+   * @param variableTree a variable declaration
+   * @return true if {@code variableTree} is declared using the {@code var} Java keyword; for a
+   *     formal parameter of an implicitly typed lambda, a result that depends on the JDK version
    */
   public static boolean isVariableTreeDeclaredUsingVar(VariableTree variableTree) {
     JCVariableDecl variableDecl = (JCVariableDecl) variableTree;
     if (variableDecl.declaredUsingVar()) {
       return true;
     }
+    // On JDK 25 and earlier, `declaredUsingVar()` returns false for a binding variable that a
+    // record pattern declares using `var`, such as `v` in `o instanceof R(var v)`. On those JDK
+    // versions, javac sets `startPos` for every variable that is declared using `var`.
+    if (JCVARIABLEDECL_STARTPOS != null) {
+      try {
+        if (JCVARIABLEDECL_STARTPOS.getInt(variableDecl) != Position.NOPOS) {
+          return true;
+        }
+      } catch (IllegalAccessException e) {
+        throw new BugInCF(e);
+      }
+    }
     JCExpression type = variableDecl.vartype;
-    return type != null && type.pos == Position.NOPOS;
+    return type == null || type.pos == Position.NOPOS;
+  }
+
+  /**
+   * Returns true if the type of the given variable is not written in source code. That is, the
+   * variable is declared using {@code var} or is a formal parameter of an implicitly typed lambda,
+   * such as {@code x} in {@code x -> x.toString()}.
+   *
+   * @param path a path whose leaf is a variable declaration
+   * @return true if the type of the variable that the leaf of {@code path} declares is not written
+   *     in source code
+   */
+  public static boolean isVariableTypeInferred(TreePath path) {
+    if (isVariableTreeDeclaredUsingVar((VariableTree) path.getLeaf())) {
+      return true;
+    }
+    // On JDK 25 and JDK 26, isVariableTreeDeclaredUsingVar returns false for a formal parameter of
+    // an implicitly typed lambda.
+    TreePath parentPath = path.getParentPath();
+    return parentPath != null && isImplicitlyTypedLambda(parentPath.getLeaf());
   }
 
   /**
