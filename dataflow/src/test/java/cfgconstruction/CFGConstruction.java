@@ -135,12 +135,15 @@ public class CFGConstruction {
     }
     // Each key is a method name, and each value is the expected label of the checked exceptional
     // edges of close() in that method.  In closeOfSameTypeVariable, both inherited declarations of
-    // close() throw the type variable E, whose bound is IOException.
+    // close() throw the type variable E, whose bound is IOException.  In
+    // closeOfTypeVariableAndRawGeneric, javac erases `throws E` to `throws Exception` before
+    // intersecting it with `throws IOException`.
     Map<String, String> expectedCheckedLabels =
         Map.of(
             "closeOfParameterizedTypeThrowingIOException", "java.io.IOException",
             "closeOfSameTypeVariable", "E",
-            "closeOfOverridingDeclaration", "java.io.IOException");
+            "closeOfOverridingDeclaration", "java.io.IOException",
+            "closeOfTypeVariableAndRawGeneric", "java.io.IOException");
     for (Map.Entry<String, String> entry : expectedCheckedLabels.entrySet()) {
       String methodName = entry.getKey();
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
