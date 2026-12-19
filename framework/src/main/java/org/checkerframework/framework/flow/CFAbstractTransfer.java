@@ -1479,6 +1479,10 @@ public abstract class CFAbstractTransfer<
    * part as not denoting the value that the switch tests (see {@link
    * #selectorPartDenotesSwitchValue}), and its refinement cannot refine a binding variable.
    *
+   * <p>Conversely, when the call might change a part that is not stable, this method unrefines the
+   * stable parts even if earlier code might have reassigned that part. The store does not record
+   * whether earlier code definitely reassigned it, so the part might still alias the stable parts.
+   *
    * <p>This method does nothing unless side effects unrefine aliases (see {@link
    * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}). It must be called after {@link
    * CFAbstractStore#updateForMethodCall} and before the postconditions of {@code n} refine the
@@ -1566,8 +1570,7 @@ public abstract class CFAbstractTransfer<
         // might be stale as well.  Clearing it also lets computeMatchedValue use the fresh
         // refinements that the postconditions of `n` give the parts, instead of combining them with
         // an older value of the temporary variable.
-        JavaExpression switchTemp = getSwitchTemporaryVariable(caseTree);
-        if (switchTemp != null) {
+        for (JavaExpression switchTemp : getSwitchTemporaryVariables(caseTree)) {
           store.clearValue(switchTemp);
         }
       }
@@ -1576,22 +1579,27 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns the switch temporary variable, to which the CFG assigns the selector expression of the
-   * switch that contains {@code caseTree}.
+   * Returns the switch temporary variables, to which the CFG assigns the selector expression of the
+   * switch that contains {@code caseTree}. There is more than one if the CFG contains more than one
+   * copy of the switch, as it does for a switch in a {@code finally} block. Each copy has its own
+   * switch temporary variable.
    *
    * @param caseTree a case of a switch
-   * @return the switch temporary variable, or null if the CFG has no case node for {@code caseTree}
+   * @return the switch temporary variables, one for each copy of {@code caseTree} in the CFG; empty
+   *     if the CFG has no case node for {@code caseTree}
    */
-  private @Nullable JavaExpression getSwitchTemporaryVariable(CaseTree caseTree) {
+  private List<JavaExpression> getSwitchTemporaryVariables(CaseTree caseTree) {
     Set<Node> nodes = analysis.getNodesForTree(caseTree);
-    if (nodes != null) {
-      for (Node node : nodes) {
-        if (node instanceof CaseNode caseNode) {
-          return JavaExpression.fromNode(caseNode.getSwitchOperand().getTarget());
-        }
+    if (nodes == null) {
+      return Collections.emptyList();
+    }
+    List<JavaExpression> result = new ArrayList<>(nodes.size());
+    for (Node node : nodes) {
+      if (node instanceof CaseNode caseNode) {
+        result.add(JavaExpression.fromNode(caseNode.getSwitchOperand().getTarget()));
       }
     }
-    return null;
+    return result;
   }
 
   /**
