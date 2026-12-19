@@ -154,6 +154,13 @@ public abstract class CFAbstractTransfer<
   private final boolean infer;
 
   /**
+   * True if {@link #processPostconditionsAndConditionalPostconditions} should not report a
+   * contract that does not parse, because an earlier pass over the same contracts for the same
+   * invocation reported it. {@link #visitUnboxingCall} processes the contracts once per store.
+   */
+  private boolean suppressContractParseErrors = false;
+
+  /**
    * Creates a CFAbstractTransfer.
    *
    * @param analysis the analysis used by this transfer function
@@ -1740,8 +1747,15 @@ public abstract class CFAbstractTransfer<
         factoryValueIsCallValue ? moreSpecificValue(factoryValue, elseStoreValue) : elseStoreValue);
 
     // add new information based on postcondition and conditional postcondition
+    // Each contract is processed once per store.  Report a contract that does not parse only on
+    // the first pass over it, so that the error is reported once, as for another method call.
     processPostconditions(n, thenStore, method, unboxingTree);
-    processPostconditions(n, elseStore, method, unboxingTree);
+    suppressContractParseErrors = true;
+    try {
+      processPostconditions(n, elseStore, method, unboxingTree);
+    } finally {
+      suppressContractParseErrors = false;
+    }
     Boolean receiverConstant = NodeUtils.constantBooleanValue(n.getTarget().getReceiver());
     if (receiverConstant == null) {
       processConditionalPostconditions(n, method, unboxingTree, thenStore, elseStore);
@@ -1749,13 +1763,18 @@ public abstract class CFAbstractTransfer<
       // The call always returns `receiverConstant`, so only the conditional postconditions for
       // that result hold.  The stores might describe an earlier operand rather than this call (see
       // visitValueLiteral), so apply those postconditions to both stores.
-      for (S store : List.of(thenStore, elseStore)) {
-        S unused = store.copy();
-        if (receiverConstant) {
-          processConditionalPostconditions(n, method, unboxingTree, store, unused);
-        } else {
-          processConditionalPostconditions(n, method, unboxingTree, unused, store);
+      try {
+        for (S store : List.of(thenStore, elseStore)) {
+          S unused = store.copy();
+          if (receiverConstant) {
+            processConditionalPostconditions(n, method, unboxingTree, store, unused);
+          } else {
+            processConditionalPostconditions(n, method, unboxingTree, unused, store);
+          }
+          suppressContractParseErrors = true;
         }
+      } finally {
+        suppressContractParseErrors = false;
       }
     }
 
@@ -2018,6 +2037,10 @@ public abstract class CFAbstractTransfer<
           thenStore.insertOrRefinePermitNondeterministic(je, anno);
         }
       } catch (JavaExpressionParseException e) {
+        if (suppressContractParseErrors) {
+          // An earlier pass over the same contracts for the same invocation reported the error.
+          continue;
+        }
         // report errors here
         // A call in a custom CFG might have no tree; then, report at the called method.
         Object errorSource = invocationTree != null ? invocationTree : executableElement;

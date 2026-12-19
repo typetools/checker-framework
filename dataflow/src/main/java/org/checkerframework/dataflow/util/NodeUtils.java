@@ -140,7 +140,7 @@ public final class NodeUtils {
     }
     if (n instanceof BooleanLiteralNode bln) {
       return bln.getValue() != negated;
-    } else if (n instanceof MethodInvocationNode min && isUnboxingCall(min)) {
+    } else if (n instanceof MethodInvocationNode min && isBooleanUnboxingCall(min)) {
       // An unboxing call has no side effects and equals its receiver.
       Boolean receiverValue = constantBooleanValue(min.getTarget().getReceiver());
       return receiverValue == null ? null : receiverValue != negated;
@@ -184,7 +184,7 @@ public final class NodeUtils {
           | ((operandValues & CAN_BE_FALSE) != 0 ? CAN_BE_TRUE : 0);
     } else if (n instanceof BooleanLiteralNode bln) {
       return bln.getValue() ? CAN_BE_TRUE : CAN_BE_FALSE;
-    } else if (n instanceof MethodInvocationNode min && isUnboxingCall(min)) {
+    } else if (n instanceof MethodInvocationNode min && isBooleanUnboxingCall(min)) {
       // An unboxing call equals its receiver.
       return possibleBooleanValues(min.getTarget().getReceiver());
     } else if (n instanceof BinaryOperationNode bon
@@ -225,16 +225,18 @@ public final class NodeUtils {
   }
 
   /**
-   * Returns true if the given node is an unboxing call. That is the case if {@link
-   * MethodInvocationNode#isUnboxing} says so, or if the node is a call to {@code
-   * Boolean.booleanValue()}, which a custom CFG might create without marking it as an unboxing
-   * call.
+   * Returns true if the given node is an unboxing call whose result is a {@code boolean}. That is
+   * the case if {@link MethodInvocationNode#isUnboxing} says so and the call's type is {@code
+   * boolean}, or if the node is a call to {@code Boolean.booleanValue()}, which a custom CFG might
+   * create without marking it as an unboxing call. Another unboxing call, such as the {@code
+   * intValue()} in {@code ((Integer) (Object) true).intValue()}, is not equivalent to its receiver
+   * as a boolean.
    *
    * @param n a method invocation node
-   * @return true if {@code n} is an unboxing call
+   * @return true if {@code n} is an unboxing call whose result is a {@code boolean}
    */
-  private static boolean isUnboxingCall(MethodInvocationNode n) {
-    if (n.isUnboxing()) {
+  private static boolean isBooleanUnboxingCall(MethodInvocationNode n) {
+    if (n.isUnboxing() && n.getType().getKind() == TypeKind.BOOLEAN) {
       return true;
     }
     ExecutableElement method = n.getTarget().getMethod();

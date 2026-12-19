@@ -285,4 +285,23 @@ public class UnboxingKeepsConditionalRefinement {
       b.toString();
     }
   }
+
+  // Java evaluates the arguments of a call before it checks that the receiver is non-null, so the
+  // argument does not see a refinement of the receiver's assignment target.
+  void assignmentReceiverWithArgument(@Nullable Boolean a, @Nullable Boolean x) {
+    // :: error: [dereference.of.nullable]
+    (a = x)
+        .equals(
+            // :: error: [dereference.of.nullable]
+            a.hashCode());
+  }
+
+  static class Sub extends Holder {
+    void assignmentToFieldOfSuper(@Nullable Boolean other) {
+      // :: error: [unboxing.of.nullable]
+      if (super.flag = other) {
+        super.flag.toString();
+      }
+    }
+  }
 }

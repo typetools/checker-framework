@@ -36,6 +36,7 @@ import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -397,12 +398,17 @@ public class NullnessTransfer
       // If the receiver is a reference cast, as in `((Boolean) b).booleanValue()` or the unboxing
       // of `(Boolean) b` in `((Boolean) b) && flag`, then the cast's operand is non-null too:  a
       // reference cast does not change the reference, and the method access immediately follows
-      // the cast.
-      while (receiver instanceof TypeCastNode cast && isReferenceCast(cast)) {
-        receiver = cast.getOperand();
-        makeNonNull(result, receiver);
+      // the cast.  Likewise for the targets of an assignment in the receiver.
+      // Do this only for a method without parameters, such as an unboxing method.  Java evaluates
+      // a call's arguments before it checks that the receiver is non-null, so for a call with
+      // arguments, as in `(a = x).m(a.hashCode())`, the arguments must not see the refinement.
+      if (n.getMethod().getParameters().isEmpty()) {
+        while (receiver instanceof TypeCastNode cast && isReferenceCast(cast)) {
+          receiver = cast.getOperand();
+          makeNonNull(result, receiver);
+        }
+        makeAssignmentTargetsNonNull(result, receiver);
       }
-      makeAssignmentTargetsNonNull(result, receiver);
     }
     return result;
   }
@@ -451,10 +457,11 @@ public class NullnessTransfer
   /**
    * Returns true if {@code target}, the target of an assignment, denotes the same variable after
    * the assignment as when it was evaluated. That is the case for a local variable, and for a field
-   * of {@code this} or a static field. It might not be the case for another target, because the
-   * right-hand side of the assignment might change what the target denotes. For example, in {@code
-   * p.f = (p = q).g}, the assignment writes the field {@code f} of the original value of {@code
-   * p}, so after the assignment, {@code p.f} is the field {@code f} of {@code q}.
+   * of {@code this} or {@code super} or a static field. It might not be the case for another
+   * target, because the right-hand side of the assignment might change what the target denotes.
+   * For example, in {@code p.f = (p = q).g}, the assignment writes the field {@code f} of the
+   * original value of {@code p}, so after the assignment, {@code p.f} is the field {@code f} of
+   * {@code q}.
    *
    * @param target the target of an assignment
    * @return true if {@code target} denotes the same variable after the assignment as when it was
@@ -467,7 +474,9 @@ public class NullnessTransfer
     }
     if (je instanceof FieldAccess fieldAccess) {
       JavaExpression fieldReceiver = fieldAccess.getReceiver();
-      return fieldReceiver instanceof ThisReference || fieldReceiver instanceof ClassName;
+      return fieldReceiver instanceof ThisReference
+          || fieldReceiver instanceof SuperReference
+          || fieldReceiver instanceof ClassName;
     }
     return false;
   }
