@@ -154,6 +154,14 @@ public abstract class CFAbstractTransfer<
   private final boolean infer;
 
   /**
+   * True if {@link #processPostconditionsAndConditionalPostconditions} should not report a contract
+   * that does not parse, because an earlier pass over the same contracts for the same invocation
+   * reported it. {@link #visitUnboxingCall} and {@link #visitBoxingCall} process the contracts once
+   * per store.
+   */
+  private boolean suppressContractParseErrors = false;
+
+  /**
    * Creates a CFAbstractTransfer.
    *
    * @param analysis the analysis used by this transfer function
@@ -1610,7 +1618,19 @@ public abstract class CFAbstractTransfer<
 
     // Determine the abstract value for the method call.
     // look up the call's value from factory
-    V factoryValue = (invocationTree == null) ? null : getValueFromFactory(invocationTree, n);
+    V factoryValue;
+    if (invocationTree != null) {
+      factoryValue = getValueFromFactory(invocationTree, n);
+    } else if (n.isBoxing() && n.getIterableExpression() == null) {
+      // A boxing call without a tree, in a custom CFG.  Use the declared return type of the boxing
+      // method, which is what the type factory gives a call with a tree.  Then the call has a value
+      // even if neither the store nor the operand has one.
+      factoryValue =
+          analysis.createAbstractValue(
+              analysis.atypeFactory.getAnnotatedType(method).getReturnType());
+    } else {
+      factoryValue = null;
+    }
     // look up the call's value in the store (if possible)
     V storeValue = store.getValue(n);
     // For a boxing conversion, do not store the adapted value `resValue`:  a later conversion of
@@ -1760,8 +1780,15 @@ public abstract class CFAbstractTransfer<
         factoryValueIsCallValue ? moreSpecificValue(factoryValue, elseStoreValue) : elseStoreValue);
 
     // add new information based on postcondition and conditional postcondition
+    // Each contract is processed once per store.  Report a contract that does not parse only on
+    // the first pass over it, so that the error is reported once, as for another method call.
     processPostconditions(n, thenStore, method, unboxingTree);
-    processPostconditions(n, elseStore, method, unboxingTree);
+    suppressContractParseErrors = true;
+    try {
+      processPostconditions(n, elseStore, method, unboxingTree);
+    } finally {
+      suppressContractParseErrors = false;
+    }
     Boolean receiverConstant = NodeUtils.constantBooleanValue(n.getTarget().getReceiver());
     if (receiverConstant == null) {
       processConditionalPostconditions(n, method, unboxingTree, thenStore, elseStore);
@@ -1769,13 +1796,18 @@ public abstract class CFAbstractTransfer<
       // The call always returns `receiverConstant`, so only the conditional postconditions for
       // that result hold.  The stores might describe an earlier operand rather than this call (see
       // visitValueLiteral), so apply those postconditions to both stores.
-      for (S store : List.of(thenStore, elseStore)) {
-        S unused = store.copy();
-        if (receiverConstant) {
-          processConditionalPostconditions(n, method, unboxingTree, store, unused);
-        } else {
-          processConditionalPostconditions(n, method, unboxingTree, unused, store);
+      try {
+        for (S store : List.of(thenStore, elseStore)) {
+          S unused = store.copy();
+          if (receiverConstant) {
+            processConditionalPostconditions(n, method, unboxingTree, store, unused);
+          } else {
+            processConditionalPostconditions(n, method, unboxingTree, unused, store);
+          }
+          suppressContractParseErrors = true;
         }
+      } finally {
+        suppressContractParseErrors = false;
       }
     }
 
@@ -1810,7 +1842,18 @@ public abstract class CFAbstractTransfer<
     S thenStore = in.getThenStore();
     S elseStore = in.getElseStore();
 
-    V factoryValue = (boxingTree == null) ? null : getValueFromFactory(boxingTree, n);
+    V factoryValue;
+    if (boxingTree != null) {
+      factoryValue = getValueFromFactory(boxingTree, n);
+    } else if (n.getIterableExpression() == null) {
+      // A boxing call without a tree, in a custom CFG.  As in visitMethodInvocation, use the
+      // declared return type of the boxing method.
+      factoryValue =
+          analysis.createAbstractValue(
+              analysis.atypeFactory.getAnnotatedType(method).getReturnType());
+    } else {
+      factoryValue = null;
+    }
     V thenStoreValue = thenStore.getValue(n);
     V elseStoreValue = elseStore.getValue(n);
     V storeValue =
@@ -1836,8 +1879,15 @@ public abstract class CFAbstractTransfer<
         factoryValueIsCallValue ? moreSpecificValue(factoryValue, elseStoreValue) : elseStoreValue);
 
     // add new information based on postcondition and conditional postcondition
+    // As in visitUnboxingCall, report a contract that does not parse only on the first pass over
+    // it, so that the error is reported once.
     processPostconditions(n, thenStore, method, boxingTree);
-    processPostconditions(n, elseStore, method, boxingTree);
+    suppressContractParseErrors = true;
+    try {
+      processPostconditions(n, elseStore, method, boxingTree);
+    } finally {
+      suppressContractParseErrors = false;
+    }
     processConditionalPostconditions(n, method, boxingTree, thenStore, elseStore);
 
     return new ConditionalTransferResult<>(
@@ -1882,9 +1932,8 @@ public abstract class CFAbstractTransfer<
             ? storeValue
             : moreSpecificValue(factoryValue, storeValue);
     if (fallback == null) {
-      // Neither the type factory nor the store supplies a fallback, as for an enhanced for loop or
-      // for a call without a tree in a custom CFG.  Use the declared return type of the boxing
-      // method.
+      // Neither the type factory nor the store supplies a fallback, as for an enhanced for loop.
+      // Use the declared return type of the boxing method.
       ExecutableElement method = n.getTarget().getMethod();
       fallback =
           analysis.createAbstractValue(
@@ -2155,6 +2204,10 @@ public abstract class CFAbstractTransfer<
           thenStore.insertOrRefinePermitNondeterministic(je, anno);
         }
       } catch (JavaExpressionParseException e) {
+        if (suppressContractParseErrors) {
+          // An earlier pass over the same contracts for the same invocation reported the error.
+          continue;
+        }
         // report errors here
         // A call in a custom CFG might have no tree; then, report at the called method.
         Object errorSource = invocationTree != null ? invocationTree : executableElement;

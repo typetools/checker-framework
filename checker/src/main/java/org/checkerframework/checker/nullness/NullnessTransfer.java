@@ -31,8 +31,13 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NullLiteralNode;
 import org.checkerframework.dataflow.cfg.node.ReturnNode;
 import org.checkerframework.dataflow.cfg.node.ThrowNode;
+import org.checkerframework.dataflow.cfg.node.TypeCastNode;
+import org.checkerframework.dataflow.expression.ClassName;
+import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
@@ -390,15 +395,89 @@ public class NullnessTransfer
     if (!n.isStatic()) {
       Node receiver = n.getReceiver();
       makeNonNull(result, receiver);
-      // If the receiver is an assignment, as in `(b = other).booleanValue()` or the unboxing of
-      // `(b = other)` in `(b = other) && flag`, then its target is non-null too:  the method
-      // access immediately follows the assignment, so the target still holds the receiver's value.
-      while (receiver instanceof AssignmentNode assignment) {
-        receiver = assignment.getTarget();
-        makeNonNull(result, receiver);
+      // If the receiver is a reference cast, as in `((Boolean) b).booleanValue()` or the unboxing
+      // of `(Boolean) b` in `((Boolean) b) && flag`, then the cast's operand is non-null too:  a
+      // reference cast does not change the reference, and the method access immediately follows
+      // the cast.  Likewise for the targets of an assignment in the receiver.
+      // Do this only for a method without parameters, such as an unboxing method.  Java evaluates
+      // a call's arguments before it checks that the receiver is non-null, so for a call with
+      // arguments, as in `(a = x).m(a.hashCode())`, the arguments must not see the refinement.
+      if (n.getMethod().getParameters().isEmpty()) {
+        while (receiver instanceof TypeCastNode cast && isReferenceCast(cast)) {
+          receiver = cast.getOperand();
+          makeNonNull(result, receiver);
+        }
+        makeAssignmentTargetsNonNull(result, receiver);
       }
     }
     return result;
+  }
+
+  /**
+   * If {@code node}, whose value is non-null, is an assignment, then makes its target non-null, and
+   * likewise for each assignment nested in its right-hand side, as in {@code (b = (c =
+   * other)).booleanValue()} or the unboxing of the condition of {@code if (b = other)}. Each such
+   * target holds the value of {@code node}, provided that it is stable: no evaluation follows the
+   * assignment except that of the enclosing assignments, and those write the same value. This
+   * method does not refine a right-hand side that is not an assignment, because the enclosing
+   * assignments might change what it denotes, as in {@code (x = x.next).hashCode()}.
+   *
+   * @param result the transfer result to update
+   * @param node a node whose value is non-null
+   */
+  private void makeAssignmentTargetsNonNull(
+      TransferResult<NullnessValue, NullnessStore> result, Node node) {
+    while (true) {
+      if (node instanceof TypeCastNode cast && isReferenceCast(cast)) {
+        node = cast.getOperand();
+      } else if (node instanceof AssignmentNode assignment) {
+        Node target = assignment.getTarget();
+        if (isStableAssignmentTarget(target)) {
+          makeNonNull(result, target);
+        }
+        node = assignment.getExpression();
+      } else {
+        return;
+      }
+    }
+  }
+
+  /**
+   * Returns true if {@code cast} converts a reference to a reference type, so that its value is the
+   * same reference as its operand.
+   *
+   * @param cast a cast
+   * @return true if {@code cast} is a reference cast
+   */
+  private static boolean isReferenceCast(TypeCastNode cast) {
+    return !cast.getType().getKind().isPrimitive()
+        && !cast.getOperand().getType().getKind().isPrimitive();
+  }
+
+  /**
+   * Returns true if {@code target}, the target of an assignment, denotes the same variable after
+   * the assignment as when it was evaluated. That is the case for a local variable, and for a field
+   * of {@code this} or {@code super} or a static field. It might not be the case for another
+   * target, because the right-hand side of the assignment might change what the target denotes. For
+   * example, in {@code p.f = (p = q).g}, the assignment writes the field {@code f} of the original
+   * value of {@code p}, so after the assignment, {@code p.f} is the field {@code f} of {@code q}.
+   *
+   * @param target the target of an assignment
+   * @return true if {@code target} denotes the same variable after the assignment as when it was
+   *     evaluated
+   */
+  private static boolean isStableAssignmentTarget(Node target) {
+    JavaExpression je = JavaExpression.fromNode(target);
+    if (je instanceof LocalVariable) {
+      return true;
+    }
+    if (je instanceof FieldAccess fieldAccess) {
+      JavaExpression fieldReceiver = fieldAccess.getReceiver();
+      return fieldReceiver instanceof ThisReference
+          || fieldReceiver instanceof SuperReference
+          || fieldReceiver instanceof ClassName;
+    }
+    return false;
   }
 
   @Override
