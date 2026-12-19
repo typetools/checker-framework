@@ -1,6 +1,7 @@
 package org.checkerframework.dataflow.expression;
 
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.util.TreePath;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -76,7 +77,14 @@ public final class JavaExpressionParseUtil {
         StringsP.replaceAll(expression, PARAMETER_PATTERN, PARAMETER_REPLACEMENT);
     ExpressionTree exprTree;
     try {
-      exprTree = JavacParse.parseExpression(expressionWithParameterNames);
+      if (expressionWithParameterNames.trim().equals("super")) {
+        // javac's parser accepts `super` only when "." or "(" follows it, but the expression
+        // `super` denotes the receiver as seen from the superclass.  Use the receiver of a member
+        // select, which is the identifier `super`.
+        exprTree = ((MemberSelectTree) JavacParse.parseExpression("super.f")).getExpression();
+      } else {
+        exprTree = JavacParse.parseExpression(expressionWithParameterNames);
+      }
     } catch (IllegalArgumentException e) {
       @SuppressWarnings("nullness:assignment") // presently always non-null; could change in future
       @NonNull String msg = e.getMessage();

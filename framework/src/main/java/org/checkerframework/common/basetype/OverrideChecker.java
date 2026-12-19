@@ -1197,6 +1197,15 @@ public class OverrideChecker {
         visitor.checker.report(methodTree, new DiagMessage(e));
         continue;
       }
+      // In a final class, `super.m()` and `this.m()` are the same call if the class does not
+      // override `m`.  The contracts are compared by `JavaExpression.equals`, which does not know
+      // that the class is final.
+      TypeElement overriderClass = ElementUtils.enclosingTypeElement(overrider.getElement());
+      if (overriderClass != null) {
+        exprJe =
+            DisallowedSideEffects.superCallsToThisInFinalClass(
+                exprJe, overriderClass, visitor.atypeFactory);
+      }
       @SuppressWarnings("nullness:argument") // the lambda stringToJavaExpr never returns null
       LocalizedContract contract = new LocalizedContract(exprJe, annotation);
       result.add(contract);

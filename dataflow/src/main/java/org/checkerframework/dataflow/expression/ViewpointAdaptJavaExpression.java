@@ -1,11 +1,16 @@
 package org.checkerframework.dataflow.expression;
 
 import java.util.List;
+import org.checkerframework.checker.nullness.qual.EnsuresNonNullIf;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.qual.Pure;
 
 /**
  * This class has methods to viewpoint-adapt {@link JavaExpression} by replacing {@link
  * ThisReference} and {@link FormalParameter} expressions with the given {@link JavaExpression}s.
+ * When it replaces {@link ThisReference} by an expression other than {@code this} or {@code super},
+ * it also replaces {@link SuperReference}, except as the receiver of a call to an overridable
+ * method.
  */
 public final class ViewpointAdaptJavaExpression extends JavaExpressionConverter {
 
@@ -54,7 +59,30 @@ public final class ViewpointAdaptJavaExpression extends JavaExpressionConverter 
       JavaExpression javaExpr,
       @Nullable JavaExpression thisReference,
       @Nullable List<JavaExpression> args) {
-    return new ViewpointAdaptJavaExpression(thisReference, args).convert(javaExpr);
+    return new ViewpointAdaptJavaExpression(thisReference, args, true).convert(javaExpr);
+  }
+
+  /**
+   * Viewpoint-adapts {@code javaExpr} to a constructor invocation. Replaces {@link
+   * FormalParameter}s with {@code args} and {@link ThisReference} with {@code receiver}, but never
+   * replaces {@link SuperReference}.
+   *
+   * <p>The receiver of a constructor invocation {@code outer.new Inner()} is the enclosing instance
+   * {@code outer}, not the object under construction, so {@code super} in a contract of the
+   * constructor does not denote {@code outer}.
+   *
+   * @param javaExpr the expression to viewpoint-adapt
+   * @param receiver the receiver of the constructor invocation, which replaces occurrences of
+   *     {@link ThisReference}; if null, {@link ThisReference}s are not replaced
+   * @param args the expressions that replace {@link FormalParameter}s; if null, {@link
+   *     FormalParameter}s are not replaced
+   * @return the viewpoint-adapted expression
+   */
+  static JavaExpression viewpointAdaptToConstructorInvocation(
+      JavaExpression javaExpr,
+      @Nullable JavaExpression receiver,
+      @Nullable List<JavaExpression> args) {
+    return new ViewpointAdaptJavaExpression(receiver, args, false).convert(javaExpr);
   }
 
   // Fields
@@ -64,6 +92,12 @@ public final class ViewpointAdaptJavaExpression extends JavaExpressionConverter 
 
   /** The expression to replace occurrences of {@link ThisReference}. */
   private final @Nullable JavaExpression thisReference;
+
+  /**
+   * True if {@link SuperReference} may be replaced by {@link #thisReference}; see {@link
+   * #replacesSuper}.
+   */
+  private final boolean mayReplaceSuper;
 
   // Instance methods
 
@@ -75,11 +109,16 @@ public final class ViewpointAdaptJavaExpression extends JavaExpressionConverter 
    *     null} means don't replace
    * @param args list of arguments that replace occurrences of {@link FormalParameter}s; {@code
    *     null} means don't replace
+   * @param mayReplaceSuper true if {@link SuperReference} may be replaced by {@code thisReference};
+   *     false if {@link SuperReference} is never replaced
    */
   private ViewpointAdaptJavaExpression(
-      @Nullable JavaExpression thisReference, @Nullable List<JavaExpression> args) {
+      @Nullable JavaExpression thisReference,
+      @Nullable List<JavaExpression> args,
+      boolean mayReplaceSuper) {
     this.args = args;
     this.thisReference = thisReference;
+    this.mayReplaceSuper = mayReplaceSuper;
   }
 
   @Override
@@ -88,6 +127,60 @@ public final class ViewpointAdaptJavaExpression extends JavaExpressionConverter 
       return thisReference;
     }
     return super.visitThisReference(thisExpr, unused);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>{@code super} denotes the same object as {@code this}, so it is replaced by the expression
+   * that replaces {@code this}, unless that expression is itself {@code this} or {@code super}, in
+   * which case {@code super} already denotes that object. For example, at a call {@code
+   * other.n(k)}, a parameter type {@code @KeyFor("super")} becomes {@code @KeyFor("other")}.
+   * Otherwise, a key for the caller's map could be passed where a key for {@code other}'s map is
+   * required.
+   */
+  @Override
+  protected JavaExpression visitSuperReference(SuperReference superExpr, Void unused) {
+    if (replacesSuper()) {
+      return thisReference;
+    }
+    return super.visitSuperReference(superExpr, unused);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>The receiver {@code super} of a call {@code super.m()} is not replaced, unless {@code m} is
+   * final or private: {@code super.m()} invokes the superclass's {@code m} directly, whereas a call
+   * on the expression that replaces {@code this} dispatches on the run-time class of its receiver.
+   * The arguments are viewpoint-adapted.
+   */
+  @Override
+  protected JavaExpression visitMethodCall(MethodCall methodCallExpr, Void unused) {
+    if (replacesSuper()
+        && methodCallExpr.getReceiver() instanceof SuperReference superRef
+        && !MethodCall.cannotBeOverridden(methodCallExpr.getElement())) {
+      return new MethodCall(
+          methodCallExpr.getType(),
+          methodCallExpr.getElement(),
+          superRef,
+          convert(methodCallExpr.getArguments()));
+    }
+    return super.visitMethodCall(methodCallExpr, unused);
+  }
+
+  /**
+   * Returns true if this converter replaces {@code super} by {@link #thisReference}.
+   *
+   * @return true if this converter replaces {@code super} by {@link #thisReference}
+   */
+  @EnsuresNonNullIf(expression = "thisReference", result = true)
+  @Pure
+  private boolean replacesSuper() {
+    return mayReplaceSuper
+        && thisReference != null
+        && !(thisReference instanceof ThisReference)
+        && !(thisReference instanceof SuperReference);
   }
 
   @Override
