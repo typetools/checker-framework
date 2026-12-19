@@ -8,6 +8,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiPredicate;
+import java.util.function.Predicate;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
@@ -1296,6 +1298,63 @@ public abstract class UBQualifier {
       return containsSame(offsets, otherOffsets);
     }
 
+    /**
+     * Returns true if this qualifier implies {@code other} when the sequences of {@code other} can
+     * be replaced by sequences that have the same length. For example, if {@code b} has the same
+     * length as {@code a}, then {@code @LTLengthOf("a")} implies {@code @LTLengthOf("b")}.
+     *
+     * <p>Each sequence-offset pair of {@code other} is proved separately: some sequence of this
+     * qualifier that is {@code other}'s sequence or has the same length as it must have an offset
+     * that is greater than or equal to {@code other}'s offset. Different pairs can be proved by
+     * different sequences.
+     *
+     * @param other a qualifier
+     * @param haveSameLength returns true if its two arguments, a sequence of {@code other} and a
+     *     sequence of this qualifier, have the same length
+     * @return true if this qualifier implies {@code other}, up to sequences that have the same
+     *     length
+     */
+    public boolean impliesUpToSameLen(
+        LessThanLengthOf other, BiPredicate<String, String> haveSameLength) {
+      for (Map.Entry<String, Set<OffsetEquation>> otherEntry : other.map.entrySet()) {
+        String otherSequence = otherEntry.getKey();
+        for (OffsetEquation otherOffset : otherEntry.getValue()) {
+          Set<OffsetEquation> sameSequenceOffsets = map.get(otherSequence);
+          if (sameSequenceOffsets != null && hasOffsetAtLeast(sameSequenceOffsets, otherOffset)) {
+            continue;
+          }
+          boolean found = false;
+          for (Map.Entry<String, Set<OffsetEquation>> entry : map.entrySet()) {
+            if (hasOffsetAtLeast(entry.getValue(), otherOffset)
+                && haveSameLength.test(otherSequence, entry.getKey())) {
+              found = true;
+              break;
+            }
+          }
+          if (!found) {
+            return false;
+          }
+        }
+      }
+      return true;
+    }
+
+    /**
+     * Returns true if one of {@code offsets} is greater than or equal to {@code offset}.
+     *
+     * @param offsets a set of offsets
+     * @param offset an offset
+     * @return true if one of {@code offsets} is greater than or equal to {@code offset}
+     */
+    private static boolean hasOffsetAtLeast(Set<OffsetEquation> offsets, OffsetEquation offset) {
+      for (OffsetEquation candidate : offsets) {
+        if (offset.lessThanOrEqual(candidate)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
     @Override
     public String toString() {
       return "LessThanLengthOf{" + "map=" + map + '}';
@@ -1329,6 +1388,62 @@ public abstract class UBQualifier {
       } else {
         return new LessThanLengthOf(newMap);
       }
+    }
+
+    /**
+     * Returns a copy of this qualifier without each sequence-offset pair in which the sequence or
+     * the offset satisfies {@code remove}. If no pairs remain, returns UNKNOWN.
+     *
+     * @param remove a predicate on a Java expression string, such as a sequence or an offset
+     * @return a copy of this qualifier without the pairs whose sequence or offset satisfies {@code
+     *     remove}
+     */
+    public UBQualifier removeExpressions(Predicate<String> remove) {
+      return removeExpressions(remove, remove);
+    }
+
+    /**
+     * Returns a copy of this qualifier without each sequence-offset pair in which the offset
+     * satisfies {@code remove}. If no pairs remain, returns UNKNOWN.
+     *
+     * @param remove a predicate on an offset
+     * @return a copy of this qualifier without the pairs whose offset satisfies {@code remove}
+     */
+    public UBQualifier removeOffsets(Predicate<String> remove) {
+      return removeExpressions(sequence -> false, remove);
+    }
+
+    /**
+     * Returns a copy of this qualifier without each sequence-offset pair in which the sequence
+     * satisfies {@code removeSequence} or the offset satisfies {@code removeOffset}. If no pairs
+     * remain, returns UNKNOWN.
+     *
+     * @param removeSequence a predicate on a sequence
+     * @param removeOffset a predicate on an offset
+     * @return a copy of this qualifier without the pairs whose sequence satisfies {@code
+     *     removeSequence} or whose offset satisfies {@code removeOffset}
+     */
+    private UBQualifier removeExpressions(
+        Predicate<String> removeSequence, Predicate<String> removeOffset) {
+      Map<String, Set<OffsetEquation>> newMap = new HashMap<>(map.size());
+      for (Map.Entry<String, Set<OffsetEquation>> entry : map.entrySet()) {
+        if (removeSequence.test(entry.getKey())) {
+          continue;
+        }
+        Set<OffsetEquation> offsets = new HashSet<>(entry.getValue().size());
+        for (OffsetEquation eq : entry.getValue()) {
+          if (!removeOffset.test(eq.toString())) {
+            offsets.add(eq);
+          }
+        }
+        if (!offsets.isEmpty()) {
+          newMap.put(entry.getKey(), offsets);
+        }
+      }
+      if (newMap.isEmpty()) {
+        return UpperBoundUnknownQualifier.UNKNOWN;
+      }
+      return new LessThanLengthOf(newMap);
     }
 
     /** Functional interface that operates on {@link OffsetEquation}s. */
