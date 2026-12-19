@@ -105,7 +105,7 @@ public abstract class CFAbstractAnalysis<
   protected final Types types;
 
   /** The javac types utility, which can determine whether one type can be cast to another. */
-  private final com.sun.tools.javac.code.Types javacTypes;
+  final com.sun.tools.javac.code.Types javacTypes;
 
   /**
    * Cache for {@link #getSideEffectsOnlyExpressions}, which would otherwise re-parse the
@@ -538,9 +538,9 @@ public abstract class CFAbstractAnalysis<
    * Returns true if the given expressions might evaluate to the same object, judging by their
    * types. See {@link TypesUtils#canAlias} for details.
    *
-   * <p>{@link CFAbstractStore#canAlias} calls this method, and so does code that has no store. A
-   * checker that changes the aliasing judgment overrides this method, not {@link
-   * CFAbstractStore#canAlias}.
+   * <p>{@link CFAbstractStore#canAlias} and {@link CFAbstractStore#canAliasConservatively} call
+   * this method, and so does code that has no store. A checker that changes the aliasing judgment
+   * overrides this method, not {@link CFAbstractStore#canAlias}.
    *
    * @param a an expression
    * @param b another expression

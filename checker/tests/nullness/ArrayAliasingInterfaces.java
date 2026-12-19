@@ -40,4 +40,15 @@ public class ArrayAliasingInterfaces {
       fs[0].toString();
     }
   }
+
+  // `p` and `q` can be the same array, such as a `D[][]` where class `D` implements `I` and `J`.
+  static <E extends I @Nullable [], F extends J @Nullable []>
+      void typeVariablesWithInterfaceArrayBounds(E[] p, F[] q, F f) {
+    if (p[0] != null) {
+      q[0] = f;
+      // If `p` and `q` are the same array, the assignment to `q[0]` can set `p[0]` to null.
+      // :: error: [dereference.of.nullable]
+      p[0].toString();
+    }
+  }
 }
