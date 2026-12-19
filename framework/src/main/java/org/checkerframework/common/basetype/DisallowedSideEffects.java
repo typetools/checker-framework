@@ -3536,6 +3536,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             if (!object.equals(reader)) {
               changed |= contents.computeIfAbsent(reader, k -> new HashSet<>(2)).add(object);
               changed |= containmentPairs.add(IPair.of(reader, object));
+              // The object might be reached from an object in the reader's contents that no local
+              // variable holds, as the array that `a` holds is from the `RowWrapper` that
+              // `OuterBox o = box[0];` reaches after `OuterBox[] box = {new OuterBox(new
+              // RowWrapper(a))};`.  A later read from the reader's object, as in
+              // `RowWrapper w = o.wrapper;`, might read that intermediate object.
+              changed |=
+                  indirectContents.computeIfAbsent(reader, k -> new HashSet<>(2)).add(object);
             }
           }
         }
