@@ -1627,15 +1627,29 @@ public abstract class CFAbstractTransfer<
   private TransferResult<V, S> visitUnboxingCall(MethodInvocationNode n, TransferInput<V, S> in) {
     ExecutableElement method = n.getTarget().getMethod();
     // The CFG builds a tree for each unboxing call, but a custom CFG might not.  Handle a missing
-    // tree as visitMethodInvocation does.  (JavaExpression.fromNode, which the store lookups and
-    // updates below use, does not require a tree.)
+    // tree by using the declared return type of the unboxing method.  (JavaExpression.fromNode,
+    // which the store lookups and updates below use, does not require a tree.)
     ExpressionTree unboxingTree = n.getTree();
 
     S thenStore = in.getThenStore();
     S elseStore = in.getElseStore();
 
     // Determine the abstract value for the method call.
-    V factoryValue = (unboxingTree == null) ? null : getValueFromFactory(unboxingTree, n);
+    V factoryValue;
+    if (unboxingTree != null) {
+      factoryValue = getValueFromFactory(unboxingTree, n);
+    } else if (n.getIterableExpression() == null) {
+      // Without a tree, use the declared return type of the unboxing method, which is what the
+      // type factory gives a call with a tree.  Then the call has a value even if neither store
+      // has one, and the declared return type completes the adapted receiver value below.
+      factoryValue =
+          analysis.createAbstractValue(
+              analysis.atypeFactory.getAnnotatedType(method).getReturnType());
+    } else {
+      // For the unboxing of an enhanced for loop's element, the factory value would be the
+      // element before unboxing; the declared return type is used as a fallback below.
+      factoryValue = null;
+    }
     // look up the call's value in the stores (if possible)
     V thenStoreValue = thenStore.getValue(n);
     V elseStoreValue = elseStore.getValue(n);
@@ -1689,7 +1703,7 @@ public abstract class CFAbstractTransfer<
               getUnboxedValue(n.getType(), factoryValue, fallback),
               getUnboxedValue(n.getType(), storeValue, fallback));
       // If the adapted `factoryValue` and `storeValue` exist, their qualifiers complete the adapted
-      // receiver value.  Otherwise, as for a call without a tree in a custom CFG, `fallback` does.
+      // receiver value.  Otherwise, as for an enhanced for loop's element, `fallback` does.
       resValue =
           moreSpecificValue(
               getUnboxedValue(n.getType(), receiverValue, resValue != null ? resValue : fallback),
@@ -1714,7 +1728,22 @@ public abstract class CFAbstractTransfer<
     // add new information based on postcondition and conditional postcondition
     processPostconditions(n, thenStore, method, unboxingTree);
     processPostconditions(n, elseStore, method, unboxingTree);
-    processConditionalPostconditions(n, method, unboxingTree, thenStore, elseStore);
+    Boolean receiverConstant = NodeUtils.constantBooleanValue(n.getTarget().getReceiver());
+    if (receiverConstant == null) {
+      processConditionalPostconditions(n, method, unboxingTree, thenStore, elseStore);
+    } else {
+      // The call always returns `receiverConstant`, so only the conditional postconditions for
+      // that result hold.  The stores might describe an earlier operand rather than this call (see
+      // visitValueLiteral), so apply those postconditions to both stores.
+      for (S store : List.of(thenStore, elseStore)) {
+        S unused = store.copy();
+        if (receiverConstant) {
+          processConditionalPostconditions(n, method, unboxingTree, store, unused);
+        } else {
+          processConditionalPostconditions(n, method, unboxingTree, unused, store);
+        }
+      }
+    }
 
     return new ConditionalTransferResult<>(
         finishValue(resValue, thenStore, elseStore), thenStore, elseStore);
