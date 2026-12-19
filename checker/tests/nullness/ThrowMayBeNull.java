@@ -39,14 +39,18 @@ public class ThrowMayBeNull {
 
   // Throwing a variable whose value is null throws a NullPointerException, even if the variable's
   // declared type is another exception type.  The exception propagates through the finally block.
-  void variableCaughtAfterFinally(java.io.IOException ex) throws java.io.IOException {
+  // The finally block cannot throw, so only the NullPointerException edge of `throw ex` reaches
+  // the handler.
+  void variableCaughtAfterFinally(java.io.@Nullable IOException ex) throws java.io.IOException {
     @Nullable Object o = "hello";
+    int count = 0;
     try {
       try {
         o = null;
+        // :: error: [throwing.nullable]
         throw ex;
       } finally {
-        System.out.println();
+        count = 1;
       }
     } catch (NullPointerException e) {
       // :: error: (dereference.of.nullable)
