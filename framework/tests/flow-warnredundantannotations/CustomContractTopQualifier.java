@@ -43,6 +43,13 @@ public class CustomContractTopQualifier {
     String[] value();
   }
 
+  // Only the precondition's qualifier is the top qualifier.
+  @PreconditionAnnotation(qualifier = Unqualified.class)
+  @PostconditionAnnotation(qualifier = Odd.class)
+  @interface RequiresUnqualifiedEnsuresOdd {
+    String[] value();
+  }
+
   @Repeatable(RequiresUnqualifiedRepeatable.List.class)
   @PreconditionAnnotation(qualifier = Unqualified.class)
   @interface RequiresUnqualifiedRepeatable {
@@ -57,6 +64,8 @@ public class CustomContractTopQualifier {
   String f;
 
   String g;
+
+  @Odd String h;
 
   // :: warning: [contracts.toptype]
   @RequiresQualifier(expression = "f", qualifier = Unqualified.class)
@@ -95,6 +104,55 @@ public class CustomContractTopQualifier {
   // :: warning: [contracts.toptype]
   @RequiresOddEnsuresUnqualified("f")
   void requiresOddEnsuresUnqualified() {}
+
+  // :: warning: [contracts.toptype]
+  @RequiresUnqualifiedEnsuresOdd("h")
+  void requiresUnqualifiedEnsuresOdd() {}
+
+  // Contract annotations that name no expressions.
+
+  // :: warning: [contracts.toptype]
+  @RequiresQualifier(expression = {}, qualifier = Unqualified.class)
+  void requiresQualifierUnqualifiedNoExpression() {}
+
+  // :: warning: [contracts.toptype]
+  @EnsuresQualifier(expression = {}, qualifier = Unqualified.class)
+  void ensuresQualifierUnqualifiedNoExpression() {}
+
+  // :: warning: [contracts.toptype]
+  @EnsuresQualifierIf(expression = {}, result = true, qualifier = Unqualified.class)
+  boolean ensuresQualifierIfUnqualifiedNoExpression() {
+    return true;
+  }
+
+  @RequiresQualifier.List({
+    @RequiresQualifier(expression = "f", qualifier = Odd.class),
+    // :: warning: [contracts.toptype]
+    @RequiresQualifier(expression = {}, qualifier = Unqualified.class)
+  })
+  void requiresListNoExpression() {}
+
+  // :: warning: [contracts.toptype]
+  @RequiresUnqualified({})
+  void requiresUnqualifiedNoExpression() {}
+
+  // :: warning: [contracts.toptype]
+  @EnsuresUnqualified({})
+  void ensuresUnqualifiedNoExpression() {}
+
+  // :: warning: [contracts.toptype]
+  @EnsuresUnqualifiedIf(expression = {}, result = true)
+  boolean ensuresUnqualifiedIfNoExpression() {
+    return true;
+  }
+
+  @RequiresUnqualifiedRepeatable.List({
+    // :: warning: [contracts.toptype]
+    @RequiresUnqualifiedRepeatable({}),
+    // :: warning: [contracts.toptype]
+    @RequiresUnqualifiedRepeatable("g")
+  })
+  void requiresCustomListNoExpression() {}
 
   @RequiresQualifier.List({
     @RequiresQualifier(expression = "f", qualifier = Odd.class),

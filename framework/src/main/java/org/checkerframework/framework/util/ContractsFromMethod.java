@@ -1,7 +1,6 @@
 package org.checkerframework.framework.util;
 
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -124,50 +123,6 @@ public class ContractsFromMethod {
   private <T extends Contract> Set<T> getContractsOfKind(
       ExecutableElement executableElement, Contract.Kind kind, Class<T> clazz) {
     Set<T> result = new LinkedHashSet<>();
-    addContractsOfKind(executableElement, kind, clazz, result);
-    return result;
-  }
-
-  /**
-   * Returns the contracts that are written on method or constructor {@code executableElement},
-   * without removing duplicates. Unlike {@link #getContracts}, the result contains a separate
-   * contract for each contract annotation, even if {@link Contract#equals} considers two of them
-   * equal. For example, if two different contract annotations enforce the same qualifier on the
-   * same expression, the result contains two contracts, whose {@link Contract#contractAnnotation}
-   * fields differ. This is useful for issuing a diagnostic at each written contract annotation.
-   *
-   * @param executableElement the method or constructor whose contracts to retrieve
-   * @return the contracts that are written on {@code executableElement}, including duplicates
-   */
-  public List<Contract> getWrittenContracts(ExecutableElement executableElement) {
-    List<Contract> result = new ArrayList<>();
-    addContractsOfKind(
-        executableElement, Contract.Kind.PRECONDITION, Contract.Precondition.class, result);
-    addContractsOfKind(
-        executableElement, Contract.Kind.POSTCONDITION, Contract.Postcondition.class, result);
-    addContractsOfKind(
-        executableElement,
-        Contract.Kind.CONDITIONALPOSTCONDITION,
-        Contract.ConditionalPostcondition.class,
-        result);
-    return result;
-  }
-
-  /**
-   * Adds the contracts (of a particular kind) on method or constructor {@code executableElement} to
-   * {@code result}.
-   *
-   * @param <T> the type of {@link Contract} to add
-   * @param executableElement the method whose contracts to add
-   * @param kind the kind of contracts to retrieve
-   * @param clazz the class to determine the type of the contracts
-   * @param result the collection to which to add the contracts; is side-effected by this method
-   */
-  private <T extends Contract> void addContractsOfKind(
-      ExecutableElement executableElement,
-      Contract.Kind kind,
-      Class<T> clazz,
-      Collection<? super T> result) {
     // Check for a single framework-defined contract annotation.
     // The result is RequiresQualifier, EnsuresQualifier, EnsuresQualifierIf, or null.
     AnnotationMirror frameworkContractAnno =
@@ -214,6 +169,86 @@ public class ContractsFromMethod {
                 Contract.create(kind, expr, enforcedQualifier, anno, ensuresQualifierIfResult));
         result.add(contract);
       }
+    }
+    return result;
+  }
+
+  /**
+   * A contract annotation as written in source code, together with a qualifier that it enforces.
+   * Unlike a {@link Contract}, it is not specific to any expression.
+   *
+   * @param contractAnnotation a contract annotation as written, such as
+   *     {@code @RequiresQualifier(expression = "f", qualifier = Odd.class)} or
+   *     {@code @RequiresNonNull("f")}
+   * @param qualifier a qualifier that {@code contractAnnotation} enforces
+   */
+  public record WrittenContract(AnnotationMirror contractAnnotation, AnnotationMirror qualifier) {}
+
+  /**
+   * Returns the contract annotations that are written on method or constructor {@code
+   * executableElement}, each with a qualifier that it enforces. The result has an entry for each
+   * written contract annotation (and for each contract meta-annotation on it), regardless of how
+   * many expressions the annotation names, even none. Elements of wrappers for repeated framework
+   * contract annotations, such as {@code @RequiresQualifier.List}, are included. Contract
+   * annotations whose qualifier could not be determined are omitted.
+   *
+   * <p>Unlike {@link #getContracts}, this does not expand a contract annotation into one contract
+   * per expression. This is useful for issuing a diagnostic at each written contract annotation.
+   *
+   * @param executableElement the method or constructor whose contract annotations to examine
+   * @return the contract annotations that are written on {@code executableElement}, each with a
+   *     qualifier that it enforces
+   */
+  public List<WrittenContract> getWrittenContracts(ExecutableElement executableElement) {
+    List<WrittenContract> result = new ArrayList<>();
+    for (Contract.Kind kind : Contract.Kind.values()) {
+      // A framework-defined contract annotation: RequiresQualifier, EnsuresQualifier, or
+      // EnsuresQualifierIf.
+      AnnotationMirror frameworkContractAnno =
+          factory.getDeclAnnotation(executableElement, kind.frameworkContractClass);
+      if (frameworkContractAnno != null) {
+        addWrittenContract(
+            result,
+            frameworkContractAnno,
+            getQualifierEnforcedByContractAnnotation(frameworkContractAnno));
+      }
+
+      // A framework-defined wrapper around contract annotations: RequiresQualifier.List,
+      // EnsuresQualifier.List, or EnsuresQualifierIf.List.
+      AnnotationMirror frameworkContractListAnno =
+          factory.getDeclAnnotation(executableElement, kind.frameworkContractListClass);
+      if (frameworkContractListAnno != null) {
+        for (AnnotationMirror a : factory.getContractListValues(frameworkContractListAnno)) {
+          addWrittenContract(result, a, getQualifierEnforcedByContractAnnotation(a));
+        }
+      }
+
+      // Type-system-specific contract annotations, which are meta-annotated by
+      // PreconditionAnnotation, PostconditionAnnotation, or ConditionalPostconditionAnnotation.
+      for (AnnotationWithMetaAnnotation r :
+          factory.getDeclAnnotationWithMetaAnnotation(executableElement, kind.metaAnnotation)) {
+        AnnotationMirror anno = r.annotation();
+        addWrittenContract(
+            result, anno, getQualifierEnforcedByContractAnnotation(r.metaAnnotation(), anno));
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Adds a {@link WrittenContract} to {@code result}, if {@code qualifier} is non-null.
+   *
+   * @param result the list to side-effect
+   * @param contractAnnotation a contract annotation as written
+   * @param qualifier the qualifier that {@code contractAnnotation} enforces, or null if it could
+   *     not be determined
+   */
+  private static void addWrittenContract(
+      List<WrittenContract> result,
+      AnnotationMirror contractAnnotation,
+      @Nullable AnnotationMirror qualifier) {
+    if (qualifier != null) {
+      result.add(new WrittenContract(contractAnnotation, qualifier));
     }
   }
 
