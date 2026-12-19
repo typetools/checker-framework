@@ -3106,8 +3106,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // the classpath, might be the counterpart.
       undetermined = clazz == null && classFileExists(binaryName);
     } catch (LinkageError e) {
-      // The class cannot be loaded, so the stub declaration has no usable counterpart.  A
-      // ClassFormatError, such as an UnsupportedClassVersionError, means that its class file
+      // The class cannot be loaded, so `declaration` has no usable counterpart on the classpath.
+      // A ClassFormatError, such as an UnsupportedClassVersionError, means that its class file
       // cannot be read.  A ClassCircularityError means that it is its own superclass or
       // superinterface.
       clazz = null;
@@ -5658,7 +5658,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     a class that it depends on is not found or is incompatible with it, or the class loader
    *     refuses to load it
    * @throws ClassFormatError if the class file of {@code className} cannot be read, such as because
-   *     it is malformed or its version is too new for this JVM
+   *     it is malformed or its version is too new for this JVM. Such a class exists but its
+   *     contents are unknown, so a caller must not treat it as absent.
    */
   private static @Nullable Class<?> loadClass(@ClassGetName String className) {
     assert className != null;
