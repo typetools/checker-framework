@@ -142,7 +142,7 @@ fields or re-opening resources:
 
 \subsectionAndLabel{Resource Leak Checker annotations for collections}{resource-leak-annotations-collections}
 
-The Resource Leak Checker also supports collections of resources.
+The Resource Leak Checker supports collections of resources.
 Collections need their own annotations, because each resource collection has a unique owner
 (Section~\ref{resource-leak-collections} explains why).
 The following annotations express ownership of resource collections.
@@ -159,7 +159,7 @@ The following annotations are written on methods.
 
 \begin{description}
 \item[\refqualclasswithparams{checker/collectionownership/qual}{CollectionFieldDestructor}{String[] value}]
-  expresses that the annotated method fulfills the obligations of the given resource collection fields.
+  expresses that the annotated method (most commonly \<close()>) fulfills the obligations of the given resource collection fields.
   For more details, see Section~\ref{resource-leak-collections-fields}.
 \item[\refqualclasswithparams{checker/collectionownership/qual}{CreatesCollectionObligation}{String element}]
   expresses that the annotated method might insert an element into its receiver collection, as \<Collection.add> does.
@@ -708,16 +708,15 @@ feature that it is unable to reason about.
 
 \sectionAndLabel{Collections of resources}{resource-leak-collections}
 
-The Resource Leak Checker can only verify correct use of homogeneous collections. In a homogeneous collection, every element
+The Resource Leak Checker can verify correct use of homogeneous collections
+(including \<java.lang.Iterable>). In a homogeneous collection, every element
 has the same must-call methods. The checker determines the must-call methods
 of the elements from the declared element type of the collection, such as
-\<Socket> in \<List<Socket>>.  The checker cannot tell apart elements whose
+\<Socket> in \codeid{List<Socket>}.  The checker cannot tell apart elements whose
 must-call methods differ, if the declared element type does not express those
 methods.
-Instances of \<java.lang.Iterable> are supported;
-this section calls those ``collections.'' Iterators over collections are also supported (Section~\ref{resource-leak-collections-iterators}).
 
-The checker ensures that some loop calls the required methods on all
+The checker ensures that a \emhp{disposal loop} calls the required methods on all
 elements of the collection; see
 Section~\ref{resource-leak-collections-fulfillment}.
 
@@ -725,43 +724,33 @@ The Resource Leak Checker tracks every allocated resource collection in two ways
 
 \begin{itemize}
   \item An ownership type system ensures that at most one \emph{owning}
-    reference exists for each resource collection. This owning reference is
-    permitted to mutate the collection, but before it discards elements from
+    reference exists for each resource collection. Only this owning reference is
+    permitted to mutate the collection.  Before it discards elements from
     the collection, it must fulfill their obligations.  For example, an
     owning reference can call \<clear()> on a collection after a loop that
-    closes every element.  All non-owning references
-    are restricted --- for example, they cannot add elements that might be
-    owning, nor can they discard elements from the collection.
+    closes every element.
   \item A dataflow analysis tracks the outstanding obligations of the
     elements of each resource collection.  A freshly allocated collection
     usually has no such obligation
     (Section~\ref{resource-leak-collections-defaults} describes the
     exceptions); inserting an element that has an obligation creates
-    one.  Like ownership, the obligation can be passed on to method
-    parameters, fields, or return values. Whereas the type system permits at
-    most one owner per resource collection, the dataflow analysis can track an
-    obligation through several aliases of the collection, so that the checker
-    can verify that the obligation is definitely fulfilled.
+    one.  Like ownership, the obligation can be transferred (Section~\ref{resource-leak-collections-ownership-transfer}) to method
+    parameters, fields, or return values.
 \end{itemize}
-
-For a single resource, \<@Owning> and \<@NotOwning> do not restrict aliasing,
-because it does not matter which alias disposes of the resource. A resource
-collection is different, because its elements can change through any alias.
-For example, suppose a method closes every socket in a list, but some other
-object holds an alias to the list. That object could later add a new socket to
-the list, and nothing would close it. To rule this out without tracking every
-alias, the checker permits only one reference, the owner, to change the
-collection's obligation.
 
 A Java expression is a \textit{resource collection} if:
 
 \begin{enumerate}
   \item its type is \<java.lang.Iterable> or a subtype of it (which includes every \<java.util.Collection>), and
-  \item the upper bound of its element type has a non-empty or unknown (\<@MustCallUnknown>) \<MustCall> type.  For a wildcard with a lower bound, such as \code{? super Socket}, the checker uses the lower bound, \<Socket>, instead.
+  \item % the upper bound of
+  its element type has a non-empty or unknown (\<@MustCallUnknown>)
+  \<MustCall> type.
+  % For a wildcard with a lower bound, such as \code{? super Socket}, the checker uses the lower bound, \<Socket>, instead.
 \end{enumerate}
 
 For example, expressions of type \code{List<Socket>} or \code{Iterable<?\ extends @MustCallUnknown Object>} are resource collections, but expressions of type \code{Set<String>} or \code{Map<String, Socket>} are not.
-It is a limitation of the Resource Leak Checker that a map, such as a \code{Map<String, Socket>}, cannot own resources.
+Currently, the Resource Leak Checker does not allow a map, such as a
+\code{Map<String, Socket>}, to own resources.
 
 The element type of a collection is the type argument of its \<Iterable>
 supertype.  A user-defined collection class that fixes its element type, such
@@ -818,38 +807,42 @@ The type hierarchy of the ownership type system is:
   \item[\refqualclass{checker/collectionownership/qual}{OwningCollectionWithoutObligation}]
     is the type of resource collection references that definitely own the
     underlying collection and that definitely have no unfulfilled obligations
-    for their elements. For example, this is the type of a freshly allocated
-    resource collection that doesn't yet contain any resources.
-    A programmer can write it only on a formal parameter or receiver, for a
+    for their elements.
+    This is the type of a freshly allocated resource collection that
+    doesn't yet contain any resources.  It is also the type of a resource
+    collection after a disposal loop has run.
+
+    A common use is to write it on a formal parameter of a
     method that might discard the collection's elements, as \<Collection.clear>
     does.
 
   \item[\refqualclass{checker/collectionownership/qual}{OwningCollectionBottom}]
     is the type of expressions that are definitely not resource collections. Most
     expressions have this type, because most expressions are not collections
-    of resources.
+    of resources.  The programmer may not write this type.
 \end{description}
 
-A \<@NotOwningCollection> reference can perform only certain ``safe''
+A \<@NotOwningCollection> reference can perform only certain
 operations on the collection. It can insert only elements that are definitely
 not owning, such as the result of a method whose return type is
-\<@NotOwning>. It cannot clear the collection or discard elements, for example
+\<@NotOwning>. It cannot discard elements, for example
 with \<clear()> or \<remove(Object)>. Methods that remove or replace an element
-and return it, such as \<Queue.poll()> and \<List.set()>, are permitted; the
+and return it, such as \<Queue.poll()> and \<List.set()>, are permitted
+through a \<@NotOwningCollection> reference; the
 caller then owns the returned element and must dispose of it.  A method that
 replaces an element, such as \<List.set()>, inserts the new element, so the
 new element must be definitely not owning.
 In exchange for these restrictions, a \<@NotOwningCollection> reference has no
 obligation for the elements of the collection.
 
-Of the qualifiers in this hierarchy, programmers may write only \<@OwningCollection>, \<@NotOwningCollection>, and \<@OwningCollectionWithoutObligation>.
-\<@OwningCollectionBottom> is used only internally, and the checker reports an error if a programmer writes it.
 
-\subsectionAndLabel{Fulfilling collection obligations}{resource-leak-collections-fulfillment}
+\subsectionAndLabel{Disposal loops:  fulfilling collection obligations}{resource-leak-collections-fulfillment}
 
-The obligation of a resource collection can be passed on, but eventually some code must fulfill it by calling the required methods on the collection's elements in an enhanced \<for> loop.
+A \emph{disposal loop} fulfills the obligation of a resource collection by
+calling the required methods on the collection's elements in an enhanced
+\<for> loop.
 
-Here is an example of such a loop:
+Here is an example of a disposal loop:
 
 \begin{verbatim}
 // The type of `socketList` is @OwningCollection: its elements, which are
@@ -865,41 +858,45 @@ for (Socket s : socketList) {
 // called close() on each element.
 \end{verbatim}
 
-Such a loop removes the obligations for the methods that it calls on every element. If the loop calls all the required methods --- which is almost always the case, since a class usually has at most one \<MustCall> method --- the checker also refines the type of the collection to \<@OwningCollectionWithoutObligation>, if the reference that the loop iterates over is owning (\<@OwningCollection>).  A \<@NotOwningCollection> reference remains \<@NotOwningCollection> after the loop.
-
 To determine which methods such a loop calls, the checker does the following:
 
-\begin{itemize}
-  \item It checks that the loop runs to completion. If the loop exits early, such as via \<break>, \<return>, or an exception, the collection still has its obligation.
-  \item It uses the Called Methods analysis to determine the methods that are definitely called on the loop variable. Therefore, the checker supports anything that changes the \<@CalledMethods> type of the loop variable, such as passing it as an argument to a method annotated with \<@EnsuresCalledMethods(value = "\#1", methods = "m")>.
-  \item It permits the loop to skip null elements:  it suffices to fulfill the obligation for every non-null element of the collection. The checker recognizes a null check syntactically rather than by performing a full nullness analysis, so it might fail to verify a loop that checks for null in an unusual way.
-\end{itemize}
+The Resource Leak Checker
+uses the Called Methods analysis to determine the methods that are
+definitely called on the loop variable. Therefore, the checker supports
+anything that changes the \<@CalledMethods> type of the loop variable, such
+as passing it as an argument to a method annotated with
+\<@EnsuresCalledMethods(value = "\#1", methods = "m")>.
+The loop is allowed to skip null elements.
+% :  it suffices to fulfill the obligation for every non-null element of
+% the collection. The checker recognizes a null check syntactically rather
+% than by performing a full nullness analysis, so it might fail to verify a
+% loop that checks for null in an unusual way.
 
-An enhanced \<for> loop must not assign to the variable that holds the collection.
+The loop must run to completion. If the loop may exit early, such as via
+\<break>, \<return>, or an exception, then it is not a disposal loop.
+A disposal loop must not assign to the variable that holds the collection.
+% (otherwise, the methods called on the loop variable
+% might be called on some other object rather than on the collection's element).
 If the body assigns to the loop variable, only the methods called on the
 collection's element count, not those called on another object.
-The body must not call a method that might change the collection:  every method
-that is invoked on the collection, or that is passed the collection as an
-argument, must be side-effect-free (Section~\ref{type-refinement-purity}).
-So must every method that is invoked on, or passed, another expression that
-might be an alias of the collection:  a collection whose type is castable to
-the type of the collection, or an expression whose type is a supertype of the
-collection's type, such as \<Object>.  Likewise, every constructor that is
-passed the collection or such an expression must be side-effect-free.  As an
+%
+The body must not call a method that might change the collection:
+if the collection or an alias of it is passed to a method, the method must be
+As an
 exception, a call that inserts the literal \<null>, such as
-\<sockets.add(null)>, is permitted.  If the
-collection is a field of \<this>, the body also must not call a method
-annotated with \<@CreatesMustCallFor("this")>, which might insert into the field.
-Whether the collection is a local variable or a field, the body must not call
+\<sockets.add(null)>, is permitted.
+The body must not call
 a method whose \<@CreatesMustCallFor> target is the collection, such as
 \<refill(list)> where \<refill> is annotated with \<@CreatesMustCallFor("\#1")>.
+If the
+collection is a field of \<this>, the body must not call a method
+annotated with \<@CreatesMustCallFor("this")>, which might insert into the field.
 
 
 \subsectionAndLabel{Defaults and flow-sensitive refinement}{resource-leak-collections-defaults}
 
 The return type of a constructor of a resource collection defaults to
-\<@OwningCollectionWithoutObligation>, so a freshly allocated resource
-collection has that type.
+\<@OwningCollectionWithoutObligation>.
 
 \begin{Verbatim}
 List<Socket> sockets = new ArrayList<>();
@@ -1019,11 +1016,10 @@ method.  For example, if a method overrides
 \<@OwningCollection>.  The defaults described in this section apply only to a
 type that has neither a written nor an inherited qualifier.
 
-The type of a resource collection parameter defaults to
-\<@NotOwningCollection>, so by the usual subtyping rules, the parameter accepts
-both owning and non-owning collection references. If an \<@OwningCollection>
-reference is passed to a \<@NotOwningCollection> parameter, the obligation
-stays at the call site.
+If an \<@OwningCollection> reference is passed to a \<@NotOwningCollection>
+parameter (including an unannotated parameter, since
+\<@NotOwningCollection> is the default), the obligation stays at the call
+site.
 
 If the parameter is annotated with \<@OwningCollection> or
 \<@OwningCollectionWithoutObligation>, then ownership is transferred from the
