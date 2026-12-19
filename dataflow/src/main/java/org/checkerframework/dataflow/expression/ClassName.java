@@ -1,5 +1,7 @@
 package org.checkerframework.dataflow.expression;
 
+import javax.lang.model.type.ArrayType;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store;
@@ -30,7 +32,23 @@ public class ClassName extends JavaExpression {
     // A type that javac gives an expression can carry type annotations, as when the qualifier of a
     // static method call is a variable whose declared type is `@Nullable C`. They do not change the
     // class that the qualifier names.
-    this.typeString = withoutTypeArguments(TypeAnnotationUtils.unannotatedType(type).toString());
+    this.typeString = withoutTypeArguments(unannotatedTypeString(type));
+  }
+
+  /**
+   * Returns the printed form of the given type, without type annotations. Unlike printing {@link
+   * TypeAnnotationUtils#unannotatedType}, this removes the annotations from the component type of
+   * an array of a primitive type, such as {@code @A int[]}, which {@code Type.stripMetadata()} does
+   * not remove on some JDKs.
+   *
+   * @param type a type
+   * @return the printed form of {@code type}, without type annotations
+   */
+  private static String unannotatedTypeString(TypeMirror type) {
+    if (type.getKind() == TypeKind.ARRAY) {
+      return unannotatedTypeString(((ArrayType) type).getComponentType()) + "[]";
+    }
+    return TypeAnnotationUtils.unannotatedType(type).toString();
   }
 
   /**
