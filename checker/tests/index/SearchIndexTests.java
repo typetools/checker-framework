@@ -81,6 +81,16 @@ public class SearchIndexTests {
     }
   }
 
+  // The right operand reassigns `a`, so the type of `copy` no longer describes `a`.
+  void otherOperandReassignsArrayDropsStaleNegativeIndex(
+      int[] a, @NegativeIndexFor("#1") int xyz) {
+    int copy;
+    if ((copy = xyz) < zero(a = new int[0])) {
+      // :: error: [assignment]
+      @NegativeIndexFor("a") int w = copy;
+    }
+  }
+
   void subtyping1(
       @SearchIndexFor({"#3", "#4"}) int x, @NegativeIndexFor("#3") int y, int[] a, int[] b) {
     // :: error: [assignment]
