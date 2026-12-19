@@ -1438,12 +1438,30 @@ public abstract class CFAbstractTransfer<
           moreSpecificValue(
               getUnboxedValue(n.getType(), factoryValue, resValue),
               getUnboxedValue(n.getType(), storeValue, resValue));
-      resValue = moreSpecificValue(getUnboxedValue(n.getType(), operandValue, resValue), resValue);
+      // If the adapted `factoryValue` and `storeValue` exist, their qualifiers complete the adapted
+      // operand value.  Otherwise, as for a call without a tree in a custom CFG, the declared
+      // return type of the unboxing method does.
+      V fallback =
+          resValue != null
+              ? resValue
+              : analysis.createAbstractValue(
+                  analysis.atypeFactory.getAnnotatedType(method).getReturnType());
+      resValue = moreSpecificValue(getUnboxedValue(n.getType(), operandValue, fallback), resValue);
     } else if (n.isBoxing()) {
       // For a boxing call such as `Integer.valueOf(x)`, `factoryValue` comes from the declared
       // return type of `valueOf()`, which lacks the qualifiers of `x`.  So also use the qualifiers
       // of `x`, the value being boxed.  Where the two are incomparable, the qualifier of `x` wins.
       V operandValue = in.getValueOfSubNode(n.getArgument(0));
+      // In each hierarchy that `getBoxedAnnotations` omits, the boxed value has the qualifier of
+      // `fallback`.
+      V fallback = resValue;
+      if (fallback == null) {
+        // Neither the type factory nor the store supplies a fallback, as for a call without a tree
+        // in a custom CFG.  Use the declared return type of the boxing method.
+        fallback =
+            analysis.createAbstractValue(
+                analysis.atypeFactory.getAnnotatedType(method).getReturnType());
+      }
       // Adapt `factoryValue` and `storeValue`, so that their qualifiers cannot override the
       // qualifiers that `getBoxedAnnotations` gives the boxed value.  `factoryValue` is the
       // declared return type of the boxing method, and `storeValue` is the value of an explicit
@@ -1451,9 +1469,14 @@ public abstract class CFAbstractTransfer<
       // that `getBoxedAnnotations` omits, the boxed value has the qualifier of `resValue`.
       resValue =
           moreSpecificValue(
-              getBoxedValue(n.getType(), factoryValue, resValue),
-              getBoxedValue(n.getType(), storeValue, resValue));
-      resValue = moreSpecificValue(getBoxedValue(n.getType(), operandValue, resValue), resValue);
+              getBoxedValue(n.getType(), factoryValue, fallback),
+              getBoxedValue(n.getType(), storeValue, fallback));
+      // If the adapted `factoryValue` and `storeValue` exist, their qualifiers complete the adapted
+      // operand value.  Otherwise, `fallback` does.
+      resValue =
+          moreSpecificValue(
+              getBoxedValue(n.getType(), operandValue, resValue != null ? resValue : fallback),
+              resValue);
     }
 
     store.updateForMethodCall(n, unadaptedValue);

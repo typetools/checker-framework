@@ -71,14 +71,18 @@ method returns no qualifier for it, the result has the qualifier from the first
 stage, not the qualifier of the converted value.  For example, if the
 adaptation method maps the type factory's qualifier `@B` to top and returns no
 qualifier for the converted value, then the result is top (or the adapted
-qualifier of the store's value, if it is more specific), not `@B`.  The type
-factory's value is the declared return type of the conversion method, such as
-`Integer.valueOf()`, including for the conversion of an enhanced for loop's
-element.  For a converted value whose type is a type variable, such as `T` for
-`T extends @Odd Integer`, dataflow passes the qualifier of the bound, such as
-`@Odd`, to the adaptation method, which might preserve it.  Dataflow analysis
-limits the result to the qualifier upper bound of the result type, so the result
-might differ from the qualifier that the adaptation method returns.
+qualifier of the store's value, if it is more specific), not `@B`.  With the
+default type factory, the type factory's value is the declared return type of
+the conversion method, such as `Integer.valueOf()`, including for the
+conversion of an enhanced for loop's element.  A type factory can refine the
+type that it computes for that call, so its value can differ.  For a converted
+value whose type is a type variable, such as `T` for `T extends @Odd Integer`,
+in a hierarchy in which the converted value has no qualifier, dataflow passes
+the qualifier of the bound, such as `@Odd`, to the adaptation method, which
+might preserve it.  In a hierarchy in which the converted value has a
+qualifier, dataflow passes that qualifier instead.  Dataflow analysis limits the
+result to the qualifier upper bound of the result type, so the result might
+differ from the qualifier that the adaptation method returns.
 
 New methods in `JavaExpression`:
 
