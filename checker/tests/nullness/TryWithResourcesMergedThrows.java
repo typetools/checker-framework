@@ -71,7 +71,8 @@ public class TryWithResourcesMergedThrows {
   }
 
   // RawGenericBoth inherits GenericIOExceptionClose.close() from a raw supertype, so as a member of
-  // RawGenericBoth it is not generic and throws IOException.  javac adapts the throws clauses to that declaration, not to
+  // RawGenericBoth it is not generic and throws IOException.  javac adapts the throws clauses to
+  // that declaration, not to
   // ThrowsClassTypeParameter.close():  it erases `throws E` to `throws Exception`, so close()
   // throws IOException.
   @SuppressWarnings("rawtypes")
