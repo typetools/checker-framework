@@ -480,7 +480,8 @@ public class QualifierDefaults {
           VariableTree vtree = (VariableTree) t;
           @SuppressWarnings("interning:not.interned") // check whether prev is the initializer
           boolean inInitializer = prev == vtree.getInitializer();
-          // As in `nearestEnclosingExceptLocal`, an initializer is in the scope of its variable only
+          // As in `nearestEnclosingExceptLocal`, an initializer is in the scope of its variable
+          // only
           // if the variable has a @DefaultQualifier annotation.
           if (!(prev instanceof ModifiersTree)
               && (!inInitializer || hasDefaultQualifierAnnotation(vtree))) {

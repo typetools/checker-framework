@@ -209,9 +209,10 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    *
    * <p>This method returns false, after possibly side-effecting {@code javacType}, if {@code
    * javacType} has a part that this method does not handle: a wildcard with a lower bound whose
-   * Java type differs from that of the corresponding lower bound in {@code projected}, a captured
-   * type variable, or any other part that differs from the corresponding part of {@code projected}
-   * and is not a declared type, an array type, or a wildcard.
+   * Java type differs from that of the corresponding lower bound in {@code projected} and is not a
+   * declared type without type arguments, a captured type variable, or any other part that differs
+   * from the corresponding part of {@code projected} and is not a declared type, an array type, or
+   * a wildcard.
    *
    * @param projected a type whose qualifiers to copy
    * @param javacType the type into which to copy the qualifiers; side-effected by this method
@@ -278,9 +279,12 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * Replaces the qualifiers of {@code javacTypeArg} by those of {@code projectedTypeArg}, without
    * changing the Java type of {@code javacTypeArg}. Like {@link #copyQualifiers}, but {@code
    * javacTypeArg} is a type argument, which can be a wildcard that contains {@code
-   * projectedTypeArg}. The upper bound of such a wildcard without a lower bound gets the qualifiers
-   * of the upper bound of {@code projectedTypeArg}, and its lower bound gets the bottom qualifiers.
-   * A wildcard with a lower bound is handled by {@link #copyQualifiersToLowerBoundedWildcard}.
+   * projectedTypeArg}. A wildcard with a lower bound is handled by {@link
+   * #copyQualifiersToLowerBoundedWildcard} if possible. Otherwise, the upper bound of such a
+   * wildcard gets the qualifiers of the upper bound of {@code projectedTypeArg}, and its lower
+   * bound gets the bottom qualifiers. For example, if {@code projectedTypeArg} is {@code @Nullable
+   * Object} and {@code javacTypeArg} is {@code ? super String}, then the result is {@code ?
+   * super @NonNull String extends @Nullable Object}.
    *
    * @param projectedTypeArg a type argument whose qualifiers to copy
    * @param javacTypeArg the type argument into which to copy the qualifiers; side-effected by this
@@ -296,8 +300,20 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       return copyQualifiers(projectedTypeArg, javacTypeArg, f);
     }
     AnnotatedWildcardType javacWildcard = (AnnotatedWildcardType) javacTypeArg;
+    AnnotatedTypeMirror javacLower = javacWildcard.getSuperBound();
     if (javacWildcard.getUnderlyingType().getSuperBound() != null) {
-      return copyQualifiersToLowerBoundedWildcard(projectedTypeArg, javacWildcard, f);
+      if (copyQualifiersToLowerBoundedWildcard(projectedTypeArg, javacWildcard, f)) {
+        return true;
+      }
+      // Otherwise, give the lower bound the bottom qualifiers, as below.  Bottom primary qualifiers
+      // on a lower bound such as the `List<String>` of `? super List<String>` would not make it a
+      // subtype of `projectedTypeArg`, because its type arguments are invariant.  Handle only a
+      // lower bound whose qualifiers are its primary qualifiers.
+      if (javacLower.getKind() != TypeKind.DECLARED
+          || !((AnnotatedDeclaredType) javacLower).getTypeArguments().isEmpty()
+          || ((AnnotatedDeclaredType) javacLower).getEnclosingType() != null) {
+        return false;
+      }
     }
     AnnotatedTypeMirror projectedUpper =
         projectedTypeArg.getKind() == TypeKind.WILDCARD
@@ -307,9 +323,7 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
     if (!copyQualifiers(projectedUpper, javacUpper, f)) {
       return false;
     }
-    javacWildcard
-        .getSuperBound()
-        .replaceAnnotations(f.getQualifierHierarchy().getBottomAnnotations());
+    javacLower.replaceAnnotations(f.getQualifierHierarchy().getBottomAnnotations());
     return true;
   }
 
@@ -318,8 +332,8 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * projectedTypeArg}, which it contains, without changing the Java type of {@code javacWildcard}.
    * The lower bound of {@code javacWildcard} gets the qualifiers of the lower bound of {@code
    * projectedTypeArg} (which is {@code projectedTypeArg} itself if it is not a wildcard). If {@code
-   * projectedTypeArg} is a wildcard, the upper bound of {@code javacWildcard} gets the qualifiers of
-   * its upper bound; otherwise, the upper bound of {@code javacWildcard} keeps its default
+   * projectedTypeArg} is a wildcard, the upper bound of {@code javacWildcard} gets the qualifiers
+   * of its upper bound; otherwise, the upper bound of {@code javacWildcard} keeps its default
    * qualifiers, so that {@code javacWildcard} contains every type argument that its Java type
    * contains and whose qualifiers are within those bounds.
    *

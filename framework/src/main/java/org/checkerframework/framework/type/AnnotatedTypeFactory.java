@@ -28,6 +28,7 @@ import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
+import com.sun.source.util.TreeScanner;
 import com.sun.source.util.Trees;
 import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.processing.JavacProcessingEnvironment;
@@ -591,11 +592,16 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
         @Override
         public Boolean visitDeclared_Declared(
-            AnnotatedDeclaredType type1, AnnotatedDeclaredType type2, Void v) {
-          // `EquivalentAtmComboScanner` does not scan enclosing types.
-          return reduce(
-              super.visitDeclared_Declared(type1, type2, v),
-              scan(type1.getEnclosingType(), type2.getEnclosingType(), v));
+            AnnotatedDeclaredType type1, AnnotatedDeclaredType type2, Void p) {
+          Boolean r = super.visitDeclared_Declared(type1, type2, p);
+          // `EquivalentAtmComboScanner` does not compare enclosing types, as in
+          // `Outer<@A String>.Inner`.
+          AnnotatedDeclaredType enclosing1 = type1.getEnclosingType();
+          AnnotatedDeclaredType enclosing2 = type2.getEnclosingType();
+          if (enclosing1 == null || enclosing2 == null) {
+            return reduce(r, enclosing1 == null && enclosing2 == null);
+          }
+          return reduce(r, scan(enclosing1, enclosing2, p));
         }
       };
 
@@ -1754,7 +1760,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @return AnnotatedTypeMirror of the element with explicitly-written and stub file annotations
    */
   public AnnotatedTypeMirror fromElement(Element elt) {
-    if (shouldCache && elementCache.containsKey(elt)) {
+    // The type of a `var` binding variable in a record pattern depends on the matched type, which
+    // can change as dataflow analysis iterates, so it is not cached.
+    boolean cacheable = shouldCache && !isVarBindingVariableInRecordPattern(elt);
+    if (cacheable && elementCache.containsKey(elt)) {
       return elementCache.get(elt).deepCopy();
     }
     if (elt.getKind() == ElementKind.PACKAGE) {
@@ -1807,10 +1816,48 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     }
     // Caching is disabled if annotation files are being parsed, because calls to this
     // method before the annotation files are fully read can return incorrect results.
-    if (shouldCache && !isParsingAnnotationFiles()) {
+    if (cacheable && !isParsingAnnotationFiles()) {
       elementCache.put(elt, type.deepCopy());
     }
     return type;
+  }
+
+  /**
+   * Returns true if {@code elt} is a binding variable that is declared with {@code var} by a type
+   * pattern nested in a record pattern. The type of such a binding variable is computed from the
+   * type of the record component, which depends on the matched type.
+   *
+   * @param elt an element
+   * @return true if {@code elt} is a {@code var} binding variable nested in a record pattern
+   */
+  private boolean isVarBindingVariableInRecordPattern(Element elt) {
+    return elt.getKind() == ElementKind.BINDING_VARIABLE
+        && isVarBindingVariableInRecordPattern(declarationFromElement(elt));
+  }
+
+  /**
+   * Returns true if {@code decl} declares, with {@code var}, a binding variable of a type pattern
+   * nested in a record pattern. The type of such a binding variable is computed from the type of
+   * the record component, which depends on the matched type.
+   *
+   * @param decl a declaration, or null
+   * @return true if {@code decl} declares a {@code var} binding variable nested in a record pattern
+   */
+  private boolean isVarBindingVariableInRecordPattern(@Nullable Tree decl) {
+    // A binding variable has no initializer.
+    if (!(decl instanceof VariableTree variableTree)
+        || variableTree.getInitializer() != null
+        || !TreeUtils.isVariableTreeDeclaredUsingVar(variableTree)) {
+      return false;
+    }
+    TreePath path = getPath(variableTree);
+    if (path == null) {
+      return false;
+    }
+    TreePath bindingPatternPath = path.getParentPath();
+    return bindingPatternPath != null
+        && bindingPatternPath.getParentPath() != null
+        && TreeUtils.isDeconstructionPatternTree(bindingPatternPath.getParentPath().getLeaf());
   }
 
   /**
@@ -1877,9 +1924,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     }
     // The type of a `var` binding variable in a record pattern depends on the flow-sensitive type
     // of the matched expression, which can change between iterations of the dataflow analysis of a
-    // loop.  Do not cache it, lest a later iteration reuse the type from an earlier one.
-    // (`inferRecordPatternType` caches the inference, keyed on the matched type.)
-    boolean cacheable = shouldCache && !isVarBindingVariableOfRecordPattern(tree);
+    // loop.  As in `fromElement`, do not cache it, lest a later iteration reuse the type from an
+    // earlier one.  (`inferRecordPatternType` caches the inference, keyed on the matched type.)
+    boolean cacheable = shouldCache && !isVarBindingVariableInRecordPattern(tree);
     if (cacheable && fromMemberTreeCache.containsKey(tree)) {
       return fromMemberTreeCache.get(tree).deepCopy();
     }
@@ -1907,24 +1954,6 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     }
 
     return result;
-  }
-
-  /**
-   * Returns true if {@code tree} declares a binding variable in a record pattern without an
-   * explicit type, as in {@code Box(var x)}. The type of such a variable depends on the type of
-   * the expression that the record pattern is matched against.
-   *
-   * @param tree a method or variable declaration
-   * @return true if {@code tree} declares a {@code var} binding variable of a record pattern
-   */
-  private static boolean isVarBindingVariableOfRecordPattern(Tree tree) {
-    if (!(tree instanceof VariableTree variableTree)
-        || !(variableTree.getType() == null
-            || TreeUtils.isVariableTreeDeclaredUsingVar(variableTree))) {
-      return false;
-    }
-    Element elt = TreeUtils.elementFromDeclaration(variableTree);
-    return elt != null && elt.getKind() == ElementKind.BINDING_VARIABLE;
   }
 
   /**
@@ -5712,6 +5741,20 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
+   * Returns the inferred annotated type of the record pattern {@code recordPattern}. It is the
+   * receiver type of each accessor that the record pattern invokes implicitly.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   * @return the inferred annotated type of {@code recordPattern}
+   */
+  public AnnotatedDeclaredType getRecordPatternType(Tree recordPattern) {
+    TreePath path = getPath(recordPattern);
+    return path == null
+        ? getDefaultRecordPatternType(recordPattern)
+        : inferRecordPatternType(path).patternType().deepCopy();
+  }
+
+  /**
    * Infers the type of the record pattern at {@code path}.
    *
    * @param path the path to a {@code DeconstructionPatternTree}
@@ -5779,10 +5822,24 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @return the annotated types of the record components
    */
   public List<AnnotatedTypeMirror> getRecordComponentTypes(AnnotatedDeclaredType patternType) {
+    return CollectionsP.mapList(
+        AnnotatedExecutableType::getReturnType, getRecordAccessorTypes(patternType));
+  }
+
+  /**
+   * Returns the annotated types of the accessors of the record components of a record pattern whose
+   * type is {@code patternType}, in declaration order. Each accessor type is a member of the
+   * capture of {@code patternType}, with polymorphic qualifiers resolved: the type of an invocation
+   * of the accessor on a receiver of that captured type.
+   *
+   * @param patternType the type of a record pattern
+   * @return the annotated types of the accessors of the record components
+   */
+  public List<AnnotatedExecutableType> getRecordAccessorTypes(AnnotatedDeclaredType patternType) {
     AnnotatedTypeMirror receiverType = applyCaptureConversion(patternType);
     TypeElement record = TypesUtils.getTypeElement(patternType.getUnderlyingType());
     assert record != null : "@AssumeAssertion(nullness): a record pattern's type is a record";
-    List<AnnotatedTypeMirror> componentTypes = new ArrayList<>();
+    List<AnnotatedExecutableType> accessorTypes = new ArrayList<>();
     for (RecordComponentElement component : record.getRecordComponents()) {
       ExecutableElement accessor = component.getAccessor();
       AnnotatedExecutableType accessorType =
@@ -5793,9 +5850,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       resolvePolymorphicQualifiersWithReceiver(receiverType, accessorType);
       AnnotatedExecutableType memberType =
           AnnotatedTypes.asMemberOf(types, this, receiverType, accessor, accessorType);
-      componentTypes.add(memberType.getReturnType());
+      accessorTypes.add(memberType);
     }
-    return componentTypes;
+    return accessorTypes;
   }
 
   /**
@@ -5904,21 +5961,29 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Returns the annotated type of {@code matchedExpression}, an expression that a pattern is
-   * matched against. If {@code matchedExpression} is a method invocation, this method first removes
-   * its type from {@link #fromExpressionTreeCache}. During the dataflow analysis of a loop, that
-   * cache can hold a type of the method invocation that a later iteration makes wrong (see <a
+   * matched against. This method first removes the types of {@code matchedExpression} and of its
+   * subexpressions from {@link #fromExpressionTreeCache}. During the dataflow analysis of a loop,
+   * that cache can hold a type of a method invocation, or of an expression whose type is computed
+   * from a method invocation (such as the field access {@code holder(x).value}), that a later
+   * iteration makes wrong (see <a
    * href="https://github.com/typetools/checker-framework/issues/602">issue #602</a>). Unlike an
-   * ordinary use of a method invocation's type, the type of a pattern variable is computed from the
+   * ordinary use of such an expression's type, the type of a pattern variable is computed from the
    * matched type, so a stale matched type would make the pattern variable's type wrong.
    *
    * @param matchedExpression the expression that a pattern is matched against
    * @return the annotated type of {@code matchedExpression}
    */
   private AnnotatedTypeMirror getUncachedTypeOfMatchedExpression(ExpressionTree matchedExpression) {
-    ExpressionTree withoutParens = TreeUtils.withoutParens(matchedExpression);
-    if (shouldCache && withoutParens instanceof MethodInvocationTree) {
-      fromExpressionTreeCache.remove(matchedExpression);
-      fromExpressionTreeCache.remove(withoutParens);
+    if (shouldCache) {
+      new TreeScanner<Void, Void>() {
+        @Override
+        public Void scan(@Nullable Tree tree, Void p) {
+          if (tree instanceof ExpressionTree) {
+            fromExpressionTreeCache.remove(tree);
+          }
+          return super.scan(tree, p);
+        }
+      }.scan(matchedExpression, null);
     }
     return getAnnotatedType(matchedExpression);
   }
