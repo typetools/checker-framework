@@ -72,4 +72,53 @@ public class KeyForSuperReceiver extends HashMap<String, Object> {
   Object keyForSuperOnThis(@KeyFor("super") String key) {
     return this.keyForSuperSuperGet(key);
   }
+
+  // At a call on the caller's own `this`, `@KeyFor("this")` and `@KeyFor("super")` are
+  // interchangeable.
+
+  void needKeyForSuper(@KeyFor("super") String key) {}
+
+  void needKeyForThis(@KeyFor("this") String key) {}
+
+  void keyForThisToKeyForSuper(@KeyFor("this") String key) {
+    this.needKeyForSuper(key);
+    needKeyForSuper(key);
+  }
+
+  void keyForSuperToKeyForThis(@KeyFor("super") String key) {
+    this.needKeyForThis(key);
+    needKeyForThis(key);
+  }
+
+  void keyForSuperToKeyForSuper(@KeyFor("super") String key) {
+    this.needKeyForSuper(key);
+  }
+}
+
+// A class that does not override `get`, so `this.get` returns the map's value type, which is
+// nullable.
+class KeyForSuperReceiverThisGet extends HashMap<String, @Nullable Object> {
+  Object nullableValuesKeyForSuper(@KeyFor("super") String key) {
+    // :: error: (return)
+    return this.get(key);
+  }
+}
+
+class KeyForSuperReceiverThisGetNonNull extends HashMap<String, Object> {
+  Object keyForSuperThisGet(@KeyFor("super") String key) {
+    return this.get(key);
+  }
+
+  Object keyForSuperImplicitGet(@KeyFor("super") String key) {
+    return get(key);
+  }
+
+  Object keyForThisSuperGet(@KeyFor("this") String key) {
+    return super.get(key);
+  }
+
+  Object keyForOtherThisGet(KeyForSuperReceiverThisGetNonNull other, @KeyFor("#1") String key) {
+    // :: error: (return)
+    return this.get(key);
+  }
 }
