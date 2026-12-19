@@ -21,7 +21,9 @@ import org.checkerframework.checker.index.qual.SubstringIndexFor;
 import org.checkerframework.checker.index.upperbound.UBQualifier.LessThanLengthOf;
 import org.checkerframework.checker.index.upperbound.UBQualifier.UpperBoundUnknownQualifier;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.common.value.ValueAnnotatedTypeFactory;
 import org.checkerframework.common.value.ValueCheckerUtils;
+import org.checkerframework.common.value.qual.StaticallyExecutable;
 import org.checkerframework.dataflow.analysis.RegularTransferResult;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
@@ -31,6 +33,7 @@ import org.checkerframework.dataflow.cfg.node.CaseNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.IntegerLiteralNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
+import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NumericalAdditionNode;
 import org.checkerframework.dataflow.cfg.node.NumericalMultiplicationNode;
@@ -676,6 +679,46 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
+   * {@inheritDoc}
+   *
+   * <p>If the operand is a subtraction whose narrowed result might wrap around, as in {@code --c}
+   * for a {@code char c}, then the result is {@code @UpperBoundUnknown}.
+   */
+  @Override
+  public TransferResult<CFValue, CFStore> visitNarrowingConversion(
+      NarrowingConversionNode n, TransferInput<CFValue, CFStore> in) {
+    TransferResult<CFValue, CFStore> result = super.visitNarrowingConversion(n, in);
+    if (narrowedSubtractionMightWrap(n, atypeFactory.getValueAnnotatedTypeFactory())) {
+      result.setResultValue(
+          analysis.createSingleAnnotationValue(atypeFactory.UNKNOWN, n.getType()));
+    }
+    return result;
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>This implementation also uses the Lower Bound Checker.
+   */
+  @Override
+  protected @Nullable Long getMinValue(Node node, ValueAnnotatedTypeFactory valueFactory) {
+    Long valueMin = super.getMinValue(node, valueFactory);
+    Long lowerBoundMin =
+        atypeFactory.hasLowerBoundTypeByClass(node, Positive.class)
+            ? Long.valueOf(1)
+            : atypeFactory.hasLowerBoundTypeByClass(node, NonNegative.class)
+                ? Long.valueOf(0)
+                : null;
+    if (valueMin == null) {
+      return lowerBoundMin;
+    } else if (lowerBoundMin == null) {
+      return valueMin;
+    } else {
+      return Math.max(valueMin, lowerBoundMin);
+    }
+  }
+
+  /**
    * Computes a type of a sequence length access. This is case 18.
    *
    * @param n sequence length access node
@@ -765,7 +808,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *
    * <p>When {@code receiver.startsWith(argument)} evaluates to true, we know that {@code
    * receiver.length() >= argument.length()}. This means {@code argument.length()} is a valid index
-   * for {@code receiver.substring()}.
+   * for {@code receiver.substring()}. This method makes that refinement only if each evaluation of
+   * {@code receiver} yields an equal string (see {@link #hasDeterministicValue}) and {@code
+   * argument} is deterministic.
    */
   @Override
   protected void processConditionalPostconditions(
@@ -787,7 +832,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       JavaExpression receiverExpr = JavaExpression.fromNode(receiverNode);
       JavaExpression argumentExpr = JavaExpression.fromNode(argumentNode);
 
-      if (!receiverExpr.containsUnknown() && !argumentExpr.containsUnknown()) {
+      // The refinement names the receiver and the argument, so it is valid only if each evaluation
+      // of the receiver yields a string of the same length, and likewise for the argument.  For
+      // example, two calls to `next()` might return strings of different lengths.
+      if (!receiverExpr.containsUnknown()
+          && !argumentExpr.containsUnknown()
+          && hasDeterministicValue(receiverExpr)
+          && argumentExpr.isDeterministic(atypeFactory)) {
         // Create @LTEqLengthOf(receiver).
         // LTLengthOf with offset=0 means "< length", so offset=-1 means "<= length".
         String receiverString = receiverExpr.toString();
@@ -805,6 +856,29 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         }
       }
     }
+  }
+
+  /**
+   * Returns true if each evaluation of {@code expr} yields an equal value, though not necessarily
+   * the same object. For example, each evaluation of {@code s.trim()} yields an equal string, but
+   * {@code s.trim()} is not deterministic, because {@code trim()} can return a new string each
+   * time. This method is conservative: it returns false for some expressions that do yield equal
+   * values.
+   *
+   * @param expr an expression
+   * @return true if each evaluation of {@code expr} yields an equal value; false if it might not
+   */
+  private boolean hasDeterministicValue(JavaExpression expr) {
+    // A statically executable method computes its result from the values of its receiver and
+    // arguments.  A deterministic method might depend on the identity of its receiver and
+    // arguments, so this method does not recurse into the call of a deterministic method.
+    if (expr instanceof MethodCall methodCall
+        && atypeFactory.getDeclAnnotation(methodCall.getElement(), StaticallyExecutable.class)
+            != null) {
+      return hasDeterministicValue(methodCall.getReceiver())
+          && methodCall.getArguments().stream().allMatch(this::hasDeterministicValue);
+    }
+    return expr.isDeterministic(atypeFactory);
   }
 
   /**

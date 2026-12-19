@@ -44,6 +44,8 @@ import org.checkerframework.checker.mustcall.CreatesMustCallForToJavaExpression;
 import org.checkerframework.checker.mustcall.MustCallAnnotatedTypeFactory;
 import org.checkerframework.checker.mustcall.MustCallChecker;
 import org.checkerframework.checker.mustcall.qual.CreatesMustCallFor;
+import org.checkerframework.checker.mustcall.qual.MustCall;
+import org.checkerframework.checker.mustcall.qual.MustCallUnknown;
 import org.checkerframework.checker.mustcall.qual.NotOwning;
 import org.checkerframework.checker.mustcall.qual.Owning;
 import org.checkerframework.checker.mustcall.qual.PolyMustCall;
@@ -68,6 +70,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVari
 import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
+import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeSystemError;
@@ -158,6 +161,17 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
         AnnotationMirror mustCallAnno =
             mcAtf.getAnnotatedType(targetTypeElt).getPrimaryAnnotationInHierarchy(mcAtf.TOP);
         mustCallValues = rlTypeFactory.getMustCallValues(mustCallAnno);
+      } else if (targetType instanceof TypeVariable typeVariable
+          && (AnnotationUtils.containsSameByClass(
+                  typeVariable.getAnnotationMirrors(), MustCall.class)
+              || AnnotationUtils.containsSameByClass(
+                  typeVariable.getAnnotationMirrors(), MustCallUnknown.class))) {
+        // An explicit qualifier on a use of a type variable, as in `@MustCall({}) T target`,
+        // overrides the bound.
+        mustCallValues = ResourceLeakUtils.getMustCallValues(typeVariable, mcAtf);
+        if (mustCallValues == null) {
+          throw new BugInCF("No must-call values for " + typeVariable);
+        }
       } else if (targetType instanceof TypeVariable typeVariable) {
         // A type variable has the must-call obligations of its upper bound, such as
         // `@MustCall("close") Object`, `Closeable`, or `Closeable & Comparable<T>`.
