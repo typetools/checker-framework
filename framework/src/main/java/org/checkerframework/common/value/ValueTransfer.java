@@ -1409,9 +1409,9 @@ public class ValueTransfer extends CFTransfer {
    * Returns a numeric type for a comparison operand of the given type. That is the type itself if
    * it is a primitive or boxed numeric type, and otherwise, for a type variable or intersection
    * type, the first of its bounds that is one, as {@code Integer} for a type variable {@code T
-   * extends Integer}. A switch selector whose type is such a type variable keeps that type when
-   * the switch has a {@code case null} label, so the comparison of the selector with a constant
-   * has an operand of that type.
+   * extends Integer}. A switch selector whose type is such a type variable keeps that type when the
+   * switch has a {@code case null} label, so the comparison of the selector with a constant has an
+   * operand of that type.
    *
    * @param type the type of a comparison operand
    * @return a primitive or boxed numeric type for {@code type}, or {@code type} itself if there is
@@ -1953,7 +1953,11 @@ public class ValueTransfer extends CFTransfer {
           (currentValueFromStore == null
               ? atypeFactory.UNKNOWNVAL
               : getValueAnnotation(currentValueFromStore));
-      if (AnnotationUtils.areSameByName(anno, ValueAnnotatedTypeFactory.DOUBLEVAL_NAME)) {
+      // Round the stored annotation whatever the kind of `anno`:  an `@IntRange` for the values of
+      // a `float` that a comparison permits is also incomparable to the unrounded `@IntVal` of an
+      // integer that was converted to the `float`.  `roundToType` returns its argument for a
+      // non-floating-point type.
+      if (TypesUtils.isFloatingPoint(je.getType())) {
         AnnotationMirror roundedAnno = roundToType(currentAnno, je.getType());
         // If `roundedAnno` is `@UnknownVal`, the stored annotation is a range too wide to
         // enumerate; it remains sound, so let `insertValue` keep it.

@@ -1062,6 +1062,19 @@ public class DependentTypesHelper {
   }
 
   /**
+   * Returns true if an element of the given annotation that is a Java expression (an element that
+   * is annotated with {@code @JavaExpression}) contains a string that represents an error in a Java
+   * expression (see {@link DependentTypesError#isExpressionError}). Returns false for an annotation
+   * that has no such element.
+   *
+   * @param am an annotation
+   * @return true if a Java expression element of {@code am} contains an expression error string
+   */
+  public boolean hasExpressionError(AnnotationMirror am) {
+    return hasDependentAnnotations() && isExpressionAnno(am) && !errorElements(am).isEmpty();
+  }
+
+  /**
    * Reports a flowexpr.parse.error error for each Java expression in the given annotation that is
    * an expression error string.
    *

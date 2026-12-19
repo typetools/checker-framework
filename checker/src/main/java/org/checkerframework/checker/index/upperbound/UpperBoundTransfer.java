@@ -1,9 +1,16 @@
 package org.checkerframework.checker.index.upperbound;
 
+import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
+import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.LambdaExpressionTree;
+import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
+import com.sun.source.util.TreeScanner;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -45,6 +52,7 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NumericalAdditionNode;
 import org.checkerframework.dataflow.cfg.node.NumericalMultiplicationNode;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
+import org.checkerframework.dataflow.cfg.node.SwitchExpressionNode;
 import org.checkerframework.dataflow.cfg.node.TernaryExpressionNode;
 import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.cfg.node.UnaryOperationNode;
@@ -339,8 +347,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Returns the given value, without the part of a {@link LessThanLengthOf} or polymorphic qualifier
-   * that might not hold after rounding (see {@link #discardBoundOfFloat} and {@link
+   * Returns the given value, without the part of a {@link LessThanLengthOf} or polymorphic
+   * qualifier that might not hold after rounding (see {@link #discardBoundOfFloat} and {@link
    * #boundAfterRounding}).
    *
    * @param value the value of the right-hand side of an assignment to a {@code float} or {@code
@@ -395,8 +403,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Returns true if the given value, of type {@code double}, might be the result of a conversion
-   * of a {@code long} to {@code double}, which might round the value up, so that the bound of the
+   * Returns true if the given value, of type {@code double}, might be the result of a conversion of
+   * a {@code long} to {@code double}, which might round the value up, so that the bound of the
    * {@code long} might not hold for it. Looks through widening and narrowing conversions, casts,
    * and the arms of a conditional expression. For example, returns true for {@code l}, {@code
    * (double) l}, and {@code b ? l : d} for a {@code long} {@code l} and a {@code double} {@code d}.
@@ -546,7 +554,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         return false;
       }
       if (node instanceof TernaryExpressionNode ternary) {
-        // The type of a conditional expression is the least upper bound of the types of its arms.
+        // The type of a conditional expression is the least upper bound of the types of its arms,
+        // each converted to `float`.  Its bound holds if the bound of each arm holds.
         Node thenOperand = ternary.getThenOperand();
         Node elseOperand = ternary.getElseOperand();
         return (isUnroundedFloat(thenOperand) || isExactConversionToFloat(thenOperand))
@@ -1031,10 +1040,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * rounding to {@code float} might make a value greater than its bound, or if the value of {@code
    * left} is the result of a conversion that might round it (see {@link #convertsValue}), such as
    * the conversion of a {@code long} to {@code double}, because the rounded value might not satisfy
-   * the bound of the unrounded value. Refines neither
-   * the operands of an arithmetic operation in {@code right}, because floating-point arithmetic
-   * rounds, nor {@code right} with a literal or polymorphic qualifier of {@code left}, because such
-   * a qualifier denotes an exact value.
+   * the bound of the unrounded value. Refines neither the operands of an arithmetic operation in
+   * {@code right}, because floating-point arithmetic rounds, nor {@code right} with a literal or
+   * polymorphic qualifier of {@code left}, because such a qualifier denotes an exact value.
    *
    * @param left the greater or equal operand of a floating-point comparison
    * @param leftAnno the upper bound annotation of {@code left}
@@ -1117,6 +1125,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   private UBQualifier qualifierWhenComparisonCompletes(UBQualifier qualifier, Node node) {
     if (!(qualifier instanceof LessThanLengthOf)) {
       return qualifier;
+    }
+    if (switchCasesMayWrite(firstEvaluatedOperand(node))) {
+      return UpperBoundUnknownQualifier.UNKNOWN;
     }
     // The qualifier of an arithmetic operation is computed from the qualifiers of its operands,
     // which describe the values that the operands' expressions had when the operands were
@@ -1207,8 +1218,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * qualifiers of the receiver and arguments, and a later argument, or the call itself, might
    * change an expression that such a qualifier contains. For example, returns {@code a.length} for
    * {@code id(a.length, reset())}, where {@code id} returns its first argument and {@code reset()}
-   * reassigns {@code a}. The declared qualifier of any other method's return type holds when the
-   * call completes.
+   * reassigns {@code a}.
+   *
+   * <p>Likewise looks through a call to a method whose return type has a dependent qualifier, such
+   * as {@code @LTEqLengthOf("#1")}. Viewpoint adaptation replaces {@code #1} by the argument
+   * expression, such as {@code a}, but a later argument might reassign {@code a}, as in {@code
+   * len(a, (a = new int[0]).length)}, so the adapted qualifier might not hold for the value of
+   * {@code a} when the call completes. The declared qualifier of any other method's return type
+   * holds when the call completes.
    *
    * @param node a node
    * @return a node that is evaluated, when {@code node} is evaluated, no later than any node whose
@@ -1217,10 +1234,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   private Node firstEvaluatedOperand(Node node) {
     while (true) {
       if (node instanceof MethodInvocationNode invocation
-          && atypeFactory
-              .getAnnotatedType(invocation.getTarget().getMethod())
-              .getReturnType()
-              .hasPrimaryAnnotation(atypeFactory.POLY)) {
+          && returnQualifierMightDependOnOperands(invocation)) {
         Node receiver = invocation.getTarget().getReceiver();
         if (sourcePath(receiver) != null) {
           node = receiver;
@@ -1255,6 +1269,79 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         return node;
       }
     }
+  }
+
+  /**
+   * Returns true if {@code node} is a switch expression, and the code in its cases might write a
+   * variable, field, or array element: that is, if a case contains an assignment, an increment or
+   * decrement, a method call, an object creation, or a string concatenation, which might call a
+   * {@code toString()} method.
+   *
+   * <p>The qualifier of a switch expression is computed from the qualifiers of the values that its
+   * cases yield, which describe the values that the expressions in them had when the values were
+   * evaluated. The writes that {@link #mayChangeBeforeComparisonCompletes} considers for the switch
+   * expression follow all of its cases, so they omit a write in a case, such as that of {@code
+   * reset()} in {@code switch (k) { default -> a.length - reset(); }}, where {@code reset()}
+   * reassigns {@code a}. The body of a lambda expression or of a class in a case is not evaluated
+   * with the case, so it is not considered.
+   *
+   * @param node a node
+   * @return true if {@code node} is a switch expression whose cases might write a location
+   */
+  private static boolean switchCasesMayWrite(Node node) {
+    if (!(node instanceof SwitchExpressionNode switchNode)) {
+      return false;
+    }
+    boolean[] found = {false};
+    new TreeScanner<Void, Void>() {
+      @Override
+      public Void scan(Tree tree, Void p) {
+        if (tree == null || found[0]) {
+          return null;
+        }
+        if (tree instanceof LambdaExpressionTree || tree instanceof ClassTree) {
+          return null;
+        }
+        if (tree instanceof AssignmentTree
+            || tree instanceof CompoundAssignmentTree
+            || tree instanceof MethodInvocationTree
+            || tree instanceof NewClassTree
+            || TreeUtils.isStringConcatenation(tree)) {
+          found[0] = true;
+          return null;
+        }
+        switch (tree.getKind()) {
+          case PREFIX_INCREMENT, PREFIX_DECREMENT, POSTFIX_INCREMENT, POSTFIX_DECREMENT -> {
+            found[0] = true;
+            return null;
+          }
+          default -> {
+            return super.scan(tree, p);
+          }
+        }
+      }
+    }.scan(switchNode.getTree().getCases(), null);
+    return found[0];
+  }
+
+  /**
+   * Returns true if the qualifier of the given call might be computed from, or mention expressions
+   * in, the call's receiver or arguments: that is, if the declared return type of the called method
+   * has a polymorphic qualifier or a dependent qualifier such as {@code @LTLengthOf("#1")}.
+   *
+   * @param invocation a method invocation
+   * @return true if the qualifier of {@code invocation} might depend on its receiver or arguments
+   */
+  private boolean returnQualifierMightDependOnOperands(MethodInvocationNode invocation) {
+    AnnotatedTypeMirror returnType =
+        atypeFactory.getAnnotatedType(invocation.getTarget().getMethod()).getReturnType();
+    if (returnType.hasPrimaryAnnotation(atypeFactory.POLY)) {
+      return true;
+    }
+    AnnotationMirror anno = returnType.getPrimaryAnnotationInHierarchy(atypeFactory.UNKNOWN);
+    return anno != null
+        && UBQualifier.createUBQualifier(anno, (UpperBoundChecker) atypeFactory.getChecker())
+            .isLessThanLengthQualifier();
   }
 
   /**
