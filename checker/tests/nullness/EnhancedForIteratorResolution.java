@@ -241,9 +241,13 @@ public class EnhancedForIteratorResolution {
   }
 
   // A type can inherit a generic `iterator()` method.  Its return type is the same as that of
-  // `Iterable<String>.iterator()`, so javac might choose either method.  `AGenericIterable` sorts
-  // before `PlainIterable`, so the generic method might come first.
+  // `PlainIterable.iterator()`, but these loops test the subsignature rule:  the non-generic
+  // `PlainIterable.iterator()` is a subsignature of the generic method, but the generic method is
+  // not a subsignature of the non-generic one.  So `PlainIterable.iterator()` wins regardless of
+  // the order of the superinterfaces.  Only the generic method is `@SideEffectFree`, so the loop
+  // invalidates the refinement of `f` if and only if `PlainIterable.iterator()` wins.
   interface AGenericIterable {
+    @SideEffectFree
     <T> Iterator<String> iterator();
   }
 
@@ -252,14 +256,20 @@ public class EnhancedForIteratorResolution {
   interface GenericIterableLast extends PlainIterable, AGenericIterable {}
 
   void genericIterableFirst(GenericIterableFirst r) {
-    for (String s : r) {
-      s.toString();
+    if (f != null) {
+      for (String s : r) {
+        // :: error: [dereference.of.nullable]
+        f.toString();
+      }
     }
   }
 
   void genericIterableLast(GenericIterableLast r) {
-    for (String s : r) {
-      s.toString();
+    if (f != null) {
+      for (String s : r) {
+        // :: error: [dereference.of.nullable]
+        f.toString();
+      }
     }
   }
 

@@ -259,6 +259,39 @@ public class TryWithResourcesSelfSuppression {
     }
   }
 
+  // Like selfSuppressionOnlyForTypesThatCloseThrows, but the exceptions pass through an inner
+  // finally block before they reach the synthetic finally block.  The inner finally block gives a
+  // MyException and an OtherException different copies, so that their stores do not merge before
+  // the synthetic finally block separates them.
+  void selfSuppressionOnlyForTypesThatCloseThrowsThroughInnerFinally(
+      ResourceThrowingMyException r, MyException ex, OtherException other, boolean b) {
+    @Nullable Object o = "";
+    try {
+      try {
+        try (r) {
+          try {
+            try {
+              if (b) {
+                throw ex;
+              }
+              o = null;
+              throw other;
+            } finally {
+              log();
+            }
+          } catch (RuntimeException | Error e) {
+            o = "";
+            return;
+          }
+        }
+      } catch (MyException | OtherException e) {
+        o = "";
+      }
+    } catch (IllegalArgumentException e) {
+      o.toString();
+    }
+  }
+
   void mightThrow() throws IOException {}
 
   void log() {}
@@ -269,6 +302,12 @@ public class TryWithResourcesSelfSuppression {
   // it, but a MyException and an OtherException still get different copies of the synthetic
   // finally block, because only a MyException can be the exception that close() throws.  If the
   // budget is increased, deepen the nesting so that it still uses up the budget.
+  // The absence of a warning below does not distinguish a self-suppression edge that reaches the
+  // handler with a non-null `o` from a missing edge.  Method selfSuppressionAfterBudgetIsUsedUp in
+  // dataflow/tests/cfgconstruction/Test.java, which dataflow/src/test/java/cfgconstruction/
+  // CFGConstruction.java checks, has the same structure; that check verifies that the budget is
+  // used up, that the copy for the exception that close() throws has the IllegalArgumentException
+  // edge, and that the copy for the other exception lacks it.
   void selfSuppressionOnlyForTypesThatCloseThrowsAfterBudgetIsUsedUp(
       ResourceThrowingMyException r, MyException ex, OtherException other, boolean b) {
     try {

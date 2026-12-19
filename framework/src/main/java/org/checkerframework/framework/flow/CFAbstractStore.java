@@ -417,14 +417,13 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * {@code x.getF()} does not contain {@code x.f}.
    *
    * <p>The approximation misses state that a call reads but does not reach through its receiver or
-   * arguments. Static state is the main such case: the receiver of a static call is a class name,
-   * which reaches nothing, so only the arguments contribute. If {@code Util.getField()} returns
-   * {@code Other.field}, this method returns false for {@code Util.getField()} and {@code
-   * Other.field}, even though a call to a {@code @SideEffectsOnly("Other.field")} method can change
-   * the call's value. (For a static call with no modifiable argument, the omission is masked by
-   * {@link #isSideEffected}, which returns false before reaching this method because such a call is
-   * not {@link JavaExpression#isModifiableByOtherCode}; its refinement survives every call, not
-   * just a {@code @SideEffectsOnly} one.)
+   * arguments. Static state is the main such case, so this method conservatively returns true if
+   * {@code seOnlyExpr} contains an access of a static field: if {@code Util.getField()} returns
+   * {@code Other.field}, a call to a {@code @SideEffectsOnly("Other.field")} method can change the
+   * value of {@code Util.getField().g}. (For a static call with no modifiable argument, such as
+   * {@code Util.getField()} itself, {@link #isSideEffected} returns false before reaching this
+   * method because such a call is not {@link JavaExpression#isModifiableByOtherCode}; its
+   * refinement survives every call, not just a {@code @SideEffectsOnly} one.)
    *
    * <p>The call need not be {@code expr} itself: the value of {@code x.getF().g} and of {@code
    * x.getArr()[0]} also changes when the value of the call within them does. Such an expression
@@ -439,6 +438,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   private boolean callMayChangeValue(JavaExpression expr, JavaExpression seOnlyExpr) {
     if (expr instanceof MethodCall methodCall) {
+      if (readsStaticField(seOnlyExpr)) {
+        // Any method might read static state, which its receiver and arguments do not reach.
+        return true;
+      }
       if (mayReach(methodCall.getReceiver(), seOnlyExpr)) {
         return true;
       }
@@ -456,6 +459,28 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     } else {
       return false;
     }
+  }
+
+  /**
+   * Returns true if {@code expr} contains an access of a static field, so that modifying {@code
+   * expr} might change state that any method can read without reaching it through its receiver or
+   * arguments.
+   *
+   * @param expr an expression that might be modified
+   * @return true if {@code expr} contains an access of a static field
+   */
+  private static boolean readsStaticField(JavaExpression expr) {
+    boolean[] found = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+        if (fieldAccess.isStatic()) {
+          found[0] = true;
+        }
+        return super.visitFieldAccess(fieldAccess, unused);
+      }
+    }.scan(expr, null);
+    return found[0];
   }
 
   /**
