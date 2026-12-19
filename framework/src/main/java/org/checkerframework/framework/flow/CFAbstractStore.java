@@ -17,7 +17,6 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeMirror;
-import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.EnsuresNonNullIf;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store;
@@ -997,7 +996,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       arrayValues.remove(a);
     } else if (expr instanceof ClassName c) {
       classValues.remove(c);
-    } else if (expr instanceof ThisReference) {
+    } else if (expr instanceof ThisReference || expr instanceof SuperReference) {
+      // `this` and `super` denote the same object, so they share a slot, as in insertValue and
+      // getValue.
       thisValue = null;
     } else {
       // No other types of expressions are stored.
@@ -1393,16 +1394,17 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   }
 
   /**
-   * Returns true if the objects {@code a} and {@code b} can be aliases. Returns a conservative
-   * answer (i.e., returns {@code true} if not enough information is available to determine
-   * aliasing).
+   * Returns true if the objects {@code a} and {@code b} can be aliases, judging by their types.
+   * This method returns the result of {@link CFAbstractAnalysis#canAlias}, which does not depend on
+   * the contents of the store. It is final so that every client gets the same answer; a checker
+   * that changes the aliasing judgment overrides {@link CFAbstractAnalysis#canAlias}.
+   *
+   * <p>Contrary to the specification of {@link Store#canAlias}, the answer is not conservative when
+   * an interface type is involved. See https://github.com/typetools/checker-framework/issues/8558.
    */
   @Override
-  public boolean canAlias(JavaExpression a, JavaExpression b) {
-    TypeMirror tb = b.getType();
-    TypeMirror ta = a.getType();
-    Types types = analysis.getTypes();
-    return types.isSubtype(ta, tb) || types.isSubtype(tb, ta);
+  public final boolean canAlias(JavaExpression a, JavaExpression b) {
+    return analysis.canAlias(a, b);
   }
 
   /* --------------------------------------------------------- */
