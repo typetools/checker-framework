@@ -408,7 +408,10 @@ public final class IntelliJAnnotationParser {
 
   /**
    * Returns the {@link TypeElement} for the given class name, which may use either '.' or '$' to
-   * separate the name of a nested class from the name of its enclosing class.
+   * separate the name of a nested class from the name of its enclosing class. This method first
+   * looks up {@code className} unchanged, so that it finds a class whose name contains a literal
+   * '$', such as {@code p.My$Class}. If that lookup fails, this method looks up {@code className}
+   * with each '$' replaced by '.'.
    *
    * @param className a class name read from an {@code annotations.xml} file
    * @param elements the element utilities
@@ -416,9 +419,9 @@ public final class IntelliJAnnotationParser {
    */
   @SuppressWarnings("signature:argument") // an annotations.xml file contains canonical names
   private static @Nullable TypeElement getTypeElement(String className, Elements elements) {
-    TypeElement result = elements.getTypeElement(className.replace('$', '.'));
-    if (result == null) {
-      result = elements.getTypeElement(className);
+    TypeElement result = elements.getTypeElement(className);
+    if (result == null && className.indexOf('$') != -1) {
+      result = elements.getTypeElement(className.replace('$', '.'));
     }
     return result;
   }
@@ -940,7 +943,6 @@ public final class IntelliJAnnotationParser {
 
     // Strip generics from expectedTypeStr for comparison (e.g. List<String> -> List)
     String rawExpected = removeTypeArguments(expectedTypeStr).trim();
-    rawExpected = rawExpected.replace('$', '.');
 
     if (typeMirror.getKind().isPrimitive()) {
       return typeMirror.getKind().name().toLowerCase(Locale.ROOT).equals(rawExpected);
@@ -949,8 +951,11 @@ public final class IntelliJAnnotationParser {
     if (typeMirror.getKind() == TypeKind.DECLARED) {
       DeclaredType dt = (DeclaredType) typeMirror;
       TypeElement te = (TypeElement) dt.asElement();
-      String qualName = te.getQualifiedName().toString().replace('$', '.');
-      return qualName.equals(rawExpected);
+      // An item name can give a nested class by its canonical name, as in p.Outer.Inner, or by
+      // its binary name, as in p.Outer$Inner.  Compare to the actual names rather than replacing
+      // each '$' by '.', because a '$' can also be a literal part of a class's simple name.
+      return te.getQualifiedName().contentEquals(rawExpected)
+          || ElementUtils.getBinaryName(te).equals(rawExpected);
     }
 
     if (typeMirror.getKind() == TypeKind.TYPEVAR) {
