@@ -3229,7 +3229,8 @@ public abstract class CFAbstractTransfer<
      * {@code h.box} might have a field that refers back to {@code h}, through which the call might
      * reassign {@code h.box}. Therefore, this method treats an expression that designates an object
      * like one that designates a location, unless the object reaches no mutable object other than
-     * itself (see {@link #reachesNoOtherMutableObject}). For such an object, the call writes only
+     * itself (see {@link #reachesNoOtherMutableObject}) or is a fresh array that holds no existing
+     * object (see {@link #reachesNoExistingObject}). For such an object, the call writes only
      * the object itself, so this method checks only whether the object might hold {@code location}
      * (see {@link CFAbstractStore#sideEffectedObjectMayHoldLocation}).
      *
@@ -3245,8 +3246,13 @@ public abstract class CFAbstractTransfer<
      * @return true if the call might write the location that {@code location} denotes
      */
     private boolean sideEffectsOnlyMayWrite(JavaExpression location, JavaExpression seOnlyExpr) {
-      if (analysis.designatesSideEffectedObject(seOnlyExpr)
-          && reachesNoOtherMutableObject(seOnlyExpr.getType())) {
+      // A fresh array that holds no existing object, as `new Object[0]` does, reaches only itself
+      // and other fresh arrays, which no location in the comparison denotes.
+      boolean writesOnlyItself =
+          reachesNoOtherMutableObject(seOnlyExpr.getType())
+              || (seOnlyExpr instanceof ArrayCreation arrayCreation
+                  && reachesNoExistingObject(arrayCreation));
+      if (analysis.designatesSideEffectedObject(seOnlyExpr) && writesOnlyItself) {
         return CFAbstractStore.sideEffectedObjectMayHoldLocation(analysis, location, seOnlyExpr);
       }
       if (location instanceof FieldAccess fa
@@ -3259,7 +3265,7 @@ public abstract class CFAbstractTransfer<
           && mayBeSameElement(seOnlyElement, aa)) {
         return true;
       }
-      if (!reachesNoOtherMutableObject(seOnlyExpr.getType())
+      if (!writesOnlyItself
           && !(location instanceof FieldAccess field && field.isStatic())) {
         // The call might modify an object that is reached through `seOnlyExpr`, and that
         // `location` accesses without going through `seOnlyExpr` or an alias of it, as `c.item`
@@ -3293,6 +3299,34 @@ public abstract class CFAbstractTransfer<
       }
       return type.getKind() == TypeKind.ARRAY
           && isImmutableWithSubtypes(((ArrayType) type).getComponentType());
+    }
+
+    /**
+     * Returns true if the fresh array that the given array creation yields holds no existing
+     * object, so that a call that side-effects it reaches no object other than fresh arrays. That
+     * is the case if each initializer is a primitive, null, a class literal (which denotes a {@code
+     * Class} object that the call cannot modify, as in {@code CFAbstractStore.mayBeSameObject}), or
+     * an array creation that itself holds no existing object. For example, it is the case for
+     * {@code new Object[0]}, {@code new Object[2][3]}, and {@code new Object[] {null}}, but not for
+     * {@code new Object[] {alias}}.
+     *
+     * @param arrayCreation an array creation that a call side-effects
+     * @return true if the fresh array that {@code arrayCreation} yields holds no existing object
+     */
+    private boolean reachesNoExistingObject(ArrayCreation arrayCreation) {
+      for (JavaExpression initializer : arrayCreation.getInitializers()) {
+        TypeKind initializerKind = initializer.getType().getKind();
+        if (initializerKind.isPrimitive()
+            || initializerKind == TypeKind.NULL
+            || initializer instanceof ClassName) {
+          continue;
+        }
+        if (initializer instanceof ArrayCreation nested && reachesNoExistingObject(nested)) {
+          continue;
+        }
+        return false;
+      }
+      return true;
     }
 
     /**
