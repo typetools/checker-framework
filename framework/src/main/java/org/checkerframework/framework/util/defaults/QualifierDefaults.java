@@ -814,19 +814,19 @@ public class QualifierDefaults {
    * Returns the given defaults in the order in which to apply them. A default that is applied
    * earlier takes precedence over one that is applied later.
    *
-   * <p>Generally, the order is that of {@code nearestFirst}, whatever the locations of the
-   * defaults. For example, a {@code @DefaultQualifier} for {@link TypeUseLocation#ALL} on a method
-   * precedes a {@code @DefaultQualifier} for {@link TypeUseLocation#RETURN} on the enclosing class.
+   * <p>The defaults for locations other than {@link TypeUseLocation#OTHERWISE} keep the order of
+   * {@code nearestFirst}, whatever their locations. For example, a {@code @DefaultQualifier} for
+   * {@link TypeUseLocation#ALL} on a method precedes a {@code @DefaultQualifier} for {@link
+   * TypeUseLocation#RETURN} on the enclosing class.
    *
-   * <p>The exception is {@link TypeUseLocation#OTHERWISE}, which means "apply if nothing more
-   * concrete is provided". A default for {@link TypeUseLocation#OTHERWISE} is moved later, past the
-   * defaults for concrete locations (that is, locations other than {@link
-   * TypeUseLocation#OTHERWISE} and {@link TypeUseLocation#ALL}) from any scope, but not past a
-   * default for {@link TypeUseLocation#ALL} in the same type hierarchy, since {@link
-   * TypeUseLocation#ALL} is not more concrete. For example, a {@code @DefaultQualifier} for {@link
-   * TypeUseLocation#OTHERWISE} on a method follows a {@code @DefaultQualifier} for {@link
-   * TypeUseLocation#RETURN} on the enclosing class, but it precedes a {@code @DefaultQualifier} for
-   * {@link TypeUseLocation#ALL} on the enclosing class.
+   * <p>{@link TypeUseLocation#OTHERWISE} means "apply if nothing more concrete is provided", so a
+   * default for {@link TypeUseLocation#OTHERWISE} is moved later, past the defaults for concrete
+   * locations (that is, locations other than {@link TypeUseLocation#OTHERWISE} and {@link
+   * TypeUseLocation#ALL}) from any scope, but not past a default for {@link TypeUseLocation#ALL} in
+   * the same type hierarchy, since {@link TypeUseLocation#ALL} is not more concrete. For example, a
+   * {@code @DefaultQualifier} for {@link TypeUseLocation#OTHERWISE} on a method follows a
+   * {@code @DefaultQualifier} for {@link TypeUseLocation#RETURN} on the enclosing class, but it
+   * precedes a {@code @DefaultQualifier} for {@link TypeUseLocation#ALL} on the enclosing class.
    *
    * <p>Thus, an {@link TypeUseLocation#OTHERWISE} default precedes a default for a concrete
    * location from an enclosing scope that is farther out than a {@link TypeUseLocation#ALL} default
