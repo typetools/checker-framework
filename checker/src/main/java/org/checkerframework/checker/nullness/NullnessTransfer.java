@@ -480,12 +480,14 @@ public class NullnessTransfer
         // `this` by the caller's `this`, so a postcondition of `containsKey` such as
         // `@EnsuresKeyForIf(map = "this")` names the map `this`.  `super` and `this` denote the
         // same object, so a key for either one is a key for the map, whichever of the two is the
-        // receiver.
+        // receiver.  So does `I.super`, for an interface `I`, which prints as such.
         ExpressionTree keyTree = methodArgs.get(0);
         if (mapJe instanceof ThisReference || mapJe instanceof SuperReference) {
           isKeyFor =
               keyForTypeFactory.isKeyForMap("this", keyTree)
-                  || keyForTypeFactory.isKeyForMap("super", keyTree);
+                  || keyForTypeFactory.isKeyForMap("super", keyTree)
+                  || (mapJe instanceof SuperReference
+                      && keyForTypeFactory.isKeyForMap(mapJe.toString(), keyTree));
         } else {
           isKeyFor = keyForTypeFactory.isKeyForMap(mapJe.toString(), keyTree);
         }

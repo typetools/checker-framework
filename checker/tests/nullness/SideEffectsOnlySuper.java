@@ -350,6 +350,30 @@ public class SideEffectsOnlySuper {
     }
   }
 
+  static class FieldIndexBase {
+    int index = 0;
+  }
+
+  static class FieldIndexSub extends FieldIndexBase {
+    Box[] boxes = {new Box()};
+
+    // `super.index` is the field `this.index`.
+    @SideEffectsOnly("this.boxes[super.index]")
+    void clearFieldIndexed() {
+      boxes[super.index].content = null;
+    }
+
+    // The callee's `this.boxes[super.index]` is `this.boxes[this.index]`, which the caller can
+    // write, so the call does not discard every refinement:  it keeps that of `local.content`,
+    // which the callee cannot reach.
+    void keepsUnrelatedRefinement() {
+      Box local = new Box();
+      local.content = new Object();
+      clearFieldIndexed();
+      local.content.toString();
+    }
+  }
+
   static class PickCaller {
     // The callee side-effects `b`, so over-approximating its effect by the receiver `s` would be
     // unsound.

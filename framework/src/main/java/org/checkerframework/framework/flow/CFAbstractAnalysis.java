@@ -357,12 +357,17 @@ public abstract class CFAbstractAnalysis<
                       && JavaExpression.isCallersOwnReceiver(
                           invocationTree, enclosingClassOf(methodInvocationNode), types),
                   atypeFactory);
-          if (atDeclaration != null && hasArrayIndexContainingSuper(parsed)) {
+          if (atDeclaration != null && hasArrayIndexContainingSuper(atDeclaration)) {
             // The store does not discard the refinement of an array element that might be the
             // same element as a side-effected one without being syntactically equal to it, such
             // as `this.boxes[0]` for `this.boxes[this.index()]`; see
             // `CFAbstractStore.mayChangeValue`.  The callee's `super.index()` cannot be written
             // at the call site, so treat it as unknown, which discards every refinement.
+            // This tests `atDeclaration` rather than `parsed`.  In `atDeclaration`, `super`
+            // remains only as the receiver of a call of an overridable method:  the index
+            // `super.index` of a field is `this.index`, which the caller can write.  The test
+            // precedes the rewriting below by `superToThisIncludingOverridableCalls`, which would
+            // turn `super.index()` into `this.index()`.
             atDeclaration = null;
           }
           if (atDeclaration == null) {
