@@ -208,10 +208,33 @@ public class UnboxingKeepsConditionalRefinement {
   }
 
   // Unboxing an assignment refines the assignment's target.
-  void assignmentAnd(@Nullable Boolean b, @Nullable Boolean other, boolean flag) {
+  void assignmentCondition(@Nullable Boolean b, @Nullable Boolean other) {
     // :: error: [unboxing.of.nullable]
-    if ((b = other) && flag) {
+    if (b = other) {
       b.toString();
+    }
+  }
+
+  @Nullable Boolean field;
+
+  void assignmentToFieldOfThis(@Nullable Boolean other) {
+    // :: error: [unboxing.of.nullable]
+    if (this.field = other) {
+      this.field.toString();
+    }
+  }
+
+  static class Holder {
+    @Nullable Boolean flag;
+    @Nullable Boolean source;
+  }
+
+  // The assignment writes the field of the original `p`, not of `q`, so it does not refine `p.flag`.
+  void assignmentToFieldOfReassignedReceiver(Holder p, Holder q) {
+    // :: error: [unboxing.of.nullable]
+    if (p.flag = (p = q).source) {
+      // :: error: [dereference.of.nullable]
+      p.flag.toString();
     }
   }
 }
