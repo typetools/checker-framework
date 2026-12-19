@@ -496,6 +496,15 @@ public class AssignmentInComparison {
     }
   }
 
+  // The right operand assigns element 1 of `a`, and the left operand reads a field of element `0 +
+  // 0`, which is a constant expression whose value is 0.
+  void elementAssignmentReadFieldAtConstantExpression(
+      AssignmentInComparison[] a, AssignmentInComparison replacement) {
+    if (a[0 + 0].next == nonNull(a[1] = replacement)) {
+      a[0 + 0].next.toString();
+    }
+  }
+
   void distinctConstantIndexAssignmentInRightOperand(@Nullable Object[] a, Object value) {
     // The right operand assigns `a[1]`, which is a different element than `a[0]`.
     if (a[0] == (a[1] = value)) {

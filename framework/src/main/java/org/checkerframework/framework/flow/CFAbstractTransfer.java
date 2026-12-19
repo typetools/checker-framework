@@ -11,6 +11,7 @@ import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
+import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
@@ -1591,7 +1592,8 @@ public abstract class CFAbstractTransfer<
    * Returns the given expression, with its index replaced by a literal if the expression is an
    * array access whose index is a constant expression that the expression does not represent as a
    * literal, such as {@code (byte) 1} or {@code 0 + 0}. Does the same for the array of an array
-   * access, so that the result for {@code a[0 + 0][i]} is {@code a[0][i]}. Otherwise returns the
+   * access and for the receiver of a field access, so that the result for {@code a[0 + 0][i]} is
+   * {@code a[0][i]} and the result for {@code a[0 + 0].f} is {@code a[0].f}. Otherwise returns the
    * expression itself. {@link CFAbstractTransfer.WrittenLocations} recognizes distinct elements of
    * the same array only by literal indices, so it uses this method for both the array elements that
    * are written and those that are read.
@@ -1601,6 +1603,16 @@ public abstract class CFAbstractTransfer<
    * @return {@code expr}, with each constant index replaced by a literal
    */
   private static JavaExpression withConstantIndex(JavaExpression expr, @Nullable Tree tree) {
+    if (expr instanceof FieldAccess fieldAccess
+        && !fieldAccess.isStatic()
+        && tree instanceof ExpressionTree fieldTree
+        && TreeUtils.withoutParens(fieldTree) instanceof MemberSelectTree selectTree) {
+      JavaExpression receiver =
+          withConstantIndex(fieldAccess.getReceiver(), selectTree.getExpression());
+      return receiver.equals(fieldAccess.getReceiver())
+          ? expr
+          : new FieldAccess(receiver, fieldAccess.getType(), fieldAccess.getField());
+    }
     if (!(expr instanceof ArrayAccess arrayAccess)
         || !(tree instanceof ExpressionTree expressionTree)
         || !(TreeUtils.withoutParens(expressionTree) instanceof ArrayAccessTree accessTree)) {
