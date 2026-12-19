@@ -576,6 +576,16 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   private @Nullable Boolean rootHasBindingVariableWithoutExplicitType = null;
 
   /**
+   * Mapping from a declaration to whether the type of the variable that it declares depends on a
+   * binding variable without an explicit type; see {@link
+   * #hasTypeDependingOnBindingVariableWithoutExplicitType(Tree)}. It is shared across dependency
+   * checks, so that each check need not walk again a chain of declarations that an earlier check
+   * walked. A false value is stored only if it was determined without encountering an unresolved
+   * symbol, because such a symbol might be attributed later. Cleared when the root changes.
+   */
+  private final Map<Tree, Boolean> bindingVariableDependencyCache = new HashMap<>();
+
+  /**
    * Compares two types by their primary annotations and the primary annotations of the types nested
    * in them (type arguments, enclosing types, array component types, and bounds), but not by their
    * underlying types.
@@ -1056,6 +1066,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     }
 
     rootHasBindingVariableWithoutExplicitType = null;
+    bindingVariableDependencyCache.clear();
 
     if (shouldCache) {
       // Clear the caches with trees because once the compilation unit changes,
@@ -1849,6 +1860,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       // A request made before inference finished may have cached a type computed from a target
       // type that was not yet known.
       elementCache.remove(param);
+      // The same holds for the cached type of the parameter's declaration.  An earlier inference
+      // can also have recorded a different type, for example if the lambda's enclosing invocation
+      // uses a binding variable whose type changes as dataflow analysis iterates.
+      Tree decl = declarationFromElement(param);
+      if (decl != null) {
+        fromMemberTreeCache.remove(decl);
+      }
     }
   }
 
@@ -1943,12 +1961,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @see #hasTypeDependingOnBindingVariableWithoutExplicitType
    */
   private boolean isUseOfBindingVariableWithoutExplicitType(
-      ExpressionTree tree, Map<Tree, Boolean> memo) {
+      ExpressionTree tree, DependencyMemo memo) {
     if (!(tree instanceof IdentifierTree)) {
       return false;
     }
     Element elt = TreeUtils.elementFromTree(tree);
     if (elt == null) {
+      memo.sawUnresolvedSymbol = true;
       return false;
     }
     ElementKind kind = elt.getKind();
@@ -1971,7 +1990,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @see #isUseOfBindingVariableWithoutExplicitType
    */
   private boolean containsUseOfBindingVariableWithoutExplicitType(ExpressionTree tree) {
-    return containsUseOfBindingVariableWithoutExplicitType(tree, new HashMap<>());
+    DependencyMemo memo = new DependencyMemo();
+    boolean result = containsUseOfBindingVariableWithoutExplicitType(tree, memo);
+    saveDependencyResults(memo);
+    return result;
   }
 
   /**
@@ -1986,7 +2008,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @see #containsUseOfBindingVariableWithoutExplicitType(ExpressionTree)
    */
   private boolean containsUseOfBindingVariableWithoutExplicitType(
-      ExpressionTree tree, Map<Tree, Boolean> memo) {
+      ExpressionTree tree, DependencyMemo memo) {
     // Avoid scanning every expression in the common case that the compilation unit declares no
     // binding variable without an explicit type.
     if (root != null) {
@@ -2048,16 +2070,60 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @see #isBindingVariableWithoutExplicitType
    */
   private boolean hasTypeDependingOnBindingVariableWithoutExplicitType(@Nullable Tree tree) {
-    return hasTypeDependingOnBindingVariableWithoutExplicitType(tree, new HashMap<>());
+    DependencyMemo memo = new DependencyMemo();
+    boolean result = hasTypeDependingOnBindingVariableWithoutExplicitType(tree, memo);
+    saveDependencyResults(memo);
+    return result;
+  }
+
+  /**
+   * The results of the declarations examined during one top-level binding-variable dependency
+   * check, and whether that check encountered an unresolved symbol.
+   */
+  private static final class DependencyMemo {
+    /**
+     * Mapping from a declaration examined during the current check to whether the type of the
+     * variable that it declares depends on a binding variable without an explicit type.
+     */
+    final Map<Tree, Boolean> results = new HashMap<>();
+
+    /**
+     * True if the current check encountered a symbol that javac has not yet attributed. Then a false
+     * result might become true once javac attributes the symbol.
+     */
+    boolean sawUnresolvedSymbol = false;
+
+    /** Creates a new, empty DependencyMemo. */
+    DependencyMemo() {}
+  }
+
+  /**
+   * Stores the results of a completed top-level dependency check in {@link
+   * #bindingVariableDependencyCache}, for reuse by later checks. If the check encountered an
+   * unresolved symbol, stores only the true results.
+   *
+   * @param memo the results of a completed top-level dependency check
+   */
+  private void saveDependencyResults(DependencyMemo memo) {
+    if (!memo.sawUnresolvedSymbol) {
+      bindingVariableDependencyCache.putAll(memo.results);
+      return;
+    }
+    for (Map.Entry<Tree, Boolean> entry : memo.results.entrySet()) {
+      if (entry.getValue()) {
+        bindingVariableDependencyCache.put(entry.getKey(), true);
+      }
+    }
   }
 
   /**
    * Returns true if {@code tree} declares a variable whose type depends on a binding variable that
    * is declared without an explicit type.
    *
-   * <p>The memo ensures that each declaration is examined only once per top-level check. Without
-   * it, a chain of declarations such as {@code var a1 = a0 + a0; var a2 = a1 + a1; ...} would take
-   * time exponential in the length of the chain.
+   * <p>The memo ensures that each declaration is examined only once per top-level check, and {@link
+   * #bindingVariableDependencyCache} lets later checks reuse the results. Without them, a chain of
+   * declarations such as {@code var a1 = a0 + a0; var a2 = a1 + a1; ...} would take time
+   * exponential in the length of the chain.
    *
    * @param tree a declaration, or null
    * @param memo the results for declarations that have already been examined during the current
@@ -2067,13 +2133,21 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @see #hasTypeDependingOnBindingVariableWithoutExplicitType(Tree)
    */
   private boolean hasTypeDependingOnBindingVariableWithoutExplicitType(
-      @Nullable Tree tree, Map<Tree, Boolean> memo) {
+      @Nullable Tree tree, DependencyMemo memo) {
     if (tree == null) {
       return false;
     }
-    Boolean memoized = memo.get(tree);
+    Boolean memoized = memo.results.get(tree);
     if (memoized != null) {
       return memoized;
+    }
+    Boolean cached = bindingVariableDependencyCache.get(tree);
+    if (cached != null) {
+      return cached;
+    }
+    if (tree instanceof VariableTree variableTree
+        && TreeUtils.elementFromDeclaration(variableTree) == null) {
+      memo.sawUnresolvedSymbol = true;
     }
     // A `var` variable cannot refer to itself in its initializer, so this recursion terminates.
     boolean result =
@@ -2083,7 +2157,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
                 && TreeUtils.isVariableTreeDeclaredUsingVar(variableTree)
                 && containsUseOfBindingVariableWithoutExplicitType(
                     variableTree.getInitializer(), memo));
-    memo.put(tree, result);
+    memo.results.put(tree, result);
     return result;
   }
 
