@@ -1815,10 +1815,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * or the receiver is {@code super}), its source code must be available, and its body must consist
    * of a single statement {@code return e;}, where {@code e} is a literal, {@code this}, {@code
    * C.this} for the method's class {@code C}, a field, or a field access whose receiver is such an
-   * expression. For example, if a final method {@code getNode()} has the body {@code return
-   * node;}, then this method returns {@code p.node} for {@code p.getNode()}. A store that does not
-   * change {@code p.node}, such as {@code p.getNode().value = 1}, does not change what {@code
-   * p.getNode()} returns.
+   * expression. For example, if a final method {@code getNode()} has the body {@code return node;},
+   * then this method returns {@code p.node} for {@code p.getNode()}. A store that does not change
+   * {@code p.node}, such as {@code p.getNode().value = 1}, does not change what {@code p.getNode()}
+   * returns.
    *
    * <p>If the receiver's type is a final class, the body that is examined is that of the method
    * that the class declares or inherits, which might override the call's method.
@@ -2138,8 +2138,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * ambiguous, or a field of an enclosing class.
    *
    * @param name a simple name
-   * @param classElt the class whose method body contains {@code name}, or the type of the
-   *     receiver of a field access of {@code name}
+   * @param classElt the class whose method body contains {@code name}, or the type of the receiver
+   *     of a field access of {@code name}
    * @return the field that {@code name} denotes, or null if it is not known
    */
   private static @Nullable VariableElement unattributedField(Name name, TypeElement classElt) {
@@ -2174,8 +2174,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @return true if {@code iface} or one of its superinterfaces might declare a field named {@code
    *     name}
    */
-  private static boolean mightDeclareField(
-      Name name, TypeElement iface, Set<TypeElement> visited) {
+  private static boolean mightDeclareField(Name name, TypeElement iface, Set<TypeElement> visited) {
     if (!visited.add(iface)) {
       // A search that found a field, or an unresolved interface, would have returned true.
       return false;

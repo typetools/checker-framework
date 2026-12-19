@@ -709,7 +709,7 @@ public class ReassignedFieldSeonly {
     p.pick(q).value++;
   }
 
-  static class Picker {
+  static class IndexPicker {
     Node first;
     Node second;
 
@@ -721,7 +721,7 @@ public class ReassignedFieldSeonly {
 
   // A primitive argument is not a reference to an object that the method created.
   @SideEffectsOnly("#1")
-  static void assignFieldOfFreshThenWriteThroughCallWithPrimitive(Picker p) {
+  static void assignFieldOfFreshThenWriteThroughCallWithPrimitive(IndexPicker p) {
     Node scratch = new Node();
     scratch.next = SHARED;
     int i = 0;
