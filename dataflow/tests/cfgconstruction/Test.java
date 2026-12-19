@@ -200,6 +200,39 @@ public class Test {
     for (N x : list) {}
   }
 
+  @SuppressWarnings("rawtypes")
+  abstract static class RawIntegerIterable<E extends Integer> implements Iterable<E> {
+    @Override
+    public abstract Iterator iterator();
+  }
+
+  // iterator() returns a raw Iterator, so the loop's iterator has type Iterator<X>, where the
+  // iterable's type is a subtype of Iterable<X> (JLS 14.14.2).  X is the capture of the wildcard,
+  // whose upper bound is the bound of E, Integer, so the loop unboxes each element.
+  public void enhancedForUnboxingRawIterator(RawIntegerIterable<?> iterable) {
+    for (int x : iterable) {}
+  }
+
+  // The same, but the iterable's type is a type variable, whose bound is not captured.
+  public <T extends RawIntegerIterable<?>> void enhancedForUnboxingRawIteratorTypeVariable(
+      T iterable) {
+    for (int x : iterable) {}
+  }
+
+  @SuppressWarnings("rawtypes")
+  abstract static class RawIntegerSerializableIterable<E extends Integer & java.io.Serializable>
+      implements Iterable<E> {
+    @Override
+    public abstract Iterator iterator();
+  }
+
+  // The same as enhancedForUnboxingRawIterator, but the upper bound of the capture of the wildcard
+  // is the intersection type `Integer & Serializable`, not the wildcard's bound Number.
+  public void enhancedForUnboxingRawIteratorIntersectionBound(
+      RawIntegerSerializableIterable<? extends Number> iterable) {
+    for (int x : iterable) {}
+  }
+
   abstract static class NumberIterable<E extends Number> implements Iterable<E> {}
 
   // The element type is a wildcard with a lower bound.  Integer is not an upper bound of the

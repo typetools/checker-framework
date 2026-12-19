@@ -18,10 +18,14 @@ import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
 import com.sun.source.util.TreeScanner;
+import com.sun.tools.javac.code.Symbol;
+import com.sun.tools.javac.code.Type;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -35,11 +39,14 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
+import javax.tools.Diagnostic;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.ArrayCreation;
@@ -57,9 +64,11 @@ import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.dataflow.util.PurityChecker;
 import org.checkerframework.dataflow.util.PurityKind;
 import org.checkerframework.dataflow.util.PurityUtils;
+import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.InternalUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
@@ -601,37 +610,311 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     //   `Iterator<T> i = expr.iterator(); while (i.hasNext()) { T x = i.next(); ... }`
     // so it calls `iterator()` on `expr`, then `hasNext()` and `next()` on the iterator.
     if (iterableType.getKind() != TypeKind.ARRAY) {
-      ExecutableElement iteratorMethod =
-          ElementUtils.resolveNoArgumentCall(
+      List<ExecutableElement> iteratorMethods =
+          ElementUtils.resolveNoArgumentCallDeclarations(
               iterableType, "iterator", checker.getProcessingEnvironment());
-      if (iteratorMethod == null) {
+      if (iteratorMethods.isEmpty()) {
         checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", "iterator");
         return super.visitEnhancedForLoop(node, aVoid);
       }
+      // The method that javac's resolution chooses, which determines the type of the iterator.
+      ExecutableElement iteratorMethod = iteratorMethods.get(0);
       // A `new` expression has no `JavaExpression` representation, but the object it creates is
       // one that no caller can refer to, which is what a null receiver denotes.
-      checkImplicitCall(
+      checkImplicitCallObeyingAll(
           node,
-          iteratorMethod,
-          isNewObjectTree(iterableExpr) ? null : expressionFromTree(iterableExpr));
+          iteratorMethods,
+          isNewObjectTree(iterableExpr) ? null : expressionFromTree(iterableExpr),
+          iterableType);
       // The receiver of `hasNext()` and `next()` is the iterator.  Only the compiler-generated
       // variable `i` refers to the iterator, and `iterator()` is assumed to return a new object, so
       // no caller can observe a modification of the iterator itself, such as advancing it.  A null
       // receiver denotes such an object.  Anything else that `hasNext()` or `next()` modifies is
       // still checked.
-      TypeMirror iteratorType = iteratorMethod.getReturnType();
+      // javac's translation (JLS 14.14.2), like the CFG, calls `Iterator.hasNext()` and
+      // `Iterator.next()`.  This check instead uses the methods of the type that `iterator()`
+      // returns, which dispatch reaches at run time, because their specifications can reveal more
+      // side effects.  For example, `@SideEffectsOnly("this.backing")` on an override of `next()`
+      // reveals a modification of `this.backing`, which might be an object that existed before the
+      // loop.  `Iterator.next()`'s `@SideEffectsOnly("this")` hides that modification, because no
+      // caller can observe a modification of the new iterator.
+      // For a raw receiver, the member's return type is erased (JLS 4.8), which would lose the
+      // bounds of a class type parameter such as `I` in `class C<I extends Iterator<String> &
+      // Special>`, whose `iterator()` returns `I`.  The object that `iterator()` returns is still
+      // an `I`, so use the declared return type, whose bounds reveal the methods that dispatch
+      // reaches.
+      TypeMirror iteratorType =
+          TypesUtils.isRawCall(iterableType, iteratorMethod, checker.getProcessingEnvironment())
+              ? iteratorMethod.getReturnType()
+              : TypesUtils.substituteMethodReturnType(
+                  iteratorMethod, iterableType, checker.getProcessingEnvironment());
+      // The method that runs is, or overrides, each `hasNext()` or `next()` that
+      // `mostSpecificContractMethods` returns, so it obeys each of their contracts.  The method
+      // that resolution chooses might have no contract, or a less informative one than another
+      // supertype's method.  For example, if the iterator's type extends both `Iterator<Object>`
+      // and an unrelated interface that declares an unannotated `String next()`, then resolution
+      // chooses the latter for its more specific return type, and a third supertype's `next()`
+      // might be annotated `@SideEffectsOnly("this.backing")`.  Therefore, the call has only the
+      // side effects that every one of those contracts permits.
       for (String iteratorMethodName : new String[] {"hasNext", "next"}) {
-        ExecutableElement iteratorElem =
-            ElementUtils.resolveNoArgumentCall(
-                iteratorType, iteratorMethodName, checker.getProcessingEnvironment());
-        if (iteratorElem == null) {
+        List<ExecutableElement> iteratorElems =
+            mostSpecificContractMethods(iteratorType, iteratorMethodName);
+        if (iteratorElems.isEmpty()) {
           checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", iteratorMethodName);
         } else {
-          checkImplicitCall(node, iteratorElem, null);
+          checkImplicitCallObeyingAll(node, iteratorElems, null, iteratorType);
         }
       }
     }
     return super.visitEnhancedForLoop(node, aVoid);
+  }
+
+  /**
+   * Returns true if the given method has a side-effect contract: it is assumed or annotated to
+   * modify nothing, or a {@link SideEffectsOnly} annotation applies to it.
+   *
+   * @param elt a method
+   * @return true if the given method has a side-effect contract
+   */
+  protected boolean hasSideEffectContract(ExecutableElement elt) {
+    return modifiesNothing(elt)
+        || checker.getTypeFactory().getSideEffectsOnlyExpressionMap(elt) != null;
+  }
+
+  /**
+   * Returns the no-argument instance methods with the given name, declared in the given type or its
+   * supertypes, that the given type inherits, and that no other such method overrides, among those
+   * that {@linkplain #hasSideEffectContract have a side-effect contract} or are concrete methods of
+   * a class.
+   *
+   * <p>A method that runs when {@code methodName()} is called on an expression of the given type
+   * is, or overrides, each of these methods, so it obeys every one of their contracts. A method
+   * that another such method overrides is omitted, because the method that runs is the overriding
+   * method or an override of it, and the overriding method need not obey the overridden method's
+   * contract. For example, if a class {@code C} extends a class {@code B} and implements an
+   * interface {@code I}, then {@code B.next()} overrides {@code I.next()} in {@code C}, but not in
+   * {@code B}, so no override check compares their contracts. That holds even if {@code B.next()}
+   * has no contract, so the result can contain a concrete method that has no contract; then the
+   * call might modify arbitrary state. An abstract method that has no contract is omitted, and it
+   * does not cause another method to be omitted, because it imposes no restriction and the method
+   * that runs is not that method. A method that the given type does not inherit, such as a
+   * package-private method of a class in another package, is omitted, because the run-time method
+   * need not override it.
+   *
+   * <p>A method whose contract cannot be parsed does not cause a method that it overrides to be
+   * omitted: the method that runs obeys the overridden method's contract too, and that contract
+   * might be usable.
+   *
+   * @param type a receiver type
+   * @param methodName a method name
+   * @return the methods whose contracts a call {@code methodName()} on {@code type} obeys
+   */
+  protected List<ExecutableElement> mostSpecificContractMethods(
+      TypeMirror type, String methodName) {
+    ProcessingEnvironment env = checker.getProcessingEnvironment();
+    Elements elements = env.getElementUtils();
+    com.sun.tools.javac.code.Types javacTypes =
+        com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
+    // The class or interface of each declared type that bounds `type`.  The receiver is an
+    // instance of each of them.
+    Set<TypeElement> origins = new LinkedHashSet<>(2);
+    addOrigins(type, origins);
+    TypeMirror upperBound = TypesUtils.upperBound(type);
+    IntersectionType intersectionBound =
+        upperBound.getKind() == TypeKind.INTERSECTION ? (IntersectionType) upperBound : null;
+    // The supertypes of each origin, including the origin itself.
+    Map<TypeElement, Set<TypeElement>> supertypesOfOrigin = new LinkedHashMap<>(2);
+    Set<ExecutableElement> candidateSet = new LinkedHashSet<>(2);
+    for (TypeElement origin : origins) {
+      List<TypeElement> supertypes = ElementUtils.getAllSupertypes(origin, env);
+      supertypesOfOrigin.put(origin, new HashSet<>(supertypes));
+      for (TypeElement supertype : supertypes) {
+        for (ExecutableElement method : ElementFilter.methodsIn(supertype.getEnclosedElements())) {
+          // `getEnclosedElements()` omits synthetic methods, such as bridge methods, which carry
+          // none of the declaration annotations of the method that they forward to.  A method
+          // that the origin does not inherit, such as a package-private method of a class in
+          // another package, is not invoked through the receiver, and the run-time method need
+          // not override it.
+          if (method.getSimpleName().contentEquals(methodName)
+              && method.getParameters().isEmpty()
+              && !method.getModifiers().contains(Modifier.STATIC)
+              && !method.getModifiers().contains(Modifier.PRIVATE)
+              && ((Symbol) method).isInheritedIn((Symbol) origin, javacTypes)
+              && (hasSideEffectContract(method) || isConcreteClassMethod(method))) {
+            candidateSet.add(method);
+          }
+        }
+      }
+    }
+    List<ExecutableElement> candidates = new ArrayList<>(candidateSet);
+    // The candidates that can cause another candidate to be omitted:  those whose contract can be
+    // used, and the concrete methods, one of which might be the method that runs.
+    List<ExecutableElement> overriders = new ArrayList<>(candidates.size());
+    for (ExecutableElement candidate : candidates) {
+      if (isConcreteClassMethod(candidate)
+          || parseImplicitCallContract(candidate, new ArrayList<>(2)) == null) {
+        overriders.add(candidate);
+      }
+    }
+    // The overriders that another candidate overrides in the class or interface that declares the
+    // overriding method.  Such a method is shadowed:  it is not a member of the receiver's type, so
+    // it does not override anything as a member of an origin or of an intersection type.
+    Set<ExecutableElement> shadowed = new HashSet<>(2);
+    for (ExecutableElement overrider : overriders) {
+      for (ExecutableElement other : overriders) {
+        if (other != overrider
+            && elements.overrides(other, overrider, (TypeElement) other.getEnclosingElement())) {
+          shadowed.add(overrider);
+          break;
+        }
+      }
+    }
+    List<ExecutableElement> result = new ArrayList<>(candidates.size());
+    for (ExecutableElement method : candidates) {
+      if (!isOverriddenByAny(
+          method,
+          overriders,
+          shadowed,
+          supertypesOfOrigin,
+          intersectionBound,
+          elements,
+          javacTypes)) {
+        result.add(method);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if the given method is a concrete method of a class: not abstract, and not a
+   * method of an interface.
+   *
+   * @param method a method
+   * @return true if the given method is a concrete method of a class
+   */
+  private static boolean isConcreteClassMethod(ExecutableElement method) {
+    return !method.getEnclosingElement().getKind().isInterface()
+        && !method.getModifiers().contains(Modifier.ABSTRACT);
+  }
+
+  /**
+   * Returns true if a method in {@code others} other than {@code method} overrides {@code method},
+   * either as a member of the class or interface that declares the overriding method, or as a
+   * member of one of the given origins, whose supertypes declare both methods, or as a member of
+   * each class whose instances have type {@code intersectionBound}.
+   *
+   * <p>Overriding is checked in the origins too, because a class can inherit a method that
+   * overrides a method of an interface that the class implements, even though the class that
+   * declares the inherited method does not implement that interface. For example, if {@code
+   * Combined extends Base implements Extra}, then {@code Base.next()} overrides {@code
+   * Extra.next()} in {@code Combined} but not in {@code Base}. Likewise, if the receiver's type is
+   * a type variable bounded by {@code Base & Extra}, then {@code Base.next()} overrides {@code
+   * Extra.next()} in each class whose instances have that type, though neither origin is a subtype
+   * of the other. A method in {@code shadowed} is not a member of the origins, so it is not
+   * considered to override anything as a member of an origin or of an intersection type.
+   *
+   * @param method a method
+   * @param others methods, possibly including {@code method}
+   * @param shadowed methods of {@code others} that another method overrides in the class or
+   *     interface that declares the overriding method
+   * @param supertypesOfOrigin the supertypes, including itself, of each class or interface of which
+   *     the receiver is an instance
+   * @param intersectionBound the upper bound of the receiver's type if it is an intersection type,
+   *     or null
+   * @param elements the element utilities
+   * @param javacTypes the javac type utilities
+   * @return true if a method in {@code others} overrides {@code method}
+   */
+  private static boolean isOverriddenByAny(
+      ExecutableElement method,
+      List<ExecutableElement> others,
+      Set<ExecutableElement> shadowed,
+      Map<TypeElement, Set<TypeElement>> supertypesOfOrigin,
+      @Nullable IntersectionType intersectionBound,
+      Elements elements,
+      com.sun.tools.javac.code.Types javacTypes) {
+    TypeElement methodOwner = (TypeElement) method.getEnclosingElement();
+    for (ExecutableElement other : others) {
+      if (other == method) {
+        continue;
+      }
+      TypeElement otherOwner = (TypeElement) other.getEnclosingElement();
+      if (elements.overrides(other, method, otherOwner)) {
+        return true;
+      }
+      if (shadowed.contains(other)) {
+        continue;
+      }
+      for (Map.Entry<TypeElement, Set<TypeElement>> entry : supertypesOfOrigin.entrySet()) {
+        Set<TypeElement> supertypes = entry.getValue();
+        if (supertypes.contains(methodOwner)
+            && supertypes.contains(otherOwner)
+            && elements.overrides(other, method, entry.getKey())) {
+          return true;
+        }
+      }
+      if (intersectionBound != null
+          && overridesInIntersection(other, method, intersectionBound, javacTypes)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if {@code other} overrides {@code method} in each class whose instances have type
+   * {@code intersection}, because {@code other} is a concrete method of a class and {@code method}
+   * is an abstract or default method of an interface, and {@code other}'s signature is a
+   * subsignature of {@code method}'s signature (JLS 8.4.8.1). Each such class inherits {@code
+   * other} or overrides it.
+   *
+   * <p>For example, if {@code intersection} is {@code Base & Extra}, where the class {@code Base}
+   * declares a concrete {@code next()} and the interface {@code Extra} declares an abstract {@code
+   * next()}, then {@code Base.next()} overrides {@code Extra.next()} in each class that extends
+   * {@code Base} and implements {@code Extra}.
+   *
+   * @param other a method that the classes whose instances have type {@code intersection} inherit
+   * @param method another method that those classes inherit
+   * @param intersection an intersection type
+   * @param javacTypes the javac type utilities
+   * @return true if {@code other} overrides {@code method} in each class whose instances have type
+   *     {@code intersection}
+   */
+  private static boolean overridesInIntersection(
+      ExecutableElement other,
+      ExecutableElement method,
+      IntersectionType intersection,
+      com.sun.tools.javac.code.Types javacTypes) {
+    if (other.getEnclosingElement().getKind().isInterface()
+        || other.getModifiers().contains(Modifier.ABSTRACT)
+        || !method.getEnclosingElement().getKind().isInterface()) {
+      return false;
+    }
+    Type intersectionType = (Type) intersection;
+    return javacTypes.isSubSignature(
+        javacTypes.memberType(intersectionType, (Symbol) other),
+        javacTypes.memberType(intersectionType, (Symbol) method));
+  }
+
+  /**
+   * Adds to {@code result} the class or interface of {@code type}, if it is a declared type. For an
+   * intersection type or a type variable, adds those of each of its bounds instead.
+   *
+   * @param type a type
+   * @param result the set to which to add the classes and interfaces
+   */
+  private static void addOrigins(TypeMirror type, Set<TypeElement> result) {
+    TypeMirror upperBound = TypesUtils.upperBound(type);
+    switch (upperBound.getKind()) {
+      case DECLARED -> result.add((TypeElement) ((DeclaredType) upperBound).asElement());
+      case INTERSECTION -> {
+        for (TypeMirror bound : ((IntersectionType) upperBound).getBounds()) {
+          addOrigins(bound, result);
+        }
+      }
+      case TYPEVAR -> addOrigins(((TypeVariable) upperBound).getUpperBound(), result);
+      default -> {}
+    }
   }
 
   @Override
@@ -648,13 +931,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       } else {
         resourceExpr = expressionFromTree((ExpressionTree) resource);
       }
-      ExecutableElement closeMethod =
-          ElementUtils.resolveNoArgumentCall(
-              TreeUtils.typeOf(resource), "close", checker.getProcessingEnvironment());
-      if (closeMethod == null) {
+      TypeMirror resourceType = TreeUtils.typeOf(resource);
+      List<ExecutableElement> closeMethods =
+          ElementUtils.resolveNoArgumentCallDeclarations(
+              resourceType, "close", checker.getProcessingEnvironment());
+      if (closeMethods.isEmpty()) {
         checker.reportErrorOnce(resource, "purity.unknown.sideeffectsonly", "close");
       } else {
-        checkImplicitCall(resource, closeMethod, resourceExpr);
+        // The method that runs overrides each of the declarations, so it obeys each of their
+        // contracts.
+        checkImplicitCallObeyingAll(resource, closeMethods, resourceExpr, resourceType);
       }
     }
     return super.visitTry(node, aVoid);
@@ -663,7 +949,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * Checks a call that the compiler introduces when it desugars the source code, and records any
    * side effect of it that is beyond what the {@link SideEffectsOnly} annotation of the method
-   * being checked permits.
+   * being checked permits. If {@code invokedElem}'s contract cannot be used, issues {@code
+   * purity.unknown.sideeffectsonly} or {@code purity.unparseable.sideeffectsonly} at {@code node}.
    *
    * @param node the tree to report an error at
    * @param invokedElem the implicitly invoked method or constructor, which takes no arguments
@@ -673,8 +960,223 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   protected void checkImplicitCall(
       Tree node, ExecutableElement invokedElem, @Nullable JavaExpression receiver) {
-    if (modifiesNothing(invokedElem)) {
+    List<JavaExpression> disallowed = new ArrayList<>(2);
+    DiagMessage error = collectImplicitCallSideEffects(invokedElem, receiver, disallowed);
+    if (error != null) {
+      checker.reportErrorOnce(node, error.getMessageKey(), error.getArgs());
+    }
+    for (JavaExpression expr : disallowed) {
+      disallowedSideEffects.add(IPair.of(node, expr));
+    }
+  }
+
+  /**
+   * Checks a call that the compiler introduces when it desugars the source code, and records any
+   * side effect of it that is beyond what the {@link SideEffectsOnly} annotation of the method
+   * being checked permits. The method that runs obeys the contract of every one of the given
+   * methods, so the call has only the side effects that every contract permits.
+   *
+   * <p>The contracts are intersected as they are written at their declarations, before they are
+   * adapted to the call site and before the side effects that the method being checked permits are
+   * removed. For example, {@code @SideEffectsOnly("this")} permits modifying {@code this.backing},
+   * so its intersection with {@code @SideEffectsOnly("this.backing")} is {@code this.backing},
+   * which might be an object that existed before the call, even if the receiver is not.
+   *
+   * <p>A method that has no side-effect contract does not restrict the call; if none of the given
+   * methods has a contract, then the call might modify arbitrary state. A contract that cannot be
+   * used, such as one that is unparseable, does not restrict the side effects that the other
+   * contracts permit. This method issues {@code purity.unknown.sideeffectsonly} or {@code
+   * purity.unparseable.sideeffectsonly} at {@code node} for each such contract, unless the usable
+   * contracts show that the call has no side effect that the annotation of the method being checked
+   * does not permit.
+   *
+   * @param node the tree to report an error at
+   * @param invokedElems methods, each of whose contracts the method that runs obeys; not empty
+   * @param receiver the receiver of the call, or null if the receiver is an object that no caller
+   *     can refer to: one that the desugaring created, or one that a {@code new} expression in the
+   *     code being checked created
+   * @param receiverType the type of the receiver of the call
+   */
+  protected void checkImplicitCallObeyingAll(
+      Tree node,
+      List<ExecutableElement> invokedElems,
+      @Nullable JavaExpression receiver,
+      TypeMirror receiverType) {
+    AnnotatedTypeFactory atypeFactory = checker.getTypeFactory();
+    // The members of a union type, such as that of a multi-catch parameter, are those of the least
+    // upper bound of its alternatives.
+    TypeMirror thisTypeAtDeclaration = TypesUtils.upperBoundForMemberLookup(receiverType);
+    // For each usable contract, its expressions as written at the declaration.
+    List<List<JavaExpression>> contracts = new ArrayList<>(invokedElems.size());
+    // For each usable contract, its expressions, canonicalized so that they can be compared.
+    List<List<JavaExpression>> canonicalContracts = new ArrayList<>(invokedElems.size());
+    // For each usable contract, the method whose contract it is.
+    List<ExecutableElement> contractMethods = new ArrayList<>(invokedElems.size());
+    // An error for each contract that cannot be used.
+    List<DiagMessage> errors = new ArrayList<>(1);
+    for (ExecutableElement invokedElem : invokedElems) {
+      if (!hasSideEffectContract(invokedElem)) {
+        // The method permits arbitrary side effects, so it does not restrict the call.
+        continue;
+      }
+      List<JavaExpression> contract = new ArrayList<>(2);
+      DiagMessage error = parseImplicitCallContract(invokedElem, contract);
+      if (error != null) {
+        errors.add(error);
+      } else if (contract.isEmpty()) {
+        // The method modifies nothing, so neither does the call.
+        return;
+      } else {
+        contracts.add(contract);
+        canonicalContracts.add(
+            CollectionsP.mapList(
+                e -> canonicalize(e, thisTypeAtDeclaration, atypeFactory, representatives),
+                contract));
+        contractMethods.add(invokedElem);
+      }
+    }
+    if (contracts.isEmpty() && errors.isEmpty()) {
+      // No method has a contract, so the call might modify arbitrary state.
+      errors.add(unknownContract(invokedElems.get(0)));
+    }
+
+    // The error from adapting the intersection to the call site, if any.
+    DiagMessage adaptationError = null;
+    List<JavaExpression> disallowed = new ArrayList<>(2);
+    Set<JavaExpression> seen = new HashSet<>(2);
+    for (int i = 0; i < contracts.size(); i++) {
+      List<JavaExpression> contract = contracts.get(i);
+      List<JavaExpression> canonicalContract = canonicalContracts.get(i);
+      for (int j = 0; j < contract.size(); j++) {
+        JavaExpression canonical = canonicalContract.get(j);
+        if (!seen.add(canonical)
+            || !isReachedThroughEveryOther(canonical, canonicalContracts, i, atypeFactory)) {
+          continue;
+        }
+        DiagMessage error =
+            adaptImplicitCallSideEffect(
+                contract.get(j), contractMethods.get(i), receiver, disallowed);
+        if (error != null && adaptationError == null) {
+          adaptationError = error;
+        }
+      }
+    }
+    if (!contracts.isEmpty() && adaptationError == null && disallowed.isEmpty()) {
+      // The usable contracts show that the call has no disallowed side effect.  The method that
+      // runs obeys them, whatever the unusable contracts say.
       return;
+    }
+    if (adaptationError != null) {
+      errors.add(adaptationError);
+    }
+    for (DiagMessage error : errors) {
+      checker.reportErrorOnce(node, error.getMessageKey(), error.getArgs());
+    }
+    for (JavaExpression expr : disallowed) {
+      disallowedSideEffects.add(IPair.of(node, expr));
+    }
+  }
+
+  /**
+   * Returns true if {@code expr} is an expression of each contract in {@code contracts} other than
+   * the one at index {@code index}, or is reached through one of its expressions. Then every
+   * contract permits modifying {@code expr}.
+   *
+   * <p>For example, if one contract is [{@code C.holder}] and another is [{@code C.holder.items}],
+   * then both permit modifying {@code C.holder.items}.
+   *
+   * @param expr a canonicalized expression of the contract at index {@code index}
+   * @param contracts canonicalized side-effected expressions of each of several contracts
+   * @param index the index of the contract that contains {@code expr}
+   * @param atypeFactory the type factory
+   * @return true if every contract in {@code contracts} permits modifying {@code expr}
+   */
+  private static boolean isReachedThroughEveryOther(
+      JavaExpression expr,
+      List<List<JavaExpression>> contracts,
+      int index,
+      AnnotatedTypeFactory atypeFactory) {
+    for (int i = 0; i < contracts.size(); i++) {
+      if (i == index) {
+        continue;
+      }
+      boolean reached = false;
+      for (JavaExpression other : contracts.get(i)) {
+        if (expr.containsAsReceiver(atypeFactory, other)) {
+          reached = true;
+          break;
+        }
+      }
+      if (!reached) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns a {@code purity.unknown.sideeffectsonly} error for a call to {@code invokedElem}.
+   *
+   * @param invokedElem a method whose side-effect contract cannot be used
+   * @return a {@code purity.unknown.sideeffectsonly} error for a call to {@code invokedElem}
+   */
+  private static DiagMessage unknownContract(ExecutableElement invokedElem) {
+    return new DiagMessage(
+        Diagnostic.Kind.ERROR,
+        "purity.unknown.sideeffectsonly",
+        ElementUtils.getSimpleDescription(invokedElem));
+  }
+
+  /**
+   * Adds to {@code result} each side effect of a call that the compiler introduces when it desugars
+   * the source code that the {@link SideEffectsOnly} annotation of the called method permits but
+   * that of the method being checked does not. Reports nothing: if the called method's contract
+   * cannot be used, returns the error for the caller to report.
+   *
+   * @param invokedElem a method or constructor that a call introduced by desugaring invokes, which
+   *     takes no arguments
+   * @param receiver the receiver of the call, or null if the receiver is an object that no caller
+   *     can refer to: one that the desugaring created, or one that a {@code new} expression in the
+   *     code being checked created
+   * @param result the list to which to add disallowed side effects, written at the call site
+   * @return null if {@code invokedElem}'s contract can be used; otherwise, the error to report at
+   *     the call: {@code purity.unknown.sideeffectsonly} or {@code
+   *     purity.unparseable.sideeffectsonly}
+   */
+  protected @Nullable DiagMessage collectImplicitCallSideEffects(
+      ExecutableElement invokedElem,
+      @Nullable JavaExpression receiver,
+      List<JavaExpression> result) {
+    List<JavaExpression> contract = new ArrayList<>(2);
+    DiagMessage error = parseImplicitCallContract(invokedElem, contract);
+    if (error != null) {
+      return error;
+    }
+    for (JavaExpression atDeclaration : contract) {
+      error = adaptImplicitCallSideEffect(atDeclaration, invokedElem, receiver, result);
+      if (error != null) {
+        return error;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Adds to {@code result} the expressions that the side-effect contract of {@code invokedElem}
+   * permits a call to modify, as written at the declaration that contains each one: the {@link
+   * SideEffectsOnly} expressions that apply to {@code invokedElem}, with {@code super} replaced by
+   * {@code this}. Adds nothing if {@code invokedElem} modifies nothing. Reports nothing: if the
+   * contract cannot be used, returns the error for the caller to report.
+   *
+   * @param invokedElem a method or constructor that takes no arguments
+   * @param result the list to which to add the expressions
+   * @return null if {@code invokedElem}'s contract can be used; otherwise, the error to report at a
+   *     call: {@code purity.unknown.sideeffectsonly} or {@code purity.unparseable.sideeffectsonly}
+   */
+  protected @Nullable DiagMessage parseImplicitCallContract(
+      ExecutableElement invokedElem, List<JavaExpression> result) {
+    if (modifiesNothing(invokedElem)) {
+      return null;
     }
     AnnotatedTypeFactory atypeFactory = checker.getTypeFactory();
     // The callee might inherit its `@SideEffectsOnly` annotation rather than declare it, and
@@ -684,9 +1186,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         atypeFactory.getSideEffectsOnlyExpressionMap(invokedElem);
     if (seOnlyExpressionStrings == null) {
       // The callee has no side-effect annotation, so it might modify arbitrary state.
-      checker.reportErrorOnce(
-          node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
-      return;
+      return unknownContract(invokedElem);
     }
 
     for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
@@ -700,46 +1200,68 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // necessarily the scope of `invokedElem`.
           atDeclaration = StringToJavaExpression.atMethodDecl(exprString, declaringMethod, checker);
         } catch (JavaExpressionParseException ex) {
-          checker.reportErrorOnce(
-              node,
+          return new DiagMessage(
+              Diagnostic.Kind.ERROR,
               "purity.unparseable.sideeffectsonly",
               exprString,
               ElementUtils.getSimpleDescription(invokedElem));
-          return;
         }
-        atDeclaration = normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, invokedElem);
-        if (atDeclaration == null) {
-          // The error has been reported.
-          return;
+        // As in `normalizeCalleeSideEffectsOnlyExpression`, which reports its error rather than
+        // returning it.
+        atDeclaration = JavaExpression.superToThisExceptCallReceivers(atDeclaration);
+        if (atDeclaration.containsOfClass(SuperReference.class)) {
+          return unknownContract(invokedElem);
         }
-        JavaExpression atCallSite;
-        if (receiver == null) {
-          if (atDeclaration instanceof ThisReference) {
-            // The expression is the object that no caller can refer to, so modifying it is not a
-            // side effect that is visible to the caller.
-            continue;
-          }
-          if (atDeclaration.containedOfClass(ThisReference.class) != null) {
-            // The expression is reached through the object that no caller can refer to.  That
-            // object is not nameable here, so the expression cannot be viewpoint-adapted; and its
-            // value may be an object that existed before the call, so it cannot be dismissed as
-            // unobservable either.
-            checker.reportErrorOnce(
-                node,
-                "purity.unknown.sideeffectsonly",
-                ElementUtils.getSimpleDescription(invokedElem));
-            return;
-          }
-          // The expression mentions no `this`, so viewpoint adaptation would not change it.
-          atCallSite = atDeclaration;
-        } else {
-          atCallSite = withReceiver(atDeclaration, receiver);
-        }
-        if (isDisallowedSideEffectedExpression(atCallSite)) {
-          disallowedSideEffects.add(IPair.of(node, atCallSite));
-        }
+        result.add(atDeclaration);
       }
     }
+    return null;
+  }
+
+  /**
+   * Adds {@code atDeclaration}, adapted to a call that the compiler introduces when it desugars the
+   * source code, to {@code result} if the {@link SideEffectsOnly} annotation of the method being
+   * checked does not permit modifying it. Reports nothing: if the expression cannot be adapted to
+   * the call, returns the error for the caller to report.
+   *
+   * @param atDeclaration an expression that the contract of {@code invokedElem} permits a call to
+   *     modify, as written at a declaration, with {@code super} replaced by {@code this}
+   * @param invokedElem the method whose contract permits modifying {@code atDeclaration}
+   * @param receiver the receiver of the call, or null if the receiver is an object that no caller
+   *     can refer to: one that the desugaring created, or one that a {@code new} expression in the
+   *     code being checked created
+   * @param result the list to which to add disallowed side effects, written at the call site
+   * @return null if {@code atDeclaration} can be adapted to the call; otherwise, the {@code
+   *     purity.unknown.sideeffectsonly} error to report at the call
+   */
+  protected @Nullable DiagMessage adaptImplicitCallSideEffect(
+      JavaExpression atDeclaration,
+      ExecutableElement invokedElem,
+      @Nullable JavaExpression receiver,
+      List<JavaExpression> result) {
+    JavaExpression atCallSite;
+    if (receiver == null) {
+      if (atDeclaration instanceof ThisReference) {
+        // The expression is the object that no caller can refer to, so modifying it is not a
+        // side effect that is visible to the caller.
+        return null;
+      }
+      if (atDeclaration.containedOfClass(ThisReference.class) != null) {
+        // The expression is reached through the object that no caller can refer to.  That object
+        // is not nameable here, so the expression cannot be viewpoint-adapted; and its value may
+        // be an object that existed before the call, so it cannot be dismissed as unobservable
+        // either.
+        return unknownContract(invokedElem);
+      }
+      // The expression mentions no `this`, so viewpoint adaptation would not change it.
+      atCallSite = atDeclaration;
+    } else {
+      atCallSite = withReceiver(atDeclaration, receiver);
+    }
+    if (isDisallowedSideEffectedExpression(atCallSite)) {
+      result.add(atCallSite);
+    }
+    return null;
   }
 
   /**
