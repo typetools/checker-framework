@@ -271,6 +271,32 @@ public class DesugaredCalls {
     for (Object o : r) {}
   }
 
+  // `next()` of an `OwnBackedStringBoth` resolves to the unannotated `StringNext.next()`, whose
+  // return type is the most specific.  The method that runs also overrides `OwnNext.next()` and
+  // `BackedNext.next()`, so it obeys both of their contracts.  `OwnNext.next()` modifies only the
+  // new iterator, but `BackedNext.next()` reveals a modification of `this.backing()`, which might
+  // be an object that existed before the loop.  The check must not stop at the first contract.
+  interface OwnNext {
+    @SideEffectsOnly("this")
+    Object next();
+  }
+
+  interface BackedNext {
+    @Pure
+    List<Object> backing();
+
+    @SideEffectsOnly("this.backing()")
+    Object next();
+  }
+
+  interface OwnBackedStringBoth extends Iterator<Object>, OwnNext, BackedNext, StringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverOwnBackedStringBoth(Source<OwnBackedStringBoth> r) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
   // `MergedIterable` inherits `SideEffectFreeIterableBase.iterator()` and the unrelated
   // `PlainIterable.iterator()`, which have the same return type.  Whichever one resolution chooses,
   // the method that runs overrides both, so it obeys the `@SideEffectFree` contract.

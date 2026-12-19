@@ -3457,7 +3457,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * and a final class that extends {@code IOException} but does not implement {@code Tag}. Nor is
    * any class a subtype of both {@code Tag<String>} and a final class that implements {@code
    * Tag<Integer>}, or even a non-final one, because a class cannot implement two different
-   * parameterizations of the same interface.
+   * parameterizations of the same interface. A final class that implements a raw type, such as
+   * {@code Tag}, might be a {@code Tag<String>} by an unchecked conversion. A sealed type has a
+   * common subclass with the other type only if one of its permitted subclasses does.
    *
    * @param exceptionType the type of an exception, or a bound of one
    * @param thrownType a type in a {@code throws} clause, or a bound of one
@@ -3497,10 +3499,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // not a subtype of Tag<String>.  If those type arguments contain a type variable, which might
     // denote any type, compare the erased types instead.
     if (isFinalClassWithoutTypeParameters(thrownElement) && !containsTypeVariable(exceptionType)) {
-      return types.isSubtype(thrownErased, exceptionType);
+      return isSubtypeUnchecked(thrownErased, exceptionType);
     }
     if (isFinalClassWithoutTypeParameters(exceptionElement) && !containsTypeVariable(thrownType)) {
-      return types.isSubtype(exceptionErased, thrownType);
+      return isSubtypeUnchecked(exceptionErased, thrownType);
     }
     // A class cannot be a subtype of two different parameterizations of the same generic type
     // (JLS 8.1.5), so no subclass of a class that implements Tag<Integer> implements Tag<String>.
@@ -3517,10 +3519,64 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (thrownElement == null || exceptionElement == null) {
       return true;
     }
+    // Every subclass of a sealed type is a subtype of one of its permitted subclasses, so the two
+    // types have a common subclass only if one of those permitted subclasses has one with the
+    // other type.
+    if (exceptionElement instanceof TypeElement exceptionTypeElement
+        && exceptionTypeElement.getModifiers().contains(Modifier.SEALED)) {
+      return anyPermittedSubclass(
+          exceptionTypeElement, permitted -> mayHaveCommonSubclass(permitted, thrownType));
+    }
+    if (thrownElement instanceof TypeElement thrownTypeElement
+        && thrownTypeElement.getModifiers().contains(Modifier.SEALED)) {
+      return anyPermittedSubclass(
+          thrownTypeElement, permitted -> mayHaveCommonSubclass(exceptionType, permitted));
+    }
     boolean thrownIsInterface = thrownElement.getKind().isInterface();
     boolean exceptionIsInterface = exceptionElement.getKind().isInterface();
     return (thrownIsInterface && !exceptionElement.getModifiers().contains(Modifier.FINAL))
         || (exceptionIsInterface && !thrownElement.getModifiers().contains(Modifier.FINAL));
+  }
+
+  /**
+   * Returns true if {@code predicate} holds for the erasure of some permitted subclass of the
+   * sealed type {@code sealedElement}. If the permitted subclasses are not known, returns true.
+   *
+   * @param sealedElement a sealed class or interface
+   * @param predicate a predicate on types
+   * @return true if {@code predicate} holds for the erasure of some permitted subclass of {@code
+   *     sealedElement}, or if the permitted subclasses are not known
+   */
+  private boolean anyPermittedSubclass(
+      TypeElement sealedElement, Predicate<TypeMirror> predicate) {
+    List<? extends TypeMirror> permittedSubclasses = sealedElement.getPermittedSubclasses();
+    if (permittedSubclasses.isEmpty()) {
+      return true;
+    }
+    for (TypeMirror permitted : permittedSubclasses) {
+      if (predicate.test(types.erasure(permitted))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if a value of type {@code sub} is assignable to {@code sup}, possibly with an
+   * unchecked conversion (JLS 5.1.9). That holds if {@code sub} is a subtype of {@code sup}, or if
+   * it is a subtype of the erasure of {@code sup} and has no supertype that is a parameterization
+   * of the same generic type as {@code sup} with different type arguments. For example, a class
+   * that implements the raw type {@code Tag} is assignable to {@code Tag<String>}, but a class that
+   * implements {@code Tag<Integer>} is not.
+   *
+   * @param sub a type
+   * @param sup a type
+   * @return true if {@code sub} is assignable to {@code sup}, possibly with an unchecked conversion
+   */
+  private boolean isSubtypeUnchecked(TypeMirror sub, TypeMirror sup) {
+    return types.isSubtype(sub, sup)
+        || (types.isSubtype(sub, types.erasure(sup))
+            && !haveConflictingParameterizations(sub, sup));
   }
 
   /**

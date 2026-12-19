@@ -501,6 +501,48 @@ public class Test {
     }
   }
 
+  // A final class that implements the raw type Tag.  javac accepts an instance of it as an argument
+  // of type `E extends IOException & Tag<String>`, with an unchecked warning.
+  @SuppressWarnings("rawtypes")
+  static final class RawTaggedException extends IOException implements Tag {}
+
+  interface CloseThrowsRawTagged extends AutoCloseable {
+    @Override
+    void close() throws RawTaggedException;
+  }
+
+  // close() might throw the primary exception of type E that the try block throws, because a
+  // RawTaggedException is assignable to Tag<String> by an unchecked conversion.  So the
+  // addSuppressed() call for that primary exception might throw IllegalArgumentException.
+  public <E extends IOException & Tag<String>> void selfSuppressionRawPrimary(
+      CloseThrowsRawTagged resource) throws IOException {
+    try (CloseThrowsRawTagged r = resource) {
+      this.<E>throwStringTagged();
+    }
+  }
+
+  // A sealed class whose only permitted subclass is a final class that does not implement Tagged,
+  // so no instance of it is a Tagged.
+  abstract static sealed class SealedCloseException extends IOException
+      permits SealedUntaggedException {}
+
+  static final class SealedUntaggedException extends SealedCloseException {}
+
+  interface CloseThrowsSealed extends AutoCloseable {
+    @Override
+    void close() throws SealedCloseException;
+  }
+
+  // close() cannot throw the primary exception of type E that the try block throws, because no
+  // SealedCloseException is a Tagged.  So the addSuppressed() call for that primary exception
+  // cannot throw IllegalArgumentException.
+  public <E extends IOException & Tagged> void selfSuppressionSealedClose(
+      CloseThrowsSealed resource) throws IOException {
+    try (CloseThrowsSealed r = resource) {
+      this.<E>throwTagged();
+    }
+  }
+
   interface CloseThrowsFileNotFound extends AutoCloseable {
     @Override
     void close() throws FileNotFoundException;
