@@ -90,7 +90,6 @@ import javax.lang.model.element.Name;
 import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
-import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.TypeKind;
@@ -2605,28 +2604,13 @@ public final class TreeUtils {
       return true;
     }
 
-    // For some calls the varargsElement element disappears when it should not. This seems to
-    // only be a problem with MethodHandle#invoke and only with no arguments.  See
-    // framework/tests/all-systems/Issue6078.java.
-    // So also check for a mismatch between parameter and argument size.
-    // Such a mismatch occurs for every enum constructor: no args, two params (String name, int
-    // ordinal).
-
-    List<? extends VariableElement> parameters = elementFromUse(invok).getParameters();
-    int numParameters = parameters.size();
-    if (numParameters != invok.getArguments().size()) {
-      if (numParameters > 0 && parameters.get(numParameters - 1).asType() instanceof ArrayType) {
-        return true;
-      }
-    } else if (numParameters == invok.getArguments().size()) {
-      ExecutableElement e = elementFromUse(invok);
-      if (e.isVarArgs() && e.getSimpleName().contentEquals("invoke")) {
-        TypeMirror type = TreeUtils.typeOf(invok.getArguments().get(numParameters - 1));
-        return type.getKind().isPrimitive() || TypesUtils.isBoxedPrimitive(type);
-      }
-    }
-
-    return false;
+    // javac does not always set varargsElement for a call to a signature polymorphic method, such
+    // as `MethodHandle.invokeExact`, because javac uses the argument types as the parameter types.
+    // For example, javac does not set it when the only argument is a primitive.
+    // The Checker Framework uses the declared parameter type `Object...`, so the call is a varargs
+    // call:  each argument corresponds to the varargs parameter, whatever the number of arguments.
+    // See framework/tests/all-systems/Issue6078.java and Issue8886.java.
+    return ElementUtils.isSignaturePolymorphic(elementFromUse(invok));
   }
 
   /**
