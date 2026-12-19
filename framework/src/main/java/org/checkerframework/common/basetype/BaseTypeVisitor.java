@@ -143,6 +143,7 @@ import org.checkerframework.framework.type.poly.QualifierPolymorphism;
 import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.Contract;
+import org.checkerframework.framework.util.ContractsFromMethod;
 import org.checkerframework.framework.util.Contract.ConditionalPostcondition;
 import org.checkerframework.framework.util.Contract.Precondition;
 import org.checkerframework.framework.util.FieldInvariants;
@@ -1139,11 +1140,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               (VariableTree param) -> param.getName().toString(), tree.getParameters());
       checkContractsAtMethodDeclaration(tree, methodElement, formalParamNames, abstractMethod);
       if (warnRedundantAnnotations) {
-        // Use the written contracts, not the deduplicated ones, so that each written contract
-        // annotation whose qualifier is top receives a warning.
+        // Use the written contract annotations, not the deduplicated contracts (which omit a
+        // contract annotation with no expressions), so that each written contract annotation
+        // whose qualifier is top receives a warning.
         checkContractQualifiersAreNotTop(
             modifiers.getAnnotations(),
-            atypeFactory.getContractsFromMethod().getWrittenContracts(methodElement));
+            atypeFactory.getContractsFromMethod().getWrittenContractQualifiers(methodElement));
       }
 
       // Infer postconditions
@@ -3600,16 +3602,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * wrapper for repeated contract annotations, such as {@code @RequiresQualifier.List}.
    *
    * @param annoTrees the annotations written on a method or constructor declaration
-   * @param contracts the contracts of the method or constructor, including a separate contract for
-   *     each written contract annotation even if {@link Contract#equals} considers them equal
+   * @param writtenContracts the contract annotations written on the method or constructor, and the
+   *     qualifiers that they enforce
    */
   protected void checkContractQualifiersAreNotTop(
-      List<? extends AnnotationTree> annoTrees, Collection<Contract> contracts) {
-    // Maps the annotation, as written, of each contract whose qualifier is top to that qualifier.
+      List<? extends AnnotationTree> annoTrees,
+      Collection<ContractsFromMethod.WrittenContractQualifier> writtenContracts) {
+    // Maps each contract annotation, as written, whose qualifier is top to that qualifier.
     AnnotationMirrorMap<AnnotationMirror> topContractAnnos = new AnnotationMirrorMap<>();
-    for (Contract contract : contracts) {
-      if (atypeFactory.isTop(contract.annotation)) {
-        topContractAnnos.put(contract.contractAnnotation, contract.annotation);
+    for (ContractsFromMethod.WrittenContractQualifier written : writtenContracts) {
+      if (atypeFactory.isTop(written.qualifier())) {
+        topContractAnnos.put(written.contractAnnotation(), written.qualifier());
       }
     }
     if (!topContractAnnos.isEmpty()) {

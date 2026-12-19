@@ -1,7 +1,6 @@
 package org.checkerframework.framework.util;
 
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -124,50 +123,6 @@ public class ContractsFromMethod {
   private <T extends Contract> Set<T> getContractsOfKind(
       ExecutableElement executableElement, Contract.Kind kind, Class<T> clazz) {
     Set<T> result = new LinkedHashSet<>();
-    addContractsOfKind(executableElement, kind, clazz, result);
-    return result;
-  }
-
-  /**
-   * Returns the contracts that are written on method or constructor {@code executableElement},
-   * without removing duplicates. Unlike {@link #getContracts}, the result contains a separate
-   * contract for each contract annotation, even if {@link Contract#equals} considers two of them
-   * equal. For example, if two different contract annotations enforce the same qualifier on the
-   * same expression, the result contains two contracts, whose {@link Contract#contractAnnotation}
-   * fields differ. This is useful for issuing a diagnostic at each written contract annotation.
-   *
-   * @param executableElement the method or constructor whose contracts to retrieve
-   * @return the contracts that are written on {@code executableElement}, including duplicates
-   */
-  public List<Contract> getWrittenContracts(ExecutableElement executableElement) {
-    List<Contract> result = new ArrayList<>();
-    addContractsOfKind(
-        executableElement, Contract.Kind.PRECONDITION, Contract.Precondition.class, result);
-    addContractsOfKind(
-        executableElement, Contract.Kind.POSTCONDITION, Contract.Postcondition.class, result);
-    addContractsOfKind(
-        executableElement,
-        Contract.Kind.CONDITIONALPOSTCONDITION,
-        Contract.ConditionalPostcondition.class,
-        result);
-    return result;
-  }
-
-  /**
-   * Adds the contracts (of a particular kind) on method or constructor {@code executableElement} to
-   * {@code result}.
-   *
-   * @param <T> the type of {@link Contract} to add
-   * @param executableElement the method whose contracts to add
-   * @param kind the kind of contracts to retrieve
-   * @param clazz the class to determine the type of the contracts
-   * @param result the collection to which to add the contracts; is side-effected by this method
-   */
-  private <T extends Contract> void addContractsOfKind(
-      ExecutableElement executableElement,
-      Contract.Kind kind,
-      Class<T> clazz,
-      Collection<? super T> result) {
     // Check for a single framework-defined contract annotation.
     // The result is RequiresQualifier, EnsuresQualifier, EnsuresQualifierIf, or null.
     AnnotationMirror frameworkContractAnno =
@@ -215,6 +170,70 @@ public class ContractsFromMethod {
         result.add(contract);
       }
     }
+    return result;
+  }
+
+  /**
+   * A contract annotation that is written on a method or constructor, together with the qualifier
+   * that it enforces.
+   *
+   * @param contractAnnotation the contract annotation, such as {@code @RequiresQualifier} or
+   *     {@code @RequiresNonNull}
+   * @param qualifier the qualifier that {@code contractAnnotation} enforces
+   */
+  public record WrittenContractQualifier(
+      AnnotationMirror contractAnnotation, AnnotationMirror qualifier) {}
+
+  /**
+   * Returns the contract annotations that are written on method or constructor {@code
+   * executableElement}, together with the qualifiers that they enforce.
+   *
+   * <p>Unlike {@link #getContracts}, the result is not expanded into one contract per expression,
+   * and duplicates are not removed. Thus, the result contains an entry for each contract
+   * annotation, even one whose expression array is empty and even if two of them express the same
+   * contract. An annotation that is meta-annotated by multiple contract meta-annotations appears
+   * once per meta-annotation. This is useful for issuing a diagnostic at each written contract
+   * annotation.
+   *
+   * @param executableElement the method or constructor whose contract annotations to retrieve
+   * @return the contract annotations on {@code executableElement} and the qualifiers they enforce
+   */
+  public List<WrittenContractQualifier> getWrittenContractQualifiers(
+      ExecutableElement executableElement) {
+    List<WrittenContractQualifier> result = new ArrayList<>();
+    for (Contract.Kind kind : Contract.Kind.values()) {
+      // Framework-defined contract annotations, such as RequiresQualifier, and the elements of
+      // framework-defined wrappers, such as RequiresQualifier.List.
+      List<AnnotationMirror> frameworkContractAnnos = new ArrayList<>();
+      AnnotationMirror frameworkContractAnno =
+          factory.getDeclAnnotation(executableElement, kind.frameworkContractClass);
+      if (frameworkContractAnno != null) {
+        frameworkContractAnnos.add(frameworkContractAnno);
+      }
+      AnnotationMirror frameworkContractListAnno =
+          factory.getDeclAnnotation(executableElement, kind.frameworkContractListClass);
+      if (frameworkContractListAnno != null) {
+        frameworkContractAnnos.addAll(factory.getContractListValues(frameworkContractListAnno));
+      }
+      for (AnnotationMirror anno : frameworkContractAnnos) {
+        AnnotationMirror enforcedQualifier = getQualifierEnforcedByContractAnnotation(anno);
+        if (enforcedQualifier != null) {
+          result.add(new WrittenContractQualifier(anno, enforcedQualifier));
+        }
+      }
+
+      // Type-system-specific contract annotations.
+      for (AnnotationWithMetaAnnotation r :
+          factory.getDeclAnnotationWithMetaAnnotation(executableElement, kind.metaAnnotation)) {
+        AnnotationMirror anno = r.annotation();
+        AnnotationMirror enforcedQualifier =
+            getQualifierEnforcedByContractAnnotation(r.metaAnnotation(), anno);
+        if (enforcedQualifier != null) {
+          result.add(new WrittenContractQualifier(anno, enforcedQualifier));
+        }
+      }
+    }
+    return result;
   }
 
   /**
