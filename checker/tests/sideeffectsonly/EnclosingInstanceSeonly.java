@@ -277,11 +277,36 @@ public class EnclosingInstanceSeonly {
     @SideEffectFree
     SubNested() {}
 
+    // An unqualified `super(...)` passes `EnclosingInstanceSeonly.this` as the enclosing instance of
+    // the `Nested` part of the new object.
     @SideEffectsOnly("this")
     SubNested(int i) {
-      // :: error: (purity.unknown.sideeffectsonly)
+      // :: error: (purity.incorrect.sideeffectsonly)
       super("");
     }
+
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    SubNested(String s) {
+      super(s);
+    }
+  }
+
+  class Shrinker {
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    Shrinker() {
+      size--;
+    }
+  }
+
+  // The superclass constructor invocation that the compiler inserts passes
+  // `EnclosingInstanceSeonly.this` as the enclosing instance of the `Shrinker` part.
+  class SubShrinker extends Shrinker {
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    SubShrinker() {}
+
+    @SideEffectsOnly("this")
+    // :: error: (purity.incorrect.sideeffectsonly)
+    SubShrinker(int i) {}
   }
 
   // A qualified superclass constructor invocation passes its qualifier as the enclosing instance of
@@ -354,6 +379,99 @@ public class EnclosingInstanceSeonly {
     @SideEffectsOnly("EnclosingInstanceSeonly.this")
     Bag(int i) {
       for (Object o : this) {}
+    }
+  }
+
+  // The implicit call to `iterator()` on a new object may modify the object's enclosing instance,
+  // which existed before the call.
+  @SideEffectsOnly("#1")
+  void loopOverNewBag(int[] a) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : new Bag()) {}
+  }
+
+  @SideEffectsOnly("this")
+  void loopOverNewBagPermitted() {
+    for (Object o : new Bag()) {}
+  }
+
+  class Grower {
+    @SideEffectFree
+    Grower() {}
+
+    @SideEffectsOnly("this")
+    void grow() {
+      size++;
+    }
+  }
+
+  // A call on a new object may modify the object's enclosing instance, which existed before the
+  // call.
+  @SideEffectsOnly("#1")
+  void callOnNewInner(int[] a) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    new Grower().grow();
+    Grower g = new Grower();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    g.grow();
+  }
+
+  @SideEffectsOnly("this")
+  void callOnNewInnerPermitted() {
+    new Grower().grow();
+    Grower g = new Grower();
+    g.grow();
+  }
+
+  static class Box {
+    int n;
+
+    @SideEffectFree
+    Box() {}
+
+    class InBox {
+      @SideEffectsOnly("Box.this")
+      InBox() {
+        n++;
+      }
+    }
+  }
+
+  // The enclosing instance that `new Box()` creates is new too, so no caller can observe a
+  // modification of it.
+  @SideEffectsOnly("#1")
+  static void createWithNewEnclosingInstance(int[] a) {
+    (new Box()).new InBox();
+  }
+
+  @SideEffectsOnly("#1")
+  static void createWithExistingEnclosingInstance(int[] a, Box box) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    box.new InBox();
+  }
+
+  static class Counter {
+    int n;
+  }
+
+  // An unqualified field that an enclosing class inherits is a field of that class's instance,
+  // even within a local class.
+  static class CountingOuter extends Counter {
+    int other;
+
+    void declareLocalClass() {
+      class LocalWriter {
+        @SideEffectsOnly("CountingOuter.this.n")
+        void write() {
+          n++;
+        }
+
+        @SideEffectsOnly("CountingOuter.this.other")
+        void writeNotPermitted() {
+          // :: error: (purity.incorrect.sideeffectsonly)
+          n++;
+        }
+      }
     }
   }
 }
