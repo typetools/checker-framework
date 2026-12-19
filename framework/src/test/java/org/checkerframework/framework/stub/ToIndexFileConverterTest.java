@@ -1687,7 +1687,8 @@ public class ToIndexFileConverterTest {
    * import on demand of {@code Base}'s member types does not supply {@code N}, and a later import
    * on demand does. This test is the control for {@link
    * #testOnDemandImportOfStubMemberTypeWithTooNewDeclaringClass}, {@link
-   * #testOnDemandImportOfStubMemberTypeWithTooNewClasspathClass}, and {@link
+   * #testOnDemandImportOfStubMemberTypeWithTooNewClasspathClass}, {@link
+   * #testOnDemandImportOfStubMemberTypeWithCircularClasspathClass}, and {@link
    * #testOnDemandImportOfStubMemberTypeWithMisnamedClasspathClass}.
    */
   @Test
@@ -1745,12 +1746,39 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * The converter treats the classpath counterpart of a stub member type as unavailable if it is
+   * its own superclass, and so treats the stub member type, which has no access modifier, as
+   * public. The classpath class {@code Base$N} extends {@code X}, which extends {@code Base$N}.
+   */
+  @Test
+  public void testOnDemandImportOfStubMemberTypeWithCircularClasspathClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.circularmember";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Base { private static class N extends X {} } class X {}",
+          "Base",
+          "Base$N");
+      writeClassFiles(
+          packageDir, pkg, "class Base { static class N {} } class X extends Base.N {}", "X");
+      String jaif = convertOnDemandImportOfMemberTypeN(pkg);
+      assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Base$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A superclass whose class file is too new for this JVM is unreadable, not absent, so a search
    * for an inherited member type does not skip it. The stub class {@code C} extends the classpath
    * class {@code Bad} and implements the stub interface {@code I}, which declares {@code Target}.
    * The converter cannot tell whether {@code Bad} declares a {@code Target} too, so it must not
-   * resolve {@code Target} to {@code I.Target}. As a control, when the superclass is the readable
-   * class {@code Good}, the converter does resolve {@code Target} to {@code I.Target}.
+   * resolve {@code Target} to {@code I.Target}. Instead, the converter throws a {@link
+   * ClassFormatError} that reports that it cannot read {@code Bad}. As a control, when the
+   * superclass is the readable class {@code Good}, the converter does resolve {@code Target} to
+   * {@code I.Target}.
    */
   @Test
   public void testInheritedMemberTypeSearchStopsAtTooNewSuperclass() throws Exception {
@@ -1760,14 +1788,8 @@ public class ToIndexFileConverterTest {
       writeClassFiles(packageDir, pkg, "class Good {} class Bad {}", "Good", "Bad");
       makeClassFileVersionUnsupported(packageDir.resolve("Bad.class"));
       assertMethod(convert(inheritedMemberTypeStub(pkg + ".Good")), "C", "m(Lq/I$Target;)V");
-      String jaif;
-      try {
-        jaif = convert(inheritedMemberTypeStub(pkg + ".Bad"));
-      } catch (ClassFormatError e) {
-        // Reporting that `Bad` cannot be read is acceptable.
-        return;
-      }
-      assertNoMethod(jaif, "C", "m(Lq/I$Target;)V");
+      Assert.assertThrows(
+          ClassFormatError.class, () -> convert(inheritedMemberTypeStub(pkg + ".Bad")));
     } finally {
       deleteRecursively(packageDir);
     }
@@ -1900,6 +1922,52 @@ public class ToIndexFileConverterTest {
       assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/unreadable/I$X;)V");
       assertMethod(jaif, "C", "m(LD/X;)V");
       assertMethod(jaif, "C", "n(Lorg/checkerframework/framework/stub/unreadable/D;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A search for an inherited member type does not skip a supertype whose name an import resolves
+   * to an undetermined type. The stub class {@code C} extends {@code D.X}, which the stub file
+   * imports on demand, and implements the stub interface {@code J}, which declares {@code Target}.
+   * As in {@link #testMemberTypeSearchStopsAtUnreadableClass}, the converter cannot tell which type
+   * {@code D.X} denotes, so it cannot tell whether that type declares a {@code Target} too. It must
+   * not resolve {@code Target} to {@code J.Target}. (As in that test, the stub file imports {@code
+   * D} on demand.)
+   */
+  @Test
+  public void testInheritedMemberTypeSearchStopsAtUndeterminedImportedSupertype() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.undeterminedimportedsuper";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class A { public static class X extends Missing {} }"
+              + " interface I { class X {} }"
+              + " class D extends A implements I {}",
+          "A",
+          "A$X",
+          "I",
+          "I$X",
+          "D");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "import " + pkg + ".*;",
+              "class C extends D.X implements J {",
+              "  void m(Target x) {}",
+              "}",
+              "interface J {",
+              "  class Target {}",
+              "}");
+      assertNoMethod(
+          jaif,
+          "C",
+          "m(Lorg/checkerframework/framework/stub/undeterminedimportedsuper/J$Target;)V");
+      assertMethod(jaif, "C", "m(LTarget;)V");
     } finally {
       deleteRecursively(packageDir);
     }
@@ -2060,6 +2128,55 @@ public class ToIndexFileConverterTest {
       assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/unloadableinherited/B$X;)V");
     } finally {
       deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * As in {@link #testInheritedMemberTypeOfClassWithUnloadableMemberType}, but the class file of
+   * the member type {@code N} is too new for this JVM, so reading the member types of {@code B}
+   * throws an {@link UnsupportedClassVersionError}. The converter loads {@code B$X} by its binary
+   * name instead. If the class file of {@code B$X} is too new as well, then the converter cannot
+   * tell whether {@code B} declares {@code X}, so it must not resolve {@code X} to {@code I.X}, a
+   * member type of another supertype of {@code C}. (Each case uses its own package, because the JVM
+   * does not reload a class that it has loaded.)
+   */
+  @Test
+  public void testInheritedMemberTypeOfClassWithTooNewMemberType() throws Exception {
+    for (boolean xTooNew : new boolean[] {false, true}) {
+      String pkg = "org.checkerframework.framework.stub.toonewsibling" + (xTooNew ? "x" : "");
+      Path packageDir = testClassesDirectory(pkg);
+      try {
+        writeClassFiles(
+            packageDir,
+            pkg,
+            "class B { public static class X {} public static class N {} }"
+                + " interface I { class X {} }",
+            "B",
+            "B$X",
+            "B$N",
+            "I",
+            "I$X");
+        makeClassFileVersionUnsupported(packageDir.resolve("B$N.class"));
+        if (xTooNew) {
+          makeClassFileVersionUnsupported(packageDir.resolve("B$X.class"));
+        }
+        String jaif =
+            convert(
+                "package " + pkg + ";", //
+                "import " + pkg + ".*;",
+                "class C extends B implements I {",
+                "  void m(X x) {}",
+                "}");
+        String pkgPath = pkg.replace('.', '/');
+        if (xTooNew) {
+          assertNoMethod(jaif, "C", "m(L" + pkgPath + "/B$X;)V");
+          assertNoMethod(jaif, "C", "m(L" + pkgPath + "/I$X;)V");
+        } else {
+          assertMethod(jaif, "C", "m(L" + pkgPath + "/B$X;)V");
+        }
+      } finally {
+        deleteRecursively(packageDir);
+      }
     }
   }
 
