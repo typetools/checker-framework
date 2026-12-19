@@ -8,6 +8,8 @@
 //    caller's `this`.
 //  * A callee's `super.m(#1)` is not over-approximated by the receiver, because `m` might return
 //    its argument.
+//  * Nor is a callee's `super.m()`, because `m` might return an object that the receiver does not
+//    reach, such as the value of a static field.
 
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Pure;
@@ -192,11 +194,47 @@ public class SideEffectsOnlySuper {
       s.box.content.toString();
     }
 
-    // The callee side-effects only what `s` reaches, which does not include the caller's `f`.
-    void clearsOtherSuperGetKeepsOwnField(HidingSub s) {
+    // No expression at the call site denotes `s`'s `super.get()`, which might return an object
+    // that `s` does not reach, so the call discards every refinement, even that of the caller's
+    // `f`.
+    void clearsOtherSuperGetDiscardsOwnField(HidingSub s) {
       f = new Object();
       s.clearSuperGet();
+      // :: error: (dereference.of.nullable)
       f.toString();
+    }
+  }
+
+  static class GlobalGetBase {
+    static final Box GLOBAL = new Box();
+
+    @Pure
+    Box get() {
+      return GLOBAL;
+    }
+  }
+
+  static class GlobalGetSub extends GlobalGetBase {
+    @Override
+    @Pure
+    Box get() {
+      return new Box();
+    }
+
+    // `super.get()` is `GLOBAL`.
+    @SideEffectsOnly("super.get()")
+    void clearSuperGet() {
+      super.get().content = null;
+    }
+  }
+
+  static class GlobalGetCaller {
+    // `s`'s `super.get()` returns `GLOBAL`, which `s` does not reach.
+    void clearsStaticFieldViaSuperGet(GlobalGetSub s) {
+      GlobalGetBase.GLOBAL.content = new Object();
+      s.clearSuperGet();
+      // :: error: (dereference.of.nullable)
+      GlobalGetBase.GLOBAL.content.toString();
     }
   }
 

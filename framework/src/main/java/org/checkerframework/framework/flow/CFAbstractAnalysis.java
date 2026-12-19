@@ -338,13 +338,15 @@ public abstract class CFAbstractAnalysis<
           // AST tree, such as the `Iterator.next()` that an enhanced for loop is desugared to.
           // Viewpoint adaptation replaces the callee's `this` but not its `super`, so first
           // rewrite the expression; see `JavaExpression.superToThisForCallSite`.
-          // Unlike `DisallowedSideEffects.calleeSideEffectedExpressions`, this passes the receiver
-          // even if the call site allocates it.  That method omits side effects on a fresh
-          // object, so there a fresh receiver cannot stand for what it reaches, which might have
-          // existed before the call.  Here, the store discards the refinement of each expression
-          // that contains the receiver, fresh or not.  The store keeps the refinement of an
-          // expression such as `b.f` even when `b` is reachable from the receiver; that
-          // unsoundness does not depend on whether the receiver is fresh.
+          // Unlike `DisallowedSideEffects.calleeSideEffectedExpressions`, this passes no receiver,
+          // so the callee's `super.m()` is never over-approximated by the receiver.  A
+          // side-effect-free `m` might return an object that the receiver does not reach, such as
+          // the value of a static field `GLOBAL`.  The store discards the refinement of
+          // `GLOBAL.content` after a side effect on a call result, but only if the side-effected
+          // expression contains the call; see `CFAbstractStore.mayChangeValueThroughCallResult`.
+          // Replacing `super.m()` by the receiver would remove the call.  Instead,
+          // `superToThisForCallSite` returns null, and the expression is treated as unknown below,
+          // which discards every refinement.
           JavaExpression parsed = parseSideEffectsOnlyExpression(seOnlyExpr, declaringMethod);
           // A call that corresponds to no AST tree is not on the caller's own `this`.
           MethodInvocationTree invocationTree = methodInvocationNode.getTree();
@@ -352,7 +354,7 @@ public abstract class CFAbstractAnalysis<
               JavaExpression.superToThisForCallSite(
                   parsed,
                   declaringMethod,
-                  JavaExpression.getReceiver(methodInvocationNode),
+                  null,
                   invocationTree != null
                       && JavaExpression.isCallersOwnReceiver(
                           invocationTree, enclosingClassOf(methodInvocationNode), types),
