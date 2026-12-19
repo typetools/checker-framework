@@ -42,10 +42,7 @@ public class RecordPatternInLoop {
     String x = u;
     while (b) {
       if (boxList(x) instanceof Box(var l)) {
-        // TODO: false negative.  The cache of expression types holds the type of the identifier
-        // `l` from the first iteration, when `l` has type `List<@Untainted String>`.  A `var`
-        // local variable has the same false negative; see `varLocalVariable` below and
-        // https://github.com/typetools/checker-framework/issues/602
+        // :: error: [assignment]
         @Untainted String y = l.get(0);
       }
       x = t;
