@@ -174,6 +174,9 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       // use it.  (Otherwise, inference would start again.)
       AnnotatedTypeMirror funcTypeParam =
           f.getTypeArgumentInference().getLambdaParameterType((VariableElement) paramElement);
+      // The other function types are found from the lambda's target type, which for an argument
+      // is determined by inference, so do not look for them while an inference is running.
+      boolean inferenceIsRunning = funcTypeParam != null;
       if (funcTypeParam == null) {
         // No inference is running, or none that is running determined this parameter's type.  An
         // inference that has already finished may have.
@@ -189,12 +192,69 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       // the underlying types are not the same type, then assume the lambda parameter is the
       // same as the function type. (Use the erased types because the type arguments are not
       // substituted when the annotated type arguments are.)
+      AnnotatedTypeMirror result;
       if (TypesUtils.isErasedSubtype(
           funcTypeParam.underlyingType, lambdaParam.underlyingType, f.types)) {
-        return AnnotatedTypes.asSuper(f, funcTypeParam, lambdaParam);
+        result = AnnotatedTypes.asSuper(f, funcTypeParam, lambdaParam);
+      } else {
+        result = funcTypeParam;
       }
-      return funcTypeParam;
+      if (inferenceIsRunning) {
+        return result;
+      }
+      return lubWithOtherFunctionTypes(f, result, lambdaDecl, index);
     }
     return null;
+  }
+
+  /**
+   * Returns the least upper bound of {@code paramType} and the types of the corresponding
+   * parameters of the other methods through which a call can run {@code lambda}, as {@link
+   * AnnotatedTypeFactory#getOtherFunctionTypes} returns them. A call through any of those methods
+   * runs the lambda, so the parameter must accept the argument of each of them. For example, for
+   * {@code (Wide & Narrow) s -> ""}, or for {@code Both b = s -> ""} where {@code interface Both
+   * extends Wide, Narrow {}}, if {@code Wide.get} takes a {@code @Nullable String} and {@code
+   * Narrow.get} takes a {@code String}, then the type of {@code s} is {@code @Nullable String}.
+   *
+   * <p>TODO: The least upper bound of two wildcards with lower bounds takes the greatest lower
+   * bound of only the primary qualifiers of the lower bounds, not of their type arguments. So for
+   * parameter types {@code List<? super View<String>>} and {@code List<? super View<@Nullable
+   * String>>}, where {@code View} is covariant, the result is {@code List<? super View<@Nullable
+   * String>>} rather than {@code List<? super View<String>>}, and the lambda can be reported to be
+   * incompatible with the first parameter type. That is a limitation of {@link
+   * AnnotatedTypes#leastUpperBound}, not specific to lambda parameters.
+   *
+   * <p>TODO: Likewise, the least upper bound of two parameter types whose invariant type arguments
+   * have different qualifiers combines those type arguments in place. So for parameter types {@code
+   * List<String>} and {@code List<@Nullable String>}, the result is {@code List<@Nullable String>},
+   * which is not a supertype of {@code List<String>}, and the lambda is reported to be incompatible
+   * with the first parameter type ({@code lambda.param}) even if it ignores its argument. No type
+   * that has the Java type of the parameter accepts both arguments, so avoiding this requires a
+   * parameter type with a wildcard type argument, such as {@code List<? extends @Nullable String>},
+   * or checking the lambda's body once for each function type.
+   *
+   * @param f the annotated type factory
+   * @param paramType the type of the lambda parameter, derived from the function type of the lambda
+   * @param lambda an implicitly typed lambda
+   * @param index the index of the parameter in {@code lambda}
+   * @return the type of the lambda parameter, accounting for every method through which a call can
+   *     run {@code lambda}
+   */
+  private static AnnotatedTypeMirror lubWithOtherFunctionTypes(
+      AnnotatedTypeFactory f,
+      AnnotatedTypeMirror paramType,
+      LambdaExpressionTree lambda,
+      int index) {
+    AnnotatedTypeMirror result = paramType;
+    for (AnnotatedTypeFactory.FnInterfaceAndType other : f.getOtherFunctionTypes(lambda)) {
+      AnnotatedTypeMirror otherParam = other.functionType().getParameterTypes().get(index);
+      if (!TypesUtils.isErasedSubtype(
+          otherParam.getUnderlyingType(), result.getUnderlyingType(), f.types)) {
+        continue;
+      }
+      otherParam = AnnotatedTypes.asSuper(f, otherParam, result);
+      result = AnnotatedTypes.leastUpperBound(f, result, otherParam, result.getUnderlyingType());
+    }
+    return result;
   }
 }
