@@ -437,6 +437,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   private int inheritanceCycleCutCount = 0;
 
   /**
+   * Whether {@link #inheritedMemberType} has reported, during the current outermost call, that
+   * {@link #MAX_CYCLE_CUT_RESULTS} was reached. It is separate from {@link
+   * #inheritanceCycleCutCount}, which can exceed the limit as calls in progress finish. {@link
+   * #inheritedMemberType} resets it when an outermost call starts.
+   */
+  private boolean inheritanceCycleCutLimitReported = false;
+
+  /**
    * The maximum number of results, cut short by cyclic inheritance, that {@link
    * #inheritedMemberType} computes during one outermost call. A result that is cut short can be
    * reused only when the same types are in progress (see {@link #isReusable(CycleCutResult)}), and
@@ -2544,12 +2552,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     boolean outermost = inheritanceVisiting.isEmpty();
     if (outermost) {
       inheritanceCycleCutCount = 0;
+      inheritanceCycleCutLimitReported = false;
     } else if (inheritanceCycleCutCount >= MAX_CYCLE_CUT_RESULTS) {
       // Cyclic inheritance has cut too many searches short; see MAX_CYCLE_CUT_RESULTS.  Give up,
       // and treat the result as cut short, so that no cache outlives the outermost call with it.
-      if (inheritanceCycleCutCount == MAX_CYCLE_CUT_RESULTS) {
-        // Report the limit once per outermost call.
-        inheritanceCycleCutCount++;
+      if (!inheritanceCycleCutLimitReported) {
+        // Report the limit once per outermost call.  The count can exceed the limit before the
+        // first refusal, because calls in progress keep counting their results as they finish.
+        inheritanceCycleCutLimitReported = true;
         System.err.printf(
             "ToIndexFileConverter: cyclic inheritance in the stub file cut short more than %d"
                 + " searches for member type %s inherited by %s; treating it as undetermined%n",
