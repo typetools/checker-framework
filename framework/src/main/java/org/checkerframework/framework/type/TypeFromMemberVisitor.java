@@ -304,8 +304,8 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       return copyQualifiers(projectedTypeArg, javacTypeArg, f);
     }
     AnnotatedWildcardType javacWildcard = (AnnotatedWildcardType) javacTypeArg;
-    AnnotatedTypeMirror javacLower = javacWildcard.getSuperBound();
-    if (javacWildcard.getUnderlyingType().getSuperBound() != null) {
+    TypeMirror javacLowerJava = javacWildcard.getUnderlyingType().getSuperBound();
+    if (javacLowerJava != null) {
       if (copyQualifiersToLowerBoundedWildcard(projectedTypeArg, javacWildcard, f)) {
         return true;
       }
@@ -316,14 +316,17 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       // handle a lower bound such as `Strings` (declared as `Strings extends ArrayList<String>`)
       // whose supertype has fixed type arguments that might be compared against those of
       // `projectedTypeArg`.
-      if (javacLower.getKind() != TypeKind.DECLARED
-          || !((AnnotatedDeclaredType) javacLower).getTypeArguments().isEmpty()
-          || ((AnnotatedDeclaredType) javacLower).getEnclosingType() != null
-          || hasGenericSupertype(
-              javacLower.getUnderlyingType(), projectedTypeArg.getUnderlyingType(), f.types)) {
+      // Test the Java type before creating the annotated lower bound:  javac's type for a `var`
+      // binding can have a lower bound such as `Outer<CAP#1>.In` whose enclosing type has kind
+      // NULL, and the Checker Framework cannot create an annotated type for it.
+      if (javacLowerJava.getKind() != TypeKind.DECLARED
+          || !((DeclaredType) javacLowerJava).getTypeArguments().isEmpty()
+          || ((DeclaredType) javacLowerJava).getEnclosingType().getKind() != TypeKind.NONE
+          || hasGenericSupertype(javacLowerJava, projectedTypeArg.getUnderlyingType(), f.types)) {
         return false;
       }
     }
+    AnnotatedTypeMirror javacLower = javacWildcard.getSuperBound();
     AnnotatedTypeMirror projectedUpper =
         projectedTypeArg.getKind() == TypeKind.WILDCARD
             ? ((AnnotatedWildcardType) projectedTypeArg).getExtendsBound()
