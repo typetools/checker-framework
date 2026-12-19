@@ -1,4 +1,5 @@
 import org.checkerframework.common.value.qual.IntRange;
+import org.checkerframework.common.value.qual.IntVal;
 
 // A cast to an integral type produces a value of that type, even if the operand's value is unknown.
 public class UnknownOperandCast {
@@ -26,6 +27,18 @@ public class UnknownOperandCast {
   void intersectionCast(Object o) {
     Integer i = (Integer & java.io.Serializable) o;
     Character c = (Character & java.io.Serializable) o;
+  }
+
+  int returnsInt(@IntVal(1) int x) {
+    return x;
+  }
+
+  // A cast whose type is the full range of the cast type still checks its operand.
+  void operandIsChecked() {
+    // :: error: (argument)
+    byte b = (byte) (int) returnsInt(2);
+    // :: error: (argument)
+    short s = (short) (int) returnsInt(2);
   }
 
   void notFullRange(int i) {

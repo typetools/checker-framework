@@ -298,19 +298,19 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
       Range castRange = atypeFactory.getRange(castAnno);
       TypeKind castTypeKind = castType.getKind();
       if (castTypeKind == TypeKind.BYTE && castRange.isByteEverything()) {
-        return p;
+        return scanTypeCastParts(tree, p);
       }
       if (castTypeKind == TypeKind.CHAR && castRange.isCharEverything()) {
-        return p;
+        return scanTypeCastParts(tree, p);
       }
       if (castTypeKind == TypeKind.SHORT && castRange.isShortEverything()) {
-        return p;
+        return scanTypeCastParts(tree, p);
       }
       if (castTypeKind == TypeKind.INT && castRange.isIntEverything()) {
-        return p;
+        return scanTypeCastParts(tree, p);
       }
       if (castTypeKind == TypeKind.LONG && castRange.isLongEverything()) {
-        return p;
+        return scanTypeCastParts(tree, p);
       }
       if (Range.ignoreOverflow) {
         // Range.ignoreOverflow is only set if this checker is ignoring overflow.
@@ -324,11 +324,25 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
           exprRange = NumberUtils.castRange(castType.getUnderlyingType(), exprRange);
         }
         if (castRange.equals(exprRange)) {
-          return p;
+          return scanTypeCastParts(tree, p);
         }
       }
     }
     return super.visitTypeCast(tree, p);
+  }
+
+  /**
+   * Scans the type and the operand of {@code tree}, without checking the cast itself. This checks
+   * the operand, such as the arguments of a method call in the operand, even when the cast needs
+   * no check.
+   *
+   * @param tree a typecast
+   * @param p the parameter of the visitor
+   * @return the result of scanning the operand
+   */
+  private Void scanTypeCastParts(TypeCastTree tree, Void p) {
+    scan(tree.getType(), p);
+    return scan(tree.getExpression(), p);
   }
 
   /**

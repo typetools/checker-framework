@@ -11,6 +11,13 @@ public class UnsignedUnknownOperandCast {
     @IntRange(from = 0, to = 4294967295L) int i2 = (@Unsigned int) l;
   }
 
+  // The inner cast produces a wide range; the outer unsigned cast converts it as unsigned values.
+  void nestedUnsignedCast(@Unsigned int i, @Unsigned long l) {
+    @IntRange(from = 0, to = 255) byte b = (@Unsigned byte) (int) i;
+    @IntRange(from = 0, to = 65535) short s = (@Unsigned short) (int) i;
+    @IntRange(from = 0, to = 4294967295L) int i2 = (@Unsigned int) (long) l;
+  }
+
   // The conversion produces a value in the cast type, so the cast is safe.
   void unsignedCastOfKnownValues(@IntVal({200, 210}) int i) {
     @IntVal({200, 210}) byte b = (@Unsigned byte) i;

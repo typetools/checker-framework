@@ -981,16 +981,10 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
           && TypeKindUtils.isNumericPrimitive(exprKind)
           && castKind != null
           && TypeKindUtils.isIntegral(castKind)) {
-        Range castRange =
-            !isUnsigned
-                ? Range.create(castKind)
-                : switch (castKind) {
-                  case BYTE -> Range.create(0, 0xFFL);
-                  case SHORT -> Range.create(0, 0xFFFFL);
-                  case INT -> Range.create(0, 0xFFFFFFFFL);
-                  // castNumbers represents an unsigned long or a char by its signed value.
-                  default -> Range.create(castKind);
-                };
+        Range castRange = Range.create(castKind);
+        if (isUnsigned) {
+          castRange = toUnsignedRange(castRange, castKind);
+        }
         return createIntRangeAnnotation(castRange);
       }
     }
@@ -1006,12 +1000,49 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
         throw new UnsupportedOperationException(
             "ValueAnnotatedTypeFactory: can't convert int to boolean");
       } else {
-        return createIntRangeAnnotation(NumberUtils.castRange(castType, range));
+        Range castRange = NumberUtils.castRange(castType, range);
+        if (isUnsigned) {
+          TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
+          if (castKind != null) {
+            castRange = toUnsignedRange(castRange, castKind);
+          }
+        }
+        return createIntRangeAnnotation(castRange);
       }
     } else {
       List<?> values =
           ValueCheckerUtils.getValuesCastedToType(exprAnno, castType, isUnsigned, this);
       return createResultingAnnotation(castType, values);
+    }
+  }
+
+  /**
+   * Returns the range of the unsigned interpretations of the values in {@code signedRange}, which
+   * is a range of values of type {@code kind}. For example, if {@code kind} is {@code byte}, then
+   * the result for {@code [-128, -1]} is {@code [128, 255]}, and the result for {@code [-1, 1]} is
+   * {@code [0, 255]}. Returns {@code signedRange} if {@code kind} is not {@code byte}, {@code
+   * short}, or {@code int}, because {@link NumberUtils#castNumbers} represents an unsigned {@code
+   * long} or a {@code char} by its signed value.
+   *
+   * @param signedRange a range of values of type {@code kind}
+   * @param kind the type of the values
+   * @return the range of the unsigned interpretations of the values in {@code signedRange}
+   */
+  private static Range toUnsignedRange(Range signedRange, TypeKind kind) {
+    long modulus =
+        switch (kind) {
+          case BYTE -> 0x100L;
+          case SHORT -> 0x1_0000L;
+          case INT -> 0x1_0000_0000L;
+          default -> 0L;
+        };
+    if (modulus == 0L || signedRange.isNothing() || signedRange.from >= 0) {
+      return signedRange;
+    } else if (signedRange.to < 0) {
+      return Range.create(signedRange.from + modulus, signedRange.to + modulus);
+    } else {
+      // The range contains both negative and non-negative values.
+      return Range.create(0, modulus - 1);
     }
   }
 
