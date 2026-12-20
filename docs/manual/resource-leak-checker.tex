@@ -711,14 +711,10 @@ feature that it is unable to reason about.
 \sectionAndLabel{Collections of resources}{resource-leak-collections}
 
 \iffalse % Enable this text when the Resource Leak Checker supports collections.
-The Resource Leak Checker can verify correct use of homogeneous collections
-(including \<java.lang.Iterable>). In a homogeneous collection, every element
-has the same must-call methods. The checker determines the must-call methods
+The Resource Leak Checker can verify correct use of collections
+(including \<java.lang.Iterable>). The checker determines the must-call methods
 of the elements from the declared element type of the collection, such as
-\<Socket> in \codeid{List<Socket>}.  The checker cannot tell apart elements whose
-must-call methods differ, if the declared element type does not express those
-methods.
-
+\<Socket> in \codeid{List<Socket>}.
 The checker ensures that a \emhp{disposal loop} calls the required methods on all
 elements of the collection; see
 Section~\ref{resource-leak-collections-fulfillment}.
@@ -730,14 +726,14 @@ The Resource Leak Checker tracks every allocated resource collection in two ways
     reference exists for each resource collection. Only this owning reference is
     permitted to mutate the collection.  Before it discards elements from
     the collection, it must fulfill their obligations.  For example, an
-    owning reference can call \<clear()> on a collection after a loop that
+    owning reference can call \<clear()> on a collection after a disposal loop that
     closes every element.
   \item A dataflow analysis tracks the outstanding obligations of the
     elements of each resource collection.  A freshly allocated collection
     usually has no such obligation
     (Section~\ref{resource-leak-collections-defaults} describes the
     exceptions); inserting an element that has an obligation creates
-    one.  Like ownership, the obligation can be transferred (Section~\ref{resource-leak-collections-ownership-transfer}) to method
+    one.  The obligation can be transferred (Section~\ref{resource-leak-collections-ownership-transfer}) to method
     parameters, fields, or return values.
 \end{itemize}
 
@@ -754,34 +750,24 @@ A Java expression is a \textit{resource collection} if:
 For example, expressions of type \code{List<Socket>} or \code{Iterable<?\ extends @MustCallUnknown Object>} are resource collections, but expressions of type \code{Set<String>} or \code{Map<String, Socket>} are not.
 Currently, the Resource Leak Checker does not allow a map, such as a
 \code{Map<String, Socket>}, to own resources.
-
-The element type of a collection is the type argument of its \<Iterable>
-supertype.  A user-defined collection class that fixes its element type, such
-as \code{class SocketList extends ArrayList<Socket>}, is a resource collection
-because its element type, \<Socket>, has a must-call method.  A generic
+%
+A generic
 user-defined collection class, whose element type is one of its type
 parameters, follows the same rule:  it is a resource collection only if the
 upper bound of that type parameter has a non-empty or unknown \<MustCall>
 type.  An unannotated upper bound such as \<Object> defaults to
 \<@MustCall(\{\})>, so \code{class MyList<E> extends ArrayList<E>} is not a
-resource collection.  Each of these is a resource collection:
+resource collection.
+%
+A user-defined collection class that fixes its element type, such
+as \code{class SocketList extends ArrayList<Socket>}, is a resource collection
+because its element type, \<Socket>, has a must-call method.  Each of these is a resource collection:
 
 \begin{verbatim}
 class SocketList<E extends Socket> extends ArrayList<E> { ... }
 class ResourceList<E extends @MustCallUnknown Object> extends ArrayList<E> { ... }
 \end{verbatim}
 
-Likewise, a method parameter whose element type is a wildcard or a type
-variable, such as \code{List<?>} or \code{List<T>}, can accept a resource
-collection only if the upper bound of that element type has a non-empty or
-unknown \<MustCall> type (or, for a wildcard with a lower bound, such as
-\code{List<? super Socket>}, if the lower bound does), for example:
-
-\begin{verbatim}
-int count(List<? extends Closeable> list) { ... }
-int count(List<? extends @MustCallUnknown Object> list) { ... }
-<T extends @MustCallUnknown Object> int count(List<T> list) { ... }
-\end{verbatim}
 
 \subsectionAndLabel{Ownership type system for resource collections}{resource-leak-collections-ownership-types}
 
@@ -799,7 +785,7 @@ The type hierarchy of the ownership type system is:
 
 \begin{description}
   \item[\refqualclass{checker/collectionownership/qual}{NotOwningCollection}]
-    is the type of resource collection references that might not own the
+    is the type of resource collection references that might or might not own the
     underlying resource collection.
 
   \item[\refqualclass{checker/collectionownership/qual}{OwningCollection}]
@@ -814,10 +800,10 @@ The type hierarchy of the ownership type system is:
     This is the type of a freshly allocated resource collection that
     doesn't yet contain any resources.  It is also the type of a resource
     collection after a disposal loop has run.
-
-    A common use is to write it on a formal parameter of a
-    method that might discard the collection's elements, as \<Collection.clear>
-    does.
+    %
+    A common use is to write \<@OwningCollectionWithoutObligation> on a
+    formal parameter of a method that might discard the collection's
+    elements, as \<Collection.clear> does.
 
   \item[\refqualclass{checker/collectionownership/qual}{OwningCollectionBottom}]
     is the type of expressions that are definitely not resource collections. Most
@@ -827,10 +813,9 @@ The type hierarchy of the ownership type system is:
 
 A \<@NotOwningCollection> reference can perform only certain
 operations on the collection. It can insert only elements that are definitely
-not owning, such as the result of a method whose return type is
-\<@NotOwning>. It cannot discard elements, for example
+not owning. It cannot discard elements, for example
 with \<clear()> or \<remove(Object)>. Methods that remove or replace an element
-and return it, such as \<Queue.poll()> and \<List.set()>, are permitted
+\emph{and return it}, such as \<Queue.poll()> and \<List.set()>, are permitted
 through a \<@NotOwningCollection> reference; the
 caller then owns the returned element and must dispose of it.  A method that
 replaces an element, such as \<List.set()>, inserts the new element, so the
@@ -848,8 +833,8 @@ calling the required methods on the collection's elements in an enhanced
 Here is an example of a disposal loop:
 
 \begin{verbatim}
-// The type of `socketList` is @OwningCollection: its elements, which are
-// @MustCall("close"), have an obligation.
+// The type of `socketList` is @OwningCollection here:
+// its elements, which are @MustCall("close"), have an obligation.
 for (Socket s : socketList) {
   try {
     s.close();
@@ -860,8 +845,6 @@ for (Socket s : socketList) {
 // The type of `socketList` is now @OwningCollectionWithoutObligation: the loop
 // called close() on each element.
 \end{verbatim}
-
-To determine which methods such a loop calls, the checker does the following:
 
 The Resource Leak Checker
 uses the Called Methods analysis to determine the methods that are
@@ -885,6 +868,7 @@ collection's element count, not those called on another object.
 %
 The body must not call a method that might change the collection:
 if the collection or an alias of it is passed to a method, the method must be
+\<@SideEffectFree>.
 As an
 exception, a call that inserts the literal \<null>, such as
 \<sockets.add(null)>, is permitted.
@@ -898,12 +882,24 @@ annotated with \<@CreatesMustCallFor("this")>, which might insert into the field
 
 \subsectionAndLabel{Defaults and flow-sensitive refinement}{resource-leak-collections-defaults}
 
+The default type of a resource collection parameter is
+\<@NotOwningCollection>, unless the parameter inherits a qualifier from an
+overridden method
+(Section~\ref{resource-leak-collections-ownership-transfer-method-calls}).
+
+\begin{Verbatim}
+void m(Iterable<Socket> sockets) {
+  // `sockets` is @NotOwningCollection.
+  ...
+}
+\end{Verbatim}
+
 The return type of a constructor of a resource collection defaults to
 \<@OwningCollectionWithoutObligation>.
 
 \begin{Verbatim}
 List<Socket> sockets = new ArrayList<>();
-// `sockets` is now @OwningCollectionWithoutObligation
+// `sockets` is now @OwningCollectionWithoutObligation.
 \end{Verbatim}
 
 \noindent
@@ -919,31 +915,31 @@ In this example, \<connect(i)> returns a new \<Socket> and does not throw a chec
 
 \begin{Verbatim}
 List<Socket> sockets = new ArrayList<>();
-// `sockets` is @OwningCollectionWithoutObligation
+// `sockets` is @OwningCollectionWithoutObligation.
 for (int i = 0; i < n; i++) {
   sockets.add(connect(i));
-  // `sockets` is @OwningCollection
+  // `sockets` is now @OwningCollection.
 }
-// `sockets` is @OwningCollection
+// `sockets` is now @OwningCollection.
 \end{Verbatim}
 
 More generally, a method that might add an element with an obligation to its
 receiver collection, such as \<Collection.add>, is annotated with
 \<@CreatesCollectionObligation>.  At a call to such a method on an owning
-receiver (\<@OwningCollection> or \<@OwningCollectionWithoutObligation>), the
+receiver, the
 Resource Leak Checker changes the type of the receiver collection to
 \<@OwningCollection> and creates a tracked obligation for the collection in the
 dataflow analysis.  The collection takes over the inserted element's
 obligation only if the call returns normally.  For example, if
 \<BlockingQueue.put(r)> throws \<InterruptedException>, the queue does not
 hold \<r>, so the caller must still dispose of \<r>.
-The checker does not examine the result of the call.  A call can return
-normally without inserting the element:  for example,
+
+If a call can return normally, the checker assumes that the collection took
+over \<r>'s obligation.  This is unsound if a call can return normally
+without inserting the element:  for example,
 \<queue.offer(r, timeout, unit)> returns \<false> if the timeout elapses
 before space is available, and \<set.add(r)> returns \<false> if the set
-already contains an element equal to \<r>.  The checker nonetheless assumes
-that the collection took over \<r>'s obligation, so it does not warn if
-the caller fails to dispose of \<r>.  This is an unsoundness.  When such a
+already contains an element equal to \<r>.  When such a
 call returns \<false> and the collection does not hold \<r>, your code
 should dispose of the element:
 
@@ -953,36 +949,25 @@ if (!queue.offer(r, timeout, unit)) {
 }
 \end{Verbatim}
 
-\noindent
-Do not dispose of \<r> if the collection might still hold it.  For example,
-if \<set.add(r)> returns \<false> because the set already contains \<r>
-itself, rather than a distinct element that is equal to \<r>, then closing
-\<r> would close an element of the set.
+% \noindent
+% Do not dispose of \<r> if the collection might still hold it.  For example,
+% if \<set.add(r)> returns \<false> because the set already contains \<r>
+% itself, rather than a distinct element that is equal to \<r>, then closing
+% \<r> would close an element of the set.
 
-A \<@NotOwningCollection> receiver remains
-\<@NotOwningCollection> and gains no obligation, because it can insert only
+If a method's receiver is annotated \<@NotOwningCollection>, it never gains
+an obligation during the method call, because the method it can insert only
 non-owning elements
-(Section~\ref{resource-leak-collections-ownership-types}).
-By default, the inserted element is the method's last parameter, as in
-\<add(E)> and \<add(int, E)>.  A method whose inserted element is not its last
-parameter names it with \<element>.  For example,
+(Section~\ref{resource-leak-collections-ownership-types}).  By default, the
+inserted element is the method's last parameter, as in
+\<add(E)> and \<add(int, E)>; otherwise,
+\<@CreatesCollectionObligation> names the inserted element with \<element>.  For example,
 \<BlockingQueue.offer(E, long, TimeUnit)> is annotated with
 \<@CreatesCollectionObligation(element = "\#1")>.
-A call to a \<@CreatesMustCallFor> method whose target is an owning resource
-collection has the same effect on the target, as the method might insert a resource
-into the collection.
+A call to a \<@CreatesMustCallFor> method whose target is an owning
+resource collection has the same effect on the target, as the method might
+insert a resource into the collection.
 
-The default type of a resource collection parameter is
-\<@NotOwningCollection>, unless the parameter inherits a qualifier from an
-overridden method
-(Section~\ref{resource-leak-collections-ownership-transfer-method-calls}).
-
-\begin{Verbatim}
-void m(Iterable<Socket> sockets) {
-  // `sockets` is @NotOwningCollection
-  ...
-}
-\end{Verbatim}
 
 \subsectionAndLabel{Ownership transfer}{resource-leak-collections-ownership-transfer}
 
@@ -996,15 +981,16 @@ left-hand side, and the type of the right-hand side becomes
 collection has at most one owning reference.
 
 \begin{verbatim}
-// `r` is @OwningCollection
+// `r` is @OwningCollection.
 l = r;
-// `l` is now @OwningCollection, `r` is @NotOwningCollection
+// `l` is now @OwningCollection, `r` is @NotOwningCollection.
 \end{verbatim}
 
 The obligation is transferred to the left-hand side along with the ownership.
 If the left-hand side is declared \<@NotOwningCollection>, neither ownership
 nor obligation is transferred, and the right-hand side remains the owner.
-Likewise, a self-assignment such as \<l = l> transfers nothing.  If the
+% Likewise, a self-assignment such as \<l = l> transfers nothing.
+If the
 right-hand side is an owning resource collection field, as in
 \<l = this.items>, the field remains the owner and the left-hand side becomes
 \<@NotOwningCollection>
@@ -1015,7 +1001,7 @@ right-hand side is an owning resource collection field, as in
 A parameter or return type of an overriding method that has no written
 collection ownership qualifier inherits the qualifier of the overridden
 method.  For example, if a method overrides
-\<accept(@OwningCollection List<Socket> sockets)>, its unannotated parameter is
+\code{accept(@OwningCollection List<Socket> sockets)}, its unannotated parameter is
 \<@OwningCollection>.  The defaults described in this section apply only to a
 type that has neither a written nor an inherited qualifier.
 
@@ -1024,8 +1010,8 @@ parameter (including an unannotated parameter, since
 \<@NotOwningCollection> is the default), the obligation stays at the call
 site.
 
-If the parameter is annotated with \<@OwningCollection> or
-\<@OwningCollectionWithoutObligation>, then ownership is transferred from the
+If the parameter owning (\<@OwningCollection> or
+\<@OwningCollectionWithoutObligation>), then ownership is transferred from the
 call-site argument to the method parameter. The Resource
 Leak Checker changes the type of the argument at the call site to
 \<@NotOwningCollection>, in order to maintain the invariant that there is at
@@ -1046,7 +1032,7 @@ responsibility for the collection's obligation:  the obligation and ownership
 are both transferred to the method invocation expression at the call site.
 
 \begin{verbatim}
-List<Socket> returnSocketList() throws IOException {
+/* @OwningCollection */ List<Socket> returnSocketList() throws IOException {
   List<Socket> socketList = new ArrayList<>();
   // `socketList` is @OwningCollectionWithoutObligation
   socketList.add(new Socket(myHost, myPort));
@@ -1058,7 +1044,7 @@ List<Socket> returnSocketList() throws IOException {
 
 Writing \<@NotOwningCollection> on the return type overrides this default. In
 this case, ownership and obligation are not transferred to the call site, and
-the method must fulfill or pass on the obligation before it returns.
+the caller must fulfill or pass on the obligation.
 
 The collection ownership qualifier of a return type is independent of
 \<@NotOwning>, just as \<@OwningCollection> on a parameter is independent of
@@ -1071,8 +1057,7 @@ elements to the call site.
 \subsectionAndLabel{Resource collection fields}{resource-leak-collections-fields}
 
 By default, a resource collection field is owned by its enclosing class.
-Static resource collection fields are not supported:  the checker reports an
-error at the declaration of a static resource collection field.  Consider the
+Static resource collection fields are not supported.  Consider the
 following example:
 
 \begin{verbatim}
@@ -1082,9 +1067,9 @@ class Aggregator implements Closeable {
   public Aggregator() {}
 
   public Aggregator(@OwningCollection List<Socket> l) {
-    // `this.socketList` is @OwningCollectionWithoutObligation
+    // `this.socketList` is @OwningCollectionWithoutObligation.
     this.socketList = l;
-    // `this.socketList` is @OwningCollection
+    // `this.socketList` is @OwningCollection.
     // The obligation of `l` has been resolved.
   }
 
@@ -1226,9 +1211,15 @@ Resource Management Specifications''~\cite{ShadabGTEKLLS2023} (OOPSLA 2023,
 % LocalWords:  de subchecker OutputStream MustCall MustCallUnknown RAII Un
 % LocalWords:  PolyMustCall InheritableMustCall MultiRandSelector callsite
 % LocalWords:  Partitioner CalledMethods AnoLightweightOwnership NotOwning
-% LocalWords:  AnoResourceAliasing MustCallAlias AnoCreatesMustCallFor
+% LocalWords:  AnoResourceAliasing MustCallAlias AnoCreatesMustCallFor WPI
 % LocalWords:  EnsuresCalledMethods CreatesMustCallFor expr Verification''
 % LocalWords:  closeSocket destructor'' destructor BufferedOutputStream
 % LocalWords:  AnoResourceAliases createsmustcallfor SocketContainer
-% LocalWords:  CalledMethodsBottom ArrayIndexOutOfBoundsException
-% LocalWords:  NegativeArraySizeException
+% LocalWords:  CalledMethodsBottom ArrayIndexOutOfBoundsException FileLock
+% LocalWords:  NegativeArraySizeException ExecutionControl rethrows MyList
+% LocalWords:  ApermitStaticOwning AresourceLeakIgnoredExceptions rethrow
+% LocalWords:  ApermitInitializationLeak AenableWpiForRlc ClassFormatError
+% LocalWords:  EnsuresCalledMethodsOnException CreatesCollectionObligation
+% LocalWords:  InputStreamWrapper ClassCircularityError SocketList
+% LocalWords:  NoClassDefFoundError OwningCollectionBottom BlockingQueue
+% LocalWords:  InterruptedException TimeUnit Closeable socketList
