@@ -22,9 +22,18 @@ type of the assigned expression after removing parentheses and casts between
 reference types, is an array of primitives, such as `int[]`:  such an array
 refers to no other object.  For example, `p.data = new int[1];` qualifies, but
 `Object fresh = new int[1]; p.data = fresh;` does not if `p.data` has type
-`Object`.
+`Object`.  More generally, the check can issue the error at a write or call
+after a store that changes which object or location an expression in the
+annotation denotes.  Such a store can assign `null`, as when it changes the
+value of a method call that is used as an array index.  An assignment of a
+non-null value does not cause the error if it cannot change what the annotation
+covers.
 
 ### Changes for type system implementers
+
+A default that a type system registers for an element through
+`QualifierDefaults.addElementDefault()` takes precedence over a
+`@DefaultQualifier` annotation on that same element.
 
 New method `TreeUtils.isVariableTypeInferred()` returns true if a
 variable's type is not written in source code.  On JDK 22 and later,
@@ -48,7 +57,8 @@ These methods of `CFAbstractTransfer` no longer call `visitNode()`:
 `visitTypeCast()`; for boolean operands, `visitBitwiseAnd()`,
 `visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`, and
 `visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
-`visitNode()` when both operands are boxed `Boolean`s, which Java compares by
+`visitNode()` when neither operand has type `boolean`, as when each is a boxed
+`Boolean` or a type variable bounded by `Boolean`, which Java compares by
 reference); and, for a boolean literal that is the right operand of `==`, `!=`,
 `&`, `|`, or `^` (possibly within parentheses, `!` operators, and casts), when
 the input has a then-store and an else-store, `visitValueLiteral()`.  A subclass
@@ -123,10 +133,11 @@ version instead.  `DisallowedSideEffects.calleeSideEffectedExpressions()` and
 that identifies the call, and return a list of `SideEffect`.  A `SideEffect`
 for a store has the assignment tree as its `singleExecutionSite` only if the
 store executes at most once per execution of the code being checked, and has
-`null` otherwise.  A non-null `singleExecutionSite` exempts that store from the
-check for changes to its own receiver or index; a store that can execute
-repeatedly must not get that exemption, because an earlier execution, such as in
-a previous loop iteration, might have changed either one.
+`null` otherwise, such as for a store in a loop body.  A non-null
+`singleExecutionSite` exempts that store from the check for changes to its own
+receiver or index; a store that can execute repeatedly must not get that
+exemption, because an earlier execution, such as in a previous loop iteration,
+might have changed either one.
 
 ### Closed issues
 
