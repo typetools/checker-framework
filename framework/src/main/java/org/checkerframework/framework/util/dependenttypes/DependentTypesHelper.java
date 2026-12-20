@@ -1595,10 +1595,9 @@ public class DependentTypesHelper {
   }
 
   /**
-   * Returns true if other code, such as another thread, might change the value of {@code
-   * selector}: if {@link JavaExpression#isAssignableByOtherCode} returns true, or if {@code
-   * selector} contains a method call, whose result might depend on mutable heap state that the
-   * method reads.
+   * Returns true if other code, such as another thread, might change the value of {@code selector}:
+   * if {@link JavaExpression#isAssignableByOtherCode} returns true, or if {@code selector} contains
+   * a method call, whose result might depend on mutable heap state that the method reads.
    *
    * @param selector a selector of the left-hand side of an assignment
    * @return true if other code might change the value of {@code selector}
