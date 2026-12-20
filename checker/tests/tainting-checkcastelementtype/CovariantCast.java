@@ -276,8 +276,10 @@ public class CovariantCast {
   @Covariant({0, 1})
   static final class Pair<A, B> {}
 
-  // Each type variable is exactly its bound.  The check of each type variable examines the
-  // previous one twice, so it must not repeat that work.
+  // Each type variable is exactly its bound, so the cast is safe.  The bound of each type variable
+  // mentions the previous type variable twice.  The Checker Framework represents the bound of X6
+  // as a tree that contains 2^6 copies of X0, so a much longer chain of type variables makes the
+  // Checker Framework run out of memory, even without -AcheckCastElementType.
   <
           X0 extends @Untainted String,
           X1 extends @Untainted Pair<X0, X0>,
@@ -285,26 +287,8 @@ public class CovariantCast {
           X3 extends @Untainted Pair<X2, X2>,
           X4 extends @Untainted Pair<X3, X3>,
           X5 extends @Untainted Pair<X4, X4>,
-          X6 extends @Untainted Pair<X5, X5>,
-          X7 extends @Untainted Pair<X6, X6>,
-          X8 extends @Untainted Pair<X7, X7>,
-          X9 extends @Untainted Pair<X8, X8>,
-          X10 extends @Untainted Pair<X9, X9>,
-          X11 extends @Untainted Pair<X10, X10>,
-          X12 extends @Untainted Pair<X11, X11>,
-          X13 extends @Untainted Pair<X12, X12>,
-          X14 extends @Untainted Pair<X13, X13>,
-          X15 extends @Untainted Pair<X14, X14>,
-          X16 extends @Untainted Pair<X15, X15>,
-          X17 extends @Untainted Pair<X16, X16>,
-          X18 extends @Untainted Pair<X17, X17>,
-          X19 extends @Untainted Pair<X18, X18>,
-          X20 extends @Untainted Pair<X19, X19>,
-          X21 extends @Untainted Pair<X20, X20>,
-          X22 extends @Untainted Pair<X21, X21>,
-          X23 extends @Untainted Pair<X22, X22>,
-          X24 extends @Untainted Pair<X23, X23>>
-      void repeatedFinalBounds(View<X24> v) {
-    ViewB<X24> b = (ViewB<X24>) v;
+          X6 extends @Untainted Pair<X5, X5>>
+      void repeatedFinalBounds(View<X6> v) {
+    ViewB<X6> b = (ViewB<X6>) v;
   }
 }
