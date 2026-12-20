@@ -923,9 +923,15 @@ for (int i = 0; i < n; i++) {
 // `sockets` is now @OwningCollection.
 \end{Verbatim}
 
-More generally, a method that might add an element with an obligation to its
-receiver collection, such as \<Collection.add>, is annotated with
-\<@CreatesCollectionObligation>.  At a call to such a method on an owning
+More generally, the
+\refqualclass{checker/collectionownership/qual}{CreatesCollectionObligation}
+annotation indicates that a method might insert an element into its receiver
+collection, as \<Collection.add> does. By default, the inserted element is
+the method's last parameter, as in \<add(E)> and \<add(int, E)>; otherwise,
+the annotation's \<element> argument names it.  For example,
+\<BlockingQueue.offer(E, long, TimeUnit)> is annotated with
+\<@CreatesCollectionObligation(element = "\#1")>.
+At a call to such a method on an owning
 receiver, the
 Resource Leak Checker changes the type of the receiver collection to
 \<@OwningCollection> and creates a tracked obligation for the collection in the
@@ -956,17 +962,17 @@ if (!queue.offer(r, timeout, unit)) {
 % \<r> would close an element of the set.
 
 If a method's receiver is annotated \<@NotOwningCollection>, it never gains
-an obligation during the method call, because the method it can insert only
+an obligation during the method call, because the method can insert only
 non-owning elements
-(Section~\ref{resource-leak-collections-ownership-types}).  By default, the
-inserted element is the method's last parameter, as in
-\<add(E)> and \<add(int, E)>; otherwise,
-\<@CreatesCollectionObligation> names the inserted element with \<element>.  For example,
-\<BlockingQueue.offer(E, long, TimeUnit)> is annotated with
-\<@CreatesCollectionObligation(element = "\#1")>.
-A call to a \<@CreatesMustCallFor> method whose target is an owning
-resource collection has the same effect on the target, as the method might
-insert a resource into the collection.
+(Section~\ref{resource-leak-collections-ownership-types}).
+
+A call to a \<@CreatesMustCallFor> method whose target is an owning resource
+collection also changes the type of the target to \<@OwningCollection> and
+creates an obligation for it, because the method might insert a resource
+into the collection. Unlike a call to a \<@CreatesCollectionObligation>
+method, it does so even if the method throws an exception, because the
+method might insert a resource and then throw, and the collection might then
+be the caller's only reference to that resource.
 
 
 \subsectionAndLabel{Ownership transfer}{resource-leak-collections-ownership-transfer}
