@@ -35,8 +35,10 @@ import org.checkerframework.common.basetype.BaseAnnotatedTypeFactory;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.dataflow.expression.ArrayCreation;
 import org.checkerframework.dataflow.expression.ClassName;
+import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.ValueLiteral;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.ElementQualifierHierarchy;
@@ -45,6 +47,7 @@ import org.checkerframework.framework.type.treeannotator.ListTreeAnnotator;
 import org.checkerframework.framework.type.treeannotator.TreeAnnotator;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationUtils;
+import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 
 /**
@@ -391,6 +394,10 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * from the right-hand side's type as well as from the store. That matters for an expression, such
    * as the array access {@code rows[0]}, whose declared type the store does not hold.
    *
+   * <p>In a constructor or an initializer block, the facts about a field of the current object come
+   * only from the store, not from the field's declared type: the field might not yet be assigned,
+   * so its declared type might not hold.
+   *
    * @param sequences Java expressions for sequences
    * @param reassignmentTree a reassignment
    * @param currentPath the path to {@code reassignmentTree}
@@ -399,20 +406,24 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    */
   public Set<String> getSameLenClosure(
       Collection<String> sequences, ExpressionTree reassignmentTree, TreePath currentPath) {
-    @Nullable ExpressionTree rhs =
+    ExpressionTree rhs =
         reassignmentTree instanceof AssignmentTree assignment ? assignment.getExpression() : null;
-    @Nullable String rhsString = null;
+    String rhsString = null;
     if (rhs != null) {
       JavaExpression rhsExpr = JavaExpression.fromTree(rhs);
       if (mayAppearInSameLen(rhsExpr)) {
         rhsString = rhsExpr.toString();
       }
     }
+    boolean inConstructor = TreePathUtil.inConstructor(currentPath);
     Set<String> result = new LinkedHashSet<>(sequences);
     ArrayDeque<String> worklist = new ArrayDeque<>(sequences);
     while (!worklist.isEmpty() && result.size() < MAX_SAME_LEN_CLOSURE_SIZE) {
       String sequence = worklist.remove();
-      List<String> sameLens = getSameLensFromString(sequence, reassignmentTree, currentPath);
+      List<String> sameLens =
+          inConstructor && isFieldOfCurrentObject(sequence, currentPath)
+              ? getSameLensInStore(sequence, reassignmentTree, currentPath)
+              : getSameLensFromString(sequence, reassignmentTree, currentPath);
       if (rhs != null && sequence.equals(rhsString)) {
         AnnotationMirror rhsAnno = getAnnotatedType(rhs).getPrimaryAnnotation(SameLen.class);
         if (rhsAnno != null) {
@@ -428,6 +439,47 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       }
     }
     return result;
+  }
+
+  /**
+   * Returns true if {@code sequence} is a field of the current object, as "this.f" is.
+   *
+   * @param sequence a Java expression for a sequence, such as "this.f"
+   * @param currentPath the location at which to parse {@code sequence}
+   * @return true if {@code sequence} is a field of the current object; false if it is not, or if it
+   *     cannot be parsed
+   */
+  private boolean isFieldOfCurrentObject(String sequence, TreePath currentPath) {
+    try {
+      return parseJavaExpressionString(sequence, currentPath) instanceof FieldAccess fieldAccess
+          && fieldAccess.getReceiver() instanceof ThisReference;
+    } catch (JavaExpressionParseException e) {
+      return false;
+    }
+  }
+
+  /**
+   * Returns the sequences in the {@code @SameLen} annotation that the store before {@code tree}
+   * holds for {@code sequence}, or an empty list if the store holds none. Unlike {@link
+   * #getSameLensFromString}, this does not use the declared type of {@code sequence}.
+   *
+   * @param sequence a Java expression for a sequence, such as "this.f"
+   * @param tree the tree before which the store is examined
+   * @param currentPath the location at which to parse {@code sequence}
+   * @return the sequences in the {@code @SameLen} annotation that the store holds for {@code
+   *     sequence}
+   */
+  private List<String> getSameLensInStore(String sequence, Tree tree, TreePath currentPath) {
+    AnnotationMirror anno;
+    try {
+      anno = getAnnotationMirrorFromJavaExpressionString(sequence, tree, currentPath);
+    } catch (JavaExpressionParseException e) {
+      return Collections.emptyList();
+    }
+    if (anno == null || !areSameByClass(anno, SameLen.class)) {
+      return Collections.emptyList();
+    }
+    return AnnotationUtils.getElementValueArray(anno, sameLenValueElement, String.class);
   }
 
   /**

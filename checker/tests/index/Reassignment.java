@@ -1236,7 +1236,7 @@ public class Reassignment {
   }
 
   // The refined type of `i` is a literal, but its declared type is still an index for `a`.
-  void sameLenLiteralRefinement(int @MinLen(1) [] a, int @SameLen("#1") [] b) {
+  void sameLenLiteralRefinement(int @MinLen(1) [] a, int @MinLen(1) @SameLen("#1") [] b) {
     @IndexFor("a") int i = 0;
     a = b;
   }
