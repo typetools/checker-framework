@@ -2548,6 +2548,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * object of class {@code Sub extends Base}, cannot be written in general, because the constructor
    * of {@code Sub} chooses it.
    *
+   * <p>If the object is of a local or anonymous class whose {@linkplain #capturedValues captured
+   * values} are known, then the result omits each enclosing instance that the object does not use,
+   * and the result is empty if {@code onlyThis} is true: {@link #localsWithNonFreshContents}
+   * already accounts for the captured values and the enclosing instances of an object that a local
+   * variable holds.
+   *
    * @param creation a {@code new} expression
    * @param onlyThis true if each enclosing instance must be written as {@code this} or a qualified
    *     {@code this}, such as {@code Outer.this}
@@ -2562,21 +2568,39 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (createdClass == null) {
       return Collections.emptyList();
     }
+    CapturedValues captured = capturedValues.get(creation);
+    if (captured != null && onlyThis) {
+      return Collections.emptyList();
+    }
     List<TypeMirror> superclassEnclosingTypes = new ArrayList<>(0);
     TypeMirror superclass = createdClass.getSuperclass();
     while (superclass instanceof DeclaredType declaredSuperclass) {
       addEnclosingInstanceTypes(superclass, superclassEnclosingTypes);
       superclass = ((TypeElement) declaredSuperclass.asElement()).getSuperclass();
     }
-    if (!superclassEnclosingTypes.isEmpty()) {
+    // If `captured` is non-null, then no constructor of the class qualifies a superclass
+    // constructor invocation, as `owner.super()` does, so the enclosing instance of a superclass
+    // part is that of a class that lexically encloses the class being constructed, and therefore
+    // also an enclosing instance of the object's own class (JLS 8.8.7.1).
+    if (captured == null && !superclassEnclosingTypes.isEmpty()) {
       checker.reportErrorOnce(
           node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
       return null;
+    }
+    // The instances that enclose the code being checked, which the object reaches only if
+    // `captured` says that it uses one.
+    List<TypeMirror> unusedEnclosingTypes = new ArrayList<>(1);
+    if (captured != null && !captured.enclosingInstance()) {
+      unusedEnclosingTypes.add(thisType);
+      addEnclosingInstanceTypes(thisType, unusedEnclosingTypes);
     }
     List<TypeMirror> enclosingTypes = new ArrayList<>(1);
     addEnclosingInstanceTypes(createdType, enclosingTypes);
     List<JavaExpression> result = new ArrayList<>(enclosingTypes.size());
     for (TypeMirror enclosingType : enclosingTypes) {
+      if (unusedEnclosingTypes.stream().anyMatch(t -> isSameClass(t, enclosingType))) {
+        continue;
+      }
       ThisReference enclosing = new ThisReference(enclosingType);
       if (isEnclosingInstanceCreatedAt(enclosing, creation, createdType)) {
         continue;
@@ -5518,12 +5542,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           array,
           expressionFromTree(arrayAccess.getIndex(), thisType));
     }
-    // `expressionFromTree` converts a qualified `this` or `super`, as in `Outer.this`, to a
-    // `ThisReference`.
+    // `expressionFromTree` converts a qualified `this`, as in `Outer.this`, to a `ThisReference`,
+    // and `qualifiedSuperAsThis` converts a qualified `super` that is the receiver of a field
+    // access, as in `Outer.super.f`.
     if (t instanceof MemberSelectTree memberSelect && isInstanceFieldAccess(memberSelect)) {
+      ThisReference qualifiedSuper = qualifiedSuperAsThis(memberSelect.getExpression());
       JavaExpression receiver =
-          locationFromTree(
-              TreeUtils.withoutParensOrReferenceCasts(memberSelect.getExpression()), thisType);
+          qualifiedSuper != null
+              ? qualifiedSuper
+              : locationFromTree(
+                  TreeUtils.withoutParensOrReferenceCasts(memberSelect.getExpression()), thisType);
       return new FieldAccess(
           receiver,
           TreeUtils.typeOf(memberSelect),
@@ -7665,7 +7693,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * Returns how an object of the given local or anonymous class uses the instances that enclose
      * the class: {@code this} in the code being checked, and its enclosing instances. The object
      * uses one if the class's body mentions it, explicitly or as the implicit receiver of a field,
-     * method, or {@code new} expression, or if a superclass has an enclosing instance.
+     * method, or {@code new} expression, or if a superclass has an enclosing instance. The result
+     * is {@link EnclosingInstanceUse#UNKNOWN} if the class contains a qualified superclass
+     * constructor invocation, such as {@code owner.super()}.
      *
      * @param classTree the declaration of a local class, or an anonymous class body
      * @return how an object of the class uses an enclosing instance
@@ -7827,6 +7857,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
         // `visitClass` handles the superclass of an anonymous class.
         return super.visitNewClass(node, aVoid);
+      }
+
+      @Override
+      public Void visitMethodInvocation(MethodInvocationTree node, Void aVoid) {
+        if (TreeUtils.isSuperConstructorCall(node)
+            && TreeUtils.withoutParens(node.getMethodSelect()) instanceof MemberSelectTree) {
+          // In a qualified superclass constructor invocation, such as `owner.super()`, the
+          // qualifier gives the superclass part of the object an enclosing instance, which need
+          // not be one that encloses the code being checked.
+          add(EnclosingInstanceUse.UNKNOWN);
+        }
+        return super.visitMethodInvocation(node, aVoid);
       }
 
       @Override

@@ -1689,6 +1689,8 @@ public class AliasedLocalSeonly {
         row = a;
       }
     }
+    // The constructor is not `@SideEffectFree`, but `LocalFactory.get` is.
+    // :: error: (purity.methodref)
     LocalFactory<Local> f = Local::new;
     this.savedFactory = f;
     this.saved = ((Local) this.savedFactory.get()).row;
