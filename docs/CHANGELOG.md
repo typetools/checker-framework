@@ -9,6 +9,10 @@
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
+`SignednessUtil.toUnsignedInt(char)`, `toUnsignedLong(char)`, and
+`toUnsignedShort(char)` no longer drop the high byte of the `char`, and
+`SignednessUtil.writeUnsignedChar()` writes the whole `char`.
+
 ### Changes for type system implementers
 
 A default that a type system registers for an element through

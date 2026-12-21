@@ -427,17 +427,17 @@ public final class SignednessUtil {
 
   /** Returns an unsigned long representing the same value as an unsigned char. */
   public static @Unsigned long toUnsignedLong(@Unsigned char c) {
-    return ((long) c) & 0xffL;
+    return ((long) c) & 0xffffL;
   }
 
   /** Returns an unsigned int representing the same value as an unsigned char. */
   public static @Unsigned int toUnsignedInt(@Unsigned char c) {
-    return ((int) c) & 0xff;
+    return ((int) c) & 0xffff;
   }
 
   /** Returns an unsigned short representing the same value as an unsigned char. */
   public static @Unsigned short toUnsignedShort(@Unsigned char c) {
-    return (short) (((int) c) & 0xff);
+    return (short) (((int) c) & 0xffff);
   }
 
   /** Returns a float representing the same value as the unsigned byte. */
