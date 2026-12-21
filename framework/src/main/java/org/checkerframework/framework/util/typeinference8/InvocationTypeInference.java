@@ -738,22 +738,14 @@ public class InvocationTypeInference {
           // before reducing it.  See LambdaBodyConstraint.
           c.add(new LambdaBodyConstraint(lambda, fi));
         } else {
+          AbstractType returnType = fi.getFunctionTypeReturnType();
           for (ExpressionTree expression : TreeUtils.getReturnedExpressions(lambda)) {
-            c.addAll(createAdditionalArgConstraintsNoLambda(expression));
+            c.addAll(createAdditionalArgConstraintsNoLambda(expression, returnType));
           }
         }
       }
-      case METHOD_INVOCATION, NEW_CLASS -> {
-        // If `fi` is proper, then the argument constraint ‹ei → fi› reduces to true (JLS 18.2.1)
-        // without adding the bounds of the inference variables of `ei`, such as those that its
-        // pertinent arguments imply.  The constraints of `ei` would then mention inference
-        // variables that have no bounds, and resolution would instantiate them imprecisely, for
-        // example to Object.  `ei` cannot affect this inference problem when `fi` is proper, so a
-        // separate inference for `ei` determines its type arguments, as javac does.
-        if (TreeUtils.isPolyExpression(ei) && !fi.isProper()) {
-          c.addAll(createAdditionalArgConstraintsForInvocation(ei));
-        }
-      }
+      case METHOD_INVOCATION, NEW_CLASS ->
+          c.addAll(createAdditionalArgConstraintsForInvocation(ei, fi));
       case PARENTHESIZED ->
           c.addAll(createAdditionalArgConstraints(TreeUtils.withoutParens(ei), fi, map));
       case CONDITIONAL_EXPRESSION -> {
@@ -780,14 +772,29 @@ public class InvocationTypeInference {
   /**
    * Returns the additional argument constraints (see <a
    * href="https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html#jls-18.5.2.2">JLS
-   * 18.5.2.2</a>) produced by {@code invocation}, a poly method invocation or new class tree that
-   * is itself an argument (or, transitively, part of an argument) of another invocation under
+   * 18.5.2.2</a>) produced by {@code invocation}, a method invocation or new class tree that is
+   * itself an argument (or, transitively, part of an argument) of another invocation under
    * inference.
    *
-   * @param invocation a poly method invocation tree or new class tree
+   * <p>Returns no constraints if {@code invocation} is not a poly expression or if {@code target}
+   * is proper. If {@code target} is proper, then the constraint ‹{@code invocation} → {@code
+   * target}› reduces to true (JLS 18.2.1) without adding the bounds of the inference variables of
+   * {@code invocation}, such as those that its pertinent arguments imply. The constraints of {@code
+   * invocation} would then mention inference variables that have no bounds, and resolution would
+   * instantiate them imprecisely, for example to Object. {@code invocation} cannot affect this
+   * inference problem when {@code target} is proper, so a separate inference for {@code invocation}
+   * determines its type arguments, as javac does.
+   *
+   * @param invocation a method invocation tree or new class tree
+   * @param target the type with which {@code invocation} must be compatible, or null if it is
+   *     unknown
    * @return the additional argument constraints produced by {@code invocation}
    */
-  private ConstraintSet createAdditionalArgConstraintsForInvocation(ExpressionTree invocation) {
+  private ConstraintSet createAdditionalArgConstraintsForInvocation(
+      ExpressionTree invocation, @Nullable AbstractType target) {
+    if (!TreeUtils.isPolyExpression(invocation) || (target != null && target.isProper())) {
+      return new ConstraintSet();
+    }
     List<? extends ExpressionTree> args;
     if (invocation instanceof NewClassTree newClassTree) {
       args = newClassTree.getArguments();
@@ -811,35 +818,37 @@ public class InvocationTypeInference {
    * constraints for lambdas or method references.
    *
    * @param expression expression to search
+   * @param target the type with which {@code expression} must be compatible, or null if it is
+   *     unknown
    * @return additional constraints
    */
-  public ConstraintSet createAdditionalArgConstraintsNoLambda(ExpressionTree expression) {
+  public ConstraintSet createAdditionalArgConstraintsNoLambda(
+      ExpressionTree expression, @Nullable AbstractType target) {
     ConstraintSet c = new ConstraintSet();
 
     switch (expression.getKind()) {
       case LAMBDA_EXPRESSION -> {
         LambdaExpressionTree lambda = (LambdaExpressionTree) expression;
+        AbstractType returnType = target == null ? null : target.getFunctionTypeReturnType();
         for (ExpressionTree returnedExpression : TreeUtils.getReturnedExpressions(lambda)) {
-          c.addAll(createAdditionalArgConstraintsNoLambda(returnedExpression));
+          c.addAll(createAdditionalArgConstraintsNoLambda(returnedExpression, returnType));
         }
       }
-      case METHOD_INVOCATION, NEW_CLASS -> {
-        if (TreeUtils.isPolyExpression(expression)) {
-          c.addAll(createAdditionalArgConstraintsForInvocation(expression));
-        }
-      }
+      case METHOD_INVOCATION, NEW_CLASS ->
+          c.addAll(createAdditionalArgConstraintsForInvocation(expression, target));
       case PARENTHESIZED ->
-          c.addAll(createAdditionalArgConstraintsNoLambda(TreeUtils.withoutParens(expression)));
+          c.addAll(
+              createAdditionalArgConstraintsNoLambda(TreeUtils.withoutParens(expression), target));
       case CONDITIONAL_EXPRESSION -> {
         ConditionalExpressionTree conditional = (ConditionalExpressionTree) expression;
-        c.addAll(createAdditionalArgConstraintsNoLambda(conditional.getTrueExpression()));
-        c.addAll(createAdditionalArgConstraintsNoLambda(conditional.getFalseExpression()));
+        c.addAll(createAdditionalArgConstraintsNoLambda(conditional.getTrueExpression(), target));
+        c.addAll(createAdditionalArgConstraintsNoLambda(conditional.getFalseExpression(), target));
       }
       case SWITCH_EXPRESSION -> {
         SwitchExpressionScanner<Void, Void> scanner =
             new FunctionalSwitchExpressionScanner<>(
                 (ExpressionTree tree, Void unused) -> {
-                  c.addAll(createAdditionalArgConstraintsNoLambda(tree));
+                  c.addAll(createAdditionalArgConstraintsNoLambda(tree, target));
                   return null;
                 },
                 (c1, c2) -> null);
