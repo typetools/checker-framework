@@ -1063,7 +1063,7 @@ public final class ElementUtils {
    */
   public static @Nullable ExecutableElement resolveNoArgumentCall(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
-    List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env);
+    List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env, true);
     return methods == null ? null : methods.get(0);
   }
 
@@ -1090,7 +1090,7 @@ public final class ElementUtils {
    */
   public static List<ExecutableElement> resolveNoArgumentCallDeclarations(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
-    List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env);
+    List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env, true);
     return methods == null ? Collections.emptyList() : Collections.unmodifiableList(methods);
   }
 
@@ -1106,22 +1106,21 @@ public final class ElementUtils {
    * methods with the same signature, javac merges them into one whose throws clause is the
    * intersection of theirs (JLS 15.12.2.5). For example, if the receiver's type inherits {@code
    * void close()} and {@code void close() throws IOException}, then the call throws no checked
-   * exception. Before the intersection, each {@code throws} clause is adapted to that of the
-   * declaration that javac's Types.mergeAbstracts chooses, as javac does: it is erased if that
-   * declaration is not generic (as a member of {@code receiverType}) but some declaration is, and
-   * its method type parameters are replaced by those of that declaration if both are generic.
-   * javac's choice might differ from {@link #resolveNoArgumentCall}'s result, which prefers a
-   * declaration that is not generic, and the adaptation, and therefore the intersection, depends on
-   * which declaration it is adapted to. Unlike javac, this method intersects only the checked
-   * exception types: the result contains every unchecked exception type that some merged method
-   * declares. Such a type is erased only if it mentions a type parameter of its method, so a type
-   * variable of the receiver's class, such as {@code F extends RuntimeException}, remains {@code
-   * F}. The result contains a type even if it is a subtype of another type in the result, because
-   * each type labels its own exceptional edge in a CFG, and a client might treat the labels
-   * differently. For example, if both merged methods declare {@code throws Exception, IOException},
-   * then the result is {@code [Exception, IOException]}, and if both declare {@code throws
-   * RuntimeException, IllegalStateException}, then the result is {@code [RuntimeException,
-   * IllegalStateException]}.
+   * exception. Before the intersection, each other throws clause is adapted to that of the merged
+   * method that javac chooses, as javac does: it is erased if that method's type as a member of the
+   * receiver's type is not generic but some merged method is, and its method type parameters are
+   * replaced by those of that method if both are generic. The adaptation is asymmetric, so the
+   * intersection depends on which method javac chooses. That method might differ from {@link
+   * #resolveNoArgumentCall}'s result, which prefers a method that is not generic. Unlike javac,
+   * this method intersects only the checked exception types: the result contains every unchecked
+   * exception type that some merged method declares. Such a type is erased only if it mentions a
+   * type parameter of its method, so a type variable of the receiver's class, such as {@code F
+   * extends RuntimeException}, remains {@code F}. The result contains a type even if it is a
+   * subtype of another type in the result, because each type labels its own exceptional edge in a
+   * CFG, and a client might treat the labels differently. For example, if both merged methods
+   * declare {@code throws Exception, IOException}, then the result is {@code [Exception,
+   * IOException]}, and if both declare {@code throws RuntimeException, IllegalStateException}, then
+   * the result is {@code [RuntimeException, IllegalStateException]}.
    *
    * <p>The result is the throws clause before method type inference. For {@code <E extends
    * Exception> void read() throws E}, the result is {@code [E]}, even though Java infers {@code
@@ -1145,7 +1144,12 @@ public final class ElementUtils {
     Type upperBound = (Type) TypesUtils.upperBoundForMemberLookup(receiverType);
     Type site = javacTypes.capture(upperBound);
     // Intersect the throws clauses relative to the declaration that javac chooses, which might not
-    // be the one that resolveNoArgumentCall chooses.
+    // be the one that resolveNoArgumentCall chooses.  For example, if the receiver's type is
+    // `C<E>`, where `C<E extends Exception>` extends `B<E>` and raw `A`, whose declarations are
+    // `void close() throws E` and `<U> void close() throws IOException`, then javac might choose
+    // `A.close()`.  It erases the other throws clause to `Exception`, and the intersection is
+    // `[IOException]`.  Starting from `B.close()` would erase `IOException` to itself, and the
+    // intersection of `[E]` and `[IOException]` would be empty.
     MethodSymbol method =
         candidates.size() == 1
             ? candidates.get(0)
@@ -1260,7 +1264,7 @@ public final class ElementUtils {
    */
   public static @Nullable List<TypeMirror> getRuntimeThrownTypesBoundOfNoArgumentCall(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
-    List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env);
+    List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env, false);
     if (methods == null) {
       return null;
     }
@@ -1352,13 +1356,19 @@ public final class ElementUtils {
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
    * @param env the processing environment
+   * @param preferNonGeneric if true, choose among merged methods as {@link #resolveNoArgumentCall}
+   *     does, preferring one that is not generic; if false, choose the one that javac chooses (see
+   *     {@link #mergeAbstracts})
    * @return null if {@link #resolveNoArgumentCall} returns null. Otherwise, a list whose first
    *     element is the method that the call invokes. If javac merged several abstract methods to
    *     choose that one, the other elements are the other merged methods; otherwise, there are no
    *     other elements.
    */
   private static @Nullable List<MethodSymbol> resolveNoArgumentCallMethods(
-      TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
+      TypeMirror receiverType,
+      String methodName,
+      ProcessingEnvironment env,
+      boolean preferNonGeneric) {
     List<MethodSymbol> candidates = resolveNoArgumentCallCandidates(receiverType, methodName, env);
     if (candidates == null || candidates.size() == 1) {
       return candidates;
@@ -1366,7 +1376,7 @@ public final class ElementUtils {
     com.sun.tools.javac.code.Types javacTypes =
         com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
     Type upperBound = (Type) TypesUtils.upperBoundForMemberLookup(receiverType);
-    MethodSymbol merged = mergeAbstracts(candidates, upperBound, javacTypes, true);
+    MethodSymbol merged = mergeAbstracts(candidates, upperBound, javacTypes, preferNonGeneric);
     if (merged == null) {
       return null;
     }
@@ -1599,14 +1609,16 @@ public final class ElementUtils {
    * that are not generic as members of {@code site} before those that are. So, if a generic and a
    * non-generic method both qualify, the result is the non-generic one, even if javac chooses the
    * generic one. A generic method of a raw type is not generic as a member of it, so it keeps its
-   * place in javac's order. Whether the result is null does not depend on {@code preferNonGeneric}.
+   * place in javac's order. Whether a result exists does not depend on {@code preferNonGeneric}.
+   * The intersection of the throws clauses does, so {@link #getThrownTypesOfNoArgumentCall} passes
+   * false.
    *
    * @param ambiguous abstract or default methods with the same signature, none of which takes
    *     precedence over another, in the order that javac stores them in a Resolve.AmbiguityError
    * @param site the upper bound of the receiver type, which inherits the methods; it might be
    *     uncaptured, as is {@code List<?>}
    * @param javacTypes the javac type utilities
-   * @param preferNonGeneric if true, prefer a method that is not generic; if false, choose the
+   * @param preferNonGeneric if true, prefer a method that is not generic; if false, return the
    *     method that javac chooses
    * @return a method that JLS 15.12.2.5 permits javac to choose, or null if javac reports the call
    *     as ambiguous
