@@ -378,6 +378,34 @@ public class FloatingPointUpperBoundRounding {
     @LTLengthOf("a") double e = Math.min(n, x);
   }
 
+  // The `float` conditional expression rounds `n`, though its type is the type of `n`, and the type
+  // of the call to Math.min comes from that type.  If `n` is 67108870 and `a.length` is 67108871,
+  // then with `b` true, `d` is 67108872.0.
+  void mathMinOfRoundedConditional(
+      int[] a, @LTLengthOf("#1") int n, @LTLengthOf("#1") float boundedF, boolean b, int i) {
+    double d = Math.min(b ? n : boundedF, 67108872.0f);
+    // :: error: (assignment)
+    @LTLengthOf("a") double copy = d;
+    float f = Math.min(b ? n : boundedF, 67108872.0f);
+    // :: error: (assignment)
+    @LTLengthOf("a") float fCopy = f;
+    double e;
+    if (Math.min(b ? n : boundedF, 67108872.0f) > (e = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // No argument of the call to Math.min is rounded, so the bound of the call holds for its value.
+  void mathMinOfFloats(int[] a, @LTLengthOf("#1") float x, @LTLengthOf("#1") float y, int i) {
+    double d = Math.min(x, y);
+    @LTLengthOf("a") double copy = d;
+    double e;
+    if (Math.min(x, y) > (e = i)) {
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
   @LTLengthOf("#1") float boundedFloat(int[] a, @LTLengthOf("#1") float f) {
     return f;
   }

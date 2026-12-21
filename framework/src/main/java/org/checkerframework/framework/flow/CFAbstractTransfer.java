@@ -1620,6 +1620,10 @@ public abstract class CFAbstractTransfer<
     WrittenLocations locationsWrittenUntilComparison = null;
     // The writes that `node` itself performs, if it is the only candidate.
     WrittenLocations ownWrites = new WrittenLocations();
+    // The call that is the innermost receiver of `node`, if `node` is a chain of field accesses
+    // such as `holder().item`, and the writes that the call itself performs.
+    ReceiverCall receiverCall = null;
+    WrittenLocations receiverCallWrites = new WrittenLocations();
     List<Node> result = new ArrayList<>(candidates.size());
     for (Node candidate : candidates) {
       JavaExpression expr = JavaExpression.fromNode(candidate);
@@ -1641,10 +1645,16 @@ public abstract class CFAbstractTransfer<
               && tree != null
               && !(expr instanceof FieldAccess fa && fa.isStatic())) {
             MethodInvocationTree staticCall = staticMethodInvocation(expr, tree);
+            receiverCall = staticCall == null ? receiverCallOfFieldAccesses(expr, tree) : null;
             if (staticCall != null) {
               for (ExpressionTree argument : staticCall.getArguments()) {
                 locationsWrittenUntilComparison.scan(argument, null);
               }
+            } else if (receiverCall != null) {
+              // The field accesses perform no writes.  The writes of the call itself are checked
+              // separately below.
+              receiverCall.tree().accept(locationsWrittenUntilComparison, null);
+              receiverCallWrites.addOwnWrites(receiverCall.tree());
             } else {
               tree.accept(locationsWrittenUntilComparison, null);
             }
@@ -1661,6 +1671,11 @@ public abstract class CFAbstractTransfer<
         // call, the writes do not otherwise matter: a deterministic method returns the same value
         // when it is called again on the same receiver and arguments.
         if (ownWrites.operandMayChange(expr)) {
+          continue;
+        }
+        // Likewise for the writes of the call in `holder().item` (see
+        // `receiverCallOfFieldAccesses`).
+        if (receiverCall != null && receiverCallWrites.operandMayChange(receiverCall.call())) {
           continue;
         }
       }
@@ -1749,6 +1764,59 @@ public abstract class CFAbstractTransfer<
         // method.
         && mc.getElement().equals(TreeUtils.elementFromUse(methodInvocationTree))) {
       return methodInvocationTree;
+    }
+    return null;
+  }
+
+  /**
+   * A call to a method that is not static and that is the innermost receiver of a chain of accesses
+   * of non-static fields, as {@code holder()} is in {@code holder().inner.item}.
+   *
+   * @param call the expression for the method call
+   * @param tree the tree for the method call
+   */
+  private record ReceiverCall(MethodCall call, MethodInvocationTree tree) {}
+
+  /**
+   * Returns the call that is the innermost receiver of the given expression, if the expression is a
+   * chain of accesses of non-static fields whose innermost receiver is a call to a method that is
+   * not static, as {@code holder().inner.item} is. Otherwise returns null.
+   *
+   * <p>The writes that such a call itself performs precede the reads of the fields, so the values
+   * that the reads yield, and that a comparison tests, reflect them. A later evaluation of the
+   * chain evaluates the call again, and the store accounts for the writes of that evaluation. So
+   * the writes of the call matter only if they might change its receiver or an argument, which a
+   * later evaluation reads again: as for any refinement of the result of a call, a deterministic
+   * method returns the same value when it is called again on the same receiver and arguments. For
+   * example, a call {@code holder()} that writes only an unrelated counter does not change the
+   * value of {@code holder().item}.
+   *
+   * @param expr an expression
+   * @param tree the tree for {@code expr}
+   * @return the call that is the innermost receiver of {@code expr}, or null
+   */
+  private static @Nullable ReceiverCall receiverCallOfFieldAccesses(
+      JavaExpression expr, Tree tree) {
+    boolean isFieldAccess = false;
+    JavaExpression current = expr;
+    Tree currentTree = tree;
+    while (current instanceof FieldAccess fa
+        && !fa.isStatic()
+        && currentTree instanceof ExpressionTree currentExpressionTree
+        && TreeUtils.withoutParens(currentExpressionTree) instanceof MemberSelectTree select) {
+      isFieldAccess = true;
+      current = fa.getReceiver();
+      currentTree = select.getExpression();
+    }
+    if (isFieldAccess
+        && current instanceof MethodCall mc
+        && !ElementUtils.isStatic(mc.getElement())
+        && currentTree instanceof ExpressionTree currentExpressionTree
+        && TreeUtils.withoutParens(currentExpressionTree) instanceof MethodInvocationTree callTree
+        // `current` might instead be an implicit conversion of `callTree`, such as a call to an
+        // unboxing method.
+        && mc.getElement().equals(TreeUtils.elementFromUse(callTree))) {
+      return new ReceiverCall(mc, callTree);
     }
     return null;
   }
@@ -3677,9 +3745,10 @@ public abstract class CFAbstractTransfer<
      * {@code h.box} might have a field that refers back to {@code h}, through which the call might
      * reassign {@code h.box}. Therefore, this method treats an expression that designates an object
      * like one that designates a location, unless the object reaches no mutable object other than
-     * itself (see {@link #reachesNoOtherMutableObject}). For such an object, the call writes only
-     * the object itself, so this method checks only whether the object might hold {@code location}
-     * (see {@link CFAbstractStore#sideEffectedObjectMayHoldLocation}).
+     * itself (see {@link #reachesNoOtherMutableObject}) or is a fresh array that holds no existing
+     * object (see {@link #reachesNoExistingObject}). For such an object, the call writes only the
+     * object itself, so this method checks only whether the object might hold {@code location} (see
+     * {@link CFAbstractStore#sideEffectedObjectMayHoldLocation}).
      *
      * <p>Nor does the analysis determine which expressions denote an object that is reached through
      * {@code seOnlyExpr}: after {@code c = a.inner}, a call that side-effects {@code a} might write
@@ -3693,8 +3762,13 @@ public abstract class CFAbstractTransfer<
      * @return true if the call might write the location that {@code location} denotes
      */
     private boolean sideEffectsOnlyMayWrite(JavaExpression location, JavaExpression seOnlyExpr) {
-      if (analysis.designatesSideEffectedObject(seOnlyExpr)
-          && reachesNoOtherMutableObject(seOnlyExpr.getType())) {
+      // A fresh array that holds no existing object, as `new Object[0]` does, reaches only itself
+      // and other fresh arrays, which no location in the comparison denotes.
+      boolean writesOnlyItself =
+          reachesNoOtherMutableObject(seOnlyExpr.getType())
+              || (seOnlyExpr instanceof ArrayCreation arrayCreation
+                  && reachesNoExistingObject(arrayCreation));
+      if (analysis.designatesSideEffectedObject(seOnlyExpr) && writesOnlyItself) {
         return CFAbstractStore.sideEffectedObjectMayHoldLocation(analysis, location, seOnlyExpr);
       }
       if (location instanceof FieldAccess fa
@@ -3707,8 +3781,7 @@ public abstract class CFAbstractTransfer<
           && mayBeSameElement(seOnlyElement, aa)) {
         return true;
       }
-      if (!reachesNoOtherMutableObject(seOnlyExpr.getType())
-          && !(location instanceof FieldAccess field && field.isStatic())) {
+      if (!writesOnlyItself && !(location instanceof FieldAccess field && field.isStatic())) {
         // The call might modify an object that is reached through `seOnlyExpr`, and that
         // `location` accesses without going through `seOnlyExpr` or an alias of it, as `c.item`
         // does after `c = a.inner` for a call that side-effects `a`.
@@ -3741,6 +3814,34 @@ public abstract class CFAbstractTransfer<
       }
       return type.getKind() == TypeKind.ARRAY
           && isImmutableWithSubtypes(((ArrayType) type).getComponentType());
+    }
+
+    /**
+     * Returns true if the fresh array that the given array creation yields holds no existing
+     * object, so that a call that side-effects it reaches no object other than fresh arrays. That
+     * is the case if each initializer is a primitive, null, a class literal (which denotes a {@code
+     * Class} object that the call cannot modify, as in {@code CFAbstractStore.mayBeSameObject}), or
+     * an array creation that itself holds no existing object. For example, it is the case for
+     * {@code new Object[0]}, {@code new Object[2][3]}, and {@code new Object[] {null}}, but not for
+     * {@code new Object[] {alias}}.
+     *
+     * @param arrayCreation an array creation that a call side-effects
+     * @return true if the fresh array that {@code arrayCreation} yields holds no existing object
+     */
+    private boolean reachesNoExistingObject(ArrayCreation arrayCreation) {
+      for (JavaExpression initializer : arrayCreation.getInitializers()) {
+        TypeKind initializerKind = initializer.getType().getKind();
+        if (initializerKind.isPrimitive()
+            || initializerKind == TypeKind.NULL
+            || initializer instanceof ClassName) {
+          continue;
+        }
+        if (initializer instanceof ArrayCreation nested && reachesNoExistingObject(nested)) {
+          continue;
+        }
+        return false;
+      }
+      return true;
     }
 
     /**
