@@ -35,6 +35,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiPredicate;
 import javax.annotation.processing.ProcessingEnvironment;
@@ -1612,7 +1613,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     ExpressionTree t = TreeUtils.withoutParensOrReferenceCasts(tree);
     return t instanceof MemberSelectTree memberSelect
         && TreeUtils.isExplicitThisDereference(memberSelect)
-        && classElt.equals(TypesUtils.getTypeElement(TreeUtils.typeOf(memberSelect)));
+        && Objects.equals(classElt, TypesUtils.getTypeElement(TreeUtils.typeOf(memberSelect)));
   }
 
   /**
@@ -1731,6 +1732,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param expr an expression
    * @return {@code expr}, with the calls that return a chain of fields or a literal replaced
    */
+  @SuppressWarnings("interning:not.interned") // tests whether a recursive call changed its input
   private JavaExpression withCallsResolved(JavaExpression expr) {
     if (expr instanceof MethodCall methodCall) {
       JavaExpression fields = fieldsReturnedByCall(methodCall);
