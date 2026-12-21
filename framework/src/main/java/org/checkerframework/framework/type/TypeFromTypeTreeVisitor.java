@@ -164,18 +164,17 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
     }
     if (baseTypeTree instanceof MemberSelectTree memberSelectTree
         && result instanceof AnnotatedDeclaredType adt
-        && atype instanceof AnnotatedDeclaredType baseDeclaredType
-        && baseDeclaredType.getEnclosingType() != null) {
+        && atype instanceof AnnotatedDeclaredType baseDeclaredType) {
+      AnnotatedDeclaredType baseEnclosingType = baseDeclaredType.getEnclosingType();
       AnnotatedDeclaredType resultEnclosingType = adt.getEnclosingType();
       ExpressionTree prefixTree = memberSelectTree.getExpression();
-      if (resultEnclosingType != null) {
+      if (baseEnclosingType != null && resultEnclosingType != null) {
         TypeMirror resultEnclosingTM = resultEnclosingType.getUnderlyingType();
         if (TreeUtils.prefixIsEnclosingType(prefixTree, resultEnclosingTM, f.types)) {
-          adt.setEnclosingType(baseDeclaredType.getEnclosingType());
+          adt.setEnclosingType(baseEnclosingType);
         } else if (prefixIsSubtypeOfEnclosingType(prefixTree, resultEnclosingTM, f.types)) {
           AnnotatedDeclaredType projected =
-              asSuperOfPrefix(
-                  prefixTree, baseDeclaredType.getEnclosingType(), resultEnclosingType, f);
+              asSuperOfPrefix(prefixTree, baseEnclosingType, resultEnclosingType, f);
           if (projected != null) {
             adt.setEnclosingType(projected);
           }
@@ -462,9 +461,14 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
       // that the prefix writes without annotations.  Those type arguments should instead receive
       // the defaults at the use site, as they do in the direct form, such as `Super<String>.Inner`.
       // So, apply the use-site defaults to a copy of the prefix type first.  The defaults of the
-      // class of the enclosing type add annotations only where none are present.
+      // class of the enclosing type add annotations only where none are present.  Before the
+      // factory sets its current compilation unit, as while it parses ajava files, the prefix has
+      // no lexical scope, and the factory applies no defaults (see
+      // GenericAnnotatedTypeFactory#addComputedTypeAnnotations).
       AnnotatedTypeMirror prefixWithDefaults = annotatedPrefixType;
-      if (f instanceof GenericAnnotatedTypeFactory<?, ?, ?, ?> gatf && gatf.defaults != null) {
+      if (f instanceof GenericAnnotatedTypeFactory<?, ?, ?, ?> gatf
+          && gatf.defaults != null
+          && gatf.root != null) {
         prefixWithDefaults = annotatedPrefixType.deepCopy();
         gatf.defaults.annotateTypeTreeInLexicalScope(prefixTree, prefixWithDefaults);
       }
