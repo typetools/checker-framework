@@ -539,6 +539,9 @@ public class QualifierDefaults {
    */
   private boolean hasDefaultQualifierAnnotation(VariableTree vtree) {
     Element elt = TreeUtils.elementFromDeclaration(vtree);
+    if (elt == null) {
+      return false;
+    }
     return atypeFactory.getDeclAnnotation(elt, DefaultQualifier.class) != null
         || atypeFactory.getDeclAnnotation(elt, DefaultQualifier.List.class) != null;
   }
