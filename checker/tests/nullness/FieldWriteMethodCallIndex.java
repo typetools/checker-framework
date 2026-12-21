@@ -79,7 +79,7 @@ public class FieldWriteMethodCallIndex {
   // change `holder.arr`, and the refinement is kept.
   void indexReadsFieldOfNonAliasingReceiver(Left[] boxes, Right holder) {
     if (holder.arr != null) {
-      boxes[holder.arr.length].arr = new Object[1];
+      boxes[holder.arr.length].arr = new Object[] {new Object()};
       boxes[holder.arr.length].arr.toString();
     }
   }
