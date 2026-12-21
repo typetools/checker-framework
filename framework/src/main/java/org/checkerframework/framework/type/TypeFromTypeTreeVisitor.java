@@ -149,13 +149,14 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
     }
     if (baseTypeTree instanceof MemberSelectTree memberSelectTree
         && result instanceof AnnotatedDeclaredType adt
-        && atype instanceof AnnotatedDeclaredType baseDeclaredType
-        && baseDeclaredType.getEnclosingType() != null) {
+        && atype instanceof AnnotatedDeclaredType baseDeclaredType) {
+      AnnotatedDeclaredType baseEnclosingType = baseDeclaredType.getEnclosingType();
       AnnotatedDeclaredType resultEnclosingType = adt.getEnclosingType();
-      if (resultEnclosingType != null
+      if (baseEnclosingType != null
+          && resultEnclosingType != null
           && TreeUtils.prefixIsEnclosingTypeOrSubtype(
               memberSelectTree.getExpression(), resultEnclosingType.getUnderlyingType(), f.types)) {
-        adt.setEnclosingType(baseDeclaredType.getEnclosingType());
+        adt.setEnclosingType(baseEnclosingType);
       }
     }
     // new ArrayList<>() type is AnnotatedExecutableType for some reason
