@@ -1411,7 +1411,19 @@ public abstract class CFAbstractTransfer<
 
     // Determine the abstract value for the method call.
     // look up the call's value from factory
-    V factoryValue = (invocationTree == null) ? null : getValueFromFactory(invocationTree, n);
+    V factoryValue;
+    if (invocationTree != null) {
+      factoryValue = getValueFromFactory(invocationTree, n);
+    } else if (n.isBoxing() && n.getIterableExpression() == null) {
+      // A boxing call without a tree, in a custom CFG.  Use the declared return type of the boxing
+      // method, which is what the type factory gives a call with a tree.  Then the call has a value
+      // even if neither the store nor the operand has one.
+      factoryValue =
+          analysis.createAbstractValue(
+              analysis.atypeFactory.getAnnotatedType(method).getReturnType());
+    } else {
+      factoryValue = null;
+    }
     // look up the call's value in the store (if possible)
     V storeValue = store.getValue(n);
     V resValue = moreSpecificValue(factoryValue, storeValue);
@@ -1456,8 +1468,8 @@ public abstract class CFAbstractTransfer<
       // `fallback`.
       V fallback = resValue;
       if (fallback == null) {
-        // Neither the type factory nor the store supplies a fallback, as for a call without a tree
-        // in a custom CFG.  Use the declared return type of the boxing method.
+        // Neither the type factory nor the store supplies a fallback.  Use the declared return type
+        // of the boxing method.
         fallback =
             analysis.createAbstractValue(
                 analysis.atypeFactory.getAnnotatedType(method).getReturnType());
