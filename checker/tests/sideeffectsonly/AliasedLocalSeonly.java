@@ -1694,6 +1694,9 @@ public class AliasedLocalSeonly {
     LocalFactory<Local> f = Local::new;
     this.savedFactory = f;
     this.saved = ((Local) this.savedFactory.get()).row;
+    // `this.saved` now holds a value that is read through `this.savedFactory`, which the method
+    // reassigned, so `this` does not cover a write through it.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.saved[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);

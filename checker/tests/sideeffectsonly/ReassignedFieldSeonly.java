@@ -1356,23 +1356,38 @@ public class ReassignedFieldSeonly {
   }
 
   // A slot that holds a `Node` is never a slot that holds an `Integer`, so assigning to `a[...]`
-  // does not change the index `positions[0]`.
+  // does not change the index `positions[0]`, even for the next iteration.
   @SideEffectsOnly("#1[#2[0]]")
-  static void assignElementIndexedByIntegerElement(Node[] a, Integer[] positions) {
-    a[positions[0]] = null;
+  static void assignElementIndexedByIntegerElement(Node[] a, Integer[] positions, int n) {
+    for (int i = 0; i < n; i++) {
+      a[positions[0]] = null;
+    }
   }
 
   // `Integer` is a final class that does not implement `Runnable`, so a slot that holds a
   // `Runnable` is never a slot that holds an `Integer`.
   @SideEffectsOnly("#1[#2[0]]")
-  static void assignInterfaceElementIndexedByIntegerElement(Runnable[] a, Integer[] positions) {
-    a[positions[0]] = null;
+  static void assignInterfaceElementIndexedByIntegerElement(
+      Runnable[] a, Integer[] positions, int n) {
+    for (int i = 0; i < n; i++) {
+      a[positions[0]] = null;
+    }
   }
 
-  // `a` might be `positions`, so assigning to `a[...]` might change the index `positions[0]`.
+  // `a` might be `positions`, so assigning to `a[...]` might change the index `positions[0]` for
+  // the next iteration.
   @SideEffectsOnly("#1[#2[0]]")
-  static void assignObjectElementIndexedByIntegerElement(Object[] a, Integer[] positions) {
-    // :: error: (purity.incorrect.sideeffectsonly)
+  static void assignObjectElementIndexedByIntegerElement(Object[] a, Integer[] positions, int n) {
+    for (int i = 0; i < n; i++) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      a[positions[0]] = null;
+    }
+  }
+
+  // The only assignment executes once, after it evaluates its own index, so it writes the element
+  // that the annotation lists, even if `a` is `positions`.
+  @SideEffectsOnly("#1[#2[0]]")
+  static void assignObjectElementIndexedByIntegerElementOnce(Object[] a, Integer[] positions) {
     a[positions[0]] = null;
   }
 
@@ -1894,10 +1909,10 @@ public class ReassignedFieldSeonly {
         this.next.value++;
       }
 
-      // Permission to modify `this` is not permission to modify `OuterBase.this`.
+      // A method may modify an enclosing instance through `this`, so permission to modify `this`
+      // is permission to modify `OuterBase.this`.
       @SideEffectsOnly("this")
       void assignOuterWithOnlyThisPermitted() {
-        // :: error: (purity.incorrect.sideeffectsonly)
         OuterBase.this.next = null;
       }
 
@@ -1906,13 +1921,11 @@ public class ReassignedFieldSeonly {
         this.next = null;
       }
 
-      // `OuterBase` is a `Base` too, so the checker conservatively treats the receiver of an
-      // unqualified `next` as possibly `OuterBase.this`, and it uses the receiver's declared type
-      // `Base`, which might be a `Right`.
+      // `InnerBase` inherits `next`, so the receiver of an unqualified `next` is an `InnerBase`
+      // (JLS 15.11.1), not `OuterBase.this`, and an `InnerBase` cannot be a `Right`.
       @SideEffectsOnly({"this", "#1"})
       void assignInheritedThenWriteThroughRight(Right right) {
         next = SHARED;
-        // :: error: (purity.incorrect.sideeffectsonly)
         right.next.value++;
       }
     }
