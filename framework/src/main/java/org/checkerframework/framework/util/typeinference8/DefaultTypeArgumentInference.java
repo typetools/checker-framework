@@ -39,6 +39,9 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
   /** Stack of all inference problems currently being solved. */
   private final ArrayDeque<InvocationTypeInference> java8InferenceStack = new ArrayDeque<>();
 
+  /** The number of partial results that {@link #inferTypeArgs} has returned so far. */
+  private long partialResultCount = 0;
+
   /** Creates a DefaultTypeArgumentInference. */
   public DefaultTypeArgumentInference() {}
 
@@ -63,7 +66,10 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
       if (i.getInferenceExpression() == outerTree) {
         // Inference is running and is asking for the type of the method before type
         // arguments are substituted. So don't infer any type arguments.  This happens when
-        // getting the type of a lambda's returned expression.
+        // getting the type of a lambda's returned expression, or when the invocation is an array
+        // initializer:  its target type is the component type of the array creation, whose type
+        // depends on the types of the initializers.
+        partialResultCount++;
         List<Variable> instantiated = new ArrayList<>();
         Theta m = i.context.maps.get(expressionTree);
         if (m == null) {
@@ -170,6 +176,11 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
         java8InferenceStack.pop();
       }
     }
+  }
+
+  @Override
+  public long getPartialResultCount() {
+    return partialResultCount;
   }
 
   @Override
