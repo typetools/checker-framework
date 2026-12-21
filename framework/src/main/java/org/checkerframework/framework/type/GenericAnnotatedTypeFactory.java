@@ -2278,6 +2278,7 @@ public abstract class GenericAnnotatedTypeFactory<
     VariableElement variableElt = (VariableElement) elt;
     variablesUnderInitialization.add(variableElt);
     AnnotatedTypeMirror initializerType;
+    long partialResultCount = typeArgumentInference.getPartialResultCount();
     if (shouldCache && initializerCache.containsKey(initializer)) {
       initializerType = initializerCache.get(initializer);
     } else {
@@ -2302,7 +2303,11 @@ public abstract class GenericAnnotatedTypeFactory<
 
     type.addMissingAnnotations(qualParamTypes);
     variablesUnderInitialization.remove(variableElt);
-    if (shouldCache) {
+    // Don't cache a type that is computed from a partial result of a type argument inference that
+    // is still running, because the type lacks type arguments that the inference has not
+    // determined yet, and its annotations might differ from those of the complete type.
+    if (shouldCache
+        && !typeArgumentInference.runningInferenceReturnedPartialResultSince(partialResultCount)) {
       initializerCache.put(initializer, initializerType);
     }
   }
