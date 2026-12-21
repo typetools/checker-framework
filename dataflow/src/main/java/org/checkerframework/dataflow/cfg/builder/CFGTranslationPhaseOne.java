@@ -1357,12 +1357,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     int numActuals = actualExprs.size();
     if (method.isVarArgs()) {
-      // Create a new array argument if the actuals outnumber the formals, or if the last
-      // actual is not assignable to the last formal.
+      // Create a new array argument if the call is in variable-arity mode.
       int lastArgIndex = numFormals - 1;
       TypeMirror lastParamType = formals.get(lastArgIndex);
-      if (numActuals == numFormals
-          && types.isAssignable(TreeUtils.typeOf(actualExprs.get(numActuals - 1)), lastParamType)) {
+      if (!TreeUtils.isVarargsCall(tree)) {
         // Normal call with no array creation, apply method
         // invocation conversion to all arguments.
         for (int i = 0; i < numActuals; i++) {
