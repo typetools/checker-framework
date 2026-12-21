@@ -3332,6 +3332,32 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
+   * Returns the annotated boxed type that results from assigning a value of type {@code type} to a
+   * variable of type {@code targetType}. If {@code targetType} is a boxed {@code byte}, {@code
+   * short}, or {@code char} whose primitive type differs from {@code type}, then the assignment
+   * narrows the value before boxing it, as in {@code Byte b = 1;} (JLS 5.2).
+   *
+   * <p>Subclasses should override {@link #getNarrowedAnnotations} and {@link #getBoxedAnnotations}
+   * rather than this method.
+   *
+   * @param type the primitive type of a value
+   * @param targetType the type of the variable that the value is assigned to; not a primitive type
+   * @return the boxed type of the value, after narrowing the value if necessary
+   */
+  public final AnnotatedDeclaredType getBoxedType(
+      AnnotatedPrimitiveType type, TypeMirror targetType) {
+    AnnotatedPrimitiveType narrowedType = type;
+    if (TypesUtils.isBoxedPrimitive(targetType)) {
+      TypeMirror unboxedTarget = types.unboxedType(targetType);
+      if (unboxedTarget.getKind() != type.getKind()
+          && TypesUtils.canBeNarrowingPrimitiveConversion(unboxedTarget, types)) {
+        narrowedType = getNarrowedPrimitive(type, unboxedTarget);
+      }
+    }
+    return getBoxedType(narrowedType);
+  }
+
+  /**
    * Returns annotations for the boxed primitive type of {@code primitiveKind}, for a boxing
    * conversion (JLS 5.1.7). The implementation copies or adapts them from {@code annos}. For
    * example, for boxing an {@code int}, the Interning Checker returns {@code @UnknownInterned},
