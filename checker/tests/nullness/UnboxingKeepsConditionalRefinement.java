@@ -229,7 +229,8 @@ public class UnboxingKeepsConditionalRefinement {
     @Nullable Boolean source;
   }
 
-  // The assignment writes the field of the original `p`, not of `q`, so it does not refine `p.flag`.
+  // The assignment writes the field of the original `p`, not of `q`, so it does not refine
+  // `p.flag`.
   void assignmentToFieldOfReassignedReceiver(Holder p, Holder q) {
     // :: error: [unboxing.of.nullable]
     if (p.flag = (p = q).source) {
@@ -248,8 +249,7 @@ public class UnboxingKeepsConditionalRefinement {
     }
   }
 
-  void nestedAssignmentReceiver(
-      @Nullable Boolean b, @Nullable Boolean c, @Nullable Boolean other) {
+  void nestedAssignmentReceiver(@Nullable Boolean b, @Nullable Boolean c, @Nullable Boolean other) {
     // :: error: [dereference.of.nullable]
     (b = (c = other)).booleanValue();
     b.toString();
@@ -283,6 +283,25 @@ public class UnboxingKeepsConditionalRefinement {
     // :: error: [unboxing.of.nullable]
     if ((Boolean) (b = other)) {
       b.toString();
+    }
+  }
+
+  // Java evaluates the arguments of a call before it checks that the receiver is non-null, so the
+  // argument does not see a refinement of the receiver's assignment target.
+  void assignmentReceiverWithArgument(@Nullable Boolean a, @Nullable Boolean x) {
+    // :: error: [dereference.of.nullable]
+    (a = x)
+        .equals(
+            // :: error: [dereference.of.nullable]
+            a.hashCode());
+  }
+
+  static class Sub extends Holder {
+    void assignmentToFieldOfSuper(@Nullable Boolean other) {
+      // :: error: [unboxing.of.nullable]
+      if (super.flag = other) {
+        super.flag.toString();
+      }
     }
   }
 }

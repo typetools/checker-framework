@@ -1616,9 +1616,9 @@ public class ValueTransfer extends CFTransfer {
   /**
    * If {@code node} is an unboxing call that the CFG inserted, such as {@code i.intValue()} for an
    * {@code Integer i}, or an integral widening of such a call, as in {@code i == 1L}, returns the
-   * boxed value {@code i}, which has the same numeric value. Returns null otherwise, or if the boxed
-   * value might be reassigned after it is unboxed and before the comparison, as in {@code i == (i =
-   * 2) - 1}.
+   * boxed value {@code i}, which has the same numeric value. Returns null otherwise, or if the
+   * boxed value might be reassigned after it is unboxed and before the comparison, as in {@code i
+   * == (i = 2) - 1}.
    *
    * @param node an operand of a comparison
    * @return the boxed value that {@code node} unboxes, or null
