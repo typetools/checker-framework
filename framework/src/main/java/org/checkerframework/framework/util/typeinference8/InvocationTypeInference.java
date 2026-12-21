@@ -744,7 +744,13 @@ public class InvocationTypeInference {
         }
       }
       case METHOD_INVOCATION, NEW_CLASS -> {
-        if (TreeUtils.isPolyExpression(ei)) {
+        // If `fi` is proper, then the argument constraint ‹ei → fi› reduces to true (JLS 18.2.1)
+        // without adding the bounds of the inference variables of `ei`, such as those that its
+        // pertinent arguments imply.  The constraints of `ei` would then mention inference
+        // variables that have no bounds, and resolution would instantiate them imprecisely, for
+        // example to Object.  `ei` cannot affect this inference problem when `fi` is proper, so a
+        // separate inference for `ei` determines its type arguments, as javac does.
+        if (TreeUtils.isPolyExpression(ei) && !fi.isProper()) {
           c.addAll(createAdditionalArgConstraintsForInvocation(ei));
         }
       }
