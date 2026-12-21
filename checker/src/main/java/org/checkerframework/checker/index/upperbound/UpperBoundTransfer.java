@@ -434,13 +434,16 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * field, or array element of type {@code float} or {@code Float}, for an assignment to one, and
    * for an unboxing or boxing of such a value, possibly cast to {@code float} or {@code Float}.
    * Their types are the declared or refined types of {@code float} locations. It is also the case
-   * for a call to a method whose declared return type is not polymorphic: the type of such a call
-   * is the declared type of the value that the method returns, as for a {@code float} parameter. It
-   * is also the case for a conditional expression each of whose arms is such a {@code float} or an
-   * exact conversion to {@code float} (see {@link #isExactConversionToFloat}). It is not the case
-   * for other {@code float} expressions, such as {@code b ? n : 0f} for an {@code int} {@code n},
-   * which rounds {@code n} but might have its type, or a call to a method whose return type is
-   * {@code @PolyUpperBound}, which might have the type of an argument that the call rounds.
+   * for a call to a method whose declared return type is not polymorphic, other than {@code
+   * Math.min}: the type of such a call is the declared type of the value that the method returns,
+   * as for a {@code float} parameter. It is also the case for a conditional expression, or a call
+   * to {@code Math.min}, each of whose arms or arguments is such a {@code float} or an exact
+   * conversion to {@code float} (see {@link #isExactConversionToFloat}). The Upper Bound Checker
+   * gives a call to {@code Math.min} a type that it computes from the types of the arguments. It is
+   * not the case for other {@code float} expressions, such as {@code b ? n : 0f} for an {@code int}
+   * {@code n}, which rounds {@code n} but might have its type, {@code Math.min(b ? n : f, 0f)},
+   * which might have the type of that conditional expression, or a call to a method whose return
+   * type is {@code @PolyUpperBound}, which might have the type of an argument that the call rounds.
    *
    * @param rhs the right-hand side of an assignment to a {@code float} or {@code Float}
    * @return true if the value of {@code rhs} is a {@code float} whose type does not come from an
@@ -462,9 +465,21 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       } else if (node instanceof TypeCastNode cast) {
         node = cast.getOperand();
       } else if (node instanceof MethodInvocationNode invocation) {
+        MethodInvocationTree invocationTree = invocation.getTree();
         if (isFloatBoxingOrUnboxing(invocation)) {
           List<Node> arguments = invocation.getArguments();
           node = arguments.isEmpty() ? invocation.getTarget().getReceiver() : arguments.get(0);
+        } else if (invocationTree != null && atypeFactory.isMathMin(invocationTree)) {
+          // The type of the call comes from the types of its arguments, as for a conditional
+          // expression.  The factory discards the bound of an argument that the call converts from
+          // an `int` or `long`, but not of a `float` argument that was rounded earlier, as `b ? n :
+          // f` is.
+          for (Node argument : invocation.getArguments()) {
+            if (!isUnroundedFloat(argument) && !isExactConversionToFloat(argument)) {
+              return false;
+            }
+          }
+          return true;
         } else {
           return !atypeFactory
               .getAnnotatedType(invocation.getTarget().getMethod())

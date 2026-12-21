@@ -1,4 +1,5 @@
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 
 // Each evaluation of an array creation expression creates a different array, so an assignment to an
@@ -33,6 +34,28 @@ public class FreshArrayElementAssignment {
   void elementOfExistingArrayWithFreshArrayInIndex(@Nullable Object[][] matrix) {
     matrix[(new int[0]).length][0] = "";
     matrix[(new int[0]).length][0].toString();
+  }
+
+  // Might return a different value for each fresh array that it is passed.
+  @Pure
+  static int pick(int[] key) {
+    return System.identityHashCode(key) & 1;
+  }
+
+  // The index depends on the identity of a fresh array, so it might select a different row at each
+  // evaluation.
+  void elementOfRowSelectedByFreshArrayIdentity(@Nullable Object[][] matrix) {
+    matrix[pick(new int[1])][0] = "";
+    // :: error: (dereference.of.nullable)
+    matrix[pick(new int[1])][0].toString();
+  }
+
+  // The index depends on the identity of a fresh array, so it might select a different element at
+  // each evaluation.
+  void elementSelectedByFreshArrayIdentity(@Nullable Object[] a) {
+    a[pick(new int[1])] = "";
+    // :: error: (dereference.of.nullable)
+    a[pick(new int[1])].toString();
   }
 
   static class Holder {
