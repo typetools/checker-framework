@@ -67,6 +67,7 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.Vector;
@@ -3791,7 +3792,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
     // The store before the reassignment.  It is computed only when a declared type names the
     // target, which is rare.
-    @Nullable CFAbstractStore<?, ?> store = null;
+    CFAbstractStore<?, ?> store = null;
     boolean storeComputed = false;
     List<VariableTree> localVariables = new ArrayList<>();
     List<VariableTree> capturedVariables = new ArrayList<>();
@@ -4044,7 +4045,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // Records whether `variable`, the variable that an assignment assigns, is the variable
       // `varElt`.
       private void recordIfAssigns(ExpressionTree variable) {
-        if (varElt.equals(TreeUtils.elementFromTree(TreeUtils.withoutParens(variable)))) {
+        if (Objects.equals(varElt, TreeUtils.elementFromTree(TreeUtils.withoutParens(variable)))) {
           assigned[0] = true;
         }
       }

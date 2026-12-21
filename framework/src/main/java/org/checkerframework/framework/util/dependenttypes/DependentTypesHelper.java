@@ -1842,6 +1842,13 @@ public class DependentTypesHelper {
         public Void visitLambdaExpression(LambdaExpressionTree lambdaTree, Void p) {
           return null;
         }
+
+        // An annotation, as in `new @IndexFor("a") int[] {...}`, is not evaluated.  Its element
+        // names, such as `value`, are methods of the annotation interface, not object references.
+        @Override
+        public Void visitAnnotation(AnnotationTree annotationTree, Void p) {
+          return null;
+        }
       }
       ObjectReferenceScanner scanner = new ObjectReferenceScanner();
       scanner.scan(tree, null);
@@ -3019,7 +3026,7 @@ public class DependentTypesHelper {
     }
     TypeElement currentClass = resolver.currentClass();
     for (TypeElement object : objects) {
-      if (!object.equals(currentClass)) {
+      if (!Objects.equals(object, currentClass)) {
         return false;
       }
     }
