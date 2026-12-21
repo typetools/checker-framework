@@ -3496,6 +3496,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @return true if {@code objectExpr} is listed or is reached through a listed expression or an
    *     alias of one
    */
+  @SuppressWarnings("interning:not.interned") // tests whether a recursive call changed its input
   private boolean isReachedThroughPermitted(
       JavaExpression objectExpr, boolean isModifiedObject, @Nullable Tree singleExecutionSite) {
     if (isModifiedObject && sideEffectsOnlyLocals.contains(objectExpr)) {
@@ -3546,6 +3547,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param expr a canonicalized expression
    * @return {@code expr}, with each known method call result in its receiver chain resolved
    */
+  @SuppressWarnings("interning:not.interned") // tests whether a recursive call changed its input
   private JavaExpression withReturnedFieldsResolved(JavaExpression expr) {
     if (expr instanceof FieldAccess fieldAccess && !fieldAccess.isStatic()) {
       JavaExpression receiver = withReturnedFieldsResolved(fieldAccess.getReceiver());
