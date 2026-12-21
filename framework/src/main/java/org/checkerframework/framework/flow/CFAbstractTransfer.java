@@ -1414,7 +1414,7 @@ public abstract class CFAbstractTransfer<
     V factoryValue;
     if (invocationTree != null) {
       factoryValue = getValueFromFactory(invocationTree, n);
-    } else if (n.isBoxing() && n.getIterableExpression() == null) {
+    } else if (n.isBoxing()) {
       // A boxing call without a tree, in a custom CFG.  Use the declared return type of the boxing
       // method, which is what the type factory gives a call with a tree.  Then the call has a value
       // even if neither the store nor the operand has one.
