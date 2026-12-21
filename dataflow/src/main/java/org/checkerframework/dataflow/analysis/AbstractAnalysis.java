@@ -78,11 +78,11 @@ public abstract class AbstractAnalysis<
   protected final HashMap<VariableElement, V> finalLocalValues = new HashMap<>();
 
   /**
-   * Map from (effectively final) local variable elements to the abstract value that each
-   * assignment to the variable most recently produced, or null if that assignment produced no
-   * value. A blank final local variable might be assigned by several assignments, as on the two
-   * branches of an if statement. {@link #finalLocalValues} maps the variable to the least upper
-   * bound of these values, or does not contain the variable if any of the values is null.
+   * Map from (effectively final) local variable elements to the abstract value that each assignment
+   * to the variable most recently produced, or null if that assignment produced no value. A blank
+   * final local variable might be assigned by several assignments, as on the two branches of an if
+   * statement. {@link #finalLocalValues} maps the variable to the least upper bound of these
+   * values, or does not contain the variable if any of the values is null.
    */
   protected final HashMap<VariableElement, IdentityHashMap<AssignmentNode, @Nullable V>>
       finalLocalAssignmentValues = new HashMap<>();

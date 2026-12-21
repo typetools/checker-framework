@@ -1596,10 +1596,9 @@ public class DependentTypesHelper {
   }
 
   /**
-   * Returns true if other code, such as another thread, might change the value of {@code
-   * selector}: if {@link JavaExpression#isAssignableByOtherCode} returns true, or if {@code
-   * selector} contains a method call, whose result might depend on mutable heap state that the
-   * method reads.
+   * Returns true if other code, such as another thread, might change the value of {@code selector}:
+   * if {@link JavaExpression#isAssignableByOtherCode} returns true, or if {@code selector} contains
+   * a method call, whose result might depend on mutable heap state that the method reads.
    *
    * @param selector a selector of the left-hand side of an assignment
    * @return true if other code might change the value of {@code selector}
@@ -2858,7 +2857,7 @@ public class DependentTypesHelper {
       @Override
       public Void visitVariable(VariableTree variableTree, Void p) {
         if (variableTree.getName().contentEquals(name)
-            && !element.equals(TreeUtils.elementFromDeclaration(variableTree))) {
+            && !Objects.equals(element, TreeUtils.elementFromDeclaration(variableTree))) {
           found[0] = true;
         }
         return super.visitVariable(variableTree, p);

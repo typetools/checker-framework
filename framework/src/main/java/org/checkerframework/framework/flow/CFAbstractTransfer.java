@@ -287,6 +287,13 @@ public abstract class CFAbstractTransfer<
       if (fixedInitialStore != null) {
         // copy knowledge
         store = analysis.createCopiedStore(fixedInitialStore);
+        // The fixed initial store of a method of a local or anonymous class is the store where the
+        // class is declared.  The code that declares a captured local variable, or the method
+        // itself, might reassign a variable that the value of the captured variable names, before
+        // the method runs, as when the method runs a second time.
+        CFGMethod capturingMethod = (CFGMethod) underlyingAST;
+        removeFactsNamingVariablesAssignedInScope(
+            store, enclosingScopes(atypeFactory.getPath(capturingMethod.getMethod())));
       } else {
         store = analysis.createEmptyStore(sequentialSemantics);
       }
@@ -351,19 +358,7 @@ public abstract class CFAbstractTransfer<
         // expression, might reassign a variable that the value of the captured variable names,
         // after the lambda expression is created.  The lambda body might run after that
         // reassignment.
-        Iterator<Map.Entry<LocalVariable, V>> localIterator =
-            store.localVariableValues.entrySet().iterator();
-        while (localIterator.hasNext()) {
-          Map.Entry<LocalVariable, V> entry = localIterator.next();
-          @Nullable V value =
-              withoutFactsNamingVariablesAssignedInScope(
-                  entry.getValue(), entry.getKey().getElement(), lambdaScopes);
-          if (value == null) {
-            localIterator.remove();
-          } else {
-            entry.setValue(value);
-          }
-        }
+        removeFactsNamingVariablesAssignedInScope(store, lambdaScopes);
         // If the lambda is leaked or the lambda is impure, remove any information about
         // modifiable method values from the initial store.
         TreePath lambdaBody = atypeFactory.getPath(lambda.getLambdaTree().getBody());
@@ -634,6 +629,32 @@ public abstract class CFAbstractTransfer<
 
           enclosingMethodOfCurrentMethod = enclosingMethodOfCurrentMethod.getEnclosingElement();
         }
+      }
+    }
+  }
+
+  /**
+   * Removes from the local variable values of {@code store} the facts that might name a variable
+   * that is assigned in the code that declares the local variable or in one of {@code useScopes}
+   * (see {@link #withoutFactsNamingVariablesAssignedInScope}). Removes the value of a local
+   * variable if no informative value remains.
+   *
+   * @param store a store that holds the values of captured local variables
+   * @param useScopes the bodies of the code that uses the values and of the code that encloses it
+   *     (see {@link #enclosingScopes})
+   */
+  private void removeFactsNamingVariablesAssignedInScope(S store, List<Tree> useScopes) {
+    Iterator<Map.Entry<LocalVariable, V>> localIterator =
+        store.localVariableValues.entrySet().iterator();
+    while (localIterator.hasNext()) {
+      Map.Entry<LocalVariable, V> entry = localIterator.next();
+      @Nullable V value =
+          withoutFactsNamingVariablesAssignedInScope(
+              entry.getValue(), entry.getKey().getElement(), useScopes);
+      if (value == null) {
+        localIterator.remove();
+      } else {
+        entry.setValue(value);
       }
     }
   }
