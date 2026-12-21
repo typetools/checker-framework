@@ -1725,8 +1725,8 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * A call to a method that is not static and that is the innermost receiver of a chain of
-   * accesses of non-static fields, as {@code holder()} is in {@code holder().inner.item}.
+   * A call to a method that is not static and that is the innermost receiver of a chain of accesses
+   * of non-static fields, as {@code holder()} is in {@code holder().inner.item}.
    *
    * @param call the expression for the method call
    * @param tree the tree for the method call
@@ -1734,8 +1734,8 @@ public abstract class CFAbstractTransfer<
   private record ReceiverCall(MethodCall call, MethodInvocationTree tree) {}
 
   /**
-   * Returns the call that is the innermost receiver of the given expression, if the expression is
-   * a chain of accesses of non-static fields whose innermost receiver is a call to a method that is
+   * Returns the call that is the innermost receiver of the given expression, if the expression is a
+   * chain of accesses of non-static fields whose innermost receiver is a call to a method that is
    * not static, as {@code holder().inner.item} is. Otherwise returns null.
    *
    * <p>The writes that such a call itself performs precede the reads of the fields, so the values
@@ -3339,9 +3339,9 @@ public abstract class CFAbstractTransfer<
      * reassign {@code h.box}. Therefore, this method treats an expression that designates an object
      * like one that designates a location, unless the object reaches no mutable object other than
      * itself (see {@link #reachesNoOtherMutableObject}) or is a fresh array that holds no existing
-     * object (see {@link #reachesNoExistingObject}). For such an object, the call writes only
-     * the object itself, so this method checks only whether the object might hold {@code location}
-     * (see {@link CFAbstractStore#sideEffectedObjectMayHoldLocation}).
+     * object (see {@link #reachesNoExistingObject}). For such an object, the call writes only the
+     * object itself, so this method checks only whether the object might hold {@code location} (see
+     * {@link CFAbstractStore#sideEffectedObjectMayHoldLocation}).
      *
      * <p>Nor does the analysis determine which expressions denote an object that is reached through
      * {@code seOnlyExpr}: after {@code c = a.inner}, a call that side-effects {@code a} might write
@@ -3374,8 +3374,7 @@ public abstract class CFAbstractTransfer<
           && mayBeSameElement(seOnlyElement, aa)) {
         return true;
       }
-      if (!writesOnlyItself
-          && !(location instanceof FieldAccess field && field.isStatic())) {
+      if (!writesOnlyItself && !(location instanceof FieldAccess field && field.isStatic())) {
         // The call might modify an object that is reached through `seOnlyExpr`, and that
         // `location` accesses without going through `seOnlyExpr` or an alias of it, as `c.item`
         // does after `c = a.inner` for a call that side-effects `a`.

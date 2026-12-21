@@ -454,11 +454,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       } else if (node instanceof TypeCastNode cast) {
         node = cast.getOperand();
       } else if (node instanceof MethodInvocationNode invocation) {
+        MethodInvocationTree invocationTree = invocation.getTree();
         if (isFloatBoxingOrUnboxing(invocation)) {
           List<Node> arguments = invocation.getArguments();
           node = arguments.isEmpty() ? invocation.getTarget().getReceiver() : arguments.get(0);
-        } else if (invocation.getTree() instanceof MethodInvocationTree invocationTree
-            && atypeFactory.isMathMin(invocationTree)) {
+        } else if (invocationTree != null && atypeFactory.isMathMin(invocationTree)) {
           // The type of the call comes from the types of its arguments, as for a conditional
           // expression.  The factory discards the bound of an argument that the call converts from
           // an `int` or `long`, but not of a `float` argument that was rounded earlier, as `b ? n :
