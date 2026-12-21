@@ -149,8 +149,7 @@ public class SameLenTransfer extends CFTransfer {
       AnnotationMirror combinedSameLen =
           atypeFactory.createCombinedSameLen(
               Arrays.asList(targetRec, exprRec), Arrays.asList(UNKNOWN, rightAnnoOrUnknown));
-      combinedSameLen =
-          removeNamesOfOldValue(combinedSameLen, targetRec, exprRec, exprNode, node);
+      combinedSameLen = removeNamesOfOldValue(combinedSameLen, targetRec, exprRec, exprNode, node);
 
       propagateCombinedSameLen(combinedSameLen, node, result.getRegularStore());
     }
@@ -168,25 +167,25 @@ public class SameLenTransfer extends CFTransfer {
    * <ul>
    *   <li>{@code target}, which denotes the new value, unless the assignment might change which
    *       variable it denotes (see {@link #denotesAssignedVariable}).
-   *   <li>{@code source}, the sequence that the right-hand side is or whose length it uses. If
-   *       it is a variable access, it is kept even if it names the variable that {@code node}
-   *       assigns, if the assignment does not change which variable {@code source} denotes. For
-   *       example, after {@code h1.arr = new int[h2.arr.length]}, {@code h2.arr} denotes either an
-   *       unchanged array (if {@code h1} and {@code h2} differ) or the new array (if they are the
-   *       same), and both have the same length as the new array. Any other {@code source}, such
-   *       as a method call {@code choose(h.arr)}, is removed if it might name the variable that
-   *       {@code node} assigns, because its value might depend on that variable.
+   *   <li>{@code source}, the sequence that the right-hand side is or whose length it uses. If it
+   *       is a variable access, it is kept even if it names the variable that {@code node} assigns,
+   *       if the assignment does not change which variable {@code source} denotes. For example,
+   *       after {@code h1.arr = new int[h2.arr.length]}, {@code h2.arr} denotes either an unchanged
+   *       array (if {@code h1} and {@code h2} differ) or the new array (if they are the same), and
+   *       both have the same length as the new array. Any other {@code source}, such as a method
+   *       call {@code choose(h.arr)}, is removed if it might name the variable that {@code node}
+   *       assigns, because its value might depend on that variable.
    *   <li>Any other expression, such as one from an annotation. It is removed if it might name the
    *       variable that {@code node} assigns.
    * </ul>
    *
    * <p>Also removed is each expression other than {@code target} that might name a variable that
    * {@code rhs} reassigns: the expression was evaluated, or the annotation that contains it was
-   * computed, before the reassignment. For example, in {@code out = new
-   * int[box.rows[(box = other).index].length]} or {@code out = box.rows[(box = other).index]},
-   * where {@code index} is a static field, {@code rhs} reads {@code box.rows} before it reassigns
-   * {@code box}, but {@code source} is "box.rows[Box.index]", because a Java expression omits the
-   * qualifier of a static field.
+   * computed, before the reassignment. For example, in {@code out = new int[box.rows[(box =
+   * other).index].length]} or {@code out = box.rows[(box = other).index]}, where {@code index} is a
+   * static field, {@code rhs} reads {@code box.rows} before it reassigns {@code box}, but {@code
+   * source} is "box.rows[Box.index]", because a Java expression omits the qualifier of a static
+   * field.
    *
    * <p>A self-assignment such as {@code a = a} does not change the value of {@code a}, so it
    * removes no expression.

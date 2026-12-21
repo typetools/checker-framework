@@ -287,6 +287,22 @@ public abstract class CFAbstractTransfer<
       if (fixedInitialStore != null) {
         // copy knowledge
         store = analysis.createCopiedStore(fixedInitialStore);
+        // The fixed initial store of a method of a local or anonymous class is the store where the
+        // class is declared.  The code that declares a captured local variable, or the method
+        // itself, might reassign a variable that the value of the captured variable names, before
+        // the method runs, as when the method runs a second time.
+        // The facts of the captured values were established in the class that encloses the
+        // declaration of the method's class, or were inherited from the class that declares the
+        // captured variable.
+        CFGMethod capturingMethod = (CFGMethod) underlyingAST;
+        ClassTree methodClass = capturingMethod.getClassTree();
+        TreePath classPath = atypeFactory.getPath(methodClass);
+        ClassTree captureClass =
+            classPath == null ? null : TreePathUtil.enclosingClass(classPath.getParentPath());
+        removeFactsNamingVariablesAssignedInScope(
+            store,
+            enclosingScopes(atypeFactory.getPath(capturingMethod.getMethod())),
+            captureClass == null ? methodClass : captureClass);
       } else {
         store = analysis.createEmptyStore(sequentialSemantics);
       }
@@ -353,20 +369,8 @@ public abstract class CFAbstractTransfer<
         // reassignment.
         // The facts of the captured values were established in the class that encloses the lambda
         // expression, or were inherited from the class that declares the captured variable.
-        @Nullable ClassTree captureClass = enclosingClass(lambda.getLambdaTree());
-        Iterator<Map.Entry<LocalVariable, V>> localIterator =
-            store.localVariableValues.entrySet().iterator();
-        while (localIterator.hasNext()) {
-          Map.Entry<LocalVariable, V> entry = localIterator.next();
-          @Nullable V value =
-              withoutFactsNamingVariablesAssignedInScope(
-                  entry.getValue(), entry.getKey().getElement(), lambdaScopes, captureClass);
-          if (value == null) {
-            localIterator.remove();
-          } else {
-            entry.setValue(value);
-          }
-        }
+        removeFactsNamingVariablesAssignedInScope(
+            store, lambdaScopes, enclosingClass(lambda.getLambdaTree()));
         // If the lambda is leaked or the lambda is impure, remove any information about
         // modifiable method values from the initial store.
         TreePath lambdaBody = atypeFactory.getPath(lambda.getLambdaTree().getBody());
@@ -637,6 +641,36 @@ public abstract class CFAbstractTransfer<
 
           enclosingMethodOfCurrentMethod = enclosingMethodOfCurrentMethod.getEnclosingElement();
         }
+      }
+    }
+  }
+
+  /**
+   * Removes from the local variable values of {@code store} the facts that might name a variable
+   * that is assigned in the code that declares the local variable or in one of {@code useScopes}
+   * (see {@link #withoutFactsNamingVariablesAssignedInScope}). Removes the value of a local
+   * variable if no informative value remains.
+   *
+   * @param store a store that holds the values of captured local variables
+   * @param useScopes the bodies of the code that uses the values and of the code that encloses it
+   *     (see {@link #enclosingScopes})
+   * @param captureClass the class that encloses the code at which {@code store} captured the
+   *     values, or null if it is not known (see {@link
+   *     #withoutFactsNamingVariablesAssignedInScope})
+   */
+  private void removeFactsNamingVariablesAssignedInScope(
+      S store, List<Tree> useScopes, @Nullable ClassTree captureClass) {
+    Iterator<Map.Entry<LocalVariable, V>> localIterator =
+        store.localVariableValues.entrySet().iterator();
+    while (localIterator.hasNext()) {
+      Map.Entry<LocalVariable, V> entry = localIterator.next();
+      @Nullable V value =
+          withoutFactsNamingVariablesAssignedInScope(
+              entry.getValue(), entry.getKey().getElement(), useScopes, captureClass);
+      if (value == null) {
+        localIterator.remove();
+      } else {
+        entry.setValue(value);
       }
     }
   }

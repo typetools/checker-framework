@@ -85,11 +85,10 @@ public class IndexRefinementInfo {
    * unsound. The annotation of the other operand is still used, if it is not stale itself: in
    * {@code i < limit(b, a = shorter)}, the annotation of {@code i} might name the old value of
    * {@code a}, but the annotation of the right operand, which names only {@code b}, still bounds
-   * {@code i}. An operand's annotation might have been
-   * computed before a reassignment within the operand itself, or within the other operand, unless
-   * the other operand is evaluated first. For example, in {@code n + one(a = b) < a.length}, the
-   * annotation of {@code a.length} is computed after {@code a} is reassigned, so it names the new
-   * value of {@code a}.
+   * {@code i}. An operand's annotation might have been computed before a reassignment within the
+   * operand itself, or within the other operand, unless the other operand is evaluated first. For
+   * example, in {@code n + one(a = b) < a.length}, the annotation of {@code a.length} is computed
+   * after {@code a} is reassigned, so it names the new value of {@code a}.
    *
    * @param result the new result, after refinement
    * @param analysis the CFAbstractAnalysis
