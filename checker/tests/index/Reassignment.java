@@ -1653,7 +1653,7 @@ public class Reassignment {
   // give `i` a bound whose offset is `j + 1`, which afterward names the new value.  (The strict
   // comparison adds 1 to the offset `j`.)
   void comparisonRightOperandReassignsAddend(
-      int[] a, @NonNegative @LTLengthOf("a") int n, @NonNegative int i, @NonNegative int j) {
+      int[] a, @NonNegative @LTLengthOf("#1") int n, @NonNegative int i, @NonNegative int j) {
     if (i + j < (j = n)) {
       // :: error: [assignment]
       @LTLengthOf(value = "a", offset = "j + 1") int x = i;
@@ -1699,7 +1699,7 @@ public class Reassignment {
   void comparisonRightOperandReassignsLeftOperand(
       int[] a, @NonNegative int i, @NonNegative int start) {
     if (i < bound(a, i = start)) {
-      // :: error: [array.access.unsafe.high]
+      // :: error: [array.access.unsafe.high.range]
       a[i] = 0;
     }
   }

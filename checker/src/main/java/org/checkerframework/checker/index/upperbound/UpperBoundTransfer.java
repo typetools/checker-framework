@@ -726,8 +726,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         super.strengthenAnnotationOfEqualTo(
             res, firstNode, secondNode, firstValue, secondValue, notEqualTo);
     IndexRefinementInfo rfi = new IndexRefinementInfo(result, analysis, firstNode, secondNode);
-    @Nullable AnnotationMirror leftAnno = rfi.leftAnno;
-    @Nullable AnnotationMirror rightAnno = rfi.rightAnno;
+    AnnotationMirror leftAnno = rfi.leftAnno;
+    AnnotationMirror rightAnno = rfi.rightAnno;
     if (leftAnno == null || rightAnno == null || rfi.replacedStaleAnno) {
       // IndexRefinementInfo gives the top annotation for an operand whose annotation might name a
       // variable that is reassigned after the annotation was computed, as the fact about `a` in
