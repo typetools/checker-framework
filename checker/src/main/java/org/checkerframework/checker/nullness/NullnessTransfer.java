@@ -457,8 +457,9 @@ public class NullnessTransfer
     // warning for the method invocation, but not for subsequent uses of the argument.  See test
     // case FlowNullness.java.
     AnnotatedExecutableType methodType = nullnessTypeFactory.getAnnotatedType(method);
-    List<AnnotatedTypeMirror> methodParams = methodType.getParameterTypes();
     List<? extends ExpressionTree> methodArgs = tree.getArguments();
+    List<AnnotatedTypeMirror> methodParams =
+        AnnotatedTypes.parameterTypesForCfgArguments(methodType, n.getArguments().size());
     for (int i = 0; i < methodParams.size() && i < methodArgs.size(); ++i) {
       if (methodParams.get(i).hasPrimaryAnnotation(NONNULL)
           && (nonNullAssumptionAfterInvocation

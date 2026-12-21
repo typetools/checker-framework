@@ -2803,7 +2803,40 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       adaptGetClassReturnTypeToReceiver(methodType, receiverType, tree);
     }
 
+    if (tree instanceof MethodInvocationTree invocation
+        && ElementUtils.isSignaturePolymorphic(methodElt)) {
+      adaptSignaturePolymorphicParameters(methodType, invocation);
+    }
+
     return new ParameterizedExecutableType(methodType, typeargs);
+  }
+
+  /**
+   * Replaces the parameter types of {@code methodType} by the parameter types that javac uses for
+   * {@code tree}, which calls a signature polymorphic method (JLS 15.12.3) such as {@code
+   * MethodHandle.invokeExact}. javac uses the type of each argument as the type of the
+   * corresponding parameter, so the method type for {@code mh.invokeExact(5L)} has one parameter,
+   * of type {@code long}, rather than a varargs parameter of type {@code Object[]}.
+   *
+   * <p>Each new parameter type has the primary annotations of the component type of the declared
+   * varargs parameter, and default annotations elsewhere.
+   *
+   * @param methodType the type of a signature polymorphic method; side-effected by this method
+   * @param tree a call to the method
+   */
+  protected void adaptSignaturePolymorphicParameters(
+      AnnotatedExecutableType methodType, MethodInvocationTree tree) {
+    AnnotatedArrayType varargsType = (AnnotatedArrayType) methodType.getParameterTypes().get(0);
+    AnnotationMirrorSet componentAnnos = varargsType.getComponentType().getPrimaryAnnotations();
+    List<? extends TypeMirror> paramTypes = TreeUtils.typeFromUse(tree).getParameterTypes();
+    List<AnnotatedTypeMirror> params = new ArrayList<>(paramTypes.size());
+    for (TypeMirror paramType : paramTypes) {
+      AnnotatedTypeMirror param = AnnotatedTypeMirror.createType(paramType, this, false);
+      param.addAnnotations(componentAnnos);
+      addDefaultAnnotations(param);
+      params.add(param);
+    }
+    methodType.setParameterTypes(params);
   }
 
   /**

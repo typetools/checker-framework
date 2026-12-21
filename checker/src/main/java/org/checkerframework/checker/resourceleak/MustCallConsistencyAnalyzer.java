@@ -2652,9 +2652,11 @@ public class MustCallConsistencyAnalyzer {
    * <p>The i-th element of the result is the formal parameter for the i-th element of {@link
    * #getArgumentsOfInvocation}. A varargs parameter corresponds to the single array argument that
    * the CFG creates for it. The enclosing instance {@code outer} in {@code outer.new Inner(...)
-   * {...}} is neither an argument nor a parameter. The two lists have the same length, except that
-   * the implicit {@code super()} call in an enum constructor has no arguments, but its callee
-   * {@code Enum(String, int)} has two parameters.
+   * {...}} is neither an argument nor a parameter. The two lists have the same length, except in
+   * two cases. First, the implicit {@code super()} call in an enum constructor has no arguments,
+   * but its callee {@code Enum(String, int)} has two parameters. Second, a call to a signature
+   * polymorphic method (JLS 15.12.3), such as {@code MethodHandle.invokeExact}, has any number of
+   * arguments, but its callee has one varargs parameter.
    *
    * @param node a method invocation or object creation node
    * @return a list of the declarations of the formal parameters of the method or constructor being

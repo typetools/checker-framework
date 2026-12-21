@@ -28,6 +28,19 @@ public class Issue8886 {
     h.invokeExact(a);
   }
 
+  void invokeExactStringArray(MethodHandle h, String[] a) throws Throwable {
+    h.invokeExact(a);
+  }
+
+  int invokeExactArrayLength(MethodHandle h, Object[] a) throws Throwable {
+    h.invokeExact(a);
+    return a.length;
+  }
+
+  void invokeExactObjectAndArray(MethodHandle h, Object o, Object[] a) throws Throwable {
+    h.invokeExact(o, a);
+  }
+
   void invokeExactNoArguments(MethodHandle h) throws Throwable {
     h.invokeExact();
   }

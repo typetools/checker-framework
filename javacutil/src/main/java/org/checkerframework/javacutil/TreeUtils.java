@@ -1920,6 +1920,11 @@ public final class TreeUtils {
    * freshly created by this method and will not be the same using {@link Object#equals(Object)} or
    * {@link javax.lang.model.util.Types#isSameType(TypeMirror, TypeMirror)}.
    *
+   * <p>For a call to a signature polymorphic method (JLS 15.12.3), such as {@code
+   * MethodHandle.invokeExact}, the parameter types of the returned type are the types of the
+   * arguments, not the declared {@code Object...}. For example, the returned type for {@code
+   * mh.invokeExact(5L)} has one parameter, of type {@code long}.
+   *
    * @param tree the method invocation
    * @return the {@link ExecutableType} corresponding to the method invocation at its call site
    */
@@ -1931,26 +1936,6 @@ public final class TreeUtils {
           "typeFromUse(MethodInvocationTree): type of method select in method"
               + " invocation should be ExecutableType. Found: %s",
           typeFromUse);
-    }
-
-    ExecutableElement element = elementFromUse(tree);
-    if (element.isVarArgs()) {
-      // Sometimes when the method type is viewpoint-adapted, the vararg parameter disappears,
-      // just return the declared type.
-      // For example,
-      // static void call(MethodHandle methodHandle) throws Throwable {
-      //   methodHandle.invoke();
-      // }
-      // See framework/tests/all-systems/Issue6078.java.
-      List<? extends TypeMirror> params = executableTypeFromUse.getParameterTypes();
-
-      if (params.size() != element.getParameters().size()) {
-        return (ExecutableType) element.asType();
-      }
-
-      if (params.get(params.size() - 1).getKind() != TypeKind.ARRAY) {
-        return (ExecutableType) element.asType();
-      }
     }
     return executableTypeFromUse;
   }
@@ -2596,21 +2581,15 @@ public final class TreeUtils {
   /**
    * Returns true if the given method invocation is a varargs invocation.
    *
+   * <p>A call to a signature polymorphic method (JLS 15.12.3), such as {@code
+   * MethodHandle.invokeExact}, is never a varargs invocation: each argument corresponds to its own
+   * parameter, whose type {@link #typeFromUse(MethodInvocationTree)} gives.
+   *
    * @param invok the method invocation
    * @return true if the given method invocation is a varargs invocation
    */
   public static boolean isVarargsCall(MethodInvocationTree invok) {
-    if (((JCMethodInvocation) invok).varargsElement != null) {
-      return true;
-    }
-
-    // javac does not always set varargsElement for a call to a signature polymorphic method, such
-    // as `MethodHandle.invokeExact`, because javac uses the argument types as the parameter types.
-    // For example, javac does not set it when the only argument is a primitive.
-    // The Checker Framework uses the declared parameter type `Object...`, so the call is a varargs
-    // call:  each argument corresponds to the varargs parameter, whatever the number of arguments.
-    // See framework/tests/all-systems/Issue6078.java and Issue8886.java.
-    return ElementUtils.isSignaturePolymorphic(elementFromUse(invok));
+    return ((JCMethodInvocation) invok).varargsElement != null;
   }
 
   /**

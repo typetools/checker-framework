@@ -5,7 +5,6 @@ import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.Tree;
 import java.util.List;
 import javax.lang.model.element.ExecutableElement;
-import javax.lang.model.element.VariableElement;
 import org.checkerframework.common.aliasing.qual.LeakedToResult;
 import org.checkerframework.common.aliasing.qual.NonLeaked;
 import org.checkerframework.common.aliasing.qual.Unique;
@@ -24,6 +23,7 @@ import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.javacutil.TreeUtils;
 
 /**
@@ -135,20 +135,18 @@ public class AliasingTransfer extends CFTransfer {
       return;
     }
     List<Node> args = min.getArguments();
-    List<? extends VariableElement> params = executableElement.getParameters();
-    assert (args.size() == params.size())
-        : "Number of arguments in "
-            + "method call "
+    AnnotatedExecutableType annotatedType = factory.getAnnotatedType(executableElement);
+    List<AnnotatedTypeMirror> paramTypes =
+        AnnotatedTypes.parameterTypesForCfgArguments(annotatedType, args.size());
+    assert args.size() == paramTypes.size()
+        : "Number of arguments in method call "
             + min
             + " has "
             + args.size()
             + " arguments, method declaration has "
-            + params.size()
+            + paramTypes.size()
             + " parameters: "
             + executableElement.getSimpleName();
-
-    AnnotatedExecutableType annotatedType = factory.getAnnotatedType(executableElement);
-    List<AnnotatedTypeMirror> paramTypes = annotatedType.getParameterTypes();
     for (int i = 0; i < args.size(); i++) {
       Node arg = args.get(i);
       AnnotatedTypeMirror paramType = paramTypes.get(i);
@@ -183,20 +181,19 @@ public class AliasingTransfer extends CFTransfer {
 
       ExecutableElement methodElement = TreeUtils.elementFromUse(n.getTree());
       List<Node> args = n.getArguments();
-      List<? extends VariableElement> params = methodElement.getParameters();
-      assert (args.size() == params.size())
-          : "Number of arguments in "
-              + "the method call "
+      AnnotatedExecutableType annotatedType = factory.getAnnotatedType(methodElement);
+      List<AnnotatedTypeMirror> paramTypes =
+          AnnotatedTypes.parameterTypesForCfgArguments(annotatedType, args.size());
+      assert args.size() == paramTypes.size()
+          : "Number of arguments in the method call "
               + n
-              + " is different from the"
-              + " number of parameters for the method declaration: "
+              + " is different from the number of parameters for the method declaration: "
               + methodElement.getSimpleName();
       CFStore store = in.getRegularStore();
 
       for (int i = 0; i < args.size(); i++) {
         Node arg = args.get(i);
-        VariableElement param = params.get(i);
-        if (factory.getAnnotatedType(param).hasPrimaryAnnotation(LeakedToResult.class)) {
+        if (paramTypes.get(i).hasPrimaryAnnotation(LeakedToResult.class)) {
           // If argument can leak to result, and parent is not a
           // single statement, remove that node from store.
           store.clearValue(JavaExpression.fromNode(arg));
@@ -205,7 +202,6 @@ public class AliasingTransfer extends CFTransfer {
 
       // Now, doing the same as above for the receiver parameter
       Node receiver = n.getTarget().getReceiver();
-      AnnotatedExecutableType annotatedType = factory.getAnnotatedType(methodElement);
       AnnotatedDeclaredType receiverType = annotatedType.getReceiverType();
       if (receiverType != null && receiverType.hasPrimaryAnnotation(LeakedToResult.class)) {
         store.clearValue(JavaExpression.fromNode(receiver));

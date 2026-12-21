@@ -1094,6 +1094,33 @@ public final class AnnotatedTypes {
   }
 
   /**
+   * Returns the parameter types of {@code methodType}, the declared type of a method or
+   * constructor, that correspond to the arguments that the CFG passes in a call to it.
+   *
+   * <p>Usually, the result is the parameter types of {@code methodType}, because the CFG passes the
+   * trailing arguments of a call in variable-arity mode as a single array. For a signature
+   * polymorphic method (JLS 15.12.3), such as {@code MethodHandle.invokeExact}, each argument
+   * corresponds to its own parameter, and the result consists of {@code numArgs} copies of the
+   * component type of the declared varargs parameter.
+   *
+   * @param methodType the declared type of a method or constructor
+   * @param numArgs the number of arguments that the CFG passes in a call to the method or
+   *     constructor
+   * @return the parameter types of {@code methodType} that correspond to the arguments that the CFG
+   *     passes in a call to it
+   */
+  public static List<AnnotatedTypeMirror> parameterTypesForCfgArguments(
+      AnnotatedExecutableType methodType, int numArgs) {
+    List<AnnotatedTypeMirror> paramTypes = methodType.getParameterTypes();
+    if (ElementUtils.isSignaturePolymorphic(methodType.getElement())) {
+      AnnotatedTypeMirror componentType =
+          ((AnnotatedArrayType) paramTypes.get(0)).getComponentType();
+      return Collections.nCopies(numArgs, componentType);
+    }
+    return paramTypes;
+  }
+
+  /**
    * Returns the method parameters for the invoked method (or constructor), with the same number of
    * arguments as passed to the invocation tree.
    *

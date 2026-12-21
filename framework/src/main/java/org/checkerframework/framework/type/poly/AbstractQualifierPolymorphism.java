@@ -32,6 +32,7 @@ import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.javacutil.AnnotationMirrorMap;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
+import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TreeUtils.MemberReferenceKind;
 import org.checkerframework.javacutil.TypesUtils;
@@ -187,8 +188,13 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
     if (TreeUtils.isEnumSuperCall(tree)) {
       return;
     }
+    // Each argument of a call to a signature polymorphic method, such as
+    // `MethodHandle.invokeExact`, corresponds to the component type of the declared varargs
+    // parameter, but javac does not apply the method in variable-arity mode.
     List<AnnotatedTypeMirror> parameters =
-        AnnotatedTypes.adaptParameters(atypeFactory, type, tree.getArguments(), tree);
+        ElementUtils.isSignaturePolymorphic(type.getElement())
+            ? AnnotatedTypes.parameterTypesForCfgArguments(type, tree.getArguments().size())
+            : AnnotatedTypes.adaptParameters(atypeFactory, type, tree.getArguments(), tree);
     List<AnnotatedTypeMirror> arguments =
         CollectionsP.mapList(atypeFactory::getAnnotatedType, tree.getArguments());
 
@@ -222,8 +228,13 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
       return;
     }
 
+    // Each argument of a call to a signature polymorphic method, such as
+    // `MethodHandle.invokeExact`, corresponds to the component type of the declared varargs
+    // parameter, but javac does not apply the method in variable-arity mode.
     List<AnnotatedTypeMirror> parameters =
-        AnnotatedTypes.adaptParameters(atypeFactory, type, tree.getArguments(), tree);
+        ElementUtils.isSignaturePolymorphic(type.getElement())
+            ? AnnotatedTypes.parameterTypesForCfgArguments(type, tree.getArguments().size())
+            : AnnotatedTypes.adaptParameters(atypeFactory, type, tree.getArguments(), tree);
     List<AnnotatedTypeMirror> arguments =
         CollectionsP.mapList(atypeFactory::getAnnotatedType, tree.getArguments());
 

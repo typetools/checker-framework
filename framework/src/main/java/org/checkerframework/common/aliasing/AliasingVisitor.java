@@ -100,9 +100,12 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
         AnnotatedExecutableType annotatedType = atypeFactory.getAnnotatedType(methodElement);
         List<? extends ExpressionTree> args = tree.getArguments();
         // For a varargs call whose trailing arguments are passed individually, each of those
-        // arguments corresponds to the component type of the varargs parameter.
+        // arguments corresponds to the component type of the varargs parameter.  For a call to a
+        // signature polymorphic method, such as `MethodHandle.invokeExact`, the parameter types
+        // at the call are those of the arguments, which only `methodFromUse` gives.
         List<AnnotatedTypeMirror> paramTypes =
-            AnnotatedTypes.adaptParameters(atypeFactory, annotatedType, args, tree);
+            AnnotatedTypes.adaptParameters(
+                atypeFactory, atypeFactory.methodFromUse(tree).executableType(), args, tree);
         assert args.size() == paramTypes.size()
             : "Number of arguments in"
                 + " the method call "
