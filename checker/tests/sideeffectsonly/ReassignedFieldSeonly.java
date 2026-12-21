@@ -1677,10 +1677,10 @@ public class ReassignedFieldSeonly {
         this.next.value++;
       }
 
-      // Permission to modify `this` is not permission to modify `OuterBase.this`.
+      // A method may modify an enclosing instance through `this`, so permission to modify `this`
+      // is permission to modify `OuterBase.this`.
       @SideEffectsOnly("this")
       void assignOuterWithOnlyThisPermitted() {
-        // :: error: (purity.incorrect.sideeffectsonly)
         OuterBase.this.next = null;
       }
 
@@ -1689,13 +1689,11 @@ public class ReassignedFieldSeonly {
         this.next = null;
       }
 
-      // `OuterBase` is a `Base` too, so the checker conservatively treats the receiver of an
-      // unqualified `next` as possibly `OuterBase.this`, and it uses the receiver's declared type
-      // `Base`, which might be a `Right`.
+      // `InnerBase` inherits `next`, so the receiver of an unqualified `next` is an `InnerBase`
+      // (JLS 15.11.1), not `OuterBase.this`, and an `InnerBase` cannot be a `Right`.
       @SideEffectsOnly({"this", "#1"})
       void assignInheritedThenWriteThroughRight(Right right) {
         next = SHARED;
-        // :: error: (purity.incorrect.sideeffectsonly)
         right.next.value++;
       }
     }
