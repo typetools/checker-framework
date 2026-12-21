@@ -1036,7 +1036,7 @@ public abstract class JavaExpression {
       ExecutableElement method,
       ExpressionTree invocation,
       List<? extends ExpressionTree> argTrees,
-      Function<? super ExpressionTree, ? extends JavaExpression> converter) {
+      Function<ExpressionTree, ? extends JavaExpression> converter) {
     // A call that passes an array to the varargs parameter is not a varargs call.
     if (method.isVarArgs() && TreeUtils.isVarargsCall(invocation)) {
       List<JavaExpression> result = new ArrayList<>(method.getParameters().size());
