@@ -3547,8 +3547,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @return true if {@code predicate} holds for the erasure of some permitted subclass of {@code
    *     sealedElement}, or if the permitted subclasses are not known
    */
-  private boolean anyPermittedSubclass(
-      TypeElement sealedElement, Predicate<TypeMirror> predicate) {
+  private boolean anyPermittedSubclass(TypeElement sealedElement, Predicate<TypeMirror> predicate) {
     List<? extends TypeMirror> permittedSubclasses = sealedElement.getPermittedSubclasses();
     if (permittedSubclasses.isEmpty()) {
       return true;
@@ -3628,8 +3627,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       if (element == null || !visited.add(element)) {
         continue;
       }
-      if (!((DeclaredType) t).getTypeArguments().isEmpty()
-          && !containsTypeVariableOrWildcard(t)) {
+      if (!((DeclaredType) t).getTypeArguments().isEmpty() && !containsTypeVariableOrWildcard(t)) {
         result.put(element, t);
       }
       worklist.addAll(types.directSupertypes(t));

@@ -399,9 +399,11 @@ public class DesugaredCalls {
   }
 
   // `next()` of a `QuietAndLoggingBoth` resolves to `LoggingStringNext.next()`, whose return type
-  // is
-  // more specific than that of `QuietNext.next()`.  The method that runs overrides both, so it
-  // obeys `QuietNext.next()`'s contract and modifies nothing.
+  // is more specific than that of `QuietNext.next()`.  The check uses the contract of
+  // `LoggingStringNext.next()`, as for an explicit call `it.next()`.  The `@SideEffectFree`
+  // contract of `QuietNext.next()` does not suffice:  in `class Impl extends Base implements
+  // QuietAndLoggingBoth`, the method that runs might be a `Base.next()` that modifies state, and no
+  // override check relates `Base.next()` to `QuietNext.next()`.
   interface QuietNext {
     @SideEffectFree
     Object next();
@@ -416,6 +418,7 @@ public class DesugaredCalls {
 
   @SideEffectsOnly("this")
   void enhancedForOverQuietSiblingNext(Source<QuietAndLoggingBoth> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
     for (Object o : r) {}
   }
 
@@ -514,6 +517,61 @@ public class DesugaredCalls {
   @SideEffectsOnly("this")
   void tryWithResourcesOnMergedCloseable(MergedCloseable c) {
     try (MergedCloseable r = c) {}
+  }
+
+  // The method that runs overrides both `close()` methods, so it modifies only `this.f`, which the
+  // caller's annotation covers, even though it does not cover `this`.
+  abstract static class FieldCloseableBase implements AutoCloseable {
+    List<String> f;
+
+    @Override
+    @SideEffectsOnly("this.f")
+    public abstract void close();
+  }
+
+  interface ThisCloseable {
+    @SideEffectsOnly("this")
+    void close();
+  }
+
+  abstract static class MergedFieldCloseable extends FieldCloseableBase implements ThisCloseable {}
+
+  @SideEffectsOnly("#1.f")
+  void tryWithResourcesOnMergedFieldCloseable(MergedFieldCloseable c) {
+    try (c) {}
+  }
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnMergedFieldCloseableNotPermitted(MergedFieldCloseable c) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
+  }
+
+  // A static getter's receiver and arguments are unmodifiable, but the object that it returns
+  // might be mutable.  So, the contract of `GetterCloseableBase.close()` is not covered by the
+  // caller's annotation, and the contract of `LogCloseable.close()` is checked too.
+  @Pure
+  static List<String> getLog() {
+    return log;
+  }
+
+  abstract static class GetterCloseableBase implements AutoCloseable {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.getLog()")
+    public abstract void close();
+  }
+
+  interface LogCloseable {
+    @SideEffectsOnly("DesugaredCalls.log")
+    void close();
+  }
+
+  abstract static class MergedGetterCloseable extends GetterCloseableBase implements LogCloseable {}
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnMergedGetterCloseable(MergedGetterCloseable c) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
   }
 
   @SideEffectsOnly("this")
