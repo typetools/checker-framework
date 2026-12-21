@@ -100,10 +100,11 @@ New method `TreeUtils.withoutParensOrReferenceCasts()` removes enclosing
 parentheses and casts between reference types, but not casts that involve a
 primitive type.
 
-New method `TypeArgumentInference.getPartialResultCount()` returns the number of
-partial results that type argument inference has returned.
-`AnnotatedTypeFactory` does not cache a type that it computes from a partial
-result.
+New methods `TypeArgumentInference.getPartialResultCount()` and
+`TypeArgumentInference.runningInferenceReturnedPartialResultSince()` let a
+client determine whether a type was computed from a partial result of a type
+argument inference that is still running.  `AnnotatedTypeFactory` does not
+cache such a type.
 
 ### Closed issues
 

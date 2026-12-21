@@ -70,6 +70,7 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
         // initializer:  its target type is the component type of the array creation, whose type
         // depends on the types of the initializers.
         partialResultCount++;
+        i.latestPartialResult = partialResultCount;
         List<Variable> instantiated = new ArrayList<>();
         Theta m = i.context.maps.get(expressionTree);
         if (m == null) {
@@ -181,6 +182,16 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
   @Override
   public long getPartialResultCount() {
     return partialResultCount;
+  }
+
+  @Override
+  public boolean runningInferenceReturnedPartialResultSince(long partialResultCount) {
+    for (InvocationTypeInference inference : java8InferenceStack) {
+      if (inference.latestPartialResult > partialResultCount) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @Override

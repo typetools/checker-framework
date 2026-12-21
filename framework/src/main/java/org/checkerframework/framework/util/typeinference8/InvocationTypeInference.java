@@ -127,6 +127,14 @@ public class InvocationTypeInference {
   protected final Tree inferenceExpression;
 
   /**
+   * The number, such as 3 for the third, of the latest partial result that {@link
+   * DefaultTypeArgumentInference#inferTypeArgs} returned because this inference was running, or 0
+   * if it has returned none. {@link DefaultTypeArgumentInference#inferTypeArgs} numbers its partial
+   * results 1, 2, 3, and so on.
+   */
+  /*package-private*/ long latestPartialResult = 0;
+
+  /**
    * Creates an inference problem.
    *
    * @param factory the annotated type factory to use

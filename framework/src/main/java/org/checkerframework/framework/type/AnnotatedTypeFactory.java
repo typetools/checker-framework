@@ -2016,9 +2016,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         && !(tree instanceof NewClassTree)
         && !(tree instanceof NewArrayTree)
         && !(tree instanceof ConditionalExpressionTree)
-        // Don't cache a type that is computed from a partial result of type argument inference,
-        // because the type lacks type arguments that the inference has not determined yet.
-        && typeArgumentInference.getPartialResultCount() == partialResultCount) {
+        // Don't cache a type that is computed from a partial result of a type argument inference
+        // that is still running, because the type lacks type arguments that the inference has not
+        // determined yet.
+        && !typeArgumentInference.runningInferenceReturnedPartialResultSince(partialResultCount)) {
       fromExpressionTreeCache.put(tree, result.deepCopy());
     }
     if (debugGat) {

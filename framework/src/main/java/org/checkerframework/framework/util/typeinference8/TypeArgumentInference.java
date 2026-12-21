@@ -66,14 +66,30 @@ public interface TypeArgumentInference {
    * partial result lacks some type arguments: {@link #inferTypeArgs} returns one when an inference
    * that is still running needs the type of an invocation that it has not finished inferring, as
    * when the target type of {@code list.toArray(new I[0])} is the component type of the array
-   * creation {@code new I[][] {list.toArray(new I[0])}}, whose type depends on its initializers. A
-   * type computed from a partial result is incorrect after the inference finishes, so a client that
-   * caches types can compare this number before and after computing a type, and not cache the type
-   * if the number changed.
+   * creation {@code new I[][] {list.toArray(new I[0])}}, whose type depends on its initializers.
    *
    * @return the number of partial results that {@link #inferTypeArgs} has returned so far
+   * @see #runningInferenceReturnedPartialResultSince
    */
   default long getPartialResultCount() {
     return 0;
+  }
+
+  /**
+   * Returns true if {@link #inferTypeArgs} returned a partial result for an inference that is still
+   * running, after {@link #inferTypeArgs} had returned {@code partialResultCount} partial results.
+   * A type computed from such a result is incorrect after the inference finishes. Once the
+   * inference finishes, a type that is computed from its complete result is correct.
+   *
+   * <p>A client that caches types can call {@link #getPartialResultCount} before computing a type
+   * and pass the result to this method after computing the type, and cache the type only if this
+   * method returns false.
+   *
+   * @param partialResultCount a value that {@link #getPartialResultCount} returned
+   * @return true if {@link #inferTypeArgs} returned a partial result for an inference that is still
+   *     running, after it had returned {@code partialResultCount} partial results
+   */
+  default boolean runningInferenceReturnedPartialResultSince(long partialResultCount) {
+    return false;
   }
 }
