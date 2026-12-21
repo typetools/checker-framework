@@ -170,11 +170,60 @@ public class CovariantCast {
     void set(T value);
   }
 
-  // No invariant position determines T, which the lower bound of the wildcard mentions, so the
-  // checker conservatively reports the cast.
-  void undeterminedNestedLowerBound(View<List<? super @Tainted String>> v) {
-    // :: warning: [cast.unsafe]
+  // The type argument of List is invariant, so a NestedSuperOnly<T> that is a
+  // View<List<? super @Tainted String>> has a T that is a supertype of @Tainted String.  @Tainted
+  // String has no proper supertype, so T is @Tainted String.
+  void lowerBoundDeterminedNestedLowerBound(View<List<? super @Tainted String>> v) {
     NestedSuperOnly<@Tainted String> n = (NestedSuperOnly<@Tainted String>) v;
+  }
+
+  // The value of `v` can be a `NestedSuperOnly<@Tainted String>`.
+  void unsafeNestedLowerBoundWithProperSupertype(View<List<? super @Untainted String>> v) {
+    // :: warning: [cast.unsafe]
+    NestedSuperOnly<@Untainted String> n = (NestedSuperOnly<@Untainted String>) v;
+  }
+
+  // The value of `v` is a `NestedSuperOnly<@Tainted String>`.
+  void unsafeNestedLowerBoundDiffers(View<List<? super @Tainted String>> v) {
+    // :: warning: [cast.unsafe]
+    NestedSuperOnly<@Untainted String> n = (NestedSuperOnly<@Untainted String>) v;
+  }
+
+  interface AnnotatedNestedSuperOnly<T> extends View<List<? super @Tainted T>> {
+    void set(T value);
+  }
+
+  // The declaration fixes the lower bound to be @Tainted, whatever T is, so the value of `v` can
+  // be an `AnnotatedNestedSuperOnly<@Untainted String>`.
+  void annotatedNestedLowerBound(View<List<? super @Tainted String>> v) {
+    // :: warning: [cast.unsafe]
+    AnnotatedNestedSuperOnly<@Tainted String> n = (AnnotatedNestedSuperOnly<@Tainted String>) v;
+  }
+
+  @Covariant(0)
+  interface CovList<E> {}
+
+  interface CovNestedSuperOnly<T> extends View<CovList<? super T>> {
+    void set(T value);
+  }
+
+  // The type argument of CovList is covariant, so the subtype check does not compare the lower
+  // bound of the wildcard, and the value of `v` can be a `CovNestedSuperOnly<@Untainted String>`.
+  void covariantNestedLowerBound(View<CovList<? super @Tainted String>> v) {
+    // :: warning: [cast.unsafe]
+    CovNestedSuperOnly<@Tainted String> n = (CovNestedSuperOnly<@Tainted String>) v;
+  }
+
+  // The invariant type argument of the expression bound ViewB<@Tainted String> determines T.
+  <X extends ViewB<@Tainted String> & View<@Tainted String>> void sameClassExpressionBound(X x) {
+    ViewB<@Tainted String> b = (ViewB<@Tainted String>) x;
+  }
+
+  // The expression bound ViewB<@Tainted String> is not a ViewB<@Untainted String>.
+  <X extends ViewB<@Tainted String> & View<@Tainted String>> void unsafeSameClassExpressionBound(
+      X x) {
+    // :: warning: [cast.unsafe]
+    ViewB<@Untainted String> b = (ViewB<@Untainted String>) x;
   }
 
   // A cast from T[] to T[] is checked.
@@ -296,5 +345,24 @@ public class CovariantCast {
   void invariantEnclosingType(InvOuter<@Untainted String>.Parent p) {
     // :: warning: [cast.unsafe]
     InvOuter<@Tainted String>.Child c = (InvOuter<@Tainted String>.Child) p;
+  }
+
+  @Covariant({0, 1})
+  static final class Pair<A, B> {}
+
+  // Each type variable is exactly its bound, so the cast is safe.  The bound of each type variable
+  // mentions the previous type variable twice.  The Checker Framework represents the bound of X6
+  // as a tree that contains 2^6 copies of X0, so a much longer chain of type variables makes the
+  // Checker Framework run out of memory, even without -AcheckCastElementType.
+  <
+          X0 extends @Untainted String,
+          X1 extends @Untainted Pair<X0, X0>,
+          X2 extends @Untainted Pair<X1, X1>,
+          X3 extends @Untainted Pair<X2, X2>,
+          X4 extends @Untainted Pair<X3, X3>,
+          X5 extends @Untainted Pair<X4, X4>,
+          X6 extends @Untainted Pair<X5, X5>>
+      void repeatedFinalBounds(View<X6> v) {
+    ViewB<X6> b = (ViewB<X6>) v;
   }
 }
