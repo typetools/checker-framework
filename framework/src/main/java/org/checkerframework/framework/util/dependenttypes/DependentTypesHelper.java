@@ -2831,7 +2831,7 @@ public class DependentTypesHelper {
       @Override
       public Void visitVariable(VariableTree variableTree, Void p) {
         if (variableTree.getName().contentEquals(name)
-            && !element.equals(TreeUtils.elementFromDeclaration(variableTree))) {
+            && !Objects.equals(element, TreeUtils.elementFromDeclaration(variableTree))) {
           found[0] = true;
         }
         return super.visitVariable(variableTree, p);
