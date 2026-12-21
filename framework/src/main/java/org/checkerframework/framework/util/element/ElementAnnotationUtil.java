@@ -309,8 +309,10 @@ public class ElementAnnotationUtil {
       return type;
     }
     AnnotatedDeclaredType result = declaredType;
-    while (result.getEnclosingType() != null) {
-      result = result.getEnclosingType();
+    for (AnnotatedDeclaredType enclosing = result.getEnclosingType();
+        enclosing != null;
+        enclosing = enclosing.getEnclosingType()) {
+      result = enclosing;
     }
     return result;
   }
