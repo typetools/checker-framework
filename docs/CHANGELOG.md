@@ -103,6 +103,10 @@ differ from the qualifier that the adaptation method returns, and from the
 result of limiting the qualifier that the comparison of the unlimited
 qualifiers would choose.
 
+New method `TypeHierarchy.hasInvariantArrayComponents()` returns true if one
+array type is a subtype of another only if their component types have the same
+qualifiers, as with `-AinvariantArrays`.
+
 New methods in `JavaExpression`:
 
 * `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
