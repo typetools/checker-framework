@@ -1,0 +1,15 @@
+package ajavatest;
+
+public class AjavaReturnType {
+  @org.checkerframework.framework.testchecker.util.Odd String toOdd(String s) {
+    return s;
+  }
+
+  Object anon() {
+    return new Object() {
+      @org.checkerframework.framework.testchecker.util.Odd String anonToOdd(String s) {
+        return s;
+      }
+    };
+  }
+}
