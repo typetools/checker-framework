@@ -461,11 +461,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       localAssignments.scan(tree, null);
     }
     this.capturedValues = localAssignments.capturedValues;
-    @Nullable TypeElement constructorClass =
+    TypeElement constructorClass =
         constructorBeingChecked == null
             ? null
             : ElementUtils.enclosingTypeElement(constructorBeingChecked);
-    @Nullable TypeElement constructorSuperclass =
+    TypeElement constructorSuperclass =
         constructorClass == null ? null : ElementUtils.getSuperClass(constructorClass);
     this.isConstructorOfUnescapedObject =
         constructorSuperclass != null
@@ -8073,7 +8073,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // The constructor of a local or anonymous class runs here, not where the class is declared,
       // so a `catch` clause that encloses this expression might catch a value that it throws.  An
       // anonymous class body is scanned by `super.visitNewClass`, which records its values.
-      @Nullable TypeElement createdClass =
+      TypeElement createdClass =
           node.getClassBody() == null
               ? classElt
               : TreeUtils.elementFromDeclaration(node.getClassBody());
@@ -8139,7 +8139,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           }
         }
       }
-      @Nullable TypeElement superclass = ElementUtils.getSuperClass(classElt);
+      TypeElement superclass = ElementUtils.getSuperClass(classElt);
       if (superclass != null) {
         List<ThrownAlternative> superThrows = creationThrows.get(superclass);
         if (superThrows != null) {
