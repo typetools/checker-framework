@@ -247,9 +247,11 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       }
       AnnotatedDeclaredType projectedEnclosing = projectedDeclared.getEnclosingType();
       AnnotatedDeclaredType javacEnclosing = javacDeclared.getEnclosingType();
-      if ((projectedEnclosing == null) != (javacEnclosing == null)
-          || (projectedEnclosing != null
-              && !copyQualifiers(projectedEnclosing, javacEnclosing, f))) {
+      if (projectedEnclosing == null || javacEnclosing == null) {
+        if ((projectedEnclosing == null) != (javacEnclosing == null)) {
+          return false;
+        }
+      } else if (!copyQualifiers(projectedEnclosing, javacEnclosing, f)) {
         return false;
       }
       for (int i = 0; i < projectedArgs.size(); i++) {
