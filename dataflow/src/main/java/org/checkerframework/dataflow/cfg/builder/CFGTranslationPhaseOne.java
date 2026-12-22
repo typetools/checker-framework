@@ -4572,9 +4572,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // NullPointerException if the qualifying expression is null (JLS 15.9.4).  It throws that
       // exception before it evaluates the arguments, so the edge for it leaves a marker node that
       // precedes the arguments:  a handler that the edge reaches does not see the effects of the
-      // arguments, such as the assignment to `x`.  The marker node has no tree, because its value
-      // is
-      // not the value of the class instance creation, which is never null.
+      // arguments, such as the assignment to `x`.  The marker node has no tree, because it does not
+      // represent the value of the class instance creation, which is never null.
       if (mayBeNull(enclosingExprNode)) {
         extendWithNodeWithException(
             new MarkerNode(
