@@ -97,6 +97,7 @@ import org.checkerframework.framework.qual.TypeUseLocation;
 import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedUnionType;
 import org.checkerframework.framework.type.poly.DefaultQualifierPolymorphism;
 import org.checkerframework.framework.type.poly.QualifierPolymorphism;
 import org.checkerframework.framework.type.treeannotator.ListTreeAnnotator;
@@ -2591,6 +2592,12 @@ public abstract class GenericAnnotatedTypeFactory<
         for (AnnotatedTypeMirror typeArg : declaredType.getTypeArguments()) {
           defaultQualifierForUseTypeAnnotator.visit(typeArg);
           defaultForTypeAnnotator.visit(typeArg);
+        }
+      } else if (type.getKind() == TypeKind.UNION) {
+        // The type of a multi-catch exception parameter.  As for a parameter whose type is a single
+        // declared type, don't apply the default to the primary location of any alternative.
+        for (AnnotatedDeclaredType alternative : ((AnnotatedUnionType) type).getAlternatives()) {
+          addAnnotationsFromDefaultForType(element, alternative);
         }
       } else if (type.getKind().isPrimitive()) {
         // Don't apply the default for local variables with primitive types. (The primary

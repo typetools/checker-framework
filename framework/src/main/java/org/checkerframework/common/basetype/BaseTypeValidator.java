@@ -28,6 +28,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclared
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersectionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedPrimitiveType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedUnionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.AnnotatedTypeParameterBounds;
 import org.checkerframework.framework.type.QualifierHierarchy;
@@ -286,6 +287,19 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    */
   protected void reportInvalidAnnotationsOnUse(AnnotatedTypeMirror type, Tree p) {
     reportValidityResultOnUnannotatedType("annotations.on.use", type, p);
+  }
+
+  @Override
+  public Void visitUnion(AnnotatedUnionType type, Tree tree) {
+    // Each alternative of a union type is a top-level type.  For example, the alternatives of a
+    // multi-catch exception parameter are not checked, just as the type of any other local variable
+    // is not checked.
+    for (AnnotatedDeclaredType alternative : type.getAlternatives()) {
+      checkTopLevelDeclaredOrPrimitiveType =
+          shouldCheckTopLevelDeclaredOrPrimitiveType(alternative, tree);
+      scan(alternative, tree);
+    }
+    return null;
   }
 
   @Override
