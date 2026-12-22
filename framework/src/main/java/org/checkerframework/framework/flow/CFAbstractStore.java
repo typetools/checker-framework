@@ -1278,9 +1278,24 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *     that {@code written} accesses, or contains a method call
    */
   private boolean indexInReceiverReadsField(FieldAccess fieldAccess, FieldAccess written) {
+    return indexReadsField(fieldAccess.getReceiver(), written);
+  }
+
+  /**
+   * Returns true if an array index within {@code expr} contains an access of the field that {@code
+   * written} accesses, through a receiver that might be an alias of the receiver of {@code written}
+   * (see {@link #canAlias}), or a method call (which might read the field). Assigning {@code
+   * written} might change the value of such an index. For example, {@code arr[idx()]} denotes a
+   * different element after the assignment if {@code idx()} reads the field.
+   *
+   * @param expr a Java expression
+   * @param written the target of a field assignment
+   * @return true if an array index within {@code expr} accesses the field that {@code written}
+   *     accesses, or contains a method call
+   */
+  private boolean indexReadsField(JavaExpression expr, FieldAccess written) {
     VariableElement field = written.getField();
     JavaExpression writtenReceiver = written.getReceiver();
-    JavaExpression receiver = fieldAccess.getReceiver();
     boolean[] found = {false};
     JavaExpressionScanner<Boolean> scanner =
         new JavaExpressionScanner<Boolean>() {
@@ -1311,7 +1326,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
             return super.visitMethodCall(methodCallExpr, inIndex);
           }
         };
-    scanner.scan(receiver, false);
+    scanner.scan(expr, false);
     return found[0];
   }
 
@@ -1375,7 +1390,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *                 elements whose reference is a method call.
    *   <li value="4">Remove any abstract values for an array access <em>b[i]</em> where {@code
    *                 fieldAccess} might alias any expression in the receiver <em>a</em> or index
-   *                 <em>i</em>.
+   *                 <em>i</em>, or where an array index might read the field <em>f</em>, as {@code
+   *                 arr[idx()]} does if {@code idx()} reads <em>f</em>.
    * </ol>
    *
    * @param fieldAccess the field access that is assigned
@@ -1415,7 +1431,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     while (arrayValuesIterator.hasNext()) {
       Map.Entry<ArrayAccess, V> entry = arrayValuesIterator.next();
       ArrayAccess otherArrayAccess = entry.getKey();
-      if (otherArrayAccess.containsModifiableAliasOf(this, fieldAccess)) {
+      if (otherArrayAccess.containsModifiableAliasOf(this, fieldAccess)
+          // The assignment might change an index, and so which element `otherArrayAccess`
+          // denotes, as for `arr[idx()]` if `idx()` reads the assigned field.
+          || indexReadsField(otherArrayAccess, fieldAccess)) {
         // remove information completely
         arrayValuesIterator.remove();
       }
