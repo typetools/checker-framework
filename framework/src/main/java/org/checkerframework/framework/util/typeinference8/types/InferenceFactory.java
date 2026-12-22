@@ -348,7 +348,7 @@ public class InferenceFactory {
     if (arrayContext == null) {
       return null;
     }
-    @Nullable AnnotatedTypeMirror contextType;
+    AnnotatedTypeMirror contextType;
     switch (arrayContext.getKind()) {
       case ASSIGNMENT -> {
         ExpressionTree variable = ((AssignmentTree) arrayContext).getVariable();
