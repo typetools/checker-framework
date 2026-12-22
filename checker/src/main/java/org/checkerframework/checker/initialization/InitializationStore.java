@@ -10,6 +10,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.VariableElement;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
+import org.checkerframework.dataflow.cfg.node.ObjectCreationNode;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizer;
 import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
@@ -113,6 +114,18 @@ public class InitializationStore<V extends CFAbstractValue<V>, S extends Initial
     super.updateForMethodCall(n, val);
 
     // Add invariant annotation again.
+    fieldValues.putAll(invariantFields);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>Additionally, the {@link InitializationStore} keeps all field values for fields that have
+   * the 'invariant' annotation.
+   */
+  @Override
+  public void updateForObjectCreation(ObjectCreationNode n) {
+    super.updateForObjectCreation(n);
     fieldValues.putAll(invariantFields);
   }
 
