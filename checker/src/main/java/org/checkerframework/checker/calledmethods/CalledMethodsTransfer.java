@@ -2,8 +2,6 @@ package org.checkerframework.checker.calledmethods;
 
 import com.sun.source.tree.Tree;
 import java.util.Arrays;
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import javax.annotation.processing.ProcessingEnvironment;
@@ -21,14 +19,12 @@ import org.checkerframework.common.accumulation.AccumulationValue;
 import org.checkerframework.dataflow.analysis.ConditionalTransferResult;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
-import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.framework.flow.CFAbstractStore;
-import org.checkerframework.framework.flow.CFAbstractValue;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.util.StringToJavaExpression;
@@ -109,24 +105,14 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
   public TransferResult<AccumulationValue, AccumulationStore> visitMethodInvocation(
       MethodInvocationNode node, TransferInput<AccumulationValue, AccumulationStore> input) {
 
-    // The call to `super.visitMethodInvocation()` modifies the input store in-place, adding the
-    // invoked method's postconditions, which hold only on normal return.  So if we end up needing
-    // to create the exceptional stores, then we'll need this copy taken beforehand.
-    AccumulationStore inputStore = input.getRegularStore().copy();
-
     TransferResult<AccumulationValue, AccumulationStore> superResult =
         super.visitMethodInvocation(node, input);
 
-    // Ensure that the result has a store for each possible exception.  This affects the behavior of
-    // accumulate(), which will accumulate values into the result's exceptional stores as well.
+    // The result has a store for each possible exception.  accumulate() accumulates values into
+    // those stores as well.
     Map<TypeMirror, AccumulationStore> exceptionalStores = superResult.getExceptionalStores();
-    if (exceptionalStores == null) {
-      // The invoked method might have side effects before it throws an exception.  The method call
-      // has no value on the exceptional paths.
-      inputStore.updateForMethodCall(node, null);
-      exceptionalStores = makeExceptionalStores(node, inputStore);
-      superResult = superResult.withExceptionalStores(exceptionalStores);
-    }
+    assert exceptionalStores != null
+        : "@AssumeAssertion(nullness): CFAbstractTransfer.visitMethodInvocation supplies them";
 
     ExecutableElement method = TreeUtils.elementFromUse(node.getTree());
     handleEnsuresCalledMethodsVarargs(node, method, superResult);
@@ -189,30 +175,6 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
     for (AccumulationStore exceptionalStore : exceptionalStores.values()) {
       updateValueAndInsertIntoStore(exceptionalStore, target, methodNames);
     }
-  }
-
-  /**
-   * Create a set of stores for the exceptional paths out of the block containing {@code node}. This
-   * allows propagation, along those paths, of the fact that the method being invoked in {@code
-   * node} was definitely called.
-   *
-   * @param <V> the type of abstract values
-   * @param <S> the type of store
-   * @param node a method invocation
-   * @param inputStore the regular store of the transfer input associated with the method invocation
-   * @return a map from types to stores. The keys are the same keys used by {@link
-   *     ExceptionBlock#getExceptionalSuccessors()}. The values are copies of {@code inputStore}.
-   */
-  public static <V extends CFAbstractValue<V>, S extends CFAbstractStore<V, S>>
-      Map<TypeMirror, S> makeExceptionalStores(MethodInvocationNode node, S inputStore) {
-    if (!(node.getBlock() instanceof ExceptionBlock block)) {
-      // This can happen in some weird (buggy?) cases:
-      // see https://github.com/typetools/checker-framework/issues/3585
-      return Collections.emptyMap();
-    }
-    Map<TypeMirror, S> result = new LinkedHashMap<>();
-    block.getExceptionalSuccessors().forEach((tm, b) -> result.put(tm, inputStore.copy()));
-    return result;
   }
 
   /**

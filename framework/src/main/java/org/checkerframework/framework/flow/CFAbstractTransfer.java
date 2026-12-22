@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -43,6 +44,7 @@ import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.UnderlyingAST;
 import org.checkerframework.dataflow.cfg.UnderlyingAST.CFGLambda;
 import org.checkerframework.dataflow.cfg.UnderlyingAST.CFGMethod;
+import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.node.AbstractNodeVisitor;
 import org.checkerframework.dataflow.cfg.node.AnyPatternNode;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
@@ -790,10 +792,14 @@ public abstract class CFAbstractTransfer<
       S thenStore = in.getThenStore();
       S elseStore = in.getElseStore();
       return new ConditionalTransferResult<>(
-          finishValue(value, thenStore, elseStore), thenStore, elseStore);
+          finishValue(value, thenStore, elseStore),
+          thenStore,
+          elseStore,
+          in.getExceptionalStores());
     } else {
       S store = in.getRegularStore();
-      return new RegularTransferResult<>(finishValue(value, store), store);
+      return new RegularTransferResult<>(
+          finishValue(value, store), store, in.getExceptionalStores());
     }
   }
 
@@ -1410,6 +1416,16 @@ public abstract class CFAbstractTransfer<
     V storeValue = store.getValue(n);
     V resValue = moreSpecificValue(factoryValue, storeValue);
 
+    // Create the exceptional stores before `store` is updated with facts that hold only if the
+    // method returns normally, such as its postconditions and the value of the method call.
+    S exceptionalStore = store.copy();
+    if (!analysis.atypeFactory.isSideEffectFree(method)) {
+      // The method might have side effects before it throws an exception.  The method call has no
+      // value on the exceptional paths.
+      exceptionalStore.updateForMethodCall(n, null);
+    }
+    Map<TypeMirror, S> exceptionalStores = makeExceptionalStores(n, exceptionalStore);
+
     store.updateForMethodCall(n, resValue);
 
     // add new information based on postcondition
@@ -1422,7 +1438,28 @@ public abstract class CFAbstractTransfer<
     processConditionalPostconditions(n, method, invocationTree, thenStore, elseStore);
 
     return new ConditionalTransferResult<>(
-        finishValue(resValue, thenStore, elseStore), thenStore, elseStore);
+        finishValue(resValue, thenStore, elseStore), thenStore, elseStore, exceptionalStores);
+  }
+
+  /**
+   * Returns a store for each exceptional path out of the block that contains {@code node}.
+   *
+   * @param node a method invocation
+   * @param store the store that holds if {@code node} throws an exception
+   * @return a map from each exception type that {@code node} might throw to a copy of {@code
+   *     store}. The keys are those of {@link ExceptionBlock#getExceptionalSuccessors()}.
+   */
+  private Map<TypeMirror, S> makeExceptionalStores(MethodInvocationNode node, S store) {
+    if (!(node.getBlock() instanceof ExceptionBlock block)) {
+      // This can happen in some weird (buggy?) cases:
+      // see https://github.com/typetools/checker-framework/issues/3585
+      return Collections.emptyMap();
+    }
+    Map<TypeMirror, S> result = new LinkedHashMap<>();
+    for (TypeMirror exceptionType : block.getExceptionalSuccessors().keySet()) {
+      result.put(exceptionType, store.copy());
+    }
+    return result;
   }
 
   @Override
