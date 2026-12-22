@@ -166,6 +166,7 @@ public class AliasingTransfer extends CFTransfer {
 
     if (!parentIsStatement) {
 
+      @SuppressWarnings("nullness:argument") // an invocation node has a tree
       ExecutableElement methodElement = TreeUtils.elementFromUse(n.getTree());
       List<Node> args = n.getArguments();
       AnnotatedExecutableType annotatedType = factory.getAnnotatedType(methodElement);

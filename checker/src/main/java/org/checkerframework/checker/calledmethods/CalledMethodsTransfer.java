@@ -256,6 +256,7 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
     AccumulationStore thenStore = result.getThenStore();
     AccumulationStore elseStore = result.getElseStore();
     for (Node arg : varargsArguments) {
+      @SuppressWarnings("nullness:argument") // an argument node has a tree
       AnnotatedTypeMirror currentType = atypeFactory.getAnnotatedType(arg.getTree());
       AnnotationMirror newType = getUpdatedCalledMethodsType(currentType, ensuredMethodNames);
       if (newType == null) {

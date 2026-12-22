@@ -457,6 +457,7 @@ public class NullnessTransfer
     // warning for the method invocation, but not for subsequent uses of the argument.  See test
     // case FlowNullness.java.
     AnnotatedExecutableType methodType = nullnessTypeFactory.getAnnotatedType(method);
+    @SuppressWarnings("nullness:dereference.of.nullable") // an invocation node has a tree
     List<? extends ExpressionTree> methodArgs = tree.getArguments();
     List<AnnotatedTypeMirror> methodParams =
         AnnotatedTypes.parameterTypesForCfgArguments(methodType, n.getArguments().size());
