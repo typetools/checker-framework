@@ -29,6 +29,10 @@ reporting, it must call the three-argument
 two-argument method calls the three-argument one, so calling it from an
 override of the three-argument method recurses infinitely.
 
+A default that a type system registers for an element through
+`QualifierDefaults.addElementDefault()` takes precedence over a
+`@DefaultQualifier` annotation on that same element.
+
 New method `TreeUtils.isVariableTypeInferred()` returns true if a
 variable's type is not written in source code.  On JDK 22 and later,
 `AnnotatedTypeMirror.getExplicitAnnotations()` can return annotations that are
@@ -73,6 +77,10 @@ New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 unboxing conversion.  A type system that adapts qualifiers at boxing or
 unboxing should override those methods rather than `getBoxedType()` and
 `getUnboxedType()`.
+
+New method `TypeHierarchy.hasInvariantArrayComponents()` returns true if one
+array type is a subtype of another only if their component types have the same
+qualifiers, as with `-AinvariantArrays`.
 
 New methods in `JavaExpression`:
 
