@@ -135,6 +135,12 @@ takes an additional first argument, the member reference.
 
 Removed `AnnotatedTypes.expandVarargsParametersFromTypes()`.
 
+`ControlFlowGraph.getAllBlocks()` and `ControlFlowGraph.getAllNodes()` take a
+predicate over a node and an exception type, rather than over only an exception
+type.  New overridable method
+`GenericAnnotatedTypeFactory.isIgnoredExceptionalEdge()` returns true if the type
+factory ignores an exceptional edge.
+
 Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
 `isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
 applies the referenced method in variable-arity mode.
