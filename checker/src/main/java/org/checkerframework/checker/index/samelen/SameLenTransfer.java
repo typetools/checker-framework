@@ -104,10 +104,12 @@ public class SameLenTransfer extends CFTransfer {
           JavaExpression targetRec = JavaExpression.fromNode(recNode);
           JavaExpression otherRec = JavaExpression.fromNode(lengthNodeReceiver);
 
+          // If the sequence's type is a type variable, it might have no primary annotation, so use
+          // the effective one.
           AnnotationMirror lengthNodeAnnotation =
               atypeFactory
                   .getAnnotatedType(lengthNodeReceiver.getTree())
-                  .getPrimaryAnnotationInHierarchy(UNKNOWN);
+                  .getAnnotationInHierarchy(UNKNOWN);
 
           AnnotationMirror combinedSameLen =
               atypeFactory.createCombinedSameLen(
