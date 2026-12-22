@@ -208,4 +208,32 @@ public class ConstructorSideEffects {
       n.next.toString();
     }
   }
+
+  @Nullable Object outerField;
+
+  class ModifiesOuter {
+    @SideEffectsOnly("ConstructorSideEffects.this")
+    ModifiesOuter() {
+      outerField = null;
+    }
+  }
+
+  class InnerModifiesOnlyItself {
+    int f;
+
+    @SideEffectsOnly("InnerModifiesOnlyItself.this")
+    InnerModifiesOnlyItself() {
+      f = 1;
+    }
+  }
+
+  void sideEffectsOnlyOuterThis() {
+    if (outerField != null) {
+      new InnerModifiesOnlyItself();
+      outerField.toString();
+      new ModifiesOuter();
+      // :: error: (dereference.of.nullable)
+      outerField.toString();
+    }
+  }
 }

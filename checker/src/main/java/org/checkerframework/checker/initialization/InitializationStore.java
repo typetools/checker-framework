@@ -106,11 +106,7 @@ public class InitializationStore<V extends CFAbstractValue<V>, S extends Initial
    */
   @Override
   public void updateForMethodCall(MethodInvocationNode n, @Nullable V val) {
-    // Remove invariant annotated fields to avoid performance issue reported in #1438.
-    for (FieldAccess invariantField : invariantFields.keySet()) {
-      fieldValues.remove(invariantField);
-    }
-
+    removeInvariantFields();
     super.updateForMethodCall(n, val);
 
     // Add invariant annotation again.
@@ -125,8 +121,20 @@ public class InitializationStore<V extends CFAbstractValue<V>, S extends Initial
    */
   @Override
   public void updateForObjectCreation(ObjectCreationNode n) {
+    removeInvariantFields();
     super.updateForObjectCreation(n);
+    // Add invariant annotation again.
     fieldValues.putAll(invariantFields);
+  }
+
+  /**
+   * Removes the invariant fields from {@link #fieldValues}. Doing so before processing a side
+   * effect avoids the performance issue reported in #1438. The caller must add the fields again.
+   */
+  private void removeInvariantFields() {
+    for (FieldAccess invariantField : invariantFields.keySet()) {
+      fieldValues.remove(invariantField);
+    }
   }
 
   /** A copy constructor. */

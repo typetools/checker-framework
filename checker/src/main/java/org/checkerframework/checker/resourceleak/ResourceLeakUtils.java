@@ -6,6 +6,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
+import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.Types;
 import org.checkerframework.checker.mustcall.MustCallAnnotatedTypeFactory;
 import org.checkerframework.checker.mustcall.MustCallChecker;
 import org.checkerframework.checker.mustcall.MustCallNoCreatesMustCallForChecker;
@@ -16,12 +19,14 @@ import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.ObjectCreationNode;
 import org.checkerframework.dataflow.expression.FieldAccess;
+import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAbstractValue;
 import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeSystemError;
+import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * Collection of static utility functions related to the various (sub-) checkers within the
@@ -117,12 +122,12 @@ public final class ResourceLeakUtils {
    * Returns the result of {@code transferFunction}, after adding to it the information that its
    * input contains about each {@link Owning} field but that {@code transferFunction} discarded.
    *
-   * <p>A constructor call does not invalidate that information, even if the constructor has side
-   * effects. The Resource Leak Checker permits code to assign a non-final owning field of an object
-   * that is not under construction only if the enclosing method is annotated as {@link
-   * CreatesMustCallFor}, which cannot be written on a constructor.
+   * <p>Usually, a constructor call does not invalidate that information, even if the constructor
+   * has side effects. The Resource Leak Checker generally permits code to assign a non-final owning
+   * field of an object that is not under construction only if the enclosing method is annotated as
+   * {@link CreatesMustCallFor}, which cannot be written on a constructor.
    *
-   * <p>There are two exceptions, for which this method does not add information:
+   * <p>There are exceptions, for which this method does not add information:
    *
    * <ul>
    *   <li>The receiver of the field access might evaluate to a different object after the
@@ -130,7 +135,15 @@ public final class ResourceLeakUtils {
    *   <li>The object creation creates an anonymous class that has an instance initializer. The
    *       {@code @CreatesMustCallFor} annotation of the enclosing method permits the instance
    *       initializer to assign an owning field.
+   *   <li>The receiver of the field access might be an argument that the constructor takes
+   *       ownership of. A constructor can assign an owning field of its {@code @Owning} parameter.
+   *   <li>The field is static, and the {@code -ApermitStaticOwning} command-line option is
+   *       supplied. That option permits any code to assign a static owning field.
    * </ul>
+   *
+   * <p>This method does not account for the {@code -ApermitInitializationLeak} command-line option,
+   * which unsoundly permits a constructor to assign an owning field of another instance of its
+   * class.
    *
    * @param <V> the type of abstract values
    * @param <S> the type of stores
@@ -151,14 +164,28 @@ public final class ResourceLeakUtils {
       return transferFunction.apply(node, input);
     }
 
+    // The type of each parameter that the constructor takes ownership of.
+    List<TypeMirror> owningParameterTypes = new ArrayList<>();
+    for (VariableElement param : TreeUtils.getSuperConstructor(node.getTree()).getParameters()) {
+      if (mcAtf.getDeclAnnotation(param, Owning.class) != null) {
+        owningParameterTypes.add(param.asType());
+      }
+    }
+    boolean permitStaticOwning = mcAtf.getChecker().hasOption("permitStaticOwning");
+    Types types = mcAtf.getChecker().getTypeUtils();
+
     // Compute this before calling `transferFunction`, which might side-effect the input's store.
     Map<FieldAccess, V> owningFieldValues = new HashMap<>();
     input
         .getRegularStore()
         .getFieldValues()
         .forEach((fieldAccess, value) -> {
-          if (!fieldAccess.getReceiver().isAssignableByOtherCode()
-              && mcAtf.getDeclAnnotation(fieldAccess.getField(), Owning.class) != null) {
+          JavaExpression receiver = fieldAccess.getReceiver();
+          if (!receiver.isAssignableByOtherCode()
+              && mcAtf.getDeclAnnotation(fieldAccess.getField(), Owning.class) != null
+              && !(permitStaticOwning && fieldAccess.isStatic())
+              && owningParameterTypes.stream()
+                  .noneMatch(type -> TypesUtils.canAlias(type, receiver.getType(), types))) {
             owningFieldValues.put(fieldAccess, value);
           }
         });
@@ -168,9 +195,10 @@ public final class ResourceLeakUtils {
     S store = result.getRegularStore();
     owningFieldValues.forEach((fieldAccess, value) -> {
       // If the store contains a value, it comes from the constructor's postcondition.
-      if (store.getValue(fieldAccess) == null) {
-        store.insertValue(fieldAccess, value);
-      }
+      V postconditionValue = store.getValue(fieldAccess);
+      store.insertValue(
+          fieldAccess,
+          postconditionValue == null ? value : value.greatestLowerBound(postconditionValue));
     });
     return result;
   }

@@ -251,7 +251,8 @@ public abstract class CFAbstractAnalysis<
    *   <li>The invoked constructor has no {@code @SideEffectsOnly} annotation.
    *   <li>An expression of the annotation cannot be parsed or cannot be represented at the call
    *       site. For example, {@code this.f} cannot be represented, though its value might be an
-   *       object that existed before the call.
+   *       object that existed before the call. This method also treats {@code Outer.this} as an
+   *       expression that cannot be represented.
    *   <li>The object creation creates an anonymous class that has an instance initializer. The
    *       constructor's annotation does not describe the side effects of the instance initializer.
    * </ul>
@@ -306,7 +307,11 @@ public abstract class CFAbstractAnalysis<
             BaseTypeVisitor.sideEffectsOnlyParseError(ex, constructor, seOnlyExpr));
         return null;
       }
-      if (atDeclaration instanceof ThisReference) {
+      // `Outer.this` is also represented as a `ThisReference`, but it is not under construction.
+      if (atDeclaration instanceof ThisReference
+          && constructor
+              .getEnclosingElement()
+              .equals(TypesUtils.getTypeElement(atDeclaration.getType()))) {
         continue;
       }
       if (atDeclaration.containsOfClass(ThisReference.class)
