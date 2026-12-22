@@ -5,7 +5,6 @@ import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.ClassTree;
-import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.LiteralTree;
@@ -15,15 +14,12 @@ import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.Tree;
-import com.sun.source.tree.UnaryTree;
 import com.sun.source.util.TreePath;
-import com.sun.source.util.TreeScanner;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -87,7 +83,6 @@ import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.cfg.node.ValueLiteralNode;
 import org.checkerframework.dataflow.cfg.node.VariableDeclarationNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
-import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
@@ -2035,9 +2030,6 @@ public abstract class CFAbstractTransfer<
    * and {@code y}, then the whole selector expression and {@code y = z} would also refine {@code
    * z}, so the result contains, for each of {@code x} and {@code y}, a new node that reads it.
    *
-   * <p>The result omits each part that might no longer denote the location that it denoted when the
-   * switch evaluated the selector expression (see {@link #getRelocatedSelectorParts}).
-   *
    * @param n a case node
    * @param selector the switch selector expression of {@code n}
    * @param refineSelectorExpression true if the whole selector expression denotes the tested value
@@ -2052,25 +2044,20 @@ public abstract class CFAbstractTransfer<
       assignments.add(assignment);
       rhs = assignment.getExpression();
     }
-    Set<Node> relocatedParts = getRelocatedSelectorParts(selector);
-    boolean refineRhs =
-        (refineSelectorExpression || selectorPartDenotesSwitchValue(n, rhs))
-            && !relocatedParts.contains(rhs);
+    boolean refineRhs = refineSelectorExpression || selectorPartDenotesSwitchValue(n, rhs);
     // The assignments at index `firstWhole` and later denote the tested value, together with all
     // their parts.
     int firstWhole = assignments.size();
-    while (refineRhs && firstWhole > 0) {
-      Node target = assignments.get(firstWhole - 1).getTarget();
-      if (!(refineSelectorExpression || selectorPartDenotesSwitchValue(n, target))
-          || relocatedParts.contains(target)) {
-        break;
-      }
+    while (refineRhs
+        && firstWhole > 0
+        && (refineSelectorExpression
+            || selectorPartDenotesSwitchValue(n, assignments.get(firstWhole - 1).getTarget()))) {
       firstWhole--;
     }
     List<Node> result = new ArrayList<>(firstWhole + 1);
     for (int i = 0; i < firstWhole; i++) {
       Node target = assignments.get(i).getTarget();
-      if (selectorPartDenotesSwitchValue(n, target) && !relocatedParts.contains(target)) {
+      if (selectorPartDenotesSwitchValue(n, target)) {
         Node readable = readableCopyOfTarget(target);
         if (readable != null) {
           result.add(readable);
@@ -2097,145 +2084,11 @@ public abstract class CFAbstractTransfer<
       result = new LocalVariableNode(local.getTree(), local.getReceiver());
     } else if (target instanceof FieldAccessNode field) {
       result = new FieldAccessNode(field.getTree(), field.getReceiver());
-    } else if (target instanceof ArrayAccessNode arrayAccess) {
-      result =
-          new ArrayAccessNode(
-              arrayAccess.getTree(), arrayAccess.getArray(), arrayAccess.getIndex());
     } else {
       return null;
     }
     result.setInSource(target.getInSource());
     return result;
-  }
-
-  /**
-   * Returns the parts of the switch selector expression {@code selector} (see {@link
-   * #splitAssignments}) that might no longer denote the location that they denoted when the switch
-   * evaluated them, because evaluating the rest of {@code selector} might have changed a variable
-   * that the location depends on. For example, in {@code switch (a[i] = choose(i = 0))}, Java
-   * determines the location {@code a[i]} before it evaluates {@code choose(i = 0)}, so the
-   * expression {@code a[i]} afterward denotes a different array element than the one that the
-   * selector assigned. Likewise, in {@code switch (i = a[i])}, the expression {@code a[i]} denotes
-   * a different array element after the assignment to {@code i}.
-   *
-   * <p>This method is conservative. The result contains each part that depends on a local variable
-   * that {@code selector} assigns. The result also contains each part whose location other code can
-   * change, such as {@code this.array[0]}, unless the only code that runs after the switch
-   * evaluates the part is assignments to local variables.
-   *
-   * @param selector a switch selector expression
-   * @return the parts of {@code selector} that might no longer denote the location that they
-   *     denoted when the switch evaluated them
-   */
-  private Set<Node> getRelocatedSelectorParts(Node selector) {
-    if (!(selector instanceof AssignmentNode)) {
-      return Collections.emptySet();
-    }
-    List<JavaExpression> assignedLocals = new ArrayList<>();
-    new AssignedLocalVariableScanner().scan(selector.getTree(), assignedLocals);
-    Set<Node> result = Collections.newSetFromMap(new IdentityHashMap<>());
-    // True if the selector assigns only local variables, among the targets examined so far.
-    boolean onlyLocalTargets = true;
-    Node part = selector;
-    while (part instanceof AssignmentNode assignment) {
-      Node target = assignment.getTarget();
-      JavaExpression targetExpr = JavaExpression.fromNode(target);
-      if (!(targetExpr instanceof LocalVariable)) {
-        onlyLocalTargets = false;
-        // The right-hand side, which runs after Java determines the location of the target, might
-        // have arbitrary side effects.
-        if (dependsOnAny(targetExpr, assignedLocals) || otherCodeCanRelocate(targetExpr)) {
-          result.add(target);
-        }
-      }
-      part = assignment.getExpression();
-    }
-    // `part` is the final right-hand side.  Only the assignments to the targets run after it.
-    JavaExpression rhsExpr = JavaExpression.fromNode(part);
-    if (!(rhsExpr instanceof LocalVariable)
-        && (dependsOnAny(rhsExpr, assignedLocals)
-            || (!onlyLocalTargets && otherCodeCanRelocate(rhsExpr)))) {
-      result.add(part);
-    }
-    return result;
-  }
-
-  /**
-   * Returns true if {@code expr} contains any of {@code variables}.
-   *
-   * @param expr an expression
-   * @param variables local variables
-   * @return true if {@code expr} contains any of {@code variables}
-   */
-  private static boolean dependsOnAny(JavaExpression expr, List<JavaExpression> variables) {
-    return variables.stream().anyMatch(expr::containsSyntacticEqualJavaExpression);
-  }
-
-  /**
-   * Returns true if code other than an assignment to a local variable can change which location
-   * {@code expr} denotes. For example, the result is true for {@code this.array[0]}, because other
-   * code can assign {@code this.array}. The result is false for {@code this.field}: other code can
-   * change the value of the field, but not which field the expression denotes.
-   *
-   * @param expr an expression
-   * @return true if code other than an assignment to a local variable can change which location
-   *     {@code expr} denotes
-   */
-  private static boolean otherCodeCanRelocate(JavaExpression expr) {
-    List<JavaExpression> locationParts;
-    if (expr instanceof FieldAccess fieldAccess) {
-      locationParts = List.of(fieldAccess.getReceiver());
-    } else if (expr instanceof ArrayAccess arrayAccess) {
-      locationParts = List.of(arrayAccess.getArray(), arrayAccess.getIndex());
-    } else {
-      locationParts = List.of(expr);
-    }
-    return locationParts.stream()
-        .anyMatch(part -> part.isAssignableByOtherCode() || part.containsOfClass(MethodCall.class));
-  }
-
-  /** Adds, to the list that is the scanner's parameter, each local variable that a tree assigns. */
-  private static class AssignedLocalVariableScanner
-      extends TreeScanner<Void, List<JavaExpression>> {
-
-    /** Creates an AssignedLocalVariableScanner. */
-    AssignedLocalVariableScanner() {}
-
-    @Override
-    public Void visitAssignment(AssignmentTree tree, List<JavaExpression> assignedLocals) {
-      addIfLocalVariable(tree.getVariable(), assignedLocals);
-      return super.visitAssignment(tree, assignedLocals);
-    }
-
-    @Override
-    public Void visitCompoundAssignment(
-        CompoundAssignmentTree tree, List<JavaExpression> assignedLocals) {
-      addIfLocalVariable(tree.getVariable(), assignedLocals);
-      return super.visitCompoundAssignment(tree, assignedLocals);
-    }
-
-    @Override
-    public Void visitUnary(UnaryTree tree, List<JavaExpression> assignedLocals) {
-      switch (tree.getKind()) {
-        case POSTFIX_DECREMENT, POSTFIX_INCREMENT, PREFIX_DECREMENT, PREFIX_INCREMENT ->
-            addIfLocalVariable(tree.getExpression(), assignedLocals);
-        default -> {}
-      }
-      return super.visitUnary(tree, assignedLocals);
-    }
-
-    /**
-     * Adds {@code variable} to {@code assignedLocals} if {@code variable} is a local variable.
-     *
-     * @param variable an expression that is assigned
-     * @param assignedLocals the list to add to; side-effected by this method
-     */
-    private void addIfLocalVariable(ExpressionTree variable, List<JavaExpression> assignedLocals) {
-      JavaExpression expr = JavaExpression.fromTree(TreeUtils.withoutParens(variable));
-      if (expr instanceof LocalVariable) {
-        assignedLocals.add(expr);
-      }
-    }
   }
 
   /**
@@ -2400,11 +2253,8 @@ public abstract class CFAbstractTransfer<
     // keeps those fresh refinements.
     boolean partsMightBeStale = switchValue != null;
     V selectorValue = null;
-    Node selector = n.getSwitchOperand().getExpression();
-    Set<Node> relocatedParts = getRelocatedSelectorParts(selector);
-    for (Node selectorPart : splitAssignments(selector)) {
-      if ((selectorDenotesSwitchValue || selectorPartDenotesSwitchValue(n, selectorPart))
-          && !relocatedParts.contains(selectorPart)) {
+    for (Node selectorPart : splitAssignments(n.getSwitchOperand().getExpression())) {
+      if (selectorDenotesSwitchValue || selectorPartDenotesSwitchValue(n, selectorPart)) {
         V partValue = getCurrentSelectorPartValue(store, selectorPart);
         if (partValue != null) {
           if (selectorValue == null) {
