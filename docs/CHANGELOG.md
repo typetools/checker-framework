@@ -130,6 +130,13 @@ If a transfer function produces no value (null) for a node, then
 `AbstractAnalysis` discards the value that an earlier visit of the node produced,
 instead of keeping it.
 
+The result of `CFAbstractTransfer.visitMethodInvocation()` has a store for each
+exception that the invocation might throw.  An overriding method that creates a
+new `TransferResult` should pass `getExceptionalStores()` to its constructor;
+otherwise, a `catch` block keeps each refinement that the invocation's side
+effects might have invalidated.  Removed
+`CalledMethodsTransfer.makeExceptionalStores()`, which is no longer needed.
+
 New method `TypeHierarchy.hasInvariantArrayComponents()` returns true if one
 array type is a subtype of another only if their component types have the same
 qualifiers, as with `-AinvariantArrays`.
