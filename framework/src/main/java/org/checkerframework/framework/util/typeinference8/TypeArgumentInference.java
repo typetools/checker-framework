@@ -73,4 +73,11 @@ public interface TypeArgumentInference {
   default boolean isInferring(ExpressionTree expression) {
     return false;
   }
+
+  /**
+   * Discards all inference results that this has cached. The type factory calls this when it starts
+   * to process a new compilation unit, and when the type that it records for an implicitly typed
+   * lambda parameter changes (because a cached result may depend on the old type).
+   */
+  default void clearCache() {}
 }
