@@ -74,7 +74,7 @@ public class KeyFors {
 
     Otherclass o = new Otherclass();
     o.map.get(s1).toString();
-    // TODO:: error: [dereference.of.nullable]
+    // :: error: [dereference.of.nullable]
     o.map.get(s2).toString();
   }
 

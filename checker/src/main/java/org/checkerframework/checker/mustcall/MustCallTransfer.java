@@ -14,6 +14,7 @@ import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.resourceleak.ResourceLeakChecker;
+import org.checkerframework.checker.resourceleak.ResourceLeakUtils;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
@@ -195,7 +196,9 @@ public class MustCallTransfer extends CFTransfer {
   @Override
   public TransferResult<CFValue, CFStore> visitObjectCreation(
       ObjectCreationNode node, TransferInput<CFValue, CFStore> input) {
-    TransferResult<CFValue, CFStore> result = super.visitObjectCreation(node, input);
+    TransferResult<CFValue, CFStore> result =
+        ResourceLeakUtils.visitObjectCreationRetainingOwningFields(
+            node, input, super::visitObjectCreation, atypeFactory);
     updateStoreWithTempVar(result, node);
     return result;
   }

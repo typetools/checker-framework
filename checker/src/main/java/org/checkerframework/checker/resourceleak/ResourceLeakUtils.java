@@ -2,12 +2,25 @@ package org.checkerframework.checker.resourceleak;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.BiFunction;
+import org.checkerframework.checker.mustcall.MustCallAnnotatedTypeFactory;
 import org.checkerframework.checker.mustcall.MustCallChecker;
 import org.checkerframework.checker.mustcall.MustCallNoCreatesMustCallForChecker;
+import org.checkerframework.checker.mustcall.qual.CreatesMustCallFor;
+import org.checkerframework.checker.mustcall.qual.Owning;
 import org.checkerframework.checker.rlccalledmethods.RLCCalledMethodsChecker;
+import org.checkerframework.dataflow.analysis.TransferInput;
+import org.checkerframework.dataflow.analysis.TransferResult;
+import org.checkerframework.dataflow.cfg.node.ObjectCreationNode;
+import org.checkerframework.dataflow.expression.FieldAccess;
+import org.checkerframework.framework.flow.CFAbstractStore;
+import org.checkerframework.framework.flow.CFAbstractValue;
 import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
+import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeSystemError;
 
 /**
@@ -98,5 +111,67 @@ public final class ResourceLeakUtils {
               + " ResourceLeakUtils#getRLCCalledMethodsChecker(): "
               + (referenceChecker == null ? "null" : referenceChecker.getClass().getSimpleName()));
     }
+  }
+
+  /**
+   * Returns the result of {@code transferFunction}, after adding to it the information that its
+   * input contains about each {@link Owning} field but that {@code transferFunction} discarded.
+   *
+   * <p>A constructor call does not invalidate that information, even if the constructor has side
+   * effects. The Resource Leak Checker permits code to assign a non-final owning field of an object
+   * that is not under construction only if the enclosing method is annotated as {@link
+   * CreatesMustCallFor}, which cannot be written on a constructor.
+   *
+   * <p>There are two exceptions, for which this method does not add information:
+   *
+   * <ul>
+   *   <li>The receiver of the field access might evaluate to a different object after the
+   *       constructor call, as in {@code this.nonFinalField.owningField}.
+   *   <li>The object creation creates an anonymous class that has an instance initializer. The
+   *       {@code @CreatesMustCallFor} annotation of the enclosing method permits the instance
+   *       initializer to assign an owning field.
+   * </ul>
+   *
+   * @param <V> the type of abstract values
+   * @param <S> the type of stores
+   * @param node an object creation
+   * @param input the input to the transfer function for {@code node}
+   * @param transferFunction a transfer function for object creations
+   * @param mcAtf the Must Call Checker's type factory
+   * @return the result of {@code transferFunction}, plus information about owning fields
+   */
+  public static <V extends CFAbstractValue<V>, S extends CFAbstractStore<V, S>>
+      TransferResult<V, S> visitObjectCreationRetainingOwningFields(
+          ObjectCreationNode node,
+          TransferInput<V, S> input,
+          BiFunction<ObjectCreationNode, TransferInput<V, S>, TransferResult<V, S>>
+              transferFunction,
+          MustCallAnnotatedTypeFactory mcAtf) {
+    if (TreeUtils.hasInstanceInitializer(node.getTree().getClassBody())) {
+      return transferFunction.apply(node, input);
+    }
+
+    // Compute this before calling `transferFunction`, which might side-effect the input's store.
+    Map<FieldAccess, V> owningFieldValues = new HashMap<>();
+    input
+        .getRegularStore()
+        .getFieldValues()
+        .forEach((fieldAccess, value) -> {
+          if (!fieldAccess.getReceiver().isAssignableByOtherCode()
+              && mcAtf.getDeclAnnotation(fieldAccess.getField(), Owning.class) != null) {
+            owningFieldValues.put(fieldAccess, value);
+          }
+        });
+
+    TransferResult<V, S> result = transferFunction.apply(node, input);
+    // The transfer function for an object creation returns a result that contains only one store.
+    S store = result.getRegularStore();
+    owningFieldValues.forEach((fieldAccess, value) -> {
+      // If the store contains a value, it comes from the constructor's postcondition.
+      if (store.getValue(fieldAccess) == null) {
+        store.insertValue(fieldAccess, value);
+      }
+    });
+    return result;
   }
 }

@@ -12,6 +12,7 @@ import org.checkerframework.checker.mustcall.CreatesMustCallForToJavaExpression;
 import org.checkerframework.checker.mustcall.MustCallAnnotatedTypeFactory;
 import org.checkerframework.checker.mustcall.MustCallChecker;
 import org.checkerframework.checker.resourceleak.MustCallConsistencyAnalyzer;
+import org.checkerframework.checker.resourceleak.ResourceLeakUtils;
 import org.checkerframework.common.accumulation.AccumulationStore;
 import org.checkerframework.common.accumulation.AccumulationValue;
 import org.checkerframework.dataflow.analysis.TransferInput;
@@ -163,7 +164,11 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
   public TransferResult<AccumulationValue, AccumulationStore> visitObjectCreation(
       ObjectCreationNode node, TransferInput<AccumulationValue, AccumulationStore> input) {
     TransferResult<AccumulationValue, AccumulationStore> result =
-        super.visitObjectCreation(node, input);
+        ResourceLeakUtils.visitObjectCreationRetainingOwningFields(
+            node,
+            input,
+            super::visitObjectCreation,
+            rlTypeFactory.getTypeFactoryOfSubchecker(MustCallChecker.class));
     updateStoreWithTempVar(result, node);
     return result;
   }
