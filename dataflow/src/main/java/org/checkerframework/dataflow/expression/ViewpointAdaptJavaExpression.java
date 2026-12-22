@@ -59,7 +59,30 @@ public final class ViewpointAdaptJavaExpression extends JavaExpressionConverter 
       JavaExpression javaExpr,
       @Nullable JavaExpression thisReference,
       @Nullable List<JavaExpression> args) {
-    return new ViewpointAdaptJavaExpression(thisReference, args).convert(javaExpr);
+    return new ViewpointAdaptJavaExpression(thisReference, args, true).convert(javaExpr);
+  }
+
+  /**
+   * Viewpoint-adapts {@code javaExpr} to a constructor invocation. Replaces {@link
+   * FormalParameter}s with {@code args} and {@link ThisReference} with {@code receiver}, but never
+   * replaces {@link SuperReference}.
+   *
+   * <p>The receiver of a constructor invocation {@code outer.new Inner()} is the enclosing instance
+   * {@code outer}, not the object under construction, so {@code super} in a contract of the
+   * constructor does not denote {@code outer}.
+   *
+   * @param javaExpr the expression to viewpoint-adapt
+   * @param receiver the receiver of the constructor invocation, which replaces occurrences of
+   *     {@link ThisReference}; if null, {@link ThisReference}s are not replaced
+   * @param args the expressions that replace {@link FormalParameter}s; if null, {@link
+   *     FormalParameter}s are not replaced
+   * @return the viewpoint-adapted expression
+   */
+  static JavaExpression viewpointAdaptToConstructorInvocation(
+      JavaExpression javaExpr,
+      @Nullable JavaExpression receiver,
+      @Nullable List<JavaExpression> args) {
+    return new ViewpointAdaptJavaExpression(receiver, args, false).convert(javaExpr);
   }
 
   // Fields
@@ -69,6 +92,12 @@ public final class ViewpointAdaptJavaExpression extends JavaExpressionConverter 
 
   /** The expression to replace occurrences of {@link ThisReference}. */
   private final @Nullable JavaExpression thisReference;
+
+  /**
+   * True if {@link SuperReference} may be replaced by {@link #thisReference}; see {@link
+   * #replacesSuper}.
+   */
+  private final boolean mayReplaceSuper;
 
   // Instance methods
 
@@ -80,11 +109,16 @@ public final class ViewpointAdaptJavaExpression extends JavaExpressionConverter 
    *     null} means don't replace
    * @param args list of arguments that replace occurrences of {@link FormalParameter}s; {@code
    *     null} means don't replace
+   * @param mayReplaceSuper true if {@link SuperReference} may be replaced by {@code thisReference};
+   *     false if {@link SuperReference} is never replaced
    */
   private ViewpointAdaptJavaExpression(
-      @Nullable JavaExpression thisReference, @Nullable List<JavaExpression> args) {
+      @Nullable JavaExpression thisReference,
+      @Nullable List<JavaExpression> args,
+      boolean mayReplaceSuper) {
     this.args = args;
     this.thisReference = thisReference;
+    this.mayReplaceSuper = mayReplaceSuper;
   }
 
   @Override
@@ -143,7 +177,8 @@ public final class ViewpointAdaptJavaExpression extends JavaExpressionConverter 
   @EnsuresNonNullIf(expression = "thisReference", result = true)
   @Pure
   private boolean replacesSuper() {
-    return thisReference != null
+    return mayReplaceSuper
+        && thisReference != null
         && !(thisReference instanceof ThisReference)
         && !(thisReference instanceof SuperReference);
   }
