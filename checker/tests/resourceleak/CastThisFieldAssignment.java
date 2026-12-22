@@ -7,7 +7,7 @@ import org.checkerframework.checker.mustcall.qual.*;
 
 @InheritableMustCall("close")
 class CastThisFieldAssignment implements Closeable {
-  @Owning InputStream is;
+  private @Owning InputStream is;
 
   CastThisFieldAssignment(@Owning InputStream is) {
     this.is = is;
@@ -17,6 +17,20 @@ class CastThisFieldAssignment implements Closeable {
   void replace(@Owning InputStream other) throws IOException {
     is.close();
     ((CastThisFieldAssignment) this).is = other;
+  }
+
+  @CreatesMustCallFor("this")
+  void replaceWithoutClosing(@Owning InputStream other) {
+    // :: error: (required.method.not.called)
+    ((CastThisFieldAssignment) this).is = other;
+  }
+
+  @CreatesMustCallFor("this")
+  void replaceTwice(@Owning InputStream other1, @Owning InputStream other2) throws IOException {
+    is.close();
+    ((CastThisFieldAssignment) this).is = other1;
+    // :: error: (required.method.not.called)
+    ((CastThisFieldAssignment) this).is = other2;
   }
 
   // :: error: (missing.creates.mustcall.for)

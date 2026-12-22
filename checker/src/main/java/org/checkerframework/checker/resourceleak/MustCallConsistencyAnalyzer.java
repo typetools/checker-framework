@@ -2247,10 +2247,17 @@ public class MustCallConsistencyAnalyzer {
     MustCallAnnotatedTypeFactory mcTypeFactory =
         cmAtf.getTypeFactoryOfSubchecker(MustCallChecker.class);
 
+    // A store never contains a value for a field access whose receiver is a cast. A cast does not
+    // change which object the receiver denotes, so look up the field access without the cast.
+    JavaExpression lhsExpr =
+        lhs.isStatic()
+            ? JavaExpression.fromNodeFieldAccess(lhs)
+            : new FieldAccess(JavaExpression.fromNode(NodeUtils.removeCasts(receiver)), lhs);
+
     // Get the Must Call type for the field. If there's info about this field in the store, use
     // that. Otherwise, use the declared type of the field
     CFStore mcStore = mcTypeFactory.getStoreBefore(lhs);
-    CFValue mcValue = mcStore.getValue(lhs);
+    CFValue mcValue = mcStore.getValue(lhsExpr);
     AnnotationMirror mcAnno = null;
     if (mcValue != null) {
       mcAnno = AnnotationUtils.getAnnotationByClass(mcValue.getAnnotations(), MustCall.class);
@@ -2279,7 +2286,7 @@ public class MustCallConsistencyAnalyzer {
     // the RHS first. If the RHS has side-effects, then the assignment node's store will have
     // had its inferred types erased.
     AccumulationStore cmStoreBefore = cmAtf.getStoreBefore(rhs);
-    AccumulationValue cmValue = cmStoreBefore == null ? null : cmStoreBefore.getValue(lhs);
+    AccumulationValue cmValue = cmStoreBefore == null ? null : cmStoreBefore.getValue(lhsExpr);
     AnnotationMirror cmAnno = null;
     if (cmValue != null) { // When store contains the lhs
       Set<String> accumulatedValues = cmValue.getAccumulatedValues();
