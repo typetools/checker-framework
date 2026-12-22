@@ -127,7 +127,12 @@ public class LessThanVisitor extends BaseTypeVisitor<LessThanAnnotatedTypeFactor
       if (initialAnnotations != null) {
         List<String> updatedAnnotations =
             CollectionsP.mapList(
-                annotation -> OffsetEquation.createOffsetFromJavaExpression(annotation).toString(),
+                annotation -> {
+                  OffsetEquation eq = OffsetEquation.createOffsetFromJavaExpression(annotation);
+                  // The string of an equation with an error omits the erroneous term, such as
+                  // an integer literal outside the range of int.
+                  return eq.hasError() ? annotation : eq.toString();
+                },
                 initialAnnotations);
 
         exprType.replaceAnnotation(atypeFactory.createLessThanQualifier(updatedAnnotations));
