@@ -5,6 +5,8 @@ import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.CompoundAssignmentTree;
+import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.LiteralTree;
@@ -14,12 +16,16 @@ import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TryTree;
+import com.sun.source.tree.UnaryTree;
 import com.sun.source.util.TreePath;
+import com.sun.source.util.TreeScanner;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -83,6 +89,7 @@ import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.cfg.node.ValueLiteralNode;
 import org.checkerframework.dataflow.cfg.node.VariableDeclarationNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
+import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
@@ -2030,6 +2037,9 @@ public abstract class CFAbstractTransfer<
    * and {@code y}, then the whole selector expression and {@code y = z} would also refine {@code
    * z}, so the result contains, for each of {@code x} and {@code y}, a new node that reads it.
    *
+   * <p>The result omits each part that might no longer denote the location that it denoted when the
+   * switch evaluated the selector expression (see {@link #getRelocatedSelectorParts}).
+   *
    * @param n a case node
    * @param selector the switch selector expression of {@code n}
    * @param refineSelectorExpression true if the whole selector expression denotes the tested value
@@ -2044,20 +2054,25 @@ public abstract class CFAbstractTransfer<
       assignments.add(assignment);
       rhs = assignment.getExpression();
     }
-    boolean refineRhs = refineSelectorExpression || selectorPartDenotesSwitchValue(n, rhs);
+    Set<Node> relocatedParts = getRelocatedSelectorParts(selector);
+    boolean refineRhs =
+        (refineSelectorExpression || selectorPartDenotesSwitchValue(n, rhs))
+            && !relocatedParts.contains(rhs);
     // The assignments at index `firstWhole` and later denote the tested value, together with all
     // their parts.
     int firstWhole = assignments.size();
-    while (refineRhs
-        && firstWhole > 0
-        && (refineSelectorExpression
-            || selectorPartDenotesSwitchValue(n, assignments.get(firstWhole - 1).getTarget()))) {
+    while (refineRhs && firstWhole > 0) {
+      Node target = assignments.get(firstWhole - 1).getTarget();
+      if (!(refineSelectorExpression || selectorPartDenotesSwitchValue(n, target))
+          || relocatedParts.contains(target)) {
+        break;
+      }
       firstWhole--;
     }
     List<Node> result = new ArrayList<>(firstWhole + 1);
     for (int i = 0; i < firstWhole; i++) {
       Node target = assignments.get(i).getTarget();
-      if (selectorPartDenotesSwitchValue(n, target)) {
+      if (selectorPartDenotesSwitchValue(n, target) && !relocatedParts.contains(target)) {
         Node readable = readableCopyOfTarget(target);
         if (readable != null) {
           result.add(readable);
@@ -2084,11 +2099,239 @@ public abstract class CFAbstractTransfer<
       result = new LocalVariableNode(local.getTree(), local.getReceiver());
     } else if (target instanceof FieldAccessNode field) {
       result = new FieldAccessNode(field.getTree(), field.getReceiver());
+    } else if (target instanceof ArrayAccessNode arrayAccess) {
+      result =
+          new ArrayAccessNode(
+              arrayAccess.getTree(), arrayAccess.getArray(), arrayAccess.getIndex());
     } else {
       return null;
     }
     result.setInSource(target.getInSource());
     return result;
+  }
+
+  /**
+   * Returns the parts of the switch selector expression {@code selector} (see {@link
+   * #splitAssignments}) that might no longer denote the location that they denoted when the switch
+   * evaluated them, because evaluating the rest of {@code selector} might have changed a variable
+   * that the location depends on. For example, in {@code switch (a[i] = choose(i = 0))}, Java
+   * determines the location {@code a[i]} before it evaluates {@code choose(i = 0)}, so the
+   * expression {@code a[i]} afterward denotes a different array element than the one that the
+   * selector assigned. Likewise, in {@code switch (i = a[i])}, the expression {@code a[i]} denotes
+   * a different array element after the assignment to {@code i}.
+   *
+   * <p>Java determines the location of the target of an assignment before it evaluates the
+   * right-hand side, and it completes the assignments of a selector such as {@code x = (y = z)}
+   * innermost first. So, the code that runs after the location of a target is determined is the
+   * right-hand side of its assignment and the assignments to the targets that enclose it, and the
+   * code that runs after the final right-hand side is evaluated is the assignments to all the
+   * targets.
+   *
+   * @param selector a switch selector expression
+   * @return the parts of {@code selector} that might no longer denote the location that they
+   *     denoted when the switch evaluated them
+   */
+  private Set<Node> getRelocatedSelectorParts(Node selector) {
+    Set<Node> result = Collections.newSetFromMap(new IdentityHashMap<>());
+    // The targets of the assignments that enclose the current one.
+    List<JavaExpression> enclosingTargets = new ArrayList<>();
+    Node rhs = selector;
+    while (rhs instanceof AssignmentNode assignment) {
+      Node target = assignment.getTarget();
+      JavaExpression targetExpr = JavaExpression.fromNode(target);
+      if (!(targetExpr instanceof LocalVariable)) {
+        List<JavaExpression> laterAssigned = new ArrayList<>(enclosingTargets);
+        AssignmentEffectScanner scanner = new AssignmentEffectScanner(analysis.atypeFactory);
+        boolean laterOtherSideEffect;
+        if (assignment.getTree() instanceof AssignmentTree assignmentTree) {
+          scanner.scan(assignmentTree.getExpression(), null);
+          laterOtherSideEffect = scanner.otherSideEffect;
+        } else {
+          if (assignment.getTree() instanceof CompoundAssignmentTree compoundAssignmentTree) {
+            scanner.scan(compoundAssignmentTree.getExpression(), null);
+          }
+          // The operation might call a method implicitly, as string concatenation does.
+          laterOtherSideEffect = true;
+        }
+        laterAssigned.addAll(scanner.assigned);
+        if (!locationUnchanged(targetExpr, laterAssigned, laterOtherSideEffect)) {
+          result.add(target);
+        }
+      }
+      enclosingTargets.add(targetExpr);
+      rhs = assignment.getExpression();
+    }
+    if (!enclosingTargets.isEmpty()
+        && !locationUnchanged(JavaExpression.fromNode(rhs), enclosingTargets, false)) {
+      result.add(rhs);
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if {@code expr} still denotes the same location after code runs that assigns the
+   * expressions {@code laterAssigned} and, if {@code laterOtherSideEffect} is true, might have
+   * other side effects.
+   *
+   * @param expr an expression that denotes a location, such as an array element
+   * @param laterAssigned the expressions that the later code assigns
+   * @param laterOtherSideEffect true if the later code might have side effects other than
+   *     assignments to {@code laterAssigned}, such as a call to an impure method
+   * @return true if {@code expr} still denotes the same location after the later code
+   */
+  private static boolean locationUnchanged(
+      JavaExpression expr, List<JavaExpression> laterAssigned, boolean laterOtherSideEffect) {
+    if (expr instanceof LocalVariable) {
+      return true;
+    }
+    // The subexpressions that determine the location that `expr` denotes.
+    List<JavaExpression> locationParts;
+    if (expr instanceof FieldAccess fieldAccess) {
+      locationParts = Collections.singletonList(fieldAccess.getReceiver());
+    } else if (expr instanceof ArrayAccess arrayAccess) {
+      locationParts = List.of(arrayAccess.getArray(), arrayAccess.getIndex());
+    } else {
+      locationParts = Collections.singletonList(expr);
+    }
+    // True if only an assignment to a local variable that `expr` contains can change the location.
+    boolean dependsOnlyOnLocalVariables =
+        locationParts.stream()
+            .allMatch(
+                part -> !part.isAssignableByOtherCode() && !part.containsOfClass(MethodCall.class));
+    if (laterOtherSideEffect && !dependsOnlyOnLocalVariables) {
+      return false;
+    }
+    for (JavaExpression assigned : laterAssigned) {
+      if (expr.syntacticEquals(assigned)) {
+        // Assigning the location itself does not change which location `expr` denotes.
+        continue;
+      }
+      if (!(assigned instanceof LocalVariable) && !dependsOnlyOnLocalVariables) {
+        // The assignment might change, through an alias, a variable that the location depends on.
+        return false;
+      }
+      if (expr.containsSyntacticEqualJavaExpression(assigned)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Collects the expressions that a tree assigns, and determines whether it might have other side
+   * effects. This class is conservative: it regards code that might call a method implicitly, such
+   * as string concatenation or an enhanced {@code for} loop, as having a side effect. Evaluating a
+   * lambda expression or a class declaration does not run its body, so this class does not examine
+   * the body.
+   */
+  private static class AssignmentEffectScanner extends TreeScanner<Void, Void> {
+
+    /** The type factory, which determines whether a method is side-effect-free. */
+    private final AnnotatedTypeFactory atypeFactory;
+
+    /** The expressions that the scanned code assigns. */
+    final List<JavaExpression> assigned = new ArrayList<>();
+
+    /** True if the scanned code might have a side effect other than the assignments. */
+    boolean otherSideEffect = false;
+
+    /**
+     * Creates an AssignmentEffectScanner.
+     *
+     * @param atypeFactory the type factory, which determines whether a method is side-effect-free
+     */
+    AssignmentEffectScanner(AnnotatedTypeFactory atypeFactory) {
+      this.atypeFactory = atypeFactory;
+    }
+
+    @Override
+    public Void scan(Tree tree, Void p) {
+      if (tree != null && TreeUtils.isDeconstructionPatternTree(tree)) {
+        // Matching a deconstruction pattern calls the record's accessor methods.
+        otherSideEffect = true;
+      }
+      return super.scan(tree, p);
+    }
+
+    @Override
+    public Void visitAssignment(AssignmentTree tree, Void p) {
+      assigned.add(JavaExpression.fromTree(tree.getVariable()));
+      return super.visitAssignment(tree, p);
+    }
+
+    @Override
+    public Void visitCompoundAssignment(CompoundAssignmentTree tree, Void p) {
+      assigned.add(JavaExpression.fromTree(tree.getVariable()));
+      if (TypesUtils.isString(TreeUtils.typeOf(tree))) {
+        // String concatenation might call toString().
+        otherSideEffect = true;
+      }
+      return super.visitCompoundAssignment(tree, p);
+    }
+
+    @Override
+    public Void visitUnary(UnaryTree tree, Void p) {
+      switch (tree.getKind()) {
+        case POSTFIX_DECREMENT, POSTFIX_INCREMENT, PREFIX_DECREMENT, PREFIX_INCREMENT ->
+            assigned.add(JavaExpression.fromTree(tree.getExpression()));
+        default -> {}
+      }
+      return super.visitUnary(tree, p);
+    }
+
+    @Override
+    public Void visitBinary(BinaryTree tree, Void p) {
+      if (tree.getKind() == Tree.Kind.PLUS && TypesUtils.isString(TreeUtils.typeOf(tree))) {
+        // String concatenation might call toString().
+        otherSideEffect = true;
+      }
+      return super.visitBinary(tree, p);
+    }
+
+    @Override
+    public Void visitMethodInvocation(MethodInvocationTree tree, Void p) {
+      if (!atypeFactory.isSideEffectFree(TreeUtils.elementFromUse(tree))) {
+        otherSideEffect = true;
+      }
+      return super.visitMethodInvocation(tree, p);
+    }
+
+    @Override
+    public Void visitNewClass(NewClassTree tree, Void p) {
+      if (tree.getClassBody() != null
+          || !atypeFactory.isSideEffectFree(TreeUtils.elementFromUse(tree))) {
+        otherSideEffect = true;
+      }
+      return super.visitNewClass(tree, p);
+    }
+
+    @Override
+    public Void visitEnhancedForLoop(EnhancedForLoopTree tree, Void p) {
+      // A loop over an Iterable calls iterator(), hasNext(), and next().
+      otherSideEffect = true;
+      return super.visitEnhancedForLoop(tree, p);
+    }
+
+    @Override
+    public Void visitTry(TryTree tree, Void p) {
+      if (!tree.getResources().isEmpty()) {
+        // A try-with-resources statement calls close().
+        otherSideEffect = true;
+      }
+      return super.visitTry(tree, p);
+    }
+
+    @Override
+    public Void visitLambdaExpression(LambdaExpressionTree tree, Void p) {
+      // Evaluating a lambda expression does not run its body.
+      return null;
+    }
+
+    @Override
+    public Void visitClass(ClassTree tree, Void p) {
+      // A class declaration runs no code.
+      return null;
+    }
   }
 
   /**
@@ -2253,8 +2496,11 @@ public abstract class CFAbstractTransfer<
     // keeps those fresh refinements.
     boolean partsMightBeStale = switchValue != null;
     V selectorValue = null;
-    for (Node selectorPart : splitAssignments(n.getSwitchOperand().getExpression())) {
-      if (selectorDenotesSwitchValue || selectorPartDenotesSwitchValue(n, selectorPart)) {
+    Node selector = n.getSwitchOperand().getExpression();
+    Set<Node> relocatedParts = getRelocatedSelectorParts(selector);
+    for (Node selectorPart : splitAssignments(selector)) {
+      if ((selectorDenotesSwitchValue || selectorPartDenotesSwitchValue(n, selectorPart))
+          && !relocatedParts.contains(selectorPart)) {
         V partValue = getCurrentSelectorPartValue(store, selectorPart);
         if (partValue != null) {
           if (selectorValue == null) {
