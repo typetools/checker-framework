@@ -253,11 +253,10 @@ public class InferenceFactory {
       }
       case NEW_ARRAY -> {
         NewArrayTree newArrayTree = (NewArrayTree) contextTree;
-        AnnotatedArrayType type = arrayCreationTypeFromContext(newArrayTree);
-        if (type == null) {
-          type = factory.getAnnotatedType(newArrayTree);
+        AnnotatedTypeMirror component = arrayComponentTypeFromContext(newArrayTree);
+        if (component == null) {
+          component = factory.getAnnotatedType(newArrayTree).getComponentType();
         }
-        AnnotatedTypeMirror component = type.getComponentType();
         return new ProperType(component, this.context);
       }
       case LAMBDA_EXPRESSION -> {
@@ -300,8 +299,9 @@ public class InferenceFactory {
   }
 
   /**
-   * Returns the type that the context of {@code newArrayTree} requires for {@code newArrayTree}, or
-   * null if that type is unknown or is not the type of {@code newArrayTree}.
+   * Returns the component type of {@code newArrayTree}, computed from the context of {@code
+   * newArrayTree} and without the types of its initializers. Returns null if the context does not
+   * determine the component type.
    *
    * <p>The target type of an array initializer, such as {@code list.toArray(new I[0])} in {@code
    * new I[][] {list.toArray(new I[0])}}, is the component type of the array creation. The type that
@@ -313,20 +313,31 @@ public class InferenceFactory {
    * return only a partial result for it. The type that the context of the array creation requires
    * does not depend on the initializers.
    *
+   * <p>If {@code newArrayTree} has an element type, as in {@code new I[][] {...}}, then this method
+   * takes only the primary annotations of the component type from the context. {@code
+   * PropagationTreeAnnotator} does the same, so every deeper annotation of the array creation is a
+   * default, even if the type that the context requires has a different annotation there. If {@code
+   * newArrayTree} has no element type, as in {@code {...}}, then the type-checker checks each
+   * initializer against the type that the context requires, so this method returns the component
+   * type of that type.
+   *
    * <p>This method returns null if {@code newArrayTree} contains an explicit annotation, because
-   * the type of {@code newArrayTree} then might differ from the type that its context requires. It
-   * also returns null if the context of {@code newArrayTree} is not an assignment, a variable
-   * declaration, a return statement in a method, or an array creation for which this method returns
-   * non-null, because the types of other contexts can depend on type argument inference.
+   * the component type of {@code newArrayTree} then might differ from the one that its context
+   * requires. It also returns null if the context of {@code newArrayTree} is not an assignment, a
+   * variable declaration, a return statement in a method, or an array creation for which this
+   * method returns non-null, because the types of other contexts can depend on type argument
+   * inference. It also returns null if the Java type that the context requires is not the Java type
+   * of {@code newArrayTree}, or if {@code newArrayTree} has dimension expressions rather than
+   * initializers, as in {@code new String[id(5)]}.
    *
    * @param newArrayTree an array creation
-   * @return the type that the context of {@code newArrayTree} requires for {@code newArrayTree}, or
-   *     null if that type is unknown or is not the type of {@code newArrayTree}
+   * @return the component type of {@code newArrayTree}, or null if the context of {@code
+   *     newArrayTree} does not determine it
    */
-  private @Nullable AnnotatedArrayType arrayCreationTypeFromContext(NewArrayTree newArrayTree) {
+  private @Nullable AnnotatedTypeMirror arrayComponentTypeFromContext(NewArrayTree newArrayTree) {
     GenericAnnotatedTypeFactory<?, ?, ?, ?> factory =
         (GenericAnnotatedTypeFactory<?, ?, ?, ?>) context.typeFactory;
-    if (hasExplicitAnnotation(newArrayTree)) {
+    if (newArrayTree.getInitializers() == null || hasExplicitAnnotation(newArrayTree)) {
       return null;
     }
     TreePath arrayPath = factory.getPath(newArrayTree);
@@ -337,7 +348,7 @@ public class InferenceFactory {
     if (arrayContext == null) {
       return null;
     }
-    AnnotatedTypeMirror contextType;
+    @Nullable AnnotatedTypeMirror contextType;
     switch (arrayContext.getKind()) {
       case ASSIGNMENT -> {
         ExpressionTree variable = ((AssignmentTree) arrayContext).getVariable();
@@ -352,11 +363,7 @@ public class InferenceFactory {
         contextType = factory.getMethodReturnType(methodTree);
       }
       case NEW_ARRAY -> {
-        AnnotatedArrayType outerType = arrayCreationTypeFromContext((NewArrayTree) arrayContext);
-        if (outerType == null) {
-          return null;
-        }
-        contextType = outerType.getComponentType();
+        contextType = arrayComponentTypeFromContext((NewArrayTree) arrayContext);
       }
       default -> {
         return null;
@@ -369,7 +376,16 @@ public class InferenceFactory {
             .isSameType(contextType.getUnderlyingType(), TreeUtils.typeOf(newArrayTree))) {
       return null;
     }
-    return contextArrayType;
+    AnnotatedTypeMirror contextComponentType = contextArrayType.getComponentType();
+    Tree elementTypeTree = newArrayTree.getType();
+    if (elementTypeTree == null) {
+      return contextComponentType;
+    }
+    // `newArrayTree` has initializers, so `getType()` returns its component type. For an array
+    // creation that has dimension expressions, `getType()` returns the type within all of them.
+    AnnotatedTypeMirror componentType = factory.getAnnotatedTypeFromTypeTree(elementTypeTree);
+    componentType.replaceAnnotations(contextComponentType.getPrimaryAnnotations());
+    return componentType;
   }
 
   /**
