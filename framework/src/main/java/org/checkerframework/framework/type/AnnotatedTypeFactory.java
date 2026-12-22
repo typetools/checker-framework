@@ -4878,7 +4878,16 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @return true if some annotation written on {@code elt} itself satisfies {@code pred}
    */
   private boolean isDeclAnnotationWrittenOn(Element elt, Predicate<AnnotationMirror> pred) {
-    return anyMatch(elt.getAnnotationMirrors(), pred)
+    // If the source code of a method is available, use it rather than the element.  When a checker
+    // finishes a class, `DeclarationsIntoElements` adds each method's inherited annotations to the
+    // method's element, where a checker that runs later (such as the Nullness Checker, after the
+    // Initialization Checker) cannot distinguish them from written ones.
+    Collection<? extends AnnotationMirror> annosInSource =
+        declarationFromElement(elt) instanceof MethodTree methodTree
+            ? TreeUtils.annotationsFromTypeAnnotationTrees(
+                methodTree.getModifiers().getAnnotations())
+            : elt.getAnnotationMirrors();
+    return anyMatch(annosInSource, pred)
         || anyMatch(stubTypes.getDeclAnnotations(elt), pred)
         || anyMatch(ajavaTypes.getDeclAnnotations(elt), pred)
         || (currentFileAjavaTypes != null
