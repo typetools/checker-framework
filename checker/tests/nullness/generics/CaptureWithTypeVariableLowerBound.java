@@ -76,6 +76,22 @@ public class CaptureWithTypeVariableLowerBound {
     Sink<? super U @Nullable []> badArray = same(superOfArray(sink));
   }
 
+  <U extends Object> void typeVariableArrayBound(Sink<? super U[]> nonNull) {
+    Sink<? super U[]> ok = same(superOf(nonNull));
+    // :: error: [argument]
+    Sink<? super @Nullable U[]> badComponent = same(superOf(nonNull));
+    // :: error: [argument]
+    Sink<? super U @Nullable []> badArray = same(superOf(nonNull));
+  }
+
+  void declaredTypeArrayBound(Sink<? super String[]> nonNull) {
+    Sink<? super String[]> ok = same(superOf(nonNull));
+    // :: error: [argument]
+    Sink<? super @Nullable String[]> badComponent = same(superOf(nonNull));
+    // :: error: [argument]
+    Sink<? super String @Nullable []> badArray = same(superOf(nonNull));
+  }
+
   <U extends Object> void nested(Sink<? super U> nonNull, Sink<? super @Nullable U> nullable) {
     Sink<? super U> ok1 = same(superOf(superOf(nonNull)));
     Sink<? super U> ok2 = same(superOf(superOf(nullable)));
