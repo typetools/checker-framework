@@ -130,6 +130,10 @@ If a transfer function produces no value (null) for a node, then
 `AbstractAnalysis` discards the value that an earlier visit of the node produced,
 instead of keeping it.
 
+New method `TypeHierarchy.hasInvariantArrayComponents()` returns true if one
+array type is a subtype of another only if their component types have the same
+qualifiers, as with `-AinvariantArrays`.
+
 New methods in `JavaExpression`:
 
 * `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
