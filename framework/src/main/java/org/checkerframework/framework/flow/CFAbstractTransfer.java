@@ -14,6 +14,7 @@ import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
 import java.util.ArrayList;
@@ -1723,7 +1724,10 @@ public abstract class CFAbstractTransfer<
         analysis.atypeFactory.getAnnotatedType(node.getTree().getExpression());
     // The annotations to which the binding variable is refined.
     AnnotationMirrorSet bindingVarAnnos =
-        bindingVar == null ? AnnotationMirrorSet.emptySet() : expType.getAnnotations();
+        bindingVar == null
+            ? AnnotationMirrorSet.emptySet()
+            : analysis.atypeFactory.getBindingVariableRefinement(
+                (VariableTree) bindingVar.getTree(), expType);
     // The annotations to which the expression is refined.
     AnnotationMirrorSet expAnnos =
         analysis.atypeFactory.getInstanceOfRefinement(node.getTree(), expType);
@@ -2484,7 +2488,8 @@ public abstract class CFAbstractTransfer<
    *
    * @param store the store to refine; side-effected by this method
    * @param bindingExpr the binding variable of a type pattern
-   * @param matchedAnnos the qualifiers of the value that the type pattern is matched against
+   * @param matchedAnnos the qualifiers of the value that the type pattern is matched against,
+   *     possibly already limited by the qualifiers of the binding variable's declared type
    */
   protected void refineBindingVariable(
       S store, JavaExpression bindingExpr, AnnotationMirrorSet matchedAnnos) {
