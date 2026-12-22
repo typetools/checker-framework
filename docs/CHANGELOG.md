@@ -108,6 +108,10 @@ also override these methods to keep its behavior for them.
 function of the lambda's result node; it uses the value that the result node
 already computed.
 
+New method `TypeHierarchy.hasInvariantArrayComponents()` returns true if one
+array type is a subtype of another only if their component types have the same
+qualifiers, as with `-AinvariantArrays`.
+
 New methods in `JavaExpression`:
 
 * `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
