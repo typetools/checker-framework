@@ -937,9 +937,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // The receiver and arguments are converted on first use, so that a call none of whose
     // expressions survives the new-object check below does no conversion.  Converting them
     // recurses into nested calls, and this method is called for each of those calls too.
-    @Nullable JavaExpression unresolvedReceiver = null;
-    @Nullable JavaExpression receiver = null;
-    @Nullable List<JavaExpression> arguments = null;
+    JavaExpression unresolvedReceiver = null;
+    JavaExpression receiver = null;
+    List<JavaExpression> arguments = null;
     for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
       // The method whose `@SideEffectsOnly` annotation contains the expressions.  It is the
       // invoked method, unless the invoked method inherits the annotation.
@@ -1880,7 +1880,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   private static boolean isSameClass(TypeMirror type1, TypeMirror type2) {
     TypeElement class1 = TypesUtils.getTypeElement(type1);
-    return class1 != null && class1.equals(TypesUtils.getTypeElement(type2));
+    TypeElement class2 = TypesUtils.getTypeElement(type2);
+    return class1 != null && class2 != null && class1.equals(class2);
   }
 
   /**
