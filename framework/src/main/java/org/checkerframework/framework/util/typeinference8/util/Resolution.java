@@ -19,6 +19,7 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.util.AnnotatedTypes;
@@ -901,10 +902,7 @@ public final class Resolution {
         // A proper lower bound's primary annotations say nothing about `variable`'s only in the
         // hierarchies of the use's explicit primary annotation, where UseOfVariable#addBound made
         // them bottom, so lubbing them is already correct.
-        Set<? extends AnnotationMirror> newLubAnnos =
-            qh.leastUpperBoundsQualifiersOnly(
-                lubAnnos, lubProperType.getAnnotatedType().getPrimaryAnnotations());
-        lubProperType.getAnnotatedType().replaceAnnotations(newLubAnnos);
+        lubIntoPrimaryAnnotations(lubProperType.getAnnotatedType(), lubAnnos, qh);
       } else {
         // If `lubProperType` ignores annotations, then the result keeps ignoring them even if
         // `lubAnnos` covers every hierarchy.  If it did not, inference would check it against the
@@ -1061,13 +1059,10 @@ public final class Resolution {
       if (!qualifierUpperBounds.isEmpty()) {
         upperBoundAnnos = AbstractQualifier.glb(qualifierUpperBounds, context);
         if (upperBound != null) {
-          upperBoundAnnos =
-              context
-                  .typeFactory
-                  .getQualifierHierarchy()
-                  .greatestLowerBoundsQualifiersOnly(
-                      upperBoundAnnos, upperBound.getAnnotatedType().getPrimaryAnnotations());
-          upperBound.getAnnotatedType().replaceAnnotations(upperBoundAnnos);
+          glbIntoPrimaryAnnotations(
+              upperBound.getAnnotatedType(),
+              upperBoundAnnos,
+              context.typeFactory.getQualifierHierarchy());
         }
       } else {
         upperBoundAnnos = Collections.emptySet();
@@ -1110,5 +1105,81 @@ public final class Resolution {
    */
   private static AbstractType copyForMutation(AbstractType type) {
     return type.create(type.getAnnotatedType().deepCopy(), type.ignoreAnnotations);
+  }
+
+  /**
+   * In each hierarchy of {@code annos}, replaces the primary annotation of {@code type} by the
+   * least upper bound of the effective annotation of {@code type} and the annotation in {@code
+   * annos}. If {@code type} is a type variable that has no primary annotation in the hierarchy, and
+   * the annotation in {@code annos} is a subtype of the effective annotation of the type variable's
+   * lower bound, then this method changes nothing in that hierarchy, because {@code type} is
+   * already a supertype of the same type with the annotation in {@code annos}.
+   *
+   * @param type a type; side-effected by this method
+   * @param annos qualifiers, at most one per hierarchy; a hierarchy can have none, because the
+   *     qualifier bounds of a variable do not necessarily cover every hierarchy
+   * @param qh the qualifier hierarchy
+   */
+  private static void lubIntoPrimaryAnnotations(
+      AnnotatedTypeMirror type, Set<? extends AnnotationMirror> annos, QualifierHierarchy qh) {
+    for (AnnotationMirror anno : annos) {
+      if (type.getKind() == TypeKind.TYPEVAR
+          && type.getPrimaryAnnotationInHierarchy(anno) == null) {
+        AnnotationMirror lowerBoundAnno =
+            qh.findAnnotationInSameHierarchy(
+                AnnotatedTypes.findEffectiveLowerBoundAnnotations(qh, type), anno);
+        if (lowerBoundAnno != null && qh.isSubtypeQualifiersOnly(anno, lowerBoundAnno)) {
+          continue;
+        }
+      }
+      AnnotationMirror effective = type.getAnnotationInHierarchy(anno);
+      AnnotationMirror lub =
+          effective == null ? anno : qh.leastUpperBoundQualifiersOnly(anno, effective);
+      assert lub != null
+          : "@AssumeAssertion(nullness): anno and effective are in the same hierarchy";
+      type.replaceAnnotation(lub);
+    }
+  }
+
+  /**
+   * In each hierarchy of {@code annos}, replaces the primary annotation of {@code type} by the
+   * greatest lower bound of the effective annotation of {@code type} and the annotation in {@code
+   * annos}. If the effective annotation is already a subtype of the annotation in {@code annos},
+   * then this method changes nothing in that hierarchy. In particular, it does not add a primary
+   * annotation to a type variable, which would give a type that is not a subtype of the type
+   * variable, such as {@code @Nullable U} for {@code U extends @Nullable Object}.
+   *
+   * <p>If {@code type} is a type variable that has no primary annotation in the hierarchy, and the
+   * effective annotation of its upper bound is not a subtype of the annotation in {@code annos},
+   * then this method uses the effective annotation of the type variable's lower bound in place of
+   * the effective annotation of {@code type}. A primary annotation {@code @Q} on a type variable
+   * {@code U} gives a subtype of {@code U} only if {@code @Q} is a subtype of the effective
+   * annotation of the lower bound of {@code U}, because {@code U} can be instantiated at its lower
+   * bound.
+   *
+   * @param type a type; side-effected by this method
+   * @param annos qualifiers, at most one per hierarchy; a hierarchy can have none, because the
+   *     qualifier bounds of a variable do not necessarily cover every hierarchy
+   * @param qh the qualifier hierarchy
+   */
+  private static void glbIntoPrimaryAnnotations(
+      AnnotatedTypeMirror type, Set<? extends AnnotationMirror> annos, QualifierHierarchy qh) {
+    for (AnnotationMirror anno : annos) {
+      AnnotationMirror effective = type.getAnnotationInHierarchy(anno);
+      if (effective != null && qh.isSubtypeQualifiersOnly(effective, anno)) {
+        continue;
+      }
+      if (type.getKind() == TypeKind.TYPEVAR
+          && type.getPrimaryAnnotationInHierarchy(anno) == null) {
+        effective =
+            qh.findAnnotationInSameHierarchy(
+                AnnotatedTypes.findEffectiveLowerBoundAnnotations(qh, type), anno);
+      }
+      AnnotationMirror glb =
+          effective == null ? anno : qh.greatestLowerBoundQualifiersOnly(anno, effective);
+      assert glb != null
+          : "@AssumeAssertion(nullness): anno and effective are in the same hierarchy";
+      type.replaceAnnotation(glb);
+    }
   }
 }
