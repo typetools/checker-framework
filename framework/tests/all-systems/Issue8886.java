@@ -2,6 +2,7 @@
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.VarHandle;
+import org.checkerframework.checker.nullness.qual.Nullable;
 
 public class Issue8886 {
   void invokeExactPrimitive(MethodHandle h, long size) throws Throwable {
@@ -29,6 +30,14 @@ public class Issue8886 {
   }
 
   void invokeExactStringArray(MethodHandle h, String[] a) throws Throwable {
+    h.invokeExact(a);
+  }
+
+  void invokeExactNullableStringArray(MethodHandle h, @Nullable String[] a) throws Throwable {
+    h.invokeExact(a);
+  }
+
+  void invokeExactNullableObjectArray(MethodHandle h, @Nullable Object[] a) throws Throwable {
     h.invokeExact(a);
   }
 
