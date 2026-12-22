@@ -2,6 +2,8 @@
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.VarHandle;
+import java.util.ArrayList;
+import java.util.List;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 public class Issue8886 {
@@ -72,5 +74,31 @@ public class Issue8886 {
 
   boolean varHandleCompareAndSetPrimitive(VarHandle h, int expected, int newValue) {
     return h.compareAndSet(expected, newValue);
+  }
+
+  // In each of the following calls, an argument is a poly expression.
+
+  void invokeExactGenericMethodCall(MethodHandle h, String s) throws Throwable {
+    h.invokeExact(List.of(s));
+  }
+
+  void invokeGenericMethodCall(MethodHandle h, String s) throws Throwable {
+    h.invoke(1, List.of(s));
+  }
+
+  void invokeNestedGenericMethodCall(MethodHandle h, String s) throws Throwable {
+    h.invoke(1, List.of(List.of(s)));
+  }
+
+  void invokeConditional(MethodHandle h, boolean b, String s) throws Throwable {
+    h.invoke(1, b ? List.of(s) : new ArrayList<>(List.of(s)));
+  }
+
+  void varHandleSetGenericMethodCall(VarHandle h, Object o, String s) {
+    h.set(o, List.of(s));
+  }
+
+  void varHandleSetReleaseDiamond(VarHandle h, Object o, List<String> list) {
+    h.setRelease(o, new ArrayList<>(list));
   }
 }

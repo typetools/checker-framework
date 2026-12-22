@@ -2805,7 +2805,14 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
     if (tree instanceof MethodInvocationTree invocation
         && ElementUtils.isSignaturePolymorphic(methodElt)) {
-      adaptSignaturePolymorphicParameters(methodType, invocation);
+      if (inferTypeArgs) {
+        adaptSignaturePolymorphicParameters(methodType, invocation);
+      } else {
+        // Do not compute the type of any argument; see this method's documentation.
+        methodType.setParameterTypes(
+            AnnotatedTypes.parameterTypesForCfgArguments(
+                methodType, invocation.getArguments().size()));
+      }
     }
 
     return new ParameterizedExecutableType(methodType, typeargs);
@@ -2823,6 +2830,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * The declaration constrains only the qualifier of each argument as an {@code Object}, so each
    * nested position, such as the component type of an array argument, keeps the argument's own
    * annotations.
+   *
+   * <p>This method computes the type of each argument, so {@link #methodFromUse(ExpressionTree,
+   * ExecutableElement, AnnotatedTypeMirror, boolean)} must not call this method when its {@code
+   * inferTypeArgs} argument is false.
    *
    * @param methodType the type of a signature polymorphic method; side-effected by this method
    * @param tree a call to the method

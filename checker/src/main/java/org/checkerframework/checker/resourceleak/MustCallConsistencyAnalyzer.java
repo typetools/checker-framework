@@ -2581,7 +2581,10 @@ public class MustCallConsistencyAnalyzer {
     List<Node> args = getArgumentsOfInvocation(callNode);
     List<? extends VariableElement> parameters = callee.getParameters();
     for (int i = 0; i < args.size(); i++) {
-      if (cmAtf.hasMustCallAlias(parameters.get(i))) {
+      // The varargs parameter of a signature polymorphic method, such as
+      // `MethodHandle.invokeExact`, corresponds to every argument.
+      VariableElement parameter = parameters.get(Math.min(i, parameters.size() - 1));
+      if (cmAtf.hasMustCallAlias(parameter)) {
         result.add(removeCastsAndGetTmpVarIfPresent(args.get(i)));
       }
     }

@@ -1100,8 +1100,8 @@ public final class AnnotatedTypes {
    * <p>Usually, the result is the parameter types of {@code methodType}, because the CFG passes the
    * trailing arguments of a call in variable-arity mode as a single array. For a signature
    * polymorphic method (JLS 15.12.3), such as {@code MethodHandle.invokeExact}, each argument
-   * corresponds to its own parameter, and the result consists of {@code numArgs} copies of the
-   * component type of the declared varargs parameter.
+   * corresponds to its own parameter, and the result consists of {@code numArgs} distinct copies of
+   * the component type of the declared varargs parameter.
    *
    * @param methodType the declared type of a method or constructor
    * @param numArgs the number of arguments that the CFG passes in a call to the method or
@@ -1113,9 +1113,7 @@ public final class AnnotatedTypes {
       AnnotatedExecutableType methodType, int numArgs) {
     List<AnnotatedTypeMirror> paramTypes = methodType.getParameterTypes();
     if (ElementUtils.isSignaturePolymorphic(methodType.getElement())) {
-      AnnotatedTypeMirror componentType =
-          ((AnnotatedArrayType) paramTypes.get(0)).getComponentType();
-      return Collections.nCopies(numArgs, componentType);
+      return expandVarargsParameters(paramTypes, numArgs);
     }
     return paramTypes;
   }
@@ -1181,8 +1179,9 @@ public final class AnnotatedTypes {
    * numArgs} arguments beyond the fixed ones. There might be no such argument. This method does not
    * modify {@code params}.
    *
-   * @param params the parameter types of a varargs method that is applied in variable-arity mode;
-   *     its last element is the varargs parameter
+   * @param params the declared parameter types of a varargs method that is applied in
+   *     variable-arity mode or that is signature polymorphic; its last element is the varargs
+   *     parameter
    * @param numArgs the number of arguments to which the method is applied
    * @return the parameter types that the {@code numArgs} arguments correspond to
    */

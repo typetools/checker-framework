@@ -9,7 +9,6 @@ import java.util.Map;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
-import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethodsVarargs;
@@ -239,26 +238,33 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
             ((CalledMethodsAnnotatedTypeFactory) atypeFactory)
                 .ensuresCalledMethodsVarargsValueElement,
             String.class);
-    List<? extends VariableElement> parameters = elt.getParameters();
-    int varArgsPos = parameters.size() - 1;
-    Node varArgActual = node.getArguments().get(varArgsPos);
-    // In the CFG, explicit passing of multiple arguments in the varargs position is represented
-    // via an ArrayCreationNode.  This is the only case we handle for now.
-    if (varArgActual instanceof ArrayCreationNode arrayCreationNode) {
-      // add in the called method to all the vararg arguments
-      AccumulationStore thenStore = result.getThenStore();
-      AccumulationStore elseStore = result.getElseStore();
-      for (Node arg : arrayCreationNode.getInitializers()) {
-        AnnotatedTypeMirror currentType = atypeFactory.getAnnotatedType(arg.getTree());
-        AnnotationMirror newType = getUpdatedCalledMethodsType(currentType, ensuredMethodNames);
-        if (newType == null) {
-          continue;
-        }
-
-        JavaExpression receiverReceiver = JavaExpression.fromNode(arg);
-        thenStore.insertValue(receiverReceiver, newType);
-        elseStore.insertValue(receiverReceiver, newType);
+    List<Node> varargsArguments;
+    if (ElementUtils.isSignaturePolymorphic(elt)) {
+      // The CFG does not wrap the arguments in an array.
+      varargsArguments = node.getArguments();
+    } else {
+      int varArgsPos = elt.getParameters().size() - 1;
+      // In the CFG, explicit passing of multiple arguments in the varargs position is represented
+      // via an ArrayCreationNode.  This is the only case we handle for now.
+      if (!(node.getArguments().get(varArgsPos) instanceof ArrayCreationNode arrayCreationNode)) {
+        return;
       }
+      varargsArguments = arrayCreationNode.getInitializers();
+    }
+
+    // Add the called methods to each varargs argument.
+    AccumulationStore thenStore = result.getThenStore();
+    AccumulationStore elseStore = result.getElseStore();
+    for (Node arg : varargsArguments) {
+      AnnotatedTypeMirror currentType = atypeFactory.getAnnotatedType(arg.getTree());
+      AnnotationMirror newType = getUpdatedCalledMethodsType(currentType, ensuredMethodNames);
+      if (newType == null) {
+        continue;
+      }
+
+      JavaExpression receiverReceiver = JavaExpression.fromNode(arg);
+      thenStore.insertValue(receiverReceiver, newType);
+      elseStore.insertValue(receiverReceiver, newType);
     }
   }
 

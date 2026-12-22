@@ -34,6 +34,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclared
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
+import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.SwitchExpressionScanner;
 import org.checkerframework.javacutil.SwitchExpressionScanner.FunctionalSwitchExpressionScanner;
 import org.checkerframework.javacutil.TreePathUtil;
@@ -100,12 +101,15 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
         AnnotatedExecutableType annotatedType = atypeFactory.getAnnotatedType(methodElement);
         List<? extends ExpressionTree> args = tree.getArguments();
         // For a varargs call whose trailing arguments are passed individually, each of those
-        // arguments corresponds to the component type of the varargs parameter.  For a call to a
-        // signature polymorphic method, such as `MethodHandle.invokeExact`, the parameter types
-        // at the call are those of the arguments, which only `methodFromUse` gives.
+        // arguments corresponds to the component type of the varargs parameter.  The same is true
+        // of each argument of a call to a signature polymorphic method, such as
+        // `MethodHandle.invokeExact`, but javac does not apply the method in variable-arity mode.
+        // Use the declared parameter types rather than those of `methodFromUse`, in which a type
+        // argument such as `@NonLeaked Object` might have replaced a type variable.
         List<AnnotatedTypeMirror> paramTypes =
-            AnnotatedTypes.adaptParameters(
-                atypeFactory, atypeFactory.methodFromUse(tree).executableType(), args, tree);
+            ElementUtils.isSignaturePolymorphic(methodElement)
+                ? AnnotatedTypes.parameterTypesForCfgArguments(annotatedType, args.size())
+                : AnnotatedTypes.adaptParameters(atypeFactory, annotatedType, args, tree);
         assert args.size() == paramTypes.size()
             : "Number of arguments in"
                 + " the method call "

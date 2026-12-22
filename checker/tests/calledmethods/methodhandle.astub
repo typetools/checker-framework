@@ -1,0 +1,8 @@
+package java.lang.invoke;
+
+import org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethodsVarargs;
+
+public abstract class MethodHandle {
+  @EnsuresCalledMethodsVarargs("close")
+  public final native Object invoke(Object... args) throws Throwable;
+}
