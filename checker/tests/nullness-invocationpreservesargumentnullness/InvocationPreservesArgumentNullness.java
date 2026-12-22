@@ -22,4 +22,48 @@ public class InvocationPreservesArgumentNullness {
     take(f);
     f.toString();
   }
+
+  // The receiver and the arguments are also non-null if the invocation throws an exception.
+
+  void receiverRemainsNonNullInCatch() {
+    if (f != null) {
+      try {
+        f.sideEffect();
+      } catch (RuntimeException e) {
+        f.toString();
+      }
+    }
+  }
+
+  void argumentRemainsNonNullInCatch() {
+    if (f != null) {
+      try {
+        take(f);
+      } catch (RuntimeException e) {
+        f.toString();
+      }
+    }
+  }
+
+  void argumentRemainsNonNullInFinally() {
+    if (f != null) {
+      try {
+        take(f);
+      } finally {
+        f.toString();
+      }
+    }
+  }
+
+  // The option does not affect an expression that is neither the receiver nor an argument.
+  void otherFieldInCatch() {
+    if (f != null) {
+      try {
+        sideEffect();
+      } catch (RuntimeException e) {
+        // :: error: (dereference.of.nullable)
+        f.toString();
+      }
+    }
+  }
 }

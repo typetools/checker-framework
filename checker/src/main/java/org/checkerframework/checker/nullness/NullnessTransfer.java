@@ -158,6 +158,23 @@ public class NullnessTransfer
     }
   }
 
+  /**
+   * Sets {@code node} to non-null in each exceptional store of {@code result}, if it has any.
+   *
+   * @param result the transfer result whose exceptional stores to update
+   * @param node the node that should be non-null
+   */
+  private void makeNonNullInExceptionalStores(
+      TransferResult<NullnessValue, NullnessStore> result, Node node) {
+    Map<TypeMirror, NullnessStore> exceptionalStores = result.getExceptionalStores();
+    if (exceptionalStores == null) {
+      return;
+    }
+    for (NullnessStore exceptionalStore : exceptionalStores.values()) {
+      makeNonNull(exceptionalStore, node);
+    }
+  }
+
   /** Refine the given result to @NonNull. */
   protected void refineToNonNull(TransferResult<NullnessValue, NullnessStore> result) {
     NullnessValue oldResultValue = result.getResultValue();
@@ -417,7 +434,8 @@ public class NullnessTransfer
    *
    * <p>When the invocationPreservesArgumentNullness flag is turned on, the receiver and arguments
    * that are passed to non-null parameters in a method call or constructor invocation are unsoundly
-   * assumed to be non-null after the invocation.
+   * assumed to be non-null after the invocation, whether the invocation returns normally or throws
+   * an exception.
    *
    * <p>When the flag is turned off, the analysis is sound: it checks that the method is
    * SideEffectFree or the receiver is unassignable. Only if either one of the two is true is the
@@ -450,6 +468,9 @@ public class NullnessTransfer
             || !JavaExpression.fromNode(receiver).isAssignableByOtherCode())) {
       // Make receiver non-null.
       makeNonNull(result, receiver);
+      if (nonNullAssumptionAfterInvocation) {
+        makeNonNullInExceptionalStores(result, receiver);
+      }
     }
 
     // For all formal parameters with a non-null annotation, make the actual argument non-null.
@@ -465,6 +486,9 @@ public class NullnessTransfer
               || isMethodSideEffectFree
               || !JavaExpression.fromTree(methodArgs.get(i)).isAssignableByOtherCode())) {
         makeNonNull(result, n.getArgument(i));
+        if (nonNullAssumptionAfterInvocation) {
+          makeNonNullInExceptionalStores(result, n.getArgument(i));
+        }
       }
     }
 
