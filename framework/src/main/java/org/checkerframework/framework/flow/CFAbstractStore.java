@@ -307,15 +307,16 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     @SuppressWarnings("unchecked")
     GenericAnnotatedTypeFactory<V, S, ?, ?> atypeFactory = analysis.atypeFactory;
 
+    Map<FieldAccess, V> oldFieldValues = new HashMap<>(fieldValues);
     if (atypeFactory.sideEffectsUnrefineAliases) {
       localVariableValues.keySet().removeIf(e -> isSideEffected(e, null, null));
       iteratedCollectionElements.keySet().removeIf(e -> isSideEffected(e, null, null));
       thisValue = null;
+      // This removes the value of a final field, such as one that holds a mutable collection.
+      fieldValues.keySet().removeIf(e -> isSideEffected(e, null, null));
+    } else {
+      updateFieldValuesForMethodCall(atypeFactory, null, null);
     }
-
-    Map<FieldAccess, V> oldFieldValues = fieldValues;
-    // This call sets `fieldValues` to a new map; it does not side-effect `oldFieldValues`.
-    updateFieldValuesForMethodCall(atypeFactory, null, null);
     for (Map.Entry<FieldAccess, V> e : oldFieldValues.entrySet()) {
       FieldAccess fieldAccess = e.getKey();
       if (!fieldValues.containsKey(fieldAccess)) {

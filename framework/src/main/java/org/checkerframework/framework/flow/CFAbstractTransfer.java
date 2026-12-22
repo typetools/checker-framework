@@ -266,7 +266,9 @@ public abstract class CFAbstractTransfer<
     if (underlyingAST.getKind() != UnderlyingAST.Kind.LAMBDA
         && underlyingAST.getKind() != UnderlyingAST.Kind.METHOD) {
       if (fixedInitialStore != null) {
-        return fixedInitialStore;
+        // Return a copy because a subclass might side-effect the result, and other code of the same
+        // class might also start with `fixedInitialStore`.
+        return analysis.createCopiedStore(fixedInitialStore);
       } else {
         return analysis.createEmptyStore(sequentialSemantics);
       }

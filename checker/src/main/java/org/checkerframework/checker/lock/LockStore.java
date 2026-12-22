@@ -200,6 +200,13 @@ public class LockStore extends CFAbstractStore<CFValue, LockStore> {
   public void updateForDeferredExecution() {
     super.updateForDeferredExecution();
     changeLockAnnosToTopAfterSideEffect();
+    // A method call cannot release a class's intrinsic lock that its caller holds, so
+    // `changeLockAnnosToTopAfterSideEffect` does not change `classValues`.  Deferred code, however,
+    // can run after the enclosing code releases the lock.
+    classValues.clear();
+    // The deferred code might not be in a constructor or initializer, even if the enclosing code
+    // is.
+    inConstructorOrInitializer = false;
   }
 
   /**
