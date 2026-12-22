@@ -66,6 +66,10 @@ qualifiers, as with `-AinvariantArrays`.  Type argument inference uses it.  An
 implementation of `TypeHierarchy` that does not extend `DefaultTypeHierarchy`
 must implement it, consistently with its own array subtyping.
 
+New method `TypeHierarchy.hasInvariantArrayComponents()` returns true if one
+array type is a subtype of another only if their component types have the same
+qualifiers, as with `-AinvariantArrays`.
+
 New methods in `JavaExpression`:
 
 * `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
