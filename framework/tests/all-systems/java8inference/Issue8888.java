@@ -15,6 +15,8 @@ public class Issue8888 {
 
   static void take(I[][] a) {}
 
+  static void takeObject(Object o) {}
+
   I[][] field = new I[][] {identity(new I[0])};
 
   I[][] toArray(List<I> list) {
@@ -44,5 +46,22 @@ public class Issue8888 {
 
   I[][] genericArgument(List<I> list) {
     return new I[][] {id(list.toArray(new I[0]))};
+  }
+
+  I[][] parenthesized(List<I> list) {
+    return new I[][] {(list.toArray(new I[0]))};
+  }
+
+  I[][] cast(List<I> list) {
+    return new I[][] {(I[]) list.toArray(new I[0])};
+  }
+
+  Object objectContext(List<I> list) {
+    Object o = new I[][] {list.toArray(new I[0])};
+    return o;
+  }
+
+  void objectArgument(List<I> list) {
+    takeObject(new I[][] {list.toArray(new I[0])});
   }
 }
