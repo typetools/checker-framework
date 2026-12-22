@@ -285,7 +285,8 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
    * of {@code types}, except in a hierarchy whose least upper bound depends on the Java types. When
    * every type has a qualifier in every hierarchy, the result is the same as that of repeated calls
    * to {@link QualifierHierarchy#leastUpperBoundsShallow}, in which the accumulated result has type
-   * {@code componentTM} if that is relevant, and otherwise the type of the first of {@code types}.
+   * {@code componentTM} if that has the same relevance as the elements of {@code types}, and
+   * otherwise the type of the first of {@code types}.
    *
    * @param types the types whose qualifiers to join, at least one, all of which are relevant or all
    *     of which are irrelevant; is not side-effected
@@ -334,12 +335,16 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
           // `lub` describes an array component, not any one initializer, so its type is the
           // component type.  For a hierarchy whose qualifiers depend on the Java type, using an
           // initializer's type, such as `String`, could discard another initializer's qualifier.
-          // But if the component type is irrelevant, such as `Appendable` for the Regex Checker,
-          // then `leastUpperBoundShallow` would discard `lub` in favor of each qualifier of a
-          // relevant type, so use the type of the first initializer instead.  Every element of
-          // `types` has the same relevance, so the join is then the join of the qualifiers.
+          // But if the component type and the initializer types differ in relevance, then
+          // `leastUpperBoundShallow` would return the qualifier of the relevant type and discard
+          // the other.  For example, the component type `Appendable` is irrelevant for the Regex
+          // Checker, and the initializer type `Integer` is irrelevant for it but the component
+          // type `Object` is relevant.  In that case, use the type of the first initializer
+          // instead.  Every element of `types` has the same relevance, so the join is then the
+          // join of the qualifiers.
           lubTM =
-              gatf == null || gatf.isRelevant(componentTM)
+              gatf == null
+                      || gatf.isRelevant(componentTM) == gatf.isRelevant(type.getUnderlyingType())
                   ? componentTM
                   : type.getUnderlyingType();
         } else {
