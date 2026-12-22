@@ -54,6 +54,12 @@ already computed.
 `TypesUtils.canAlias()`.  To change the aliasing judgment, override
 `CFAbstractAnalysis.canAlias()`.
 
+New method `CFAbstractStore.updateForDeferredExecution()` discards each
+refinement that might not hold when a method of an anonymous or local class
+runs, because the method can run long after the class declaration.  A store that
+overrides `updateForMethodCall()` to discard more information should also
+override `updateForDeferredExecution()`.
+
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
 unboxing conversion.  A type system that adapts qualifiers at boxing or

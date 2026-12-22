@@ -1398,13 +1398,23 @@ public abstract class GenericAnnotatedTypeFactory<
     while (!classQueue.isEmpty()) {
       ClassAndStore<Store> qel = classQueue.remove();
       ClassTree ct = qel.classTree();
-      Store capturedStore = qel.store();
       scannedClasses.put(ct, ScanState.IN_PROGRESS);
 
       TreePath preTreePath = getVisitorTreePath();
 
       // Don't call AnnotatedTypeFactory#getPath, because it uses visitorTreePath.
       setVisitorTreePath(TreePath.getPath(this.root, ct));
+
+      // The store for code in `ct` that can run at any time after the declaration of `ct`.
+      Store deferredStore = null;
+      if (qel.store() != null) {
+        deferredStore = analysis.createCopiedStore(qel.store());
+        deferredStore.updateForDeferredExecution();
+      }
+      // The store for the initializers of `ct`. The initializers of an anonymous class run where
+      // the class is declared. A local class can be instantiated at any time after its declaration.
+      Store capturedStore =
+          TypesUtils.isAnonymous(TreeUtils.typeOf(ct)) ? qel.store() : deferredStore;
 
       // start with the captured store as initialization store
       initializationStaticStore = capturedStore;
@@ -1430,7 +1440,7 @@ public abstract class GenericAnnotatedTypeFactory<
             case CLASS, RECORD, ANNOTATION_TYPE, INTERFACE, ENUM ->
                 // Visit inner and nested class trees.
                 // TODO: Use no store for them? What can be captured?
-                classQueue.add(new ClassAndStore<>((ClassTree) m, capturedStore));
+                classQueue.add(new ClassAndStore<>((ClassTree) m, deferredStore));
             case METHOD -> {
               MethodTree mt = (MethodTree) m;
 
@@ -1500,7 +1510,7 @@ public abstract class GenericAnnotatedTypeFactory<
         // TODO: at this point, we don't have any information about
         // fields of superclasses.
         for (CFGMethod method : methods) {
-          performFlowAnalysisForMethod(ct, method, classQueue, fieldValues, capturedStore);
+          performFlowAnalysisForMethod(ct, method, classQueue, fieldValues, deferredStore);
         }
 
         while (!lambdaQueue.isEmpty()) {
