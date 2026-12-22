@@ -1,6 +1,5 @@
 // An annotation in a static context must not call an instance method on an implicit receiver.
 
-import java.util.HashMap;
 import java.util.Map;
 import org.checkerframework.checker.nullness.qual.*;
 import org.checkerframework.dataflow.qual.Pure;
@@ -17,9 +16,11 @@ public class InstanceMethodInStaticContext {
     return null;
   }
 
+  final Map<String, String> map = Map.of();
+
   @Pure
   Map<String, String> instanceMap() {
-    return new HashMap<>();
+    return map;
   }
 
   @EnsuresNonNull("instanceMethod()")
@@ -62,8 +63,7 @@ public class InstanceMethodInStaticContext {
     void accept(String s);
   }
 
-  // :: error: [expression.unparsable]
-  // :: error: [lambda.param]
   static StringConsumer lambdaParameter =
+      // :: error: [expression.unparsable] :: error: [lambda.param]
       (@KeyFor("instanceMap()") String key) -> {};
 }
