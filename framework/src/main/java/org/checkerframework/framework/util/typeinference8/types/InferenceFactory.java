@@ -564,6 +564,14 @@ public class InferenceFactory {
     JavacProcessingEnvironment javacEnv = (JavacProcessingEnvironment) processingEnv;
     Types types = Types.instance(javacEnv.getContext());
 
+    // `Types.lub` ignores the lower bound of a captured type variable.  For example, it returns
+    // Object for `U` and the capture of `? super U`, though `U` is a subtype of the capture.
+    if (TypesUtils.isCapturedTypeVariable(t2) && types.isSubtype(t1, t2)) {
+      return t2;
+    }
+    if (TypesUtils.isCapturedTypeVariable(t1) && types.isSubtype(t2, t1)) {
+      return t1;
+    }
     return types.lub(t1, t2);
   }
 
@@ -1041,13 +1049,41 @@ public class InferenceFactory {
         bAtm.replaceAnnotations(qh.getBottomAnnotations());
       }
     }
-    AnnotatedTypeMirror lubATM = AnnotatedTypes.leastUpperBound(typeFactory, aAtm, bAtm, lubTM);
+    AnnotatedTypeMirror lubATM;
+    if (isCapturedSupertype(bAtm, aAtm, lubTM)) {
+      lubATM = bAtm;
+    } else if (isCapturedSupertype(aAtm, bAtm, lubTM)) {
+      lubATM = aAtm;
+    } else {
+      lubATM = AnnotatedTypes.leastUpperBound(typeFactory, aAtm, bAtm, lubTM);
+    }
     boolean ignoreAnnotations = a.ignoreAnnotations && b.ignoreAnnotations;
     ProperType withOrigin = withOriginOf(a, b, lubTM, lubATM, ignoreAnnotations);
     if (withOrigin == null) {
       withOrigin = withOriginOf(b, a, lubTM, lubATM, ignoreAnnotations);
     }
     return withOrigin != null ? withOrigin : new ProperType(lubATM, context, ignoreAnnotations);
+  }
+
+  /**
+   * Returns true if {@code supertype} is a captured type variable whose Java type is {@code lubTM}
+   * and {@code subtype} is a subtype of {@code supertype}. If so, {@code supertype} is the least
+   * upper bound of the two types. {@link AnnotatedTypes#leastUpperBound} would return a type with
+   * the right bounds, but it drops a primary annotation from a type variable within them, such as
+   * from {@code @Nullable U} in the capture of {@code ? super @Nullable U}, and the result would
+   * not be a supertype of {@code U}.
+   *
+   * @param supertype a type that might be a supertype of {@code subtype}
+   * @param subtype a type that might be a subtype of {@code supertype}
+   * @param lubTM the Java type of the least upper bound of the two types
+   * @return true if {@code supertype} is a captured type variable that is the least upper bound of
+   *     the two types
+   */
+  private boolean isCapturedSupertype(
+      AnnotatedTypeMirror supertype, AnnotatedTypeMirror subtype, TypeMirror lubTM) {
+    return TypesUtils.isCapturedTypeVariable(lubTM)
+        && context.types.isSameType((Type) supertype.getUnderlyingType(), (Type) lubTM)
+        && typeFactory.getTypeHierarchy().isSubtype(subtype, supertype);
   }
 
   /**

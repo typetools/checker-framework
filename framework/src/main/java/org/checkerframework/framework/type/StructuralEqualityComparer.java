@@ -388,7 +388,10 @@ public class StructuralEqualityComparer extends AbstractAtmComboVisitor<Boolean,
     // This case should not happen, but sometimes type argument inference incorrectly infers a
     // captured type, when javac does not. See Issue6755.java.
     if (TypesUtils.isCapturedTypeVariable(type1.underlyingType)) {
-      return visit(boundToCompareToDeclared(type1), type2, unused);
+      if (type1.getLowerBound().getKind() != TypeKind.NULL) {
+        return visit(type1.getLowerBound(), type2, unused);
+      }
+      return visit(type1.getUpperBound(), type2, unused);
     }
     return super.visitTypevar_Declared(type1, type2, unused);
   }
@@ -399,27 +402,11 @@ public class StructuralEqualityComparer extends AbstractAtmComboVisitor<Boolean,
     // This case should not happen, but sometimes type argument inference incorrectly infers a
     // captured type, when javac does not. See Issue6755.java.
     if (TypesUtils.isCapturedTypeVariable(type2.underlyingType)) {
-      return visit(type1, boundToCompareToDeclared(type2), unused);
+      if (type2.getLowerBound().getKind() != TypeKind.NULL) {
+        return visit(type1, type2.getLowerBound(), unused);
+      }
+      return visit(type1, type2.getUpperBound(), unused);
     }
     return super.visitDeclared_Typevar(type1, type2, unused);
-  }
-
-  /**
-   * Returns the bound of {@code capturedTypeVar} to compare to a declared type: the lower bound if
-   * it is a declared type or a captured type variable, and otherwise the upper bound. The lower
-   * bound can be a type that this class cannot compare to a declared type, such as the type
-   * variable {@code U} in the capture of {@code ? super U}.
-   *
-   * @param capturedTypeVar a captured type variable
-   * @return the bound of {@code capturedTypeVar} to compare to a declared type
-   */
-  private static AnnotatedTypeMirror boundToCompareToDeclared(
-      AnnotatedTypeVariable capturedTypeVar) {
-    AnnotatedTypeMirror lowerBound = capturedTypeVar.getLowerBound();
-    if (lowerBound.getKind() == TypeKind.DECLARED
-        || TypesUtils.isCapturedTypeVariable(lowerBound.getUnderlyingType())) {
-      return lowerBound;
-    }
-    return capturedTypeVar.getUpperBound();
   }
 }

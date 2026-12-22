@@ -1,7 +1,8 @@
-// Test that the Nullness Checker does not crash when it compares a captured type variable whose
-// lower
-// bound is a type variable, such as the capture of `? super U`, to a declared type.
+// Test type argument inference when a lower bound of an inference variable is a captured type
+// variable whose own lower bound is a type variable, such as the capture of `? super U`.  The
+// Nullness Checker should not crash, and it should respect the qualifiers of `U`.
 
+import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 public class CaptureWithTypeVariableLowerBound {
@@ -41,5 +42,57 @@ public class CaptureWithTypeVariableLowerBound {
     Sink<? super String> ok = same(superOf(nullable));
     // :: error: [argument]
     Sink<? super @Nullable String> bad = same(superOf(nonNull));
+  }
+
+  <U extends Object> void nonNullBound(
+      Sink<? super U> nonNull, Sink<? super @Nullable U> nullable) {
+    Sink<? super U> ok1 = same(superOf(nonNull));
+    Sink<? super @Nullable U> ok2 = same(superOf(nullable));
+    Sink<? super U> ok3 = same(superOf(nullable));
+    // :: error: [argument]
+    Sink<? super @Nullable U> bad = same(superOf(nonNull));
+  }
+
+  <U extends @Nullable Object> void nullableBound(
+      Sink<? super U> parametric, Sink<? super @Nullable U> nullable) {
+    Sink<? super @Nullable U> ok1 = same(superOf(nullable));
+    Sink<? super U> ok2 = same(superOf(nullable));
+    // :: error: [argument]
+    Sink<? super @Nullable U> bad = same(superOf(parametric));
+  }
+
+  <U extends @Nullable Object> void nonNullUse(
+      Sink<? super @NonNull U> nonNull, Sink<? super U> parametric) {
+    Sink<? super @NonNull U> ok1 = same(superOf(nonNull));
+    Sink<? super @NonNull U> ok2 = same(superOf(parametric));
+    // :: error: [argument]
+    Sink<? super U> bad = same(superOf(nonNull));
+  }
+
+  <U extends Object> void arrayMismatch(Sink<U> sink) {
+    // :: error: [argument]
+    Sink<? super @Nullable U[]> badComponent = same(superOfArray(sink));
+    // :: error: [argument]
+    Sink<? super U @Nullable []> badArray = same(superOfArray(sink));
+  }
+
+  <U extends Object> void nested(Sink<? super U> nonNull, Sink<? super @Nullable U> nullable) {
+    Sink<? super U> ok1 = same(superOf(superOf(nonNull)));
+    Sink<? super U> ok2 = same(superOf(superOf(nullable)));
+    Sink<? super @Nullable U> ok3 = same(superOf(superOf(nullable)));
+    // :: error: [argument]
+    Sink<? super @Nullable U> bad = same(superOf(superOf(nonNull)));
+  }
+
+  <U extends @Nullable Object> void nestedNullableBound(Sink<? super U> parametric) {
+    Sink<? super U> ok = same(superOf(superOf(parametric)));
+    // :: error: [argument]
+    Sink<? super @Nullable U> bad = same(superOf(superOf(parametric)));
+  }
+
+  void nestedDeclaredType(Sink<? super String> nonNull, Sink<? super @Nullable String> nullable) {
+    Sink<? super String> ok = same(superOf(superOf(nullable)));
+    // :: error: [argument]
+    Sink<? super @Nullable String> bad = same(superOf(superOf(nonNull)));
   }
 }
