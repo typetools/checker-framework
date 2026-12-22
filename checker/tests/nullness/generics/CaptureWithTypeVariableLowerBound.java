@@ -25,6 +25,18 @@ public class CaptureWithTypeVariableLowerBound {
     throw new Error();
   }
 
+  static <T extends @Nullable Object> Sink<T> sameNullable(Sink<@Nullable T> sink) {
+    throw new Error();
+  }
+
+  static <T extends @Nullable Object> Sink<? super T> superOfNullable(Sink<@Nullable T> sink) {
+    throw new Error();
+  }
+
+  static <T extends @Nullable Object> Sink<T> sameNonNull(Sink<@NonNull T> sink) {
+    throw new Error();
+  }
+
   <U extends @Nullable Object> void diamond(Sink<? super U> sink) {
     Sink<? super U> s = new Wrapper<>(superOf(sink));
   }
@@ -110,5 +122,26 @@ public class CaptureWithTypeVariableLowerBound {
     Sink<? super String> ok = same(superOf(superOf(nullable)));
     // :: error: [argument]
     Sink<? super @Nullable String> bad = same(superOf(superOf(nonNull)));
+  }
+
+  // The formal parameter type has a qualifier on `T`, so `T` has qualifier lower bounds.  They are
+  // applied to the lower bound of the capture, which might have no primary annotation.
+  <U extends @Nullable Object> void annotatedParameter(
+      Sink<? super @Nullable U> nullable, Sink<? super U> parametric) {
+    Sink<? super U> ok1 = superOfNullable(nullable);
+    Sink<? super U> ok2 = sameNullable(superOf(nullable));
+    // :: error: [argument]
+    Sink<? super U> bad = superOfNullable(parametric);
+  }
+
+  void annotatedParameterDeclaredType(
+      Sink<? super @Nullable String> nullable, Sink<? super @NonNull String> nonNull) {
+    Sink<? super String> ok1 = sameNullable(superOf(nullable));
+    Sink<? super String> ok2 = superOfNullable(nullable);
+    // `nonNull` might be a `Sink<@Nullable Object>`.
+    // :: error: [argument]
+    Sink<? super @NonNull String> bad1 = sameNonNull(nonNull);
+    // :: error: [argument]
+    Sink<? super String> bad2 = superOfNullable(nonNull);
   }
 }
