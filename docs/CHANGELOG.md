@@ -46,6 +46,10 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+A default that a type system registers for an element through
+`QualifierDefaults.addElementDefault()` takes precedence over a
+`@DefaultQualifier` annotation on that same element.
+
 New method `TreeUtils.isVariableTypeInferred()` returns true if a
 variable's type is not written in source code.  On JDK 22 and later,
 `AnnotatedTypeMirror.getExplicitAnnotations()` can return annotations that are
@@ -68,7 +72,8 @@ These methods of `CFAbstractTransfer` no longer call `visitNode()`:
 `visitTypeCast()`; for boolean operands, `visitBitwiseAnd()`,
 `visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`, and
 `visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
-`visitNode()` when both operands are boxed `Boolean`s, which Java compares by
+`visitNode()` when neither operand has type `boolean`, as when each is a boxed
+`Boolean` or a type variable bounded by `Boolean`, which Java compares by
 reference); and, for a boolean literal that is the right operand of `==`, `!=`,
 `&`, `|`, or `^` (possibly within parentheses, `!` operators, and casts), when
 the input has a then-store and an else-store, `visitValueLiteral()`.  A subclass
@@ -147,6 +152,10 @@ of `lv` from the store, instead of keeping its old value.
 If a transfer function produces no value (null) for a node, then
 `AbstractAnalysis` discards the value that an earlier visit of the node produced,
 instead of keeping it.
+
+New method `TypeHierarchy.hasInvariantArrayComponents()` returns true if one
+array type is a subtype of another only if their component types have the same
+qualifiers, as with `-AinvariantArrays`.
 
 New methods in `JavaExpression`:
 
