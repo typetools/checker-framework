@@ -228,13 +228,8 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
       return;
     }
 
-    // Each argument of a call to a signature polymorphic method, such as
-    // `MethodHandle.invokeExact`, corresponds to the component type of the declared varargs
-    // parameter, but javac does not apply the method in variable-arity mode.
     List<AnnotatedTypeMirror> parameters =
-        ElementUtils.isSignaturePolymorphic(type.getElement())
-            ? AnnotatedTypes.parameterTypesForCfgArguments(type, tree.getArguments().size())
-            : AnnotatedTypes.adaptParameters(atypeFactory, type, tree.getArguments(), tree);
+        AnnotatedTypes.adaptParameters(atypeFactory, type, tree.getArguments(), tree);
     List<AnnotatedTypeMirror> arguments =
         CollectionsP.mapList(atypeFactory::getAnnotatedType, tree.getArguments());
 
