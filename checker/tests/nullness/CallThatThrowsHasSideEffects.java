@@ -14,11 +14,15 @@ class CallThatThrowsHasSideEffects {
 
   @Nullable Object g = "a";
 
-  final @Nullable Object finalField = "a";
+  final @Nullable Object finalField;
 
   @MonotonicNonNull Object monotonic;
 
   @Nullable Object @Nullable [] array = new @Nullable Object[] {"a"};
+
+  CallThatThrowsHasSideEffects(@Nullable Object o) {
+    finalField = o;
+  }
 
   void clearAndThrow() {
     f = null;
