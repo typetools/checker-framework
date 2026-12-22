@@ -106,11 +106,33 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
     TypeMirror tm = TreeUtils.typeOf(tree);
 
     if (TypesUtils.isBoxedPrimitive(tm) || TypesUtils.isPrimitive(tm) || TypesUtils.isString(tm)) {
-      AnnotatedTypeMirror atm = atypeFactory.getAnnotatedType(tree);
-      if (atm.hasExplicitAnnotationRelaxed(atypeFactory.GUARDSATISFIED)
-          || atm.hasExplicitAnnotationRelaxed(atypeFactory.GUARDEDBY)
-          || atm.hasExplicitAnnotation(atypeFactory.GUARDEDBYUNKNOWN)
-          || atm.hasExplicitAnnotation(atypeFactory.GUARDEDBYBOTTOM)) {
+      boolean hasGuardAnnotation;
+      if (TreeUtils.isVariableTypeInferred(getCurrentPath())) {
+        // On JDK 22 and later, javac copies annotations from a class file to an inferred type, so
+        // getExplicitAnnotations() can return annotations that are not written in source code.
+        // Examine only the annotations that are written in source code, such as on a lambda
+        // parameter that is declared with `var`.
+        hasGuardAnnotation = false;
+        for (AnnotationMirror anno :
+            TreeUtils.annotationsFromTypeAnnotationTrees(tree.getModifiers().getAnnotations())) {
+          AnnotationMirror canonical = atypeFactory.canonicalAnnotation(anno);
+          if (atypeFactory.areSameByClass(canonical, GuardSatisfied.class)
+              || atypeFactory.areSameByClass(canonical, GuardedBy.class)
+              || atypeFactory.areSameByClass(canonical, GuardedByUnknown.class)
+              || atypeFactory.areSameByClass(canonical, GuardedByBottom.class)) {
+            hasGuardAnnotation = true;
+            break;
+          }
+        }
+      } else {
+        AnnotatedTypeMirror atm = atypeFactory.getAnnotatedType(tree);
+        hasGuardAnnotation =
+            atm.hasExplicitAnnotationRelaxed(atypeFactory.GUARDSATISFIED)
+                || atm.hasExplicitAnnotationRelaxed(atypeFactory.GUARDEDBY)
+                || atm.hasExplicitAnnotation(atypeFactory.GUARDEDBYUNKNOWN)
+                || atm.hasExplicitAnnotation(atypeFactory.GUARDEDBYBOTTOM);
+      }
+      if (hasGuardAnnotation) {
         checker.reportError(tree, "immutable.type.guardedby");
       }
     }
