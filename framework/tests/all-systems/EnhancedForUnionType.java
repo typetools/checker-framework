@@ -3,6 +3,7 @@
 
 import java.util.List;
 
+@SuppressWarnings("ainfertest") // only check WPI for crashes
 public class EnhancedForUnionType {
 
   static class E1 extends Exception {}
@@ -22,7 +23,6 @@ public class EnhancedForUnionType {
   }
 
   @SafeVarargs
-  @SuppressWarnings("nullness")
   static <T> T[] toArray(T... elements) {
     return elements;
   }
