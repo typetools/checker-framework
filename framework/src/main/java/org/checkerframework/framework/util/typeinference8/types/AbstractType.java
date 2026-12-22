@@ -337,28 +337,53 @@ public abstract class AbstractType {
 
   /**
    * Returns the supertype of this type that is the class of the parameterized type {@code
-   * superType}, viewed through a bound of this type's intersection upper bound whose view agrees
-   * with the proper type arguments of {@code superType}. Returns null if this type is not a proper
-   * type whose upper bound (see {@link IgnoredAnnotations#upperBoundIfTypeVariable}) is an
-   * intersection type, or if no such bound exists.
+   * superType}, viewed through a bound of this type's intersection upper bound whose view is
+   * consistent with the current bounds of the inference variables that are type arguments of {@code
+   * superType}. Among such bounds, one whose view also agrees with the proper type arguments of
+   * {@code superType} is preferred; otherwise, the first such bound is used. Returns null if this
+   * type is not a proper type whose upper bound (see {@link
+   * IgnoredAnnotations#upperBoundIfTypeVariable}) is an intersection type, or if no such bound
+   * exists.
+   *
+   * <p>A bound's view is consistent with the bounds of the inference variables if, for each type
+   * argument of {@code superType} that is a use of an inference variable without a primary
+   * annotation, the view's corresponding type argument, if it is a proper type, is compatible with
+   * that variable's current proper bounds; see {@link #isConsistentWithVariableBounds}. The
+   * reduction of the constraint makes the variable equal to that type argument, so a view that is
+   * not consistent would make inference fail.
    *
    * <p>A bound's view agrees with {@code superType} if the type hierarchy accepts the view as a
-   * subtype of {@code superType} with each type argument that is not a proper type replaced by the
-   * view's corresponding type argument. For example, if this type is {@code H extends
-   * NonNullIHolder2<U> & NullableIHolder2<U>}, where {@code NonNullIHolder2<U>} extends {@code
-   * IHolder2<@NonNull U, @NonNull String>} and {@code NullableIHolder2<U>} extends {@code
-   * IHolder2<@Nullable U, @Nullable String>}, and {@code superType} is {@code IHolder2<B, @Nullable
-   * String>} for an inference variable B, then the result is {@code IHolder2<@Nullable U, @Nullable
-   * String>}, from the second bound.
+   * subtype of {@code superType} with each type argument, at any depth, that is not a proper type
+   * replaced by the view's corresponding type argument (see {@link #replaceInferencePositions}).
+   * The fixed qualifiers within a type argument that contains an inference variable, such as the
+   * {@code @Nullable String} of {@code Pair<B, @Nullable String>}, are kept, so they can
+   * distinguish the bounds.
+   *
+   * <p>For example, if this type is {@code H extends NonNullIHolder2<U> & NullableIHolder2<U>},
+   * where {@code NonNullIHolder2<U>} extends {@code IHolder2<@NonNull U, @NonNull String>} and
+   * {@code NullableIHolder2<U>} extends {@code IHolder2<@Nullable U, @Nullable String>}, {@code
+   * superType} is {@code IHolder2<B, @Nullable String>} for an inference variable B, and B has the
+   * lower bound {@code @Nullable U}, then the result is {@code IHolder2<@Nullable U, @Nullable
+   * String>}, from the second bound. If the first bound instead extended {@code IHolder2<@Nullable
+   * U, @NonNull String>} and the second extended {@code IHolder2<@NonNull U, @Nullable String>},
+   * then the result would come from the first bound: the second bound's view agrees with {@code
+   * superType}, but it is not consistent with the lower bound of B.
    *
    * <p>{@link #asSuper(TypeMirror)} views an intersection type through its first bound of a
    * subclass of the class of {@code superType}, as javac does. Every such bound gives the same Java
    * type, but the bounds can differ in their annotations, and the type hierarchy accepts the
    * intersection type as a subtype of {@code superType} if some bound is one.
    *
+   * <p>This is a heuristic: it takes into account only the bounds that the inference variables have
+   * when the constraint is reduced, not bounds that later constraints add. To make those bounds
+   * available, a subtyping constraint for which {@link #hasDifferingIntersectionViews} is true is
+   * reduced after the other constraints in its constraint set.
+   *
    * @param superType a parameterized declared type, which need not be a proper type
    * @return the supertype of this type that is the class of {@code superType}, viewed through a
-   *     bound whose view agrees with the proper type arguments of {@code superType}, or null
+   *     bound whose view is consistent with the current bounds of the inference variables in {@code
+   *     superType}, preferring one whose view agrees with the proper type arguments of {@code
+   *     superType}; or null
    */
   public @Nullable AbstractType asSuperThroughAgreeingBound(AbstractType superType) {
     if (!isProper()) {
@@ -371,20 +396,25 @@ public abstract class AbstractType {
     }
     AnnotatedDeclaredType superATM = (AnnotatedDeclaredType) superType.getAnnotatedType();
     TypeHierarchy typeHierarchy = typeFactory.getTypeHierarchy();
+    AbstractType firstConsistentView = null;
     for (AbstractType bound : upperBound.getIntersectionBounds()) {
       AbstractType view = bound.asSuper(superType.getJavaType());
       List<AbstractType> viewTypeArgs = view == null ? null : view.getTypeArguments();
       if (view == null
           || view.isRaw()
           || viewTypeArgs == null
-          || viewTypeArgs.size() != superTypeArgs.size()) {
+          || viewTypeArgs.size() != superTypeArgs.size()
+          || !isConsistentWithVariableBounds(viewTypeArgs, superTypeArgs)) {
         continue;
+      }
+      if (firstConsistentView == null) {
+        firstConsistentView = view;
       }
       AnnotatedDeclaredType properSuperATM = superATM.deepCopy();
       List<AnnotatedTypeMirror> args = new ArrayList<>(properSuperATM.getTypeArguments());
       for (int i = 0; i < args.size(); i++) {
         if (!superTypeArgs.get(i).isProper()) {
-          args.set(i, viewTypeArgs.get(i).getAnnotatedType());
+          args.set(i, replaceInferencePositions(superTypeArgs.get(i), viewTypeArgs.get(i)));
         }
       }
       properSuperATM.setTypeArguments(args);
@@ -392,7 +422,163 @@ public abstract class AbstractType {
         return view;
       }
     }
-    return null;
+    return firstConsistentView;
+  }
+
+  /**
+   * Returns {@code superArg} with each of its type arguments, at any depth, that contains an
+   * inference variable replaced by the corresponding type argument of {@code viewArg}, so that the
+   * fixed qualifiers of {@code superArg} are kept. For example, if {@code superArg} is {@code
+   * Pair<B, @Nullable String>} for an inference variable B and {@code viewArg} is {@code
+   * Pair<@NonNull U, @NonNull String>}, then the result is {@code Pair<@NonNull U, @Nullable
+   * String>}.
+   *
+   * <p>The primary annotations and the enclosing type of the result are those of {@code viewArg}.
+   * If {@code superArg} is a proper type, the result is {@code superArg}'s annotated type. If
+   * {@code superArg} is not a declared type with the same class and the same number of type
+   * arguments as {@code viewArg} (for example, if it is a use of an inference variable or a
+   * wildcard), then the result is {@code viewArg}'s annotated type.
+   *
+   * @param superArg a type argument of a parameterized type, which need not be a proper type
+   * @param viewArg the corresponding type argument of a view of a type as the class of that
+   *     parameterized type
+   * @return {@code superArg} with the positions that contain inference variables replaced by those
+   *     of {@code viewArg}
+   */
+  private static AnnotatedTypeMirror replaceInferencePositions(
+      AbstractType superArg, AbstractType viewArg) {
+    if (superArg.isProper()) {
+      return superArg.getAnnotatedType();
+    }
+    if (superArg.getTypeKind() == TypeKind.DECLARED
+        && viewArg.getTypeKind() == TypeKind.DECLARED
+        && !superArg.isRaw()
+        && !viewArg.isRaw()
+        && ((DeclaredType) superArg.getJavaType())
+            .asElement()
+            .equals(((DeclaredType) viewArg.getJavaType()).asElement())) {
+      List<AbstractType> superArgArgs = superArg.getTypeArguments();
+      List<AbstractType> viewArgArgs = viewArg.getTypeArguments();
+      if (superArgArgs != null
+          && viewArgArgs != null
+          && !superArgArgs.isEmpty()
+          && superArgArgs.size() == viewArgArgs.size()) {
+        AnnotatedDeclaredType result =
+            (AnnotatedDeclaredType) viewArg.getAnnotatedType().deepCopy();
+        List<AnnotatedTypeMirror> args = new ArrayList<>(superArgArgs.size());
+        for (int i = 0; i < superArgArgs.size(); i++) {
+          args.add(replaceInferencePositions(superArgArgs.get(i), viewArgArgs.get(i)));
+        }
+        result.setTypeArguments(args);
+        return result;
+      }
+    }
+    return viewArg.getAnnotatedType();
+  }
+
+  /**
+   * Returns true if this is a proper type whose upper bound (see {@link
+   * IgnoredAnnotations#upperBoundIfTypeVariable}) is an intersection type, {@code superType} has a
+   * type argument that is not a proper type, and at least two bounds of the intersection type give
+   * views of this type as the class of {@code superType} whose type arguments differ. Then {@link
+   * #asSuperThroughAgreeingBound} chooses among those views by the current bounds of the inference
+   * variables in {@code superType}.
+   *
+   * @param superType a parameterized declared type, which need not be a proper type
+   * @return true if the choice that {@link #asSuperThroughAgreeingBound} makes for {@code
+   *     superType} depends on the bounds of inference variables
+   */
+  public boolean hasDifferingIntersectionViews(AbstractType superType) {
+    if (!isProper()) {
+      return false;
+    }
+    List<AbstractType> superTypeArgs = superType.getTypeArguments();
+    if (superTypeArgs == null) {
+      return false;
+    }
+    boolean hasNonProperArg = false;
+    for (AbstractType arg : superTypeArgs) {
+      if (!arg.isProper()) {
+        hasNonProperArg = true;
+        break;
+      }
+    }
+    if (!hasNonProperArg) {
+      return false;
+    }
+    AbstractType upperBound = IgnoredAnnotations.upperBoundIfTypeVariable(this);
+    if (upperBound.getTypeKind() != TypeKind.INTERSECTION) {
+      return false;
+    }
+    List<AbstractType> firstViewTypeArgs = null;
+    for (AbstractType bound : upperBound.getIntersectionBounds()) {
+      AbstractType view = bound.asSuper(superType.getJavaType());
+      if (view == null || view.isRaw()) {
+        continue;
+      }
+      List<AbstractType> viewTypeArgs = view.getTypeArguments();
+      if (viewTypeArgs == null) {
+        continue;
+      }
+      if (firstViewTypeArgs == null) {
+        firstViewTypeArgs = viewTypeArgs;
+      } else if (!firstViewTypeArgs.equals(viewTypeArgs)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if each proper type argument of {@code viewTypeArgs} that is not a wildcard is
+   * compatible with the current proper bounds of the inference variable whose use is the
+   * corresponding type argument of {@code superTypeArgs}, when that use has no primary annotation.
+   * A type argument X is compatible with the bounds of a variable if each proper lower bound of the
+   * variable is a subtype of X, X is a subtype of each proper upper bound, and X has the same
+   * annotations as each proper equal bound of the same Java type. Other type arguments are not
+   * checked.
+   *
+   * <p>The constraint {@code X <= B}, where B is a use of an inference variable, reduces to {@code
+   * X = B}; so if X is not compatible with the bounds of B, then incorporation fails.
+   *
+   * @param viewTypeArgs the type arguments of a view of a type as the class of a parameterized type
+   * @param superTypeArgs the type arguments of that parameterized type; the same length as {@code
+   *     viewTypeArgs}
+   * @return true if the type arguments of the view are compatible with the current bounds of the
+   *     inference variables that are type arguments of the parameterized type
+   */
+  private boolean isConsistentWithVariableBounds(
+      List<AbstractType> viewTypeArgs, List<AbstractType> superTypeArgs) {
+    for (int i = 0; i < superTypeArgs.size(); i++) {
+      if (!(superTypeArgs.get(i) instanceof UseOfVariable use)
+          || !(viewTypeArgs.get(i) instanceof ProperType viewArg)
+          || viewArg.getTypeKind() == TypeKind.WILDCARD
+          // A use with a primary annotation gives the variable bounds whose annotations are
+          // ignored, so the annotations of the view's type argument do not constrain it.
+          || !use.getAnnotatedType().getPrimaryAnnotations().isEmpty()) {
+        continue;
+      }
+      VariableBounds bounds = use.getVariable().getBounds();
+      for (ProperType lower : bounds.findProperLowerBounds()) {
+        if (lower.isSubType(viewArg) != ConstraintSet.TRUE) {
+          return false;
+        }
+      }
+      for (ProperType upper : bounds.findProperUpperBounds()) {
+        if (viewArg.isSubType(upper) != ConstraintSet.TRUE) {
+          return false;
+        }
+      }
+      for (AbstractType equal : bounds.getBoundsOfKind(VariableBounds.BoundKind.EQUAL)) {
+        if (equal instanceof ProperType properEqual
+            && properEqual.getTypeKind() != TypeKind.WILDCARD
+            && context.modelTypes.isSameType(properEqual.getJavaType(), viewArg.getJavaType())
+            && viewArg.checkAnnotationEquality(properEqual) != ConstraintSet.TRUE) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   /**
