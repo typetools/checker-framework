@@ -1199,7 +1199,9 @@ public final class TypesUtils {
    * {@code Integer} and {@code Runnable}, though {@link #canAlias} returns false for them. Like
    * {@link #canAlias}, it returns true for {@code Integer[]} and {@code Runnable[]}, and it returns
    * false for {@code T[]} and {@code Thread[]}, if {@code T extends Number & Runnable}, because no
-   * class is a subclass of both {@code Number} and {@code Thread}.
+   * class is a subclass of both {@code Number} and {@code Thread}. Also like {@link #canAlias}, it
+   * compares a union type by the erased bounds of its alternatives' least upper bound, not
+   * alternative by alternative.
    *
    * @param a the type of an expression
    * @param b the type of another expression
