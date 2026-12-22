@@ -549,15 +549,7 @@ public class AsSuperVisitor extends AbstractAtmComboVisitor<AnnotatedTypeMirror,
   @Override
   public AnnotatedTypeMirror visitPrimitive_Declared(
       AnnotatedPrimitiveType type, AnnotatedDeclaredType superType, Void p) {
-    if (TypesUtils.isBoxedPrimitive(superType.getUnderlyingType())) {
-      TypeMirror unboxedSuper = types.unboxedType(superType.getUnderlyingType());
-      if (unboxedSuper.getKind() != type.getKind()
-          && TypesUtils.canBeNarrowingPrimitiveConversion(unboxedSuper, types)) {
-        AnnotatedPrimitiveType narrowedType = atypeFactory.getNarrowedPrimitive(type, unboxedSuper);
-        return visit(narrowedType, superType, p);
-      }
-    }
-    return visitPrimitive_Other(type, superType, p);
+    return visit(atypeFactory.getBoxedType(type, superType.getUnderlyingType()), superType, p);
   }
 
   @Override
