@@ -482,7 +482,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       return null;
     }
     if (checkRecordPatternTypeInference(deconstructionPatternTree)) {
-      checkRecordPatternAccessorReceivers(deconstructionPatternTree);
+      // No accessor of a record pattern that can never match is invoked.
+      if (!atypeFactory.isImpossibleRecordPatternMatch(deconstructionPatternTree)
+          && !enclosingRecordPatternMatchImpossible()) {
+        checkRecordPatternAccessorReceivers(deconstructionPatternTree);
+      }
       checkNestedTypePatterns(deconstructionPatternTree);
     }
     return null;
@@ -536,6 +540,27 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         path != null && TreeUtils.isDeconstructionPatternTree(path.getLeaf());
         path = path.getParentPath()) {
       if (atypeFactory.getRecordPatternTypeInferenceFailure(path.getLeaf()) != null) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if the tree being visited is nested in a record pattern that no value of its
+   * matched type can match. No accessor of a record pattern nested in such a record pattern is
+   * invoked.
+   *
+   * <p>The current path must lead to the parent of the tree being visited, as it does when {@link
+   * #scan} calls {@link #visitDeconstructionPattern21}.
+   *
+   * @return true if the tree being visited is nested in a record pattern that can never match
+   */
+  private boolean enclosingRecordPatternMatchImpossible() {
+    for (TreePath path = getCurrentPath();
+        path != null && TreeUtils.isDeconstructionPatternTree(path.getLeaf());
+        path = path.getParentPath()) {
+      if (atypeFactory.isImpossibleRecordPatternMatch(path.getLeaf())) {
         return true;
       }
     }
@@ -5094,7 +5119,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     } else {
       // `result` is false.
       // Use an error key only if it's overridden by a checker.
-      FoundRequired pair = FoundRequired.of(valueType, varType);
+      // The "found" type is the type that the subtype test compared:  the type of the value after
+      // the assignment widens, narrows, unboxes, or boxes it.
+      AnnotatedTypeMirror foundType =
+          widenedValueType instanceof AnnotatedPrimitiveType primitiveValueType
+                  && !varType.getKind().isPrimitive()
+              ? atypeFactory.getBoxedType(primitiveValueType, varType.getUnderlyingType())
+              : widenedValueType;
+      FoundRequired pair = FoundRequired.of(foundType, varType);
       String valueTypeString = pair.found;
       String varTypeString = pair.required;
       checker.reportError(
