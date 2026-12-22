@@ -3372,6 +3372,23 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
+   * Returns the annotated type of the boxing conversion (JLS 5.1.7) of the value of {@code tree},
+   * whose type is {@code type}. A subclass can override this method if the result depends on the
+   * expression, not just its type. For example, the Interning Checker returns an interned type for
+   * the boxing of the constant {@code 5}, because every boxing of {@code 5} yields the same object.
+   *
+   * <p>In the {@code AnnotatedTypeFactory} implementation, the result is {@code
+   * getBoxedType(type)}.
+   *
+   * @param tree an expression of primitive type
+   * @param type the annotated type of {@code tree}
+   * @return the annotated type of the boxing conversion of the value of {@code tree}
+   */
+  public AnnotatedDeclaredType getBoxedType(ExpressionTree tree, AnnotatedPrimitiveType type) {
+    return getBoxedType(type);
+  }
+
+  /**
    * Returns the annotated boxed type that results from assigning a value of type {@code type} to a
    * variable of type {@code targetType}. If {@code targetType} is a boxed {@code byte}, {@code
    * short}, or {@code char} whose primitive type differs from {@code type}, then the assignment
