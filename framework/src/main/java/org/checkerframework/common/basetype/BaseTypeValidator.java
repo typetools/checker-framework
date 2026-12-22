@@ -34,6 +34,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclared
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersectionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedPrimitiveType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedUnionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.AnnotatedTypeParameterBounds;
 import org.checkerframework.framework.type.QualifierHierarchy;
@@ -127,20 +128,24 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
   }
 
   /**
-   * Returns true if the top-level declared or primitive type should be checked.
+   * Returns true if the top-level declared or primitive type should be checked. If {@code type} is
+   * a union type, such as the type of a multi-catch exception parameter, then the result applies to
+   * each of its alternatives.
    *
-   * <p>If {@code type} is not a declared or primitive type, then this method returns true.
+   * <p>If {@code type} is not a declared, primitive, or union type, then this method returns true.
    *
    * <p>The top-level type is not checked if the tree is a local variable or an expression tree.
    *
    * @param type the AnnotatedTypeMirror being validated
    * @param tree a Tree whose type is {@code type}
-   * @return true if the top-level type should be checked, if {@code type} is a declared or
-   *     primitive type
+   * @return true if the top-level type should be checked, if {@code type} is a declared, primitive,
+   *     or union type
    */
   protected boolean shouldCheckTopLevelDeclaredOrPrimitiveType(
       AnnotatedTypeMirror type, Tree tree) {
-    if (type.getKind() != TypeKind.DECLARED && !type.getKind().isPrimitive()) {
+    if (type.getKind() != TypeKind.DECLARED
+        && type.getKind() != TypeKind.UNION
+        && !type.getKind().isPrimitive()) {
       return true;
     }
     return !TreeUtils.isLocalVariable(tree)
@@ -292,6 +297,19 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    */
   protected void reportInvalidAnnotationsOnUse(AnnotatedTypeMirror type, Tree p) {
     reportValidityResultOnUnannotatedType("annotations.on.use", type, p);
+  }
+
+  @Override
+  public Void visitUnion(AnnotatedUnionType type, Tree tree) {
+    // Each alternative is at the same level as the union type itself, so treat every alternative as
+    // the union type is treated.  `visitDeclared` sets `checkTopLevelDeclaredOrPrimitiveType` to
+    // true, so set it again before each alternative.
+    boolean checkAlternatives = checkTopLevelDeclaredOrPrimitiveType;
+    for (AnnotatedDeclaredType alternative : type.getAlternatives()) {
+      checkTopLevelDeclaredOrPrimitiveType = checkAlternatives;
+      scan(alternative, tree);
+    }
+    return null;
   }
 
   @Override
