@@ -922,12 +922,20 @@ public final class Resolution {
 
       Set<AbstractType> upperBounds = variable.getBounds().upperBounds();
       // Omit bounds that contain uninstantiated variables outside `as`, such as `alpha` in
-      // `variable <: alpha`.  A bound can contain an instantiated variable outside `as` whose
-      // instantiation InferenceType#applyInstantiations did not apply, because that instantiation
-      // ignores annotations and the result would not be proper.  Such a bound is kept, and
-      // getSubsTypeArgs below applies the instantiation.  The annotations at the ignored positions
-      // of that instantiation are then treated as real in the bound of the fresh type variable,
-      // and they do not change if the instantiation changes later.
+      // `variable <: alpha`.  An instantiated variable is not a reason to omit a bound:
+      // getSubsTypeArgs below applies the instantiation, and omitting the bound would lose a real
+      // constraint on the fresh type variable.  There are two reasons that the instantiation might
+      // not have been applied to the bound already:
+      //  * The instantiation has ignored annotations, either its primary annotations or those at
+      //    nested positions (see InferenceType#applyInstantiations), and the result of applying it
+      //    would not be proper.  The instantiated variable can be in `as` or not.
+      //  * The instantiated variable is in `as`, and it gets its instantiation in a later iteration
+      //    of this loop, after this iteration examines the bound.
+      //
+      // TODO: If the instantiation has ignored annotations, then the bound of the fresh type
+      // variable treats the annotations at the ignored positions of that instantiation as real, and
+      // those annotations do not change if the instantiation changes later.  See the TODO in
+      // InferenceFactory#getSubsTypeArgs for possible fixes.
       upperBounds.removeIf(u ->
           !u.getInferenceVariables().stream()
               .allMatch(v -> as.contains(v) || v.getInstantiation() != null));
