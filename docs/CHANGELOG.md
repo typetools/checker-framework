@@ -36,6 +36,10 @@ assigning `other` might change the value of the expression:  that is, if `other`
 might denote a location (a variable, field, or array element) that the
 expression or one of its subexpressions reads.
 
+A default that a type system registers for an element through
+`QualifierDefaults.addElementDefault()` takes precedence over a
+`@DefaultQualifier` annotation on that same element.
+
 New method `TreeUtils.isVariableTypeInferred()` returns true if a
 variable's type is not written in source code.  On JDK 22 and later,
 `AnnotatedTypeMirror.getExplicitAnnotations()` can return annotations that are
@@ -86,6 +90,10 @@ New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 unboxing conversion.  A type system that adapts qualifiers at boxing or
 unboxing should override those methods rather than `getBoxedType()` and
 `getUnboxedType()`.
+
+New method `TypeHierarchy.hasInvariantArrayComponents()` returns true if one
+array type is a subtype of another only if their component types have the same
+qualifiers, as with `-AinvariantArrays`.
 
 New methods in `JavaExpression`:
 
