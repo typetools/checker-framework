@@ -227,10 +227,7 @@ public final class CFGTranslationPhaseThree {
    * @return the single successor of the set of the empty basic blocks, or an element of {@code
    *     emptyBlocks} if the empty basic blocks lead to a cycle of empty basic blocks
    */
-  @SuppressWarnings({
-    "interning:not.interned", // CFG node comparisons
-    "nullness" // successors
-  })
+  @SuppressWarnings("nullness") // successors
   /*package-protected*/ static BlockImpl computeNeighborhoodOfEmptyBlock(
       RegularBlockImpl start,
       Set<RegularBlockImpl> emptyBlocks,
