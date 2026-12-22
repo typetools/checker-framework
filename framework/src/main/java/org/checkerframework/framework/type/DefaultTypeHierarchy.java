@@ -125,6 +125,11 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
         TreeUtils.getMethod(Covariant.class, "value", 0, checker.getProcessingEnvironment());
   }
 
+  @Override
+  public boolean hasInvariantArrayComponents() {
+    return invariantArrayComponents;
+  }
+
   /**
    * Creates the equality comparer.
    *
@@ -926,17 +931,8 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
   @Override
   public Boolean visitPrimitive_Declared(
       AnnotatedPrimitiveType subtype, AnnotatedDeclaredType supertype, Void p) {
-    AnnotatedTypeFactory atypeFactory = subtype.atypeFactory;
-    Types types = atypeFactory.types;
-    AnnotatedPrimitiveType narrowedType = subtype;
-    if (TypesUtils.isBoxedPrimitive(supertype.getUnderlyingType())) {
-      TypeMirror unboxedSuper = types.unboxedType(supertype.getUnderlyingType());
-      if (unboxedSuper.getKind() != subtype.getKind()
-          && TypesUtils.canBeNarrowingPrimitiveConversion(unboxedSuper, types)) {
-        narrowedType = atypeFactory.getNarrowedPrimitive(subtype, unboxedSuper);
-      }
-    }
-    AnnotatedTypeMirror boxedSubtype = atypeFactory.getBoxedType(narrowedType);
+    AnnotatedTypeMirror boxedSubtype =
+        subtype.atypeFactory.getBoxedType(subtype, supertype.getUnderlyingType());
     return isPrimarySubtype(boxedSubtype, supertype);
   }
 
