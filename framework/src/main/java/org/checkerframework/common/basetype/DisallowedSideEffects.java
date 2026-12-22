@@ -517,9 +517,6 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param thisClass the class of the object that {@code this} denotes in the code being checked,
    *     or null if it is not known; see {@link #thisClass}
    */
-  @SuppressWarnings(
-      "nullness:method.invocation" // the callees read no field that is unset when they are called
-  )
   protected DisallowedSideEffects(
       List<JavaExpression> sideEffectsOnlyExpressions,
       List<? extends Tree> checkedCode,
@@ -1976,8 +1973,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     int call = numCalls++;
     // `node`, if the call executes at most once per execution of the code being checked.
-    @Nullable Tree callSite;
-    @Nullable TreePath path = getCurrentPath();
+    Tree callSite;
+    TreePath path = getCurrentPath();
     if (path != null
         && path.getLeaf() instanceof EnhancedForLoopTree
         && invokedElem.getSimpleName().contentEquals("iterator")) {
@@ -6167,7 +6164,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   private static @Nullable Tree singleExecutionSite(Tree store, @Nullable TreePath startPath) {
     // The child of `leaf` on the path to `store`.
     Tree child = null;
-    for (@Nullable TreePath path = startPath;
+    for (TreePath path = startPath;
         path != null;
         child = path.getLeaf(), path = path.getParentPath()) {
       Tree leaf = path.getLeaf();
