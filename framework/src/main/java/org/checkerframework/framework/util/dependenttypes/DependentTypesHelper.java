@@ -1521,6 +1521,10 @@ public class DependentTypesHelper {
    * because a conversion might change the value, as in {@code end = (int) end} where {@code end} is
    * a {@code long}: a {@link JavaExpression} does not represent a conversion.
    *
+   * <p>This method assumes concurrent semantics if the {@code -AconcurrentSemantics} command-line
+   * option is given (see {@link #isSelfAssignment(Tree, Tree, JavaExpression, JavaExpression,
+   * boolean)}).
+   *
    * @param targetTree the left-hand side of an assignment
    * @param valueTree the right-hand side of the assignment
    * @param target the Java expression for {@code targetTree}
@@ -1529,6 +1533,38 @@ public class DependentTypesHelper {
    */
   public boolean isSelfAssignment(
       Tree targetTree, Tree valueTree, JavaExpression target, JavaExpression value) {
+    return isSelfAssignment(
+        targetTree,
+        valueTree,
+        target,
+        value,
+        factory.getChecker().hasOption("concurrentSemantics"));
+  }
+
+  /**
+   * Like {@link #isSelfAssignment(Tree, Tree, JavaExpression, JavaExpression)}, but under
+   * concurrent semantics, also returns false if another thread might reassign a variable that
+   * selects which variable {@code target} denotes: the receiver of a field access, or the array or
+   * the index of an array access. Java evaluates the selectors of the left-hand side before the
+   * right-hand side, so if another thread reassigns {@code k} in between, then {@code rows[k] =
+   * rows[k]} might assign one element the value of another. A selector that is a local variable, as
+   * {@code k} is in that assignment if {@code rows} and {@code k} are local variables, cannot be
+   * reassigned by another thread.
+   *
+   * @param targetTree the left-hand side of an assignment
+   * @param valueTree the right-hand side of the assignment
+   * @param target the Java expression for {@code targetTree}
+   * @param value the Java expression for {@code valueTree}
+   * @param concurrentSemantics true if another thread might run between the evaluations of the two
+   *     sides of the assignment
+   * @return true if the assignment does not change the value of {@code target}
+   */
+  public boolean isSelfAssignment(
+      Tree targetTree,
+      Tree valueTree,
+      JavaExpression target,
+      JavaExpression value,
+      boolean concurrentSemantics) {
     return value.syntacticEquals(target)
         && sameObjectReferences(targetTree, valueTree)
         && isPureThroughout(target)
@@ -1536,7 +1572,42 @@ public class DependentTypesHelper {
         && !discardsQualifier(valueTree)
         && !mightYieldFreshObject(targetTree)
         && !mightYieldFreshObject(valueTree)
-        && (isSameNameChain(targetTree, valueTree) || !mightInitializeClass(targetTree, valueTree));
+        && (isSameNameChain(targetTree, valueTree) || !mightInitializeClass(targetTree, valueTree))
+        && !(concurrentSemantics && selectorIsAssignableByOtherCode(target));
+  }
+
+  /**
+   * Returns true if other code, such as another thread, might reassign a variable in an expression
+   * that selects which variable {@code target} denotes: the receiver of a field access, or the
+   * array or the index of an array access. A selector that contains a method call counts: the
+   * method might read mutable heap state that its receiver and arguments do not show, as a static
+   * method {@code current()} might return the value of a mutable static field.
+   *
+   * @param target the Java expression for the left-hand side of an assignment
+   * @return true if other code might reassign a variable that selects which variable {@code target}
+   *     denotes
+   */
+  private static boolean selectorIsAssignableByOtherCode(JavaExpression target) {
+    if (target instanceof FieldAccess fieldAccess) {
+      return isAssignableByOtherCode(fieldAccess.getReceiver());
+    } else if (target instanceof ArrayAccess arrayAccess) {
+      return isAssignableByOtherCode(arrayAccess.getArray())
+          || isAssignableByOtherCode(arrayAccess.getIndex());
+    } else {
+      return false;
+    }
+  }
+
+  /**
+   * Returns true if other code, such as another thread, might change the value of {@code selector}:
+   * if {@link JavaExpression#isAssignableByOtherCode} returns true, or if {@code selector} contains
+   * a method call, whose result might depend on mutable heap state that the method reads.
+   *
+   * @param selector a selector of the left-hand side of an assignment
+   * @return true if other code might change the value of {@code selector}
+   */
+  private static boolean isAssignableByOtherCode(JavaExpression selector) {
+    return selector.isAssignableByOtherCode() || selector.containsOfClass(MethodCall.class);
   }
 
   /**
@@ -2581,11 +2652,15 @@ public class DependentTypesHelper {
    * {@code h} parses as an access of the field {@code f} of a different class. That can happen only
    * in a class that has an enclosing instance (see {@link #hasEnclosingInstance}). Likewise, an
    * access of a field with the same name as {@code field} whose receiver is rooted at a local
-   * variable (see {@link #isRootedAtLocalVariable}) counts, other than an array's {@code length}:
-   * at {@code path}, the local variable's name might denote a different variable than where the
-   * expression was written. Otherwise, only an access of {@code field} itself counts. In a class
-   * that has an enclosing instance, a call of {@code String.length()} whose receiver is rooted at
-   * {@code this} or {@code super} counts as a method call that might read {@code field}.
+   * variable (see {@link #isRootedAtLocalVariable}) counts: at {@code path}, the local variable's
+   * name might denote a different variable than where the expression was written. An array's {@code
+   * length} does not count, unless that local variable might not be the one that the expression
+   * named where it was written (see {@link #mightDenoteAnotherLocal}). Otherwise, only an access of
+   * {@code field} itself counts. In a class that has an enclosing instance, a call of {@code
+   * String.length()} whose receiver is rooted at {@code this} or {@code super} counts as a method
+   * call that might read {@code field}, as does a call of {@code String.length()} whose receiver is
+   * rooted at a local variable that might not be the one that the expression named where it was
+   * written (see {@link #mightDenoteAnotherLocal}).
    *
    * @param expression a standardized Java expression, such as "a.length" or "this.f"
    * @param field a field
@@ -2622,15 +2697,21 @@ public class DependentTypesHelper {
         // Similarly, a local variable at `path` might not be the one that the expression named
         // where it was written:  a later block might declare a different local variable with the
         // same name and a different type, so "h.f" parses as an access of a different field `f`.
-        // An array's `length`, however, is not a field that an assignment can change.
+        // An array's `length`, however, is not a field that an assignment can change, unless the
+        // receiver's root local variable might have been a different variable where the
+        // expression was written:  "h.length" might have been written where `h` was a variable
+        // whose class has a field `length`, and a later block might declare an `int[] h`.
         JavaExpression receiver = fieldAccessExpr.getReceiver();
         boolean sameName = accessed.getSimpleName().contentEquals(field.getSimpleName());
+        LocalVariable rootLocal = rootLocalVariable(receiver);
         if (accessed.equals(field)
             || (sameName && mightHideEnclosingFields && isRootedAtThisOrSuper(receiver))
             || (sameName
                 && isRootedAtLocalVariable(receiver)
                 && !(receiver.getType().getKind() == TypeKind.ARRAY
-                    && accessed.getSimpleName().contentEquals("length")))) {
+                    && accessed.getSimpleName().contentEquals("length")
+                    && rootLocal != null
+                    && !mightDenoteAnotherLocal(rootLocal, path)))) {
           found = true;
         }
         return super.visitFieldAccess(fieldAccessExpr, p);
@@ -2643,9 +2724,15 @@ public class DependentTypesHelper {
         // "super" might be a different call:  "this.s.length()" might have been
         // `Outer.this.s.length()`, which in a class that declares its own field `s` of type
         // `String` parses as a call of `String.length()`, but which might call a method `length()`
-        // of the class of `Outer.this.s` that reads `field`.
+        // of the class of `Outer.this.s` that reads `field`.  Likewise, a call whose receiver is
+        // rooted at a local variable might be a different call:  "h.length()" might have been
+        // written where `h` denoted a variable whose class has a method `length()` that reads
+        // `field`, and a later block might declare a `String h`.
+        JavaExpression receiver = methodCallExpr.getReceiver();
+        LocalVariable rootLocal = rootLocalVariable(receiver);
         if (!isStringLength(methodCallExpr)
-            || (mightHideEnclosingFields && isRootedAtThisOrSuper(methodCallExpr.getReceiver()))) {
+            || (mightHideEnclosingFields && isRootedAtThisOrSuper(receiver))
+            || (rootLocal != null && mightDenoteAnotherLocal(rootLocal, path))) {
           found = true;
         }
         return super.visitMethodCall(methodCallExpr, p);
@@ -2717,17 +2804,86 @@ public class DependentTypesHelper {
    *     rooted at one
    */
   private static boolean isRootedAtLocalVariable(JavaExpression expression) {
+    return rootLocalVariable(expression) != null;
+  }
+
+  /**
+   * Returns the local variable at which {@code expression} is rooted (see {@link
+   * #isRootedAtLocalVariable}), or null if it is not rooted at a local variable.
+   *
+   * @param expression a Java expression
+   * @return the local variable at which {@code expression} is rooted, or null
+   */
+  private static @Nullable LocalVariable rootLocalVariable(JavaExpression expression) {
     while (true) {
-      if (expression instanceof LocalVariable) {
-        return true;
+      if (expression instanceof LocalVariable localVariable) {
+        return localVariable;
       } else if (expression instanceof FieldAccess fieldAccess) {
         expression = fieldAccess.getReceiver();
       } else if (expression instanceof ArrayAccess arrayAccess) {
         expression = arrayAccess.getArray();
       } else {
-        return false;
+        return null;
       }
     }
+  }
+
+  /**
+   * Returns true if an expression that was written elsewhere and that names {@code local} when
+   * parsed at {@code path} might have named a different local variable where it was written. That
+   * is so if the outermost method, initializer, or field declaration that encloses {@code path}
+   * (see {@link #outermostMember}), within which the facts of the store at {@code path} and of the
+   * variables that the code at {@code path} captures are written, declares another local variable
+   * with the same name as {@code local}. It is also so if that code cannot be determined.
+   *
+   * @param local a local variable, as parsed at {@code path}
+   * @param path a location
+   * @return true if an expression that names {@code local} at {@code path} might have named a
+   *     different local variable where it was written
+   */
+  private static boolean mightDenoteAnotherLocal(LocalVariable local, TreePath path) {
+    Tree member = outermostMember(path);
+    if (member == null) {
+      return true;
+    }
+    VariableElement element = local.getElement();
+    Name name = element.getSimpleName();
+    boolean[] found = {false};
+    new TreeScanner<Void, Void>() {
+      @Override
+      public Void visitVariable(VariableTree variableTree, Void p) {
+        if (variableTree.getName().contentEquals(name)
+            && !Objects.equals(element, TreeUtils.elementFromDeclaration(variableTree))) {
+          found[0] = true;
+        }
+        return super.visitVariable(variableTree, p);
+      }
+    }.scan(member, null);
+    return found[0];
+  }
+
+  /**
+   * Returns the outermost method, initializer, or field declaration that encloses {@code path} and
+   * that is a member of a class, or null if there is none. Code in a class that such a member
+   * declares, such as a local class or an anonymous class, is within the member.
+   *
+   * @param path a location
+   * @return the outermost member of a class, other than a class, that encloses {@code path}, or
+   *     null if there is none
+   */
+  private static @Nullable Tree outermostMember(TreePath path) {
+    Tree result = null;
+    TreePath p = path;
+    TreePath parent = p.getParentPath();
+    while (parent != null) {
+      Tree leaf = p.getLeaf();
+      if (!(leaf instanceof ClassTree) && parent.getLeaf() instanceof ClassTree) {
+        result = leaf;
+      }
+      p = parent;
+      parent = p.getParentPath();
+    }
+    return result;
   }
 
   /**
