@@ -1,5 +1,6 @@
 package org.checkerframework.framework.util.typeinference8.types;
 
+import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ConditionalExpressionTree;
@@ -15,6 +16,7 @@ import com.sun.source.tree.SwitchExpressionTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TypeCastTree;
 import com.sun.source.util.TreePath;
+import com.sun.source.util.TreeScanner;
 import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.code.Types;
@@ -251,7 +253,10 @@ public class InferenceFactory {
       }
       case NEW_ARRAY -> {
         NewArrayTree newArrayTree = (NewArrayTree) contextTree;
-        AnnotatedArrayType type = factory.getAnnotatedType(newArrayTree);
+        AnnotatedArrayType type = arrayCreationTypeFromContext(newArrayTree);
+        if (type == null) {
+          type = factory.getAnnotatedType(newArrayTree);
+        }
         AnnotatedTypeMirror component = type.getComponentType();
         return new ProperType(component, this.context);
       }
@@ -292,6 +297,115 @@ public class InferenceFactory {
         }
       }
     }
+  }
+
+  /**
+   * Returns the type that the context of {@code newArrayTree} requires for {@code newArrayTree}, or
+   * null if that type is unknown or is not the type of {@code newArrayTree}.
+   *
+   * <p>The target type of an array initializer, such as {@code list.toArray(new I[0])} in {@code
+   * new I[][] {list.toArray(new I[0])}}, is the component type of the array creation. The type that
+   * {@link AnnotatedTypeFactory#getAnnotatedType(Tree)} returns for an array creation depends on
+   * the types of its initializers: for example, {@link
+   * org.checkerframework.framework.type.treeannotator.PropagationTreeAnnotator} computes the least
+   * upper bound of their annotations. So computing the target type of an initializer from that type
+   * requires the type of the initializer whose type arguments are being inferred, and inference can
+   * return only a partial result for it. The type that the context of the array creation requires
+   * does not depend on the initializers.
+   *
+   * <p>This method returns null if {@code newArrayTree} contains an explicit annotation, because
+   * the type of {@code newArrayTree} then might differ from the type that its context requires. It
+   * also returns null if the context of {@code newArrayTree} is not an assignment, a variable
+   * declaration, a return statement in a method, or an array creation for which this method returns
+   * non-null, because the types of other contexts can depend on type argument inference.
+   *
+   * @param newArrayTree an array creation
+   * @return the type that the context of {@code newArrayTree} requires for {@code newArrayTree}, or
+   *     null if that type is unknown or is not the type of {@code newArrayTree}
+   */
+  private @Nullable AnnotatedArrayType arrayCreationTypeFromContext(NewArrayTree newArrayTree) {
+    GenericAnnotatedTypeFactory<?, ?, ?, ?> factory =
+        (GenericAnnotatedTypeFactory<?, ?, ?, ?>) context.typeFactory;
+    if (hasExplicitAnnotation(newArrayTree)) {
+      return null;
+    }
+    TreePath arrayPath = factory.getPath(newArrayTree);
+    if (arrayPath == null) {
+      return null;
+    }
+    Tree arrayContext = TreePathUtil.getContextForPolyExpression(arrayPath);
+    if (arrayContext == null) {
+      return null;
+    }
+    AnnotatedTypeMirror contextType;
+    switch (arrayContext.getKind()) {
+      case ASSIGNMENT -> {
+        ExpressionTree variable = ((AssignmentTree) arrayContext).getVariable();
+        contextType = factory.getAnnotatedTypeLhs(variable);
+      }
+      case VARIABLE -> contextType = assignedToVariable(factory, arrayContext);
+      case RETURN -> {
+        Tree enclosing = TreePathUtil.enclosingMethodOrLambda(arrayPath);
+        if (!(enclosing instanceof MethodTree methodTree)) {
+          return null;
+        }
+        contextType = factory.getMethodReturnType(methodTree);
+      }
+      case NEW_ARRAY -> {
+        AnnotatedArrayType outerType = arrayCreationTypeFromContext((NewArrayTree) arrayContext);
+        if (outerType == null) {
+          return null;
+        }
+        contextType = outerType.getComponentType();
+      }
+      default -> {
+        return null;
+      }
+    }
+    if (!(contextType instanceof AnnotatedArrayType contextArrayType)
+        || !factory
+            .getProcessingEnv()
+            .getTypeUtils()
+            .isSameType(contextType.getUnderlyingType(), TreeUtils.typeOf(newArrayTree))) {
+      return null;
+    }
+    return contextArrayType;
+  }
+
+  /**
+   * Returns true if {@code newArrayTree} contains an explicit type annotation, outside its
+   * initializers, as in {@code new @A String @B [] {s}} or {@code new List<@A String>[] {list}}.
+   *
+   * @param newArrayTree an array creation
+   * @return true if {@code newArrayTree} contains an explicit type annotation, outside its
+   *     initializers
+   */
+  private static boolean hasExplicitAnnotation(NewArrayTree newArrayTree) {
+    if (!newArrayTree.getAnnotations().isEmpty()) {
+      return true;
+    }
+    for (List<? extends AnnotationTree> dimAnnotations : newArrayTree.getDimAnnotations()) {
+      if (!dimAnnotations.isEmpty()) {
+        return true;
+      }
+    }
+    Tree elementType = newArrayTree.getType();
+    if (elementType == null) {
+      return false;
+    }
+    Boolean found =
+        new TreeScanner<Boolean, Void>() {
+          @Override
+          public Boolean visitAnnotation(AnnotationTree tree, Void p) {
+            return true;
+          }
+
+          @Override
+          public Boolean reduce(Boolean r1, Boolean r2) {
+            return Boolean.TRUE.equals(r1) || Boolean.TRUE.equals(r2);
+          }
+        }.scan(elementType, null);
+    return Boolean.TRUE.equals(found);
   }
 
   /**
