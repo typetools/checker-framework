@@ -103,4 +103,32 @@ public class PurityMethodRef {
     // :: error: [purity.methodref]
     PureRunnable r2 = PurityMethodRef::myDeterministicVoidMethod;
   }
+
+  @FunctionalInterface
+  interface SefArrayMaker {
+    @SideEffectFree
+    String[] make(int n);
+  }
+
+  @FunctionalInterface
+  interface DetArrayMaker {
+    @Deterministic
+    String[] make(int n);
+  }
+
+  @FunctionalInterface
+  interface PlainArrayMaker {
+    String[] make(int n);
+  }
+
+  /**
+   * Creating an array modifies nothing that exists before the call, so an array constructor
+   * reference is side-effect-free. Like any object creation, it is not deterministic.
+   */
+  void arrayConstructors() {
+    SefArrayMaker m1 = String[]::new;
+    // :: error: [purity.methodref]
+    DetArrayMaker m2 = String[]::new;
+    PlainArrayMaker m3 = String[]::new;
+  }
 }

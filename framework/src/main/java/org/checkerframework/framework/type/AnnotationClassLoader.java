@@ -553,8 +553,8 @@ public class AnnotationClassLoader implements Closeable {
       File packageDir = new File(resourceURL.getFile());
       annotationNames = getAnnotationNamesFromDirectory(packageName, packageDir, packageDir);
     } else {
-      // We do not support a resource URL with any other protocols, so create an empty set.
-      annotationNames = Collections.emptySet();
+      // We do not support a resource URL with any other protocols, so start with an empty set.
+      annotationNames = new LinkedHashSet<>();
     }
     if (annotationNames.isEmpty()) {
       PackageElement pkgEle = checker.getElementUtils().getPackageElement(packageName);

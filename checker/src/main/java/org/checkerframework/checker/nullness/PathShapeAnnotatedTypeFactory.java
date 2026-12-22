@@ -384,8 +384,8 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * Returns true if the given type contains a path shape qualifier other than {@code
    * UnknownPathShape}. As the primary qualifier of a lower bound, {@code PathShapeBottom} is
    * ignored, because it is the default for implicit lower bounds, which appear in every generic
-   * type, and it does not restrict a lower bound. Elsewhere, including on an upper bound or within a
-   * type argument of a lower bound, {@code PathShapeBottom} is restrictive.
+   * type, and it does not restrict a lower bound. Elsewhere, including on an upper bound or within
+   * a type argument of a lower bound, {@code PathShapeBottom} is restrictive.
    *
    * @param type a type
    * @return true if {@code type} contains a qualifier such as {@code @HasName}
@@ -421,8 +421,7 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
             return previous;
           }
           visitedNodes.put(type, false);
-          boolean result =
-              scan(type.getLowerBound(), true) || scan(type.getUpperBound(), false);
+          boolean result = scan(type.getLowerBound(), true) || scan(type.getUpperBound(), false);
           visitedNodes.put(type, result);
           return result;
         }
@@ -434,8 +433,7 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
             return previous;
           }
           visitedNodes.put(type, false);
-          boolean result =
-              scan(type.getExtendsBound(), false) || scan(type.getSuperBound(), true);
+          boolean result = scan(type.getExtendsBound(), false) || scan(type.getSuperBound(), true);
           visitedNodes.put(type, result);
           return result;
         }

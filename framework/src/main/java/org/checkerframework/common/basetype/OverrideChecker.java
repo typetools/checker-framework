@@ -8,12 +8,15 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.StringJoiner;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
@@ -27,10 +30,12 @@ import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.util.PurityKind;
 import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.source.DiagMessage;
+import org.checkerframework.framework.type.AnnotatedTypeFormatter;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
+import org.checkerframework.framework.type.DefaultAnnotatedTypeFormatter;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.Contract;
 import org.checkerframework.framework.util.Contract.ConditionalPostcondition;
@@ -38,13 +43,17 @@ import org.checkerframework.framework.util.Contract.Postcondition;
 import org.checkerframework.framework.util.Contract.Precondition;
 import org.checkerframework.framework.util.ContractsFromMethod;
 import org.checkerframework.framework.util.StringToJavaExpression;
+import org.checkerframework.javacutil.AnnotationFormatter;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TreeUtils.MemberReferenceKind;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.ArrayMap;
 import org.plumelib.util.ArraySet;
+import org.plumelib.util.CollectionsP;
+import org.plumelib.util.IPair;
 
 /**
  * Class to perform method override and method reference checks.
@@ -63,6 +72,60 @@ import org.plumelib.util.ArraySet;
  * <p>This method returns the result of the check, but also emits error messages as a side effect.
  */
 public class OverrideChecker {
+
+  /**
+   * Formats an annotated type without its qualifiers. A purity message does not depend on the
+   * qualifiers, and without them, the message is the same for every checker of a compound checker,
+   * so {@link BaseTypeChecker#reportErrorOnce} reports it once.
+   */
+  private static final AnnotatedTypeFormatter UNQUALIFIED_TYPE_FORMATTER =
+      new UnqualifiedTypeFormatter();
+
+  /**
+   * A formatter that prints an annotated type without its qualifiers and without any other text
+   * that differs among the checkers of a compound checker. For example, it prints a captured type
+   * variable as "capture" rather than as "capture#01".
+   */
+  private static class UnqualifiedTypeFormatter extends DefaultAnnotatedTypeFormatter {
+
+    /** Creates an UnqualifiedTypeFormatter. */
+    UnqualifiedTypeFormatter() {
+      super(new UnqualifiedFormattingVisitor());
+    }
+
+    /**
+     * A visitor that prints an annotated type without its qualifiers and without any other text
+     * that differs among the checkers of a compound checker.
+     */
+    private static class UnqualifiedFormattingVisitor extends FormattingVisitor {
+
+      /** Creates an UnqualifiedFormattingVisitor. */
+      UnqualifiedFormattingVisitor() {
+        super(
+            new AnnotationFormatter() {
+              @Override
+              public String formatAnnotationString(
+                  Collection<? extends AnnotationMirror> annos, boolean printInvisible) {
+                return "";
+              }
+
+              @Override
+              public String formatAnnotationMirror(AnnotationMirror anno) {
+                return "";
+              }
+            },
+            false,
+            false);
+      }
+
+      @Override
+      protected String formatCapturedTypeVariableName(TypeVariable capturedType) {
+        // Each checker's type factory creates its own captured type variables, so the number in a
+        // name such as "capture#01" differs among the checkers of a compound checker.
+        return "capture";
+      }
+    }
+  }
 
   /** The visitor that uses this to check overrides and method references. */
   protected final BaseTypeVisitor<?> visitor;
@@ -268,17 +331,18 @@ public class OverrideChecker {
     // Apply the command-line assumptions to the referenced method, so that a method reference is
     // treated like a lambda whose body calls the referenced method.  Like such a call, a
     // side-effect-free referenced method that returns void is deterministic.
-    EnumSet<PurityKind> subPurity = visitor.implementationPurityKinds(overrider.getElement());
+    EnumSet<PurityKind> subPurity =
+        visitor.implementationPurityKinds((MemberReferenceTree) overriderTree);
     if (!subPurity.containsAll(superPurity)) {
-      visitor.checker.reportError(
+      visitor.checker.reportErrorOnce(
           overriderTree,
           "purity.methodref",
-          overriderType,
+          UNQUALIFIED_TYPE_FORMATTER.format(overriderType),
           BaseTypeVisitor.purityKindsToString(subPurity),
-          overrider,
-          overriddenType,
+          UNQUALIFIED_TYPE_FORMATTER.format(overrider),
+          UNQUALIFIED_TYPE_FORMATTER.format(overriddenType),
           BaseTypeVisitor.purityKindsToString(superPurity),
-          overridden);
+          UNQUALIFIED_TYPE_FORMATTER.format(overridden));
     }
   }
 
@@ -328,13 +392,25 @@ public class OverrideChecker {
       // `@SideEffectsOnly` annotation permits.
       return;
     }
-    List<JavaExpression> permitted = parseSideEffectsOnly(overriddenExpressionStrings);
-    if (permitted == null) {
+    List<JavaExpression> parsedPermitted = parseSideEffectsOnly(overriddenExpressionStrings);
+    if (parsedPermitted == null) {
       // An expression of the overridden method's annotation cannot be parsed, so what that
       // method permits is unknown.  The parse error is reported at its declaration and at every
       // call of it.
       return;
     }
+    // This method canonicalizes both methods' expressions as at a call site, so that, for example,
+    // `this.box()` in the overridden method's annotation equals `this.box()` in the overriding
+    // method's annotation, even if the overriding method's class overrides `box()`.  `this` is an
+    // instance of the overriding method's class.
+    TypeMirror thisType = overriderType.getUnderlyingType();
+    Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives = new HashMap<>();
+    List<JavaExpression> permitted =
+        CollectionsP.mapList(
+            e ->
+                DisallowedSideEffects.canonicalize(
+                    e, thisType, visitor.atypeFactory, representatives),
+            parsedPermitted);
     Map<ExecutableElement, List<String>> overriderExpressionStrings =
         visitor.atypeFactory.getSideEffectsOnlyExpressionMap(overriderElement);
     if (overriderExpressionStrings == null) {
@@ -357,6 +433,9 @@ public class OverrideChecker {
           // The parse error is reported at the declaration that writes the expression.
           continue;
         }
+        expr =
+            DisallowedSideEffects.canonicalize(
+                expr, thisType, visitor.atypeFactory, representatives);
         if (!isPermittedSideEffect(expr, permitted)) {
           reportSideEffectsOnlyOverride(
               overriderExpressionStrings, overriddenExpressionStrings, exprString);
@@ -425,15 +504,15 @@ public class OverrideChecker {
       @Nullable Map<ExecutableElement, List<String>> overriderExpressionStrings,
       Map<ExecutableElement, List<String>> overriddenExpressionStrings,
       @Nullable String exprString) {
-    visitor.checker.reportError(
+    visitor.checker.reportErrorOnce(
         overriderTree,
         "purity.sideeffectsonly.overriding",
-        overriderType,
+        UNQUALIFIED_TYPE_FORMATTER.format(overriderType),
         sideEffectsOnlyToString(overriderExpressionStrings),
-        overrider,
-        overriddenType,
+        UNQUALIFIED_TYPE_FORMATTER.format(overrider),
+        UNQUALIFIED_TYPE_FORMATTER.format(overriddenType),
         sideEffectsOnlyToString(overriddenExpressionStrings),
-        overridden,
+        UNQUALIFIED_TYPE_FORMATTER.format(overridden),
         exprString == null ? "arbitrary expressions" : "\"" + exprString + "\"");
   }
 
@@ -803,10 +882,13 @@ public class OverrideChecker {
         overriddenParams = new ArrayList<>(overriddenParams);
         overriddenParams.remove(0);
       }
-      // Deal with varargs
-      if (overrider.isVarargs() && !overridden.isVarargs()) {
+      // Deal with varargs.  Whether or not the functional interface method is varargs, javac
+      // applies the referenced method in variable-arity mode only if it is not applicable in
+      // fixed-arity mode (JLS 15.13.1, 15.12.2).  In fixed-arity mode, the varargs parameter
+      // corresponds to a single parameter of array type.
+      if (TreeUtils.isVarargsCall(overriderTree)) {
         overriderParams =
-            AnnotatedTypes.expandVarargsParametersFromTypes(overrider, overriddenParams);
+            AnnotatedTypes.expandVarargsParameters(overriderParams, overriddenParams.size());
       }
     }
 
@@ -872,10 +954,13 @@ public class OverrideChecker {
     if (!success) {
       FoundRequired pair =
           FoundRequired.of(overriderParams.get(index), overriddenParams.get(index));
+      // After varargs expansion, several parameter types can come from the varargs parameter,
+      // which is the last declared parameter.
+      List<? extends VariableElement> declaredParams = overrider.getElement().getParameters();
       visitor.checker.reportError(
           posTree,
           msgKey,
-          overrider.getElement().getParameters().get(index).toString(),
+          declaredParams.get(Math.min(index, declaredParams.size() - 1)).toString(),
           pair.found,
           pair.required,
           overriderType,
