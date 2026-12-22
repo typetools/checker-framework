@@ -74,4 +74,35 @@ public class SwitchSelectorAssignmentRelocatesTarget {
       default -> {}
     }
   }
+
+  // Assigning a local variable that the right-hand side does not contain does not change the
+  // location of the right-hand side.
+  void localTarget(E[] a, int i) {
+    E saved;
+    switch (saved = a[i]) {
+      case A -> {}
+      case B -> {
+        @EnumVal("B") E x = saved;
+        @EnumVal("B") E y = a[i];
+      }
+    }
+  }
+
+  E[] array = new E[1];
+
+  E reassignArray() {
+    array = new E[] {E.A};
+    return E.B;
+  }
+
+  // Java determines the location `this.array[0]` before it calls `reassignArray()`.
+  void arrayReassignedInRhs() {
+    switch (this.array[0] = reassignArray()) {
+      case A -> {}
+      case B -> {
+        // :: error: (assignment)
+        @EnumVal("B") E x = this.array[0];
+      }
+    }
+  }
 }

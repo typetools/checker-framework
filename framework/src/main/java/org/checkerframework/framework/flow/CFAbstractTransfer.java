@@ -6,7 +6,6 @@ import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompoundAssignmentTree;
-import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.LiteralTree;
@@ -16,7 +15,6 @@ import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.Tree;
-import com.sun.source.tree.TryTree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreeScanner;
@@ -2120,217 +2118,123 @@ public abstract class CFAbstractTransfer<
    * selector assigned. Likewise, in {@code switch (i = a[i])}, the expression {@code a[i]} denotes
    * a different array element after the assignment to {@code i}.
    *
-   * <p>Java determines the location of the target of an assignment before it evaluates the
-   * right-hand side, and it completes the assignments of a selector such as {@code x = (y = z)}
-   * innermost first. So, the code that runs after the location of a target is determined is the
-   * right-hand side of its assignment and the assignments to the targets that enclose it, and the
-   * code that runs after the final right-hand side is evaluated is the assignments to all the
-   * targets.
+   * <p>This method is conservative. The result contains each part that depends on a local variable
+   * that {@code selector} assigns. The result also contains each part whose location other code can
+   * change, such as {@code this.array[0]}, unless the only code that runs after the switch
+   * evaluates the part is assignments to local variables.
    *
    * @param selector a switch selector expression
    * @return the parts of {@code selector} that might no longer denote the location that they
    *     denoted when the switch evaluated them
    */
   private Set<Node> getRelocatedSelectorParts(Node selector) {
+    if (!(selector instanceof AssignmentNode)) {
+      return Collections.emptySet();
+    }
+    List<JavaExpression> assignedLocals = new ArrayList<>();
+    new AssignedLocalVariableScanner().scan(selector.getTree(), assignedLocals);
     Set<Node> result = Collections.newSetFromMap(new IdentityHashMap<>());
-    // The targets of the assignments that enclose the current one.
-    List<JavaExpression> enclosingTargets = new ArrayList<>();
-    Node rhs = selector;
-    while (rhs instanceof AssignmentNode assignment) {
+    // True if the selector assigns only local variables, among the targets examined so far.
+    boolean onlyLocalTargets = true;
+    Node part = selector;
+    while (part instanceof AssignmentNode assignment) {
       Node target = assignment.getTarget();
       JavaExpression targetExpr = JavaExpression.fromNode(target);
       if (!(targetExpr instanceof LocalVariable)) {
-        List<JavaExpression> laterAssigned = new ArrayList<>(enclosingTargets);
-        AssignmentEffectScanner scanner = new AssignmentEffectScanner(analysis.atypeFactory);
-        boolean laterOtherSideEffect;
-        if (assignment.getTree() instanceof AssignmentTree assignmentTree) {
-          scanner.scan(assignmentTree.getExpression(), null);
-          laterOtherSideEffect = scanner.otherSideEffect;
-        } else {
-          if (assignment.getTree() instanceof CompoundAssignmentTree compoundAssignmentTree) {
-            scanner.scan(compoundAssignmentTree.getExpression(), null);
-          }
-          // The operation might call a method implicitly, as string concatenation does.
-          laterOtherSideEffect = true;
-        }
-        laterAssigned.addAll(scanner.assigned);
-        if (!locationUnchanged(targetExpr, laterAssigned, laterOtherSideEffect)) {
+        onlyLocalTargets = false;
+        // The right-hand side, which runs after Java determines the location of the target, might
+        // have arbitrary side effects.
+        if (dependsOnAny(targetExpr, assignedLocals) || otherCodeCanRelocate(targetExpr)) {
           result.add(target);
         }
       }
-      enclosingTargets.add(targetExpr);
-      rhs = assignment.getExpression();
+      part = assignment.getExpression();
     }
-    if (!enclosingTargets.isEmpty()
-        && !locationUnchanged(JavaExpression.fromNode(rhs), enclosingTargets, false)) {
-      result.add(rhs);
+    // `part` is the final right-hand side.  Only the assignments to the targets run after it.
+    JavaExpression rhsExpr = JavaExpression.fromNode(part);
+    if (!(rhsExpr instanceof LocalVariable)
+        && (dependsOnAny(rhsExpr, assignedLocals)
+            || (!onlyLocalTargets && otherCodeCanRelocate(rhsExpr)))) {
+      result.add(part);
     }
     return result;
   }
 
   /**
-   * Returns true if {@code expr} still denotes the same location after code runs that assigns the
-   * expressions {@code laterAssigned} and, if {@code laterOtherSideEffect} is true, might have
-   * other side effects.
+   * Returns true if {@code expr} contains any of {@code variables}.
    *
-   * @param expr an expression that denotes a location, such as an array element
-   * @param laterAssigned the expressions that the later code assigns
-   * @param laterOtherSideEffect true if the later code might have side effects other than
-   *     assignments to {@code laterAssigned}, such as a call to an impure method
-   * @return true if {@code expr} still denotes the same location after the later code
+   * @param expr an expression
+   * @param variables local variables
+   * @return true if {@code expr} contains any of {@code variables}
    */
-  private static boolean locationUnchanged(
-      JavaExpression expr, List<JavaExpression> laterAssigned, boolean laterOtherSideEffect) {
-    if (expr instanceof LocalVariable) {
-      return true;
-    }
-    // The subexpressions that determine the location that `expr` denotes.
-    List<JavaExpression> locationParts;
-    if (expr instanceof FieldAccess fieldAccess) {
-      locationParts = Collections.singletonList(fieldAccess.getReceiver());
-    } else if (expr instanceof ArrayAccess arrayAccess) {
-      locationParts = List.of(arrayAccess.getArray(), arrayAccess.getIndex());
-    } else {
-      locationParts = Collections.singletonList(expr);
-    }
-    // True if only an assignment to a local variable that `expr` contains can change the location.
-    boolean dependsOnlyOnLocalVariables =
-        locationParts.stream()
-            .allMatch(
-                part -> !part.isAssignableByOtherCode() && !part.containsOfClass(MethodCall.class));
-    if (laterOtherSideEffect && !dependsOnlyOnLocalVariables) {
-      return false;
-    }
-    for (JavaExpression assigned : laterAssigned) {
-      if (expr.syntacticEquals(assigned)) {
-        // Assigning the location itself does not change which location `expr` denotes.
-        continue;
-      }
-      if (!(assigned instanceof LocalVariable) && !dependsOnlyOnLocalVariables) {
-        // The assignment might change, through an alias, a variable that the location depends on.
-        return false;
-      }
-      if (expr.containsSyntacticEqualJavaExpression(assigned)) {
-        return false;
-      }
-    }
-    return true;
+  private static boolean dependsOnAny(JavaExpression expr, List<JavaExpression> variables) {
+    return variables.stream().anyMatch(expr::containsSyntacticEqualJavaExpression);
   }
 
   /**
-   * Collects the expressions that a tree assigns, and determines whether it might have other side
-   * effects. This class is conservative: it regards code that might call a method implicitly, such
-   * as string concatenation or an enhanced {@code for} loop, as having a side effect. Evaluating a
-   * lambda expression or a class declaration does not run its body, so this class does not examine
-   * the body.
+   * Returns true if code other than an assignment to a local variable can change which location
+   * {@code expr} denotes. For example, the result is true for {@code this.array[0]}, because other
+   * code can assign {@code this.array}. The result is false for {@code this.field}: other code can
+   * change the value of the field, but not which field the expression denotes.
+   *
+   * @param expr an expression
+   * @return true if code other than an assignment to a local variable can change which location
+   *     {@code expr} denotes
    */
-  private static class AssignmentEffectScanner extends TreeScanner<Void, Void> {
+  private static boolean otherCodeCanRelocate(JavaExpression expr) {
+    List<JavaExpression> locationParts;
+    if (expr instanceof FieldAccess fieldAccess) {
+      locationParts = List.of(fieldAccess.getReceiver());
+    } else if (expr instanceof ArrayAccess arrayAccess) {
+      locationParts = List.of(arrayAccess.getArray(), arrayAccess.getIndex());
+    } else {
+      locationParts = List.of(expr);
+    }
+    return locationParts.stream()
+        .anyMatch(part -> part.isAssignableByOtherCode() || part.containsOfClass(MethodCall.class));
+  }
 
-    /** The type factory, which determines whether a method is side-effect-free. */
-    private final AnnotatedTypeFactory atypeFactory;
+  /** Adds, to the list that is the scanner's parameter, each local variable that a tree assigns. */
+  private static class AssignedLocalVariableScanner
+      extends TreeScanner<Void, List<JavaExpression>> {
 
-    /** The expressions that the scanned code assigns. */
-    final List<JavaExpression> assigned = new ArrayList<>();
+    /** Creates an AssignedLocalVariableScanner. */
+    AssignedLocalVariableScanner() {}
 
-    /** True if the scanned code might have a side effect other than the assignments. */
-    boolean otherSideEffect = false;
-
-    /**
-     * Creates an AssignmentEffectScanner.
-     *
-     * @param atypeFactory the type factory, which determines whether a method is side-effect-free
-     */
-    AssignmentEffectScanner(AnnotatedTypeFactory atypeFactory) {
-      this.atypeFactory = atypeFactory;
+    @Override
+    public Void visitAssignment(AssignmentTree tree, List<JavaExpression> assignedLocals) {
+      addIfLocalVariable(tree.getVariable(), assignedLocals);
+      return super.visitAssignment(tree, assignedLocals);
     }
 
     @Override
-    public Void scan(Tree tree, Void p) {
-      if (tree != null && TreeUtils.isDeconstructionPatternTree(tree)) {
-        // Matching a deconstruction pattern calls the record's accessor methods.
-        otherSideEffect = true;
-      }
-      return super.scan(tree, p);
+    public Void visitCompoundAssignment(
+        CompoundAssignmentTree tree, List<JavaExpression> assignedLocals) {
+      addIfLocalVariable(tree.getVariable(), assignedLocals);
+      return super.visitCompoundAssignment(tree, assignedLocals);
     }
 
     @Override
-    public Void visitAssignment(AssignmentTree tree, Void p) {
-      assigned.add(JavaExpression.fromTree(tree.getVariable()));
-      return super.visitAssignment(tree, p);
-    }
-
-    @Override
-    public Void visitCompoundAssignment(CompoundAssignmentTree tree, Void p) {
-      assigned.add(JavaExpression.fromTree(tree.getVariable()));
-      if (TypesUtils.isString(TreeUtils.typeOf(tree))) {
-        // String concatenation might call toString().
-        otherSideEffect = true;
-      }
-      return super.visitCompoundAssignment(tree, p);
-    }
-
-    @Override
-    public Void visitUnary(UnaryTree tree, Void p) {
+    public Void visitUnary(UnaryTree tree, List<JavaExpression> assignedLocals) {
       switch (tree.getKind()) {
         case POSTFIX_DECREMENT, POSTFIX_INCREMENT, PREFIX_DECREMENT, PREFIX_INCREMENT ->
-            assigned.add(JavaExpression.fromTree(tree.getExpression()));
+            addIfLocalVariable(tree.getExpression(), assignedLocals);
         default -> {}
       }
-      return super.visitUnary(tree, p);
+      return super.visitUnary(tree, assignedLocals);
     }
 
-    @Override
-    public Void visitBinary(BinaryTree tree, Void p) {
-      if (tree.getKind() == Tree.Kind.PLUS && TypesUtils.isString(TreeUtils.typeOf(tree))) {
-        // String concatenation might call toString().
-        otherSideEffect = true;
+    /**
+     * Adds {@code variable} to {@code assignedLocals} if {@code variable} is a local variable.
+     *
+     * @param variable an expression that is assigned
+     * @param assignedLocals the list to add to; side-effected by this method
+     */
+    private void addIfLocalVariable(ExpressionTree variable, List<JavaExpression> assignedLocals) {
+      JavaExpression expr = JavaExpression.fromTree(TreeUtils.withoutParens(variable));
+      if (expr instanceof LocalVariable) {
+        assignedLocals.add(expr);
       }
-      return super.visitBinary(tree, p);
-    }
-
-    @Override
-    public Void visitMethodInvocation(MethodInvocationTree tree, Void p) {
-      if (!atypeFactory.isSideEffectFree(TreeUtils.elementFromUse(tree))) {
-        otherSideEffect = true;
-      }
-      return super.visitMethodInvocation(tree, p);
-    }
-
-    @Override
-    public Void visitNewClass(NewClassTree tree, Void p) {
-      if (tree.getClassBody() != null
-          || !atypeFactory.isSideEffectFree(TreeUtils.elementFromUse(tree))) {
-        otherSideEffect = true;
-      }
-      return super.visitNewClass(tree, p);
-    }
-
-    @Override
-    public Void visitEnhancedForLoop(EnhancedForLoopTree tree, Void p) {
-      // A loop over an Iterable calls iterator(), hasNext(), and next().
-      otherSideEffect = true;
-      return super.visitEnhancedForLoop(tree, p);
-    }
-
-    @Override
-    public Void visitTry(TryTree tree, Void p) {
-      if (!tree.getResources().isEmpty()) {
-        // A try-with-resources statement calls close().
-        otherSideEffect = true;
-      }
-      return super.visitTry(tree, p);
-    }
-
-    @Override
-    public Void visitLambdaExpression(LambdaExpressionTree tree, Void p) {
-      // Evaluating a lambda expression does not run its body.
-      return null;
-    }
-
-    @Override
-    public Void visitClass(ClassTree tree, Void p) {
-      // A class declaration runs no code.
-      return null;
     }
   }
 
