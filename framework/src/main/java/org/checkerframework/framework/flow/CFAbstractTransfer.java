@@ -1766,15 +1766,16 @@ public abstract class CFAbstractTransfer<
 
   /**
    * Returns the abstract value of {@code (value1, value2)} that is more specific. If the two are
-   * incomparable, then {@code value1} is returned.
+   * incomparable, then {@code value1} is returned. If one of them is null, then the other is
+   * returned.
    *
-   * @param value1 an abstract value
-   * @param value2 another abstract value
+   * @param value1 an abstract value, or null if no information is available
+   * @param value2 another abstract value, or null if no information is available
    * @return the more specific value of the two parameters, or, if they are incomparable, {@code
-   *     value1}
+   *     value1}; null if both parameters are null
    */
   @Pure
-  public V moreSpecificValue(V value1, V value2) {
+  public @Nullable V moreSpecificValue(@Nullable V value1, @Nullable V value2) {
     if (value1 == null) {
       return value2;
     }

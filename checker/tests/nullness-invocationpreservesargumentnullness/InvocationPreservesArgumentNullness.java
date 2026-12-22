@@ -11,6 +11,10 @@ public class InvocationPreservesArgumentNullness {
 
   void take(Object o) {}
 
+  void take2(@Nullable Object o1, @Nullable Object o2) {}
+
+  void takeNonNull(Object o1, @Nullable Object o2) {}
+
   void receiverRemainsNonNull() {
     // :: error: (dereference.of.nullable)
     f.sideEffect();
@@ -23,7 +27,8 @@ public class InvocationPreservesArgumentNullness {
     f.toString();
   }
 
-  // The receiver and the arguments are also non-null if the invocation throws an exception.
+  // A receiver or argument that is non-null before the invocation is also non-null if the
+  // invocation throws an exception.
 
   void receiverRemainsNonNullInCatch() {
     if (f != null) {
@@ -52,6 +57,28 @@ public class InvocationPreservesArgumentNullness {
       } finally {
         f.toString();
       }
+    }
+  }
+
+  // The option is about side effects of the invoked method, not about assignments in arguments.
+
+  void receiverReassignedByArgument(InvocationPreservesArgumentNullness x) {
+    @Nullable InvocationPreservesArgumentNullness local = x;
+    try {
+      local.take2(this, local = null);
+    } catch (RuntimeException e) {
+      // :: error: (dereference.of.nullable)
+      local.toString();
+    }
+  }
+
+  void argumentReassignedByLaterArgument(Object x) {
+    @Nullable Object local = x;
+    try {
+      takeNonNull(local, local = null);
+    } catch (RuntimeException e) {
+      // :: error: (dereference.of.nullable)
+      local.toString();
     }
   }
 

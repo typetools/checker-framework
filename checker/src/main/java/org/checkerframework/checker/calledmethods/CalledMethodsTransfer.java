@@ -30,7 +30,6 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.ElementUtils;
-import org.checkerframework.javacutil.TreeUtils;
 import org.plumelib.util.CollectionsP;
 
 /** A transfer function that accumulates the names of methods called. */
@@ -114,7 +113,7 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
     assert exceptionalStores != null
         : "@AssumeAssertion(nullness): CFAbstractTransfer.visitMethodInvocation supplies them";
 
-    ExecutableElement method = TreeUtils.elementFromUse(node.getTree());
+    ExecutableElement method = node.getTarget().getMethod();
     handleEnsuresCalledMethodsVarargs(node, method, superResult);
     handleEnsuresCalledMethodsOnException(node, method, exceptionalStores);
 
