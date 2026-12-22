@@ -1706,7 +1706,7 @@ public abstract class GenericAnnotatedTypeFactory<
       assert root != null
           : "@AssumeAssertion(nullness): dataflow analysis runs on a compilation unit";
       cfg = CFCFGBuilder.build(root, ast, checker, this, processingEnv);
-      cfg.getAllNodes(this::isIgnoredExceptionType)
+      cfg.getAllNodes(this::isIgnoredExceptionalEdge)
           .forEach(node -> {
             if (node.getTree() != null) {
               reachableNodes.add(node.getTree());
@@ -1799,6 +1799,26 @@ public abstract class GenericAnnotatedTypeFactory<
    */
   public boolean isIgnoredExceptionType(TypeMirror typeMirror) {
     return false;
+  }
+
+  /**
+   * Returns true if this type factory ignores the exceptional edges of {@code node} that are
+   * labeled {@code exceptionType}. This type factory does not check code that is reachable only via
+   * ignored edges.
+   *
+   * <p>The default implementation returns the result of {@link #isIgnoredExceptionType} for {@code
+   * exceptionType}. If a subclass's analysis overrides {@link
+   * org.checkerframework.dataflow.analysis.AbstractAnalysis#isIgnoredExceptionalEdge}, then the
+   * subclass must override this method consistently. Otherwise, this type factory checks code for
+   * which the analysis has no store.
+   *
+   * @param node a node that might throw an exception
+   * @param exceptionType the label of an exceptional edge of {@code node}
+   * @return true if this type factory ignores the exceptional edges of {@code node} that are
+   *     labeled {@code exceptionType}
+   */
+  public boolean isIgnoredExceptionalEdge(Node node, TypeMirror exceptionType) {
+    return isIgnoredExceptionType(exceptionType);
   }
 
   /**

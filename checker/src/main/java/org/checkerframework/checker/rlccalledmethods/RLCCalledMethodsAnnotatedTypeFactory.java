@@ -615,6 +615,7 @@ public class RLCCalledMethodsAnnotatedTypeFactory extends CalledMethodsAnnotated
    *     labeled {@code exceptionType} as infeasible (see {@link
    *     RLCCalledMethodsAnalysis#isIgnoredExceptionalEdge})
    */
+  @Override
   public boolean isIgnoredExceptionalEdge(Node node, TypeMirror exceptionType) {
     return ((RLCCalledMethodsAnalysis) analysis).isIgnoredExceptionalEdge(node, exceptionType);
   }
