@@ -215,4 +215,13 @@ public interface TypeHierarchy {
    * @return a list of the indices of the type arguments that are covariant
    */
   List<Integer> getCovariantArgIndexes(AnnotatedDeclaredType type);
+
+  /**
+   * Returns true if one array type is a subtype of another only if their component types have the
+   * same qualifiers, as with the {@code -AinvariantArrays} command-line option.
+   *
+   * @return true if array subtyping is invariant with respect to the qualifiers of array component
+   *     types
+   */
+  boolean hasInvariantArrayComponents();
 }

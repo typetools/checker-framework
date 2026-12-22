@@ -1554,27 +1554,45 @@ public class InferenceFactory {
     if (template == null) {
       return new ProperType(typeVariable, context);
     }
+    // TODO: If `upperBound` or `lowerBound` ignores annotations, then the corresponding bound of
+    // the result does not record that, so the checker compares the annotations of that bound as
+    // real annotations.  This causes a false positive in
+    // checker/tests/nullness/CaptureOfIgnoredPosition.java.
     return template.create(typeVariable, false);
   }
 
   /**
-   * Returns {@code typeArgs}, in which every use of a variable in {@code variables} has been
-   * replaced by the corresponding element of {@code typeArgs}, and every use of a variable in
-   * {@code instantiated} has been replaced by its instantiation. An instantiation might contain
-   * another variable that is being resolved at the same time, so the instantiations are not final
-   * until this substitution has been performed.
+   * Replaces, in the bounds of each fresh type variable in {@code typeArgs}, every use of a
+   * variable in {@code variables} by the corresponding fresh type variable in {@code typeArgs}, and
+   * every use of a variable in {@code instantiated} by its instantiation. Returns the fresh type
+   * variables, as proper types.
    *
-   * <p>This method replaces the bounds of each fresh type variable in {@code typeArgs} in place, in
-   * both its annotated type and its Java type.
+   * <p>This method replaces the bounds of each fresh type variable in place, in both its annotated
+   * type and its Java type. Each element of the returned list is a new {@link ProperType} that
+   * wraps the same annotated type as the corresponding element of {@code typeArgs}, which might be
+   * an {@link InferenceType} because its bounds contained uses of variables.
+   *
+   * <p>This method first replaces each use of a variable in {@code instantiated} by its own copy of
+   * the instantiation, with the use's primary annotations, if any, as {@link
+   * TypeVariableSubstitutor#substitute} does. Then it replaces each use of a variable in {@code
+   * variables} by the fresh type variable itself, not a copy, so that recursive bounds share the
+   * fresh type variables. The second replacement also applies within the copies of instantiations
+   * that the first replacement inserted.
+   *
+   * <p>If a bound of a fresh type variable is exactly a use of a variable in {@code variables},
+   * then that bound becomes another fresh type variable in {@code typeArgs}. In that case, if the
+   * fresh type variable whose bound is set has primary annotations, then setting the bound also
+   * replaces the primary annotations of the fresh type variable that becomes the bound.
    *
    * <p>{@code typeArgs} and {@code variables} are parallel lists: {@code typeArgs.get(i)} is the
    * instantiation of {@code variables.get(i)}.
    *
-   * @param typeArgs the instantiations of {@code variables}
+   * @param typeArgs the instantiations of {@code variables}, each of which is a fresh type variable
+   *     that {@link #createFreshTypeVariable} created; this method side-effects their bounds
    * @param variables the variables that {@code typeArgs} instantiates
    * @param instantiated variables, not in {@code variables}, each of which has an instantiation
-   * @return {@code typeArgs}, with uses of {@code variables} and {@code instantiated} replaced by
-   *     their instantiations
+   * @return a new list that contains, for each element of {@code typeArgs}, a new proper type for
+   *     the same fresh type variable
    */
   public List<AbstractType> getSubsTypeArgs(
       List<AbstractType> typeArgs, List<Variable> variables, Collection<Variable> instantiated) {
@@ -1585,6 +1603,13 @@ public class InferenceFactory {
     // Uses of `instantiated` are replaced first, by a substitution that copies and that applies the
     // primary annotations on each use.  Uses of `variables` are then replaced without copying, so
     // that the bound of a fresh type variable can refer to that same type variable.
+    // TODO: `instantiatedMap` holds only the annotated type of each instantiation, not its origin
+    // (see ProperType#getOrigin).  So a position of an instantiation whose annotations are ignored
+    // becomes, in the bound of a fresh type variable, a position whose annotations are not ignored,
+    // and the bound does not change if the instantiation later does.  One fix is to make the bound
+    // of a fresh type variable record its ignored positions, as the origin of a ProperType does
+    // (see the TODO in ProperType#create).  Another fix is to rebuild the bound once the
+    // instantiation is final.
     Map<TypeVariable, AnnotatedTypeMirror> instantiatedMap = new HashMap<>();
     for (Variable variable : instantiated) {
       ProperType instantiation = variable.getInstantiation();
@@ -1596,37 +1621,33 @@ public class InferenceFactory {
     // TODO: If the instantiation of a variable contains that same variable, then substitution does
     // not eliminate the variable: the result still contains the variable, because such a recursive
     // type cannot be written as a Java type.
+    TypeVariableSubstitutor typeVarSubstitutor = typeFactory.getTypeVarSubstitutor();
     List<AbstractType> subsTypeArgs = new ArrayList<>();
     for (AbstractType typeArg : typeArgs) {
-      AnnotatedTypeMirror type = typeArg.getAnnotatedType();
-      TypeVariableSubstitutor typeVarSubstitutor = typeFactory.getTypeVarSubstitutor();
-      AnnotatedTypeMirror subs;
-      if (TypesUtils.isCapturedTypeVariable(type.getUnderlyingType())) {
-        AnnotatedTypeVariable capTypeVar = (AnnotatedTypeVariable) type;
-        AnnotatedTypeMirror upperBound =
-            typeVarSubstitutor.substituteWithoutCopyingTypeArguments(
-                map, substituteIfNonEmpty(instantiatedMap, capTypeVar.getUpperBound()));
-        AnnotatedTypeMirror lowerBound =
-            typeVarSubstitutor.substituteWithoutCopyingTypeArguments(
-                map, substituteIfNonEmpty(instantiatedMap, capTypeVar.getLowerBound()));
-        capTypeVar.setUpperBound(upperBound);
-        capTypeVar.setLowerBound(lowerBound);
-        // The Java type of the fresh type variable has the bounds that createFreshTypeVariable
-        // gave it, which still mention the type variables of `variables`.  Give it the substituted
-        // bounds too, because the subtype and assignability checks of ProperType compare Java
-        // types.
-        TypesUtils.setFreshTypeVariableBounds(
-            capTypeVar.getUnderlyingType(),
-            upperBound.getUnderlyingType(),
-            lowerBound.getUnderlyingType(),
-            context.env);
-        subs = capTypeVar;
-      } else {
-        subs =
-            typeVarSubstitutor.substituteWithoutCopyingTypeArguments(
-                map, substituteIfNonEmpty(instantiatedMap, type));
-      }
-      subsTypeArgs.add(new ProperType(subs, context));
+      AnnotatedTypeVariable capTypeVar = (AnnotatedTypeVariable) typeArg.getAnnotatedType();
+      AnnotatedTypeMirror upperBound =
+          typeVarSubstitutor.substituteWithoutCopyingTypeArguments(
+              map, substituteIfNonEmpty(instantiatedMap, capTypeVar.getUpperBound()));
+      AnnotatedTypeMirror lowerBound =
+          typeVarSubstitutor.substituteWithoutCopyingTypeArguments(
+              map, substituteIfNonEmpty(instantiatedMap, capTypeVar.getLowerBound()));
+      // TODO: If a bound is exactly a use of a variable in `variables`, then `upperBound` or
+      // `lowerBound` is another fresh type variable in `typeArgs`, and if `capTypeVar` has primary
+      // annotations, then the setters below replace the primary annotations of that other fresh
+      // type variable (via `fixupBoundAnnotations`).  Installing a copy of the other fresh type
+      // variable would prevent that, but a copy that is made before this loop has replaced the
+      // bounds of the other fresh type variable would retain the old bounds.
+      capTypeVar.setUpperBound(upperBound);
+      capTypeVar.setLowerBound(lowerBound);
+      // The Java type of the fresh type variable has the bounds that createFreshTypeVariable gave
+      // it, which still mention the type variables of `variables`.  Give it the substituted bounds
+      // too, because the subtype and assignability checks of ProperType compare Java types.
+      TypesUtils.setFreshTypeVariableBounds(
+          capTypeVar.getUnderlyingType(),
+          upperBound.getUnderlyingType(),
+          lowerBound.getUnderlyingType(),
+          context.env);
+      subsTypeArgs.add(new ProperType(capTypeVar, context));
     }
     return subsTypeArgs;
   }
