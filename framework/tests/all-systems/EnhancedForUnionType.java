@@ -1,6 +1,5 @@
-// The element type of the iterable of an enhanced `for` loop can be a union type, which javac
-// infers
-// from the type of a multi-catch parameter.
+// The element type of the iterable of an enhanced `for` loop can be a union type, which
+// javac infers from the type of a multi-catch parameter.
 
 import java.util.List;
 
