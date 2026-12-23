@@ -271,6 +271,61 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // The binding variable `first` is an alias of the selector expression and of the switch temporary
+  // variable, so a side effect on only `first` unrefines them as well.
+  void sideEffectsOnlyBindingVariableLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when clearOnly(first) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // A side effect on only the selector expression unrefines the binding variable `first`.
+  void sideEffectsOnlySelectorUnrefinesBindingVariable(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first
+          // :: error: (argument)
+          when clearOnly(xs) || isNonEmpty(first) -> {}
+      case List<String> last -> {}
+    }
+  }
+
+  // A side effect on an unrelated variable cannot empty the list that the selector expression, a
+  // method call, returned.
+  void sideEffectsOnlyUnrelatedMethodCallSelectorLastCase(List<String> other) {
+    switch (fresh()) {
+      case List<String> first when clearOnly(other) -> {}
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  // An impure method call might empty the list that the selector expression, a method call,
+  // returned.
+  void impureMethodCallSelectorLastCase(List<String> other) {
+    switch (fresh()) {
+      case List<String> first when clear(other) -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  static @NonEmpty List<String> fresh() {
+    List<String> result = new ArrayList<>();
+    result.add("");
+    return result;
+  }
+
   // A non-void lambda makes the checker analyze the enclosing method again.  The second analysis
   // must not use the selector's value from before the guard.
   void sideEffectsOnlyLastCaseWithLambda(List<String> xs) {
@@ -428,6 +483,42 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // The first guard empties the list through `saved`, which makes the refinement of `xs` stale.
+  // The second guard makes the list non-empty again through `xs`, so the binding variable of the
+  // last case is non-empty.
+  void sideEffectsOnlyThenPostconditionAssignmentSelectorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when clearOnly(saved) -> {}
+      case List<String> second when ensureOnly(xs) -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The guard empties the list through `xs`, so the refinements of `saved` and of the switch
+  // temporary variable are stale.
+  void sideEffectsOnlyRightAssignmentSelectorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when clearOnly(xs) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(saved);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
   void sideEffectsOnlyAssignmentSelectorRhsLastCase(List<String> xs) {
     if (xs.isEmpty()) {
       return;
@@ -544,6 +635,18 @@ public class SwitchGuardEmptiesSelector {
           requireNonEmpty(xs);
           requireNonEmpty(last);
         }
+      }
+    }
+  }
+
+  // The guard's argument is the binding variable `first`, an alias of `xs`, so the guard's
+  // postcondition refines `xs` and the binding variable of the later case.
+  void sideEffectsOnlyPostconditionBindingVariableLastCase(List<String> xs) {
+    switch (xs) {
+      case List<String> first when ensureOnly(first) -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(last);
       }
     }
   }
