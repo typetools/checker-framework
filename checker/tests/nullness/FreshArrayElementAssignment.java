@@ -19,8 +19,9 @@ public class FreshArrayElementAssignment {
   }
 
   void elementOfNewlyAllocatedRow() {
+    // :: error: [new.array]
     (new @Nullable Object[1][1])[0][0] = "";
-    // :: error: (dereference.of.nullable)
+    // :: error: [new.array] :: error: (dereference.of.nullable)
     (new @Nullable Object[1][1])[0][0].toString();
   }
 
