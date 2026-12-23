@@ -97,6 +97,7 @@ import org.checkerframework.framework.qual.TypeUseLocation;
 import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedUnionType;
 import org.checkerframework.framework.type.poly.DefaultQualifierPolymorphism;
 import org.checkerframework.framework.type.poly.QualifierPolymorphism;
 import org.checkerframework.framework.type.treeannotator.ListTreeAnnotator;
@@ -2132,6 +2133,22 @@ public abstract class GenericAnnotatedTypeFactory<
   }
 
   /**
+   * Returns true if this type factory does not use dataflow analysis, or if dataflow analysis is
+   * not running and has finished for the given class. Then, the types of the expressions in the
+   * class no longer change.
+   *
+   * @param classTree a class
+   * @return true if this type factory does not use dataflow analysis, or if dataflow analysis is
+   *     not running and has finished for {@code classTree}
+   */
+  public boolean isFlowAnalysisFinished(ClassTree classTree) {
+    if (!everUseFlow) {
+      return true;
+    }
+    return !analysis.isRunning() && scannedClasses.get(classTree) == ScanState.FINISHED;
+  }
+
+  /**
    * Returns the inferred value (by the org.checkerframework.dataflow analysis) for a given tree.
    *
    * @param tree the tree
@@ -2594,6 +2611,12 @@ public abstract class GenericAnnotatedTypeFactory<
         for (AnnotatedTypeMirror typeArg : declaredType.getTypeArguments()) {
           defaultQualifierForUseTypeAnnotator.visit(typeArg);
           defaultForTypeAnnotator.visit(typeArg);
+        }
+      } else if (type.getKind() == TypeKind.UNION) {
+        // The type of a multi-catch exception parameter.  As for a parameter whose type is a single
+        // declared type, don't apply the default to the primary location of any alternative.
+        for (AnnotatedDeclaredType alternative : ((AnnotatedUnionType) type).getAlternatives()) {
+          addAnnotationsFromDefaultForType(element, alternative);
         }
       } else if (type.getKind().isPrimitive()) {
         // Don't apply the default for local variables with primitive types. (The primary
