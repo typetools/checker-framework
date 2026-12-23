@@ -2342,9 +2342,9 @@ public abstract class CFAbstractTransfer<
    */
   private TransferResult<V, S> visitUnboxingCall(MethodInvocationNode n, TransferInput<V, S> in) {
     ExecutableElement method = n.getTarget().getMethod();
-    // The CFG builds a tree for each unboxing call, but a custom CFG might not.  Handle a missing
-    // tree by using the declared return type of the unboxing method.  (JavaExpression.fromNode,
-    // which the store lookups and updates below use, does not require a tree.)
+    // The CFG builds a tree for each unboxing call, but a custom CFG might not.  The computation of
+    // `factoryValue` handles a missing tree.  (JavaExpression.fromNode, which the store lookups and
+    // updates below use, does not require a tree.)
     ExpressionTree unboxingTree = n.getTree();
 
     S thenStore = in.getThenStore();
