@@ -298,12 +298,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   protected @Nullable MethodTree methodTree = null;
 
   /**
-   * The result of {@link #validateTypeOf} for each type cast in the current compilation unit that
-   * it has validated. Both {@link #visitTypeCast} and {@link #commonAssignmentCheck} validate a
-   * cast that initializes or is assigned to a variable. Reusing the result reports each error in
-   * the cast type, such as a "type.argument" error, only once.
+   * The result of {@link #validateTypeOf} for each type cast and each array creation in the current
+   * compilation unit that it has validated. Both {@link #commonAssignmentCheck} and the visitor
+   * method for the expression ({@link #visitTypeCast} or {@link #visitNewArray}) validate an
+   * expression that initializes or is assigned to a variable. Reusing the result reports each error
+   * in the type that the expression writes, such as a "type.argument" error, only once.
    */
-  private final IdentityHashMap<TypeCastTree, Boolean> typeCastValidity = new IdentityHashMap<>();
+  private final IdentityHashMap<Tree, Boolean> expressionValidity = new IdentityHashMap<>();
 
   /**
    * The number of seconds that typechecking must take for a single tree, to issue a "slow
@@ -449,7 +450,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   public void setRoot(CompilationUnitTree newRoot) {
     atypeFactory.setRoot(newRoot);
     super.setRoot(newRoot);
-    typeCastValidity.clear();
+    expressionValidity.clear();
     testJointJavacJavaParserVisitor();
     testAnnotationInsertion();
   }
@@ -6018,14 +6019,23 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // applies capture conversion itself.  For any other cast type, such as an intersection type,
       // getUncapturedCastType returns the captured type.
       case TYPE_CAST -> {
-        TypeCastTree typeCastTree = (TypeCastTree) tree;
-        Boolean previousResult = typeCastValidity.get(typeCastTree);
+        Boolean previousResult = expressionValidity.get(tree);
         if (previousResult != null) {
           // Do not report the errors in the cast type again.
           return previousResult;
         }
-        boolean result = validateType(tree, getUncapturedCastType(typeCastTree));
-        typeCastValidity.put(typeCastTree, result);
+        boolean result = validateType(tree, getUncapturedCastType((TypeCastTree) tree));
+        expressionValidity.put(tree, result);
+        return result;
+      }
+      case NEW_ARRAY -> {
+        Boolean previousResult = expressionValidity.get(tree);
+        if (previousResult != null) {
+          // Do not report the errors in the array type again.
+          return previousResult;
+        }
+        boolean result = validateType(tree, atypeFactory.getAnnotatedType(tree));
+        expressionValidity.put(tree, result);
         return result;
       }
       default -> type = atypeFactory.getAnnotatedType(tree);
