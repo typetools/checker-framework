@@ -556,7 +556,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   public boolean shouldCache;
 
   /** Size of LRU cache if one isn't specified using the atfCacheSize option. */
-  private static final int DEFAULT_CACHE_SIZE = 300;
+  public static final int DEFAULT_CACHE_SIZE = 300;
 
   /** Mapping from a Tree to its annotated type; defaults have been applied. */
   private final Map<Tree, AnnotatedTypeMirror> classAndMethodTreeCache;
@@ -606,6 +606,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   private final Map<VariableElement, AnnotatedTypeMirror> lambdaParamTypes = new HashMap<>();
 
+  /**
+   * Compares lambda parameter types. Used by {@link #recordLambdaParameterType} to decide whether a
+   * lambda parameter's type changed.
+   */
+  private final SameTypeAtmComparer lambdaParamTypeComparer;
+
   /** Mapping from a Tree to its TreePath. Shared between all instances. */
   private final TreePathCacher treePathCache;
 
@@ -654,6 +660,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     uid = ++uidCounter;
     this.processingEnv = checker.getProcessingEnvironment();
     this.checker = checker;
+    this.lambdaParamTypeComparer = new SameTypeAtmComparer(processingEnv);
     this.assumeSideEffectFree =
         checker.hasOption("assumeSideEffectFree") || checker.hasOption("assumePure");
     this.assumeDeterministic =
@@ -1031,6 +1038,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // Unlike elementCache, this is keyed by elements of the compilation unit being processed and
     // is unbounded, so it must be cleared whether or not caching is enabled.
     lambdaParamTypes.clear();
+    // A TypeArgumentInference can cache results whether or not caching is enabled.
+    typeArgumentInference.clearCache();
 
     // The previous compilation unit's ajava annotations do not apply to the new one.
     boolean hadCurrentFileAjavaTypes = currentFileAjavaTypes != null;
@@ -1278,7 +1287,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @return the object that infers type arguments
    */
   protected TypeArgumentInference createTypeArgumentInference() {
-    return new DefaultTypeArgumentInference();
+    // Do not call getCacheSize() unless caching is enabled:  -AatfCacheSize is ignored (and not
+    // validated) if -AatfDoNotCache is provided.  If caching is disabled, the cache is not used.
+    return shouldCache
+        ? new DefaultTypeArgumentInference(getCacheSize())
+        : new DefaultTypeArgumentInference();
   }
 
   public TypeArgumentInference getTypeArgumentInference() {
@@ -1727,6 +1740,46 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
+   * Returns the qualifiers to which a type pattern refines its binding variable {@code varTree},
+   * such as {@code v} in {@code e instanceof T v}, where the pattern matches a value of type {@code
+   * matchedType}. The binding variable is treated as if it were assigned a cast of the value to its
+   * declared type, such as {@code T v = (T) e;}. So, for each effective qualifier of {@code
+   * matchedType}, the result contains that qualifier if it is a subtype of the qualifier of the
+   * variable's declared type in the same hierarchy (or if the declared type has no primary
+   * qualifier in that hierarchy), and otherwise contains the declared qualifier.
+   *
+   * @param varTree the binding variable of a type pattern
+   * @param matchedType the type of the value that the type pattern matches
+   * @return the qualifiers to which the type pattern refines {@code varTree} where it matches
+   */
+  public AnnotationMirrorSet getBindingVariableRefinement(
+      VariableTree varTree, AnnotatedTypeMirror matchedType) {
+    // The declared type includes defaults, because a type pattern, like a cast, checks the
+    // matched value against the defaulted type; see BaseTypeVisitor.checkInstanceofSafety.
+    AnnotatedTypeMirror declaredType = getAnnotatedType(varTree);
+    AnnotationMirrorSet result = new AnnotationMirrorSet();
+    // Use the effective qualifiers, so that a value whose type is a type variable or wildcard
+    // without a primary qualifier refines the binding variable by its upper bound.
+    for (AnnotationMirror matchedAnno : matchedType.getAnnotations()) {
+      AnnotationMirror declaredAnno = declaredType.getPrimaryAnnotationInHierarchy(matchedAnno);
+      if (declaredAnno == null
+          || qualHierarchy.isSubtypeShallow(
+              matchedAnno,
+              matchedType.getUnderlyingType(),
+              declaredAnno,
+              declaredType.getUnderlyingType())) {
+        result.add(matchedAnno);
+      } else {
+        // Like the result of a cast, use the declared qualifier, even if it is incomparable to
+        // the matched value's qualifier.  The greatest lower bound would be wrong:  if the two
+        // are incomparable, it is bottom, which makes every use of the variable type-check.
+        result.add(declaredAnno);
+      }
+    }
+    return result;
+  }
+
+  /**
    * Returns the set of qualifiers that are the upper bounds for a use of the type. The result
    * contains exactly one qualifier in each type hierarchy. An overriding method must also return
    * exactly one qualifier in each type hierarchy.
@@ -1854,15 +1907,38 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * <p>Call this only with a type from a completed inference; see {@link #lambdaParamTypes}.
    *
+   * <p>This method has two other effects. If {@code type} is not the same as the previously
+   * recorded type of {@code param} (or there is none), this method clears the type argument
+   * inference cache (see {@link TypeArgumentInference#clearCache}). If caching was enabled when
+   * this factory was constructed, this method discards the cached types of {@code param} and of its
+   * declaration.
+   *
    * @param param an implicitly typed lambda parameter
    * @param type the type that inference determined for {@code param}
    */
   public void recordLambdaParameterType(VariableElement param, AnnotatedTypeMirror type) {
-    lambdaParamTypes.put(param, type.deepCopy());
-    if (shouldCache) {
+    AnnotatedTypeMirror oldType = lambdaParamTypes.put(param, type.deepCopy());
+    // A cached inference result may have been computed from the old type of the parameter, for
+    // example the result for `id(x)` in `x -> id(x)`.  The inference cache does not record which
+    // lambda parameters each result depends on, so discard all of its results.  The inference
+    // implementation may keep a cache even when this factory's caches are disabled, so notify it
+    // regardless of whether they are.
+    if (oldType == null || !lambdaParamTypeComparer.visit(type, oldType, null)) {
+      typeArgumentInference.clearCache();
+    }
+    // The caches are null only if caching was disabled at construction.  Do not test shouldCache,
+    // which a method such as getAnnotatedTypeLhs sets to false temporarily:  a cached type that
+    // this method does not discard would be read once shouldCache is restored.
+    if (elementCache != null) {
       // A request made before inference finished may have cached a type computed from a target
-      // type that was not yet known.
+      // type that was not yet known, or from a different inference problem whose outermost tree is
+      // the same (see DefaultTypeArgumentInference).  Both the element's type and the type of its
+      // declaration are cached, and fromMember consults the latter before reading lambdaParamTypes.
       elementCache.remove(param);
+      Tree paramDecl = declarationFromElement(param);
+      if (paramDecl != null) {
+        fromMemberTreeCache.remove(paramDecl);
+      }
     }
   }
 
@@ -2943,13 +3019,16 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Returns the element type of {@code alternative}, one of the alternatives of the union type of
-   * {@code expression}, which is a multi-catch parameter. This is the type of {@code
-   * expression.iterator().next()} when {@code expression} is an instance of {@code alternative}.
+   * {@code expression}, which is a multi-catch parameter. This is the element type that checking an
+   * enhanced for loop over {@code expression} uses when {@code expression} has type {@code
+   * alternative}: the type argument of {@code alternative} as a subtype of {@link Iterable}. It
+   * might be a supertype of the return type of {@code next()}, if {@code alternative} overrides
+   * {@code iterator()} to return an iterator with a more specific element type.
    *
    * @param expression a multi-catch parameter whose type implements {@link Iterable}
    * @param alternative one of the alternatives of the union type of {@code expression}
-   * @return the type of {@code expression.iterator().next()} when {@code expression} is an instance
-   *     of {@code alternative}
+   * @return the element type that checking an enhanced for loop over {@code expression} uses when
+   *     {@code expression} has type {@code alternative}
    */
   public AnnotatedTypeMirror getIterableElementTypeOfAlternative(
       ExpressionTree expression, AnnotatedTypeMirror alternative) {
@@ -3375,6 +3454,32 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     dt.addAnnotations(getBoxedAnnotations(type.getPrimaryAnnotations(), type.getKind()));
     dt.addMissingAnnotations(declaredAnnos);
     return dt;
+  }
+
+  /**
+   * Returns the annotated boxed type that results from assigning a value of type {@code type} to a
+   * variable of type {@code targetType}. If {@code targetType} is a boxed {@code byte}, {@code
+   * short}, or {@code char} whose primitive type differs from {@code type}, then the assignment
+   * narrows the value before boxing it, as in {@code Byte b = 1;} (JLS 5.2).
+   *
+   * <p>Subclasses should override {@link #getNarrowedAnnotations} and {@link #getBoxedAnnotations}
+   * rather than this method.
+   *
+   * @param type the primitive type of a value
+   * @param targetType the type of the variable that the value is assigned to; not a primitive type
+   * @return the boxed type of the value, after narrowing the value if necessary
+   */
+  public final AnnotatedDeclaredType getBoxedType(
+      AnnotatedPrimitiveType type, TypeMirror targetType) {
+    AnnotatedPrimitiveType narrowedType = type;
+    if (TypesUtils.isBoxedPrimitive(targetType)) {
+      TypeMirror unboxedTarget = types.unboxedType(targetType);
+      if (unboxedTarget.getKind() != type.getKind()
+          && TypesUtils.canBeNarrowingPrimitiveConversion(unboxedTarget, types)) {
+        narrowedType = getNarrowedPrimitive(type, unboxedTarget);
+      }
+    }
+    return getBoxedType(narrowedType);
   }
 
   /**
@@ -5589,10 +5694,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // This is the target type of `tree`.
     AnnotatedTypeMirror functionalInterfaceType = getFunctionalInterfaceType(tree);
     if (functionalInterfaceType.getKind() == TypeKind.DECLARED) {
+      AnnotatedDeclaredType functionalDeclaredType =
+          (AnnotatedDeclaredType) functionalInterfaceType;
       functionalInterfaceType =
           makeGroundTargetType(
-              (AnnotatedDeclaredType) functionalInterfaceType,
-              (DeclaredType) TreeUtils.typeOf(tree));
+              functionalDeclaredType,
+              groundTargetJavaType(tree, functionalDeclaredType.getUnderlyingType()));
     }
 
     // Functional method
@@ -5602,6 +5709,46 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     AnnotatedExecutableType functionType =
         AnnotatedTypes.asMemberOf(types, this, functionalInterfaceType, fnElement);
     return new FnInterfaceAndType(functionalInterfaceType, functionType);
+  }
+
+  /**
+   * Returns javac's ground target type for {@code tree}, as an instantiation of {@code
+   * functionalType}.
+   *
+   * <p>The ground target type is the parameterization of the target's functional interface that has
+   * no wildcard type arguments. For example, the ground target type of {@code Supplier<? extends
+   * String>} is {@code Supplier<String>}.
+   *
+   * <p>If {@code tree}'s target is an intersection type, as in {@code (Serializable & Supplier<?
+   * extends String>) () -> ""}, then javac's type for {@code tree} is an intersection type. This
+   * method returns the bound of that intersection type that instantiates {@code functionalType}.
+   *
+   * @see "JLS 9.9"
+   * @param tree a lambda or a method reference
+   * @param functionalType the functional interface type that is the target of {@code tree}, or the
+   *     bound of {@code tree}'s target that is a functional interface
+   * @return javac's ground target type of {@code tree}, as an instantiation of {@code
+   *     functionalType}
+   * @throws BugInCF if javac's type for {@code tree} is an intersection type and none of its bounds
+   *     instantiates {@code functionalType}
+   */
+  private DeclaredType groundTargetJavaType(Tree tree, DeclaredType functionalType) {
+    TypeMirror javaType = TreeUtils.typeOf(tree);
+    if (javaType.getKind() != TypeKind.INTERSECTION) {
+      return (DeclaredType) javaType;
+    }
+    // javac's representation of an intersection type is also a DeclaredType, so casting
+    // javaType to DeclaredType would not fail.  But the type arguments of that DeclaredType are
+    // not those of functionalType, so makeGroundTargetType would crash.
+    IntersectionType intersection = (IntersectionType) javaType;
+    TypeMirror erasedFunctionalType = types.erasure(functionalType);
+    for (TypeMirror bound : intersection.getBounds()) {
+      if (types.isSameType(types.erasure(bound), erasedFunctionalType)) {
+        return (DeclaredType) bound;
+      }
+    }
+    throw new BugInCF(
+        "No bound of %s is an instantiation of %s, for tree %s", javaType, functionalType, tree);
   }
 
   /**
@@ -5622,6 +5769,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * <p>The assignment context is not always correct, so we must search up the AST. It will
    * recursively search for lambdas nested in lambdas.
    *
+   * <p>If the target is an intersection type, the result is the bound that declares or inherits the
+   * functional interface method. That bound need not be the first bound that is a functional
+   * interface. For example, for {@code (A & B<String>) () -> ""}, where {@code A} declares {@code
+   * Object get()} and {@code B<T>} declares {@code T get()}, the function type is that of {@code
+   * B.get}.
+   *
    * @param tree the tree of the lambda or method reference
    * @return the functional interface type or a type argument from a raw type
    */
@@ -5638,18 +5791,26 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         AnnotatedTypeMirror castATM = getAnnotatedType(cast.getType());
         if (castATM.getKind() == TypeKind.INTERSECTION) {
           AnnotatedIntersectionType itype = (AnnotatedIntersectionType) castATM;
+          // Return the bound that declares or inherits the functional method.  It is not
+          // necessarily the first bound that is a functional interface:  in
+          // `(Wide & Narrow<String>) () -> ""`, where `Wide` declares `Object get()` and
+          // `Narrow<T>` declares `T get()`, the functional method is `Narrow.get`, whose return
+          // type is more specific.  A bound that is a marker interface, such as `Serializable`,
+          // never declares or inherits the functional method.
+          ExecutableElement fnElement =
+              TreeUtils.findFunction(TreeUtils.withoutParens(cast.getExpression()), processingEnv);
+          TypeMirror erasedFnOwner = types.erasure(fnElement.getEnclosingElement().asType());
           for (AnnotatedTypeMirror t : itype.directSupertypes()) {
-            if (TypesUtils.isFunctionalInterface(t.getUnderlyingType(), getProcessingEnv())) {
+            if (types.isSubtype(types.erasure(t.getUnderlyingType()), erasedFnOwner)) {
               return t;
             }
           }
-          // We should never reach here: isFunctionalInterface performs the same check
-          // and would have raised an error already.
+          // We should never reach here: the functional interface method is a member of the
+          // intersection type, so one of its bounds declares or inherits it.
           throw new BugInCF(
-              "Expected the type of a cast tree in an assignment context to contain"
-                  + " a functional interface bound."
+              "Expected a bound of the type of a cast tree to declare or inherit %s."
                   + " Found type: %s for tree: %s in lambda tree: %s",
-              castATM, cast, tree);
+              fnElement, castATM, cast, tree);
         }
         return castATM;
       }

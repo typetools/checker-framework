@@ -125,8 +125,16 @@ public class TreeBuilder {
         (Type) TypesUtils.substituteMethodReturnType(iteratorMethod, exprType, env);
     Type iteratorSuper = javacTypes.asSuper(iteratorReturnType, symtab.iteratorType.asElement());
     if (iteratorSuper == null) {
-      throw new BugInCF(
-          "return type %s of %s is not an Iterator", iteratorReturnType, iteratorMethod);
+      // For a raw receiver, the return type is erased (JLS 4.8), and the erasure might not be an
+      // Iterator.  For example, the erasure of `I` in
+      // `interface R<I extends Base & Iterator<String>> extends Iterable<String> { I iterator(); }`
+      // is `Base`.  As in javac's translation, the iterator then has the raw type Iterator, and the
+      // code below derives its type argument, if any, from the Iterable supertype of exprType.
+      if (!TypesUtils.isRawCall(exprType, iteratorMethod, env)) {
+        throw new BugInCF(
+            "return type %s of %s is not an Iterator", iteratorReturnType, iteratorMethod);
+      }
+      iteratorSuper = javacTypes.erasure(symtab.iteratorType);
     }
     DeclaredType iteratorType = (DeclaredType) iteratorSuper;
     // True if the element type of `iteratorType` is a captured type variable that the code below

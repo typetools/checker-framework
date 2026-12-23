@@ -12,6 +12,7 @@ import javax.lang.model.type.UnionType;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
+import org.checkerframework.dataflow.cfg.block.RegularBlock;
 import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MarkerNode;
@@ -167,6 +168,66 @@ public class CFGConstruction {
                 + nextTypes);
       }
     }
+
+    // In an enhanced for loop over a raw iterable whose iterator() returns a type variable whose
+    // erasure is not an Iterator, the loop's iterator has the raw type Iterator, so next() returns
+    // Object.
+    for (String methodName :
+        List.of(
+            "enhancedForErasedIteratorNotIterator",
+            "enhancedForErasedIteratorNotIteratorMultiCatch")) {
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      List<String> nextTypes = invocationTypes(cfg, "next");
+      if (!nextTypes.equals(List.of("java.lang.Object"))) {
+        throw new Error(
+            "Expected the enhanced for loop in "
+                + methodName
+                + " to call next() once with type java.lang.Object, found "
+                + nextTypes);
+      }
+    }
+
+    // An infinite loop that evaluates no expression is a single empty block whose successor is
+    // itself, no matter how many empty blocks the loop's statements create.
+    for (String methodName :
+        List.of(
+            "emptyInfiniteLoop",
+            "continueInfiniteLoop",
+            "nestedContinueInfiniteLoop",
+            "continueInfiniteLoopAfterIf")) {
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      List<Block> emptyBlocks = emptyRegularBlocks(cfg);
+      if (emptyBlocks.size() != 1) {
+        throw new Error(
+            "Expected 1 empty block in " + methodName + ", found " + emptyBlocks.size());
+      }
+      Block loop = emptyBlocks.get(0);
+      if (!loop.getSuccessors().equals(Set.of(loop))) {
+        throw new Error(
+            "Expected the empty block in "
+                + methodName
+                + " to be its own successor, found "
+                + loop.getSuccessors());
+      }
+    }
+  }
+
+  /**
+   * Returns the regular blocks of {@code cfg} that contain no node.
+   *
+   * @param cfg a control flow graph
+   * @return the regular blocks of {@code cfg} that contain no node
+   */
+  private static List<Block> emptyRegularBlocks(ControlFlowGraph cfg) {
+    List<Block> result = new ArrayList<>();
+    for (Block block : cfg.getAllBlocks()) {
+      if (block instanceof RegularBlock && block.getNodes().isEmpty()) {
+        result.add(block);
+      }
+    }
+    return result;
   }
 
   /**

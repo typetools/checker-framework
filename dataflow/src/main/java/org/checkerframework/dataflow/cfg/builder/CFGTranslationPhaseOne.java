@@ -1884,9 +1884,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // Iterable (such as an exceptional successor of hasNext() or next()), the checker cannot
       // determine the iterator variable's must-call type.  If iterator() terminates execution,
       // then hasNext() and next() are unreachable, so no such merge occurs.
-      if (annotationProvider.getDeclAnnotation(
-              iteratorCallNode.getTarget().getMethod(), TerminatesExecution.class)
-          != null) {
+      if (implicitCallTerminatesExecution(iteratorCallNode, expression)) {
         extendWithImplicitMethodInvocationNode(iteratorCallNode, expression);
       } else {
         extendWithNode(iteratorCallNode);
@@ -2295,8 +2293,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         this.caseTrees = switchExpressionTree.getCases();
         this.selectorExprTree = switchExpressionTree.getExpression();
       }
-      // "+ 1" for the default case.  If the switch has an explicit default case, then
-      // the last element of the array is never used.
+      // "+ 1" for the end of the switch, to which the last case falls through.
       this.caseBodyLabels = new Label[caseTrees.size() + 1];
     }
 
@@ -2481,12 +2478,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      */
     private void buildCase(CaseTree caseTree, int index, boolean isLastCaseOfExhaustive) {
       boolean isDefaultCase = CaseUtils.isDefaultCaseTree(caseTree);
-      // If true, no test of labels is necessary.
       // Unfortunately, if isLastCaseOfExhaustive==TRUE, no flow-sensitive refinement from the
       // labels occurs within the body of the CaseNode (but refinement from the guard does).  In the
       // future, that can be performed, but it requires addition of InfeasibleExitBlock, a new
       // SpecialBlock in the CFG.
-      boolean isTerminalCase = isDefaultCase || isLastCaseOfExhaustive;
 
       Label thisBodyLabel = caseBodyLabels[index];
       Label nextBodyLabel = caseBodyLabels[index + 1];
@@ -2537,10 +2532,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         for (StatementTree stmt : caseTree.getStatements()) {
           scan(stmt, null);
         }
-        // Handle possible fallthrough by adding jump to next body.
-        if (!isTerminalCase) {
-          extendWithExtendedNode(new UnconditionalJump(nextBodyLabel));
-        }
+        // Handle possible fallthrough by adding jump to next body.  The jump is necessary even for
+        // the default case, whose CFG is built last but which might not be written last.
+        extendWithExtendedNode(new UnconditionalJump(nextBodyLabel));
       } else {
         // This is either the default case or a switch labeled rule (which appears in a
         // switch expression).
@@ -3636,7 +3630,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * inserts, such as the {@code close()} call of a try-with-resources statement. This is like
    * {@link #extendWithMethodInvocationNode}, but if the receiver's type inherits several
    * declarations of the method, then the call may throw only the checked exceptions that every one
-   * of them permits.
+   * of them permits, and the call terminates execution if any one of them is annotated {@link
+   * TerminatesExecution}.
    *
    * @param node an invocation that the CFG inserts
    * @param receiverTree the receiver of the invocation
@@ -3647,7 +3642,37 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     List<? extends TypeMirror> thrownTypes =
         ElementUtils.resolveNoArgumentCallThrownTypes(
             TreeUtils.typeOf(receiverTree), method.getSimpleName().toString(), env);
-    extendWithInvocationNode(node, method, thrownTypes);
+    ExtendedNode extendedNode = extendWithInvocationNode(node, method, thrownTypes);
+    if (implicitCallTerminatesExecution(node, receiverTree)) {
+      extendedNode.setTerminatesExecution(true);
+    }
+  }
+
+  /**
+   * Returns true if the given no-argument call that the CFG inserts terminates execution: that is,
+   * if its method or any other declaration that {@link
+   * ElementUtils#resolveNoArgumentCallDeclarations} returns for it is annotated {@link
+   * TerminatesExecution}. Every method that the call dispatches to at run time overrides each of
+   * those declarations, so it obeys the specification of each of them.
+   *
+   * @param node an invocation that the CFG inserts
+   * @param receiverTree the receiver of the invocation
+   * @return true if the invocation terminates execution
+   */
+  private boolean implicitCallTerminatesExecution(
+      MethodInvocationNode node, ExpressionTree receiverTree) {
+    ExecutableElement method = node.getTarget().getMethod();
+    if (annotationProvider.getDeclAnnotation(method, TerminatesExecution.class) != null) {
+      return true;
+    }
+    for (ExecutableElement declaration :
+        ElementUtils.resolveNoArgumentCallDeclarations(
+            TreeUtils.typeOf(receiverTree), method.getSimpleName().toString(), env)) {
+      if (annotationProvider.getDeclAnnotation(declaration, TerminatesExecution.class) != null) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -3658,8 +3683,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param node a method invocation or object creation
    * @param executable the method or constructor that {@code node} invokes
    * @param thrownTypes the exception types that the invocation is declared to throw
+   * @return the extended node that contains {@code node}
    */
-  private void extendWithInvocationNode(
+  private ExtendedNode extendWithInvocationNode(
       Node node, ExecutableElement executable, List<? extends TypeMirror> thrownTypes) {
     Set<TypeMirror> thrownSet =
         ArraySet.newArraySetOrLinkedHashSet(thrownTypes.size() + uncheckedExceptionTypes.size());
@@ -3672,6 +3698,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (annotationProvider.getDeclAnnotation(executable, TerminatesExecution.class) != null) {
       extendedNode.setTerminatesExecution(true);
     }
+    return extendedNode;
   }
 
   @Override

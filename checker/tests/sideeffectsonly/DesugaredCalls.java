@@ -107,9 +107,12 @@ public class DesugaredCalls {
 
   // A type that inherits `iterator()` from two unrelated interfaces calls the one with the more
   // specific return type, `StringIterable.iterator()`, regardless of the order of the interfaces.
+  // So the iterator is a `LoggingIterator`, whose `next()` modifies `DesugaredCalls.log`.  If the
+  // check instead used the iterator type `Iterator<String>`, whose `next()` modifies only the
+  // iterator, then it would report no error.
   interface StringIterable {
     @SideEffectFree
-    StringIterator iterator();
+    LoggingIterator iterator();
   }
 
   interface UnannotatedIterableInterface extends Iterable<String> {
@@ -123,11 +126,13 @@ public class DesugaredCalls {
 
   @SideEffectsOnly("this")
   void enhancedForOverStringIterableFirst(StringIterableFirst r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
     for (String s : r) {}
   }
 
   @SideEffectsOnly("this")
   void enhancedForOverStringIterableLast(StringIterableLast r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
     for (String s : r) {}
   }
 
@@ -741,6 +746,61 @@ public class DesugaredCalls {
   @SideEffectsOnly("this")
   void tryWithResourcesOnLoggingAndHolderCloseable(LoggingAndHolderCloseable c) {
     try (LoggingAndHolderCloseable r = c) {}
+  }
+
+  // The method that runs overrides both `close()` methods, so it modifies only `this.f`, which the
+  // caller's annotation covers, even though it does not cover `this`.
+  abstract static class FieldCloseableBase implements AutoCloseable {
+    List<String> f;
+
+    @Override
+    @SideEffectsOnly("this.f")
+    public abstract void close();
+  }
+
+  interface ThisCloseable {
+    @SideEffectsOnly("this")
+    void close();
+  }
+
+  abstract static class MergedFieldCloseable extends FieldCloseableBase implements ThisCloseable {}
+
+  @SideEffectsOnly("#1.f")
+  void tryWithResourcesOnMergedFieldCloseable(MergedFieldCloseable c) {
+    try (c) {}
+  }
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnMergedFieldCloseableNotPermitted(MergedFieldCloseable c) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
+  }
+
+  // A static getter's receiver and arguments are unmodifiable, but the object that it returns
+  // might be mutable.  So, the contract of `GetterCloseableBase.close()` is not covered by the
+  // caller's annotation, and the contract of `LogCloseable.close()` is checked too.
+  @Pure
+  static List<String> getLog() {
+    return log;
+  }
+
+  abstract static class GetterCloseableBase implements AutoCloseable {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.getLog()")
+    public abstract void close();
+  }
+
+  interface LogCloseable {
+    @SideEffectsOnly("DesugaredCalls.log")
+    void close();
+  }
+
+  abstract static class MergedGetterCloseable extends GetterCloseableBase implements LogCloseable {}
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnMergedGetterCloseable(MergedGetterCloseable c) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
   }
 
   @SideEffectsOnly("this")
