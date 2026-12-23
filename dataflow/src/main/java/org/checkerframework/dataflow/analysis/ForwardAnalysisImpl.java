@@ -222,6 +222,7 @@ public class ForwardAnalysisImpl<
     }
     setNodeValues(nodeValues);
     isRunning = true;
+    isReplaying = true;
     try {
       switch (block.getType()) {
         case REGULAR_BLOCK -> {
@@ -287,6 +288,7 @@ public class ForwardAnalysisImpl<
     } finally {
       setCurrentNode(oldCurrentNode);
       isRunning = false;
+      isReplaying = false;
     }
   }
 
