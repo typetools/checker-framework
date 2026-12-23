@@ -43,6 +43,39 @@ not written in source code for such a variable, so a check that uses
 declaration should skip such a variable.  Such a variable can still have
 declaration annotations written in source code, such as `@A var x = 1;`.
 
+`CFAbstractTransfer.createTransferResult()` now merges the input's then-store
+and else-store:  the result's then-store and else-store are both their least
+upper bound.  Use it when the input's then-store and else-store describe an
+earlier node, such as an operand.  New method
+`CFAbstractTransfer.createTransferResultKeepingStores()` keeps the input's
+then-store and else-store; use it when they describe the current node, as for a
+cast.
+
+These methods of `CFAbstractTransfer` no longer call `visitNode()`:
+`visitConditionalAnd()`, `visitConditionalNot()`, `visitConditionalOr()`,
+`visitMarker()`, `visitReturn()`, `visitTernaryExpression()`,
+`visitTypeCast()`; for the target of an unboxing call, when the input has a
+then-store and an else-store, `visitMethodAccess()`; for boolean operands,
+`visitBitwiseAnd()`, `visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`,
+and `visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
+`visitNode()` when neither operand has type `boolean`, as when each is a boxed
+`Boolean` or a type variable bounded by `Boolean`, which Java compares by
+reference); and, for a boolean literal that is the right operand of `==`, `!=`,
+`&`, `|`, or `^` (possibly within parentheses, `!` operators, casts, and
+explicit calls to `booleanValue()`), when the input has a then-store and an
+else-store, `visitValueLiteral()`.  A subclass that overrides `visitNode()` must
+also override these methods to keep its behavior for them.
+
+For an unboxing call such as `b.booleanValue()`, the input to
+`CFAbstractTransfer.visitMethodInvocation()` can have a then-store and an
+else-store.  In that case, `TransferInput.getRegularStore()` returns a new,
+merged store, so an override that modifies the input's store must modify both
+the then-store and the else-store.
+
+`CFAbstractTransfer.visitLambdaResultExpression()` no longer calls the transfer
+function of the lambda's result node; it uses the value that the result node
+already computed.
+
 `CFAbstractStore.canAlias()` is now final.  It calls the new method
 `CFAbstractAnalysis.canAlias()`, which calls the new method
 `TypesUtils.canAlias()`.  To change the aliasing judgment, override
@@ -96,37 +129,6 @@ each qualifier, after the fallback, before comparing them, the result might
 differ from the qualifier that the adaptation method returns, and from the
 result of limiting the qualifier that the comparison of the unlimited
 qualifiers would choose.
-
-`CFAbstractTransfer.createTransferResult()` now merges the input's then-store
-and else-store:  the result's then-store and else-store are both their least
-upper bound.  Use it when the input's then-store and else-store describe an
-earlier node, such as an operand.  New method
-`CFAbstractTransfer.createTransferResultKeepingStores()` keeps the input's
-then-store and else-store.  Use it when they describe the current node, as for
-a cast.  Also use it when the current node forwards an earlier node's stores,
-unchanged, to a later node that uses them.  For example, in `isNN(o) == true`,
-the literal `true` forwards the stores of `isNN(o)` to `==`; merging them at the
-literal would lose the fact that `o` is non-null when `isNN(o)` is true.
-
-These methods of `CFAbstractTransfer` no longer call `visitNode()`:
-`visitConditionalAnd()`, `visitConditionalNot()`, `visitConditionalOr()`,
-`visitMarker()`, `visitReturn()`, `visitTernaryExpression()`,
-`visitTypeCast()`, `visitMethodAccess()` (for the target of an unboxing call,
-when the input has a then-store and an else-store); for boolean operands,
-`visitBitwiseAnd()`, `visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`,
-and `visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
-`visitNode()` when neither operand has type `boolean`, as when each is a boxed
-`Boolean` or a type variable bounded by `Boolean`, which Java compares by
-reference);
-and, for a boolean literal that is the right operand of `==`, `!=`, `&`, `|`, or
-`^` (possibly within parentheses, `!` operators, casts, and explicit calls to
-`booleanValue()`), when the input has a then-store and an else-store,
-`visitValueLiteral()`.  A subclass that overrides `visitNode()` must
-also override these methods to keep its behavior for them.
-
-`CFAbstractTransfer.visitLambdaResultExpression()` no longer calls the transfer
-function of the lambda's result node; it uses the value that the result node
-already computed.
 
 When a local variable or a field is assigned,
 `CFAbstractTransfer.processCommonAssignment()` removes from the store each value
