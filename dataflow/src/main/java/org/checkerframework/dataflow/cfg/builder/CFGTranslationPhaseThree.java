@@ -22,7 +22,8 @@ import org.checkerframework.javacutil.BugInCF;
  *
  * <ol>
  *   <li>Empty regular basic blocks: These blocks will be removed and their predecessors linked
- *       directly to the successor.
+ *       directly to the successor. As an exception, a cycle of empty blocks has no successor, so
+ *       this class replaces the cycle by a single empty block whose successor is itself.
  *   <li>Conditional basic blocks that have the same basic block as the 'then' and 'else' successor:
  *       The conditional basic block will be removed in this case.
  *   <li>Two consecutive, non-empty, regular basic blocks where the second block has exactly one
@@ -45,7 +46,8 @@ public final class CFGTranslationPhaseThree {
   /** A simple wrapper object that holds a basic block and allows setting one of its successors. */
   protected static interface PredecessorHolder {
     /**
-     * Sets the successor.
+     * Sets the successor. An implementation must unlink the old successor before it links the new
+     * one, because the new successor might be the same block as the old one.
      *
      * @param b the new successor
      */
@@ -96,6 +98,9 @@ public final class CFGTranslationPhaseThree {
           Set<RegularBlockImpl> emptyBlocks = new HashSet<>();
           Set<PredecessorHolder> predecessors = new LinkedHashSet<>();
           BlockImpl succ = computeNeighborhoodOfEmptyBlock(b, emptyBlocks, predecessors);
+          // If the empty blocks lead to a cycle of empty blocks, then `succ` is in the cycle.
+          // Retain `succ`, as the only block in the cycle.
+          boolean isCycle = emptyBlocks.remove(succ);
           for (RegularBlockImpl e : emptyBlocks) {
             succ.removePredecessor(e);
             dontVisit.add(e);
@@ -105,6 +110,10 @@ public final class CFGTranslationPhaseThree {
             dontVisit.add(block);
             succ.removePredecessor(block);
             p.setSuccessor(succ);
+          }
+          if (isCycle) {
+            ((RegularBlockImpl) succ).setSuccessor(succ);
+            dontVisit.add(succ);
           }
           removedBlocks.addAll(emptyBlocks);
         }
@@ -207,16 +216,19 @@ public final class CFGTranslationPhaseThree {
    * and going both forward and backwards. Furthermore, computes the predecessors of these empty
    * blocks ({@code predecessors}), and their single successor (return value).
    *
+   * <p>If following successors from {@code start} leads to a cycle of empty blocks, as for {@code
+   * for (;;) { continue; }}, then the empty blocks have no successor outside {@code emptyBlocks}.
+   * In that case, this method returns a block that is in the cycle and is therefore in {@code
+   * emptyBlocks}.
+   *
    * @param start the starting point of the search (an empty, regular basic block)
    * @param emptyBlocks a set to be filled by this method with all empty basic blocks found
    *     (including {@code start})
    * @param predecessors a set to be filled by this method with all predecessors
-   * @return the single successor of the set of the empty basic blocks
+   * @return the single successor of the set of the empty basic blocks, or an element of {@code
+   *     emptyBlocks} if the empty basic blocks lead to a cycle of empty basic blocks
    */
-  @SuppressWarnings({
-    "interning:not.interned", // CFG node comparisons
-    "nullness" // successors
-  })
+  @SuppressWarnings("nullness") // successors
   /*package-protected*/ static BlockImpl computeNeighborhoodOfEmptyBlock(
       RegularBlockImpl start,
       @Growable Set<RegularBlockImpl> emptyBlocks,
@@ -229,17 +241,13 @@ public final class CFGTranslationPhaseThree {
     BlockImpl succ = (BlockImpl) start.getSuccessor();
     while (succ.getType() == BlockType.REGULAR_BLOCK) {
       RegularBlockImpl cur = (RegularBlockImpl) succ;
-      if (cur.isEmpty()) {
-        computeNeighborhoodOfEmptyBlockBackwards(cur, emptyBlocks, predecessors);
-        assert emptyBlocks.contains(cur) : "cur ought to be in emptyBlocks";
-        succ = (BlockImpl) cur.getSuccessor();
-        if (succ == cur) {
-          // An infinite loop, making exit block unreachable
-          break;
-        }
-      } else {
+      // If `cur` is already in `emptyBlocks`, then `cur` is in a cycle of empty blocks:  `cur` is a
+      // successor of a block that this method has visited, and `cur` also leads to such a block.
+      if (!cur.isEmpty() || emptyBlocks.contains(cur)) {
         break;
       }
+      computeNeighborhoodOfEmptyBlockBackwards(cur, emptyBlocks, predecessors);
+      succ = (BlockImpl) cur.getSuccessor();
     }
     return succ;
   }
@@ -307,8 +315,8 @@ public final class CFGTranslationPhaseThree {
           return new PredecessorHolder() {
             @Override
             public void setSuccessor(BlockImpl b) {
-              c.setThenSuccessor(b);
               cur.removePredecessor(pred);
+              c.setThenSuccessor(b);
             }
 
             @Override
@@ -321,8 +329,8 @@ public final class CFGTranslationPhaseThree {
           return new PredecessorHolder() {
             @Override
             public void setSuccessor(BlockImpl b) {
-              c.setElseSuccessor(b);
               cur.removePredecessor(pred);
+              c.setElseSuccessor(b);
             }
 
             @Override
@@ -345,8 +353,8 @@ public final class CFGTranslationPhaseThree {
               return new PredecessorHolder() {
                 @Override
                 public void setSuccessor(BlockImpl b) {
-                  e.addExceptionalSuccessor(b, entry.getKey());
                   cur.removePredecessor(pred);
+                  e.addExceptionalSuccessor(b, entry.getKey());
                 }
 
                 @Override
@@ -381,8 +389,8 @@ public final class CFGTranslationPhaseThree {
     return new PredecessorHolder() {
       @Override
       public void setSuccessor(BlockImpl b) {
-        s.setSuccessor(b);
         old.removePredecessor(s);
+        s.setSuccessor(b);
       }
 
       @Override

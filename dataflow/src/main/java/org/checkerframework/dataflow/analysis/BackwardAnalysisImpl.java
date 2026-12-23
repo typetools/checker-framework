@@ -320,6 +320,7 @@ public class BackwardAnalysisImpl<
       return currentInput.getRegularStore();
     }
     isRunning = true;
+    isReplaying = true;
     try {
       switch (block.getType()) {
         case REGULAR_BLOCK -> {
@@ -376,6 +377,7 @@ public class BackwardAnalysisImpl<
     } finally {
       setCurrentNode(oldCurrentNode);
       isRunning = false;
+      isReplaying = false;
     }
   }
 }
