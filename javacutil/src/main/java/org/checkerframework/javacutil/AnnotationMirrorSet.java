@@ -9,6 +9,7 @@ import java.util.TreeSet;
 import javax.lang.model.element.AnnotationMirror;
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
 import org.checkerframework.checker.modifiability.qual.SeqUngrowable;
+import org.checkerframework.checker.mustcall.qual.MustCallUnknown;
 import org.checkerframework.checker.nullness.qual.KeyFor;
 import org.checkerframework.checker.nullness.qual.KeyForBottom;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -190,7 +191,7 @@ public @SeqUngrowable class AnnotationMirrorSet
   }
 
   @Override
-  public boolean containsAll(Collection<?> c) {
+  public boolean containsAll(Collection<? extends @MustCallUnknown @Nullable Object> c) {
     for (Object o : c) {
       if (!contains(o)) {
         return false;
@@ -215,7 +216,7 @@ public @SeqUngrowable class AnnotationMirrorSet
 
   @Override
   @SideEffectsOnly("this")
-  public boolean retainAll(Collection<?> c) {
+  public boolean retainAll(Collection<? extends @MustCallUnknown @Nullable Object> c) {
     AnnotationMirrorSet newSet = new AnnotationMirrorSet();
     for (Object o : c) {
       if (contains(o)) {
@@ -234,7 +235,7 @@ public @SeqUngrowable class AnnotationMirrorSet
 
   @Override
   @SideEffectsOnly("this")
-  public boolean removeAll(Collection<?> c) {
+  public boolean removeAll(Collection<? extends @MustCallUnknown @Nullable Object> c) {
     boolean result = true;
     for (Object a : c) {
       if (!remove(a)) {
