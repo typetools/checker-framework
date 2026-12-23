@@ -886,12 +886,10 @@ public final class Resolution {
                 lubAnnos, lubProperType.getAnnotatedType().getPrimaryAnnotations());
         lubProperType.getAnnotatedType().replaceAnnotations(newLubAnnos);
       } else {
-
+        // The lower bound might not have a primary annotation in every hierarchy, because it can
+        // itself be a type variable, as for the capture of `? super U`.
         AnnotatedTypeVariable lubTV = (AnnotatedTypeVariable) lubProperType.getAnnotatedType();
-        Set<? extends AnnotationMirror> newLubAnnos =
-            qh.leastUpperBoundsQualifiersOnly(
-                lubAnnos, lubTV.getLowerBound().getPrimaryAnnotations());
-        lubTV.getLowerBound().replaceAnnotations(newLubAnnos);
+        lubIntoPrimaryAnnotations(lubTV.getLowerBound(), lubAnnos, qh);
       }
     }
     return lubProperType;
