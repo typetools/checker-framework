@@ -75,6 +75,8 @@ public class SwitchGuardChangesSelector {
 
     @Override
     public String toString() {
+      // The annotated JDK declares Object.toString() to be side-effect-free.
+      // :: error: (purity.assign.field)
       staticField = null;
       return "";
     }
@@ -86,6 +88,7 @@ public class SwitchGuardChangesSelector {
       return;
     }
     switch (staticField) {
+      // :: warning: [nulltest.redundant]
       case Object o when new ClearsStaticField() != null -> {
         // :: error: [dereference.of.nullable]
         staticField.toString();
