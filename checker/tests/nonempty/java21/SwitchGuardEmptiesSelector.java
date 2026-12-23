@@ -557,10 +557,6 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
-  // TODO: In the methods below whose guard calls `ensureOnly` and that expect errors, each error is
-  // a false positive.  The CFG has an edge on which the first case does not match, even though its
-  // pattern always matches.  On that edge, the guard's postcondition does not hold.
-
   // The same, but nothing refines `xs` before the switch, so the switch temporary variable holds
   // `@UnknownNonEmpty`.  That older value must not weaken the guard's fresh postcondition.
   void sideEffectsOnlyPostconditionAssignmentSelectorUnrefinedLastCase(List<String> xs) {
@@ -568,11 +564,8 @@ public class SwitchGuardEmptiesSelector {
     switch (saved = xs) {
       case List<String> first when ensureOnly(xs) -> {}
       case List<String> last -> {
-        // :: error: (argument)
         requireNonEmpty(xs);
-        // :: error: (argument)
         requireNonEmpty(saved);
-        // :: error: (argument)
         requireNonEmpty(last);
       }
     }
@@ -583,9 +576,7 @@ public class SwitchGuardEmptiesSelector {
     switch (xs) {
       case List<String> first when ensureOnly(xs) -> {}
       case List<String> last -> {
-        // :: error: (argument)
         requireNonEmpty(xs);
-        // :: error: (argument)
         requireNonEmpty(last);
       }
     }
@@ -602,9 +593,7 @@ public class SwitchGuardEmptiesSelector {
       switch (xs) {
         case List<String> first when ensureOnly(xs) -> {}
         case List<String> last -> {
-          // :: error: (argument)
           requireNonEmpty(xs);
-          // :: error: (argument)
           requireNonEmpty(last);
         }
       }
@@ -617,9 +606,7 @@ public class SwitchGuardEmptiesSelector {
     switch (xs) {
       case List<String> first when ensureOnly(first) -> {}
       case List<String> last -> {
-        // :: error: (argument)
         requireNonEmpty(xs);
-        // :: error: (argument)
         requireNonEmpty(last);
       }
     }
