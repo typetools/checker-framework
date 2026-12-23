@@ -384,7 +384,9 @@ public class SameLenTransfer extends CFTransfer {
   }
 
   /**
-   * Returns {@code n}'s annotation from the SameLen hierarchy.
+   * Returns {@code n}'s annotation from the SameLen hierarchy, or {@code @SameLenUnknown} if {@code
+   * n} has none. For example, an expression whose type is a type variable might have no primary
+   * annotation.
    *
    * <p>analysis.getValue fails if called on an lvalue. However, this method needs to always
    * succeed, even when n is an lvalue. Consider this code:
@@ -396,19 +398,22 @@ public class SameLenTransfer extends CFTransfer {
    * this method must return the type of a, which is an lvalue.
    *
    * @param n a node whose SameLen annotation to return
-   * @return {@code n}'s annotation from the SameLen hierarchy
+   * @return {@code n}'s annotation from the SameLen hierarchy, or {@code @SameLenUnknown}
    */
   AnnotationMirror getAnno(Node n) {
+    AnnotationMirror anno;
     if (n.isLValue()) {
-      return atypeFactory.getAnnotatedType(n.getTree()).getPrimaryAnnotationInHierarchy(UNKNOWN);
+      anno = atypeFactory.getAnnotatedType(n.getTree()).getPrimaryAnnotationInHierarchy(UNKNOWN);
+    } else {
+      CFValue cfValue = analysis.getValue(n);
+      anno =
+          cfValue == null
+              ? null
+              : atypeFactory
+                  .getQualifierHierarchy()
+                  .findAnnotationInHierarchy(cfValue.getAnnotations(), UNKNOWN);
     }
-    CFValue cfValue = analysis.getValue(n);
-    if (cfValue == null) {
-      return UNKNOWN;
-    }
-    return atypeFactory
-        .getQualifierHierarchy()
-        .findAnnotationInHierarchy(cfValue.getAnnotations(), UNKNOWN);
+    return anno == null ? UNKNOWN : anno;
   }
 
   /** Implements the transfer rules for both equal nodes and not-equals nodes. */
