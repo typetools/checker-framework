@@ -8,6 +8,7 @@ import java.util.NavigableSet;
 import java.util.TreeSet;
 import javax.lang.model.element.AnnotationMirror;
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
+import org.checkerframework.checker.mustcall.qual.MustCallUnknown;
 import org.checkerframework.checker.nullness.qual.KeyFor;
 import org.checkerframework.checker.nullness.qual.KeyForBottom;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -182,7 +183,7 @@ public class AnnotationMirrorSet
   }
 
   @Override
-  public boolean containsAll(Collection<?> c) {
+  public boolean containsAll(Collection<? extends @MustCallUnknown @Nullable Object> c) {
     for (Object o : c) {
       if (!contains(o)) {
         return false;
@@ -205,7 +206,7 @@ public class AnnotationMirrorSet
 
   @Override
   @SideEffectsOnly("this")
-  public boolean retainAll(Collection<?> c) {
+  public boolean retainAll(Collection<? extends @MustCallUnknown @Nullable Object> c) {
     // `c.contains()` might use `equals()`, so copy the elements to retain to a set that uses
     // `AnnotationUtils.areSame()`.
     AnnotationMirrorSet toRetain = new AnnotationMirrorSet();
@@ -224,7 +225,7 @@ public class AnnotationMirrorSet
 
   @Override
   @SideEffectsOnly("this")
-  public boolean removeAll(Collection<?> c) {
+  public boolean removeAll(Collection<? extends @MustCallUnknown @Nullable Object> c) {
     boolean changed = false;
     for (Object a : c) {
       changed |= remove(a);
