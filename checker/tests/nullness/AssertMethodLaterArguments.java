@@ -53,9 +53,10 @@ class AssertMethodLaterArguments {
     assertFalse(x == null, x.toString());
   }
 
-  static void argumentBeforeCondition(@Nullable Object x) {
+  static void argumentBeforeCondition(@Nullable Object x, @Nullable Object y) {
     // :: error: [dereference.of.nullable]
-    assertSecond(x.toString(), x != null, "message");
+    assertSecond(x.toString(), y != null, "message");
+    y.toString();
   }
 
   static void argumentAfterSecond(@Nullable Object x) {
