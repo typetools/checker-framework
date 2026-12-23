@@ -807,6 +807,8 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   /*package-private*/ AnnotationMirror createArrayLengthResultAnnotation(AnnotatedTypeMirror type) {
     // If `type` is a type variable, it might have no primary annotation, so use the effective one.
     AnnotationMirror arrayAnno = type.getAnnotationInHierarchy(UNKNOWNVAL);
+    assert arrayAnno != null
+        : "@AssumeAssertion(nullness): a sequence's type has an effective annotation";
     switch (AnnotationUtils.annotationName(arrayAnno)) {
       case ARRAYLEN_NAME -> {
         // array.length, where array : @ArrayLen(x)

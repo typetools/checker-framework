@@ -1,6 +1,7 @@
 package org.checkerframework.checker.index.samelen;
 
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import java.util.ArrayList;
@@ -109,12 +110,15 @@ public class SameLenTransfer extends CFTransfer {
           JavaExpression targetRec = JavaExpression.fromNode(recNode);
           JavaExpression otherRec = JavaExpression.fromNode(lengthNodeReceiver);
 
+          Tree lengthReceiverTree = lengthNodeReceiver.getTree();
+          assert lengthReceiverTree != null
+              : "@AssumeAssertion(nullness): the receiver of a length access is explicit";
           // If the sequence's type is a type variable, it might have no primary annotation, so use
           // the effective one.
           AnnotationMirror lengthNodeAnnotation =
-              atypeFactory
-                  .getAnnotatedType(lengthNodeReceiver.getTree())
-                  .getAnnotationInHierarchy(UNKNOWN);
+              atypeFactory.getAnnotatedType(lengthReceiverTree).getAnnotationInHierarchy(UNKNOWN);
+          assert lengthNodeAnnotation != null
+              : "@AssumeAssertion(nullness): a sequence's type has an effective annotation";
 
           AnnotationMirror combinedSameLen =
               atypeFactory.createCombinedSameLen(
