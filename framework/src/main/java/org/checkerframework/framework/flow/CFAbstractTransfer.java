@@ -14,8 +14,6 @@ import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.StatementTree;
-import com.sun.source.tree.SwitchExpressionTree;
-import com.sun.source.tree.SwitchTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
@@ -129,7 +127,6 @@ import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
-import org.checkerframework.javacutil.TreeUtilsAfterJava17.CaseUtils;
 import org.checkerframework.javacutil.TypesUtils;
 
 /**
@@ -2802,7 +2799,7 @@ public abstract class CFAbstractTransfer<
     AssignmentNode assign = n.getSwitchOperand();
     V switchValue = store.getValue(JavaExpression.fromNode(assign.getTarget()));
     // The value that this case matches, which refines the binding variable of a type pattern.
-    V matchedValue = computeMatchedValue(n, store, getTestedReferenceValue(n, switchValue));
+    V matchedValue = computeMatchedValue(n, store, getTestedReferenceValue(assign, switchValue));
     List<Node> selectorPartsToRefine =
         getSelectorPartsToRefine(n, assign.getExpression(), refineSelectorExpression);
     for (Node caseOperand : n.getCaseOperands()) {
@@ -3133,16 +3130,11 @@ public abstract class CFAbstractTransfer<
    * the two values. In any other hierarchy, such as the Interning Checker's, the result is the
    * original reference's value: the result never takes the primitive's {@code @Interned}.
    *
-   * <p>The value of the original reference comes from the analysis, not from a store, so an
-   * assignment in the guard of an earlier case did not remove the facts that name the assigned
-   * variable (see {@link #processCommonAssignment}). This method removes them.
-   *
-   * @param n a case node
+   * @param assign the assignment of the switch selector expression to the switch temporary variable
    * @param switchValue the value of the switch temporary variable, or null
    * @return the value of the reference that the switch tests, or null if it is unknown
    */
-  private @Nullable V getTestedReferenceValue(CaseNode n, @Nullable V switchValue) {
-    AssignmentNode assign = n.getSwitchOperand();
+  private @Nullable V getTestedReferenceValue(AssignmentNode assign, @Nullable V switchValue) {
     Node expr = assign.getExpression();
     if (expr instanceof MethodInvocationNode unboxed
         && expr.getType().getKind().isPrimitive()
@@ -3150,58 +3142,12 @@ public abstract class CFAbstractTransfer<
       // The CFG represents unboxing as a call to a method such as `intValue()` on the reference.
       V referenceValue = analysis.getValue(unboxed.getTarget().getReceiver());
       V unboxedValue = analysis.getValue(expr);
-      if (referenceValue != null && n.sideEffectSinceSelector()) {
-        referenceValue = withoutFactsNamingVariablesAssignedInEarlierGuards(referenceValue, n);
-      }
       if (referenceValue == null || switchValue == null || unboxedValue == null) {
         return referenceValue;
       }
       return applyNarrowing(referenceValue, unboxedValue, switchValue);
     }
     return switchValue;
-  }
-
-  /**
-   * Returns {@code value}, which was computed when a switch evaluated its selector expression,
-   * without the facts that might name a variable that the guard of a case before {@code n} assigns.
-   * Returns null if no informative value remains (see {@link #withoutFactsNaming}).
-   *
-   * @param value an abstract value that was computed when the switch evaluated its selector
-   *     expression
-   * @param n a case node of the switch
-   * @return {@code value} without the facts that might name a variable that the guard of an earlier
-   *     case assigns, or null if no informative value remains
-   */
-  private @Nullable V withoutFactsNamingVariablesAssignedInEarlierGuards(V value, CaseNode n) {
-    if (!analysis.getTypeFactory().getDependentTypesHelper().hasDependentAnnotations()) {
-      return value;
-    }
-    CaseTree caseTree = n.getTree();
-    TreePath casePath = analysis.getTypeFactory().getPath(caseTree);
-    TreePath switchPath = casePath == null ? null : casePath.getParentPath();
-    if (switchPath == null) {
-      return null;
-    }
-    List<? extends CaseTree> caseTrees =
-        switchPath.getLeaf() instanceof SwitchTree switchTree
-            ? switchTree.getCases()
-            : ((SwitchExpressionTree) switchPath.getLeaf()).getCases();
-    V result = value;
-    for (CaseTree earlierCase : caseTrees) {
-      @SuppressWarnings("interning:not.interned") // reference equality of trees
-      boolean isThisCase = earlierCase == caseTree;
-      if (isThisCase) {
-        break;
-      }
-      ExpressionTree guard = CaseUtils.getGuard(earlierCase);
-      if (guard != null) {
-        result = withoutFactsNaming(result, variablesAssignedInScope(guard));
-        if (result == null) {
-          return null;
-        }
-      }
-    }
-    return result;
   }
 
   /**
