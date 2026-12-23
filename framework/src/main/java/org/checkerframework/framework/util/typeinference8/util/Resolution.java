@@ -785,6 +785,10 @@ public final class Resolution {
         // `lubAnnos` covers every hierarchy.  If it did not, inference would check it against the
         // target type, and for `U local = m(u, null)` would reject `@Nullable U` even though
         // `local` can hold null; see InferenceFactory#assignedToVariable.
+        //
+        // The lower bound might not have a primary annotation in every hierarchy, because it can
+        // itself be a type variable, as for the capture of `? super U`.  So `lubWithQualifiers`
+        // uses the effective annotations of the lower bound.
         lubWithQualifiers((AnnotatedTypeVariable) lubProperType.getAnnotatedType(), lubAnnos, qh);
       }
     }
