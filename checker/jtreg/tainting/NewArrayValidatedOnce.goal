@@ -1,0 +1,5 @@
+NewArrayValidatedOnce.java:14:18: compiler.err.proc.messager: [conflicting.annos] invalid type: conflicting annotations [@Tainted, @Untainted] in type "@Tainted @Untainted String"
+NewArrayValidatedOnce.java:17:12: compiler.err.proc.messager: [conflicting.annos] invalid type: conflicting annotations [@Tainted, @Untainted] in type "@Tainted @Untainted String"
+NewArrayValidatedOnce.java:21:9: compiler.err.proc.messager: [conflicting.annos] invalid type: conflicting annotations [@Tainted, @Untainted] in type "@Tainted @Untainted String"
+NewArrayValidatedOnce.java:27:13: compiler.err.proc.messager: [conflicting.annos] invalid type: conflicting annotations [@Tainted, @Untainted] in type "@Tainted @Untainted String"
+4 errors

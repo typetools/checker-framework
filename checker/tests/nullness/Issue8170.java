@@ -6,6 +6,7 @@ import java.util.List;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.qual.DefaultQualifier;
+import org.checkerframework.framework.qual.TypeUseLocation;
 
 public class Issue8170 {
 
@@ -153,6 +154,89 @@ public class Issue8170 {
     Object x = new FieldOwner().value;
   }
 
+  static class Super<T extends @Nullable Object> {
+    class Inner {
+      T get() {
+        throw new AssertionError();
+      }
+    }
+  }
+
+  static class Sub<S extends @Nullable Object> extends Super<S> {}
+
+  void inheritedInner(Sub<@Nullable String>.Inner i) {
+    // :: error: [assignment]
+    @NonNull String t = i.get();
+  }
+
+  void inheritedInnerNonNull(Sub<@NonNull String>.Inner i) {
+    @NonNull String t = i.get();
+  }
+
+  static class ListSub<S extends @Nullable Object> extends Super<List<S>> {}
+
+  void rawInheritedInner(ListSub.Inner i) {}
+
+  static class FieldOwnerSub extends FieldOwner {}
+
+  // The prefix of the member select `new FieldOwnerSub().value` is a value, not a type.
+  void fieldAccessThroughSubclass() {
+    Object x = new FieldOwnerSub().value;
+  }
+
+  static class OuterOfSub<X extends @Nullable Object> {
+    class SubOfSuper extends Super<X> {}
+  }
+
+  void inheritedInnerOuterTypeArgument(OuterOfSub<@Nullable String>.SubOfSuper.Inner i) {
+    // :: error: [assignment]
+    @NonNull String t = i.get();
+  }
+
+  void inheritedInnerOuterTypeArgumentNonNull(OuterOfSub<@NonNull String>.SubOfSuper.Inner i) {
+    @NonNull String t = i.get();
+  }
+
+  @DefaultQualifier(Nullable.class)
+  void inheritedInnerDefaultQualifier(Sub<String>.@NonNull Inner i) {
+    // :: error: [assignment]
+    @NonNull String t = i.get();
+  }
+
+  // A default in the subclass does not override the type argument written in the prefix.
+  @DefaultQualifier(value = NonNull.class, locations = TypeUseLocation.ALL)
+  static class DefaultedSub<S extends @Nullable Object> extends Super<S> {}
+
+  void inheritedInnerDefaultedSubclass(DefaultedSub<@Nullable String>.Inner i) {
+    // :: error: [assignment]
+    @NonNull String t = i.get();
+  }
+
+  // Computing the supertypes of ComparableSub requires the enclosing type of
+  // `ComparableSub<S>.Inner`, which requires the supertypes of ComparableSub.
+  static class ComparableSub<S extends @Nullable Object> extends Super<S>
+      implements Comparable<ComparableSub<S>.Inner> {
+    @Override
+    public int compareTo(ComparableSub<S>.Inner o) {
+      return 0;
+    }
+  }
+
+  void inheritedInnerInImplementsClause(
+      ComparableSub<@Nullable String> c, ComparableSub<@Nullable String>.Inner i) {
+    c.compareTo(i);
+    // :: error: [assignment]
+    @NonNull String t = i.get();
+  }
+
+  // Computing the type of SelfBoundSub requires the enclosing type of `SelfBoundSub<S>.Inner`.
+  static class SelfBoundSub<S extends SelfBoundSub<S>.Inner> extends Super<S> {}
+
+  <S extends SelfBoundSub<S>.Inner> void inheritedInnerInTypeParameterBound(
+      SelfBoundSub<S>.Inner i) {
+    @NonNull Object t = i.get();
+  }
+
   @DefaultQualifier(Nullable.class)
   void innerDefaultQualifier(Gen<String>.@NonNull Inner i) {
     // :: error: [assignment]
@@ -178,6 +262,13 @@ public class Issue8170 {
       Object okAnonymous = new Strict<@NonNull String>.Inner() {};
     }
   }
+
+  static class StrictSub<S extends Object> extends Strict<S> {}
+
+  // :: error: [type.argument]
+  void strictInheritedInner(StrictSub<@Nullable String>.Inner i) {}
+
+  void strictInheritedInnerNonNull(StrictSub<@NonNull String>.Inner i) {}
 
   // :: error: [type.argument]
   Strict<@Nullable String>.@Nullable Inner strictField;
@@ -409,6 +500,32 @@ public class Issue8170 {
   }
 
   static class GetterChild<S extends @Nullable Object> extends GetterParent<S> {}
+
+  // An unannotated type argument of the prefix receives the type-based default, as it does in the
+  // direct form: `Void` is @Nullable.
+  void voidInnerDirect(GetterParent<Void>.Inner i) {
+    // :: error: [assignment]
+    @NonNull Void v = i.get();
+  }
+
+  void voidInnerInherited(GetterChild<Void>.Inner i) {
+    // :: error: [assignment]
+    @NonNull Void v = i.get();
+  }
+
+  // An unannotated type argument of the prefix within a wildcard bound receives the bound's
+  // defaults, as it does in the direct form.
+  @DefaultQualifier(value = Nullable.class, locations = TypeUseLocation.UPPER_BOUND)
+  void upperBoundInnerDirect(List<? extends GetterParent<String>.@NonNull Inner> l) {
+    // :: error: [assignment]
+    @NonNull String s = l.get(0).get();
+  }
+
+  @DefaultQualifier(value = Nullable.class, locations = TypeUseLocation.UPPER_BOUND)
+  void upperBoundInnerInherited(List<? extends GetterChild<String>.@NonNull Inner> l) {
+    // :: error: [assignment]
+    @NonNull String s = l.get(0).get();
+  }
 
   // An unannotated type argument of the prefix receives the defaults at the use site, as it does in
   // the direct form `GetterParent<String>.Inner` (see `innerDefaultQualifier`), not the defaults in
