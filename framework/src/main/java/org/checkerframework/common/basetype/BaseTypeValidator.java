@@ -36,6 +36,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclared
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersectionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedPrimitiveType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedUnionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.AnnotatedTypeParameterBounds;
 import org.checkerframework.framework.type.QualifierHierarchy;
@@ -129,20 +130,24 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
   }
 
   /**
-   * Returns true if the top-level declared or primitive type should be checked.
+   * Returns true if the top-level declared or primitive type should be checked. If {@code type} is
+   * a union type, such as the type of a multi-catch exception parameter, then the result applies to
+   * each of its alternatives.
    *
-   * <p>If {@code type} is not a declared or primitive type, then this method returns true.
+   * <p>If {@code type} is not a declared, primitive, or union type, then this method returns true.
    *
    * <p>The top-level type is not checked if the tree is a local variable or an expression tree.
    *
    * @param type the AnnotatedTypeMirror being validated
    * @param tree a Tree whose type is {@code type}
-   * @return true if the top-level type should be checked, if {@code type} is a declared or
-   *     primitive type
+   * @return true if the top-level type should be checked, if {@code type} is a declared, primitive,
+   *     or union type
    */
   protected boolean shouldCheckTopLevelDeclaredOrPrimitiveType(
       AnnotatedTypeMirror type, Tree tree) {
-    if (type.getKind() != TypeKind.DECLARED && !type.getKind().isPrimitive()) {
+    if (type.getKind() != TypeKind.DECLARED
+        && type.getKind() != TypeKind.UNION
+        && !type.getKind().isPrimitive()) {
       return true;
     }
     return !TreeUtils.isLocalVariable(tree)
@@ -297,6 +302,19 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
   }
 
   @Override
+  public Void visitUnion(AnnotatedUnionType type, Tree tree) {
+    // Each alternative is at the same level as the union type itself, so treat every alternative as
+    // the union type is treated.  `visitDeclared` sets `checkTopLevelDeclaredOrPrimitiveType` to
+    // true, so set it again before each alternative.
+    boolean checkAlternatives = checkTopLevelDeclaredOrPrimitiveType;
+    for (AnnotatedDeclaredType alternative : type.getAlternatives()) {
+      checkTopLevelDeclaredOrPrimitiveType = checkAlternatives;
+      scan(alternative, tree);
+    }
+    return null;
+  }
+
+  @Override
   public Void visitDeclared(AnnotatedDeclaredType type, Tree tree) {
     if (visitedNodes.containsKey(type)) {
       return visitedNodes.get(type);
@@ -336,10 +354,8 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
     ParameterizedTypeTree typeArgTree = p.typeTree();
     type = p.type();
 
-    boolean typeArgTreeIsWithin = false;
     if (typeArgTree == null) {
       typeArgTree = parameterizedTypeTreeWithin(type, tree);
-      typeArgTreeIsWithin = typeArgTree != null;
     }
 
     scanOtherDeclaredPrefix(type, tree);
@@ -366,21 +382,23 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
 
     visitParameterizedType(type, typeArgTree);
 
-    // Validate the enclosing type, such as `@Tainted Outer<String>` in the return type
-    // `@Tainted Outer<String>.Inner<Integer>[]`.  The scan of the type arguments below does not
-    // reach the enclosing type.  In a class instance creation such as `new
-    // Outer<String>.Inner<Integer>()`, the enclosing type is the type of the implicit receiver,
-    // not the type that the prefix writes; `scanOtherDeclaredPrefix` already scanned the prefix.
-    ExpressionTree prefixTree =
-        tree instanceof NewClassTree ? null : enclosingTypeTree(type, typeArgTree);
-    if (prefixTree != null) {
-      scanEnclosingType(type, prefixTree);
+    // Validate the enclosing type, such as `@Tainted Outer<String>` in
+    // `@Tainted Outer<String>.Inner<Integer>`.  The scan of the type arguments below does not
+    // reach the enclosing type.
+    if (tree instanceof NewClassTree && otherDeclaredPrefixTree(type, tree) != null) {
+      // In a class instance creation such as `new Outer<String>.Inner<Integer>()`,
+      // `scanOtherDeclaredPrefix` already scanned the prefix.  Do not report its errors again.
     } else {
-      // No tree writes the enclosing type, because it is implicit, as in `Inner<Integer>[]`, or
-      // because the prefix is some other type, as when `Inner` is inherited.
-      AnnotatedDeclaredType enclosingType = type.getEnclosingType();
-      if (typeArgTreeIsWithin && enclosingType != null) {
-        scan(enclosingType, tree);
+      ExpressionTree prefixTree = enclosingTypeTree(type, typeArgTree);
+      if (prefixTree != null) {
+        scanEnclosingType(type, prefixTree);
+      } else {
+        // No tree writes the enclosing type, because it is implicit, as in `Inner<Integer>`, or
+        // because the prefix is some other type, as when `Inner` is inherited.
+        AnnotatedDeclaredType enclosingType = type.getEnclosingType();
+        if (enclosingType != null) {
+          scan(enclosingType, typeArgTree);
+        }
       }
     }
 
@@ -1103,57 +1121,8 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
     visitedNodes.put(type, defaultResult);
     scan(type.getExtendsBound(), isSuper ? tree : boundTree);
     scan(type.getSuperBound(), isSuper ? boundTree : tree);
-    scanEnclosingTypeOfBound(explicitBound, boundTree);
     visitedNodes.put(type, defaultResult);
     return null;
-  }
-
-  /**
-   * Issues an error for each defect in the enclosing type of {@code bound}, the explicit bound of a
-   * wildcard, if {@code boundTree} is a parameterized type tree. For example, for the wildcard
-   * {@code ? extends @Tainted Outer<String>.Inner<Integer>}, this method validates {@code @Tainted
-   * Outer<String>}. When {@link #visitDeclared} scans a declared type with the parameterized type
-   * tree that writes it, it scans only the type arguments, not the enclosing type.
-   *
-   * @param bound the explicit bound of a wildcard
-   * @param boundTree the tree that writes {@code bound}
-   */
-  private void scanEnclosingTypeOfBound(AnnotatedTypeMirror bound, Tree boundTree) {
-    if (!(bound instanceof AnnotatedDeclaredType declaredBound)) {
-      return;
-    }
-    AnnotatedDeclaredType enclosingType = declaredBound.getEnclosingType();
-    if (enclosingType == null) {
-      return;
-    }
-    Tree typeTree = boundTree;
-    if (typeTree instanceof AnnotatedTypeTree annotatedTypeTree) {
-      typeTree = annotatedTypeTree.getUnderlyingType();
-    }
-    if (!(typeTree instanceof ParameterizedTypeTree parameterizedTypeTree)) {
-      // `visitDeclared` scans the enclosing type of a bound that some other tree writes, as is the
-      // member select `Outer<String>.Inner`.
-      return;
-    }
-    // Report each error at the tree that writes the enclosing type, if there is one.
-    Tree enclosingTypeTree = boundTree;
-    Tree clazz = parameterizedTypeTree.getType();
-    if (clazz instanceof AnnotatedTypeTree annotatedTypeTree) {
-      clazz = annotatedTypeTree.getUnderlyingType();
-    }
-    if (clazz instanceof MemberSelectTree memberSelectTree) {
-      ExpressionTree prefixTree = memberSelectTree.getExpression();
-      TypeMirror prefixType = TreeUtils.typeOf(prefixTree);
-      // The prefix might be a package, or a subclass of the enclosing type that inherits the
-      // member type.
-      if (prefixType != null
-          && prefixType.getKind() == TypeKind.DECLARED
-          && TypesUtils.isErasedSameType(
-              prefixType, enclosingType.getUnderlyingType(), atypeFactory.types)) {
-        enclosingTypeTree = prefixTree;
-      }
-    }
-    scan(enclosingType, enclosingTypeTree);
   }
 
   /**
