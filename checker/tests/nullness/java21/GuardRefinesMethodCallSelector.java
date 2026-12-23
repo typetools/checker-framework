@@ -89,6 +89,8 @@ public class GuardRefinesMethodCallSelector {
   static class ClearingMarker {
     @Override
     public String toString() {
+      // The annotated JDK declares Object.toString() to be side-effect-free.
+      // :: error: (purity.assign.field)
       selector = null;
       return "";
     }
@@ -128,9 +130,11 @@ public class GuardRefinesMethodCallSelector {
     }
   }
 
-  static class Boom extends Exception {}
+  // This is an unchecked exception because javac does not account for a checked exception that a
+  // guard throws:  it reports that the `try` body below never throws the exception.
+  static class Boom extends RuntimeException {}
 
-  static boolean clearAndThrow() throws Boom {
+  static boolean clearAndThrow() {
     selector = null;
     throw new Boom();
   }
