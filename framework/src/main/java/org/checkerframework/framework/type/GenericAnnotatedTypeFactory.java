@@ -97,6 +97,7 @@ import org.checkerframework.framework.qual.TypeUseLocation;
 import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedUnionType;
 import org.checkerframework.framework.type.poly.DefaultQualifierPolymorphism;
 import org.checkerframework.framework.type.poly.QualifierPolymorphism;
 import org.checkerframework.framework.type.treeannotator.ListTreeAnnotator;
@@ -1706,7 +1707,7 @@ public abstract class GenericAnnotatedTypeFactory<
       assert root != null
           : "@AssumeAssertion(nullness): dataflow analysis runs on a compilation unit";
       cfg = CFCFGBuilder.build(root, ast, checker, this, processingEnv);
-      cfg.getAllNodes(this::isIgnoredExceptionType)
+      cfg.getAllNodes(this::isIgnoredExceptionalEdge)
           .forEach(node -> {
             if (node.getTree() != null) {
               reachableNodes.add(node.getTree());
@@ -1799,6 +1800,26 @@ public abstract class GenericAnnotatedTypeFactory<
    */
   public boolean isIgnoredExceptionType(TypeMirror typeMirror) {
     return false;
+  }
+
+  /**
+   * Returns true if this type factory ignores the exceptional edges of {@code node} that are
+   * labeled {@code exceptionType}. This type factory does not check code that is reachable only via
+   * ignored edges.
+   *
+   * <p>The default implementation returns the result of {@link #isIgnoredExceptionType} for {@code
+   * exceptionType}. If a subclass's analysis overrides {@link
+   * org.checkerframework.dataflow.analysis.AbstractAnalysis#isIgnoredExceptionalEdge}, then the
+   * subclass must override this method consistently. Otherwise, this type factory checks code for
+   * which the analysis has no store.
+   *
+   * @param node a node that might throw an exception
+   * @param exceptionType the label of an exceptional edge of {@code node}
+   * @return true if this type factory ignores the exceptional edges of {@code node} that are
+   *     labeled {@code exceptionType}
+   */
+  public boolean isIgnoredExceptionalEdge(Node node, TypeMirror exceptionType) {
+    return isIgnoredExceptionType(exceptionType);
   }
 
   /**
@@ -2129,6 +2150,22 @@ public abstract class GenericAnnotatedTypeFactory<
     if (!scannedClasses.containsKey(classTree)) {
       performFlowAnalysisForClass(classTree);
     }
+  }
+
+  /**
+   * Returns true if this type factory does not use dataflow analysis, or if dataflow analysis is
+   * not running and has finished for the given class. Then, the types of the expressions in the
+   * class no longer change.
+   *
+   * @param classTree a class
+   * @return true if this type factory does not use dataflow analysis, or if dataflow analysis is
+   *     not running and has finished for {@code classTree}
+   */
+  public boolean isFlowAnalysisFinished(ClassTree classTree) {
+    if (!everUseFlow) {
+      return true;
+    }
+    return !analysis.isRunning() && scannedClasses.get(classTree) == ScanState.FINISHED;
   }
 
   /**
@@ -2591,6 +2628,12 @@ public abstract class GenericAnnotatedTypeFactory<
         for (AnnotatedTypeMirror typeArg : declaredType.getTypeArguments()) {
           defaultQualifierForUseTypeAnnotator.visit(typeArg);
           defaultForTypeAnnotator.visit(typeArg);
+        }
+      } else if (type.getKind() == TypeKind.UNION) {
+        // The type of a multi-catch exception parameter.  As for a parameter whose type is a single
+        // declared type, don't apply the default to the primary location of any alternative.
+        for (AnnotatedDeclaredType alternative : ((AnnotatedUnionType) type).getAlternatives()) {
+          addAnnotationsFromDefaultForType(element, alternative);
         }
       } else if (type.getKind().isPrimitive()) {
         // Don't apply the default for local variables with primitive types. (The primary

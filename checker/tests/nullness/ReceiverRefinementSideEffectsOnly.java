@@ -50,9 +50,8 @@ public class ReceiverRefinementSideEffectsOnly {
 
     @SideEffectsOnly("#1")
     void clearChildFOrThrow(Holder holder) throws IOException {
-      Child child = holder.child;
-      if (child != null) {
-        child.f = null;
+      if (holder.child != null) {
+        holder.child.f = null;
       }
       if (count > 10) {
         throw new IOException();

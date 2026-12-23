@@ -436,10 +436,16 @@ public class ReceiverReassignedByImplicitCall {
 
   static int ticks;
 
+  // Object.toString() is side-effect-free, and purity annotations are inherited.  So the Checker
+  // Framework reports each field assignment in an overriding toString() method, and it treats the
+  // method as side-effect-free elsewhere, even if the method is annotated with @SideEffectsOnly.
+
   class TickingToString {
     @Override
+    @SuppressWarnings("purity.annotation.conflict") // @SideEffectFree is inherited, not written
     @SideEffectsOnly("ReceiverReassignedByImplicitCall.ticks")
     public String toString() {
+      // :: error: (purity.assign.field)
       ticks++;
       return "";
     }
@@ -449,8 +455,10 @@ public class ReceiverReassignedByImplicitCall {
     int count;
 
     @Override
+    @SuppressWarnings("purity.annotation.conflict") // @SideEffectFree is inherited, not written
     @SideEffectsOnly("this.count")
     public String toString() {
+      // :: error: (purity.assign.field)
       count++;
       return "";
     }
@@ -459,13 +467,13 @@ public class ReceiverReassignedByImplicitCall {
   class ClearingToString {
     @Override
     public String toString() {
+      // :: error: (purity.assign.field)
       f = null;
       return "";
     }
   }
 
-  // String concatenation implicitly invokes toString(), which modifies only a static field or
-  // counting.count, neither of which can reassign f.
+  // String concatenation implicitly invokes toString(), which is treated as side-effect-free.
   void stringConversionSideEffectsOnlyOtherState(
       int tag, TickingToString ticking, CountingToString counting) {
     // :: error: (dereference.of.nullable)
@@ -479,6 +487,7 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
+  // The Checker Framework reports the assignment to f in ClearingToString.toString(), not here.
   void stringConversionClearsReceiver(int tag, ClearingToString clearing) {
     // :: error: (dereference.of.nullable)
     f.take(
@@ -488,7 +497,6 @@ public class ReceiverReassignedByImplicitCall {
             yield 0;
           }
         });
-    // :: error: (dereference.of.nullable)
     f.toString();
   }
 
