@@ -43,6 +43,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayTyp
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersectionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedUnionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.javacutil.BugInCF;
@@ -327,8 +328,8 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
         return type.asUse();
       }
 
-      // This method is called for Identifier, MemberSelect and UnionType trees,
-      // none of which are declarations.  But `cls.getTypeParameters()` returns a list
+      // This method is called for Identifier and MemberSelect trees,
+      // neither of which is a declaration.  But `cls.getTypeParameters()` returns a list
       // of type parameter declarations (`TypeParameterTree`), so this call
       // will return a declaration ATV.  So change it to a use.
       return visitTypeParameter(cls.getTypeParameters().get(idx), f).asUse();
@@ -546,12 +547,13 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
 
   @Override
   public AnnotatedTypeMirror visitUnionType(UnionTypeTree tree, AnnotatedTypeFactory f) {
-    AnnotatedTypeMirror type = f.type(tree);
-
-    if (type.getKind() == TypeKind.TYPEVAR) {
-      return getTypeVariableFromDeclaration((AnnotatedTypeVariable) type, f);
-    }
-
+    AnnotatedUnionType type = (AnnotatedUnionType) f.type(tree);
+    // Visit each alternative to obtain the annotations that are written on it.
+    List<AnnotatedDeclaredType> alternatives =
+        CollectionsP.mapList(
+            (Tree alternative) -> (AnnotatedDeclaredType) visit(alternative, f),
+            tree.getTypeAlternatives());
+    type.alternatives = Collections.unmodifiableList(alternatives);
     return type;
   }
 
