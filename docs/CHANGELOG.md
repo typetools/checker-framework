@@ -29,6 +29,10 @@ manual section "Reassigning a variable that a type names".
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
+The `-AstubWarnIfOverwritesBytecode` command-line option now has an effect.  It
+issues a warning when a stub file changes or omits a type annotation that is in
+bytecode.
+
 ### Changes for type system implementers
 
 A default that a type system registers for an element through

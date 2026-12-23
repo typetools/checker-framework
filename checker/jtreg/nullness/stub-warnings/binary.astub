@@ -6,8 +6,24 @@ class Binary {
     @Nullable Object foo() { return null; }
     // warn: redundant
     Object bar(Object p) { return null; }
-    // TODO: https://github.com/typetools/checker-framework/issues/2759
+    // warn: overwrites @NonNull
     int baz(Object @Nullable [] p) { return 1; }
     // don't warn: changes unannotated parameter type
     int baz2(Object @Nullable [] p) { return 1; }
+    // warn: overwrites @Nullable
+    @NonNull Object nullableToNonNull();
+    // warn: overwrites @Nullable, because an unannotated type is defaulted to @NonNull
+    Object nullableToUnannotated();
+    // don't warn: @NonNull is the default, so removing it has no effect
+    Object nonNullToUnannotated();
+    // don't warn: changes unannotated return type
+    @Nullable Object unannotatedToNullable();
+    // warn: overwrites @Nullable on a type argument
+    void typeArgument(java.util.List<@NonNull String> p, @Nullable Object q);
+    // warn: overwrites @Nullable
+    @NonNull Object nullableField;
+    // don't warn: same as bytecode
+    @Nullable Object sameField;
+    // don't warn: changes unannotated field type
+    @Nullable Object unannotatedField;
 }

@@ -1,5 +1,10 @@
 - compiler.warn.proc.messager: binary.astub:(line 6,col 5): stub file specification is same as bytecode for Binary.foo()
 - compiler.warn.proc.messager: binary.astub:(line 8,col 5): stub file specification is same as bytecode for Binary.bar(java.lang.Object)
+- compiler.warn.proc.messager: binary.astub:(line 10,col 5): stub file overwrites bytecode annotations for Binary.baz(java.lang.Object @org.checkerframework.checker.nullness.qual.NonNull [])
+- compiler.warn.proc.messager: binary.astub:(line 14,col 5): stub file overwrites bytecode annotations for Binary.nullableToNonNull()
+- compiler.warn.proc.messager: binary.astub:(line 16,col 5): stub file overwrites bytecode annotations for Binary.nullableToUnannotated()
+- compiler.warn.proc.messager: binary.astub:(line 22,col 5): stub file overwrites bytecode annotations for Binary.typeArgument(java.util.List<java.lang.@org.checkerframework.checker.nullness.qual.Nullable String>,java.lang.Object)
+- compiler.warn.proc.messager: binary.astub:(line 24,col 5): stub file overwrites bytecode annotations for Binary.nullableField
 - compiler.err.warnings.and.werror
 1 error
-2 warnings
+7 warnings
