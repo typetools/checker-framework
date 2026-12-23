@@ -76,6 +76,37 @@ public class GuardRefinesMethodCallSelector {
     }
   }
 
+  // A conditional expression in the guard assigns a compiler-generated variable, which cannot
+  // change current(), so the case label's fact that current() is non-null holds after it.
+  void factAfterConditionalExpression(boolean b) {
+    switch (current()) {
+      case null -> {}
+      case Circle c when (b ? 1 : 2) > 0 && current().hashCode() > 0 && sideEffect() -> {}
+      default -> {}
+    }
+  }
+
+  static class ClearingMarker {
+    @Override
+    public String toString() {
+      // The annotated JDK declares Object.toString() to be side-effect-free.
+      // :: error: (purity.assign.field)
+      selector = null;
+      return "";
+    }
+  }
+
+  // String concatenation calls marker.toString() before it evaluates its right operand, so the
+  // case label's fact that current() is non-null does not hold in the right operand.
+  void factAfterStringConversion(ClearingMarker marker) {
+    switch (current()) {
+      case null -> {}
+      // :: error: (dereference.of.nullable)
+      case Circle c when (marker + current().toString()).isEmpty() -> {}
+      default -> {}
+    }
+  }
+
   // The case label's fact that current() is non-null does not hold in the guard after the guard's
   // side effect.
   void factAfterSideEffect() {
@@ -96,6 +127,30 @@ public class GuardRefinesMethodCallSelector {
           // :: error: (dereference.of.nullable)
           current().toString();
       default -> {}
+    }
+  }
+
+  // This is an unchecked exception because javac does not account for a checked exception that a
+  // guard throws:  it reports that the `try` body below never throws the exception.
+  static class Boom extends RuntimeException {}
+
+  static boolean clearAndThrow() {
+    selector = null;
+    throw new Boom();
+  }
+
+  // The guard's call might clear the selector before it throws, so the case label's fact that
+  // current() is non-null does not hold in the exception handler.
+  void factInHandlerAfterThrowingSideEffect() {
+    try {
+      switch (current()) {
+        case null -> {}
+        case Circle c when clearAndThrow() -> {}
+        default -> {}
+      }
+    } catch (Boom e) {
+      // :: error: (dereference.of.nullable)
+      current().hashCode();
     }
   }
 

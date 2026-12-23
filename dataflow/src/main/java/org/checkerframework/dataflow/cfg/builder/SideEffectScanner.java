@@ -22,7 +22,6 @@ import org.checkerframework.dataflow.cfg.node.DeconstructorPatternNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.ObjectCreationNode;
-import org.checkerframework.dataflow.cfg.node.StringConcatenateNode;
 import org.checkerframework.dataflow.cfg.node.StringConversionNode;
 import org.checkerframework.javacutil.AnnotationProvider;
 import org.checkerframework.javacutil.TreeUtils;
@@ -151,31 +150,21 @@ import org.checkerframework.javacutil.TypesUtils;
     } else if (node instanceof ObjectCreationNode creation) {
       return creation.getClassBody() != null
           || !annotationProvider.isSideEffectFree(TreeUtils.elementFromUse(creation.getTree()));
-    } else if (node instanceof AssignmentNode) {
-      return true;
-    } else if (node instanceof StringConcatenateNode concatenation) {
-      return stringConversionMightHaveSideEffects(unconvertedType(concatenation.getLeftOperand()))
-          || stringConversionMightHaveSideEffects(unconvertedType(concatenation.getRightOperand()));
+    } else if (node instanceof AssignmentNode assignment) {
+      // A synthetic assignment, such as the one that stores the value of a conditional expression,
+      // writes only a compiler-generated local variable, which no other code reads.
+      return !assignment.isSynthetic();
+    } else if (node instanceof StringConversionNode conversion) {
+      // The CFG converts each operand of string concatenation, including `+=` on a String,
+      // immediately after evaluating it and before evaluating the next operand, so the conversion
+      // node, not the later StringConcatenateNode, is where toString() runs.
+      return stringConversionMightHaveSideEffects(conversion.getOperand().getType());
     } else if (node instanceof DeconstructorPatternNode pattern) {
       // A nested deconstruction pattern has its own node, so examine only this record's accessors.
       return recordAccessorsMightHaveSideEffects(pattern.getType(), annotationProvider);
     } else {
       return false;
     }
-  }
-
-  /**
-   * Returns the type of {@code operand} before string conversion: the type of the operand of {@code
-   * operand} if it is a {@link StringConversionNode}, and otherwise the type of {@code operand}.
-   *
-   * @param operand an operand of string concatenation
-   * @return the type of {@code operand} before string conversion
-   */
-  private static TypeMirror unconvertedType(Node operand) {
-    if (operand instanceof StringConversionNode conversion) {
-      return conversion.getOperand().getType();
-    }
-    return operand.getType();
   }
 
   /**
