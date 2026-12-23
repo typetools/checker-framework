@@ -4,18 +4,18 @@
 4 -> 1 NullPointerException
 5 -> 6 EACH_TO_EACH
 6 -> 10 THEN_TO_BOTH
-6 -> 15 ELSE_TO_BOTH
+6 -> 16 ELSE_TO_BOTH
 10 -> 0 EACH_TO_EACH
-15 -> 16 EACH_TO_EACH
-16 -> 20 THEN_TO_BOTH
-16 -> 22 ELSE_TO_BOTH
-20 -> 24 EACH_TO_EACH
-22 -> 24 EACH_TO_EACH
-24 -> 25 EACH_TO_EACH
-25 -> 29 THEN_TO_BOTH
-25 -> 32 ELSE_TO_BOTH
-29 -> 0 EACH_TO_EACH
-32 -> 0 EACH_TO_EACH
+16 -> 17 EACH_TO_EACH
+17 -> 21 THEN_TO_BOTH
+17 -> 23 ELSE_TO_BOTH
+21 -> 25 EACH_TO_EACH
+23 -> 25 EACH_TO_EACH
+25 -> 26 EACH_TO_EACH
+26 -> 30 THEN_TO_BOTH
+26 -> 33 ELSE_TO_BOTH
+30 -> 0 EACH_TO_EACH
+33 -> 0 EACH_TO_EACH
 
 2:
 Process order: 1
@@ -74,7 +74,7 @@ Process order: 5
 AnalysisResult#0
 Before:   live variables = b
 ~~~~~~~~~
-ConditionalBlock: then: 10, else: 15
+ConditionalBlock: then: 10, else: 16
 
 10:
 Process order: 6
@@ -87,7 +87,7 @@ return 1   [ Return ]
 TransferInput#3
 After:   live variables = none
 
-15:
+16:
 Process order: 7
 AnalysisResult#0
 Before:   live variables = b
@@ -108,14 +108,14 @@ Before:   live variables = none
 ~~~~~~~~~
 <exit>
 
-16:
+17:
 Process order: 8
 AnalysisResult#0
 Before:   live variables = b
 ~~~~~~~~~
-ConditionalBlock: then: 20, else: 22
+ConditionalBlock: then: 21, else: 23
 
-20:
+21:
 Process order: 9
 AnalysisResult#0
 Before:   live variables = b
@@ -126,7 +126,7 @@ condExpr#num2 = "a" (synthetic)   [ Assignment ]
 TransferInput#21
 After:   live variables = b
 
-22:
+23:
 Process order: 10
 AnalysisResult#0
 Before:   live variables = b
@@ -137,7 +137,7 @@ condExpr#num2 = "b" (synthetic)   [ Assignment ]
 TransferInput#22
 After:   live variables = b
 
-24:
+25:
 Process order: 11
 AnalysisResult#0
 Before:   live variables = b
@@ -151,14 +151,14 @@ case "a":   [ Case ]
 TransferInput#14
 After:   live variables = none
 
-25:
+26:
 Process order: 12
 AnalysisResult#0
 Before:   live variables = none
 ~~~~~~~~~
-ConditionalBlock: then: 29, else: 32
+ConditionalBlock: then: 30, else: 33
 
-29:
+30:
 Process order: 13
 AnalysisResult#0
 Before:   live variables = none
@@ -169,7 +169,7 @@ return 2   [ Return ]
 TransferInput#4
 After:   live variables = none
 
-32:
+33:
 Process order: 14
 AnalysisResult#0
 Before:   live variables = none

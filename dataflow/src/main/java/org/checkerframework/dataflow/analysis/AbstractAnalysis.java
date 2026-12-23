@@ -47,6 +47,13 @@ public abstract class AbstractAnalysis<
   /** True if the analysis is currently running. */
   protected boolean isRunning = false;
 
+  /**
+   * True if the transfer function is being re-run for a node after the analysis has completed, as
+   * by {@code runAnalysisFor}. Such a replay does not change {@link #finalLocalValues}, which is
+   * part of the result of the completed analysis.
+   */
+  protected boolean isReplaying = false;
+
   /** The transfer function for regular nodes. */
   // TODO: make final. Currently, the transferFunction has a reference to the analysis, so it
   //  can't be created until the Analysis is initialized.
@@ -69,6 +76,16 @@ public abstract class AbstractAnalysis<
 
   /** Map from (effectively final) local variable elements to their abstract value. */
   protected final HashMap<VariableElement, V> finalLocalValues = new HashMap<>();
+
+  /**
+   * Map from (effectively final) local variable elements to the abstract value that each assignment
+   * to the variable most recently produced, or null if that assignment produced no value. A blank
+   * final local variable might be assigned by several assignments, as on the two branches of an if
+   * statement. {@link #finalLocalValues} maps the variable to the least upper bound of these
+   * values, or does not contain the variable if any of the values is null.
+   */
+  protected final HashMap<VariableElement, IdentityHashMap<AssignmentNode, @Nullable V>>
+      finalLocalAssignmentValues = new HashMap<>();
 
   /**
    * The node that is currently handled in the analysis (if it is running). The following invariant
@@ -543,15 +560,31 @@ public abstract class AbstractAnalysis<
     setCurrentNode(node);
     TransferResult<V, S> transferResult = node.accept(transferFunction, transferInput);
     setCurrentNode(null);
-    if (node instanceof AssignmentNode assignment) {
+    // A replay sees only the re-run assignment, so it must not change the completed result.
+    if (!isReplaying && node instanceof AssignmentNode assignment) {
       // store the flow-refined value effectively for final local variables
       Node lhst = assignment.getTarget();
       if (lhst instanceof LocalVariableNode lhs) {
         VariableElement elem = lhs.getElement();
         if (ElementUtils.isEffectivelyFinal(elem)) {
-          V resval = transferResult.getResultValue();
-          if (resval != null) {
-            finalLocalValues.put(elem, resval);
+          // A blank final local variable might be assigned on several paths, so join the values
+          // of all its assignments.  An assignment's value replaces the value that an earlier
+          // visit of the same assignment produced.
+          IdentityHashMap<AssignmentNode, @Nullable V> assignmentValues =
+              finalLocalAssignmentValues.computeIfAbsent(elem, e -> new IdentityHashMap<>());
+          assignmentValues.put(assignment, transferResult.getResultValue());
+          @Nullable V joined = null;
+          for (@Nullable V value : assignmentValues.values()) {
+            if (value == null) {
+              joined = null;
+              break;
+            }
+            joined = joined == null ? value : joined.leastUpperBound(value);
+          }
+          if (joined != null) {
+            finalLocalValues.put(elem, joined);
+          } else {
+            finalLocalValues.remove(elem);
           }
         }
       }
@@ -611,6 +644,7 @@ public abstract class AbstractAnalysis<
     inputs.clear();
     nodeValues.clear();
     finalLocalValues.clear();
+    finalLocalAssignmentValues.clear();
     this.cfg = cfg;
     getResultCache = null;
   }
@@ -619,18 +653,18 @@ public abstract class AbstractAnalysis<
    * Updates the value of node {@code node} in {@link #nodeValues} to the value of the {@code
    * transferResult}. Returns true if the node's value changed, or a store was updated.
    *
+   * <p>If the transfer result has no value, this removes the node's value from an earlier visit, if
+   * any. Otherwise a later read of the node's value, such as by the node's parent, would see a
+   * value that the current visit did not produce.
+   *
    * @param node the node to update
    * @param transferResult the transfer result being updated
    * @return true if the node's value changed, or a store was updated
    */
   protected boolean updateNodeValues(Node node, TransferResult<V, S> transferResult) {
-    V newVal = transferResult.getResultValue();
-    boolean nodeValueChanged = false;
-    if (newVal != null) {
-      V oldVal = nodeValues.get(node);
-      nodeValues.put(node, newVal);
-      nodeValueChanged = !Objects.equals(oldVal, newVal);
-    }
+    @Nullable V newVal = transferResult.getResultValue();
+    @Nullable V oldVal = newVal == null ? nodeValues.remove(node) : nodeValues.put(node, newVal);
+    boolean nodeValueChanged = !Objects.equals(oldVal, newVal);
     return nodeValueChanged || transferResult.storeChanged();
   }
 

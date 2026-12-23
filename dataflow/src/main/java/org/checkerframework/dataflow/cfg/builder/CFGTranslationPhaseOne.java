@@ -2451,8 +2451,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         this.caseTrees = switchExpressionTree.getCases();
         this.selectorExprTree = switchExpressionTree.getExpression();
       }
-      // "+ 1" for the default case.  If the switch has an explicit default case, then
-      // the last element of the array is never used.
+      // "+ 1" for the end of the switch, to which the last case falls through.
       this.caseBodyLabels = new Label[caseTrees.size() + 1];
     }
 
@@ -2790,7 +2789,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      */
     private void buildCase(CaseTree caseTree, int index, boolean isLastCaseOfExhaustive) {
       boolean isDefaultCase = CaseUtils.isDefaultCaseTree(caseTree);
-      boolean isTerminalCase = isDefaultCase || isLastCaseOfExhaustive;
       // The CFG omits the test of labels that match every value that reaches them.
       boolean labelsUntested = isLastCaseOfExhaustive || hasUnconditionalPattern(caseTree);
 
@@ -2874,10 +2872,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         for (StatementTree stmt : caseTree.getStatements()) {
           scan(stmt, null);
         }
-        // Handle possible fallthrough by adding jump to next body.
-        if (!isTerminalCase) {
-          extendWithExtendedNode(new UnconditionalJump(nextBodyLabel));
-        }
+        // Handle possible fallthrough by adding jump to next body.  The jump is necessary even for
+        // the default case, whose CFG is built last but which might not be written last.
+        extendWithExtendedNode(new UnconditionalJump(nextBodyLabel));
       } else {
         // This is either the default case or a switch labeled rule (which appears in a
         // switch expression).
@@ -4856,11 +4853,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // NullPointerException if the qualifying expression is null (JLS 15.9.4).  It throws that
       // exception before it evaluates the arguments, so the edge for it leaves a marker node that
       // precedes the arguments:  a handler that the edge reaches does not see the effects of the
-      // arguments, such as the assignment to `x`.
+      // arguments, such as the assignment to `x`.  The marker node has no tree, because it does not
+      // represent the value of the class instance creation, which is never null.
       if (mayBeNull(enclosingExprNode)) {
         extendWithNodeWithException(
             new MarkerNode(
-                tree,
+                null,
                 "null check of the enclosing instance #" + TreeUtils.treeUids.get(tree),
                 env.getTypeUtils()),
             nullPointerExceptionType);
