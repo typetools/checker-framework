@@ -196,44 +196,40 @@ public class AnnotationMirrorSet
   public boolean addAll(
       @UnknownInitialization(AnnotationMirrorSet.class) AnnotationMirrorSet this,
       Collection<? extends AnnotationMirror> c) {
-    boolean result = true;
+    boolean changed = false;
     for (AnnotationMirror a : c) {
-      if (!add(a)) {
-        result = false;
-      }
+      changed |= add(a);
     }
-    return result;
+    return changed;
   }
 
   @Override
   @SideEffectsOnly("this")
   public boolean retainAll(Collection<?> c) {
-    AnnotationMirrorSet newSet = new AnnotationMirrorSet();
+    // `c.contains()` might use `equals()`, so copy the elements to retain to a set that uses
+    // `AnnotationUtils.areSame()`.
+    AnnotationMirrorSet toRetain = new AnnotationMirrorSet();
     for (Object o : c) {
       if (contains(o)) {
         assert o != null
             : "@AssumeAssertion(nullness): after contains, the argument should have"
                 + " the element type of the set";
-        newSet.add((AnnotationMirror) o);
+        toRetain.add((AnnotationMirror) o);
       }
     }
-    if (newSet.size() != shadowSet.size()) {
-      shadowSet = newSet;
-      return true;
-    }
-    return false;
+    // Modify `shadowSet` rather than reassigning it, so that this method throws an exception if
+    // this set is unmodifiable.
+    return shadowSet.retainAll(toRetain);
   }
 
   @Override
   @SideEffectsOnly("this")
   public boolean removeAll(Collection<?> c) {
-    boolean result = true;
+    boolean changed = false;
     for (Object a : c) {
-      if (!remove(a)) {
-        result = false;
-      }
+      changed |= remove(a);
     }
-    return result;
+    return changed;
   }
 
   @Override
