@@ -20,6 +20,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
+import org.checkerframework.dataflow.cfg.block.RegularBlock;
 import org.checkerframework.dataflow.cfg.block.SingleSuccessorBlock;
 import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.CatchMarkerNode;
@@ -305,6 +306,47 @@ public class CFGConstruction {
                 + nextTypes);
       }
     }
+
+    // An infinite loop that evaluates no expression is a single empty block whose successor is
+    // itself, no matter how many empty blocks the loop's statements create.
+    for (String methodName :
+        List.of(
+            "emptyInfiniteLoop",
+            "continueInfiniteLoop",
+            "nestedContinueInfiniteLoop",
+            "continueInfiniteLoopAfterIf")) {
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      List<Block> emptyBlocks = emptyRegularBlocks(cfg);
+      if (emptyBlocks.size() != 1) {
+        throw new Error(
+            "Expected 1 empty block in " + methodName + ", found " + emptyBlocks.size());
+      }
+      Block loop = emptyBlocks.get(0);
+      if (!loop.getSuccessors().equals(Set.of(loop))) {
+        throw new Error(
+            "Expected the empty block in "
+                + methodName
+                + " to be its own successor, found "
+                + loop.getSuccessors());
+      }
+    }
+  }
+
+  /**
+   * Returns the regular blocks of {@code cfg} that contain no node.
+   *
+   * @param cfg a control flow graph
+   * @return the regular blocks of {@code cfg} that contain no node
+   */
+  private static List<Block> emptyRegularBlocks(ControlFlowGraph cfg) {
+    List<Block> result = new ArrayList<>();
+    for (Block block : cfg.getAllBlocks()) {
+      if (block instanceof RegularBlock && block.getNodes().isEmpty()) {
+        result.add(block);
+      }
+    }
+    return result;
   }
 
   /**
@@ -760,9 +802,9 @@ public class CFGConstruction {
 
   /**
    * Checks that every exceptional edge of the call in the try block of {@code tryTree} leads only
-   * to the start of an exceptional copy of the finally block of {@code tryTree}, and that every such
-   * copy is entered by such an edge. Thus, no exception that the call throws bypasses the finally
-   * block, as by an edge directly to a catch block.
+   * to the start of an exceptional copy of the finally block of {@code tryTree}, and that every
+   * such copy is entered by such an edge. Thus, no exception that the call throws bypasses the
+   * finally block, as by an edge directly to a catch block.
    *
    * @param cfg a control flow graph
    * @param tryTree a try statement whose try block consists of a single call
