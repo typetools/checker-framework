@@ -1361,74 +1361,93 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         TreeUtils.parametersForArguments(method, tree, methodType.getParameterTypes());
     int numFormals = formals.size();
 
-    ArrayList<Node> convertedNodes = new ArrayList<>(numFormals);
-    AssertMethodTuple assertMethodTuple = getAssertMethodTuple(method);
-
     int numActuals = actualExprs.size();
-    if (method.isVarArgs()) {
-      // Create a new array argument if the actuals outnumber the formals, or if the last
-      // actual is not assignable to the last formal.
-      int lastArgIndex = numFormals - 1;
-      TypeMirror lastParamType = formals.get(lastArgIndex);
-      if (numActuals == numFormals
-          && types.isAssignable(TreeUtils.typeOf(actualExprs.get(numActuals - 1)), lastParamType)) {
-        // Normal call with no array creation, apply method
-        // invocation conversion to all arguments.
-        for (int i = 0; i < numActuals; i++) {
-          Node actualVal = scan(actualExprs.get(i), null);
-          if (i == assertMethodTuple.booleanParam) {
-            treatMethodAsAssert((MethodInvocationTree) tree, assertMethodTuple, actualVal);
-          }
-          if (actualVal == null) {
-            throw new BugInCF(
-                "CFGBuilder: scan returned null for %s [%s]",
-                actualExprs.get(i), actualExprs.get(i).getClass());
-          }
-          convertedNodes.add(methodInvocationConvert(actualVal, formals.get(i)));
-        }
-      } else {
-        assert lastParamType instanceof ArrayType : "variable argument formal must be an array";
-        // Apply method invocation conversion to lastArgIndex arguments and use the
-        // remaining ones to initialize an array.
-        for (int i = 0; i < lastArgIndex; i++) {
-          Node actualVal = scan(actualExprs.get(i), null);
-          if (i == assertMethodTuple.booleanParam) {
-            treatMethodAsAssert((MethodInvocationTree) tree, assertMethodTuple, actualVal);
-          }
-          convertedNodes.add(methodInvocationConvert(actualVal, formals.get(i)));
-        }
+    // The call creates an array argument if the number of actuals differs from the number of
+    // formals, or if the last actual is not assignable to the last formal.
+    boolean createsVarargsArray =
+        method.isVarArgs()
+            && !(numActuals == numFormals
+                && types.isAssignable(
+                    TreeUtils.typeOf(actualExprs.get(numActuals - 1)),
+                    formals.get(numFormals - 1)));
 
-        TypeMirror elemType = ((ArrayType) lastParamType).getComponentType();
+    return convertCallArgumentsFrom(
+        0, tree, formals, actualExprs, createsVarargsArray, getAssertMethodTuple(method));
+  }
 
-        List<ExpressionTree> inits = new ArrayList<>(numActuals - lastArgIndex);
-        List<Node> initializers = new ArrayList<>(numActuals - lastArgIndex);
-        for (int i = lastArgIndex; i < numActuals; i++) {
-          inits.add(actualExprs.get(i));
-          Node actualVal = scan(actualExprs.get(i), null);
-          initializers.add(assignConvert(actualVal, elemType));
-        }
+  /**
+   * Generates CFG nodes for the arguments of a call, starting with the argument at index {@code
+   * start}. Returns a list of {@link Node}s representing those arguments, converted for the call.
+   *
+   * @param start the 0-based index of the first argument to translate
+   * @param tree an invocation tree
+   * @param formals the types of the formal parameters that correspond to {@code actualExprs}
+   * @param actualExprs all the argument expressions of {@code tree}, including those before {@code
+   *     start}
+   * @param createsVarargsArray true if the call creates an array that holds the actuals that
+   *     correspond to the last formal parameter
+   * @param assertMethodTuple the assert method tuple for the method that {@code tree} invokes
+   * @return the converted arguments, starting with the argument at index {@code start}
+   */
+  private List<Node> convertCallArgumentsFrom(
+      int start,
+      ExpressionTree tree,
+      List<? extends TypeMirror> formals,
+      List<? extends ExpressionTree> actualExprs,
+      boolean createsVarargsArray,
+      AssertMethodTuple assertMethodTuple) {
+    int numActuals = actualExprs.size();
+    int lastFormalIndex = formals.size() - 1;
+    // The arguments before this index are passed as is, not within a new array.
+    int varargsStart = createsVarargsArray ? lastFormalIndex : numActuals;
 
-        NewArrayTree wrappedVarargs = treeBuilder.buildNewArray(elemType, inits);
-        handleArtificialTree(wrappedVarargs);
-
-        Node lastArgument =
-            new ArrayCreationNode(
-                wrappedVarargs,
-                lastParamType,
-                /* dimensions= */ Collections.emptyList(),
-                initializers);
-        extendWithNode(lastArgument);
-
-        convertedNodes.add(lastArgument);
+    List<Node> convertedNodes = new ArrayList<>(formals.size() - start);
+    for (int i = start; i < varargsStart; i++) {
+      Node actualVal = scan(actualExprs.get(i), null);
+      if (actualVal == null) {
+        throw new BugInCF(
+            "CFGBuilder: scan returned null for %s [%s]",
+            actualExprs.get(i), actualExprs.get(i).getClass());
       }
-    } else {
-      for (int i = 0; i < numActuals; i++) {
+      if (i == assertMethodTuple.booleanParam) {
+        int next = i + 1;
+        treatMethodAsAssert(
+            (MethodInvocationTree) tree,
+            assertMethodTuple,
+            actualVal,
+            () ->
+                convertCallArgumentsFrom(
+                    next, tree, formals, actualExprs, createsVarargsArray, assertMethodTuple));
+      }
+      convertedNodes.add(methodInvocationConvert(actualVal, formals.get(i)));
+    }
+
+    if (createsVarargsArray) {
+      TypeMirror lastParamType = formals.get(lastFormalIndex);
+      assert lastParamType instanceof ArrayType : "variable argument formal must be an array";
+      TypeMirror elemType = ((ArrayType) lastParamType).getComponentType();
+
+      // Use the remaining arguments to initialize an array.
+      List<ExpressionTree> inits = new ArrayList<>(numActuals - varargsStart);
+      List<Node> initializers = new ArrayList<>(numActuals - varargsStart);
+      for (int i = varargsStart; i < numActuals; i++) {
+        inits.add(actualExprs.get(i));
         Node actualVal = scan(actualExprs.get(i), null);
-        if (i == assertMethodTuple.booleanParam) {
-          treatMethodAsAssert((MethodInvocationTree) tree, assertMethodTuple, actualVal);
-        }
-        convertedNodes.add(methodInvocationConvert(actualVal, formals.get(i)));
+        initializers.add(assignConvert(actualVal, elemType));
       }
+
+      NewArrayTree wrappedVarargs = treeBuilder.buildNewArray(elemType, inits);
+      handleArtificialTree(wrappedVarargs);
+
+      Node lastArgument =
+          new ArrayCreationNode(
+              wrappedVarargs,
+              lastParamType,
+              /* dimensions= */ Collections.emptyList(),
+              initializers);
+      extendWithNode(lastArgument);
+
+      convertedNodes.add(lastArgument);
     }
 
     return convertedNodes;
@@ -3534,12 +3553,21 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * Translates a method marked as {@link AssertMethod} into CFG nodes corresponding to an {@code
    * assert} statement.
    *
+   * <p>A call evaluates all its arguments before the method tests the condition. Therefore, the
+   * arguments after the condition are evaluated whether or not the condition holds. This method
+   * translates those arguments on the path where the assertion fails. The caller must translate
+   * them again, after this method returns, on the path where the assertion succeeds.
+   *
    * @param tree the method invocation tree for a method marked as {@link AssertMethod}
    * @param assertMethodTuple the assert method tuple for the method
    * @param condition the boolean expression node for the argument that the method tests
+   * @param translateLaterArguments generates CFG nodes for the arguments after {@code condition}
    */
   protected void treatMethodAsAssert(
-      MethodInvocationTree tree, AssertMethodTuple assertMethodTuple, Node condition) {
+      MethodInvocationTree tree,
+      AssertMethodTuple assertMethodTuple,
+      Node condition,
+      Runnable translateLaterArguments) {
 
     // all necessary labels
     Label thenLabel = new Label();
@@ -3547,7 +3575,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     ConditionalJump cjump = new ConditionalJump(thenLabel, elseLabel);
     extendWithExtendedNode(cjump);
 
+    // The path where the assertion fails.
     addLabelForNextNode(assertMethodTuple.isAssertFalse ? thenLabel : elseLabel);
+    translateLaterArguments.run();
     AssertionErrorNode assertNode =
         new AssertionErrorNode(tree, condition, null, assertMethodTuple.exceptionType);
     extendWithNode(assertNode);
@@ -3556,6 +3586,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
             new ThrowNode(null, assertNode, env.getTypeUtils()), assertMethodTuple.exceptionType);
     exNode.setTerminatesExecution(true);
 
+    // The path where the assertion succeeds.
     addLabelForNextNode(assertMethodTuple.isAssertFalse ? elseLabel : thenLabel);
   }
 
