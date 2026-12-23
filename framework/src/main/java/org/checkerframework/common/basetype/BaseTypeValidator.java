@@ -447,9 +447,9 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    * <p>Returns null if {@code type} has no enclosing type; if {@code tree} does not contain a
    * member select that writes {@code type}, as for {@code Inner}, whose enclosing type is implicit;
    * if the prefix (the part before the last dot) is not the enclosing type (see {@link
-   * TreeUtils#prefixIsEnclosingType}), as for {@code java.util} in {@code java.util.List}; if the
-   * member select is a field access rather than a type, as is {@code new Outer().value}; or if
-   * {@code tree} is a class instance creation, as is {@code new Outer<String>.Inner()} (see {@link
+   * #prefixIsEnclosingType}), as for {@code java.util} in {@code java.util.List}; if the member
+   * select is a field access rather than a type, as is {@code new Outer().value}; or if {@code
+   * tree} is a class instance creation, as is {@code new Outer<String>.Inner()} (see {@link
    * #otherDeclaredPrefixTree}).
    *
    * @param type a declared type
@@ -468,11 +468,32 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
       return null;
     }
     ExpressionTree prefixTree = memberSelectTree.getExpression();
-    if (!TreeUtils.prefixIsEnclosingType(
-        prefixTree, enclosingType.getUnderlyingType(), atypeFactory.types)) {
+    if (!prefixIsEnclosingType(prefixTree, enclosingType)) {
       return null;
     }
     return prefixTree;
+  }
+
+  /**
+   * Returns true if {@code prefixTree} denotes {@code enclosingType}, ignoring type arguments and
+   * annotations. The result is false if the member class is inherited, as in {@code
+   * Sub<String>.Inner} where {@code Inner} is a member of {@code Super}, a superclass of {@code
+   * Sub}. See also {@link TreeUtils#prefixIsEnclosingTypeOrSubtype}.
+   *
+   * @param prefixTree the prefix of a member select, such as {@code Outer<String>} in {@code
+   *     Outer<String>.Inner}
+   * @param enclosingType the enclosing type of the member class that the member select denotes,
+   *     such as {@code Outer<T>}
+   * @return true if {@code prefixTree} denotes a declared type whose erasure is the erasure of
+   *     {@code enclosingType}
+   */
+  private boolean prefixIsEnclosingType(
+      ExpressionTree prefixTree, AnnotatedDeclaredType enclosingType) {
+    TypeMirror prefixType = TreeUtils.typeOf(prefixTree);
+    return prefixType != null
+        && prefixType.getKind() == TypeKind.DECLARED
+        && TypesUtils.isErasedSameType(
+            prefixType, enclosingType.getUnderlyingType(), atypeFactory.types);
   }
 
   /**
@@ -512,8 +533,7 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
     AnnotatedDeclaredType enclosingType = type.getEnclosingType();
     if (!(tree instanceof NewClassTree)
         && enclosingType != null
-        && TreeUtils.prefixIsEnclosingType(
-            prefixTree, enclosingType.getUnderlyingType(), atypeFactory.types)) {
+        && prefixIsEnclosingType(prefixTree, enclosingType)) {
       return null;
     }
     return prefixTree;

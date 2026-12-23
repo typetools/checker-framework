@@ -5995,12 +5995,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           // `tree` is a type, such as `Outer<@Nullable String>.Inner` in `o instanceof
           // Outer<@Nullable String>.Inner`.  `getAnnotatedType` computes its type from the
           // declaration of `Inner`, so the enclosing type lacks the annotations written in `tree`.
-          // If the prefix is not the enclosing type, as for `Sub<String>.Inner` where `Inner` is a
-          // member of `Super`, a superclass of `Sub`, then TypeFromTypeTreeVisitor does not compute
-          // the enclosing type from `tree`, so keep the one that `getAnnotatedType` computes.
+          // If the prefix is neither the enclosing type nor a subtype of it, then
+          // TypeFromTypeTreeVisitor does not compute the enclosing type from `tree`, so keep the
+          // one that `getAnnotatedType` computes.
           AnnotatedDeclaredType enclosingType = declaredType.getEnclosingType();
           if (enclosingType != null
-              && TreeUtils.prefixIsEnclosingType(
+              && TreeUtils.prefixIsEnclosingTypeOrSubtype(
                   ((MemberSelectTree) tree).getExpression(),
                   enclosingType.getUnderlyingType(),
                   atypeFactory.types)
