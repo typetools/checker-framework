@@ -209,7 +209,7 @@ public class UnboxingKeepsConditionalRefinement {
 
   // Unboxing an assignment refines the assignment's target.
   void assignmentCondition(@Nullable Boolean b, @Nullable Boolean other) {
-    // :: error: [unboxing.of.nullable]
+    // :: error: [condition.nullable]
     if (b = other) {
       b.toString();
     }
@@ -218,7 +218,7 @@ public class UnboxingKeepsConditionalRefinement {
   @Nullable Boolean field;
 
   void assignmentToFieldOfThis(@Nullable Boolean other) {
-    // :: error: [unboxing.of.nullable]
+    // :: error: [condition.nullable]
     if (this.field = other) {
       this.field.toString();
     }
@@ -232,7 +232,7 @@ public class UnboxingKeepsConditionalRefinement {
   // The assignment writes the field of the original `p`, not of `q`, so it does not refine
   // `p.flag`.
   void assignmentToFieldOfReassignedReceiver(Holder p, Holder q) {
-    // :: error: [unboxing.of.nullable]
+    // :: error: [condition.nullable]
     if (p.flag = (p = q).source) {
       // :: error: [dereference.of.nullable]
       p.flag.toString();
@@ -242,7 +242,7 @@ public class UnboxingKeepsConditionalRefinement {
   // Unboxing a nested assignment refines each target.
   void nestedAssignmentCondition(
       @Nullable Boolean b, @Nullable Boolean c, @Nullable Boolean other) {
-    // :: error: [unboxing.of.nullable]
+    // :: error: [condition.nullable]
     if (b = (c = other)) {
       b.toString();
       c.toString();
@@ -267,7 +267,7 @@ public class UnboxingKeepsConditionalRefinement {
 
   // Unboxing a reference cast refines the cast's operand.
   void castCondition(@Nullable Boolean b) {
-    // :: error: [unboxing.of.nullable]
+    // :: error: [condition.nullable]
     if ((Boolean) b) {
       b.toString();
     }
@@ -280,7 +280,7 @@ public class UnboxingKeepsConditionalRefinement {
   }
 
   void castOfAssignment(@Nullable Boolean b, @Nullable Boolean other) {
-    // :: error: [unboxing.of.nullable]
+    // :: error: [condition.nullable]
     if ((Boolean) (b = other)) {
       b.toString();
     }
@@ -298,7 +298,7 @@ public class UnboxingKeepsConditionalRefinement {
 
   static class Sub extends Holder {
     void assignmentToFieldOfSuper(@Nullable Boolean other) {
-      // :: error: [unboxing.of.nullable]
+      // :: error: [condition.nullable]
       if (super.flag = other) {
         super.flag.toString();
       }

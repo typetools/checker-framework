@@ -2381,9 +2381,9 @@ public abstract class CFAbstractTransfer<
    */
   private TransferResult<V, S> visitUnboxingCall(MethodInvocationNode n, TransferInput<V, S> in) {
     ExecutableElement method = n.getTarget().getMethod();
-    // The CFG builds a tree for each unboxing call, but a custom CFG might not.  Handle a missing
-    // tree by using the declared return type of the unboxing method.  (JavaExpression.fromNode,
-    // which the store lookups and updates below use, does not require a tree.)
+    // The CFG builds a tree for each unboxing call, but a custom CFG might not.  The computation of
+    // `factoryValue` handles a missing tree.  (JavaExpression.fromNode, which the store lookups and
+    // updates below use, does not require a tree.)
     ExpressionTree unboxingTree = n.getTree();
 
     S thenStore = in.getThenStore();
@@ -2401,9 +2401,11 @@ public abstract class CFAbstractTransfer<
           analysis.createAbstractValue(
               analysis.atypeFactory.getAnnotatedType(method).getReturnType());
     } else {
-      // For the unboxing of an enhanced for loop's element, the factory value would be the
-      // element before unboxing; the declared return type is used as a fallback below.
-      factoryValue = null;
+      // For the unboxing of an enhanced for loop's element, use the element before unboxing, as
+      // `getValueFromFactory` does for a call with a tree.
+      factoryValue =
+          analysis.createAbstractValue(
+              analysis.atypeFactory.getIterableElementType(n.getIterableExpression()));
     }
     // look up the call's value in the stores (if possible)
     V thenStoreValue = thenStore.getValue(n);
