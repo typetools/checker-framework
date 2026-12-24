@@ -3664,7 +3664,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
             // The entry describes `c` itself, which is therefore nested.
             nested = true;
             outerClassName =
-                outerClassInfoIndex == 0 ? null : utf8Entries[classNameIndexes[outerClassInfoIndex]];
+                outerClassInfoIndex == 0
+                    ? null
+                    : utf8Entries[classNameIndexes[outerClassInfoIndex]];
             simpleName = innerName;
           } else if (outerClassInfoIndex != 0
               && thisClassName.equals(utf8Entries[classNameIndexes[outerClassInfoIndex]])
