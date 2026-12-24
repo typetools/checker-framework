@@ -212,7 +212,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *       kept.
    * </ol>
    *
-   * Furthermore, if the method is deterministic, we store its result {@code val} in the store.
+   * Furthermore, if the method is deterministic and the call has a tree, we store its result {@code
+   * val} in the store. A call without a tree, such as a boxing or unboxing call in a custom CFG, has
+   * no {@link JavaExpression} to serve as its key in the store.
    *
    * @param methodInvocationNode method whose information is being updated
    * @param val abstract value of the method call, or null to store no value for the method call
@@ -286,8 +288,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     }
 
     // Store information about method calls if possible.
-    JavaExpression methodCall = JavaExpression.fromNode(methodInvocationNode);
-    replaceValue(methodCall, val);
+    if (methodInvocationNode.getTree() != null) {
+      JavaExpression methodCall = JavaExpression.fromNode(methodInvocationNode);
+      replaceValue(methodCall, val);
+    }
   }
 
   /**
@@ -1105,13 +1109,18 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
 
   /**
    * Returns the current abstract value of a method call, or {@code null} if no information is
-   * available.
+   * available. A call without a tree, such as a boxing or unboxing call in a custom CFG, has no
+   * value in the store.
    *
    * @param n a method call
    * @return the current abstract value of a method call, or {@code null} if no information is
    *     available
    */
   public @Nullable V getValue(MethodInvocationNode n) {
+    if (n.getTree() == null) {
+      // `JavaExpression.fromNode` requires a tree for a method call.
+      return null;
+    }
     JavaExpression method = JavaExpression.fromNode(n);
     if (method == null) {
       return null;
