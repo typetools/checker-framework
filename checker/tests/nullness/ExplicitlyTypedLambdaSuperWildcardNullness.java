@@ -249,6 +249,11 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
         (View<? super String> a, View<? super @Nullable String> b) -> {};
     Pair<? super View<? super @Nullable String>> p4 =
         (View<? super @Nullable String> a, View<? super String> b) -> {};
+    // The greatest lower bound also combines the upper qualifiers of `super` wildcards.
+    Pair<? super View<@NonNull ? super String>> p5 =
+        (View<@Nullable ? super String> a, View<@NonNull ? super String> b) -> {};
+    Pair<? super View<@NonNull ? super String>> p6 =
+        (View<@NonNull ? super String> a, View<@Nullable ? super String> b) -> {};
   }
 
   // The least upper bound of two `super` bounds combines the `super` bounds of their own wildcard
@@ -341,6 +346,20 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     DuoSink<? super Duo<@Nullable String, String>> s2 =
         (List<? super Duo<@Nullable String, @Nullable String>> xs) -> {};
     DuoSink<? super Duo<String, String>> s3 = (List<? super Duo<String, String>> xs) -> {};
+  }
+
+  // As above, but the lower bound is a subtype of the corresponding part, whose generic class
+  // differs.  The least upper bound views the lower bound as its supertype `CovView<...>` before
+  // combining the nested `super` bounds, so the array component of the result is non-null.
+
+  interface CovChild<E extends @Nullable Object> extends CovView<E> {}
+
+  void contravariantAndSubclassLowerBound() {
+    DuoSink<? super CovChild<View<? super @Nullable String[]>>> s1 =
+        (List<? super CovView<View<? super String[]>>> xs) -> {};
+    // The same, with the direct superinterface as the lower bound.
+    DuoSink<? super CovView<View<? super @Nullable String[]>>> s2 =
+        (List<? super CovView<View<? super String[]>>> xs) -> {};
   }
 
   // The declared bound of the type parameter refers to another type parameter, or to the type
@@ -489,6 +508,40 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
       Map<? super @Nullable String, ? extends @Nullable String> result) {
     // :: error: [return]
     return (Map<? super @Nullable String, ? extends @Nullable String> x) -> result;
+  }
+
+  // As above, but the key of the lower bound is `@Nullable Object` or `? super @Nullable Object`,
+  // a supertype of the super bound of javac's wildcard, `? super String`, so its primary qualifier
+  // is transferred to that super bound.
+
+  SuperKeyMapOp<? super Map<@Nullable Object, String>> lowerBoundSupertypeKey(
+      Map<? super @Nullable String, ? extends @NonNull String> result) {
+    return (Map<? super @Nullable String, ? extends @Nullable String> x) -> result;
+  }
+
+  SuperKeyMapOp<? super Map<@Nullable Object, String>> lowerBoundSupertypeKeyNullable(
+      Map<? super @Nullable String, ? extends @Nullable String> result) {
+    // :: error: [return]
+    return (Map<? super @Nullable String, ? extends @Nullable String> x) -> result;
+  }
+
+  SuperKeyMapOp<? super Map<? super @Nullable Object, String>> lowerBoundSuperSupertypeKey(
+      Map<? super @Nullable String, ? extends @NonNull String> result) {
+    return (Map<? super @Nullable String, ? extends @Nullable String> x) -> result;
+  }
+
+  // As `javacWildcardArgumentLowerBoundQualifiers`, but the lower bound is a type variable, whose
+  // upper bound supplies the qualifiers.
+
+  <E extends Map<@Nullable String, String>> MapOp<? super E> typeVarLowerBoundQualifiers(
+      Map<? extends @Nullable String, ? extends @NonNull String> result) {
+    return (Map<? extends @Nullable String, ? extends @Nullable String> x) -> result;
+  }
+
+  <E extends Map<@Nullable String, String>> MapOp<? super E> typeVarLowerBoundQualifiersNullable(
+      Map<? extends @Nullable String, ? extends @Nullable String> result) {
+    // :: error: [return]
+    return (Map<? extends @Nullable String, ? extends @Nullable String> x) -> result;
   }
 
   // An occurrence of the type variable has a primary qualifier in the initialization hierarchy but
