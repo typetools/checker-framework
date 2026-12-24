@@ -253,6 +253,20 @@ public class AssignmentInComparison {
     this.elements[ZERO].toString();
   }
 
+  static AssignmentInComparison holder = new AssignmentInComparison();
+
+  AssignmentInComparison replaceHolder() {
+    holder = new AssignmentInComparison();
+    return this;
+  }
+
+  // Java calls `replaceHolder()` before it reads the static field `holder`, so the assignment
+  // stores into the `next` field of the new holder.
+  void targetQualifierOfStaticFieldReplacesHolder() {
+    replaceHolder().holder.next = new AssignmentInComparison();
+    holder.next.toString();
+  }
+
   static class Cell {
     @Nullable Cell next;
 

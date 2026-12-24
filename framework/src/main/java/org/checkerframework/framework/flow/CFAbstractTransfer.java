@@ -4242,10 +4242,13 @@ public abstract class CFAbstractTransfer<
     WrittenLocations written = new WrittenLocations();
     // Java evaluates the parts of the target from left to right, so a later part of the target
     // might change an earlier one, as `reset()` might change `this.a` in `this.a[reset().ZERO] =
-    // v`, where `ZERO` is a static field.  Scanning the whole target also includes writes that
-    // precede all its reads, which is conservative.
+    // v`, where `ZERO` is a static field.  Writes that precede all the reads of the target do not
+    // matter, as those of `reset()` in `reset().holder.item = v`, where `holder` is a static field
+    // (see `scanTargetAfterFirstRead`).
     Tree lhsTree = lhs.getTree();
-    if (lhsTree != null) {
+    if (lhsTree instanceof ExpressionTree lhsExpressionTree) {
+      scanTargetAfterFirstRead(written, lhsExpressionTree);
+    } else if (lhsTree != null) {
       written.scan(lhsTree, null);
     }
     Tree rhsTree = sourceRhsTree(assignment);
@@ -4261,6 +4264,38 @@ public abstract class CFAbstractTransfer<
     // a write to `a[1]` does not relocate the target `a[0 + 0]`.
     return written.mayChange(withConstantIndex(JavaExpression.fromNode(lhs), lhs.getTree()), true)
         || ownWriteMayRelocateTarget(assignment);
+  }
+
+  /**
+   * Adds to {@code written} the writes that evaluating the given target of an assignment performs,
+   * except those that precede every read that locates the target. Java evaluates a target from left
+   * to right, so the first part that it evaluates is the innermost receiver or array, as {@code
+   * this} is in {@code this.a[reset().ZERO]}. If that part is the qualifier of a static field, as
+   * {@code reset()} is in {@code reset().holder.item} where {@code holder} is a static field, then
+   * Java evaluates the qualifier before it reads anything to locate the target, and the expression
+   * for the target ({@code C.holder.item}) does not contain the qualifier. So the writes of the
+   * qualifier do not change which location the target denotes. By contrast, in {@code
+   * this.a[reset().ZERO]}, Java reads {@code this.a} before it calls {@code reset()}, so the writes
+   * of {@code reset()} matter.
+   *
+   * @param written the locations that are written, which this method side-effects
+   * @param target the target of an assignment
+   */
+  private static void scanTargetAfterFirstRead(WrittenLocations written, ExpressionTree target) {
+    ExpressionTree tree = TreeUtils.withoutParens(target);
+    if (tree instanceof MemberSelectTree select) {
+      if (ElementUtils.isStatic(TreeUtils.elementFromUse(select))) {
+        // The qualifier is evaluated before the static field is read, and no earlier part of the
+        // target has been read.
+        return;
+      }
+      scanTargetAfterFirstRead(written, select.getExpression());
+    } else if (tree instanceof ArrayAccessTree arrayAccess) {
+      scanTargetAfterFirstRead(written, arrayAccess.getExpression());
+      written.scan(arrayAccess.getIndex(), null);
+    } else {
+      written.scan(tree, null);
+    }
   }
 
   /**
