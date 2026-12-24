@@ -299,6 +299,21 @@ public class UnboxingKeepsConditionalRefinement {
     o.toString();
   }
 
+  static class ArrayHolder {
+    static final int ZERO = 0;
+    @Nullable Boolean[] values = new @Nullable Boolean[1];
+  }
+
+  // After `h = other`, `h.values[ArrayHolder.ZERO]` denotes an element of `other.values`, not the
+  // element that was unboxed, so unboxing does not refine it.
+  @SuppressWarnings("static") // access a static field through an instance
+  void castOfUnstableOperand(ArrayHolder h, ArrayHolder other) {
+    // :: error: [dereference.of.nullable]
+    ((Boolean) h.values[(h = other).ZERO]).booleanValue();
+    // :: error: [dereference.of.nullable]
+    h.values[ArrayHolder.ZERO].booleanValue();
+  }
+
   void castOfAssignment(@Nullable Boolean b, @Nullable Boolean other) {
     // :: error: [condition.nullable]
     if ((Boolean) (b = other)) {

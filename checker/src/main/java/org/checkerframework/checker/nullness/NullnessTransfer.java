@@ -402,10 +402,14 @@ public class NullnessTransfer
       // Do this only for a method without parameters, such as an unboxing method.  Java evaluates
       // a call's arguments before it checks that the receiver is non-null, so for a call with
       // arguments, as in `(a = x).m(a.hashCode())`, the arguments must not see the refinement.
+      // Refine a cast's operand only if it is stable, as for an assignment's target:  evaluating
+      // the operand might change what it denotes, as in `(Boolean) h.values[(h = other).ZERO]`.
       if (n.getMethod().getParameters().isEmpty()) {
         while (receiver instanceof TypeCastNode cast && isReferenceCast(cast)) {
           receiver = cast.getOperand();
-          makeNonNull(result, receiver);
+          if (isStableAssignmentTarget(receiver)) {
+            makeNonNull(result, receiver);
+          }
         }
         makeAssignmentTargetsNonNull(result, receiver);
       }
