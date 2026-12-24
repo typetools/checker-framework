@@ -27,6 +27,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
@@ -1612,7 +1613,10 @@ public abstract class CFAbstractTransfer<
    * <p>An assignment target within an operand, such as {@code a} in {@code (a = b) == c}, has as
    * its new value the value that was compared. For it, this method returns true only if an operand
    * might reassign a variable that determines which variable or element it denotes, such as {@code
-   * k} in {@code (rows[k] = f(k = 1)) == saved}, or if the other operand might reassign it.
+   * k} in {@code (rows[k] = f(k = 1)) == saved}, or if the other operand might reassign it. It
+   * does so even if the checker has no dependent annotations: in the example, the comparison
+   * describes the element {@code rows[0]}, but the expression {@code rows[k]} denotes {@code
+   * rows[1]} afterward.
    *
    * @param part a part of {@code firstNode} or {@code secondNode} (see {@link #splitAssignments})
    * @param partExpr the Java expression for {@code part}
@@ -1624,17 +1628,18 @@ public abstract class CFAbstractTransfer<
   protected boolean mightDenoteOtherValueAfter(
       Node part, JavaExpression partExpr, Node firstNode, Node secondNode) {
     DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
-    if (!dependentTypesHelper.hasDependentAnnotations()) {
-      // No transfer function tracks which variables an expression names.
-      return false;
-    }
     if (!part.isLValue()) {
+      if (!dependentTypesHelper.hasDependentAnnotations()) {
+        // No transfer function tracks which variables an expression names.
+        return false;
+      }
       return dependentTypesHelper.mightNameVariableAssignedIn(
           partExpr.toString(), firstNode, secondNode);
     }
     // `part` is the target of an assignment within one operand.  Examine the variables that
     // determine which variable or element it denotes:  the assignment to the target itself does not
-    // change that.
+    // change that.  This matters even if the checker has no dependent annotations, because the
+    // target might denote a different location than the one that the assignment wrote.
     if (partExpr instanceof FieldAccess fieldAccess) {
       if (dependentTypesHelper.mightNameVariableAssignedIn(
           fieldAccess.getReceiver().toString(), firstNode, secondNode)) {
@@ -2091,8 +2096,12 @@ public abstract class CFAbstractTransfer<
           "<unknown from visitObjectCreation>", n, constructorElt, p.getRegularStore());
     }
     S store = p.getRegularStore();
+    List<List<JavaExpression>> clearedSelectorAliases = unrefineSwitchSelectorAliases(n, store);
     // add new information based on postcondition
     processPostconditions(n, store, constructorElt, newClassTree);
+    if (!clearedSelectorAliases.isEmpty()) {
+      shareFreshRefinementsAmongAliases(clearedSelectorAliases, store);
+    }
     // TODO: This does not call `store.updateForMethodCall`, so a constructor's
     // `@SideEffectsOnly` annotation has no effect yet on type refinement at a `new` expression.
     return super.visitObjectCreation(n, p);
@@ -2307,11 +2316,66 @@ public abstract class CFAbstractTransfer<
       // refinement of its receiver, but that refinement remains valid.
       return result;
     }
-    TreePath path = analysis.atypeFactory.getPath(invocationTree);
+    return unrefineSwitchSelectorAliases(
+        invocationTree, part -> store.isSideEffectedByMethodCall(n, part), store);
+  }
+
+  /**
+   * Like {@link #unrefineSwitchSelectorAliases(MethodInvocationNode, CFAbstractStore)}, but for an
+   * object creation. The analysis does not model the side effects of a constructor (see {@link
+   * #visitObjectCreation}), so a constructor that is not side-effect-free might change the value
+   * that any enclosing switch tests, such as by calling {@code clear()} on an argument that aliases
+   * it. Therefore, this method unrefines the stable parts and the switch temporary variable of every
+   * switch whose case label or guard contains {@code n}.
+   *
+   * @param n an object creation
+   * @param store the store after {@code n}, which this method side-effects
+   * @return for each switch whose selector parts this method unrefined, the list of those parts,
+   *     which are stable, including the binding variables
+   */
+  private List<List<JavaExpression>> unrefineSwitchSelectorAliases(ObjectCreationNode n, S store) {
+    if (!analysis.atypeFactory.sideEffectsUnrefineAliases) {
+      return new ArrayList<>();
+    }
+    NewClassTree newClassTree = n.getTree();
+    // The initializers of an anonymous class might have side effects, even if the constructor of
+    // its superclass does not.
+    if (newClassTree.getClassBody() == null
+        && analysis.atypeFactory.isSideEffectFree(TreeUtils.elementFromUse(newClassTree))) {
+      return new ArrayList<>();
+    }
+    return unrefineSwitchSelectorAliases(newClassTree, part -> true, store);
+  }
+
+  /**
+   * Unrefines, in {@code store}, the stable parts of the selector expression and the switch
+   * temporary variable of each switch whose case label or guard contains {@code tree}, if {@code
+   * tree} might change one of the parts. See {@link
+   * #unrefineSwitchSelectorAliases(MethodInvocationNode, CFAbstractStore)}.
+   *
+   * <p>The parts of a nested switch might alias those of an enclosing switch. For example, in
+   * {@code case List<String> outer when (switch (outer) { case List<String> inner when
+   * clearOnly(inner) -> ... })}, the call changes {@code inner}, which aliases {@code outer}, which
+   * is the binding variable of the enclosing switch's case. So, after this method unrefines the
+   * parts of a switch, it regards each of them as changed when it examines an enclosing switch.
+   *
+   * @param tree a method call or an object creation
+   * @param mightChange returns true if evaluating {@code tree} might change the value of a part
+   * @param store the store after {@code tree}, which this method side-effects
+   * @return for each switch whose selector parts this method unrefined, the list of those parts,
+   *     which are stable, including the binding variables
+   */
+  private List<List<JavaExpression>> unrefineSwitchSelectorAliases(
+      ExpressionTree tree, Predicate<JavaExpression> mightChange, S store) {
+    List<List<JavaExpression>> result = new ArrayList<>();
+    TreePath path = analysis.atypeFactory.getPath(tree);
     if (path == null) {
       return result;
     }
-    Tree child = invocationTree;
+    // The stable parts of the switches that this method has unrefined.  They alias the value that
+    // such a switch tests, which might also be a part of an enclosing switch.
+    List<JavaExpression> changedAliases = new ArrayList<>();
+    Tree child = tree;
     for (TreePath parentPath = path.getParentPath();
         parentPath != null;
         child = parentPath.getLeaf(), parentPath = parentPath.getParentPath()) {
@@ -2356,7 +2420,8 @@ public abstract class CFAbstractTransfer<
           parts.add(bindingVar);
         }
       }
-      if (parts.stream().anyMatch(part -> store.isSideEffectedByMethodCall(n, part))) {
+      if (parts.stream()
+          .anyMatch(part -> changedAliases.contains(part) || mightChange.test(part))) {
         List<JavaExpression> stableParts = new ArrayList<>(parts.size());
         for (JavaExpression part : parts) {
           if (isStableSelectorPart(part)) {
@@ -2365,6 +2430,7 @@ public abstract class CFAbstractTransfer<
           }
         }
         result.add(stableParts);
+        changedAliases.addAll(stableParts);
         // The switch temporary variable is another alias of the tested value, so its refinement
         // might be stale as well.  Clearing it also lets computeMatchedValue use the fresh
         // refinements that the postconditions of `n` give the parts, instead of combining them with
