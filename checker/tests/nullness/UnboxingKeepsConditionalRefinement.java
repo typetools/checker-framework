@@ -265,6 +265,26 @@ public class UnboxingKeepsConditionalRefinement {
     h.source.toString();
   }
 
+  static class Lazy {
+    static @Nullable Boolean value;
+  }
+
+  static class Inner {
+    static @Nullable Boolean value;
+  }
+
+  // The outer assignment might initialize class Lazy, whose initializer might write `Inner.value`,
+  // so the outer assignment does not refine `Inner.value`.  It does refine the local variable `b`.
+  void nestedAssignmentAfterStaticField(@Nullable Boolean b, @Nullable Boolean other) {
+    // :: error: [condition.nullable]
+    if (Lazy.value = (b = (Inner.value = other))) {
+      // :: error: [dereference.of.nullable]
+      Inner.value.toString();
+      b.toString();
+      Lazy.value.toString();
+    }
+  }
+
   // Unboxing a reference cast refines the cast's operand.
   void castCondition(@Nullable Boolean b) {
     // :: error: [condition.nullable]
