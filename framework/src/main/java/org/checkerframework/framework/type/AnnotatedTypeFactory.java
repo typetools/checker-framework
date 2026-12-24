@@ -5568,11 +5568,68 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * If the target of {@code tree} is an intersection type, returns, for each bound of that
-   * intersection type that declares or inherits {@code method}, the ground type of the bound and
-   * the type of {@code method} as a member of that ground type. The result is in the order of the
-   * bounds, and it omits a bound for which the type of {@code method} is the same as for an earlier
-   * bound. Otherwise, returns null.
+   * If the target of {@code tree} is an intersection type, returns the ground type of each bound of
+   * that intersection type that declares or inherits one of {@code methods}, in the order of the
+   * bounds. Otherwise, returns null.
+   *
+   * <p>The target is an intersection type if {@code tree} is cast to one, or if {@code tree} is an
+   * argument whose inferred target is one, as for a parameter of type {@code T} where {@code <T
+   * extends A & B>}.
+   *
+   * <p>Each bound is grounded once, and every method of {@code methods} that the bound declares or
+   * inherits is a member of that one ground type: the object that {@code tree} evaluates to has a
+   * single instantiation of each bound. The ground type argument for a wildcard type argument of a
+   * bound is determined as for the bound that {@link #getFnInterfaceFromTree} uses: for an
+   * explicitly typed lambda, from the declared types of the lambda's parameters and the parameter
+   * types of a method (JLS 18.5.3). That method is the first of {@code methods} that the bound
+   * declares or inherits, which is the functional interface method if the bound declares or
+   * inherits it. For example, if {@code interface Both<T> extends Wide<T>, Narrow<T>}, and the
+   * functional interface method is {@code Narrow.apply}, then for the bound {@code Both<? super
+   * String>}, both {@code Narrow.apply} and {@code Wide.apply} are members of the ground type that
+   * is determined from {@code Narrow.apply}, as for {@code Both b = ...}.
+   *
+   * @param tree a lambda or a method reference
+   * @param methods the methods through which a call can run {@code tree}, starting with the
+   *     functional interface method (see {@link #methodsThatRun})
+   * @return the ground type of each bound of the intersection target of {@code tree} that declares
+   *     or inherits one of {@code methods}, or null if the target of {@code tree} is not an
+   *     intersection type
+   */
+  private @Nullable List<AnnotatedDeclaredType> groundIntersectionBounds(
+      Tree tree, List<ExecutableElement> methods) {
+    AnnotatedIntersectionType target = intersectionTargetType(tree);
+    if (target == null) {
+      return null;
+    }
+    LambdaExpressionTree explicitlyTypedLambda =
+        TreeUtils.isExplicitlyTypeLambda(tree) ? (LambdaExpressionTree) tree : null;
+    List<AnnotatedDeclaredType> result = new ArrayList<>();
+    for (AnnotatedTypeMirror bound : target.getBounds()) {
+      if (bound.getKind() != TypeKind.DECLARED) {
+        continue;
+      }
+      AnnotatedDeclaredType declaredBound = (AnnotatedDeclaredType) bound;
+      TypeMirror erasedBound = types.erasure(declaredBound.getUnderlyingType());
+      for (ExecutableElement method : methods) {
+        if (types.isSubtype(erasedBound, types.erasure(method.getEnclosingElement().asType()))) {
+          result.add(
+              makeGroundTargetType(
+                  declaredBound,
+                  groundTargetJavaType(tree, declaredBound.getUnderlyingType()),
+                  explicitlyTypedLambda,
+                  method));
+          break;
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns, for each of {@code groundBounds} that declares or inherits {@code method}, the bound
+   * and the type of {@code method} as a member of it. The result is in the order of {@code
+   * groundBounds}, and it omits a bound for which the type of {@code method} is the same as for an
+   * earlier bound.
    *
    * <p>For example, for {@code (Wide & Narrow<@Nullable String>) () -> null}, where {@code Wide}
    * declares {@code Object get()} and {@code Narrow<T>} declares {@code T get()}, and for {@code
@@ -5581,42 +5638,18 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * {@code A extends P<@Nullable String>} and {@code B extends P<String>}; then the result contains
    * both bounds.
    *
-   * <p>The target is an intersection type if {@code tree} is cast to one, or if {@code tree} is an
-   * argument whose inferred target is one, as for a parameter of type {@code T} where {@code <T
-   * extends A & B>}.
-   *
-   * <p>The ground type argument for a wildcard type argument of a bound is determined as for the
-   * bound that {@link #getFnInterfaceFromTree} uses: for an explicitly typed lambda, from the
-   * declared types of the lambda's parameters and the parameter types of {@code method} (JLS
-   * 18.5.3).
-   *
-   * @param tree a lambda or a method reference
-   * @param method a method that a call can run {@code tree} through, such as a method of a bound of
-   *     the target of {@code tree} that is override-equivalent to the functional interface method
-   * @return the ground type of each bound of the intersection target of {@code tree} that declares
-   *     or inherits {@code method}, and the type of {@code method} as a member of that ground type;
-   *     or null if the target of {@code tree} is not an intersection type
+   * @param groundBounds the ground bounds of the intersection target of a lambda or method
+   *     reference, as {@link #groundIntersectionBounds} returns them
+   * @param method a method that a call can run the lambda or method reference through
+   * @return each of {@code groundBounds} that declares or inherits {@code method}, and the type of
+   *     {@code method} as a member of it
    */
-  public @Nullable List<FnInterfaceAndType> getFnInterfacesOfIntersectionBounds(
-      Tree tree, ExecutableElement method) {
-    AnnotatedIntersectionType target = intersectionTargetType(tree);
-    if (target == null) {
-      return null;
-    }
+  private List<FnInterfaceAndType> functionTypesInBounds(
+      List<AnnotatedDeclaredType> groundBounds, ExecutableElement method) {
     TypeMirror erasedOwner = types.erasure(method.getEnclosingElement().asType());
-    LambdaExpressionTree explicitlyTypedLambda =
-        TreeUtils.isExplicitlyTypeLambda(tree) ? (LambdaExpressionTree) tree : null;
     List<FnInterfaceAndType> result = new ArrayList<>();
-    for (AnnotatedTypeMirror bound : target.getBounds()) {
-      if (bound.getKind() == TypeKind.DECLARED
-          && types.isSubtype(types.erasure(bound.getUnderlyingType()), erasedOwner)) {
-        AnnotatedDeclaredType declaredBound = (AnnotatedDeclaredType) bound;
-        AnnotatedDeclaredType groundBound =
-            makeGroundTargetType(
-                declaredBound,
-                groundTargetJavaType(tree, declaredBound.getUnderlyingType()),
-                explicitlyTypedLambda,
-                method);
+    for (AnnotatedDeclaredType groundBound : groundBounds) {
+      if (types.isSubtype(types.erasure(groundBound.getUnderlyingType()), erasedOwner)) {
         AnnotatedExecutableType functionType =
             AnnotatedTypes.asMemberOf(types, this, groundBound, method);
         if (result.stream().noneMatch(b -> b.functionType().equals(functionType))) {
@@ -5655,9 +5688,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * method and the type of the method as a member of that ground type, except where the check of an
    * overriding method's declaration already covers the method. For an intersection target, the
    * result contains the ground type of each bound that declares or inherits the method (see {@link
-   * #getFnInterfacesOfIntersectionBounds}). The result omits the function type of {@code tree}:
-   * that of its functional interface method as a member of the target, or, for an intersection
-   * target, of the first bound that declares or inherits that method.
+   * #groundIntersectionBounds}). The result omits the function type of {@code tree}: that of its
+   * functional interface method as a member of the target, or, for an intersection target, of the
+   * first bound that declares or inherits that method.
    *
    * <p>A lambda or method reference must satisfy each of the returned types, as well as its
    * function type. The type checker checks it against each of them, and the type of an implicitly
@@ -5707,27 +5740,29 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       }
     }
     List<FnInterfaceAndType> result = new ArrayList<>();
+    // The ground bounds of an intersection target.  Each bound is grounded once, for all of
+    // `methods`.
+    List<AnnotatedDeclaredType> groundBounds =
+        intersectionTarget ? groundIntersectionBounds(tree, methods) : null;
     // The ground target type, which is computed only if a method of a non-intersection target needs
     // it.
     AnnotatedTypeMirror groundTarget = null;
     for (ExecutableElement method : methods) {
       List<ExecutableElement> methodOverriders =
           overriders.getOrDefault(method, Collections.emptyList());
-      if (intersectionTarget) {
-        List<FnInterfaceAndType> bounds = getFnInterfacesOfIntersectionBounds(tree, method);
-        if (bounds != null) {
-          // The first bound that declares or inherits `functionalMethod` gives the function type
-          // of `tree`.  Another bound can inherit `functionalMethod` with different type arguments.
-          if (method.equals(functionalMethod)) {
-            bounds = bounds.subList(1, bounds.size());
-          }
-          for (FnInterfaceAndType bound : bounds) {
-            if (!isOverriddenIn(bound.functionalInterfaceType(), methodOverriders)) {
-              result.add(bound);
-            }
-          }
-          continue;
+      if (groundBounds != null) {
+        List<FnInterfaceAndType> bounds = functionTypesInBounds(groundBounds, method);
+        // The first bound that declares or inherits `functionalMethod` gives the function type of
+        // `tree`.  Another bound can inherit `functionalMethod` with different type arguments.
+        if (method.equals(functionalMethod)) {
+          bounds = bounds.subList(1, bounds.size());
         }
+        for (FnInterfaceAndType bound : bounds) {
+          if (!isOverriddenIn(bound.functionalInterfaceType(), methodOverriders)) {
+            result.add(bound);
+          }
+        }
+        continue;
       }
       if (method.equals(functionalMethod) || !methodOverriders.isEmpty()) {
         continue;

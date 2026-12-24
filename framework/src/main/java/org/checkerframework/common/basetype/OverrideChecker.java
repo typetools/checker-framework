@@ -820,7 +820,9 @@ public class OverrideChecker {
 
     boolean success = visitor.typeHierarchy.isSubtype(receiverArg, receiverDecl);
     if (!success) {
-      visitor.checker.reportError(
+      // A method reference whose target is an intersection type is checked against the method of
+      // each bound, but this error does not depend on that method, so report it once.
+      visitor.checker.reportErrorOnce(
           overriderTree,
           "methodref.receiver.bound",
           receiverArg,

@@ -120,6 +120,22 @@ public class IntersectionCastLambdaContract {
         (NonNullNarrow & NullableNarrowReset & Defaults) IntersectionCastLambdaContract::nonNull;
   }
 
+  interface IntGet {
+    int get();
+  }
+
+  interface OtherIntGet {
+    int get();
+  }
+
+  // The method reference is checked against the method of each bound.  The receiver error does not
+  // depend on the method, so it is reported once.
+  void methodReferenceReceiver(@Nullable String nullable, String nonNull) {
+    // :: error: [methodref.receiver.bound]
+    Object o1 = (IntGet & OtherIntGet) nullable::length;
+    Object o2 = (IntGet & OtherIntGet) nonNull::length;
+  }
+
   interface SideEffectFreeNarrow<T extends @Nullable Object> {
     @SideEffectFree
     T get();
@@ -176,5 +192,29 @@ public class IntersectionCastLambdaContract {
                 s.length();
               }
             };
+  }
+
+  interface Box<E extends @Nullable Object> {}
+
+  interface SubBox<E extends @Nullable Object> extends Box<E> {}
+
+  interface WideApply<T extends @Nullable Object> {
+    Box<T> apply(T x);
+  }
+
+  interface NarrowApply<T extends @Nullable Object> {
+    SubBox<T> apply(@Nullable T x);
+  }
+
+  interface BothApply<T extends @Nullable Object> extends WideApply<T>, NarrowApply<T> {}
+
+  // The functional method is `NarrowApply.apply`, whose return type is more specific.  The object
+  // that the lambda evaluates to has one instantiation of `BothApply`, so `WideApply.apply` and
+  // `NarrowApply.apply` are members of the same ground type, `BothApply<String>`.
+  void methodsOfOneBound(SubBox<String> nonNullResult, SubBox<@Nullable String> nullableResult) {
+    Object o1 = (Serializable & BothApply<? super String>) (@Nullable String x) -> nonNullResult;
+    // :: error: [return]
+    Object o2 = (Serializable & BothApply<? super String>) (@Nullable String x) -> nullableResult;
+    BothApply<? super String> b1 = (@Nullable String x) -> nonNullResult;
   }
 }
