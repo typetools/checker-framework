@@ -15,6 +15,7 @@ import com.github.javaparser.ast.type.PrimitiveType;
 import com.github.javaparser.ast.type.VoidType;
 import com.github.javaparser.ast.type.WildcardType;
 import com.github.javaparser.ast.visitor.SimpleVoidVisitor;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -410,9 +411,10 @@ public class AnnotationFileUtil {
    * ambiguity rather than silently choosing one of them. Each entry's resource retains the entry's
    * original name, for reading and for diagnostics.
    *
-   * <p>An entry whose contents cannot be read is not omitted: its resource's {@link
-   * AnnotationFileResource#getInputStream} throws the exception that reading the entry threw, so
-   * that the client reports the error when it reads the resource.
+   * <p>This method does not read the contents of any entry, and the returned resources hold no open
+   * file handle. Each resource reopens the archive and reads its entry when its {@link
+   * AnnotationFileResource#getInputStream} method is called. If the entry cannot be read, that
+   * method throws an exception, so that the client reports the error when it reads the resource.
    *
    * @param archive a JAR or ZIP archive
    * @param nameEnding the end of the name of each entry to return
@@ -425,19 +427,75 @@ public class AnnotationFileUtil {
       File archive, String nameEnding) throws IOException {
     Map<String, List<AnnotationFileResource>> result = new LinkedHashMap<>();
     try (JarFile file = new JarFile(archive)) {
-      file.stream()
-          .filter(
-              entry -> !hasHiddenComponent(entry.getName()) && entry.getName().endsWith(nameEnding))
-          .forEach(entry -> {
-            String normalizedName = normalizeEntryName(entry.getName());
-            if (normalizedName != null) {
-              result
-                  .computeIfAbsent(normalizedName, k -> new ArrayList<>(1))
-                  .add(archiveEntry(archive, file, entry));
-            }
-          });
+      Iterator<JarEntry> entries = file.entries().asIterator();
+      for (int position = 0; entries.hasNext(); position++) {
+        String entryName = entries.next().getName();
+        if (hasHiddenComponent(entryName) || !entryName.endsWith(nameEnding)) {
+          continue;
+        }
+        String normalizedName = normalizeEntryName(entryName);
+        if (normalizedName != null) {
+          result
+              .computeIfAbsent(normalizedName, k -> new ArrayList<>(1))
+              .add(new LazyArchiveEntryResource(archive, entryName, position));
+        }
+      }
     }
     return result;
+  }
+
+  /**
+   * An entry in a JAR or ZIP archive, whose contents are read only when {@link #getInputStream} is
+   * called. The entry is identified by its position in the archive, rather than only by its name,
+   * because an archive may contain several entries with the same name.
+   */
+  private static class LazyArchiveEntryResource implements AnnotationFileResource {
+    /** The JAR or ZIP archive. */
+    private final File archive;
+
+    /** The name of the entry in the archive. */
+    private final String entryName;
+
+    /** The position of the entry among all the entries of the archive, starting at 0. */
+    private final int position;
+
+    /**
+     * Creates a resource for the given entry of the given archive.
+     *
+     * @param archive the JAR or ZIP archive
+     * @param entryName the name of the entry in the archive
+     * @param position the position of the entry among all the entries of the archive, starting at 0
+     */
+    LazyArchiveEntryResource(File archive, String entryName, int position) {
+      this.archive = archive;
+      this.entryName = entryName;
+      this.position = position;
+    }
+
+    @Override
+    public String getDescription() {
+      return archive.getPath() + "!" + entryName;
+    }
+
+    @Override
+    public InputStream getInputStream() throws IOException {
+      // Opening the archive reads its whole central directory, so stepping through the entries
+      // to `position` adds no more than a constant factor to the cost of each read.  A client
+      // reads an ajava file once per compilation unit, so the archive's entries are not kept.
+      try (JarFile jarFile = new JarFile(archive)) {
+        Iterator<JarEntry> entries = jarFile.entries().asIterator();
+        for (int i = 0; entries.hasNext(); i++) {
+          JarEntry entry = entries.next();
+          if (i == position) {
+            if (!entry.getName().equals(entryName)) {
+              break;
+            }
+            return new ByteArrayInputStream(readEntry(jarFile, entry));
+          }
+        }
+      }
+      throw new IOException("no entry " + entryName + " in " + archive.getPath());
+    }
   }
 
   /**
