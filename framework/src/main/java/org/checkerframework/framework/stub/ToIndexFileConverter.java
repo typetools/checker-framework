@@ -3327,7 +3327,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * that it declares or inherits, and that is inherited along an inheritance path, as {@link
    * #stubSupertypeMemberType} does. A stub declaration that has the binary name of {@code c} but is
    * declared differently, such as a member type {@code p.Outer.Base} for a top-level class {@code
-   * p.Outer$Base}, is unrelated to {@code c}, so this method ignores it.
+   * p.Outer$Base}, is unrelated to {@code c}, so this method ignores it and seeks another stub
+   * declaration with that binary name.
    *
    * @param context a node in the stub file's AST, whose compilation unit is where to seek a type in
    *     the unnamed package
@@ -3343,8 +3344,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       Node context, Class<?> c, @Identifier String identifier, String pathPackage) {
     @SuppressWarnings("signature") // the name of a class that is not an array
     @BinaryName String binaryName = c.getName();
-    TypeDeclaration<?> stubDecl = stubDeclarationOfBinaryName(context, binaryName);
-    if (stubDecl == null || classpathClass(stubDecl) != c) {
+    TypeDeclaration<?> stubDecl =
+        stubDeclarationOfBinaryName(context, binaryName, decl -> classpathClass(decl) == c);
+    if (stubDecl == null) {
       return NoStubCounterpart.INSTANCE;
     }
     return stubSupertypeMemberType(stubDecl, identifier, pathPackage);
@@ -3618,9 +3620,26 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @return the type declaration of the stub file whose binary name is {@code binaryName}, or null
    *     if there is none
    */
-  @SuppressWarnings("signature") // a binary name's package, and the identifiers between `$`s
   private @Nullable TypeDeclaration<?> stubDeclarationOfBinaryName(
       Node node, @BinaryName String binaryName) {
+    return stubDeclarationOfBinaryName(node, binaryName, decl -> true);
+  }
+
+  /**
+   * Returns a type declaration of the stub file that has the given binary name and that satisfies
+   * {@code accept}, as {@link #stubDeclarationOfBinaryName(Node, String)} does. When several
+   * declarations have the binary name, such as a member type {@code p.Outer.Inner} and a top-level
+   * type {@code p.Outer$Inner}, the search continues past one that {@code accept} rejects.
+   *
+   * @param node a node in the stub file's AST
+   * @param binaryName a binary name
+   * @param accept which declarations to return
+   * @return a type declaration of the stub file whose binary name is {@code binaryName} and that
+   *     satisfies {@code accept}, or null if there is none
+   */
+  @SuppressWarnings("signature") // a binary name's package, and the identifiers between `$`s
+  private @Nullable TypeDeclaration<?> stubDeclarationOfBinaryName(
+      Node node, @BinaryName String binaryName, Predicate<TypeDeclaration<?>> accept) {
     int lastDot = binaryName.lastIndexOf('.');
     String pkg = lastDot < 0 ? null : binaryName.substring(0, lastDot);
     String nameInPackage = binaryName.substring(lastDot + 1);
@@ -3633,7 +3652,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       TypeDeclaration<?> topLevel = stubTopLevelType(cu, pkg, nameInPackage.substring(0, end));
       if (topLevel != null) {
-        TypeDeclaration<?> result = memberDeclarationOfBinaryName(topLevel, nameInPackage, end);
+        TypeDeclaration<?> result =
+            memberDeclarationOfBinaryName(topLevel, nameInPackage, end, accept);
         if (result != null) {
           return result;
         }
@@ -3653,14 +3673,18 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param nameInPackage a binary name without its package
    * @param start the index in {@code nameInPackage} just after the name of {@code declaration};
    *     either the length of {@code nameInPackage} or the index of a {@code $}
-   * @return the type declaration whose binary name without its package is {@code nameInPackage}, or
-   *     null if there is none
+   * @param accept which declarations to return
+   * @return a type declaration whose binary name without its package is {@code nameInPackage} and
+   *     that satisfies {@code accept}, or null if there is none
    */
   @SuppressWarnings("signature") // the identifiers between `$`s of a binary name
   private @Nullable TypeDeclaration<?> memberDeclarationOfBinaryName(
-      TypeDeclaration<?> declaration, String nameInPackage, int start) {
+      TypeDeclaration<?> declaration,
+      String nameInPackage,
+      int start,
+      Predicate<TypeDeclaration<?>> accept) {
     if (start == nameInPackage.length()) {
-      return declaration;
+      return accept.test(declaration) ? declaration : null;
     }
     int end = start;
     do {
@@ -3671,7 +3695,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       TypeDeclaration<?> member =
           memberTypeDeclaration(declaration, nameInPackage.substring(start + 1, end));
       if (member != null) {
-        TypeDeclaration<?> result = memberDeclarationOfBinaryName(member, nameInPackage, end);
+        TypeDeclaration<?> result =
+            memberDeclarationOfBinaryName(member, nameInPackage, end, accept);
         if (result != null) {
           return result;
         }

@@ -1859,6 +1859,8 @@ public class ToIndexFileConverterTest {
           "C$N");
       String jaif = convertOnDemandImportOfUnloadableMemberType(pkg);
       assertNoMethod(jaif, "D", "m(Lr/C$N;)V");
+      // The name denotes the unloadable member type, whose binary name is known.
+      assertMethod(jaif, "D", "m(L" + pkg.replace('.', '/') + "/C$N;)V");
     } finally {
       deleteRecursively(packageDir);
     }
@@ -3934,6 +3936,24 @@ public class ToIndexFileConverterTest {
             "  }",
             "}");
     assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Outer$Inner$Deep;)V");
+
+    // The stub file declares both the member type `Outer.Inner`, which is unrelated to the
+    // classpath superclass `Outer$Inner`, and the top-level class `Outer$Inner`, which is that
+    // superclass.  The search skips the former and uses the latter, which declares `Extra`.
+    jaif =
+        convert(
+            "package org.checkerframework.framework.stub.dollar;",
+            "class C extends InnerSub {",
+            "  void m(Extra x) {}",
+            "}",
+            "public class InnerSub {}",
+            "class Outer {",
+            "  static class Inner {}",
+            "}",
+            "class Outer$Inner {",
+            "  public static class Extra {}",
+            "}");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Outer$Inner$Extra;)V");
   }
 
   /**
