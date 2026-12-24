@@ -6,6 +6,12 @@ import org.checkerframework.checker.index.qual.PolyUpperBound;
 // operand. If `i` is 16777217 and `a.length` is 16777216, then `(f = i) <= a.length` and
 // `(f = i) == a.length` are true, because both operands round to 16777216.0f, but `i` is greater
 // than `a.length`.
+//
+// The Upper Bound Checker does not permit annotations on floating-point types, and it never reports
+// an assignment to a variable of such a type.  So these tests suppress the errors about annotated
+// floating-point formal parameters, and they observe the bound of a floating-point value through a
+// cast to `int`.
+@SuppressWarnings("anno.on.irrelevant") // gives a bound to a floating-point formal parameter
 public class FloatingPointUpperBoundRounding {
 
   void lessThanOrEqualFloat(int[] a, int i) {
@@ -44,17 +50,17 @@ public class FloatingPointUpperBoundRounding {
   // An equality comparison of two `double`s converts neither operand, so it does not round.
   void equalDoubles(int[] a, @LTLengthOf("#1") double limit, double d) {
     if (limit == d) {
-      @LTLengthOf("a") double e = d;
+      @LTLengthOf("a") int e = (int) d;
     }
   }
 
   // A non-strict comparison of two `double`s converts neither operand, so it does not round.
   void lessThanOrEqualDoubles(int[] a, @LTLengthOf("#1") double limit, double d) {
     if (d <= limit) {
-      @LTLengthOf("a") double e = d;
+      @LTLengthOf("a") int e = (int) d;
     }
     if (limit >= d) {
-      @LTLengthOf("a") double e = d;
+      @LTLengthOf("a") int e = (int) d;
     }
   }
 
@@ -63,14 +69,15 @@ public class FloatingPointUpperBoundRounding {
   void lessThanOrEqualDoubleSubtraction(int[] a, @LTLengthOf("#1") double limit, double d, int z) {
     if (d - z <= limit) {
       // :: error: (assignment)
-      @LTLengthOf(value = "a", offset = "-z") double e = d;
+      @LTLengthOf(value = "a", offset = "-z") int e = (int) d;
     }
   }
 
   // An equality comparison of two `Double`s compares their identities.
   void equalBoxedDoubles(int[] a, @LTLengthOf("#1") Double limit, Double d) {
     if (limit == d) {
-      @LTLengthOf("a") Double e = d;
+      double unboxed = d;
+      @LTLengthOf("a") int e = (int) unboxed;
     }
   }
 
@@ -86,7 +93,7 @@ public class FloatingPointUpperBoundRounding {
   // Converting `f` to `double` is exact, so the comparison does not round.
   void equalDoubleAndFloat(int[] a, @LTLengthOf("#1") double limit, float f) {
     if (limit == f) {
-      @LTLengthOf("a") float copy = f;
+      @LTLengthOf("a") int copy = (int) f;
     }
   }
 
@@ -113,7 +120,7 @@ public class FloatingPointUpperBoundRounding {
       int[] a, @LTLengthOf("#1") int n, @LTLengthOf("#1") float bounded, boolean b, double d) {
     if (d == (b ? n : bounded)) {
       // :: error: (assignment)
-      @LTLengthOf("a") double e = d;
+      @LTLengthOf("a") int e = (int) d;
     }
   }
 
@@ -124,7 +131,7 @@ public class FloatingPointUpperBoundRounding {
       int[] a, @LTLengthOf("#1") int n, @LTLengthOf("#1") float bounded, boolean b, float x) {
     if (x == (b ? n : bounded)) {
       // :: error: (assignment)
-      @LTLengthOf("a") float e = x;
+      @LTLengthOf("a") int e = (int) x;
     }
   }
 
@@ -145,26 +152,37 @@ public class FloatingPointUpperBoundRounding {
   // Copying a `float` does not round it, so the copy keeps its bound.
   void copyFloat(int[] a, @LTLengthOf("#1") float bounded) {
     float copy = bounded;
-    @LTLengthOf("a") float use = copy;
+    @LTLengthOf("a") int use = (int) copy;
   }
 
   // Converting `n` to `float` might round it up, so `f` does not keep its bound.
   void convertIntToFloat(int[] a, @LTLengthOf("#1") int n) {
     float f = n;
     // :: error: (assignment)
-    @LTLengthOf("a") float use = f;
+    @LTLengthOf("a") int use = (int) f;
   }
 
   // Converting `s` to `float` is exact, so `f` keeps its bound.
   void convertShortToFloat(int[] a, @LTLengthOf("#1") short s) {
     float f = s;
-    @LTLengthOf("a") float use = f;
+    @LTLengthOf("a") int use = (int) f;
   }
 
-  // A strict comparison holds for the unrounded operands too, because rounding is monotonic.
+  // A strict comparison holds for the unrounded operands too, because rounding is monotonic.  But
+  // converting `i` to `float` might round it, so `i` might not have the value of `f = i`, and the
+  // Upper Bound Checker does not refine `i`.
   void lessThanFloat(int[] a, int i) {
     float f;
     if ((f = i) < a.length) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // Converting `i` to `double` is exact.
+  void lessThanDouble(int[] a, int i) {
+    double d;
+    if ((d = i) < a.length) {
       @LTLengthOf("a") int j = i;
     }
   }
@@ -257,7 +275,7 @@ public class FloatingPointUpperBoundRounding {
   void greaterThanCastToFloatInDoubleVariable(int[] a, @LTLengthOf("#1") int n, int i) {
     double d = (float) n;
     // :: error: (assignment)
-    @LTLengthOf("a") double copy = d;
+    @LTLengthOf("a") int copy = (int) d;
     double e;
     if (d > (e = i)) {
       // :: error: (assignment)
@@ -265,14 +283,18 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
-  // Casting `s` to `float` is exact, so `f` and `d` keep the bound of `s`.
+  // Casting `s` to `float` is exact, so `f` and `d` satisfy the bound of `s`.  But the Upper Bound
+  // Checker does not propagate a bound through an explicit cast to a floating-point type.
   void castShortToFloat(int[] a, @LTLengthOf("#1") short s, @LTLengthOf("#1") char c) {
     float f = (float) s;
-    @LTLengthOf("a") float useF = f;
+    // :: error: (assignment)
+    @LTLengthOf("a") int useF = (int) f;
     double d = (float) s;
-    @LTLengthOf("a") double useD = d;
+    // :: error: (assignment)
+    @LTLengthOf("a") int useD = (int) d;
     double e = (float) c;
-    @LTLengthOf("a") double useE = e;
+    // :: error: (assignment)
+    @LTLengthOf("a") int useE = (int) e;
   }
 
   // `limit > i` does not imply `limit >= i + 1` if `limit` is fractional.  If `n` is 9, `limit` is
@@ -303,19 +325,17 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
-  // `copy < limit` does not imply `copy + 1 <= limit` if `limit` is fractional.  If `limit` is 9.5,
-  // `i` is 9, and `a.length` is 10, then `limit > (copy = i)` is true, but `copy + 1` is not less
-  // than `a.length`.
+  // `i < limit` does not imply `i + 1 <= limit` if `limit` is fractional.  If `limit` is 9.5, `i`
+  // is 9, and `a.length` is 10, then `limit > i` is true, but `i + 1` is not less than `a.length`.
   void greaterThanFractionalParameter(int[] a, @LTLengthOf("#1") double limit, int i) {
-    int copy;
-    if (limit > (copy = i)) {
-      @LTLengthOf("a") int j = copy;
+    if (limit > i) {
+      @LTLengthOf("a") int j = i;
       // :: error: (assignment)
-      @LTLengthOf(value = "a", offset = "1") int k = copy;
+      @LTLengthOf(value = "a", offset = "1") int k = i;
     }
   }
 
-  static void requireBound(int[] a, @LTLengthOf("#1") double x) {}
+  static void requireBound(int[] a, @LTLengthOf("#1") int x) {}
 
   // The `float` overload of Math.min rounds `n`, which might make it greater than its bound.  If
   // `n` is 67108870 and `a.length` is 67108871, then `Math.min(n, 67108872.0f)` is 67108872.0f.
@@ -323,13 +343,13 @@ public class FloatingPointUpperBoundRounding {
   // checks the type of the call itself.
   void mathMinFloatOverload(int[] a, @LTLengthOf("#1") int n) {
     // :: error: (argument)
-    requireBound(a, Math.min(n, 67108872.0f));
+    requireBound(a, (int) Math.min(n, 67108872.0f));
   }
 
   // The `double` overload of Math.min does not round an `int`.
   void mathMinDoubleOverload(int[] a, @LTLengthOf("#1") int n, double x) {
-    requireBound(a, Math.min(n, x));
-    @LTLengthOf("a") double e = Math.min(n, x);
+    requireBound(a, (int) Math.min(n, x));
+    @LTLengthOf("a") int e = (int) Math.min(n, x);
   }
 
   // The `float` conditional expression rounds `n`, though its type is the type of `n`, and the type
@@ -339,10 +359,10 @@ public class FloatingPointUpperBoundRounding {
       int[] a, @LTLengthOf("#1") int n, @LTLengthOf("#1") float boundedF, boolean b, int i) {
     double d = Math.min(b ? n : boundedF, 67108872.0f);
     // :: error: (assignment)
-    @LTLengthOf("a") double copy = d;
+    @LTLengthOf("a") int copy = (int) d;
     float f = Math.min(b ? n : boundedF, 67108872.0f);
     // :: error: (assignment)
-    @LTLengthOf("a") float fCopy = f;
+    @LTLengthOf("a") int fCopy = (int) f;
     double e;
     if (Math.min(b ? n : boundedF, 67108872.0f) > (e = i)) {
       // :: error: (assignment)
@@ -353,7 +373,7 @@ public class FloatingPointUpperBoundRounding {
   // No argument of the call to Math.min is rounded, so the bound of the call holds for its value.
   void mathMinOfFloats(int[] a, @LTLengthOf("#1") float x, @LTLengthOf("#1") float y, int i) {
     double d = Math.min(x, y);
-    @LTLengthOf("a") double copy = d;
+    @LTLengthOf("a") int copy = (int) d;
     double e;
     if (Math.min(x, y) > (e = i)) {
       @LTLengthOf("a") int j = i;
@@ -368,7 +388,7 @@ public class FloatingPointUpperBoundRounding {
   // after the result is widened to `double`.
   void declaredFloatResult(int[] a, @LTLengthOf("#1") float f, int i) {
     double d = boundedFloat(a, f);
-    @LTLengthOf("a") double copy = d;
+    @LTLengthOf("a") int copy = (int) d;
     double e;
     if (boundedFloat(a, f) > (e = i)) {
       @LTLengthOf("a") int j = i;
@@ -383,7 +403,7 @@ public class FloatingPointUpperBoundRounding {
   void polymorphicFloatResult(int[] a, @LTLengthOf("#1") int n, int i) {
     double d = polyFloat(n);
     // :: error: (assignment)
-    @LTLengthOf("a") double copy = d;
+    @LTLengthOf("a") int copy = (int) d;
     double e;
     if (polyFloat(n) > (e = i)) {
       // :: error: (assignment)
@@ -405,7 +425,7 @@ public class FloatingPointUpperBoundRounding {
     double copy;
     if ((outer ? (inner ? n : boundedF) : boundedD) >= (copy = i)) {
       // :: error: (assignment)
-      @LTLengthOf("a") double checked = copy;
+      @LTLengthOf("a") int checked = (int) copy;
     }
     if ((outer ? (inner ? n : boundedF) : boundedD) > (copy = i)) {
       // :: error: (assignment)
@@ -417,7 +437,7 @@ public class FloatingPointUpperBoundRounding {
     }
     double d = outer ? (float) n : boundedD;
     // :: error: (assignment)
-    @LTLengthOf("a") double e = d;
+    @LTLengthOf("a") int e = (int) d;
   }
 
   // No arm of the conditional expression is rounded, so its bound holds for its value.
@@ -431,13 +451,13 @@ public class FloatingPointUpperBoundRounding {
       int i) {
     double copy;
     if ((outer ? (inner ? boundedD : n) : boundedF) >= (copy = i)) {
-      @LTLengthOf("a") double checked = copy;
+      @LTLengthOf("a") int checked = (int) copy;
     }
     if ((outer ? (inner ? boundedD : n) : boundedF) > (copy = i)) {
       @LTLengthOf("a") int j = i;
     }
     double d = outer ? (inner ? boundedD : n) : boundedF;
-    @LTLengthOf("a") double e = d;
+    @LTLengthOf("a") int e = (int) d;
   }
 
   // The declared bound of the `float` parameter `limit` holds for its value.  Rounding `i` to a
@@ -445,7 +465,7 @@ public class FloatingPointUpperBoundRounding {
   // `limit`.  But `limit` might be fractional, so `i + 1` might not be less than `a.length`.
   void greaterThanFloatParameter(int[] a, @LTLengthOf("#1") float limit, float x, int i) {
     if (limit > x) {
-      @LTLengthOf("a") float copy = x;
+      @LTLengthOf("a") int copy = (int) x;
     }
     if (limit > i) {
       @LTLengthOf("a") int j = i;
@@ -453,7 +473,7 @@ public class FloatingPointUpperBoundRounding {
       @LTLengthOf(value = "a", offset = "1") int k = i;
     }
     if (limit >= x) {
-      @LTEqLengthOf("a") float copy = x;
+      @LTEqLengthOf("a") int copy = (int) x;
     }
   }
 
@@ -498,7 +518,7 @@ public class FloatingPointUpperBoundRounding {
       int[] a, @LTLengthOf("#1") int n, @LTLengthOf("#1") float bounded, boolean b) {
     float g = b ? n : bounded;
     // :: error: (assignment)
-    @LTLengthOf("a") float h = g;
+    @LTLengthOf("a") int h = (int) g;
   }
 
   // A conditional expression of type `float` whose operands are not rounded keeps their common
@@ -506,7 +526,7 @@ public class FloatingPointUpperBoundRounding {
   void conditionalOfFloats(
       int[] a, @LTLengthOf("#1") float x, @LTLengthOf("#1") float y, boolean b) {
     float g = b ? x : y;
-    @LTLengthOf("a") float h = g;
+    @LTLengthOf("a") int h = (int) g;
   }
 
   void lessThanIntSubtraction(int[] a, int i) {
