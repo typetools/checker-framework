@@ -2266,7 +2266,16 @@ public abstract class CFAbstractTransfer<
             continue;
           }
         }
-        refineBindingVariable(store, bindingExpr, componentType);
+        if (bindingVar.getTree() instanceof VariableTree bindingVarTree) {
+          // As for a top-level type pattern, treat the binding variable as if it were assigned a
+          // cast of the record component to its declared type.
+          refineBindingVariable(
+              store,
+              bindingExpr,
+              analysis.atypeFactory.getBindingVariableRefinement(bindingVarTree, componentType));
+        } else {
+          refineBindingVariable(store, bindingExpr, componentType);
+        }
       }
     }
     return new RegularTransferResult<>(finishValue(null, store), store);
