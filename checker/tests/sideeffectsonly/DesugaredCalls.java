@@ -108,9 +108,12 @@ public class DesugaredCalls {
   // A type that inherits `iterator()` from two unrelated interfaces calls the one with the more
   // specific return type, `StringIterable.iterator()`, regardless of the order of the interfaces.
   // That return type, `LoggingIterator` (declared below), has a `next()` that modifies
-  // `DesugaredCalls.log`, so each loop below reports an error only if the check selects
-  // `StringIterable.iterator()`.  If it selected `UnannotatedIterableInterface.iterator()`, the
-  // check would use `Iterator<String>.next()`, which modifies only the new iterator.
+  // `DesugaredCalls.log`, so each loop below reports `purity.incorrect.sideeffectsonly` only if the
+  // check selects `StringIterable.iterator()`.  If it selected
+  // `UnannotatedIterableInterface.iterator()`, the check would use `Iterator<String>.next()`, which
+  // modifies only the new iterator.  Each loop also reports `purity.unknown.sideeffectsonly`,
+  // because the `iterator()` that runs might be inherited from a superclass that implements only
+  // `UnannotatedIterableInterface`, whose `iterator()` has no side-effect annotation.
   interface StringIterable {
     @SideEffectFree
     LoggingIterator iterator();
@@ -127,13 +130,13 @@ public class DesugaredCalls {
 
   @SideEffectsOnly("this")
   void enhancedForOverStringIterableFirst(StringIterableFirst r) {
-    // :: error: (purity.incorrect.sideeffectsonly)
+    // :: error: (purity.incorrect.sideeffectsonly) :: error: (purity.unknown.sideeffectsonly)
     for (String s : r) {}
   }
 
   @SideEffectsOnly("this")
   void enhancedForOverStringIterableLast(StringIterableLast r) {
-    // :: error: (purity.incorrect.sideeffectsonly)
+    // :: error: (purity.incorrect.sideeffectsonly) :: error: (purity.unknown.sideeffectsonly)
     for (String s : r) {}
   }
 
@@ -171,8 +174,11 @@ public class DesugaredCalls {
   }
 
   // `next()` of a `Both` resolves to `StringNext.next()`, whose return type is more specific than
-  // that of `Iterator<Object>.next()`.  `StringNext.next()` has no side-effect annotation, but the
-  // method that runs also overrides `Iterator.next()`, so it obeys `Iterator.next()`'s contract.
+  // that of `Iterator<Object>.next()`.  `StringNext.next()` has no side-effect annotation.  The
+  // method that runs also overrides `Iterator.next()`, but `Iterator.next()`'s contract does not
+  // suffice:  in `class Impl extends Base implements Both`, the method that runs might be a
+  // `Base.next()` in a class `Base implements StringNext`, and no override check relates
+  // `Base.next()` to `Iterator.next()`.
   interface StringNext {
     String next();
   }
@@ -187,6 +193,7 @@ public class DesugaredCalls {
 
   @SideEffectsOnly("this")
   void enhancedForOverUnannotatedMoreSpecificNext(Source<Both> r) {
+    // :: error: (purity.unknown.sideeffectsonly)
     for (Object o : r) {}
   }
 
@@ -209,7 +216,9 @@ public class DesugaredCalls {
 
   // The same, but the bound of the iterator's type parameter declares a `next()` whose contract is
   // more specific than `Iterator.next()`'s.  The method that runs overrides `LoggingObjectNext`'s,
-  // so the check uses that contract rather than `Iterator.next()`'s.
+  // so the check uses that contract rather than `Iterator.next()`'s.  As for a `Both`, the
+  // unannotated `StringNext.next()` might also be the only declaration that an override check
+  // relates to the method that runs.
   interface LoggingObjectNext extends Iterator<Object> {
     @Override
     @SideEffectsOnly("DesugaredCalls.log")
@@ -227,7 +236,7 @@ public class DesugaredCalls {
 
   @SideEffectsOnly("this")
   void enhancedForOverUnannotatedMoreSpecificLoggingNext(LoggingSource<LoggingBoth> r) {
-    // :: error: (purity.incorrect.sideeffectsonly)
+    // :: error: (purity.incorrect.sideeffectsonly) :: error: (purity.unknown.sideeffectsonly)
     for (Object o : r) {}
   }
 
@@ -236,7 +245,7 @@ public class DesugaredCalls {
   // `LoggingObjectNext.next()`.
   @SideEffectsOnly("this")
   void enhancedForOverUnannotatedMoreSpecificLoggingNextOfPlainBound(Source<LoggingBoth> r) {
-    // :: error: (purity.incorrect.sideeffectsonly)
+    // :: error: (purity.incorrect.sideeffectsonly) :: error: (purity.unknown.sideeffectsonly)
     for (Object o : r) {}
   }
 
@@ -453,6 +462,21 @@ public class DesugaredCalls {
 
   @SideEffectsOnly("this")
   void enhancedForOverBlockedDefaultNext(Source<BlockedDefaultNext> r) {
+    for (Object o : r) {}
+  }
+
+  // The same, but the abstract `next()` modifies only the iterator.  The blocked default method's
+  // contract, which permits a modification of `DesugaredCalls.log`, still does not count.
+  abstract static class ReceiverOnlyNextBase {
+    @SideEffectsOnly("this")
+    public abstract Object next();
+  }
+
+  abstract static class BlockedDefaultReceiverOnlyNext extends ReceiverOnlyNextBase
+      implements Iterator<Object>, LoggingDefaultNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverBlockedDefaultReceiverOnlyNext(Source<BlockedDefaultReceiverOnlyNext> r) {
     for (Object o : r) {}
   }
 

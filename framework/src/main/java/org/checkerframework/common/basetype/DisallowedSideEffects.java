@@ -615,7 +615,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // one that no caller can refer to, which is what a null receiver denotes.
       checkImplicitCall(
           node,
-          iteratorMethods,
+          withoutBlockedDefaultMethods(iterableType, iteratorMethods, "iterator"),
           isNewObjectTree(iterableExpr) ? null : expressionFromTree(iterableExpr));
       // The receiver of `hasNext()` and `next()` is the iterator.  Only the compiler-generated
       // variable `i` refers to the iterator, and `iterator()` is assumed to return a new object, so
@@ -710,7 +710,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         if (iteratorElems.isEmpty()) {
           checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", iteratorMethodName);
         } else {
-          checkImplicitCall(node, iteratorElems, null);
+          checkImplicitCall(
+              node,
+              withoutBlockedDefaultMethods(iteratorType, iteratorElems, iteratorMethodName),
+              null);
         }
       }
     }
@@ -902,13 +905,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       } else {
         resourceExpr = expressionFromTree((ExpressionTree) resource);
       }
+      TypeMirror resourceType = TreeUtils.typeOf(resource);
       List<ExecutableElement> closeMethods =
           ElementUtils.resolveNoArgumentCallDeclarations(
-              TreeUtils.typeOf(resource), "close", checker.getProcessingEnvironment());
+              resourceType, "close", checker.getProcessingEnvironment());
       if (closeMethods.isEmpty()) {
         checker.reportErrorOnce(resource, "purity.unknown.sideeffectsonly", "close");
       } else {
-        checkImplicitCall(resource, closeMethods, resourceExpr);
+        checkImplicitCall(
+            resource,
+            withoutBlockedDefaultMethods(resourceType, closeMethods, "close"),
+            resourceExpr);
       }
     }
     return super.visitTry(node, aVoid);
@@ -927,8 +934,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * an interface gives no such guarantee: the method that runs might be inherited from a superclass
    * that does not implement the interface, and no override check relates the two methods.
    * Otherwise, this method checks each declaration that has a side-effect contract, so that no
-   * contract hides an effect that another contract reveals. If none of them has a contract, then
-   * the call might modify arbitrary state.
+   * contract hides an effect that another contract reveals. If some declaration has no contract,
+   * then the call might modify arbitrary state, even if another declaration has a contract: the
+   * method that runs might be inherited from a superclass whose override check relates it only to
+   * the declaration without a contract.
+   *
+   * <p>A caller should omit a default method that never runs (see {@link
+   * #withoutBlockedDefaultMethods}), so that its contract does not count.
    *
    * @param node the tree to report an error at
    * @param declarations the declarations that the implicit call might invoke, as returned by {@link
@@ -947,17 +959,43 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         return;
       }
     }
-    boolean checkedAny = false;
+    // A declaration without a contract might be the only one that an override check relates to the
+    // method that runs, so it is reported even if another declaration has a contract.  It is
+    // reported once, as for the first such declaration.
+    @Nullable ExecutableElement uncontracted = null;
     for (ExecutableElement declaration : declarations) {
       if (hasSideEffectContract(declaration)) {
         checkImplicitCall(node, declaration, receiver);
-        checkedAny = true;
+      } else if (uncontracted == null) {
+        uncontracted = declaration;
       }
     }
-    if (!checkedAny) {
+    if (uncontracted != null) {
       // This reports that the call might modify arbitrary state.
-      checkImplicitCall(node, declarations.get(0), receiver);
+      checkImplicitCall(node, uncontracted, receiver);
     }
+  }
+
+  /**
+   * Returns the given declarations, omitting each default method that never runs on a value of
+   * type {@code type}, as {@link #isDefaultMethodBlockedByAbstractClassMethod} determines. Returns
+   * {@code declarations} itself if that would omit all of them.
+   *
+   * @param type the type of the receiver of an implicit call
+   * @param declarations the declarations that the implicit call might invoke, as returned by {@link
+   *     ElementUtils#resolveNoArgumentCallDeclarations}
+   * @param methodName the name of the implicitly invoked method
+   * @return the declarations that might run, or {@code declarations} if none of them might
+   */
+  protected List<ExecutableElement> withoutBlockedDefaultMethods(
+      TypeMirror type, List<ExecutableElement> declarations, String methodName) {
+    List<ExecutableElement> result = new ArrayList<>(declarations.size());
+    for (ExecutableElement declaration : declarations) {
+      if (!isDefaultMethodBlockedByAbstractClassMethod(type, declaration, methodName)) {
+        result.add(declaration);
+      }
+    }
+    return result.isEmpty() ? declarations : result;
   }
 
   /**

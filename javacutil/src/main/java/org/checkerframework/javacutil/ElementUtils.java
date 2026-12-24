@@ -1285,7 +1285,12 @@ public final class ElementUtils {
    * arguments are correct; the result is not a bound if heap pollution, which javac permits with an
    * unchecked warning, has made them incorrect. For example, an unchecked conversion from the raw
    * type {@code R} can give a receiver of type {@code R<FileNotFoundException>} whose {@code close}
-   * throws some other {@code IOException}.
+   * throws some other {@code IOException}. Likewise, the result is not a bound if the method calls
+   * an override that javac accepts with an unchecked warning, as when {@code close} forwards to
+   * {@code Op<E>.close()} and the method that runs is {@code close() throws IOException} in a
+   * class {@code Impl<E extends Exception> implements Op<E>}. Like javac, this method trusts the
+   * type arguments in these cases; erasing the throws clause instead would make the result {@code
+   * [IOException]} for every receiver of type {@code R<FileNotFoundException>}.
    *
    * <p>The result might contain unchecked exception types, but it does not cover every unchecked
    * exception type that the method might throw.

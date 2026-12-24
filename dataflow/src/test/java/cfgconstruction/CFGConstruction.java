@@ -310,6 +310,9 @@ public class CFGConstruction {
         cfg, "throwSelfSuppressed", "Test.SelfSuppressedException", true);
     checkAddSuppressedThrowsIllegalArgumentException(
         cfg, "throwOtherPrimary", "Test.OtherPrimaryException", false);
+    // The self-suppression edge leads to the catch block for IllegalArgumentException.
+    checkAddSuppressedIllegalArgumentExceptionIsCaught(
+        cfg, "throwSelfSuppressed", "Test.SelfSuppressedException");
 
     // When a union type is thrown, each of its alternatives goes through the try frames on its
     // own, so an alternative that a catch block catches does not reach an enclosing finally block.
@@ -766,6 +769,9 @@ public class CFGConstruction {
    * labeled {@code primaryLabel}, which lead to a copy of the synthetic finally block of a
    * try-with-resources statement.
    *
+   * <p>Also checks, as {@link #addSuppressedBlocksReachedBy} does, that the normal successor of
+   * each such node reaches the rethrow of the primary exception.
+   *
    * @param cfg a control flow graph that contains exactly one call of the method
    * @param methodName the simple name of the method whose call throws the primary exception
    * @param primaryLabel the label of the exceptional edges of the call
@@ -774,6 +780,77 @@ public class CFGConstruction {
    */
   private static void checkAddSuppressedThrowsIllegalArgumentException(
       ControlFlowGraph cfg, String methodName, String primaryLabel, boolean expectEdge) {
+    for (ExceptionBlock block : addSuppressedBlocksReachedBy(cfg, methodName, primaryLabel)) {
+      boolean hasEdge = illegalArgumentExceptionSuccessors(block) != null;
+      if (hasEdge != expectEdge) {
+        throw new Error(
+            "Expected the addSuppressed() call that "
+                + primaryLabel
+                + " reaches "
+                + (expectEdge ? "to have" : "not to have")
+                + " an IllegalArgumentException edge");
+      }
+    }
+  }
+
+  /**
+   * Throws an Error unless the {@code IllegalArgumentException} edge of every {@link
+   * AddSuppressedMarkerNode} that the primary exception reaches leads only to the catch block for
+   * {@code IllegalArgumentException}. The primary exception is as for {@link
+   * #checkAddSuppressedThrowsIllegalArgumentException}.
+   *
+   * @param cfg a control flow graph that contains exactly one call of the method
+   * @param methodName the simple name of the method whose call throws the primary exception
+   * @param primaryLabel the label of the exceptional edges of the call
+   */
+  private static void checkAddSuppressedIllegalArgumentExceptionIsCaught(
+      ControlFlowGraph cfg, String methodName, String primaryLabel) {
+    for (ExceptionBlock block : addSuppressedBlocksReachedBy(cfg, methodName, primaryLabel)) {
+      Set<Block> successors = illegalArgumentExceptionSuccessors(block);
+      if (successors == null
+          || successors.size() != 1
+          || !"java.lang.IllegalArgumentException"
+              .equals(catchTypeName(successors.iterator().next()))) {
+        throw new Error(
+            "Expected the IllegalArgumentException edge of the addSuppressed() call that "
+                + primaryLabel
+                + " reaches to lead only to the catch block for IllegalArgumentException, found "
+                + successors);
+      }
+    }
+  }
+
+  /**
+   * Returns the successors of the {@code IllegalArgumentException} edge of the given block.
+   *
+   * @param block a block
+   * @return the successors of the {@code IllegalArgumentException} edge of {@code block}, or null
+   *     if it has no such edge
+   */
+  private static @Nullable Set<Block> illegalArgumentExceptionSuccessors(ExceptionBlock block) {
+    for (Map.Entry<TypeMirror, Set<Block>> entry : block.getExceptionalSuccessors().entrySet()) {
+      if (entry.getKey().toString().equals("java.lang.IllegalArgumentException")) {
+        return entry.getValue();
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns the blocks of the {@link AddSuppressedMarkerNode}s that the primary exception reaches.
+   * The primary exception is the one that the call of the method named {@code methodName} throws
+   * along its exceptional edges labeled {@code primaryLabel}, which lead to a copy of the synthetic
+   * finally block of a try-with-resources statement. Throws an Error if there is no such block, or
+   * if the normal successor of such a block does not reach the rethrow of the primary exception:
+   * the end of a finally-block copy that has an exceptional edge labeled {@code primaryLabel}.
+   *
+   * @param cfg a control flow graph that contains exactly one call of the method
+   * @param methodName the simple name of the method whose call throws the primary exception
+   * @param primaryLabel the label of the exceptional edges of the call
+   * @return the blocks of the {@code AddSuppressedMarkerNode}s that the primary exception reaches
+   */
+  private static List<ExceptionBlock> addSuppressedBlocksReachedBy(
+      ControlFlowGraph cfg, String methodName, String primaryLabel) {
     Set<Block> start = new HashSet<>();
     for (Map.Entry<TypeMirror, Set<Block>> entry :
         callBlock(cfg, methodName).getExceptionalSuccessors().entrySet()) {
@@ -805,21 +882,49 @@ public class CFGConstruction {
       throw new Error("Expected " + primaryLabel + " to reach an addSuppressed() call");
     }
     for (ExceptionBlock block : addSuppressedBlocks) {
-      boolean hasEdge = false;
-      for (TypeMirror thrownType : block.getExceptionalSuccessors().keySet()) {
-        if (thrownType.toString().equals("java.lang.IllegalArgumentException")) {
-          hasEdge = true;
-        }
-      }
-      if (hasEdge != expectEdge) {
+      // Start from the normal successor, so that the IllegalArgumentException edge does not count.
+      Block normalSuccessor = block.getSuccessor();
+      if (normalSuccessor == null || !reachesRethrowOf(normalSuccessor, primaryLabel)) {
         throw new Error(
-            "Expected the addSuppressed() call that "
+            "Expected the normal successor of the addSuppressed() call that "
                 + primaryLabel
-                + " reaches "
-                + (expectEdge ? "to have" : "not to have")
-                + " an IllegalArgumentException edge");
+                + " reaches to reach the rethrow of "
+                + primaryLabel);
       }
     }
+    return addSuppressedBlocks;
+  }
+
+  /**
+   * Returns true if a path of successor edges leads from {@code from} to the end of a finally-block
+   * copy that rethrows an exception labeled {@code label}.
+   *
+   * @param from a block
+   * @param label the label of an exceptional edge, such as "java.io.FileNotFoundException"
+   * @return true if a path from {@code from} reaches a rethrow of an exception labeled {@code
+   *     label}
+   */
+  private static boolean reachesRethrowOf(Block from, String label) {
+    Set<Block> visited = new HashSet<>();
+    Deque<Block> worklist = new ArrayDeque<>();
+    worklist.add(from);
+    while (!worklist.isEmpty()) {
+      Block block = worklist.pop();
+      if (!visited.add(block)) {
+        continue;
+      }
+      if (block instanceof ExceptionBlock exceptionBlock
+          && exceptionBlock.getNode() instanceof MarkerNode marker
+          && marker.getMessage().startsWith("end of finally block for ")) {
+        for (TypeMirror thrownType : exceptionBlock.getExceptionalSuccessors().keySet()) {
+          if (thrownType.toString().equals(label)) {
+            return true;
+          }
+        }
+      }
+      worklist.addAll(block.getSuccessors());
+    }
+    return false;
   }
 
   /**
