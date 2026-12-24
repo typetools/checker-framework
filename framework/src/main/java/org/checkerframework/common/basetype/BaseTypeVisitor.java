@@ -3559,12 +3559,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
     ExecutableElement functionalMethod = atypeFactory.getFunctionTypeFromTree(tree).getElement();
     List<ExecutableElement> methods = methodsThatRun(tree, functionalMethod);
-    TreePath body = atypeFactory.getPath(tree.getBody());
-    if (body == null) {
-      // The body is not in the compilation unit that is being processed, so it cannot be checked.
-      // This is the same conservative treatment that `visitMethod` gives a method body.
-      return;
-    }
+    // The path to the lambda's body.  It is computed only if some method has a `@SideEffectsOnly`
+    // annotation, because `getPath` can be expensive and most lambdas need no such check.
+    @Nullable TreePath body = null;
     // The annotations that have been checked, as `getSideEffectsOnlyExpressionMap` returns them.
     // A method that overrides another one in `methods` can inherit the same annotation.
     Set<Map<ExecutableElement, List<String>>> checked = new HashSet<>();
@@ -3578,6 +3575,15 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
           atypeFactory.getSideEffectsOnlyExpressionMap(method);
       if (seOnlyExpressionStrings != null && checked.add(seOnlyExpressionStrings)) {
+        if (body == null) {
+          body = atypeFactory.getPath(tree.getBody());
+          if (body == null) {
+            // The body is not in the compilation unit that is being processed, so it cannot be
+            // checked.  This is the same conservative treatment that `visitMethod` gives a method
+            // body.
+            return;
+          }
+        }
         checkLambdaSideEffectsOnly(tree, body, method, seOnlyExpressionStrings);
       }
     }
