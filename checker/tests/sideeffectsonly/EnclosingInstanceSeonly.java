@@ -239,6 +239,19 @@ public class EnclosingInstanceSeonly {
       shrinkArgument(this);
     }
 
+    // Likewise for a constructor that may modify its argument.  The exemption of the new `Editor`
+    // does not extend to the enclosing instance of its argument.
+    @SideEffectsOnly("this")
+    Nested(char c) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      new Editor(this);
+    }
+
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    Nested(float f) {
+      new Editor(this);
+    }
+
     class Innermost {
       @SideEffectsOnly("EnclosingInstanceSeonly.this")
       void shrink2() {
@@ -257,6 +270,31 @@ public class EnclosingInstanceSeonly {
   @SideEffectsOnly("#1")
   static void shrinkArgument(Nested n) {
     n.shrink();
+  }
+
+  static class Editor {
+    @SideEffectsOnly("#1")
+    Editor(Nested n) {
+      n.shrink();
+    }
+  }
+
+  // An effectively final formal parameter denotes the same object when the inner object is created
+  // and when it is used, so the enclosing instance of the new object is known at the call.
+  @SideEffectsOnly("#1")
+  static void removeLastOfNewItor(EnclosingInstanceSeonly owner) {
+    Itor itor = owner.new Itor();
+    itor.removeLast();
+  }
+
+  // `owner` might denote a different object at the call than at the creation.
+  @SideEffectsOnly("#1")
+  static void removeLastOfNewItorAfterReassignment(
+      EnclosingInstanceSeonly owner, EnclosingInstanceSeonly other) {
+    Itor itor = owner.new Itor();
+    owner = other;
+    // :: error: (purity.unknown.sideeffectsonly)
+    itor.removeLast();
   }
 
   // An index that is not a JavaExpression does not make the array element a new object.

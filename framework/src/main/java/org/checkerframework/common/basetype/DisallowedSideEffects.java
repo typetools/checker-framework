@@ -760,7 +760,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * instance must be checked separately. Likewise, a method whose annotation lists a formal
    * parameter may modify the enclosing instances of the object that the parameter denotes, so they
    * are checked if the corresponding argument is the object under construction, as in {@code
-   * edit(this)}.
+   * edit(this)} or {@code new Editor(this)}.
    *
    * <p>The callee's annotation might be declared in a supertype, such as a top-level interface,
    * whose {@code this} has no enclosing instance. The method that runs is that of the object under
@@ -771,9 +771,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>The callee's class might be a member, local, or anonymous class; a class that is declared in
    * a static context has no enclosing instance. The result is empty if the code being checked is
-   * not a constructor, if the callee is a constructor, if {@code atDeclaration} is neither the
-   * callee's own {@code this} nor a formal parameter, or if the receiver or the argument that it
-   * denotes is not the object under construction.
+   * not a constructor, if {@code atDeclaration} is neither the callee's own {@code this} nor a
+   * formal parameter, if {@code atDeclaration} is the callee's own {@code this} and the callee is a
+   * constructor, or if the receiver or the argument that it denotes is not the object under
+   * construction.
    *
    * @param atDeclaration an expression written at the declaration of the callee, normalized by
    *     {@link #normalizeCalleeSideEffectsOnlyExpression}
@@ -792,7 +793,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       List<JavaExpression> arguments,
       Tree node,
       ExecutableElement invokedElem) {
-    if (thisCoversEnclosingInstances || invokedElem.getKind() == ElementKind.CONSTRUCTOR) {
+    if (thisCoversEnclosingInstances) {
       return Collections.emptyList();
     }
     // The object at the call site that `atDeclaration` denotes in its entirety, and the declared
@@ -802,6 +803,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     boolean isReceiver;
     if (atDeclaration instanceof ThisReference calleeThis
         && !isPossiblyEnclosingInstance(calleeThis.getType(), calleeThisType)) {
+      if (invokedElem.getKind() == ElementKind.CONSTRUCTOR) {
+        // The callee's own `this` is the object that the callee constructs.  At a `this(...)` or
+        // `super(...)` call, that is the object under construction, whose enclosing instances are
+        // handled by `atCallSite`; at a `new` expression, it is a new object.
+        return Collections.emptyList();
+      }
       denoted = receiver;
       declaredType = calleeThisType;
       isReceiver = true;
@@ -1710,17 +1717,26 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         result.addAll(enclosing);
         continue;
       }
+      // `atDeclaration` does not mention the object under construction.
+      JavaExpression calleeThis = new ThisReference(calleeThisType);
+      List<JavaExpression> arguments =
+          argumentsFromTrees(constructorElt, node, node.getArguments());
       JavaExpression atCallSite =
           replaceThisAndParameters(
-              atDeclaration,
-              calleeThisType,
-              // `atDeclaration` does not mention the object under construction.
-              new ThisReference(calleeThisType),
-              enclosingInstance,
-              argumentsFromTrees(constructorElt, node, node.getArguments()));
+              atDeclaration, calleeThisType, calleeThis, enclosingInstance, arguments);
       result.add(atCallSite);
+      // The exemption of the new object does not extend to the enclosing instances of an argument,
+      // as in `new Editor(this)` in a constructor, where `Editor`'s constructor may modify its
+      // argument.
       List<JavaExpression> enclosing =
-          enclosingInstancesOfFreshValue(null, atCallSite, node, constructorElt);
+          enclosingInstancesAtObjectUnderConstruction(
+              atDeclaration, calleeThisType, calleeThis, arguments, node, constructorElt);
+      if (enclosing == null) {
+        // The error has been reported.
+        return Collections.emptyList();
+      }
+      result.addAll(enclosing);
+      enclosing = enclosingInstancesOfFreshValue(null, atCallSite, node, constructorElt);
       if (enclosing == null) {
         // The error has been reported.
         return Collections.emptyList();
@@ -1859,8 +1875,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     List<JavaExpression> result = new ArrayList<>(1);
     for (NewClassTree creation :
         freshLocalCreations.getOrDefault(localVariable.getElement(), Collections.emptyList())) {
-      // An enclosing instance that is written in terms of something other than `this`, such as a
-      // local variable, might denote a different object at the call than at the creation.
+      // An enclosing instance that is written in terms of something other than `this` or an
+      // effectively final local variable, such as a field or a reassigned local variable, might
+      // denote a different object at the call than at the creation.
       List<JavaExpression> enclosing =
           enclosingInstancesOfCreatedObject(creation, true, node, invokedElem);
       if (enclosing == null) {
@@ -1882,8 +1899,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * of {@code Sub} chooses it.
    *
    * @param creation a {@code new} expression
-   * @param onlyThis true if each enclosing instance must be written as {@code this} or a qualified
-   *     {@code this}, such as {@code Outer.this}
+   * @param onlyThis true if each enclosing instance must be written as an expression that
+   *     {@linkplain #denotesSameObjectThroughout denotes the same object throughout} the code being
+   *     checked, such as {@code Outer.this} or an effectively final local variable
    * @param node the call site; used for diagnostics
    * @param invokedElem the invoked method or constructor; used for diagnostics
    * @return the enclosing instances of the object that {@code creation} creates, or null
@@ -1918,7 +1936,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           enclosingInstanceAtCreation(enclosing, creation, createdType);
       JavaExpression atCallSite =
           enclosingInstance == null ? null : enclosingInstance.apply(enclosing);
-      if (atCallSite == null || (onlyThis && !(atCallSite instanceof ThisReference))) {
+      if (atCallSite == null || (onlyThis && !denotesSameObjectThroughout(atCallSite))) {
         checker.reportErrorOnce(
             node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
         return null;
@@ -1926,6 +1944,21 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       result.add(atCallSite);
     }
     return result;
+  }
+
+  /**
+   * Returns true if the given expression denotes the same object everywhere in the code being
+   * checked: {@code this}, a qualified {@code this} such as {@code Outer.this}, or an effectively
+   * final local variable or formal parameter, as {@code owner} is in {@code Inner i = owner.new
+   * Inner(); i.bump();}.
+   *
+   * @param expr an expression
+   * @return true if {@code expr} denotes the same object everywhere in the code being checked
+   */
+  private static boolean denotesSameObjectThroughout(JavaExpression expr) {
+    return expr instanceof ThisReference
+        || (expr instanceof LocalVariable localVariable
+            && ElementUtils.isEffectivelyFinal(localVariable.getElement()));
   }
 
   /**
