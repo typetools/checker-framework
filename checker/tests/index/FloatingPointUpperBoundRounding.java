@@ -261,6 +261,25 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  static class FloatBox {
+    float v;
+  }
+
+  // `p` and `q` might be the same object, so the assignment to `p.v` might change `q.v`.  Rounding
+  // might make the assigned value greater than `n`, so the bound of `n` does not hold for `q.v`.
+  // If `a.length` is 67108871, `n` is 67108870, and `i` is 67108871, then `q.v` becomes
+  // 67108872.0f, and the comparison is true, but `i` is not less than `a.length`.
+  void roundedFloatThroughAlias(int[] a, @LTLengthOf("#1") int n, FloatBox p, FloatBox q, int i) {
+    if (q.v < a.length - 1) {
+      p.v = n;
+      double d;
+      if (q.v > (d = i)) {
+        // :: error: (assignment)
+        @LTLengthOf("a") double bad = d;
+      }
+    }
+  }
+
   // Widening `f` to `double` keeps the value that rounding gave it.
   void greaterThanRoundedFloatInDouble(int[] a, @LTLengthOf("#1") int n, int i) {
     float f;
