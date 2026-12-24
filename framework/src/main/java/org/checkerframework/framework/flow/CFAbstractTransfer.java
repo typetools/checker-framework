@@ -2828,8 +2828,27 @@ public abstract class CFAbstractTransfer<
      */
     private final List<JavaExpression> sideEffectsOnlyWrites = new ArrayList<>();
 
+    /**
+     * If non-null, every value that is written to an element in {@link #arrayElements} has this
+     * type. Null if the types of the written values are not known.
+     */
+    private final @Nullable TypeMirror arrayElementValueType;
+
     /** Creates an empty set of locations. */
-    WrittenLocations() {}
+    WrittenLocations() {
+      this(null);
+    }
+
+    /**
+     * Creates an empty set of locations.
+     *
+     * @param arrayElementValueType if non-null, the type of every value that is written to an array
+     *     element that is added to this set. Then this set does not include an element of an array
+     *     that cannot hold a non-null value of the type.
+     */
+    WrittenLocations(@Nullable TypeMirror arrayElementValueType) {
+      this.arrayElementValueType = arrayElementValueType;
+    }
 
     /**
      * Returns true if these writes might modify the object that {@code operand} denotes, as a call
@@ -3890,7 +3909,9 @@ public abstract class CFAbstractTransfer<
         return true;
       }
       for (ArrayAccess arrayElement : arrayElements) {
-        if (mayBeSameElement(arrayElement, aa)) {
+        if (mayBeSameElement(arrayElement, aa)
+            && (arrayElementValueType == null
+                || mayHoldValueOfType(aa.getType(), arrayElementValueType))) {
           return true;
         }
       }
@@ -3902,6 +3923,23 @@ public abstract class CFAbstractTransfer<
         }
       }
       return false;
+    }
+
+    /**
+     * Returns true if an element of type {@code elementType} might hold a non-null value of type
+     * {@code valueType}. For example, an element of an {@code Object[][]}, whose type is {@code
+     * Object[]}, cannot hold a {@code String}. If an {@code Object[]} is the same array as an
+     * {@code Object[][]}, then storing a {@code String} into it throws {@code ArrayStoreException}.
+     *
+     * @param elementType the type of an array element
+     * @param valueType the type of a value that is stored into an array element
+     * @return true if the element might hold a non-null value of type {@code valueType}
+     */
+    private boolean mayHoldValueOfType(TypeMirror elementType, TypeMirror valueType) {
+      return elementType.getKind().isPrimitive()
+          || valueType.getKind().isPrimitive()
+          || TypesUtils.canAlias(elementType, valueType, analysis.getTypes())
+          || mayHaveCommonSubtype(elementType, valueType);
     }
 
     /**
@@ -3951,20 +3989,21 @@ public abstract class CFAbstractTransfer<
 
     V rhsValue = in.getValueOfSubNode(rhs);
 
-    if (shouldPerformWholeProgramInference(n.getTree(), lhs.getTree())) {
+    Tree lhsTree = lhs.getTree();
+    if (lhsTree != null && shouldPerformWholeProgramInference(n.getTree(), lhsTree)) {
+      WholeProgramInference wpi = analysis.atypeFactory.getWholeProgramInference();
+      assert wpi != null
+          : "@AssumeAssertion(nullness): shouldPerformWholeProgramInference returned true";
       // Fields defined in interfaces are LocalVariableNodes with ElementKind of FIELD.
       if (lhs instanceof FieldAccessNode
           || (lhs instanceof LocalVariableNode lhsLvn
               && lhsLvn.getElement().getKind() == ElementKind.FIELD)) {
         // Updates inferred field type
-        analysis.atypeFactory.getWholeProgramInference().updateFromFieldAssignment(lhs, rhs);
+        wpi.updateFromFieldAssignment(lhs, rhs);
       } else if (lhs instanceof LocalVariableNode lhsLvn2
           && lhsLvn2.getElement().getKind() == ElementKind.PARAMETER) {
         // lhs is a formal parameter of some method
         VariableElement param = lhsLvn2.getElement();
-        WholeProgramInference wpi = analysis.atypeFactory.getWholeProgramInference();
-        assert wpi != null
-            : "@AssumeAssertion(nullness): shouldPerformWholeProgramInference returned true";
         wpi.updateFromFormalParameterAssignment(lhsLvn2, rhs, param);
       }
     }
@@ -3996,25 +4035,26 @@ public abstract class CFAbstractTransfer<
     if (shouldPerformWholeProgramInference(n.getTree())) {
       // Retrieves class containing the method
       ClassTree classTree = analysis.getEnclosingClass(n.getTree());
-      // classTree is null e.g. if this is a return statement in a lambda.
-      if (classTree == null) {
+      MethodTree enclosingMethodTree = analysis.getEnclosingMethod(n.getTree());
+      // They are null e.g. if this is a return statement in a lambda.
+      if (classTree == null || enclosingMethodTree == null) {
         return result;
       }
       ClassSymbol classSymbol = (ClassSymbol) TreeUtils.elementFromDeclaration(classTree);
+      assert classSymbol != null : "@AssumeAssertion(nullness): a class declaration has an element";
 
-      ExecutableElement methodElem =
-          TreeUtils.elementFromDeclaration(analysis.getEnclosingMethod(n.getTree()));
+      ExecutableElement methodElem = TreeUtils.elementFromDeclaration(enclosingMethodTree);
+      assert methodElem != null : "@AssumeAssertion(nullness): a method declaration has an element";
 
       Map<AnnotatedDeclaredType, ExecutableElement> overriddenMethods =
           AnnotatedTypes.overriddenMethods(
               analysis.atypeFactory.getElementUtils(), analysis.atypeFactory, methodElem);
 
       // Updates the inferred return type of the method
-      analysis
-          .atypeFactory
-          .getWholeProgramInference()
-          .updateFromReturn(
-              n, classSymbol, analysis.getEnclosingMethod(n.getTree()), overriddenMethods);
+      WholeProgramInference wpi = analysis.atypeFactory.getWholeProgramInference();
+      assert wpi != null
+          : "@AssumeAssertion(nullness): shouldPerformWholeProgramInference returned true";
+      wpi.updateFromReturn(n, classSymbol, enclosingMethodTree, overriddenMethods);
     }
 
     return result;
@@ -4270,6 +4310,14 @@ public abstract class CFAbstractTransfer<
    * assigned location. The write does not change the value of the target itself after the
    * assignment, which is the assigned value if the target still denotes the assigned location.
    *
+   * <p>The write to {@code m[0][0]} in {@code m[0][0] = v}, for an {@code Object[][] m}, might
+   * change {@code m[0]}, because {@code m[0]} might be {@code m}. But it does not if {@code v} is a
+   * {@code String}, which {@code m} cannot hold. If {@code v} is null, then the write might set
+   * {@code m[0]} to null, but then {@code m[0][0]} has no value, because evaluating it throws
+   * {@code NullPointerException}. So this method disregards such a write. The exception is a target
+   * that contains a method call, such as {@code a[f(b[0])]}, because evaluating {@code f(null)}
+   * might yield the index of a different element.
+   *
    * @param assignment an assignment
    * @return true if the write that {@code assignment} performs might change the location that its
    *     target denotes
@@ -4280,7 +4328,11 @@ public abstract class CFAbstractTransfer<
       return false;
     }
     JavaExpression lhsExpr = JavaExpression.fromNode(lhs);
-    WrittenLocations written = new WrittenLocations();
+    WrittenLocations written =
+        new WrittenLocations(
+            lhsExpr.containsOfClass(MethodCall.class)
+                ? null
+                : assignment.getExpression().getType());
     written.add(lhsExpr, lhs.getTree());
     return written.mayChange(withConstantIndex(lhsExpr, lhs.getTree()), true);
   }
