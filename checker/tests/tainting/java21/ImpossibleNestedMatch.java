@@ -10,6 +10,8 @@
 
 import java.util.ArrayList;
 import java.util.function.Supplier;
+import org.checkerframework.checker.tainting.qual.Tainted;
+import org.checkerframework.checker.tainting.qual.Untainted;
 
 public class ImpossibleNestedMatch {
 
@@ -24,6 +26,28 @@ public class ImpossibleNestedMatch {
   // No ArrayList is an Inner.
   void unrelatedClass(Supplier<ArrayList<String>> s) {
     if (s instanceof Outer<?>(Inner(var x))) {}
+  }
+
+  record NonGenericInner(String value) {
+    public String value(@Untainted NonGenericInner this) {
+      return value;
+    }
+  }
+
+  // No ArrayList is a NonGenericInner, so its accessor is never invoked.
+  void unrelatedNonGenericClass(Supplier<@Tainted ArrayList<String>> s) {
+    if (s instanceof Outer<?>(NonGenericInner(var x))) {}
+  }
+
+  record GenericInner<U>(U value) {
+    public U value(@Untainted GenericInner<U> this) {
+      return value;
+    }
+  }
+
+  // No String is a GenericInner, so its accessor is never invoked.
+  void unrelatedNonParameterizedType(Supplier<@Tainted String> s) {
+    if (s instanceof Outer<?>(GenericInner(var x))) {}
   }
 
   record IntegerSupplier<E>(E e) implements Supplier<Integer> {
