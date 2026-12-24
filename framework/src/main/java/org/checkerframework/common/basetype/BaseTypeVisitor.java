@@ -5968,6 +5968,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @return true if the tree is a valid type
    */
   public boolean validateTypeOf(Tree tree) {
+    if (tree.getKind() == Tree.Kind.PARENTHESIZED) {
+      ExpressionTree withoutParens = TreeUtils.withoutParens((ExpressionTree) tree);
+      if (withoutParens.getKind() == Tree.Kind.TYPE_CAST
+          || withoutParens.getKind() == Tree.Kind.NEW_ARRAY) {
+        // Validate the expression itself, as the visitor method for it does, so that the result
+        // for it is reused and its errors are reported only once.  For example,
+        // commonAssignmentCheck validates the initializer `((@Tainted @Untainted String) o)`.
+        return validateTypeOf(withoutParens);
+      }
+    }
     AnnotatedTypeMirror type;
     // It's quite annoying that there is no TypeTree.
     switch (tree.getKind()) {
