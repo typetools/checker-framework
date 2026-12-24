@@ -1,0 +1,11 @@
+package tests.ajavarelativepath;
+
+public class AjavaRelativePath {
+  Object anon() {
+    return new Object() {
+      @org.checkerframework.framework.testchecker.util.Odd String anonToOdd(String s) {
+        return s;
+      }
+    };
+  }
+}
