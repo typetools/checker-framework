@@ -505,6 +505,9 @@ public abstract class CFAbstractAnalysis<
           && !block.getExceptionalSuccessors().isEmpty()) {
         exceptionBlock = block;
         clearedExceptionalStore = clearedInput.copy().getRegularStore();
+        // A method call that might change one alias of the switch selector expression makes the
+        // refinements of the other aliases stale, even if it throws an exception.
+        transferFunction.unrefineSwitchSelectorAliasesForException(node, clearedExceptionalStore);
       }
       result = super.callTransferFunction(node, clearedInput);
       if (exceptionBlock != null && clearedExceptionalStore != null) {

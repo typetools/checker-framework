@@ -729,4 +729,53 @@ public class SwitchGuardEmptiesSelector {
       case List<String> last -> {}
     }
   }
+
+  // The accessor `items()`, which a record pattern in the guard invokes, might empty the list that
+  // the binding variable `first` refers to.
+  void recordPatternInGuardUnrefinesBindingVariable(List<String> xs, Clearing r) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when r instanceof Clearing(var items) -> {
+        // :: error: (argument)
+        requireNonEmpty(first);
+      }
+      case List<String> last -> {}
+    }
+  }
+
+  // The selector expression is a conditional expression, so the value that the switch tests might
+  // be `xs`, which the guard empties.
+  void sideEffectsOnlyConditionalSelectorLastCase(List<String> xs, List<String> ys, boolean b) {
+    if (xs.isEmpty() || ys.isEmpty()) {
+      return;
+    }
+    switch (b ? xs : ys) {
+      case List<String> first when clearOnly(xs) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The guard of the outer switch contains an inner switch on `outer`, which is the same object as
+  // `xs`.  The guard of the inner switch empties `inner`, which is that object too.
+  void sideEffectsOnlyNestedSwitchLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> outer
+          when switch (outer) {
+            case List<String> inner when clearOnly(inner) -> false;
+            case List<String> other -> false;
+          } -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
 }

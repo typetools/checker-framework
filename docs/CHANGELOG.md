@@ -238,9 +238,14 @@ from the temporary variable's:  for example, every `int` is `@Interned`, but an
 `Integer` need not be.  So an override should not assume that the value has the
 qualifiers of the switch temporary variable.
 
+Its new signature is `refineCaseLabelBindingVariable(S store, JavaExpression
+bindingExpr, @Nullable V matchedValue)`.
+
 `CFAbstractTransfer.refineBindingVariable()` takes the qualifiers of the
 matched value as an `AnnotationMirrorSet`, instead of an `AnnotatedTypeMirror`;
-the caller supplies the qualifiers directly.  The overload that takes an
+the caller supplies the qualifiers directly.  Its new signature is
+`refineBindingVariable(S store, JavaExpression bindingExpr, AnnotationMirrorSet
+matchedAnnos)`.  The overload that takes an
 `AnnotatedTypeMirror` has been removed, so a subclass that overrides it must
 override the new signature instead, or the base transfer will not call it.
 
