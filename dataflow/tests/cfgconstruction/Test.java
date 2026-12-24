@@ -280,11 +280,25 @@ public class Test {
   interface CloseThrowsBothTypeVariables<E extends Exception, F extends Exception>
       extends CloseThrowsTypeVariable1<E>, CloseThrowsTypeVariable2<F> {}
 
-  // Neither of E and F is a subtype of the other, so the implicit close() call can throw no checked
-  // exception, even though both have the same bound.
+  // Neither of E and F is a subtype of the other, so javac permits the implicit close() call to
+  // throw no checked exception.  But a caller can pass the same type for E and F, and then close()
+  // can throw it, so the call has an edge for the erasure IOException to the catch block for
+  // Exception.  The unchecked exceptions go to the catch block for RuntimeException.
   public <E extends IOException, F extends IOException> void closeOfTwoTypeVariables(
       CloseThrowsBothTypeVariables<E, F> resource) {
-    try (CloseThrowsBothTypeVariables<E, F> r = resource) {}
+    try (CloseThrowsBothTypeVariables<E, F> r = resource) {
+    } catch (RuntimeException e) {
+    } catch (Exception e) {
+    }
+  }
+
+  // The same, but for the captured type variables of a wildcard-parameterized type, whose bound is
+  // Exception.
+  public void closeOfTwoCapturedTypeVariables(CloseThrowsBothTypeVariables<?, ?> resource) {
+    try (CloseThrowsBothTypeVariables<?, ?> r = resource) {
+    } catch (RuntimeException e) {
+    } catch (Exception e) {
+    }
   }
 
   // Both declarations of close() throw E.

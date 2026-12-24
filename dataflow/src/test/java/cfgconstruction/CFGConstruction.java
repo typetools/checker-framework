@@ -105,7 +105,6 @@ public class CFGConstruction {
             "closeInheritedFromTwoInterfaces",
             "closeOfAbstractClassAndInterface",
             "closeOfParameterizedType",
-            "closeOfTwoTypeVariables",
             "closeThrowingUncheckedException",
             "closeThrowingUncheckedTypeVariableWithIntersectionBound")) {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
@@ -149,6 +148,21 @@ public class CFGConstruction {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
       checkCloseThrowsCheckedExceptionTo(cfg, entry.getValue(), "java.io.IOException", methodName);
+    }
+    // In closeOfTwoTypeVariables and closeOfTwoCapturedTypeVariables, close() inherits
+    // `throws E` and `throws F`.  Neither type variable is a subtype of the other, so javac's
+    // merged close() throws no checked exception.  But both type variables can denote the same
+    // exception at run time, so close() has an edge for their common erasure, which leads to the
+    // catch block for Exception.
+    Map<String, String> expectedOverlapLabels =
+        Map.of(
+            "closeOfTwoTypeVariables", "java.io.IOException",
+            "closeOfTwoCapturedTypeVariables", "java.lang.Exception");
+    for (Map.Entry<String, String> entry : expectedOverlapLabels.entrySet()) {
+      String methodName = entry.getKey();
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      checkCloseThrowsCheckedExceptionTo(cfg, entry.getValue(), "java.lang.Exception", methodName);
     }
     // The type variable T, whose bound is the intersection type `Exception & Marker`, is checked.
     String checkedIntersectionMethodName = "closeThrowingCheckedTypeVariableWithIntersectionBound";

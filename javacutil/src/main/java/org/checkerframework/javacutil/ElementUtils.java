@@ -1111,7 +1111,13 @@ public final class ElementUtils {
    * replaced by those of that method if both are generic. The adaptation is asymmetric, so the
    * intersection depends on which method javac chooses. That method might differ from {@link
    * #resolveNoArgumentCall}'s result, which prefers a method that is not generic. Unlike javac,
-   * this method intersects only the checked exception types: the result covers every unchecked
+   * this method keeps an exception type that two unrelated thrown types might both denote at run
+   * time because one of them is a type variable (see {@link #overlapOfThrownTypeVariables}). For
+   * example, if the receiver's type is {@code R<?, ?>} and it inherits {@code void close() throws
+   * E} and {@code void close() throws F}, where both {@code E} and {@code F} are bounded by {@code
+   * Exception}, then the result contains {@code Exception}, though javac's merged method throws no
+   * checked exception. Also unlike javac, this method intersects only the checked exception types:
+   * the result covers every unchecked
    * exception type that some merged method declares. The result omits such a type if it is a
    * subtype of another type in the result. For example, if both merged methods declare {@code
    * throws Exception} and one also declares {@code IllegalStateException}, then the result is
@@ -1156,14 +1162,14 @@ public final class ElementUtils {
     // `method`.
     List<com.sun.tools.javac.util.List<Type>> allThrownTypes = new ArrayList<>(methods.size());
     allThrownTypes.add(thrownTypes);
-    // This loop mimics javac's Types.mergeAbstracts.  Like javac, it drops a thrown type that is
-    // not a subtype of some type in the other throws clause, even if the two types can denote the
-    // same exception class at run time.  For example, if the receiver's type is `R<?, ?>`, where
-    // `R<E extends Exception, F extends Exception>` inherits `void close() throws E` and
-    // `void close() throws F`, then the two captured type variables are unrelated, and the result
-    // contains no checked exception.  That is unsound, because an implementation of
-    // `R<IOException, IOException>` can throw `IOException`, but it agrees with javac, which
-    // permits such a call where no handler for `IOException` exists.
+    // This loop mimics javac's Types.mergeAbstracts, but it also keeps what two unrelated thrown
+    // types might both denote at run time if one of them is a type variable.  For example, if the
+    // receiver's type is `R<?, ?>`, where `R<E extends Exception, F extends Exception>` inherits
+    // `void close() throws E` and `void close() throws F`, then the two captured type variables
+    // are unrelated, and javac's merged method throws no checked exception.  javac therefore
+    // permits such a call where no handler for `IOException` exists.  But an implementation of
+    // `R<IOException, IOException>` can throw `IOException`, so the result contains `Exception`,
+    // which gives the call an edge to a `catch (Exception e)` block.
     for (MethodSymbol other : methods.subList(1, methods.size())) {
       Type otherType = javacTypes.memberType(site, other);
       com.sun.tools.javac.util.List<Type> otherThrownTypes = otherType.getThrownTypes();
@@ -1178,7 +1184,16 @@ public final class ElementUtils {
         otherThrownTypes = javacTypes.erasure(otherThrownTypes);
       }
       allThrownTypes.add(otherThrownTypes);
+      com.sun.tools.javac.util.List<Type> overlap =
+          overlapOfThrownTypeVariables(thrownTypes, otherThrownTypes, javacTypes);
       thrownTypes = intersectThrownTypes(thrownTypes, otherThrownTypes, javacTypes);
+      if (!overlap.isEmpty()) {
+        List<Type> withOverlap = new ArrayList<>(thrownTypes);
+        for (Type t : overlap) {
+          includeThrownType(t, withOverlap, javacTypes);
+        }
+        thrownTypes = com.sun.tools.javac.util.List.from(withOverlap);
+      }
     }
     if (allThrownTypes.size() == 1) {
       return new ArrayList<>(thrownTypes);
@@ -1223,6 +1238,48 @@ public final class ElementUtils {
     for (Type t : thrown2) {
       if (isSubtypeOfAny(t, thrown1, javacTypes)) {
         includeThrownType(t, result, javacTypes);
+      }
+    }
+    return com.sun.tools.javac.util.List.from(result);
+  }
+
+  /**
+   * Returns the exception types that two throws clauses might both permit at run time, but that
+   * {@link #intersectThrownTypes} omits because neither of two types is a subtype of the other.
+   * That can happen only if one of the two is a type variable, which might be instantiated to a
+   * type that is related to the other. For each such pair of types, if the erasure of one is a
+   * subtype of the erasure of the other, then the result contains the more specific erasure. For
+   * example, for {@code throws E} and {@code throws F}, where both {@code E} and {@code F} are
+   * bounded by {@code Exception}, the result is {@code [Exception]}. For {@code throws IOException}
+   * and {@code throws SQLException}, the result is empty.
+   *
+   * @param thrown1 the exception types of a throws clause
+   * @param thrown2 the exception types of another throws clause
+   * @param javacTypes the javac type utilities
+   * @return erased exception types that both {@code thrown1} and {@code thrown2} might permit at
+   *     run time, but that {@link #intersectThrownTypes} omits
+   */
+  private static com.sun.tools.javac.util.List<Type> overlapOfThrownTypeVariables(
+      com.sun.tools.javac.util.List<Type> thrown1,
+      com.sun.tools.javac.util.List<Type> thrown2,
+      com.sun.tools.javac.code.Types javacTypes) {
+    List<Type> result = new ArrayList<>();
+    for (Type t1 : thrown1) {
+      for (Type t2 : thrown2) {
+        if (t1.getKind() != TypeKind.TYPEVAR && t2.getKind() != TypeKind.TYPEVAR) {
+          continue;
+        }
+        if (javacTypes.isSubtype(t1, t2) || javacTypes.isSubtype(t2, t1)) {
+          // intersectThrownTypes keeps the more specific of the two.
+          continue;
+        }
+        Type erased1 = javacTypes.erasure(t1);
+        Type erased2 = javacTypes.erasure(t2);
+        if (javacTypes.isSubtype(erased1, erased2)) {
+          includeThrownType(erased1, result, javacTypes);
+        } else if (javacTypes.isSubtype(erased2, erased1)) {
+          includeThrownType(erased2, result, javacTypes);
+        }
       }
     }
     return com.sun.tools.javac.util.List.from(result);
