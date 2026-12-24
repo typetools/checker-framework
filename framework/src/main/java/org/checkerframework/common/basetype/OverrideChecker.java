@@ -1184,8 +1184,8 @@ public class OverrideChecker {
 
   /**
    * Returns true if the expression of one of the given contracts contains a {@link ThisReference}
-   * that might denote an enclosing instance, such as {@code Outer.this}, rather than the receiver of
-   * the method whose body the contracts are localized to.
+   * that might denote an enclosing instance, such as {@code Outer.this}, rather than the receiver
+   * of the method whose body the contracts are localized to.
    *
    * @param contracts localized contracts
    * @param thisClass the class of {@code this} in the method whose body the contracts are localized

@@ -315,7 +315,8 @@ public class KeyForAnnotatedTypeFactory
   }
 
   /**
-   * Returns {@code this} if {@code mapExpr} is {@code super}, and otherwise returns {@code mapExpr}.
+   * Returns {@code this} if {@code mapExpr} is {@code super}, and otherwise returns {@code
+   * mapExpr}.
    *
    * <p>{@code super} and {@code this} denote the same map, but the KeyFor hierarchy compares map
    * expressions as strings. So the two must be written the same way for a key for either one to be
