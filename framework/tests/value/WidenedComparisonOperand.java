@@ -386,4 +386,51 @@ public class WidenedComparisonOperand {
       @IntVal(42) float wrong = x;
     }
   }
+
+  // As for `floatVariableComparedToSmallRange`, with a range of nonpositive values.
+  void floatVariableComparedToNonpositiveRange(
+      @IntVal(16777217) int i, @IntRange(from = -10, to = 0) int k) {
+    float f = i;
+    if (f > k) {
+      // `f` is 16777216f, so this branch is reachable.
+      @DoubleVal(16777216) float ok = f;
+      // :: error: (assignment)
+      @DoubleVal(0) float wrong = f;
+    }
+  }
+
+  // The left operand is read before the right operand assigns to `i`, so the comparison does not
+  // refine `i` by the left operand's value.
+  void rightOperandAssignsToLeftOperand(@IntVal(16777217) int i) {
+    if (i <= ((i = 16777216) + 0f)) {
+      // Both sides are 16777216f, so this branch is reachable.
+      @IntVal(16777216) int same = i;
+      // :: error: (assignment)
+      @IntVal(42) int wrong = i;
+    }
+  }
+
+  void rightOperandAssignsToIntLeftOperand(@IntVal(3) int i) {
+    if (i == (i = 5)) {
+      // `3 == 5` is false, so this branch is unreachable.
+    } else {
+      @IntVal(5) int same = i;
+      // :: error: (assignment)
+      @IntVal(42) int wrong = i;
+    }
+  }
+
+  // Each `long` in the range converts to 0x1.0000000000001p62 as a `double`, but to 0x1p62 as a
+  // `float`.
+  void longRangeAssignedToFloat(
+      @IntRange(from = 0x4000000000000400L, to = 0x400000000000040aL) long n,
+      @IntVal(0x4000000000000400L) long m) {
+    @DoubleVal(0x1.0000000000001p62) double d = n;
+    @DoubleVal(0x1p62) float ok = n;
+    // :: error: (assignment)
+    @DoubleVal(0x1.0000000000001p62) float wrong = n;
+    @DoubleVal(0x1p62) float ok2 = m;
+    // :: error: (assignment)
+    @DoubleVal(0x1.0000000000001p62) float wrong2 = m;
+  }
 }

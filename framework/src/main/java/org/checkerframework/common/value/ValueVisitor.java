@@ -89,7 +89,55 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
       valueType.addAnnotation(getTypeFactory().createIntRangeAnnotation(Range.CHAR_EVERYTHING));
     }
 
+    valueType = roundIntegralToFloat(varType, valueType);
+
     return super.commonAssignmentCheck(varType, valueType, errorLocation, errorKey, extraArgs);
+  }
+
+  /**
+   * Returns the type of an integral value that is assigned to a {@code float}, with its annotation
+   * rounded to {@code float} as the assignment rounds the value. Returns {@code valueType} itself
+   * if {@code varType} is not {@code float} or {@code Float}, if {@code valueType} is not integral,
+   * or if rounding does not change the annotation.
+   *
+   * <p>The widening conversion of an integral value to {@code float} keeps the value's annotation,
+   * but it can round the value: if {@code n} is {@code @IntVal(0x4000000000000400L)}, which is
+   * 2<sup>62</sup> + 1024, then {@code (double) n} is {@code 0x1.0000000000001p62}, but {@code
+   * (float) n} is {@code 0x1p62}. The subtype test of {@code @IntVal} or {@code @IntRange} against
+   * {@code @DoubleVal} converts each integer to {@code double}, not to {@code float}, so it would
+   * accept {@code @DoubleVal(0x1.0000000000001p62) float f = n;}.
+   *
+   * @param varType the type of the variable
+   * @param valueType the type of the value that is assigned to the variable
+   * @return {@code valueType}, with its annotation rounded to {@code float} if the assignment
+   *     converts an integral value to {@code float}
+   */
+  private AnnotatedTypeMirror roundIntegralToFloat(
+      AnnotatedTypeMirror varType, AnnotatedTypeMirror valueType) {
+    TypeMirror varTypeMirror = varType.getUnderlyingType();
+    TypeMirror valueTypeMirror = valueType.getUnderlyingType();
+    TypeKind valueKind = TypeKindUtils.primitiveOrBoxedToTypeKind(valueTypeMirror);
+    if (TypeKindUtils.primitiveOrBoxedToTypeKind(varTypeMirror) != TypeKind.FLOAT
+        || valueKind == null
+        || !TypeKindUtils.isIntegral(valueKind)) {
+      return valueType;
+    }
+    ValueAnnotatedTypeFactory factory = getTypeFactory();
+    AnnotationMirror anno = valueType.getPrimaryAnnotationInHierarchy(factory.UNKNOWNVAL);
+    if (anno == null) {
+      return valueType;
+    }
+    // Convert a special range such as @IntRangeFromPositive using the type of the value, whose
+    // upper bound might be that of `long`.
+    AnnotationMirror standardAnno =
+        factory.convertSpecialIntRangeToStandardIntRange(anno, valueTypeMirror);
+    AnnotationMirror rounded = factory.roundToFloat(standardAnno, varTypeMirror);
+    if (AnnotationUtils.areSame(rounded, standardAnno)) {
+      return valueType;
+    }
+    AnnotatedTypeMirror result = valueType.shallowCopy();
+    result.replaceAnnotation(rounded);
+    return result;
   }
 
   /**
