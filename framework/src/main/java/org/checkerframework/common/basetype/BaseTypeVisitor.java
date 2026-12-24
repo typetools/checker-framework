@@ -65,6 +65,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.Vector;
+import java.util.function.Supplier;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.AnnotationValue;
@@ -99,7 +100,10 @@ import org.checkerframework.dataflow.expression.JavaExpressionConverter;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.ThisReference;
+import org.checkerframework.dataflow.expression.Unknown;
+import org.checkerframework.dataflow.expression.ViewpointAdaptJavaExpression;
 import org.checkerframework.dataflow.qual.Deterministic;
 import org.checkerframework.dataflow.qual.Impure;
 import org.checkerframework.dataflow.qual.Pure;
@@ -163,6 +167,7 @@ import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TreeUtils.MemberReferenceKind;
 import org.checkerframework.javacutil.TreeUtilsAfterJava17.CaseUtils;
 import org.checkerframework.javacutil.TreeUtilsAfterJava17.DeconstructionPatternUtils;
+import org.checkerframework.javacutil.TreeUtilsAfterJava17.PatternCaseLabelUtils;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.ArrayMap;
 import org.plumelib.util.ArraySet;
@@ -480,8 +485,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Calls {@link #checkRecordAccessorReceiver} for the accessor of each record component of the
-   * record pattern {@code recordPattern}, which invokes each accessor on the matched value.
+   * Calls {@link #checkRecordAccessorReceiver} and {@link #checkRecordAccessorPreconditions} for
+   * the accessor of each record component of the record pattern {@code recordPattern}, which
+   * invokes each accessor on the matched value.
    *
    * @param recordPattern a {@code DeconstructionPatternTree}
    */
@@ -496,6 +502,87 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         continue;
       }
       checkRecordAccessorReceiver(recordPattern, accessorType, receiverType);
+      checkRecordAccessorPreconditions(recordPattern, accessorType.getElement(), receiverType);
+    }
+  }
+
+  /**
+   * Checks that the preconditions of the accessor {@code accessor} hold immediately prior to the
+   * record pattern {@code recordPattern}, which invokes {@code accessor} on the matched value. This
+   * is the check that {@link #checkPreconditions} performs for an explicit invocation.
+   *
+   * <p>A precondition that refers to the receiver can be satisfied only if an expression denotes
+   * the matched value: see {@link #getRecordPatternMatchedExpression}.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   * @param accessor the accessor of a record component of {@code recordPattern}
+   * @param receiverType the type of the values that {@code recordPattern} matches
+   */
+  protected void checkRecordAccessorPreconditions(
+      Tree recordPattern, ExecutableElement accessor, AnnotatedTypeMirror receiverType) {
+    Set<Precondition> preconditions =
+        atypeFactory.getContractsFromMethod().getPreconditions(accessor);
+    if (preconditions.isEmpty()) {
+      return;
+    }
+    JavaExpression matched = getRecordPatternMatchedExpression(recordPattern);
+    JavaExpression receiver = matched != null ? matched : new Unknown(recordPattern);
+    StringToJavaExpression stringToJavaExpr =
+        stringExpr ->
+            ViewpointAdaptJavaExpression.viewpointAdapt(
+                StringToJavaExpression.atMethodDecl(stringExpr, accessor, checker),
+                receiver,
+                Collections.emptyList());
+    checkPreconditions(
+        recordPattern,
+        accessor.getSimpleName().toString(),
+        stringToJavaExpr,
+        () -> receiverType,
+        preconditions);
+  }
+
+  /**
+   * Returns the expression whose value is matched against the record pattern {@code recordPattern}:
+   * the left operand of an instanceof, the selector of a switch, or, if {@code recordPattern} is
+   * nested in another record pattern, an invocation of the accessor of the corresponding record
+   * component on the value matched against the enclosing record pattern. Returns null if no
+   * expression denotes that value: for example, if the accessor is not deterministic.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   * @return the expression whose value is matched against {@code recordPattern}, or null
+   */
+  protected @Nullable JavaExpression getRecordPatternMatchedExpression(Tree recordPattern) {
+    TreePath path = atypeFactory.getPath(recordPattern);
+    if (path == null) {
+      return null;
+    }
+    TreePath parentPath = path.getParentPath();
+    Tree parent = parentPath.getLeaf();
+    if (parent instanceof InstanceOfTree instanceofTree) {
+      return JavaExpression.fromTree(instanceofTree.getExpression());
+    } else if (PatternCaseLabelUtils.isPatternCaseLabelTree(parent)) {
+      return JavaExpression.fromTree(TreePathUtil.switchSelectorOfCaseLabel(parentPath));
+    } else if (TreeUtils.isDeconstructionPatternTree(parent)) {
+      int index = DeconstructionPatternUtils.getNestedPatterns(parent).indexOf(recordPattern);
+      if (index < 0) {
+        return null;
+      }
+      TypeElement record = TypesUtils.getTypeElement(TreeUtils.typeOf(parent));
+      if (record == null) {
+        return null;
+      }
+      ExecutableElement accessor = record.getRecordComponents().get(index).getAccessor();
+      if (!PurityUtils.isDeterministic(atypeFactory, accessor)) {
+        return null;
+      }
+      JavaExpression enclosingMatched = getRecordPatternMatchedExpression(parent);
+      if (enclosingMatched == null) {
+        return null;
+      }
+      return new MethodCall(
+          TreeUtils.typeOf(recordPattern), accessor, enclosingMatched, Collections.emptyList());
+    } else {
+      return null;
     }
   }
 
@@ -3161,8 +3248,33 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       return;
     }
 
-    StringToJavaExpression stringToJavaExpr =
-        stringExpr -> StringToJavaExpression.atMethodInvocation(stringExpr, tree, checker);
+    checkPreconditions(
+        tree,
+        tree.getMethodSelect().toString(),
+        stringExpr -> StringToJavaExpression.atMethodInvocation(stringExpr, tree, checker),
+        () -> atypeFactory.getReceiverType(tree),
+        preconditions);
+  }
+
+  /**
+   * Checks that all the given {@code preconditions} hold true immediately prior to {@code tree},
+   * which invokes a method.
+   *
+   * @param tree the tree that invokes the method; immediately prior to it, the preconditions must
+   *     hold true; errors are reported at it
+   * @param methodName the name of the invoked method, for error messages
+   * @param stringToJavaExpr converts a precondition expression, as written at the declaration of
+   *     the invoked method, to a {@code JavaExpression} at {@code tree}
+   * @param receiverType returns the type of the receiver of the invocation, or null if it is
+   *     unknown
+   * @param preconditions the preconditions to be checked
+   */
+  private void checkPreconditions(
+      Tree tree,
+      String methodName,
+      StringToJavaExpression stringToJavaExpr,
+      Supplier<@Nullable AnnotatedTypeMirror> receiverType,
+      Set<Precondition> preconditions) {
     for (Contract c : preconditions) {
       Precondition p = (Precondition) c;
       String expressionString = p.expressionString;
@@ -3170,7 +3282,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           c.viewpointAdaptDependentTypeAnnotation(atypeFactory, stringToJavaExpr, tree);
       JavaExpression exprJe;
       try {
-        exprJe = StringToJavaExpression.atMethodInvocation(expressionString, tree, checker);
+        exprJe = stringToJavaExpr.toJavaExpression(expressionString);
       } catch (JavaExpressionParseException e) {
         // report errors here
         checker.report(tree, new DiagMessage(e));
@@ -3192,7 +3304,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         // TODO: There are other expressions that can be converted to trees, "#1" for
         // example.
         if (expressionString.equals("this")) {
-          AnnotatedTypeMirror atype = atypeFactory.getReceiverType(tree);
+          AnnotatedTypeMirror atype = receiverType.get();
           if (atype != null) {
             AnnotationMirrorSet annos = atype.getAnnotations();
             inferredAnno = qualHierarchy.findAnnotationInSameHierarchy(annos, anno);
@@ -3221,7 +3333,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         checker.reportError(
             tree,
             "contracts.precondition",
-            tree.getMethodSelect().toString(),
+            methodName,
             contractExpressionAndType(expressionString, inferredAnno),
             contractExpressionAndType(expressionString, anno));
       }

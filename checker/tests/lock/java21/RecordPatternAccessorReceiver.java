@@ -9,6 +9,7 @@
 
 import org.checkerframework.checker.lock.qual.GuardSatisfied;
 import org.checkerframework.checker.lock.qual.GuardedBy;
+import org.checkerframework.checker.lock.qual.MayReleaseLocks;
 
 public class RecordPatternAccessorReceiver {
 
@@ -79,6 +80,26 @@ public class RecordPatternAccessorReceiver {
     synchronized (o) {
       // :: error: [lock.not.held]
       if (o instanceof Outer(GuardSatisfiedReceiver(int i))) {}
+    }
+  }
+
+  static final Object staticLock = new Object();
+
+  record ReleasingOuter(
+      @GuardedBy("RecordPatternAccessorReceiver.staticLock") GuardSatisfiedReceiver inner) {
+    @Override
+    @MayReleaseLocks
+    public @GuardedBy("RecordPatternAccessorReceiver.staticLock") GuardSatisfiedReceiver inner() {
+      return inner;
+    }
+  }
+
+  // The accessor `inner()` may release the lock before the nested record pattern invokes the
+  // accessor `i()`, so the lock is not known to be held.
+  void releasingAccessor(ReleasingOuter o) {
+    synchronized (staticLock) {
+      // :: error: [lock.not.held]
+      if (o instanceof ReleasingOuter(GuardSatisfiedReceiver(int i))) {}
     }
   }
 

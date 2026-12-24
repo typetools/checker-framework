@@ -8,7 +8,6 @@ import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
-import com.sun.source.tree.InstanceOfTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
@@ -29,6 +28,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
@@ -47,7 +47,6 @@ import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
-import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.flow.CFAbstractValue;
@@ -65,8 +64,6 @@ import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
-import org.checkerframework.javacutil.TreeUtilsAfterJava17.DeconstructionPatternUtils;
-import org.checkerframework.javacutil.TreeUtilsAfterJava17.PatternCaseLabelUtils;
 import org.checkerframework.javacutil.TypeSystemError;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
@@ -377,55 +374,10 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
     if (!skipReceiverSubtypeCheck(
         recordPattern,
         false,
-        getMatchedExpression(recordPattern),
+        getRecordPatternMatchedExpression(recordPattern),
         accessorReceiverType,
         receiverType)) {
       super.checkRecordAccessorReceiver(recordPattern, accessorType, receiverType);
-    }
-  }
-
-  /**
-   * Returns the expression whose value is matched against the record pattern {@code recordPattern}:
-   * the left operand of an instanceof, the selector of a switch, or, if {@code recordPattern} is
-   * nested in another record pattern, an invocation of the accessor of the corresponding record
-   * component on the value matched against the enclosing record pattern. Returns null if no
-   * expression denotes that value: for example, if the accessor is not deterministic.
-   *
-   * @param recordPattern a {@code DeconstructionPatternTree}
-   * @return the expression whose value is matched against {@code recordPattern}, or null
-   */
-  private @Nullable JavaExpression getMatchedExpression(Tree recordPattern) {
-    TreePath path = atypeFactory.getPath(recordPattern);
-    if (path == null) {
-      return null;
-    }
-    TreePath parentPath = path.getParentPath();
-    Tree parent = parentPath.getLeaf();
-    if (parent instanceof InstanceOfTree instanceofTree) {
-      return JavaExpression.fromTree(instanceofTree.getExpression());
-    } else if (PatternCaseLabelUtils.isPatternCaseLabelTree(parent)) {
-      return JavaExpression.fromTree(TreePathUtil.switchSelectorOfCaseLabel(parentPath));
-    } else if (TreeUtils.isDeconstructionPatternTree(parent)) {
-      int index = DeconstructionPatternUtils.getNestedPatterns(parent).indexOf(recordPattern);
-      if (index < 0) {
-        return null;
-      }
-      TypeElement record = TypesUtils.getTypeElement(TreeUtils.typeOf(parent));
-      if (record == null) {
-        return null;
-      }
-      ExecutableElement accessor = record.getRecordComponents().get(index).getAccessor();
-      if (!PurityUtils.isDeterministic(atypeFactory, accessor)) {
-        return null;
-      }
-      JavaExpression enclosingMatched = getMatchedExpression(parent);
-      if (enclosingMatched == null) {
-        return null;
-      }
-      return new MethodCall(
-          TreeUtils.typeOf(recordPattern), accessor, enclosingMatched, Collections.emptyList());
-    } else {
-      return null;
     }
   }
 
@@ -1311,7 +1263,13 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
     }
 
     boolean result = true;
-    LockStore store = atypeFactory.getStoreBefore(tree);
+    // The CFG contains no invocation of a record pattern's accessors, so the store before a record
+    // pattern does not account for an accessor that releases locks.  Conservatively assume that no
+    // lock is held if one of them may release locks.
+    LockStore store =
+        TreeUtils.isDeconstructionPatternTree(tree) && recordPatternAccessorsMayReleaseLocks(tree)
+            ? null
+            : atypeFactory.getStoreBefore(tree);
     for (LockExpression expression : expressions) {
       if (expression.error != null) {
         checker.reportError(tree, "expression.unparsable", expression.error.toString());
@@ -1334,7 +1292,34 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
     return result;
   }
 
-  private boolean isLockHeld(JavaExpression lockExpr, LockStore store) {
+  /**
+   * Returns true if an accessor of the record pattern {@code recordPattern}, or of a record pattern
+   * that encloses it, may release locks. Such an accessor may be invoked before the accessors of
+   * {@code recordPattern}, and the store does not reflect its effects.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   * @return true if an accessor of {@code recordPattern} or of an enclosing record pattern may
+   *     release locks
+   */
+  private boolean recordPatternAccessorsMayReleaseLocks(Tree recordPattern) {
+    TreePath path = atypeFactory.getPath(recordPattern);
+    while (path != null && TreeUtils.isDeconstructionPatternTree(path.getLeaf())) {
+      TypeElement record = TypesUtils.getTypeElement(TreeUtils.typeOf(path.getLeaf()));
+      if (record == null) {
+        return true;
+      }
+      for (RecordComponentElement component : record.getRecordComponents()) {
+        if (atypeFactory.methodSideEffectAnnotation(component.getAccessor(), false)
+            == SideEffectAnnotation.MAYRELEASELOCKS) {
+          return true;
+        }
+      }
+      path = path.getParentPath();
+    }
+    return false;
+  }
+
+  private boolean isLockHeld(JavaExpression lockExpr, @Nullable LockStore store) {
     // An Unknown expression denotes no particular value, so the store has no information about it.
     if (store == null || lockExpr instanceof Unknown) {
       return false;
