@@ -346,6 +346,29 @@ public class FloatingPointUpperBoundRounding {
     @LTLengthOf("a") double useE = e;
   }
 
+  // Casting `s` to `float` and `n` to `double` does not round them, so a comparison with either
+  // cast refines the other operand.  Casting `n` to `float` might round it up.
+  void compareWithExactCast(
+      int[] a, @LTLengthOf("#1") short s, @LTLengthOf("#1") int n, float f, double d, int i) {
+    if ((float) s > f) {
+      @LTLengthOf("a") float g = f;
+    }
+    if ((float) s >= f) {
+      @LTLengthOf("a") float g = f;
+    }
+    if ((double) n > d) {
+      @LTLengthOf("a") double e = d;
+    }
+    double copy;
+    if ((double) n >= (copy = i)) {
+      @LTLengthOf("a") double checked = copy;
+    }
+    if ((float) n >= f) {
+      // :: error: (assignment)
+      @LTLengthOf("a") float g = f;
+    }
+  }
+
   // `limit > i` does not imply `limit >= i + 1` if `limit` is fractional.  If `n` is 9, `limit` is
   // 9.5, `i` is 9, and `a.length` is 10, then `limit > i` is true, but `i + 1` is not less than
   // `a.length`.

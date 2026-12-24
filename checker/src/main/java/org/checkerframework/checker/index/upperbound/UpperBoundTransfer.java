@@ -1170,7 +1170,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * its value, because an assignment to a {@code float} location discards a bound that rounding
    * might invalidate (see {@link #processCommonAssignment}). For example, this method returns false
    * for a {@code float} parameter {@code limit} whose declared type is {@code @LTLengthOf("a")},
-   * but returns true for {@code (double) (f = n)}.
+   * but returns true for {@code (double) (f = n)}. Nor does the bound of an exact conversion to
+   * {@code float} (see {@link #isExactConversionToFloat}) describe a value from before rounding, as
+   * for {@code (float) s} for a {@code short} {@code s}.
    *
    * <p>Also returns true if {@code operand} is a conditional expression whose type is not {@code
    * float}, possibly converted or cast, an arm of which might have been rounded to a {@code float}
@@ -1188,7 +1190,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (!mightBeRoundedToFloat(operand)) {
       return boundOfValueMightPrecedeRounding(node);
     }
-    return !isUnroundedFloat(node);
+    return !isUnroundedFloat(node) && !isExactConversionToFloat(node);
   }
 
   /**
@@ -1446,11 +1448,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
   /**
    * Returns true if the value of {@code operand}, an operand of a comparison, is the result of a
-   * primitive conversion or cast that might round the value, possibly through assignments and exact
-   * widening conversions (see {@link #isExactWidening}), as for {@code (double) l} or {@code d = l}
-   * where {@code d} is a {@code double} and {@code l} is a {@code long}. Returns false for an exact
-   * widening of a value that is not itself converted, as for a {@code float} variable {@code f} in
-   * {@code limit == f}, where {@code limit} is a {@code double}.
+   * primitive conversion or cast that might round the value, possibly through assignments, exact
+   * widening conversions (see {@link #isExactWidening}), and casts that widen exactly (see {@link
+   * #isExactConversion}), as for {@code (double) l} or {@code d = l} where {@code d} is a {@code
+   * double} and {@code l} is a {@code long}. Returns false for an exact widening of a value that is
+   * not itself converted, as for a {@code float} variable {@code f} in {@code limit == f}, where
+   * {@code limit} is a {@code double}, or for {@code (double) n}, where {@code n} is an {@code int}.
    *
    * @param operand an operand of a comparison
    * @return true if the value of {@code operand} is the result of a conversion or cast that might
@@ -1463,6 +1466,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         node = assignment.getExpression();
       } else if (node instanceof WideningConversionNode widening && isExactWidening(widening)) {
         node = widening.getOperand();
+      } else if (node instanceof TypeCastNode cast
+          && isExactConversion(cast.getOperand(), cast.getType().getKind())) {
+        // The control flow graph represents an explicit cast, as in `(double) n` for an `int` `n`,
+        // as a `TypeCastNode` rather than as a `WideningConversionNode`.
+        node = cast.getOperand();
       } else {
         return node instanceof WideningConversionNode
             || node instanceof NarrowingConversionNode
@@ -1485,12 +1493,33 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *     holds for its value
    */
   private boolean isExactWidening(WideningConversionNode widening) {
-    Node operand = widening.getOperand();
-    TypeKind to = widening.getType().getKind();
-    return switch (operand.getType().getKind()) {
+    return isExactConversion(widening.getOperand(), widening.getType().getKind());
+  }
+
+  /**
+   * Returns true if converting {@code operand} to the primitive type {@code to} is a widening
+   * conversion that converts it exactly, and the bound of the operand holds for the operand's value
+   * (see {@link #isExactWidening}). Unlike a widening conversion, a cast might convert to a type
+   * that is not wider, as {@code (char) b} does for a {@code byte} {@code b}; this method returns
+   * false for such a conversion.
+   *
+   * @param operand the value that is converted
+   * @param to the kind of the type to which {@code operand} is converted
+   * @return true if converting {@code operand} to {@code to} widens it exactly, and the bound of the
+   *     operand holds for its value
+   */
+  private boolean isExactConversion(Node operand, TypeKind to) {
+    TypeKind from = operand.getType().getKind();
+    if (!TypeKindUtils.isNumericPrimitive(from)
+        || !TypeKindUtils.isNumericPrimitive(to)
+        || TypeKindUtils.getPrimitiveConversionKind(from, to)
+            != TypeKindUtils.PrimitiveConversionKind.WIDENING) {
+      return false;
+    }
+    return switch (from) {
       case BYTE, SHORT, CHAR -> true;
       case INT -> to == TypeKind.LONG || to == TypeKind.DOUBLE;
-      case FLOAT -> to == TypeKind.DOUBLE && isUnroundedFloat(operand);
+      case FLOAT -> isUnroundedFloat(operand);
       default -> false;
     };
   }
