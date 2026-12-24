@@ -5774,8 +5774,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * greatest lower bound of the two {@code extends} bounds; for each wildcard type argument with a
    * {@code super} bound, the least upper bound of the two {@code super} bounds, as computed by
    * {@link #lambdaParameterPartsLUB}, and the greatest lower bound of the two wildcards' upper
-   * qualifiers; and for each type argument that the type hierarchy treats as
-   * {@link org.checkerframework.framework.qual.Covariant}, the greatest lower bound of the two type
+   * qualifiers; and for each type argument that the type hierarchy treats as {@link
+   * org.checkerframework.framework.qual.Covariant}, the greatest lower bound of the two type
    * arguments. For example, the greatest lower bound of {@code View<? extends @Nullable String>}
    * and {@code View<? extends String>} is {@code View<? extends String>} in either order, and so is
    * the greatest lower bound of {@code View<?>} and {@code View<? extends String>} if the bound of
