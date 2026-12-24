@@ -402,10 +402,14 @@ public class NullnessTransfer
       // Do this only for a method without parameters, such as an unboxing method.  Java evaluates
       // a call's arguments before it checks that the receiver is non-null, so for a call with
       // arguments, as in `(a = x).m(a.hashCode())`, the arguments must not see the refinement.
+      // Refine a cast's operand only if it is stable, as for an assignment's target:  evaluating
+      // the operand might change what it denotes, as in `(Boolean) h.values[(h = other).ZERO]`.
       if (n.getMethod().getParameters().isEmpty()) {
         while (receiver instanceof TypeCastNode cast && isReferenceCast(cast)) {
           receiver = cast.getOperand();
-          makeNonNull(result, receiver);
+          if (isStableAssignmentTarget(receiver)) {
+            makeNonNull(result, receiver);
+          }
         }
         makeAssignmentTargetsNonNull(result, receiver);
       }
@@ -422,18 +426,30 @@ public class NullnessTransfer
    * method does not refine a right-hand side that is not an assignment, because the enclosing
    * assignments might change what it denotes, as in {@code (x = x.next).hashCode()}.
    *
+   * <p>After an enclosing assignment to a static field, this method refines only local variables.
+   * Such an assignment might initialize the field's class, whose initializer might write a field
+   * that a nested assignment wrote, as in {@code (Lazy.value = (Inner.value = other))}.
+   *
    * @param result the transfer result to update
    * @param node a node whose value is non-null
    */
   private void makeAssignmentTargetsNonNull(
       TransferResult<NullnessValue, NullnessStore> result, Node node) {
+    // True if an enclosing assignment writes a static field.
+    boolean afterStaticFieldAssignment = false;
     while (true) {
       if (node instanceof TypeCastNode cast && isReferenceCast(cast)) {
         node = cast.getOperand();
       } else if (node instanceof AssignmentNode assignment) {
         Node target = assignment.getTarget();
-        if (isStableAssignmentTarget(target)) {
+        JavaExpression targetJe = JavaExpression.fromNode(target);
+        if (afterStaticFieldAssignment
+            ? targetJe instanceof LocalVariable
+            : isStableAssignmentTarget(target)) {
           makeNonNull(result, target);
+        }
+        if (targetJe instanceof FieldAccess fieldAccess && fieldAccess.isStatic()) {
+          afterStaticFieldAssignment = true;
         }
         node = assignment.getExpression();
       } else {
