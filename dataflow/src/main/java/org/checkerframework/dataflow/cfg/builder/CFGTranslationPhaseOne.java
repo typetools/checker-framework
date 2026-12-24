@@ -2763,7 +2763,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      */
     private boolean hasUnconditionalPattern(CaseTree caseTree) {
       TypeMirror selectorExprType = TreeUtils.typeOf(selectorExprTree);
-      if (selectorExprType.getKind().isPrimitive() || TreeUtils.hasNullCaseLabel(switchTree)) {
+      if (selectorExprType.getKind().isPrimitive()) {
         return false;
       }
       for (Tree label : CaseUtils.getLabels(caseTree)) {
@@ -2771,7 +2771,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           TypeMirror patternType = TreeUtils.typeOf(bindingPattern.getVariable());
           if (!patternType.getKind().isPrimitive()
               && types.isSubtype(types.erasure(selectorExprType), types.erasure(patternType))) {
-            return true;
+            // Check for a `case null` label only here, because doing so scans every label of the
+            // switch.  At most one case of a switch has an unconditional pattern.
+            return !TreeUtils.hasNullCaseLabel(switchTree);
           }
         }
       }
