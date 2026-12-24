@@ -119,4 +119,80 @@ public class BoxedComparison {
       @IntVal(1) Integer one = field;
     }
   }
+
+  static Integer staticField;
+
+  static final int CONSTANT_ONE = 1;
+
+  static class Lazy {
+    static @IntVal(1) int one = 1;
+
+    static {
+      staticField = 2;
+    }
+  }
+
+  // Reading `Lazy.one` might initialize class `Lazy`, whose initializer writes `staticField`.
+  void staticFieldReadInRightOperand(Integer input, Integer i) {
+    staticField = input;
+    if (staticField == Lazy.one) {
+      // :: error: [assignment]
+      @IntVal(1) Integer one = staticField;
+    }
+    // Class initialization cannot write a local variable.
+    if (i == Lazy.one) {
+      @IntVal(1) Integer one = i;
+    }
+  }
+
+  // Reading a constant variable does not initialize its class.
+  void constantReadInRightOperand(Integer input) {
+    staticField = input;
+    if (staticField == CONSTANT_ONE) {
+      @IntVal(1) Integer one = staticField;
+    }
+  }
+
+  static class Holder {
+    Integer f;
+    Integer g;
+  }
+
+  // The assignment writes field `f` of the original value of `p`, so the comparison does not refine
+  // `p.f`, which is now field `f` of `q`.
+  void assignmentToFieldOfReassignedReceiver(Holder p, Holder q) {
+    q.f = 2;
+    if ((p.f = (p = q).g) == 1) {
+      // :: error: [assignment]
+      @IntVal(1) Integer one = p.f;
+    }
+  }
+
+  // A comparison of a nested assignment refines each local variable target and the right-hand side.
+  void nestedAssignmentOfLocals(Integer i, Integer j, Integer other) {
+    if ((i = (j = other)) == 1) {
+      @IntVal(1) Integer oneI = i;
+      @IntVal(1) Integer oneJ = j;
+      @IntVal(1) Integer oneOther = other;
+    }
+  }
+
+  // The assignment changes what the right-hand side `a[i]` denotes.
+  void assignmentWithRightHandSideThatContainsTarget(Integer i, Integer[] a) {
+    if ((i = a[i]) == 1) {
+      @IntVal(1) Integer one = i;
+      // :: error: [assignment]
+      @IntVal(1) Integer element = a[i];
+    }
+  }
+
+  // The assignment to `staticField` might initialize its class, whose initializer might write
+  // `this.field`.
+  void nestedAssignmentAfterStaticField(Integer other) {
+    if ((staticField = (this.field = other)) == 1) {
+      @IntVal(1) Integer one = staticField;
+      // :: error: [assignment]
+      @IntVal(1) Integer notOne = this.field;
+    }
+  }
 }

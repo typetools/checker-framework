@@ -5,6 +5,8 @@ import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.SwitchExpressionTree;
@@ -34,6 +36,7 @@ import org.checkerframework.dataflow.analysis.ConditionalTransferResult;
 import org.checkerframework.dataflow.analysis.RegularTransferResult;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
+import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.BitwiseAndNode;
 import org.checkerframework.dataflow.cfg.node.BitwiseComplementNode;
 import org.checkerframework.dataflow.cfg.node.BitwiseOrNode;
@@ -69,8 +72,12 @@ import org.checkerframework.dataflow.cfg.node.StringConversionNode;
 import org.checkerframework.dataflow.cfg.node.StringLiteralNode;
 import org.checkerframework.dataflow.cfg.node.UnsignedRightShiftNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
+import org.checkerframework.dataflow.expression.ClassName;
+import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.framework.flow.CFAbstractAnalysis;
@@ -1574,7 +1581,9 @@ public class ValueTransfer extends CFTransfer {
    * an {@code Integer i}, then this method also adds {@code anno} for the boxed value {@code i},
    * which has the same numeric value. The same holds if {@code node} is an integral widening of
    * such an unboxing call, as in {@code i == 1L}. It does not do so if the boxed value might be
-   * reassigned after it is unboxed and before the comparison, as in {@code i == (i = 2) - 1}.
+   * reassigned after it is unboxed and before the comparison, as in {@code i == (i = 2) - 1}. If
+   * the boxed value is an assignment, then this method adds {@code anno} only for the parts of it
+   * that {@link #splitBoxedAssignments} returns.
    *
    * @param store the store to side-effect
    * @param anno the new value for the node
@@ -1583,7 +1592,9 @@ public class ValueTransfer extends CFTransfer {
   private void addAnnotationToStore(CFStore store, AnnotationMirror anno, Node node) {
     Node boxed = getBoxedOperandOfUnboxing(node);
     if (boxed != null) {
-      addAnnotationToStore(store, anno, boxed);
+      for (Node boxedPart : splitBoxedAssignments(boxed)) {
+        addAnnotationToStore(store, anno, boxedPart);
+      }
     }
     // If node is assignment, iterate over lhs and rhs; otherwise, iterator contains just node.
     for (Node internal : splitAssignments(node)) {
@@ -1611,6 +1622,72 @@ public class ValueTransfer extends CFTransfer {
         refineAtLengthInvocation(miNode, store);
       }
     }
+  }
+
+  /**
+   * Returns the parts of {@code boxed}, a boxed value that an unboxing call unboxes, that have the
+   * value of {@code boxed} after it is evaluated. If {@code boxed} is not an assignment, that is
+   * {@code boxed} itself. If {@code boxed} is an assignment, as in {@code (i = (j = other)) == 1},
+   * then they are its targets and those of each assignment nested in its right-hand side, and the
+   * innermost right-hand side, but only the ones that still denote the same variable or value after
+   * the assignments:
+   *
+   * <ul>
+   *   <li>A local variable target is included.
+   *   <li>A target that is a field of {@code this} or {@code super}, or a static field, is included
+   *       unless an enclosing assignment writes a static field: that assignment might initialize
+   *       the field's class, whose initializer might write the nested target.
+   *   <li>Another target, such as {@code p.f} or {@code a[i]}, is not included: the right-hand side
+   *       of its assignment might change what it denotes, as in {@code p.f = (p = q).g}.
+   *   <li>The innermost right-hand side is included only if every target is a local variable that
+   *       it does not contain: otherwise, an assignment might change what it denotes, as in {@code
+   *       i = a[i]}.
+   * </ul>
+   *
+   * @param boxed the receiver of an unboxing call
+   * @return the parts of {@code boxed} that have its value
+   */
+  private static List<Node> splitBoxedAssignments(Node boxed) {
+    if (!(boxed instanceof AssignmentNode)) {
+      return Collections.singletonList(boxed);
+    }
+    List<Node> result = new ArrayList<>();
+    List<LocalVariable> localTargets = new ArrayList<>();
+    // True if every target is a local variable.
+    boolean allTargetsLocal = true;
+    // True if an enclosing assignment writes a static field.
+    boolean afterStaticFieldAssignment = false;
+    Node node = boxed;
+    while (node instanceof AssignmentNode assignment) {
+      Node target = assignment.getTarget();
+      JavaExpression targetJe = JavaExpression.fromNode(target);
+      if (targetJe instanceof LocalVariable local) {
+        result.add(target);
+        localTargets.add(local);
+      } else {
+        allTargetsLocal = false;
+        if (targetJe instanceof FieldAccess fieldAccess) {
+          JavaExpression fieldReceiver = fieldAccess.getReceiver();
+          if (!afterStaticFieldAssignment
+              && (fieldReceiver instanceof ThisReference
+                  || fieldReceiver instanceof SuperReference
+                  || fieldReceiver instanceof ClassName)) {
+            result.add(target);
+          }
+          if (fieldAccess.isStatic()) {
+            afterStaticFieldAssignment = true;
+          }
+        }
+      }
+      node = assignment.getExpression();
+    }
+    if (allTargetsLocal) {
+      JavaExpression rhsJe = JavaExpression.fromNode(node);
+      if (localTargets.stream().noneMatch(rhsJe::containsSyntacticEqualJavaExpression)) {
+        result.add(node);
+      }
+    }
+    return result;
   }
 
   /**
@@ -1650,12 +1727,13 @@ public class ValueTransfer extends CFTransfer {
    * <p>This method is conservative. It returns true if the receiver is within the left operand of
    * the comparison and the right operand might write the receiver: if the receiver is a local
    * variable, by an assignment, compound assignment, increment, or decrement of that variable;
-   * otherwise, by any assignment, compound assignment, increment, decrement, method invocation, or
-   * object creation. Likewise, if the receiver is a switch selector, which a case label compares to
-   * a constant, then it returns true if the guard of a case before {@link #caseBeingTested} (or of
-   * any case, if that is null) might write the receiver: the guard of an earlier case is evaluated
-   * after the selector and before the label is tested. It also returns true if it cannot find the
-   * receiver's tree path.
+   * otherwise, by any assignment, compound assignment, increment, decrement, method invocation,
+   * object creation, or read of a static field that is not a constant variable (which might
+   * initialize the field's class, whose initializer might write the receiver). Likewise, if the
+   * receiver is a switch selector, which a case label compares to a constant, then it returns true
+   * if the guard of a case before {@link #caseBeingTested} (or of any case, if that is null) might
+   * write the receiver: the guard of an earlier case is evaluated after the selector and before the
+   * label is tested. It also returns true if it cannot find the receiver's tree path.
    *
    * @param receiver the receiver of an unboxing call that is an operand of a comparison
    * @return true if {@code receiver} might be reassigned after it is evaluated and before the
@@ -1740,7 +1818,9 @@ public class ValueTransfer extends CFTransfer {
 
   /**
    * Determines whether a tree might write a given local variable, or, if no local variable is
-   * given, might write any variable, field, or array element.
+   * given, might write any variable, field, or array element. In the latter case, a read of a
+   * static field that is not a constant variable counts as a possible write, because it might
+   * initialize the field's class, whose initializer might write a field or array element.
    */
   private static class WriteScanner extends TreeScanner<Void, Void> {
 
@@ -1808,6 +1888,40 @@ public class ValueTransfer extends CFTransfer {
         mightWrite = true;
       }
       return super.visitNewClass(tree, p);
+    }
+
+    @Override
+    public Void visitIdentifier(IdentifierTree tree, Void p) {
+      recordStaticFieldRead(tree);
+      return super.visitIdentifier(tree, p);
+    }
+
+    @Override
+    public Void visitMemberSelect(MemberSelectTree tree, Void p) {
+      recordStaticFieldRead(tree);
+      return super.visitMemberSelect(tree, p);
+    }
+
+    /**
+     * Records a possible write if {@code tree} reads a static field that is not a constant
+     * variable. Such a read might initialize the field's class, whose initializer might write any
+     * field or array element, though not a local variable.
+     *
+     * @param tree an identifier or member select
+     */
+    private void recordStaticFieldRead(ExpressionTree tree) {
+      if (local != null) {
+        return;
+      }
+      Element element = TreeUtils.elementFromTree(tree);
+      if (element != null
+          && element.getKind().isField()
+          && ElementUtils.isStatic(element)
+          && !ElementUtils.isCompileTimeConstant(element)
+          // A class literal, such as `C.class`, does not initialize class `C`.
+          && !element.getSimpleName().contentEquals("class")) {
+        mightWrite = true;
+      }
     }
   }
 
