@@ -917,11 +917,12 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
   public JavaExpression visitTypeCast(TypeCastTree exprTree, Void unused) {
     JavaExpression operand = exprTree.getExpression().accept(this, null);
     if (operand instanceof ValueLiteral literal && literal.getValue() == null) {
-      JavaExpression castType = exprTree.getType().accept(this, null);
-      if (castType instanceof ClassName className
-          && !className.getType().getKind().isPrimitive()
-          && className.getType().getKind() != TypeKind.VOID) {
-        TypeMirror type = className.getType();
+      // The cast's type is looked up only as a type, not as a variable.
+      ClassName castType = typeTreeToClassName(exprTree.getType());
+      if (castType != null
+          && !castType.getType().getKind().isPrimitive()
+          && castType.getType().getKind() != TypeKind.VOID) {
+        TypeMirror type = castType.getType();
         // A cast's type has no type arguments, because this visitor does not parse a
         // parameterized type.  The bare name of a generic class denotes its raw type, but
         // resolving the name yields the declaration's type, such as `G<T>` for `class G<T>`.
@@ -933,6 +934,55 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
       }
     }
     return defaultAction(exprTree, unused);
+  }
+
+  /**
+   * Converts a tree that appears where Java expects a type, such as the type of a cast, to a {@link
+   * ClassName}. A name in such a position names a type even if a variable of the same name is in
+   * scope, so this method, unlike visiting the tree with this visitor, looks the name up only as a
+   * type. For example, {@code String} in {@code (String) null} names a type even in a class that
+   * has a field named {@code String}.
+   *
+   * @param typeTree a tree that appears where Java expects a type
+   * @return the {@code ClassName} for {@code typeTree}, or null if it does not name a type
+   * @throws JavaExpressionParseExceptionUnchecked if {@code typeTree} is a kind of type that this
+   *     visitor does not handle, such as a parameterized type
+   */
+  private @Nullable ClassName typeTreeToClassName(Tree typeTree) {
+    if (typeTree instanceof IdentifierTree idTree) {
+      String name = idTree.getName().toString();
+      if (localVarPath != null) {
+        setResolverField();
+        Element classElem = resolver.findClass(name, localVarPath);
+        // If no type is found, `classElem` is javac's error symbol.
+        if (ElementUtils.isTypeDeclaration(classElem)) {
+          return new ClassName(ElementUtils.getType(classElem));
+        }
+      }
+      return getIdentifierAsUnqualifiedClassName(name);
+    } else if (typeTree instanceof MemberSelectTree memberSelect) {
+      // A qualified name, such as `java.lang.String` or `Outer.Inner`.
+      setResolverField();
+      Tree scope = memberSelect.getExpression();
+      String name = memberSelect.getIdentifier().toString();
+      PackageSymbol packageSymbol = resolver.findPackage(scope.toString(), pathToCompilationUnit);
+      if (packageSymbol != null) {
+        ClassSymbol classSymbol =
+            resolver.findClassInPackage(name, packageSymbol, pathToCompilationUnit);
+        return classSymbol == null ? null : new ClassName(classSymbol.asType());
+      }
+      ClassName outer = typeTreeToClassName(scope);
+      return outer == null ? null : getIdentifierAsInnerClassName(outer.getType(), name);
+    } else if (typeTree instanceof ArrayTypeTree arrayTypeTree) {
+      ClassName elementType = typeTreeToClassName(arrayTypeTree.getType());
+      return elementType == null
+          ? null
+          : new ClassName(types.getArrayType(elementType.getType()));
+    } else {
+      // A primitive type, or a kind of type that this visitor does not handle.
+      JavaExpression result = typeTree.accept(this, null);
+      return result instanceof ClassName className ? className : null;
+    }
   }
 
   @Override
