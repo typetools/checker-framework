@@ -1122,8 +1122,8 @@ public class OverrideChecker {
    * <p>A boxing or unboxing conversion preserves the numeric value but not the meaning of every
    * expression that uses it. For example, {@code #1 == KEY}, where {@code KEY} is an {@code
    * Integer}, compares references if {@code #1} is an {@code Integer} but compares numbers if
-   * {@code #1} is an {@code int}. A translated expression records neither which comparison it
-   * makes nor which conversions it applies, so this method returns false for such a conversion.
+   * {@code #1} is an {@code int}. A translated expression records neither which comparison it makes
+   * nor which conversions it applies, so this method returns false for such a conversion.
    *
    * @param from the type of the interface method's parameter
    * @param to the type of the referenced method's parameter
