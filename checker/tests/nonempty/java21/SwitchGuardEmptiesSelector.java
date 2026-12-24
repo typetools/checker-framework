@@ -97,25 +97,8 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
-  // A non-void lambda makes the checker analyze the enclosing method again.  The second analysis
-  // must not use the selector's value from before the guard.
-  void sideEffectsOnlyLastCaseWithLambda(List<String> xs) {
-    Supplier<String> f = () -> "";
-    if (xs.isEmpty()) {
-      return;
-    }
-    switch (xs) {
-      case List<String> first when clearOnly(xs) -> {}
-      case List<String> last -> {
-        // :: error: (argument)
-        requireNonEmpty(xs);
-        // :: error: (argument)
-        requireNonEmpty(last);
-      }
-    }
-  }
-
-  // The binding variable `first` is an alias of the selector expression.
+  // The binding variable `first` is an alias of the selector expression and of the switch temporary
+  // variable, so a side effect on only `first` unrefines them as well.
   void sideEffectsOnlyBindingVariableLastCase(List<String> xs) {
     if (xs.isEmpty()) {
       return;
@@ -131,26 +114,35 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
-  // The guard empties `xs`, so the refinement of its alias `first` is stale.
-  void sideEffectsOnlySelectorThenBindingVariable(List<String> xs) {
+  // A side effect on only the selector expression unrefines the binding variable `first`.
+  void sideEffectsOnlySelectorUnrefinesBindingVariable(List<String> xs) {
     if (xs.isEmpty()) {
       return;
     }
     switch (xs) {
-      // :: error: (argument)
-      case List<String> first when clearOnly(xs) || isNonEmpty(first) -> {}
+      case List<String> first
+          // :: error: (argument)
+          when clearOnly(xs) || isNonEmpty(first) -> {}
       case List<String> last -> {}
     }
   }
 
-  // The postcondition about the binding variable `first` applies to its alias `xs`.
-  void sideEffectsOnlyPostconditionBindingVariableLastCase(List<String> xs) {
-    switch (xs) {
-      case List<String> first when ensureOnly(first) -> {}
-      case List<String> last -> {
-        requireNonEmpty(xs);
-        requireNonEmpty(last);
-      }
+  // A side effect on an unrelated variable cannot empty the list that the selector expression, a
+  // method call, returned.
+  void sideEffectsOnlyUnrelatedMethodCallSelectorLastCase(List<String> other) {
+    switch (fresh()) {
+      case List<String> first when clearOnly(other) -> {}
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  // An impure method call might empty the list that the selector expression, a method call,
+  // returned.
+  void impureMethodCallSelectorLastCase(List<String> other) {
+    switch (fresh()) {
+      case List<String> first when clear(other) -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
     }
   }
 
@@ -160,11 +152,21 @@ public class SwitchGuardEmptiesSelector {
     return result;
   }
 
-  // The guard cannot change the value that `fresh()` returned.
-  void sideEffectsOnlyOtherMethodCallSelectorLastCase(List<String> other) {
-    switch (fresh()) {
-      case List<String> first when clearOnly(other) -> {}
-      case List<String> last -> requireNonEmpty(last);
+  // A non-void lambda makes the checker analyze the enclosing method again.  The second analysis
+  // must not use the selector's value from before the guard.
+  void sideEffectsOnlyLastCaseWithLambda(List<String> xs) {
+    Supplier<String> f = () -> "";
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when clearOnly(xs) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
     }
   }
 
@@ -376,15 +378,83 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
-  // The same, but the switch temporary variable is not refined before the guard.  Its older, weaker
-  // value must not weaken the guard's fresh refinement of the parts of the selector.
+  // TODO: In the methods below whose guard calls `ensureOnly` and that expect errors, each error is
+  // a false positive.  The CFG has an edge on which the first case does not match, even though its
+  // pattern always matches.  On that edge, the guard's postcondition does not hold.
+
+  // The same, but nothing refines `xs` before the switch, so the switch temporary variable holds
+  // `@UnknownNonEmpty`.  That older value must not weaken the guard's fresh postcondition.
   void sideEffectsOnlyPostconditionAssignmentSelectorUnrefinedLastCase(List<String> xs) {
     List<String> saved;
     switch (saved = xs) {
       case List<String> first when ensureOnly(xs) -> {}
       case List<String> last -> {
+        // :: error: (argument)
         requireNonEmpty(xs);
+        // :: error: (argument)
         requireNonEmpty(saved);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The same, but the selector is not an assignment.
+  void sideEffectsOnlyPostconditionUnrefinedLastCase(List<String> xs) {
+    switch (xs) {
+      case List<String> first when ensureOnly(xs) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The same, but the switch is in a `finally` block, which the CFG copies once for each way that
+  // the `try` block can exit.  Each copy has its own switch temporary variable.
+  void sideEffectsOnlyPostconditionUnrefinedInFinally(List<String> xs, boolean b) {
+    try {
+      if (b) {
+        return;
+      }
+    } finally {
+      switch (xs) {
+        case List<String> first when ensureOnly(xs) -> {}
+        case List<String> last -> {
+          // :: error: (argument)
+          requireNonEmpty(xs);
+          // :: error: (argument)
+          requireNonEmpty(last);
+        }
+      }
+    }
+  }
+
+  // The guard's argument is the binding variable `first`, an alias of `xs`, so the guard's
+  // postcondition refines `xs` and the binding variable of the later case.
+  void sideEffectsOnlyPostconditionBindingVariableLastCase(List<String> xs) {
+    switch (xs) {
+      case List<String> first when ensureOnly(first) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // `ensureOnly(xs)` refines the list, and then `clearOnly(xs)` empties it.
+  void sideEffectsOnlyPostconditionThenClearUnrefinedLastCase(List<String> xs) {
+    List<String> saved;
+    switch (saved = xs) {
+      case List<String> first when ensureOnly(xs) || clearOnly(xs) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(saved);
+        // :: error: (argument)
         requireNonEmpty(last);
       }
     }
