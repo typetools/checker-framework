@@ -6,6 +6,7 @@
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.NoSuchElementException;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
@@ -191,11 +192,12 @@ public class EnclosingInstanceSeonly {
       other.shrink();
     }
 
-    // The enclosing instance of a new object is not itself new.
+    // The enclosing instance of a new object is not itself new.  The unqualified `new Nested()`
+    // passes `EnclosingInstanceSeonly.this` as the enclosing instance.
     @SideEffectsOnly("#1")
     void callOnNewObject(int[] a) {
       Nested fresh = new Nested();
-      // :: error: (purity.unknown.sideeffectsonly)
+      // :: error: (purity.incorrect.sideeffectsonly)
       fresh.shrink();
     }
 
@@ -297,6 +299,26 @@ public class EnclosingInstanceSeonly {
     itor.removeLast();
   }
 
+  // A callee that may modify the enclosing instance of its receiver, which is a new object,
+  // modifies the enclosing instance that the `new` expression passes.
+  @SideEffectsOnly("this")
+  void callEnclosingPermissionOnNewObject() {
+    new Nested().shrink();
+    Nested fresh = new Nested();
+    fresh.shrink();
+  }
+
+  @SideEffectsOnly("#1")
+  void callEnclosingPermissionOnNewObjectNotPermitted(int[] a) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    new Nested().shrink();
+  }
+
+  @SideEffectsOnly("#1")
+  static void callEnclosingPermissionOnNewQualifiedObject(EnclosingInstanceSeonly owner) {
+    owner.new Nested().shrink();
+  }
+
   // An index that is not a JavaExpression does not make the array element a new object.
   @SideEffectsOnly("#1")
   void callOnArrayElement(Nested[] a, long i) {
@@ -389,6 +411,58 @@ public class EnclosingInstanceSeonly {
     QualifiedSuper(EnclosingInstanceSeonly owner, EnclosingInstanceSeonly other) {
       // :: error: (purity.incorrect.sideeffectsonly)
       other.super("");
+    }
+  }
+
+  static class Host {
+    class Owner {
+      @SideEffectFree
+      Owner() {}
+
+      class Parent {
+        @SideEffectsOnly("this")
+        Parent() {}
+      }
+    }
+  }
+
+  // The `this` of `Parent()` is the object under construction, not the qualifier, which is a new
+  // `Owner`, nor the qualifier's enclosing instance `host`.
+  static class SuperWithNewQualifier extends Host.Owner.Parent {
+    @SideEffectsOnly("#2")
+    SuperWithNewQualifier(Host host, int[] a) {
+      (host.new Owner()).super();
+    }
+  }
+
+  class Mid {
+    class MidParent {
+      @SideEffectsOnly("EnclosingInstanceSeonly.this")
+      MidParent() {
+        size++;
+      }
+    }
+
+    // The unqualified `super()` passes `Mid.this` as the enclosing instance of the `MidParent`
+    // part of the new object, so the enclosing instance of that is `EnclosingInstanceSeonly.this`.
+    class MidChild extends MidParent {
+      @SideEffectsOnly("EnclosingInstanceSeonly.this")
+      MidChild() {
+        super();
+      }
+
+      @SideEffectsOnly("this")
+      MidChild(int i) {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        super();
+      }
+
+      // The enclosing instance of `other` might not be `EnclosingInstanceSeonly.this`.
+      @SideEffectsOnly("EnclosingInstanceSeonly.this")
+      MidChild(Mid other) {
+        // :: error: (purity.unknown.sideeffectsonly)
+        other.super();
+      }
     }
   }
 
@@ -510,6 +584,70 @@ public class EnclosingInstanceSeonly {
   @SideEffectsOnly("this")
   void loopOverNewBagPermitted() {
     for (Object o : new Bag()) {}
+  }
+
+  class EnclosingBag implements Iterable<Object> {
+    @SideEffectFree
+    EnclosingBag() {}
+
+    @Override
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    public Iterator<Object> iterator() {
+      size++;
+      return Collections.<Object>emptyList().iterator();
+    }
+  }
+
+  // The implicit call to `iterator()`, whose annotation names the enclosing instance, modifies the
+  // enclosing instance that the `new` expression passes.
+  @SideEffectsOnly("this")
+  void loopOverNewEnclosingBag() {
+    for (Object o : new EnclosingBag()) {}
+    EnclosingBag bag = new EnclosingBag();
+    for (Object o : bag) {}
+  }
+
+  @SideEffectsOnly("#1")
+  void loopOverNewEnclosingBagNotPermitted(int[] a) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : new EnclosingBag()) {}
+  }
+
+  class OwnIterable implements Iterable<Object> {
+    @SideEffectFree
+    OwnIterable() {}
+
+    @Override
+    @SideEffectFree
+    public OwnItor iterator() {
+      return new OwnItor();
+    }
+  }
+
+  class OwnItor implements Iterator<Object> {
+    @SideEffectFree
+    OwnItor() {}
+
+    @Override
+    @Pure
+    public boolean hasNext() {
+      return false;
+    }
+
+    @Override
+    @SideEffectsOnly("this")
+    public Object next() {
+      size++;
+      return elements[0];
+    }
+  }
+
+  // The iterator is an `OwnItor`, whose enclosing instance `next()` may modify.  Which object that
+  // is cannot be written here.
+  @SideEffectsOnly("#1")
+  static void loopOverOwnIterable(OwnIterable iterable) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : iterable) {}
   }
 
   class Grower {
