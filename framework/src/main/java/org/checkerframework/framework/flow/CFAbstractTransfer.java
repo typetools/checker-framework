@@ -42,6 +42,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
@@ -53,6 +54,7 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.UnionType;
 import javax.lang.model.type.WildcardType;
+import javax.lang.model.util.ElementFilter;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.PolyNull;
@@ -2128,9 +2130,10 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * A call to a method that is not static and that is the innermost receiver of a chain of accesses
-   * of non-static fields and of array elements, as {@code holder()} is in {@code
-   * holder().inner.item} and {@code s.array()} is in {@code s.array()[i]}.
+   * A call to a method that is the innermost receiver of a chain of accesses of non-static fields
+   * and of array elements, as {@code holder()} is in {@code holder().inner.item}, {@code s.array()}
+   * is in {@code s.array()[i]}, and the static {@code Services.holder()} is in {@code
+   * Services.holder().item}.
    *
    * @param call the expression for the method call
    * @param tree the tree for the method call
@@ -2145,9 +2148,9 @@ public abstract class CFAbstractTransfer<
 
   /**
    * Returns the call that is the innermost receiver of the given expression, if the expression is a
-   * chain of accesses of non-static fields and of array elements whose innermost receiver is a call
-   * to a method that is not static, as {@code holder().inner.item} and {@code s.array()[i]} are.
-   * Otherwise returns null.
+   * chain of accesses of non-static fields and of array elements whose innermost receiver is a
+   * method call, as {@code holder().inner.item}, {@code s.array()[i]}, and {@code
+   * Services.holder().item} (for a static method {@code holder}) are. Otherwise returns null.
    *
    * <p>The writes that such a call itself performs precede the reads of the fields and elements, so
    * the values that the reads yield, and that a comparison tests, reflect them. A later evaluation
@@ -2159,6 +2162,10 @@ public abstract class CFAbstractTransfer<
    * #receiverCallWritesMayChangeOperands}). For example, a call {@code holder()} that writes only an
    * unrelated counter does not change the value of {@code holder().item}. The field accesses and
    * array accesses perform no writes, but an index is evaluated after the call and might.
+   *
+   * <p>The call may be to a static method. Its receiver is then a class name, which no write
+   * changes. A caller that scans the whole call also scans its qualifier, such as {@code
+   * qualify()} in {@code qualify().holder().item}, which is conservative.
    *
    * @param expr an expression
    * @param tree the tree for {@code expr}
@@ -2190,7 +2197,6 @@ public abstract class CFAbstractTransfer<
     }
     if (isAccess
         && current instanceof MethodCall mc
-        && !ElementUtils.isStatic(mc.getElement())
         && currentTree instanceof ExpressionTree currentExpressionTree
         && TreeUtils.withoutParens(currentExpressionTree) instanceof MethodInvocationTree callTree
         // `current` might instead be an implicit conversion of `callTree`, such as a call to an
@@ -3834,10 +3840,15 @@ public abstract class CFAbstractTransfer<
      * CFAbstractTransfer#isImmutableWithSubtypes}). A call that side-effects such a value cannot
      * reach, and so cannot write, a location of any other object.
      *
+     * <p>Also returns true for a final class that is top-level or a static member, each of whose
+     * instance fields, including inherited ones, is of a primitive or an immutable final JDK type
+     * (see {@link #hasOnlyImmutableInstanceFields}), such as a final class {@code Token} whose only
+     * field is an {@code int}.
+     *
      * <p>Returns false for every other type, including an array of arrays such as {@code int[][]},
      * whose rows are other mutable objects, a non-final immutable JDK class such as {@code
-     * BigInteger}, and a user-defined class, even one whose fields are all primitives: an object of
-     * a subclass might have a field that refers to any object.
+     * BigInteger}, and a non-final user-defined class, even one whose fields are all primitives: an
+     * object of a subclass might have a field that refers to any object.
      *
      * @param type the type of an expression that a call side-effects
      * @return true if a value of {@code type} reaches no mutable object other than itself
@@ -3846,8 +3857,46 @@ public abstract class CFAbstractTransfer<
       if (type.getKind() == TypeKind.NULL || isImmutableWithSubtypes(type)) {
         return true;
       }
-      return type.getKind() == TypeKind.ARRAY
-          && isImmutableWithSubtypes(((ArrayType) type).getComponentType());
+      if (type.getKind() == TypeKind.ARRAY) {
+        return isImmutableWithSubtypes(((ArrayType) type).getComponentType());
+      }
+      return type.getKind() == TypeKind.DECLARED
+          && hasOnlyImmutableInstanceFields((TypeElement) ((DeclaredType) type).asElement());
+    }
+
+    /**
+     * Returns true if the given class is final, it and each of its superclasses is top-level or a
+     * static member, and each of its instance fields, including those that it inherits, is of a
+     * primitive or an immutable final JDK type (see {@link
+     * CFAbstractTransfer#isImmutableWithSubtypes}). An object of such a class refers to no mutable
+     * object through its fields. An inner, local, or anonymous class is excluded, because it might
+     * refer to an enclosing instance or to captured variables through fields that are not declared
+     * in source code.
+     *
+     * @param element a class or interface
+     * @return true if every object of {@code element} refers to no mutable object through its
+     *     fields
+     */
+    private boolean hasOnlyImmutableInstanceFields(TypeElement element) {
+      if (!element.getKind().isClass() || !element.getModifiers().contains(Modifier.FINAL)) {
+        return false;
+      }
+      for (TypeElement current = element;
+          current != null;
+          current = TypesUtils.getTypeElement(current.getSuperclass())) {
+        // A superclass, too, might be an inner class.
+        if (!(current.getNestingKind() == NestingKind.TOP_LEVEL
+            || (current.getNestingKind() == NestingKind.MEMBER
+                && current.getModifiers().contains(Modifier.STATIC)))) {
+          return false;
+        }
+        for (VariableElement field : ElementFilter.fieldsIn(current.getEnclosedElements())) {
+          if (!ElementUtils.isStatic(field) && !isImmutableWithSubtypes(field.asType())) {
+            return false;
+          }
+        }
+      }
+      return true;
     }
 
     /**
