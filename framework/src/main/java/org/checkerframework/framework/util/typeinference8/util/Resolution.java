@@ -909,8 +909,14 @@ public final class Resolution {
       } else {
         // If `lubProperType` ignores annotations, then the result keeps ignoring them even if
         // `lubAnnos` covers every hierarchy.  If it did not, inference would check it against the
-        // target type, and for `U local = m(u, null)` would reject `@Nullable U` even though
-        // `local` can hold null; see InferenceFactory#assignedToVariable.
+        // target type, and for `U local = pickNN(nn, null)`, where the lower bound of the
+        // inference variable comes from `@NonNull T a` and so ignores annotations, would reject
+        // `@Nullable U` even though `local` can hold null; see InferenceFactory#assignedToVariable.
+        // If `lubProperType` does not ignore annotations, as for `U local = pick(u, null)`, then
+        // inference does check `@Nullable U` against the target type and rejects it.  That is a
+        // false positive, which test InferTypeVariableWithNull documents.  Changing only the
+        // annotation of the lower bound would avoid it, but would yield inconsistent bounds; see
+        // the Javadoc of `lubWithQualifiers`.
         //
         // The lower bound might not have a primary annotation in every hierarchy, because it can
         // itself be a type variable, as for the capture of `? super U`.  So `lubWithQualifiers`
