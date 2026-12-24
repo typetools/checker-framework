@@ -1603,9 +1603,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     // the array that this evaluation created.  By contrast, `(new int[][] {row})[0][0]` denotes
     // `row[0]` at each evaluation.  Likewise, an index whose value might depend on the identity of
     // a fresh array, as in `a[pick(new int[1])]` for a pure method `pick`, might select a different
-    // element at each evaluation.
+    // element at each evaluation.  So might an array access that is not deterministic, as
+    // `makeRow()[0]` is if `makeRow()` might return a different row at each call.
     if (!arrayAccess.containsUnknown()
         && val != null
+        && arrayAccess.isDeterministic(analysis.getTypeFactory())
         && !mayDenoteDifferentArrays(arrayAccess.getArray())
         && !mayDependOnFreshArrayIdentity(arrayAccess.getIndex())) {
       // Only store information about final fields (where the receiver is
@@ -1672,8 +1674,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * deterministic. For example, the value of {@code pick(new int[1])}, for a pure method {@code
    * pick} that returns {@code System.identityHashCode(key) & 1}, might differ at each evaluation.
    * By contrast, the length of a fresh array, as in {@code (new int[0]).length}, does not depend on
-   * its identity. This method is conservative: it returns true for any other use of an array
-   * creation, such as {@code (new int[] {i})[0]}.
+   * its identity, nor on its initializers other than through their number, as in {@code (new
+   * Object[] {new Object[0]}).length}. This method is conservative: it returns true for any other
+   * use of an array creation, such as {@code (new int[] {i})[0]}.
    *
    * @param expr an expression, such as the index of an array access
    * @return true if the value of {@code expr} might depend on the identity of an array that it
@@ -1689,10 +1692,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
         if (fieldAccess.getReceiver() instanceof ArrayCreation arrayCreation
             && fieldAccess.getField().getSimpleName().contentEquals("length")) {
-          // The length of the fresh array does not depend on its identity, but its dimensions and
-          // initializers might.
+          // The length of the fresh array does not depend on its identity, but its dimensions
+          // might.  It does not depend on the values of its initializers, only on their number,
+          // so `(new Object[] {new Object[0]}).length` is always 1.
           scan(arrayCreation.getDimensions(), unused);
-          scan(arrayCreation.getInitializers(), unused);
           return null;
         }
         return super.visitFieldAccess(fieldAccess, unused);

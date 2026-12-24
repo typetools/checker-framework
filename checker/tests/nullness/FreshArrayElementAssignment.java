@@ -37,6 +37,21 @@ public class FreshArrayElementAssignment {
     matrix[(new int[0]).length][0].toString();
   }
 
+  // The length of a fresh array depends only on the number of its initializers, not on their
+  // identity, so the index is always 1.
+  void elementOfExistingArrayWithInitializedFreshArrayInIndex(@Nullable Object[] a) {
+    a[(new Object[] {new Object[0]}).length] = "";
+    a[(new Object[] {new Object[0]}).length].toString();
+  }
+
+  // A side-effect-free call that is not deterministic might return a different row at each call
+  // (see `freshRow` below).
+  void elementOfRowFromNondeterministicCall() {
+    freshRow()[0] = "";
+    // :: error: (dereference.of.nullable)
+    freshRow()[0].toString();
+  }
+
   // Might return a different value for each fresh array that it is passed.
   @Pure
   static int pick(int[] key) {

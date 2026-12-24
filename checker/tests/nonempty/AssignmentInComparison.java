@@ -228,6 +228,25 @@ class AssignmentInComparison {
     }
   }
 
+  // The call side-effects only a fresh array that holds no existing object, so it cannot modify the
+  // list that `a` denotes.
+  void sideEffectsOnlyFreshArray(@NonEmpty List<String> a) {
+    List<String> b;
+    if (a == (b = echo(new Object[0], a))) {
+      @NonEmpty List<String> m = b;
+    }
+  }
+
+  // The call side-effects a fresh array that holds the list that `a` denotes, so it might modify
+  // that list.
+  void sideEffectsOnlyFreshArrayHoldingOperand(@NonEmpty List<String> a) {
+    List<String> b;
+    if (a == (b = echo(new Object[] {a}, a))) {
+      // :: error: [assignment]
+      @NonEmpty List<String> m = b;
+    }
+  }
+
   static String note = "";
 
   @SideEffectsOnly("AssignmentInComparison.note")

@@ -905,6 +905,16 @@ public class Reassignment {
     return y;
   }
 
+  // The right operand reassigns `a`, so the equality does not give the new `a` the same length as
+  // `b`.  But the type of the old `a`, which was compared, shows that `b` has the same length as
+  // `c`.
+  void equalityReassignsOperandWithSameLen(int[] c, int[] b, int[] replacement) {
+    int[] a = new int[c.length];
+    if (a.length == (b = pickSecond(0, a = replacement)).length) {
+      int @SameLen("c") [] x = b;
+    }
+  }
+
   // An operand of an equality test reassigns `n`, which the array creation `new int[n]` names.  But
   // an array creation never appears in a SameLen type, so the equality still gives `b` the same
   // length as `a`.

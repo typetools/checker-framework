@@ -2877,6 +2877,11 @@ public abstract class CFAbstractTransfer<
      * might write the static fields of the class and every object reached through them, so this
      * method returns true if {@code operand} might be a mutable object.
      *
+     * <p>This method also returns false if {@code seOnlyExpr} is a fresh array that holds no
+     * existing object (see {@link #reachesNoExistingObject}), as {@code new Object[0]} is. The call
+     * creates the array after {@code operand} was evaluated, so the array is not the object that
+     * {@code operand} denotes, and it reaches no object that existed before the call.
+     *
      * @param seOnlyExpr an expression that a call might side-effect
      * @param operand an expression whose value is an object
      * @return true if a call that side-effects {@code seOnlyExpr} might modify the object that
@@ -2893,6 +2898,11 @@ public abstract class CFAbstractTransfer<
         // as an argument for a formal parameter that the annotation lists is not among the
         // side-effected expressions (see `CFAbstractAnalysis.getSideEffectsOnlyExpressions`).
         return mayBeMutable(operand.getType());
+      } else if (seOnlyExpr instanceof ArrayCreation arrayCreation
+          && reachesNoExistingObject(arrayCreation)) {
+        // The call creates the fresh array after `operand` was evaluated, so the array is not the
+        // object that `operand` denotes, and it reaches no object that existed before the call.
+        return false;
       } else if (mayBeMutable(seOnlyType)
           && !TypesUtils.isUnboxable(seOnlyType, analysis.getTypes())) {
         return true;
