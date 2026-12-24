@@ -1630,7 +1630,7 @@ public final class ElementUtils {
       if (otherOwner.equals(owner) || (otherOwner.isInterface() && !owner.isInterface())) {
         continue;
       }
-      if (otherOwner.isSubClass(owner, javacTypes)
+      if (isSubClass(otherOwner, owner, javacTypes)
           && other.overrides(method, (Symbol.TypeSymbol) otherOwner, javacTypes, false)) {
         return true;
       }
@@ -1674,10 +1674,10 @@ public final class ElementUtils {
     boolean isInterface1 = owner1.isInterface();
     boolean isInterface2 = owner2.isInterface();
     if (isInterface1 == isInterface2) {
-      if (owner1.isSubClass(owner2, javacTypes)) {
+      if (isSubClass(owner1, owner2, javacTypes)) {
         return true;
       }
-      if (owner2.isSubClass(owner1, javacTypes)) {
+      if (isSubClass(owner2, owner1, javacTypes)) {
         return false;
       }
     } else {
@@ -1687,13 +1687,38 @@ public final class ElementUtils {
       MethodSymbol classMethod = isInterface1 ? m2 : m1;
       MethodSymbol interfaceMethod = isInterface1 ? m1 : m2;
       if (!isAbstract(classMethod)
-          || classMethod.owner.isSubClass(interfaceMethod.owner, javacTypes)) {
+          || isSubClass(classMethod.owner, interfaceMethod.owner, javacTypes)) {
         return !isInterface1;
       }
     }
     // Of two concrete methods, neither of which overrides the other, neither takes precedence;
     // the call is ambiguous.  Of two abstract methods, neither takes precedence.
     return isAbstract(m2) && !isAbstract(m1);
+  }
+
+  /**
+   * Returns true if {@code sub} is {@code sup} or a subclass or subinterface of it, as javac's
+   * {@code Symbol.isSubClass} does. Unlike {@code Symbol.isSubClass}, which visits a superinterface
+   * once for each path to it and so takes time exponential in the depth of a chain of interface
+   * diamonds when the result is false, this method searches the closure of {@code sub}, which lists
+   * each supertype once and which javac caches.
+   *
+   * @param sub a class or interface
+   * @param sup a class or interface
+   * @param javacTypes the javac type utilities
+   * @return true if {@code sub} is {@code sup} or a subtype of it
+   */
+  private static boolean isSubClass(
+      Symbol sub, Symbol sup, com.sun.tools.javac.code.Types javacTypes) {
+    if (sub == sup) {
+      return true;
+    }
+    for (Type supertype : javacTypes.closure(sub.type)) {
+      if (supertype.tsym == sup) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
