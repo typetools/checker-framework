@@ -212,7 +212,10 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    *
    * <p>This method returns false, after possibly side-effecting {@code javacType}, if {@code
    * javacType} has a part that this method does not handle: a wildcard whose lower bound is not a
-   * declared type without type arguments, a captured type variable, or any other part that differs
+   * declared type without type arguments, a wildcard whose lower bound with the copied qualifiers
+   * is not a subtype of the corresponding declared type in {@code projected} (because a supertype
+   * of the lower bound has other type arguments), a captured type variable, or any other part that
+   * differs
    * from the corresponding part of {@code projected} and is not a declared type, an array type, or
    * a wildcard.
    *
@@ -294,6 +297,9 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * extends @Nullable Object}. The lower bound of a type that is not a wildcard or a type variable
    * is the type itself. Every value whose qualifiers are those of the lower bound of {@code
    * projectedTypeArg} can be stored in a container whose type argument is {@code projectedTypeArg}.
+   * If the wildcard's lower bound, with those qualifiers, is not a subtype of the lower bound of
+   * {@code projectedTypeArg}, which happens if a supertype of the wildcard's lower bound has type
+   * arguments with other qualifiers, this method returns false.
    *
    * @param projectedTypeArg a type argument whose qualifiers to copy
    * @param javacTypeArg the type argument into which to copy the qualifiers; side-effected by this
@@ -350,6 +356,15 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
     }
     // A hierarchy in which `projectedLower` has no primary qualifier keeps the bottom qualifier.
     javacLower.replaceAnnotations(projectedLower.getPrimaryAnnotations());
+    // The primary qualifiers do not suffice if a supertype of the lower bound has type arguments
+    // whose qualifiers differ from those of `projectedLower`.  For example, if `projectedLower` is
+    // `List<@NonNull String>` and the lower bound is `NullableStrings`, declared as
+    // `NullableStrings extends ArrayList<@Nullable String>`, then a value of the lower bound cannot
+    // be stored in a container whose type argument is `projectedLower`.
+    if (projectedLower.getKind() == TypeKind.DECLARED
+        && !f.getTypeHierarchy().isSubtype(javacLower, projectedLower)) {
+      return false;
+    }
     return true;
   }
 

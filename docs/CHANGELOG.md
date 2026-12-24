@@ -202,8 +202,11 @@ New overridable methods `BaseTypeVisitor.checkInstanceofSafety()` and
 case label.  A subclass can override the new method
 `BaseTypeVisitor.typeTestMatchedType()` to exclude values that `instanceof` or a
 conditional type pattern never matches, such as null.  It applies to
-`instanceof`, to type patterns in case labels, and to conditional nested type
-patterns, but not to unconditional nested type patterns, which can match null.
+`instanceof` without a record pattern, to type patterns in case labels, and to
+conditional nested type patterns, but not to unconditional nested type patterns,
+which can match null, nor to record patterns.  A subclass can override the new
+method `AnnotatedTypeFactory.recordPatternMatchedType()` to exclude values that
+a record pattern, including one in an `instanceof`, never matches.
 
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.
