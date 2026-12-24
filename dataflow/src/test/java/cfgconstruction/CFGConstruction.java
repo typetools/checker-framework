@@ -798,12 +798,8 @@ public class CFGConstruction {
         addSuppressedBlocks.add(exceptionBlock);
         continue;
       }
+      // The successors of an exception block include its exceptional successors.
       worklist.addAll(block.getSuccessors());
-      if (block instanceof ExceptionBlock exceptionBlock) {
-        for (Set<Block> successors : exceptionBlock.getExceptionalSuccessors().values()) {
-          worklist.addAll(successors);
-        }
-      }
     }
     if (addSuppressedBlocks.isEmpty()) {
       throw new Error("Expected " + primaryLabel + " to reach an addSuppressed() call");

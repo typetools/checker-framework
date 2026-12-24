@@ -3339,9 +3339,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         alternatives.add(exceptionType);
       }
     }
+    // A sealed hierarchy can reach the same pair of types along many paths.
+    Map<List<TypeMirror>, Boolean> cache = new HashMap<>();
     for (TypeMirror exceptionType : alternatives) {
       for (TypeMirror thrownType : mayThrow) {
-        if (mayHaveCommonSubclass(exceptionType, thrownType)) {
+        if (mayHaveCommonSubclass(exceptionType, thrownType, cache)) {
           return true;
         }
       }
@@ -3363,27 +3365,54 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *
    * @param exceptionType the type of an exception, or a bound of one
    * @param thrownType a type in a {@code throws} clause, or a bound of one
+   * @param cache the results of earlier calls, keyed by the list of the two arguments; is
+   *     side-effected by this method
    * @return true if some class might be a subtype of both {@code exceptionType} and {@code
    *     thrownType}
    */
-  private boolean mayHaveCommonSubclass(TypeMirror exceptionType, TypeMirror thrownType) {
+  private boolean mayHaveCommonSubclass(
+      TypeMirror exceptionType, TypeMirror thrownType, Map<List<TypeMirror>, Boolean> cache) {
+    List<TypeMirror> key = List.of(exceptionType, thrownType);
+    Boolean cached = cache.get(key);
+    if (cached != null) {
+      return cached;
+    }
+    boolean result = computeMayHaveCommonSubclass(exceptionType, thrownType, cache);
+    cache.put(key, result);
+    return result;
+  }
+
+  /**
+   * Returns true if some class might be a subtype of both {@code exceptionType} and {@code
+   * thrownType}, as {@link #mayHaveCommonSubclass} does, without consulting the cache for these
+   * arguments.
+   *
+   * @param exceptionType the type of an exception, or a bound of one
+   * @param thrownType a type in a {@code throws} clause, or a bound of one
+   * @param cache the results of earlier calls of {@link #mayHaveCommonSubclass}; is side-effected
+   *     by this method
+   * @return true if some class might be a subtype of both {@code exceptionType} and {@code
+   *     thrownType}
+   */
+  private boolean computeMayHaveCommonSubclass(
+      TypeMirror exceptionType, TypeMirror thrownType, Map<List<TypeMirror>, Boolean> cache) {
     if (exceptionType instanceof TypeVariable typeVariable) {
-      return mayHaveCommonSubclass(typeVariable.getUpperBound(), thrownType);
+      return mayHaveCommonSubclass(typeVariable.getUpperBound(), thrownType, cache);
     }
     if (exceptionType instanceof IntersectionType intersectionType) {
       for (TypeMirror bound : intersectionType.getBounds()) {
-        if (!mayHaveCommonSubclass(bound, thrownType)) {
+        if (!mayHaveCommonSubclass(bound, thrownType, cache)) {
           return false;
         }
       }
       return true;
     }
     if (thrownType instanceof TypeVariable typeVariable) {
-      return mayHaveCommonSubclass(exceptionType, typeVariable.getUpperBound());
+      return mayHaveCommonSubclass(exceptionType, typeVariable.getUpperBound(), cache);
     }
     if (thrownType instanceof IntersectionType intersectionType) {
       for (TypeMirror bound : intersectionType.getBounds()) {
-        if (!mayHaveCommonSubclass(exceptionType, bound)) {
+        if (!mayHaveCommonSubclass(exceptionType, bound, cache)) {
           return false;
         }
       }
@@ -3425,12 +3454,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (exceptionElement instanceof TypeElement exceptionTypeElement
         && exceptionTypeElement.getModifiers().contains(Modifier.SEALED)) {
       return anyPermittedSubclass(
-          exceptionTypeElement, permitted -> mayHaveCommonSubclass(permitted, thrownType));
+          exceptionTypeElement, permitted -> mayHaveCommonSubclass(permitted, thrownType, cache));
     }
     if (thrownElement instanceof TypeElement thrownTypeElement
         && thrownTypeElement.getModifiers().contains(Modifier.SEALED)) {
       return anyPermittedSubclass(
-          thrownTypeElement, permitted -> mayHaveCommonSubclass(exceptionType, permitted));
+          thrownTypeElement, permitted -> mayHaveCommonSubclass(exceptionType, permitted, cache));
     }
     boolean thrownIsInterface = thrownElement.getKind().isInterface();
     boolean exceptionIsInterface = exceptionElement.getKind().isInterface();
