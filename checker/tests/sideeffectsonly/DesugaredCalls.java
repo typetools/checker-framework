@@ -368,6 +368,12 @@ public class DesugaredCalls {
     try (Resource r = new Resource()) {}
   }
 
+  // A try-with-resources statement does not call `close()` on a null resource.
+  @SideEffectsOnly("this")
+  void tryWithNullResource() {
+    try (Resource r = null) {}
+  }
+
   static class SelfClosingResource implements AutoCloseable {
     boolean closed;
 

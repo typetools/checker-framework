@@ -730,7 +730,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return super.visitTry(node, aVoid);
     }
     for (Tree resource : node.getResources()) {
-      // Each resource's `close()` method is called when the block exits.
+      // Each resource's `close()` method is called when the block exits, unless the resource is
+      // null (JLS 14.20.3.1).  Its initializer is checked by `super.visitTry`.
+      if (TreeUtils.isDefinitelyNullResource(resource)) {
+        continue;
+      }
       JavaExpression resourceExpr;
       if (resource instanceof VariableTree variableTree) {
         resourceExpr = JavaExpression.fromVariableTree(variableTree);
