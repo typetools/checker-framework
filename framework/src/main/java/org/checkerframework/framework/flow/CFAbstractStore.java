@@ -213,8 +213,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * </ol>
    *
    * Furthermore, if the method is deterministic and the call has a tree, we store its result {@code
-   * val} in the store. A call without a tree, such as a boxing or unboxing call in a custom CFG, has
-   * no {@link JavaExpression} to serve as its key in the store.
+   * val} in the store. A call without a tree, such as a boxing or unboxing call in a custom CFG,
+   * has no {@link JavaExpression} to serve as its key in the store.
    *
    * @param methodInvocationNode method whose information is being updated
    * @param val abstract value of the method call, or null to store no value for the method call
