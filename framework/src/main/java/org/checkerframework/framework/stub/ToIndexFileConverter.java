@@ -2854,12 +2854,39 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       // A class file is in a directory, as `file:/dir/p/C.class` for the location `file:/dir/`, or
       // in a JAR file, as `jar:file:/lib.jar!/p/C.class` for the location `file:/lib.jar`.
+      String jarPrefix = "jar:" + locationString + "!/";
       if (!resourceString.equals(directory + path)
-          && !resourceString.equals("jar:" + locationString + "!/" + path)) {
+          && !(resourceString.startsWith(jarPrefix)
+              && isClassFileEntry(resourceString.substring(jarPrefix.length()), path))) {
         return null;
       }
     }
     return resource.openStream();
+  }
+
+  /**
+   * Returns true if an entry of a JAR file is the class file at the given path. In a multi-release
+   * JAR file, the class loader selects the entry for the running JDK, which can be a versioned
+   * entry such as {@code META-INF/versions/9/p/C.class} for the path {@code p/C.class}.
+   *
+   * @param entry the name of an entry of a JAR file, such as {@code p/C.class}
+   * @param path the path of a class file, relative to the root of a classpath entry, such as {@code
+   *     p/C.class}
+   * @return true if {@code entry} is {@code path} or a versioned entry for {@code path}
+   */
+  // Not private, so that it can be tested.
+  static boolean isClassFileEntry(String entry, String path) {
+    if (entry.equals(path)) {
+      return true;
+    }
+    String versionsPrefix = "META-INF/versions/";
+    if (entry.length() <= versionsPrefix.length() + path.length() + 1
+        || !entry.startsWith(versionsPrefix)
+        || !entry.endsWith("/" + path)) {
+      return false;
+    }
+    String version = entry.substring(versionsPrefix.length(), entry.length() - path.length() - 1);
+    return version.chars().allMatch(ch -> ch >= '0' && ch <= '9');
   }
 
   /**
@@ -3262,7 +3289,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @return a {@link TypeDeclaration} if the stub file declares the supertype, a {@link Class} if
    *     it is on the classpath, {@link UndeterminedMemberType#INSTANCE} if the type that the name
    *     denotes cannot be determined because a class that its resolution reaches cannot be read or
-   *     if the name denotes a member type that cannot be loaded, or null if it is not found
+   *     if the name denotes a member type or other class that exists but cannot be loaded, or null
+   *     if it is not found
    */
   private @Nullable Object resolveSupertype(ClassOrInterfaceType supertype) {
     @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameWithScope
@@ -3285,7 +3313,18 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     }
     String binaryName;
     try {
-      binaryName = classBinaryNameOrThrow(supertype, declaration, typeName, identifiers);
+      if (declaration instanceof TypeDeclaration<?> typeDecl) {
+        MemberName member = memberName(typeDecl, identifiers, 1);
+        if (member.unloadable()) {
+          // An identifier, such as `Edge` in `Outer.Edge`, names a member type that the classpath
+          // counterpart of a stub type declares but that cannot be loaded.  As above, the name
+          // denotes that member type, or a member type of it, which is not an absent supertype.
+          return UndeterminedMemberType.INSTANCE;
+        }
+        binaryName = member.binaryName();
+      } else {
+        binaryName = classBinaryNameOrThrow(supertype, declaration, typeName, identifiers);
+      }
     } catch (UndeterminedNameException e) {
       return UndeterminedMemberType.INSTANCE;
     }
@@ -3305,7 +3344,43 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       return stubDecl;
     }
-    return loadClass(binaryName);
+    Class<?> clazz;
+    try {
+      clazz = loadClass(binaryName);
+    } catch (ClassFormatError e) {
+      // The class file of the class with that binary name cannot be read, such as because its
+      // version is too new for this JVM.  That class might be the supertype, even if the binary
+      // name is a guess such as `Owner$Missing`, so the supertype is not absent.
+      return UndeterminedMemberType.INSTANCE;
+    }
+    if (clazz == null && hasClassFile(binaryName)) {
+      // A class with that binary name exists but cannot be loaded, such as because a class that it
+      // depends on is missing.  An example is a member type that a name via an import on demand
+      // denotes, which the stub declaration of its enclosing type omits.  Its member types and
+      // supertypes cannot be read, so it is not an absent supertype, which a search could skip.
+      return UndeterminedMemberType.INSTANCE;
+    }
+    return clazz;
+  }
+
+  /**
+   * Returns true if the classpath has a class file for the given binary name, whether or not the
+   * class can be loaded.
+   *
+   * @param binaryName a binary name
+   * @return true if the classpath has a class file for {@code binaryName}
+   */
+  private static boolean hasClassFile(@BinaryName String binaryName) {
+    String path = binaryName.replace('.', '/') + ".class";
+    ClassLoader loader = ToIndexFileConverter.class.getClassLoader();
+    try {
+      URL resource =
+          loader == null ? ClassLoader.getSystemResource(path) : loader.getResource(path);
+      return resource != null;
+    } catch (SecurityException e) {
+      // The class loader refuses to look for the class file, so it might exist.
+      return true;
+    }
   }
 
   /**

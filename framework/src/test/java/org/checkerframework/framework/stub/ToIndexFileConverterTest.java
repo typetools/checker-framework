@@ -3067,6 +3067,101 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A qualified supertype name whose last identifier names a member type that the classpath
+   * counterpart of a stub type declares, but that cannot be loaded, denotes that member type, so a
+   * search for an inherited member type does not skip it. The classpath class {@code Outer}
+   * declares {@code Edge}, which cannot be loaded because its superclass is not on the classpath.
+   * The stub declaration of {@code Outer} omits {@code Edge}. A stub class {@code C} extends {@code
+   * Outer.Edge}, written in the package of {@code Outer} or via {@code import ...*;}, and
+   * implements the stub interface {@code I}, which declares {@code Target}. The converter must not
+   * resolve {@code Target}, written in the body of {@code C}, to {@code I.Target}.
+   */
+  @Test
+  public void testInheritedMemberTypeSearchStopsAtUnloadableMemberOfStubTypeSupertype()
+      throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadablestubmembersupertype";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} class Outer { public static class Edge extends Missing {} }",
+          "Outer",
+          "Outer$Edge");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class Outer {}",
+              "class C extends Outer.Edge implements I {",
+              "  void m(Target x) {}",
+              "}",
+              "interface I {",
+              "  class Target {}",
+              "}");
+      String pkgPath = pkg.replace('.', '/');
+      assertNoMethod(jaif, "C", "m(L" + pkgPath + "/I$Target;)V");
+      assertMethod(jaif, "C", "m(LTarget;)V");
+
+      jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".*;",
+              "class C extends Outer.Edge implements I {",
+              "  void m(Target x) {}",
+              "}",
+              "interface I {",
+              "  class Target {}",
+              "}",
+              "package " + pkg + ";",
+              "public class Outer {}");
+      assertNoMethod(jaif, "C", "m(Lq/I$Target;)V");
+      assertMethod(jaif, "C", "m(LTarget;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A supertype name whose binary name is a guess, because an identifier names no member type, is
+   * undetermined, not absent, if a class with that binary name exists but its class file cannot be
+   * read, and the conversion does not abort. The stub class {@code Outer} omits the member type
+   * {@code Owner} of its classpath counterpart, and {@code Owner} declares no {@code Bad}, so the
+   * binary name of the supertype {@code Owner.Bad} of {@code Outer.C} is guessed to be {@code
+   * Outer$Owner$Bad}. A top-level class has that binary name, but its class file is too new. The
+   * converter must not resolve {@code Target}, written in the body of {@code C}, to {@code
+   * Outer.Target}.
+   */
+  @Test
+  public void testSupertypeWithGuessedBinaryNameOfTooNewClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.toonewguessedsupertype";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Outer { static class Owner {} } class Outer$Owner$Bad {}",
+          "Outer",
+          "Outer$Owner",
+          "Outer$Owner$Bad");
+      makeClassFileVersionUnsupported(packageDir.resolve("Outer$Owner$Bad.class"));
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class Outer {",
+              "  class Target {}",
+              "  class C extends Owner.Bad {",
+              "    void m(Target x) {}",
+              "  }",
+              "}");
+      assertNoMethod(jaif, "Outer$C", "m(L" + pkg.replace('.', '/') + "/Outer$Target;)V");
+      // The converter emits `Outer.C.m`, with the unresolved name.
+      assertMethod(jaif, "Outer$C", "m(LTarget;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * The converter resolves a name to a member type that a classpath class declares even if another
    * member type of that class cannot be loaded. The stub class {@code C} extends the classpath
    * class {@code B}, whose member type {@code X} declares member types {@code Y} and {@code N}. The
@@ -4748,5 +4843,25 @@ public class ToIndexFileConverterTest {
     AField field = classOfStub(lines).fields.get("f");
     Assert.assertNotNull("no scene element for field f", field);
     return field;
+  }
+
+  /**
+   * The class file of a class in a JAR file is the entry at its path, or, in a multi-release JAR
+   * file, the versioned entry for its path that the class loader selects for the running JDK.
+   */
+  @Test
+  public void testIsClassFileEntry() {
+    Assert.assertTrue(ToIndexFileConverter.isClassFileEntry("p/C.class", "p/C.class"));
+    Assert.assertTrue(
+        ToIndexFileConverter.isClassFileEntry("META-INF/versions/9/p/C.class", "p/C.class"));
+    Assert.assertTrue(
+        ToIndexFileConverter.isClassFileEntry("META-INF/versions/17/p/C.class", "p/C.class"));
+    Assert.assertFalse(ToIndexFileConverter.isClassFileEntry("q/p/C.class", "p/C.class"));
+    Assert.assertFalse(
+        ToIndexFileConverter.isClassFileEntry("META-INF/versions//p/C.class", "p/C.class"));
+    Assert.assertFalse(
+        ToIndexFileConverter.isClassFileEntry("META-INF/versions/x/p/C.class", "p/C.class"));
+    Assert.assertFalse(
+        ToIndexFileConverter.isClassFileEntry("META-INF/versions/9/q/p/C.class", "p/C.class"));
   }
 }
