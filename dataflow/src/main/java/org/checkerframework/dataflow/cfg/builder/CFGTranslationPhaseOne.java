@@ -3077,10 +3077,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (resourceDeclarationTree instanceof VariableTree variableTree
         && variableTree.getInitializer() != null) {
       Set<Node> initializerNodes = treeToCfgNodes.get(variableTree.getInitializer());
+      // A MarkerNode, such as the null check of the enclosing instance in `outer.new R()`, does
+      // not produce the value of the resource, so ignore it.  If there is no other node, the
+      // resource may be null.
       resourceMayBeNull =
           initializerNodes == null
-              || initializerNodes.isEmpty()
-              || initializerNodes.stream().anyMatch(this::mayBeNull);
+              || initializerNodes.stream().allMatch(n -> n instanceof MarkerNode)
+              || initializerNodes.stream()
+                  .anyMatch(n -> !(n instanceof MarkerNode) && mayBeNull(n));
     }
     Label afterCloseLabel = new Label();
     if (resourceMayBeNull) {
