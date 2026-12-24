@@ -357,7 +357,12 @@ public abstract class CFAbstractAnalysis<
                       && JavaExpression.isCallersOwnReceiver(
                           invocationTree, enclosingClassOf(methodInvocationNode), types),
                   atypeFactory);
-          if (atDeclaration != null && hasArrayIndexContainingSuper(parsed)) {
+          // Test `atDeclaration` rather than `parsed`.  `superToThisForCallSite` has rewritten a
+          // `super` that is not the receiver of an overridable call, as in `boxes[super.index]`
+          // for a field `index`, to `this`; such an index is the caller's `this.index`.  The test
+          // precedes `superToThisIncludingOverridableCalls` below, which would rewrite the
+          // remaining `super`s too.
+          if (atDeclaration != null && hasArrayIndexContainingSuper(atDeclaration)) {
             // The store does not discard the refinement of an array element that might be the
             // same element as a side-effected one without being syntactically equal to it, such
             // as `this.boxes[0]` for `this.boxes[this.index()]`; see
@@ -430,7 +435,8 @@ public abstract class CFAbstractAnalysis<
 
   /**
    * Returns true if the index of some array access in {@code expr} contains {@code super}, as in
-   * {@code this.boxes[super.index()]}.
+   * {@code this.boxes[super.index()]}. After {@link JavaExpression#superToThis}, each remaining
+   * {@code super} is the receiver of a call of an overridable method.
    *
    * @param expr an expression
    * @return true if the index of some array access in {@code expr} contains {@code super}

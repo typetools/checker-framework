@@ -350,6 +350,27 @@ public class SideEffectsOnlySuper {
     }
   }
 
+  static class IndexFieldBase {
+    int index = 0;
+  }
+
+  static class IndexFieldSub extends IndexFieldBase {
+    Box[] boxes = {new Box()};
+    @Nullable Object other;
+
+    // `super.index` is the field `this.index`.
+    @SideEffectsOnly("this.boxes[super.index]")
+    void clearIndexedByField() {
+      boxes[super.index].content = null;
+    }
+
+    void keepsUnrelatedRefinement() {
+      other = new Object();
+      clearIndexedByField();
+      other.toString();
+    }
+  }
+
   static class PickCaller {
     // The callee side-effects `b`, so over-approximating its effect by the receiver `s` would be
     // unsound.
