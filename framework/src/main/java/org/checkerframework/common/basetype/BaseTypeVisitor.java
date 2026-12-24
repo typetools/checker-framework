@@ -96,7 +96,6 @@ import org.checkerframework.common.wholeprograminference.WholeProgramInference;
 import org.checkerframework.dataflow.analysis.Analysis;
 import org.checkerframework.dataflow.analysis.ReturnStatementStore;
 import org.checkerframework.dataflow.analysis.TransferResult;
-import org.checkerframework.dataflow.cfg.node.BooleanLiteralNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.ReturnNode;
 import org.checkerframework.dataflow.expression.FormalParameter;
@@ -111,6 +110,7 @@ import org.checkerframework.dataflow.qual.Impure;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
+import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.dataflow.util.PurityChecker;
 import org.checkerframework.dataflow.util.PurityChecker.PurityResult;
 import org.checkerframework.dataflow.util.PurityChecker.PurityResult.ImpurityReason;
@@ -305,6 +305,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       functionalArgumentRequirements = new HashMap<>();
 
   /**
+   * The lambdas for which {@link #checkFunctionalArgument} has recorded requirements in {@link
+   * #functionalArgumentRequirements} while checking the arguments of the innermost invocation whose
+   * arguments are being checked, or null if there are none. Each invocation finalizes only the
+   * lambdas that it registered; see {@link #finishFunctionalArgumentRequirements}.
+   */
+  private @Nullable List<LambdaExpressionTree> lambdasRegisteredByCurrentInvocation = null;
+
+  /**
    * The purity that callees require of a lambda that is passed to a functional-interface parameter,
    * together with the purity of the lambda's body.
    *
@@ -323,6 +331,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /** The tree of the enclosing method that is currently being visited, if any. */
   protected @Nullable MethodTree methodTree = null;
+
+  /**
+   * The result of {@link #validateTypeOf} for each type cast in the current compilation unit that
+   * it has validated. Both {@link #visitTypeCast} and {@link #commonAssignmentCheck} validate a
+   * cast that initializes or is assigned to a variable. Reusing the result reports each error in
+   * the cast type, such as a "type.argument" error, only once.
+   */
+  private final IdentityHashMap<TypeCastTree, Boolean> typeCastValidity = new IdentityHashMap<>();
 
   /**
    * The number of seconds that typechecking must take for a single tree, to issue a "slow
@@ -468,6 +484,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   public void setRoot(CompilationUnitTree newRoot) {
     atypeFactory.setRoot(newRoot);
     super.setRoot(newRoot);
+    typeCastValidity.clear();
     testJointJavacJavaParserVisitor();
     testAnnotationInsertion();
   }
@@ -2015,9 +2032,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // implements, so that each operation in the body is reported once, with a single message
       // that names `callee` among the methods that require the purity.  It reuses `r` rather than
       // checking the body again.
-      functionalArgumentRequirements
-          .computeIfAbsent(
-              lambda, k -> new FunctionalArgumentRequirements(r, new LinkedHashMap<>()))
+      FunctionalArgumentRequirements argumentRequirements =
+          functionalArgumentRequirements.get(lambda);
+      if (argumentRequirements == null) {
+        argumentRequirements = new FunctionalArgumentRequirements(r, new LinkedHashMap<>());
+        functionalArgumentRequirements.put(lambda, argumentRequirements);
+        if (lambdasRegisteredByCurrentInvocation == null) {
+          lambdasRegisteredByCurrentInvocation = new ArrayList<>();
+        }
+        lambdasRegisteredByCurrentInvocation.add(lambda);
+      }
+      argumentRequirements
           .requirements()
           .merge(callee, EnumSet.copyOf(required), BaseTypeVisitor::unionOfPurityKinds);
       if (!r.isPure(required)) {
@@ -2275,10 +2300,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param isSuperReference true if the call is through a {@code super} method reference, which
    *     runs {@code implementation} itself rather than an override of it
    * @param messageKey the key of the error message to report, or null to report no error
-   * @return the purity kinds that {@code implementation}'s body assumes of some functional-interface
-   *     argument but that some call might not guarantee of it; empty if every call guarantees what
-   *     the body assumes. An error is reported (when {@code messageKey} is non-null) exactly when
-   *     the result is non-empty.
+   * @return the purity kinds that {@code implementation}'s body assumes of some
+   *     functional-interface argument but that some call might not guarantee of it; empty if every
+   *     call guarantees what the body assumes. An error is reported (when {@code messageKey} is
+   *     non-null) exactly when the result is non-empty.
    */
   EnumSet<PurityKind> checkImplementationFunctionalParameters(
       Tree reportTree,
@@ -2877,17 +2902,25 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Reports errors found during purity checking of a method body or a lambda body. Each error
-   * message names the methods in {@code requirements} that require the purity kind that the checked
-   * code lacks.
+   * message names the methods in {@code requirements} that require a purity kind that the reported
+   * operation violates.
+   *
+   * <p>For a lambda body, {@code requirements} holds all the purity requirements collected for the
+   * lambda, not only those that the body violates: an entry might require no purity kind, or only
+   * kinds that the body has. An overriding method should not assume that every entry caused an
+   * error.
    *
    * <p>An overriding method that delegates to the superclass for default reporting must call this
    * method, not {@link #reportPurityErrors(PurityResult, EnumSet)}, which calls this method.
    *
    * @param result the result of the purity analysis
    * @param expectedKinds the expected purity for the checked code
-   * @param requirements methods whose purity annotations require {@code expectedKinds}, or that
-   *     require them of a lambda argument, each with its purity kinds, or an empty map to name no
-   *     method; used for diagnostics
+   * @param requirements each method through which a call can run the lambda whose body is checked,
+   *     and each callee that requires purity of the lambda, with the purity kinds that it requires;
+   *     or an empty map to name no method. Together the methods require {@code expectedKinds}, but
+   *     an individual method might not require a given kind, and its set might even be empty, as
+   *     for an unannotated functional method such as {@code Function.apply}. An error message for a
+   *     kind names only the methods whose set contains that kind. Used for diagnostics.
    */
   protected void reportPurityErrors(
       PurityResult result,
@@ -2979,7 +3012,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * description of each of them includes its parameter types, as in " (required by
    * Callback.run(String), Callback.run(Plain))". If those descriptions are still the same, because
    * distinct parameter types have the same simple name, then they use qualified names, as in
-   * "Callback.run(a.X)".
+   * "Callback.run(a.X)". If those descriptions are still the same, because distinct declaring types
+   * have the same simple name, then they also qualify the declaring type, as in
+   * "a.Callback.run(java.lang.String)".
    *
    * @param violation a purity property that the checked code was required to have, but does not
    * @param requirements methods whose purity annotations require purity properties, each with its
@@ -3006,17 +3041,49 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             i, descriptions.get(i) + parameterTypes(requiringMethods.get(i), false));
       }
     }
-    StringJoiner methods = new StringJoiner(", ", " (required by ", ")");
-    methods.setEmptyValue("");
+    List<String> withQualifiedParamTypes = new ArrayList<>(withSimpleParamTypes);
     for (int i = 0; i < withSimpleParamTypes.size(); i++) {
-      String description = withSimpleParamTypes.get(i);
       if (!isUnique(withSimpleParamTypes, i)) {
         // Distinct types can have the same simple name, as `a.X` and `b.X` do.
-        description = descriptions.get(i) + parameterTypes(requiringMethods.get(i), true);
+        withQualifiedParamTypes.set(
+            i, descriptions.get(i) + parameterTypes(requiringMethods.get(i), true));
+      }
+    }
+    StringJoiner methods = new StringJoiner(", ", " (required by ", ")");
+    methods.setEmptyValue("");
+    for (int i = 0; i < withQualifiedParamTypes.size(); i++) {
+      String description = withQualifiedParamTypes.get(i);
+      if (!isUnique(withQualifiedParamTypes, i)) {
+        // Distinct declaring types can have the same simple name, as `a.Callback` and
+        // `b.Callback` do.
+        ExecutableElement method = requiringMethods.get(i);
+        description = qualifiedDescription(method) + parameterTypes(method, true);
       }
       methods.add(description);
     }
     return methods.toString();
+  }
+
+  /**
+   * Returns a description of {@code method} like {@link ElementUtils#getSimpleDescription}, but
+   * with the qualified name of its declaring class or interface, as in "a.Callback.apply".
+   *
+   * @param method a method or constructor
+   * @return a description of {@code method} that uses the qualified name of its declaring type
+   */
+  private static String qualifiedDescription(ExecutableElement method) {
+    TypeElement enclosing = (TypeElement) method.getEnclosingElement();
+    Name qualifiedTypeName = enclosing.getQualifiedName();
+    if (qualifiedTypeName.isEmpty()) {
+      // An anonymous class has no qualified name.
+      return ElementUtils.getSimpleDescription(method).toString();
+    }
+    Name methodName = method.getSimpleName();
+    return switch (methodName.toString()) {
+      case "<init>" -> qualifiedTypeName + " constructor";
+      case "<clinit>" -> "class initializer for " + qualifiedTypeName;
+      default -> qualifiedTypeName + "." + methodName;
+    };
   }
 
   /**
@@ -3271,7 +3338,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       ReturnNode returnStmt = pair.returnNode();
 
       Node retValNode = returnStmt.getResult();
-      Boolean retVal = retValNode instanceof BooleanLiteralNode bln ? bln.getValue() : null;
 
       TransferResult<?, ?> transferResult = pair.transferResult();
       if (transferResult == null) {
@@ -3281,11 +3347,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       CFAbstractStore<?, ?> exitStore =
           (CFAbstractStore<?, ?>)
               (result ? transferResult.getThenStore() : transferResult.getElseStore());
+      @SuppressWarnings("nullness:assignment") // capture conversion of a @Nullable type variable
       CFAbstractValue<?> value = exitStore.getValue(expression);
 
-      // don't check if return statement certainly does not match 'result'. at the moment,
-      // this means the result is a boolean literal
-      if (!(retVal == null || retVal == result)) {
+      // Don't check if the returned value certainly does not match `result`, as for a boolean
+      // literal or `(b ^ true) & false`.  For such an impossible outcome, the store is an arbitrary
+      // placeholder.
+      if (retValNode != null && !NodeUtils.canEvaluateTo(retValNode, result)) {
         continue;
       }
       AnnotationMirror inferredAnno = null;
@@ -3379,7 +3447,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // so only validate if commonAssignmentCheck wasn't called.
       validateTypeOf(tree);
     }
-    warnRedundantAnnotations(tree, variableType);
+    if (!TreeUtils.isVariableTypeInferred(getCurrentPath())) {
+      warnRedundantAnnotations(tree, variableType);
+    }
     Void result = super.visitVariable(tree, p);
 
     checkSlowTypechecking(tree, startSlowTypeCheckingTree, startMillis);
@@ -3620,13 +3690,19 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         tree.getTypeArguments(),
         methodName,
         invokedMethod.getTypeVariables());
-    // Before checkArguments, which scans the arguments.
-    Set<LambdaExpressionTree> pendingBefore = pendingFunctionalArguments();
-    checkFunctionalArguments(method, tree.getArguments());
-    List<AnnotatedTypeMirror> params =
-        AnnotatedTypes.adaptParameters(atypeFactory, invokedMethod, tree.getArguments(), tree);
-    checkArguments(params, tree.getArguments(), methodName, method.getParameters());
-    finishFunctionalArgumentRequirements(pendingBefore);
+    List<AnnotatedTypeMirror> params;
+    @Nullable List<LambdaExpressionTree> outerRegistered = startFunctionalArgumentRequirements();
+    boolean argumentsChecked = false;
+    try {
+      // Before checkArguments, which scans the arguments.
+      checkFunctionalArguments(method, tree.getArguments());
+      params =
+          AnnotatedTypes.adaptParameters(atypeFactory, invokedMethod, tree.getArguments(), tree);
+      checkArguments(params, tree.getArguments(), methodName, method.getParameters());
+      argumentsChecked = true;
+    } finally {
+      finishFunctionalArgumentRequirements(outerRegistered, argumentsChecked);
+    }
     checkVarargs(invokedMethod, tree);
 
     if (ElementUtils.isMethod(
@@ -3973,14 +4049,19 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     ExecutableElement superConstructor = TreeUtils.getSuperConstructor(tree);
     CharSequence constructorName = ElementUtils.getSimpleDescription(superConstructor);
 
-    Set<LambdaExpressionTree> pendingBefore = pendingFunctionalArguments();
-    if (checkPurityAnnotations && !infer) {
-      // An anonymous class's arguments are passed to its super constructor.  This is called before
-      // checkArguments, which scans the arguments.
-      checkFunctionalArguments(superConstructor, passedArguments);
+    @Nullable List<LambdaExpressionTree> outerRegistered = startFunctionalArgumentRequirements();
+    boolean argumentsChecked = false;
+    try {
+      if (checkPurityAnnotations && !infer) {
+        // An anonymous class's arguments are passed to its super constructor.  This is called
+        // before checkArguments, which scans the arguments.
+        checkFunctionalArguments(superConstructor, passedArguments);
+      }
+      checkArguments(params, passedArguments, constructorName, superConstructor.getParameters());
+      argumentsChecked = true;
+    } finally {
+      finishFunctionalArgumentRequirements(outerRegistered, argumentsChecked);
     }
-    checkArguments(params, passedArguments, constructorName, superConstructor.getParameters());
-    finishFunctionalArgumentRequirements(pendingBefore);
     checkVarargs(constructorType, tree);
 
     List<AnnotatedTypeParameterBounds> paramBounds =
@@ -4222,35 +4303,46 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns the lambdas for which {@link #checkFunctionalArgument} has recorded requirements that
-   * have not yet been consumed. Call this before {@link #checkFunctionalArguments}, and pass the
-   * result to {@link #finishFunctionalArgumentRequirements} after the arguments are scanned.
+   * Starts recording the lambdas for which {@link #checkFunctionalArgument} records requirements
+   * during the current invocation. Call this before {@link #checkFunctionalArguments}, and pass the
+   * result to {@link #finishFunctionalArgumentRequirements} after the arguments are scanned, in a
+   * {@code finally} block.
    *
-   * @return the lambdas whose requirements are pending
+   * @return the lambdas that an enclosing invocation has registered, which {@link
+   *     #finishFunctionalArgumentRequirements} restores
    */
-  private Set<LambdaExpressionTree> pendingFunctionalArguments() {
-    return functionalArgumentRequirements.isEmpty()
-        ? Collections.emptySet()
-        : new HashSet<>(functionalArgumentRequirements.keySet());
+  private @Nullable List<LambdaExpressionTree> startFunctionalArgumentRequirements() {
+    @Nullable List<LambdaExpressionTree> outer = lambdasRegisteredByCurrentInvocation;
+    lambdasRegisteredByCurrentInvocation = null;
+    return outer;
   }
 
   /**
-   * Checks each lambda argument for which {@link #checkFunctionalArguments} recorded a requirement
-   * that the visit of the lambda did not consume, and discards the requirement. That happens only
-   * if a subclass overrides {@link #visitLambdaExpression} without calling {@code super}. A
-   * requirement that the visit of the lambda consumed is not checked again.
+   * Checks each lambda argument for which {@link #checkFunctionalArguments} recorded a requirement,
+   * during the current invocation, that the visit of the lambda did not consume, and discards the
+   * requirement. That happens only if a subclass overrides {@link #visitLambdaExpression} without
+   * calling {@code super}. A requirement that the visit of the lambda consumed is not checked
+   * again. If the arguments were not completely checked, because checking them threw an exception,
+   * then discards the requirements without checking them.
    *
-   * @param pendingBefore the lambdas whose requirements were pending before {@link
-   *     #checkFunctionalArguments} was called for the current invocation, as returned by {@link
-   *     #pendingFunctionalArguments}; their requirements were recorded by an enclosing invocation
+   * <p>Requirements that an enclosing invocation recorded are not affected.
+   *
+   * @param outerRegistered the lambdas that an enclosing invocation has registered, as returned by
+   *     {@link #startFunctionalArgumentRequirements}
+   * @param argumentsChecked true if the arguments of the current invocation were completely checked
    */
-  private void finishFunctionalArgumentRequirements(Set<LambdaExpressionTree> pendingBefore) {
-    if (functionalArgumentRequirements.isEmpty()) {
+  private void finishFunctionalArgumentRequirements(
+      @Nullable List<LambdaExpressionTree> outerRegistered, boolean argumentsChecked) {
+    @Nullable List<LambdaExpressionTree> registered = lambdasRegisteredByCurrentInvocation;
+    lambdasRegisteredByCurrentInvocation = outerRegistered;
+    if (registered == null) {
       return;
     }
-    for (LambdaExpressionTree lambda : new ArrayList<>(functionalArgumentRequirements.keySet())) {
-      if (!pendingBefore.contains(lambda)) {
+    for (LambdaExpressionTree lambda : registered) {
+      if (argumentsChecked) {
         checkUnconsumedFunctionalArgumentRequirements(lambda);
+      } else {
+        functionalArgumentRequirements.remove(lambda);
       }
     }
   }
@@ -4290,8 +4382,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * @param result the result of the purity analysis
    * @param expectedKinds the expected purity for the lambda body
-   * @param requirements methods whose purity annotations require {@code expectedKinds}, or that
-   *     require them of the lambda, each with its purity kinds; used for diagnostics
+   * @param requirements the methods through which a call can run the lambda and the callees that
+   *     require purity of it, each with the purity kinds that it requires, which might not include
+   *     every kind in {@code expectedKinds}; used for diagnostics
    */
   private void reportLambdaPurityErrors(
       PurityResult result,
@@ -4456,16 +4549,18 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * variable of the class, or a type variable of {@code method} whose upper bound is, directly or
    * through other type variables, a type variable of the class. A type variable of the class whose
    * effective upper bound is a class other than {@code Object}, as {@code T} in {@code interface
-   * Sink<T extends Number>} or in {@code T extends String}, does not count, because no override can
-   * replace it by a type that holds code (see {@link #isBoundedByProperClass}). It is also true
-   * where {@code method} has a parameter whose type is a type variable of {@code method} whose
-   * upper bound is, directly or through other type variables, an intersection type whose erasure is
-   * a functional-interface type that holds code (see {@link PurityChecker#functionalMethodOfType}),
-   * as in {@code <T extends Callback & Extra> int run(T f)}: an overrider can take the erasure of
-   * the bound, as in {@code int run(Callback f)}. An intersection type whose erasure is a class, as
-   * in {@code <T extends Number & Comparable<T>> int put(T n)}, does not count, because an
-   * overrider's parameter of type {@code Number} does not hold code. An overrider's other parameter
-   * types are the same as {@code method}'s.
+   * Sink<T extends Number>}, in {@code T extends String}, or in {@code T extends Number &
+   * Runnable}, does not count, because no override can replace it by a type that holds code (see
+   * {@link #isBoundedByProperClass}): an overrider can specialize it only to a subclass, which is
+   * not a functional interface. It is also true where {@code method} has a parameter whose type is
+   * a type variable of {@code method} whose upper bound is, directly or through other type
+   * variables, an intersection type whose erasure is a functional-interface type that holds code
+   * (see {@link PurityChecker#functionalMethodOfType}), as in {@code <T extends Callback & Extra>
+   * int run(T f)}: an overrider can take the erasure of the bound, as in {@code int run(Callback
+   * f)}. An intersection type whose erasure is a class, as in {@code <T extends Number &
+   * Comparable<T>> int put(T n)}, does not count, because an overrider's parameter of type {@code
+   * Number} does not hold code. An overrider's other parameter types are the same as {@code
+   * method}'s.
    *
    * @param method a method
    * @return true if {@code method} can be overridden and has a parameter whose type is, or is
@@ -4510,11 +4605,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Returns true if the effective upper bound of {@code typeVar} is a class other than {@code
-   * Object}, as in {@code T extends Number}, possibly through other type variables or as the first
-   * component of an intersection. Every subtype of such a bound is a class type, a type variable,
-   * or an intersection with a class component, none of which is a functional interface type. An
-   * unbounded type variable, or one bounded by an interface, does not count: an override can
-   * replace it by a functional interface type.
+   * Object}, as in {@code T extends Number} or {@code T extends Number & Runnable}, possibly
+   * through other type variables or as the first component of an intersection. Every subtype of
+   * such a bound is a class type, a type variable, or an intersection with a class component, none
+   * of which is a functional interface type, so an overrider that specializes {@code typeVar}
+   * cannot have a functional-interface parameter in its place. An unbounded type variable, or one
+   * bounded by an interface, does not count: an override can replace it by a functional interface
+   * type, such as {@code Runnable}.
    *
    * @param typeVar a type variable
    * @return true if the erasure of {@code typeVar} is a class other than {@code Object}
@@ -5085,10 +5182,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
     // The type of the type tree has the type arguments as written.  Its primary annotations might
     // differ, because tree annotators such as PropagationTreeAnnotator set the primary
-    // annotations of the cast expression.
+    // annotations of the cast expression.  Copy them exactly, rather than calling
+    // `replaceAnnotations`, which keeps only one of two conflicting annotations such as `@Tainted
+    // @Untainted`; validateTypeOf must see both in order to report `conflicting.annos`.
     AnnotatedTypeMirror uncapturedCastType =
         atypeFactory.getAnnotatedTypeFromTypeTree(typeCastTree.getType());
-    uncapturedCastType.replaceAnnotations(castExpressionType.getPrimaryAnnotations());
+    uncapturedCastType.clearPrimaryAnnotations();
+    uncapturedCastType.addAnnotations(castExpressionType.getPrimaryAnnotations());
     return uncapturedCastType;
   }
 
@@ -5156,15 +5256,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       if (!isCastSafeIncludingElementTypes(castType, exprType)) {
         return false;
       }
-      if (newCastType.getKind() == TypeKind.ARRAY
-          && newExprType.getKind() != TypeKind.ARRAY
-          && newExprType.getKind() != TypeKind.NULL) {
-        // The cast is unsafe if the cast type is an array but the expression type is not, as in
-        // "(Object[]) o" where o is of type Object, because the run-time check does not verify the
-        // qualifiers of the elements.  The null value has no elements, so a cast of null needs no
-        // such check.
-        return false;
-      } else if (castTypeKind == TypeKind.TYPEVAR && exprType.getKind() == TypeKind.TYPEVAR) {
+      if (castTypeKind == TypeKind.TYPEVAR && exprType.getKind() == TypeKind.TYPEVAR) {
         // If both the cast type and the casted expression are type variables, then check
         // the bounds.
         AnnotationMirrorSet lowerBoundAnnotationsCast =
@@ -5433,10 +5525,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * <p>For example, a cast from {@code Object} or from a raw {@code List} to {@code List<?
    * extends @NonNull Object>} is unsafe. A cast from the null type has no unchecked type argument.
    *
+   * <p>If {@code castType} or an array component of {@code castType} is an array that corresponds
+   * to a non-array in {@code exprTM}, then {@code exprTM} determines nothing about the components
+   * of that array. For example, {@code String[]} corresponds to {@code Object} in a cast from
+   * {@code Object} to {@code String[]}, and the {@code String[]} component corresponds to {@code
+   * Object} in a cast from {@code Object[]} to {@code String[][]}; in each, {@code exprTM}
+   * determines nothing about the {@code String} elements. The qualifiers of those components must
+   * permit every value of their type.
+   *
    * @param castType an annotated type that an expression is cast to, without capture conversion
    * @param exprTM the Java type of the expression, which can be an intersection
    * @return true if every unchecked type argument of {@code castType} contains every type that its
-   *     type parameter permits
+   *     type parameter permits, and the qualifiers of every component of an array (either {@code
+   *     castType} or an array component of {@code castType}) that corresponds to a non-array in
+   *     {@code exprTM} permit every value of their type
    */
   private boolean uncheckedTypeArgumentsContainAllPermittedTypes(
       AnnotatedTypeMirror castType, TypeMirror exprTM) {
@@ -5446,14 +5548,27 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
     switch (castType.getKind()) {
       case ARRAY -> {
-        if (exprTM.getKind() != TypeKind.ARRAY) {
-          // The run-time check verifies the class of each component of castType, but not the
-          // qualifiers of the components' components, as in a cast from Object[] to String[][].
-          return false;
+        AnnotatedTypeMirror castComponent = ((AnnotatedArrayType) castType).getComponentType();
+        if (exprTM.getKind() == TypeKind.ARRAY) {
+          return uncheckedTypeArgumentsContainAllPermittedTypes(
+              castComponent, ((ArrayType) exprTM).getComponentType());
+        }
+        // exprTM is not an array.  For a castType such as String[] in a cast from Object, or for a
+        // nested array component such as the String[] component of a cast from Object[] to
+        // String[][] or the List<?>[] component of a cast from Object[] to List<?>[][], the
+        // run-time check verifies only the class of the array, so its components (the String
+        // elements) can have any qualifiers within the bounds of their type.  castComponent must
+        // permit all of them, and so must any type arguments or array components within
+        // castComponent, none of which exprTM determines.  A non-array exprTM, such as Object,
+        // determines nothing about the components of the array.
+        for (AnnotationMirror bound :
+            atypeFactory.getTypeDeclarationBounds(castComponent.getUnderlyingType())) {
+          if (!typeHierarchy.isSubtypeShallowEffective(bound, castComponent)) {
+            return false;
+          }
         }
         return uncheckedTypeArgumentsContainAllPermittedTypes(
-            ((AnnotatedArrayType) castType).getComponentType(),
-            ((ArrayType) exprTM).getComponentType());
+            castComponent, TypesUtils.getObjectTypeMirror(atypeFactory.getProcessingEnv()));
       }
       case DECLARED -> {
         // handled below
@@ -6216,7 +6331,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     } else {
       // `result` is false.
       // Use an error key only if it's overridden by a checker.
-      FoundRequired pair = FoundRequired.of(valueType, varType);
+      // The "found" type is the type that the subtype test compared:  the type of the value after
+      // the assignment widens, narrows, unboxes, or boxes it.
+      AnnotatedTypeMirror foundType =
+          widenedValueType instanceof AnnotatedPrimitiveType primitiveValueType
+                  && !varType.getKind().isPrimitive()
+              ? atypeFactory.getBoxedType(primitiveValueType, varType.getUnderlyingType())
+              : widenedValueType;
+      FoundRequired pair = FoundRequired.of(foundType, varType);
       String valueTypeString = pair.found;
       String varTypeString = pair.required;
       checker.reportError(
@@ -7012,7 +7134,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
     // Use the function type's parameters to resolve polymorphic qualifiers.
     QualifierPolymorphism poly = atypeFactory.getQualifierPolymorphism();
-    poly.resolve(functionType, invocationType);
+    poly.resolve(memberReferenceTree, functionType, invocationType);
 
     AnnotatedTypeMirror invocationReturnType;
     if (compileTimeDeclaration.getKind() == ElementKind.CONSTRUCTOR) {
@@ -7276,6 +7398,24 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           // not use void as return type.
           return true;
         }
+      }
+      // The type of a cast expression is the capture of the cast type, whose captured type
+      // variables do not correspond to the wildcard trees in the cast type tree.  For a declared
+      // cast type, validate the cast type as written, so that BaseTypeValidator validates, for
+      // example, the bound `Strict<@Nullable String>` in `(List<? extends Strict<@Nullable
+      // String>>) o` with the tree that writes it.  BaseTypeValidator#visitParameterizedType
+      // applies capture conversion itself.  For any other cast type, such as an intersection type,
+      // getUncapturedCastType returns the captured type.
+      case TYPE_CAST -> {
+        TypeCastTree typeCastTree = (TypeCastTree) tree;
+        Boolean previousResult = typeCastValidity.get(typeCastTree);
+        if (previousResult != null) {
+          // Do not report the errors in the cast type again.
+          return previousResult;
+        }
+        boolean result = validateType(tree, getUncapturedCastType(typeCastTree));
+        typeCastValidity.put(typeCastTree, result);
+        return result;
       }
       default -> type = atypeFactory.getAnnotatedType(tree);
     }

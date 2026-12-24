@@ -33,4 +33,39 @@ public class MethodRefInferredIntersection {
     Object o1 = (Supplier<String> & Serializable) MethodRefInferredIntersection::nullable;
     Object o2 = (Supplier<String> & Serializable) MethodRefInferredIntersection::nonNull;
   }
+
+  // Parameters are checked too, including for a reference to a varargs method.
+
+  interface NullableArrayFunc {
+    void run(String @Nullable ... args);
+  }
+
+  interface NonNullArrayFunc {
+    void run(String... args);
+  }
+
+  // Applicable only in variable-arity mode:  `first` receives the array.
+  static void consume(Object first, Object... rest) {}
+
+  // Applicable in fixed-arity mode:  `rest` receives the array.
+  static void consumeVarargs(String... rest) {}
+
+  static <T extends NullableArrayFunc & Serializable> void takesNullableArray(T t) {}
+
+  static <T extends NonNullArrayFunc & Serializable> void takesNonNullArray(T t) {}
+
+  void intersectionVarargsParam() {
+    // :: error: (methodref.param)
+    takesNullableArray(MethodRefInferredIntersection::consume);
+    // :: error: (methodref.param)
+    takesNullableArray(MethodRefInferredIntersection::consumeVarargs);
+    takesNonNullArray(MethodRefInferredIntersection::consume);
+    takesNonNullArray(MethodRefInferredIntersection::consumeVarargs);
+    // :: error: (methodref.param)
+    Object o1 = (NullableArrayFunc & Serializable) MethodRefInferredIntersection::consume;
+    // :: error: (methodref.param)
+    Object o2 = (NullableArrayFunc & Serializable) MethodRefInferredIntersection::consumeVarargs;
+    Object o3 = (NonNullArrayFunc & Serializable) MethodRefInferredIntersection::consume;
+    Object o4 = (NonNullArrayFunc & Serializable) MethodRefInferredIntersection::consumeVarargs;
+  }
 }
