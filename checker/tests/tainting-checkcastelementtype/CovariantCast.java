@@ -214,6 +214,29 @@ public class CovariantCast {
     CovNestedSuperOnly<@Tainted String> n = (CovNestedSuperOnly<@Tainted String>) v;
   }
 
+  interface UntaintedNestedSuperOnly<T extends @Untainted Object> extends View<List<? super T>> {
+    void set(T value);
+  }
+
+  // As for lowerBoundDeterminedNestedLowerBound.  @Untainted String has a proper supertype, but not
+  // within the declared upper bound of T, so T is @Untainted String.
+  void upperBoundDeterminedNestedLowerBound(View<List<? super @Untainted String>> v) {
+    UntaintedNestedSuperOnly<@Untainted String> n = (UntaintedNestedSuperOnly<@Untainted String>) v;
+  }
+
+  // As for lowerBoundDeterminedNestedLowerBound.  @Tainted S has no proper supertype, so T is
+  // @Tainted S.
+  <S> void typeVariableDeterminedNestedLowerBound(View<List<? super @Tainted S>> v) {
+    NestedSuperOnly<@Tainted S> n = (NestedSuperOnly<@Tainted S>) v;
+  }
+
+  // The value of `v` can be a `NestedSuperOnly<@Tainted S>`.
+  <S> void unsafeTypeVariableNestedLowerBoundWithProperSupertype(
+      View<List<? super @Untainted S>> v) {
+    // :: warning: [cast.unsafe]
+    NestedSuperOnly<@Untainted S> n = (NestedSuperOnly<@Untainted S>) v;
+  }
+
   // The invariant type argument of the expression bound ViewB<@Tainted String> determines T.
   <X extends ViewB<@Tainted String> & View<@Tainted String>> void sameClassExpressionBound(X x) {
     ViewB<@Tainted String> b = (ViewB<@Tainted String>) x;

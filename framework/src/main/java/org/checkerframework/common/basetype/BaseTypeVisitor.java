@@ -5330,9 +5330,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * extends View<List<? super E>>}, where only the type parameter of {@code View} is declared
    * {@link org.checkerframework.framework.qual.Covariant}, a value of type {@code View<List<?
    * super @Tainted String>>} that is a {@code W} has a type argument {@code E} that is a supertype
-   * of {@code @Tainted String}. If that lower bound has no proper supertype (see {@link
-   * #hasNoProperSupertype}), it is the type argument of the value, so it determines the type
-   * parameter if the corresponding lower bound of {@code castPart} is the same type.
+   * of {@code @Tainted String}. If that lower bound has no proper supertype within the declared
+   * upper bound of the type parameter (see {@link #hasNoProperSupertypeWithin}), it is the type
+   * argument of the value, so it determines the type parameter if the corresponding lower bound of
+   * {@code castPart} is the same type. For example, if the type parameter is declared {@code E
+   * extends @Untainted Object}, then the lower bound {@code @Untainted String} determines it.
    *
    * <p>This method follows only the positions whose types {@link TypeHierarchy#isSubtype} relates
    * by subtyping in the same direction: covariant type arguments, upper bounds of wildcards, and
@@ -5453,7 +5455,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               || TypesUtils.isCapturedTypeVariable(castLower.getUnderlyingType())) {
             continue;
           }
-          if (hasNoProperSupertype(exprLower)
+          if (hasNoProperSupertypeWithin(exprLower, typeParameter.getUpperBound())
               && typeHierarchy.isSubtype(exprLower, castLower)
               && typeHierarchy.isSubtype(castLower, exprLower)) {
             result.add(typeVarElement);
@@ -5471,15 +5473,37 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * the primary qualifiers of {@code type} are the top qualifiers, and so are those of its array
    * components unless array components are invariant, and if no type argument within {@code type}
    * varies. This method is conservative: it returns false for a type that has a wildcard type
-   * argument, for a raw type, and for a type variable. A covariant type argument must itself have
-   * no proper supertype. As {@link TypeHierarchy#isSubtype} does, this method ignores the type
-   * arguments of {@code java.lang.Class}. For example, {@code @Tainted String} has no proper
-   * supertype in the Tainting Checker, but {@code @Untainted String} does.
+   * argument, for a raw type, and for a use of a type variable that has no primary qualifier. A use
+   * of a type variable whose primary qualifiers are the top qualifiers, such as {@code @Tainted S},
+   * has no proper supertype. A covariant type argument must itself have no proper supertype. As
+   * {@link TypeHierarchy#isSubtype} does, this method ignores the type arguments of {@code
+   * java.lang.Class}. For example, {@code @Tainted String} has no proper supertype in the Tainting
+   * Checker, but {@code @Untainted String} does.
    *
    * @param type a type
    * @return true if {@code type} has no proper supertype that has the same Java type
    */
   private boolean hasNoProperSupertype(AnnotatedTypeMirror type) {
+    return hasNoProperSupertypeWithin(type, null);
+  }
+
+  /**
+   * Returns true if {@code type} has no proper supertype that has the same Java type and whose
+   * primary qualifiers are subtypes of those of {@code upperBound}. This is {@link
+   * #hasNoProperSupertype}, except that the primary qualifiers of {@code type} must be those of
+   * {@code upperBound} (or supertypes of them) rather than the top qualifiers. The qualifiers of
+   * array components and of type arguments must still have no proper supertype at all. For example,
+   * within the upper bound {@code @Untainted Object}, {@code @Untainted String} has no proper
+   * supertype in the Tainting Checker.
+   *
+   * @param type a type
+   * @param upperBound the declared upper bound of a type parameter whose type argument is a
+   *     supertype of {@code type}, or null to use the top qualifiers
+   * @return true if {@code type} has no proper supertype that has the same Java type and is within
+   *     {@code upperBound}
+   */
+  private boolean hasNoProperSupertypeWithin(
+      AnnotatedTypeMirror type, @Nullable AnnotatedTypeMirror upperBound) {
     switch (type.getKind()) {
       case ARRAY -> {
         // With invariant array components, every supertype has the same components.
@@ -5509,6 +5533,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           }
         }
       }
+      case TYPEVAR -> {
+        // Every annotated use of the same type variable is a subtype of the use whose primary
+        // qualifiers are the top qualifiers.  The loop below checks the primary qualifiers; it
+        // returns false if there are none.
+      }
       default -> {
         if (!type.getKind().isPrimitive()) {
           return false;
@@ -5518,8 +5547,15 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     TypeMirror underlyingType = type.getUnderlyingType();
     for (AnnotationMirror top : qualHierarchy.getTopAnnotations()) {
       AnnotationMirror anno = type.getPrimaryAnnotationInHierarchy(top);
+      AnnotationMirror max = top;
+      if (upperBound != null) {
+        AnnotationMirror boundAnno = upperBound.getEffectiveAnnotationInHierarchy(top);
+        if (boundAnno != null) {
+          max = boundAnno;
+        }
+      }
       // isSubtypeShallow returns true if underlyingType is not relevant to the checker.
-      if (anno == null || !qualHierarchy.isSubtypeShallow(top, anno, underlyingType)) {
+      if (anno == null || !qualHierarchy.isSubtypeShallow(max, anno, underlyingType)) {
         return false;
       }
     }
