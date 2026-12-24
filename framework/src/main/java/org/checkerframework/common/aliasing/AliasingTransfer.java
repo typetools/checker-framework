@@ -60,32 +60,16 @@ public class AliasingTransfer extends CFTransfer {
   /**
    * Case 1: For every assignment, the LHS is refined if the RHS has type {@code @Unique} and is a
    * method or constructor invocation. Otherwise, neither the LHS nor the RHS keeps a refinement,
-   * nor does any expression that depends on the LHS or might alias it; see {@link
-   * #processCommonAssignment}.
-   */
-  @Override
-  public TransferResult<CFValue, CFStore> visitAssignment(
-      AssignmentNode n, TransferInput<CFValue, CFStore> in) {
-    TransferResult<CFValue, CFStore> result = super.visitAssignment(n, in);
-    if (!isFreshUnique(n.getExpression())) {
-      // The value of the assignment expression is an alias of the RHS. The store cannot represent
-      // the assignment expression (which has a side effect), so processCommonAssignment did not
-      // widen it. Discard the RHS's value, which super.visitAssignment computed before the
-      // assignment.
-      result.setResultValue(null);
-    }
-    return result;
-  }
-
-  /**
-   * If the RHS is not a fresh {@code @Unique} expression, widens the LHS and the RHS, which are
-   * aliases of one another, in the store. Widening the LHS also removes the refinements of
+   * nor does any expression that depends on the LHS or might alias it.
+   *
+   * <p>If the RHS is not a fresh {@code @Unique} expression, this widens the LHS and the RHS, which
+   * are aliases of one another, in the store. Widening the LHS also removes the refinements of
    * expressions in the store that depend on the LHS or that might alias it, such as {@code x.f}
-   * after an assignment to {@code x}. The value of the assignment expression is also an alias, but
-   * the store cannot represent it; {@link #visitAssignment} discards that value.
+   * after an assignment to {@code x}. The value of the assignment expression is also an alias, so
+   * this returns null, and the assignment expression has no value.
    */
   @Override
-  protected void processCommonAssignment(
+  protected @Nullable CFValue processCommonAssignment(
       TransferInput<CFValue, CFStore> in,
       AssignmentNode assignment,
       Node lhs,
@@ -93,13 +77,12 @@ public class AliasingTransfer extends CFTransfer {
       CFStore store,
       @Nullable CFValue rhsValue) {
     if (isFreshUnique(rhs)) {
-      super.processCommonAssignment(in, assignment, lhs, rhs, store, rhsValue);
-      return;
+      return super.processCommonAssignment(in, assignment, lhs, rhs, store, rhsValue);
     }
     store.updateForAssignment(lhs, null);
-    // updateForAssignment(lhs, null) does not remove the value of a local variable LHS.
     store.clearValue(JavaExpression.fromNode(lhs));
     store.clearValue(JavaExpression.fromNode(rhs));
+    return null;
   }
 
   /**
