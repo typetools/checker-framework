@@ -2947,6 +2947,109 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * The converter does not read the {@code @Target} of an annotation interface from a class whose
+   * binary name it guessed from a stub-declared type that an import on demand makes available. The
+   * stub class {@code B} declares no member type {@code Missing}, so {@code @B.Missing}, written in
+   * another package via {@code import ...*;}, names no type. The unrelated top-level annotation
+   * interface {@code B$Missing}, whose {@code @Target} is {@code TYPE_USE}, has the guessed binary
+   * name. The converter records {@code @B.Missing} as a declaration annotation.
+   */
+  @Test
+  public void testOnDemandImportGuessHasUnknownTargets() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.ondemandguessannotation";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE)"
+              + " @interface B$Missing {}",
+          "B$Missing");
+      AScene scene =
+          sceneOfStub(
+              "package r;",
+              "import " + pkg + ".*;",
+              "class C {",
+              "  void m(@B.Missing String s) {}",
+              "}",
+              "package " + pkg + ";",
+              "public class B {}");
+      AClass clazz = scene.classes.get("r.C");
+      AField param = clazz.methods.get("m(Ljava/lang/String;)V").parameters.get(0);
+      Assert.assertNotNull(
+          "@B.Missing was not recorded on the parameter", param.lookup("B.Missing"));
+      Assert.assertNull("@B.Missing was recorded on the type", param.type.lookup("B.Missing"));
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * The binary name of a member type is the one that the InnerClasses attribute of its declaring
+   * class's class file records, even if it is not the conventional one. In the class files of the
+   * classpath classes {@code Base} and {@code Base$N}, the simple name of the member type {@code
+   * Base$N} is changed to {@code O}, so {@code Base.O} denotes the class {@code Base$N}.
+   */
+  @Test
+  public void testMemberTypeWithUnconventionalBinaryName() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unconventionalmembername";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir, pkg, "class Base { public static class N {} }", "Base", "Base$N");
+      // In each class file, the only CONSTANT_Utf8 entry "N" is the simple name in an InnerClasses
+      // attribute.
+      for (String className : new String[] {"Base", "Base$N"}) {
+        Path classFile = packageDir.resolve(className + ".class");
+        byte[] bytes = Files.readAllBytes(classFile);
+        byte[] simpleNameN = {1, 0, 1, 'N'};
+        int index = indexOf(bytes, simpleNameN, 0);
+        Assert.assertTrue("no simple name N in " + className, index >= 0);
+        Assert.assertTrue(
+            "two entries N in " + className, indexOf(bytes, simpleNameN, index + 1) < 0);
+        bytes[index + 3] = 'O';
+        Files.write(classFile, bytes);
+      }
+      String jaif = convert("package " + pkg + ";", "class C {", "  void m(Base.O x) {}", "}");
+      String pkgPath = pkg.replace('.', '/');
+      assertMethod(jaif, "C", "m(L" + pkgPath + "/Base$N;)V");
+      assertNoMethod(jaif, "C", "m(L" + pkgPath + "/Base$O;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A class file that cannot be loaded, but whose InnerClasses attribute shows that it is not
+   * declared as a stub type with the same binary name is, is not an unreadable classpath
+   * counterpart of the stub type. The class file {@code Owner$N.class} is too new for this JVM, and
+   * it is that of the member type {@code N} of {@code Owner}, not of the top-level stub class
+   * {@code Owner$N}. So the converter resolves {@code X}, written in the body of {@code Owner$N},
+   * to the member type {@code X} that {@code Owner$N} inherits from the stub class {@code Base}.
+   */
+  @Test
+  public void testTooNewClassFileOfOtherDeclarationIsNotCounterpart() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.toonewotherdeclaration";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(packageDir, pkg, "class Owner { static class N {} }", "Owner$N");
+      makeClassFileVersionUnsupported(packageDir.resolve("Owner$N.class"));
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class Owner$N extends Base {",
+              "  void m(X x) {}",
+              "}",
+              "class Base {",
+              "  class X {}",
+              "}");
+      assertMethod(jaif, "Owner$N", "m(L" + pkg.replace('.', '/') + "/Base$X;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * An import on demand that makes available a qualified name whose last identifier names a member
    * type that cannot be loaded determines the type that the name denotes, so a later import on
    * demand does not supply it. The stub class {@code A} extends the stub class {@code Base}, which
