@@ -2929,8 +2929,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     extendWithImplicitMethodInvocationNode(
         closeCallNode,
         (ExpressionTree) receiverTree,
-        ElementUtils.resolveTryWithResourcesCloseThrownTypes(
-            TreeUtils.typeOf(receiverTree), env));
+        ElementUtils.resolveTryWithResourcesCloseThrownTypes(TreeUtils.typeOf(receiverTree), env));
 
     if (resourceMayBeNull) {
       addLabelForNextNode(afterCloseLabel);

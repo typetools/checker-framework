@@ -807,8 +807,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param node the tree to report an error at
    * @param declarations the declarations that an implicit call might invoke
    */
-  protected void reportUnparseableSideEffectsOnly(
-      Tree node, List<ExecutableElement> declarations) {
+  protected void reportUnparseableSideEffectsOnly(Tree node, List<ExecutableElement> declarations) {
     for (ExecutableElement declaration : declarations) {
       if (modifiesNothing(declaration)) {
         // checkImplicitCall(Tree, ExecutableElement, JavaExpression) does not parse the contract.
