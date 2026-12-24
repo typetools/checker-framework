@@ -23,6 +23,8 @@ import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.framework.flow.CFAbstractAnalysis;
@@ -304,14 +306,33 @@ public class KeyForAnnotatedTypeFactory
     /**
      * {@inheritDoc}
      *
-     * <p>Rewrites {@code super} as {@code this}, where doing so does not change what the expression
-     * denotes (see {@link JavaExpression#superToThis}). {@code super} and {@code this} denote the
-     * same map, but the KeyFor hierarchy compares map expressions as strings. So the two must be
-     * written the same way for a key for either one to be a key for the other.
+     * <p>Rewrites the map expression {@code super} as {@code this}; see {@link #superMapToThis}.
      */
     @Override
     protected JavaExpression transform(JavaExpression javaExpr) {
-      return JavaExpression.superToThis(javaExpr);
+      return superMapToThis(javaExpr);
     }
+  }
+
+  /**
+   * Returns {@code this} if {@code mapExpr} is {@code super}, and otherwise returns {@code mapExpr}.
+   *
+   * <p>{@code super} and {@code this} denote the same map, but the KeyFor hierarchy compares map
+   * expressions as strings. So the two must be written the same way for a key for either one to be
+   * a key for the other.
+   *
+   * <p>A {@code super} within a larger expression is not rewritten. In particular, {@code
+   * super.map} is not rewritten as {@code this.map}: the two strings differ if a field of the
+   * current class hides {@code map}, and the string {@code this.map} would then name the hiding
+   * field.
+   *
+   * @param mapExpr an expression that denotes a map
+   * @return {@code this} if {@code mapExpr} is {@code super}, and otherwise {@code mapExpr}
+   */
+  public static JavaExpression superMapToThis(JavaExpression mapExpr) {
+    if (mapExpr instanceof SuperReference) {
+      return new ThisReference(mapExpr.getType());
+    }
+    return mapExpr;
   }
 }
