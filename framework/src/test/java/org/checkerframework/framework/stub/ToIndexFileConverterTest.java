@@ -1985,6 +1985,88 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A stub type that merely has a binary name that an import on demand guesses does not confirm the
+   * guess. The classpath interface {@code Outer} declares {@code Holder}, which declares no {@code
+   * N}. Via {@code import pkg.Outer.*;}, the guess for {@code Holder.N} is {@code
+   * Outer$Holder$N}, which is the binary name of an unrelated top-level stub class. So the later
+   * import {@code import r.*;} supplies {@code r.Holder.N}.
+   */
+  @Test
+  public void testOnDemandImportGuessNotConfirmedByUnrelatedStubType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.ondemandguessunrelatedstub";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir, pkg, "interface Outer { class Holder {} }", "Outer", "Outer$Holder");
+      String jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".Outer.*;",
+              "import r.*;",
+              "class D {",
+              "  void m(Holder.N x) {}",
+              "}",
+              "package " + pkg + ";",
+              "class Outer$Holder$N {}",
+              "package r;",
+              "public class Holder {",
+              "  public static class N {}",
+              "}");
+      assertNoMethod(jaif, "D", "m(L" + pkg.replace('.', '/') + "/Outer$Holder$N;)V");
+      assertMethod(jaif, "D", "m(Lr/Holder$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A supertype name that crosses an omitted classpath member type keeps the stub declaration that
+   * a search consulting the stub file finds, even if a search of the classpath alone reaches an
+   * unrelated class. The stub declaration of {@code Top} omits its classpath member type {@code
+   * Holder}, whose member type {@code Mid} extends {@code Base}. The stub declaration of {@code
+   * Base} declares {@code Extra}, so the supertype {@code Holder.Mid.Extra} of {@code Top.C}
+   * denotes {@code Base.Extra}, whose member type {@code Target} the name {@code Target}, written
+   * in the body of {@code C}, denotes. On the classpath, {@code Base} declares no {@code Extra}, but
+   * it inherits {@code Outer.Anc.Extra}.
+   */
+  @Test
+  public void testSupertypeViaOmittedClasspathMemberTypeKeepsStubMemberType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.omittedmemberstubsupertype";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Outer { static class Anc { static class Extra {} } }"
+              + " class Base extends Outer.Anc {}"
+              + " class Top { static class Holder { static class Mid extends Base {} } }",
+          "Outer",
+          "Outer$Anc",
+          "Outer$Anc$Extra",
+          "Base",
+          "Top",
+          "Top$Holder",
+          "Top$Holder$Mid");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class Base {",
+              "  static class Extra {",
+              "    class Target {}",
+              "  }",
+              "}",
+              "class Top {",
+              "  class C extends Holder.Mid.Extra {",
+              "    void m(Target x) {}",
+              "  }",
+              "}");
+      assertMethod(jaif, "Top$C", "m(L" + pkg.replace('.', '/') + "/Base$Extra$Target;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * Returns the directory for {@code pkg} within the directory that holds this test's class files.
    * That directory is on the classpath that {@link ToIndexFileConverter} loads classes from. If
    * this test's class files are not in a directory, this method makes JUnit skip the test.

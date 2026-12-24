@@ -2085,8 +2085,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       MemberName member = classMemberName(cu, first, identifiers, 1);
       result = member.binaryName();
       // A member type that cannot be loaded exists, so the name is not a guess, and a later import
-      // must not supply it.
-      if (member.unloadable() || stubDeclarationOfBinaryName(cu, result) != null) {
+      // must not supply it.  Likewise for a member type that the search found, even one that only
+      // the stub file declares.  A stub declaration that merely has a guessed binary name, such as
+      // a top-level type `p.Holder$N` for `Holder.N` where `p.Holder` declares no `N`, is unrelated
+      // to the name, so it does not stop a later import from supplying the name.
+      if (member.unloadable() || !member.guess()) {
         return result;
       }
     }
@@ -2358,8 +2361,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param unloadable true if an identifier of the name names a member type that the classpath
    *     declares but that cannot be loaded. Then that member type exists, so no other scope or
    *     import supplies the name, even though no class with {@code binaryName} can be loaded.
+   * @param guess true if an identifier of the name names no member type of the type that the
+   *     preceding identifiers name, so that {@code binaryName} is a guess. A class or stub
+   *     declaration that has {@code binaryName}, such as a top-level type {@code p.Holder$N} for
+   *     the name {@code Holder.N}, might be unrelated to the name.
    */
-  private record MemberName(@BinaryName String binaryName, boolean unloadable) {}
+  private record MemberName(@BinaryName String binaryName, boolean unloadable, boolean guess) {}
 
   /**
    * Returns the binary name of the type that {@code identifiers} names, as {@link
@@ -2377,7 +2384,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   private MemberName memberName(
       TypeDeclaration<?> declaration, @Identifier String[] identifiers, int start) {
     if (start == identifiers.length) {
-      return new MemberName(qualifiedStubBinaryName(declaration), false);
+      return new MemberName(qualifiedStubBinaryName(declaration), false, false);
     }
     Object nestedType = memberType(declaration, identifiers[start]);
     if (nestedType instanceof TypeDeclaration<?> nestedDecl) {
@@ -2396,9 +2403,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         // determined.
         unconfirmedBinaryNames.add(result);
       }
-      return new MemberName(result, true);
+      return new MemberName(result, true, false);
     }
-    return new MemberName(result, false);
+    return new MemberName(result, false, true);
   }
 
   /**
@@ -2511,13 +2518,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       } else if (nestedType instanceof Class<?> nestedClass) {
         clazz = nestedClass;
       } else if (nestedType == null) {
-        return new MemberName(memberBinaryNameGuess(clazz.getName(), identifiers, i), false);
+        return new MemberName(memberBinaryNameGuess(clazz.getName(), identifiers, i), false, true);
       } else {
         // Whether `identifiers[i]` names a member type of `clazz` cannot be determined.
         throw new UndeterminedNameException();
       }
     }
-    return new MemberName(clazz.getName(), false);
+    return new MemberName(clazz.getName(), false, false);
   }
 
   /**
@@ -3536,7 +3543,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (stubDecl != null
         && stubDecl.getNameAsString().equals(identifiers[identifiers.length - 1])) {
       Class<?> clazz = namedClasspathClass(declaration, identifiers);
-      if (clazz != null && !isDeclaredLike(stubDecl, clazz)) {
+      // `namedClasspathClass` does not consult the stub file, so for a name such as
+      // `Holder.Mid.Extra`, where the stub declaration of a supertype of the classpath class `Mid`
+      // declares `Extra`, it can reach a different class, such as a member type `Extra` of an
+      // ancestor of `Mid`.  That class does not replace the stub declaration that the name denotes.
+      if (clazz != null && clazz.getName().equals(binaryName) && !isDeclaredLike(stubDecl, clazz)) {
         return clazz;
       }
       return stubDecl;
