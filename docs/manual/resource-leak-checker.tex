@@ -637,6 +637,14 @@ report a resource that remains open on that path.  However, the Resource
 Leak Checker does not follow that path if the list ignores every exception
 type that the \<close()> call might throw (including \<RuntimeException> and
 \<Error>), because then it never reaches the call to \<addSuppressed()>.
+An exception is a \<close()> method that is annotated with
+\refqualclass{dataflow/qual}{TerminatesExecution}.  For such a call, the
+Resource Leak Checker also follows a path to \<addSuppressed()> for each
+possible type of the propagating exception, unless the list ignores that
+type; this ensures that the propagating exception is still rethrown.  So the
+Resource Leak Checker might follow the \<IllegalArgumentException> from
+\<addSuppressed()> even if the list ignores every exception type that
+\<close()> might throw.
 
 
 \sectionAndLabel{Closing a resource only if an operation fails}{resource-leak-success-flag}

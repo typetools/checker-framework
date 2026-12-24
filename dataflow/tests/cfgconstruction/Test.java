@@ -521,6 +521,20 @@ public class Test {
     }
   }
 
+  public <E extends IOException & Tag<? extends CharSequence>> void throwWildcardTagged()
+      throws E {}
+
+  // close() cannot throw the primary exception of type E that the try block throws, because an
+  // IntegerTaggedException is a Tag<Integer>, which is not a Tag<? extends CharSequence>, and no
+  // unchecked conversion applies, because it does not implement the raw type Tag.  So the
+  // addSuppressed() call for that primary exception cannot throw IllegalArgumentException.
+  public <E extends IOException & Tag<? extends CharSequence>> void selfSuppressionWildcardPrimary(
+      CloseThrowsIntegerTagged resource) throws IOException {
+    try (CloseThrowsIntegerTagged r = resource) {
+      this.<E>throwWildcardTagged();
+    }
+  }
+
   // A sealed class whose only permitted subclass is a final class that does not implement Tagged,
   // so no instance of it is a Tagged.
   abstract static sealed class SealedCloseException extends IOException

@@ -3463,19 +3463,46 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Returns true if a value of type {@code sub} is assignable to {@code sup}, possibly with an
    * unchecked conversion (JLS 5.1.9). That holds if {@code sub} is a subtype of {@code sup}, or if
-   * it is a subtype of the erasure of {@code sup} and has no supertype that is a parameterization
-   * of the same generic type as {@code sup} with different type arguments. For example, a class
-   * that implements the raw type {@code Tag} is assignable to {@code Tag<String>}, but a class that
-   * implements {@code Tag<Integer>} is not.
+   * its supertype that is an instance of the generic type of {@code sup} is raw, since unchecked
+   * conversion applies only to a raw type. For example, a class that implements the raw type {@code
+   * Tag} is assignable to {@code Tag<String>}, but a class that implements {@code Tag<Integer>} is
+   * not assignable to {@code Tag<String>} or to {@code Tag<? extends CharSequence>}.
    *
    * @param sub a type
    * @param sup a type
    * @return true if {@code sub} is assignable to {@code sup}, possibly with an unchecked conversion
    */
   private boolean isSubtypeUnchecked(TypeMirror sub, TypeMirror sup) {
-    return types.isSubtype(sub, sup)
-        || (types.isSubtype(sub, types.erasure(sup))
-            && !haveConflictingParameterizations(sub, sup));
+    if (types.isSubtype(sub, sup)) {
+      return true;
+    }
+    if (!types.isSubtype(sub, types.erasure(sup))) {
+      return false;
+    }
+    Element supElement = types.asElement(sup);
+    if (supElement == null) {
+      return false;
+    }
+    // Find the supertype of `sub` that is an instance of the generic type of `sup`.  The direct
+    // supertypes of a raw type are erased, so a supertype reached through a raw type is raw.
+    Set<Element> visited = new HashSet<>();
+    List<TypeMirror> worklist = new ArrayList<>();
+    worklist.add(sub);
+    while (!worklist.isEmpty()) {
+      TypeMirror t = worklist.remove(worklist.size() - 1);
+      if (t.getKind() != TypeKind.DECLARED) {
+        continue;
+      }
+      Element element = types.asElement(t);
+      if (element == null || !visited.add(element)) {
+        continue;
+      }
+      if (element.equals(supElement)) {
+        return ((DeclaredType) t).getTypeArguments().isEmpty();
+      }
+      worklist.addAll(types.directSupertypes(t));
+    }
+    return false;
   }
 
   /**
@@ -3742,6 +3769,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // block have contributed EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET nodes, the groups that do not
     // yet have a copy share a single copy, which rethrows each of their exceptions -- or two
     // copies, one for each value of the predicate `getCopyDiscriminator()`, if it differs on them.
+    // The groups that share a copy might differ in the predicates of enclosing finally blocks.  The
+    // enclosing finally blocks still give them different copies, but their stores have already
+    // merged in the shared copy of this finally block.  For example, if an exception that close()
+    // of an enclosing try-with-resources statement might throw shares a copy with one that it
+    // cannot throw, then the store of the latter reaches the IllegalArgumentException edge of the
+    // former's copy of the synthetic finally block.  That loses precision, but it is sound.
     List<RethrowGroup> groups = new ArrayList<>(rethrowGroups(exceptionalFinallyFrame));
     Predicate<TypeMirror> copyDiscriminator = exceptionalFinallyFrame.getCopyDiscriminator();
 

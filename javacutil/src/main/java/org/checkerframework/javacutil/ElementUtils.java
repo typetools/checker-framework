@@ -1146,6 +1146,7 @@ public final class ElementUtils {
     }
     Context ctx = InternalUtils.getJavacContext(env);
     com.sun.tools.javac.code.Types javacTypes = com.sun.tools.javac.code.Types.instance(ctx);
+    Symtab symtab = Symtab.instance(ctx);
     Type site = javacTypes.capture((Type) TypesUtils.upperBoundForMemberLookup(receiverType));
     MethodSymbol method = methods.get(0);
     Type methodType = javacTypes.memberType(site, method);
@@ -1196,7 +1197,14 @@ public final class ElementUtils {
       } else {
         allThrownTypes.add(otherThrownTypes);
       }
-      thrownTypes = intersectThrownTypes(thrownTypes, otherThrownTypes, javacTypes);
+      // Intersect only the checked exception types.  The unchecked ones come from
+      // `allThrownTypes` below, where erasure has not replaced a type variable of the receiver's
+      // class, such as `F extends IllegalStateException`, by its bound.
+      thrownTypes =
+          intersectThrownTypes(
+              checkedThrownTypes(thrownTypes, symtab, javacTypes),
+              checkedThrownTypes(otherThrownTypes, symtab, javacTypes),
+              javacTypes);
     }
     if (allThrownTypes.size() == 1) {
       return new ArrayList<>(thrownTypes);
@@ -1206,16 +1214,50 @@ public final class ElementUtils {
     // retain every unchecked exception type that some merged method declares, even if a type in
     // the result is a supertype of it.
     List<Type> result = new ArrayList<>(thrownTypes);
-    Symtab symtab = Symtab.instance(ctx);
     for (com.sun.tools.javac.util.List<Type> clause : allThrownTypes) {
       for (Type t : clause) {
-        if (javacTypes.isSubtype(t, symtab.runtimeExceptionType)
-            || javacTypes.isSubtype(t, symtab.errorType)) {
+        if (isUncheckedThrownType(t, symtab, javacTypes)) {
           addIfAbsent(t, result, javacTypes);
         }
       }
     }
     return new ArrayList<>(result);
+  }
+
+  /**
+   * Returns true if {@code t} is an unchecked exception type: a subtype of {@code RuntimeException}
+   * or of {@code Error}.
+   *
+   * @param t an exception type
+   * @param symtab the javac symbol table
+   * @param javacTypes the javac type utilities
+   * @return true if {@code t} is an unchecked exception type
+   */
+  private static boolean isUncheckedThrownType(
+      Type t, Symtab symtab, com.sun.tools.javac.code.Types javacTypes) {
+    return javacTypes.isSubtype(t, symtab.runtimeExceptionType)
+        || javacTypes.isSubtype(t, symtab.errorType);
+  }
+
+  /**
+   * Returns the checked exception types in {@code thrownTypes}.
+   *
+   * @param thrownTypes the exception types of a throws clause
+   * @param symtab the javac symbol table
+   * @param javacTypes the javac type utilities
+   * @return the elements of {@code thrownTypes} that are not unchecked exception types
+   */
+  private static com.sun.tools.javac.util.List<Type> checkedThrownTypes(
+      com.sun.tools.javac.util.List<Type> thrownTypes,
+      Symtab symtab,
+      com.sun.tools.javac.code.Types javacTypes) {
+    List<Type> result = new ArrayList<>(thrownTypes.size());
+    for (Type t : thrownTypes) {
+      if (!isUncheckedThrownType(t, symtab, javacTypes)) {
+        result.add(t);
+      }
+    }
+    return com.sun.tools.javac.util.List.from(result);
   }
 
   /**
@@ -1239,7 +1281,11 @@ public final class ElementUtils {
    * is the substituted throws clause, which {@link #getThrownTypesOfNoArgumentCall} returns. For
    * example, if a final class {@code R<E extends IOException>} declares {@code void close() throws
    * E}, the result for a receiver of type {@code R<FileNotFoundException>} is {@code
-   * [FileNotFoundException]}, not {@code [IOException]}.
+   * [FileNotFoundException]}, not {@code [IOException]}. This assumes that the receiver's type
+   * arguments are correct; the result is not a bound if heap pollution, which javac permits with an
+   * unchecked warning, has made them incorrect. For example, an unchecked conversion from the raw
+   * type {@code R} can give a receiver of type {@code R<FileNotFoundException>} whose {@code close}
+   * throws some other {@code IOException}.
    *
    * <p>The result might contain unchecked exception types, but it does not cover every unchecked
    * exception type that the method might throw.

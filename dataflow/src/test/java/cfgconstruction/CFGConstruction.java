@@ -233,6 +233,13 @@ public class CFGConstruction {
             inputFile, "selfSuppressionRawPrimary", clazz, /* analysis= */ null);
     cfg.checkInvariants();
     checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwStringTagged", "E", true);
+    // But an IntegerTaggedException, which implements Tag<Integer> rather than the raw type Tag, is
+    // not assignable to Tag<? extends CharSequence> (in selfSuppressionWildcardPrimary).
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionWildcardPrimary", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwWildcardTagged", "E", false);
     // close() can throw a SealedCloseException, which is not final, but whose only permitted
     // subclass is a final class that does not implement Tagged (in selfSuppressionSealedClose).  So
     // close() cannot throw the primary exception of type `E extends IOException & Tagged`.
