@@ -224,6 +224,19 @@ public class WidenedComparisonOperand {
     }
   }
 
+  // Rounding cannot change whether `f` is greater than a value of `k`, so the comparison refines
+  // `f`, but to the rounded value of `i`.
+  void floatVariableComparedToSmallRange(
+      @IntVal(16777217) int i, @IntRange(from = 0, to = 10) int k) {
+    float f = i;
+    if (f > k) {
+      // `f` is 16777216f, so this branch is reachable.
+      @DoubleVal(16777216) float ok = f;
+      // :: error: (assignment)
+      @DoubleVal(0) float wrong = f;
+    }
+  }
+
   void doubleVariableFromCastToFloat(
       @IntRange(from = 16777217, to = 16777300) int i,
       int @ArrayLenRange(from = 0, to = 16777216) [] a) {

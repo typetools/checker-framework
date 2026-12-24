@@ -160,6 +160,11 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
    * lower bound, but no annotation is both a lower bound and a superset of the integers that both
    * annotations permit. The result is the latter, which keeps dataflow refinement sound.
    *
+   * <p>Likewise, 0 is in the result if the {@code @DoubleVal} contains -0.0 and the other
+   * annotation permits 0, because {@code -0.0 == 0} is true. Then the result is not a subtype of
+   * the {@code @DoubleVal} unless it also contains 0.0, because {@link #isSubtypeQualifiers}
+   * distinguishes -0.0 from 0.0.
+   *
    * @param a1 an annotation from the Value Checker hierarchy
    * @param a2 an annotation from the Value Checker hierarchy
    * @return the greatest lower bound of {@code a1} and {@code a2} if one is {@code @DoubleVal} and
@@ -184,9 +189,12 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
       return null;
     }
     // An integer is permitted by `doubles` if its conversion to `double` is one of the values of
-    // `doubles`, as in `isSubtypeQualifiers`.  So 0 is not permitted by `@DoubleVal(-0.0)`, and
-    // 9007199254740993 is permitted by `@DoubleVal(9007199254740992.0)`.
+    // `doubles`, as in `isSubtypeQualifiers`.  So 9007199254740993 is permitted by
+    // `@DoubleVal(9007199254740992.0)`.  Also, 0 is permitted by `@DoubleVal(-0.0)`, though
+    // `isSubtypeQualifiers` distinguishes 0.0 from -0.0:  a comparison such as `d == -0.0` is true
+    // for a `d` whose value is 0, so omitting 0 would make a reachable branch bottom.
     List<Double> doubleValues = atypeFactory.getDoubleValues(doubles);
+    boolean permitsNegativeZero = doubleValues.contains(-0.0);
     List<Long> candidates;
     if (integersIsList) {
       candidates = atypeFactory.getIntValues(integers);
@@ -227,7 +235,7 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
     }
     Set<Long> result = new LinkedHashSet<>();
     for (Long l : candidates) {
-      if (doubleValues.contains(Double.valueOf((double) l))) {
+      if (doubleValues.contains(Double.valueOf((double) l)) || (l == 0 && permitsNegativeZero)) {
         result.add(l);
       }
     }

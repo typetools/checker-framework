@@ -1985,9 +1985,16 @@ public class ValueTransfer extends CFTransfer {
         currentAnno = roundedAnno;
       }
       // Combine the new annotations based on the results of the comparison with the existing
-      // type.
+      // type.  Round `anno` to `float` too:  it might be computed from the unrounded annotation of
+      // a `float`, as for `f > k` where `k` is `@IntRange(from = 0, to = 10)` and `f` holds the
+      // conversion of an `int` that is `@IntVal(16777217)`.  Then `anno` is `@IntVal(16777217)`,
+      // but `f` is 16777216f, so the greatest lower bound with the rounded `currentAnno` would be
+      // bottom.  Rounding is monotonic, so the rounded `anno` contains each value that `f` might
+      // have.
+      AnnotationMirror roundedNewAnno = atypeFactory.roundToFloat(anno, je.getType());
       AnnotationMirror newAnno =
-          qualHierarchy.greatestLowerBoundShallow(anno, je.getType(), currentAnno, je.getType());
+          qualHierarchy.greatestLowerBoundShallow(
+              roundedNewAnno, je.getType(), currentAnno, je.getType());
       if (storedWideRange
           && (AnnotationUtils.areSameByName(newAnno, ValueAnnotatedTypeFactory.DOUBLEVAL_NAME)
               || AnnotationUtils.areSameByName(newAnno, ValueAnnotatedTypeFactory.INTVAL_NAME))) {
