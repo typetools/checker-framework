@@ -1460,6 +1460,32 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * An import on demand of a type that the stub file does not declare does not import from an
+   * unrelated stub type whose binary name is the guessed binary name of the imported type. Here, the
+   * top-level type {@code p.Outer$Base} is not the member type {@code p.Outer.Base}, which neither
+   * the stub file nor the classpath declares.
+   */
+  @Test
+  public void testOnDemandImportOfUndeclaredMemberTypeAndDollarTopLevelType() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import p.Outer.Base.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(Entry e) {}",
+            "}",
+            "package p;",
+            "public class Outer {}",
+            "public class Outer$Base {",
+            "  public static class Entry {}",
+            "}",
+            "package r;",
+            "public class Entry {}");
+    assertMethod(jaif, "C", "m(Lr/Entry;)V");
+  }
+
+  /**
    * An import on demand of a package does not make available a top-level type of another package
    * that is package-private on the classpath, even if the stub file omits its access modifier, so
    * the top-level type does not shadow a type that a later import on demand makes available.
@@ -2459,6 +2485,8 @@ public class ToIndexFileConverterTest {
         if (xTooNew) {
           assertNoMethod(jaif, "C", "m(L" + pkgPath + "/B$X;)V");
           assertNoMethod(jaif, "C", "m(L" + pkgPath + "/I$X;)V");
+          // The converter emits `C.m`, with the unresolved name.
+          assertMethod(jaif, "C", "m(LX;)V");
         } else {
           assertMethod(jaif, "C", "m(L" + pkgPath + "/B$X;)V");
         }
