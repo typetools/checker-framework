@@ -615,4 +615,33 @@ public class FloatingPointUpperBoundRounding {
       @LTEqLengthOf("a") int j = i;
     }
   }
+
+  // The `double` overload of Math.min does not round `(float) n`, but the cast already did, and
+  // the call has the bound of `n`.  If `n` is 67108870, `a.length` is 67108871, and `i` is
+  // 67108871, then the comparisons are true, because `(float) n` is 67108872.0f.
+  void mathMinDoubleOfRoundedFloat(int[] a, @LTLengthOf("#1") int n, double e, int i) {
+    if (Math.min((float) n, 67108872.0) > e) {
+      // :: error: (assignment)
+      @LTLengthOf("a") double bad = e;
+    }
+    double copy;
+    if (Math.min((float) n, 67108872.0) > (copy = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int bad = i;
+    }
+  }
+
+  // The `double` overload of Math.min converts `n` exactly, so the call has a valid bound.
+  void mathMinDoubleOfInt(int[] a, @LTLengthOf("#1") int n, double d, double e) {
+    if (Math.min(n, d) > e) {
+      @LTLengthOf("a") double ok = e;
+    }
+  }
+
+  // An identity cast does not round its operand.
+  void identityCast(int[] a, @LTLengthOf("#1") double limit, double d) {
+    if (d <= (double) limit) {
+      @LTLengthOf("a") double checked = d;
+    }
+  }
 }

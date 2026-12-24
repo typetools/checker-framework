@@ -242,8 +242,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // with the new bound, so that no fact about the old array is restored for the new array.
       // Also remove facts that name a variable that a dimension assigns, as `b` in
       // `a = new int[n][(b = c).length]`:  such a fact might come from the value of a node that was
-      // computed before the assignment, so it would be about the old value of the variable.
-      Predicate<String> stalePrevious = namesTarget.or(namesAssignedInDims);
+      // computed before the assignment, so it would be about the old value of the variable.  For
+      // an array element target, as in `rows[0] = new int[k]`, `namesTarget` names nothing, so
+      // `namesTargetElement` removes the facts that might name the element, such as the fact
+      // `@LTLengthOf("rows[0]")` for `k`, which describes the old row.
+      Predicate<String> namesTargetElement = mightNameAssignedElement(arrayExpr);
+      Predicate<String> stalePrevious =
+          namesTarget.or(namesTargetElement).or(namesAssignedInDims);
       String arrayString = arrayExpr.toString();
       LessThanLengthOf newInfo =
           (LessThanLengthOf) UBQualifier.createUBQualifier(arrayString, "-1");
@@ -262,7 +267,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // assignment, as `sizes[box.n + (box = other).width]` reads `box.n`, but a Java expression
       // omits the qualifier `(box = other)` of the static field `Box.width`.
       // `insertUnlessStale` checks for variables that `dim` itself assigns.
-      Predicate<String> staleNew = namesTarget.or(namesAssignedInLaterDims);
+      Predicate<String> staleNew =
+          namesTarget.or(namesTargetElement).or(namesAssignedInLaterDims);
 
       // The refinements of `dim` and of its operands hold when `node` completes.  Code that is
       // evaluated later, as `i = 0` in `sink(a = new int[i + 1], a[i], i = 0)`, does not matter.
@@ -370,7 +376,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * returns true for the {@code double} conditional expression {@code b ? (c ? n : f) : d}, because
    * the inner conditional expression, of type {@code float}, converts {@code n} to {@code float}.
    * If {@code n} is 67108870 and has type {@code @LTLengthOf("a")}, then the inner conditional
-   * expression might be 67108872.0f, though its type is {@code @LTLengthOf("a")}.
+   * expression might be 67108872.0f, though its type is {@code @LTLengthOf("a")}. Likewise, looks
+   * through the arguments of a call to {@code Math.min}, whose type the Upper Bound Checker
+   * computes from the types of its arguments, as for {@code Math.min((float) n, 67108872.0)}.
    *
    * @param value a value
    * @return true if the bound of {@code value} might describe a value from before rounding to a
@@ -397,10 +405,33 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         // Boxing or unboxing a `double` does not change it, and the result has the bound of the
         // value, as `Double boxed = (double) (float) n` does.
         node = boxedOrUnboxedValue(invocation);
+      } else if (node instanceof MethodInvocationNode invocation && isMathMinCall(invocation)) {
+        // The Upper Bound Checker gives a call to `Math.min` a type that it computes from the
+        // types of the arguments.  It discards the bound of an argument that the call's own
+        // conversion might round, but not of an argument that was rounded earlier, as `(float) n`
+        // is in the `double` call `Math.min((float) n, 67108872.0)`.  (A `float` call is handled
+        // above, by `isUnroundedFloat`.)
+        for (Node argument : invocation.getArguments()) {
+          if (boundOfValueMightPrecedeRounding(argument)) {
+            return true;
+          }
+        }
+        return false;
       } else {
         return false;
       }
     }
+  }
+
+  /**
+   * Returns true if the given method invocation is a call to {@code Math.min}.
+   *
+   * @param invocation a method invocation
+   * @return true if {@code invocation} is a call to {@code Math.min}
+   */
+  private boolean isMathMinCall(MethodInvocationNode invocation) {
+    MethodInvocationTree invocationTree = invocation.getTree();
+    return invocationTree != null && atypeFactory.isMathMin(invocationTree);
   }
 
   /**
@@ -658,6 +689,27 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     TreePath path = targetTree == null ? null : atypeFactory.getPath(targetTree);
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
     return expression -> dependentTypesHelper.mightName(expression, variable, path);
+  }
+
+  /**
+   * Returns a predicate that is true of each Java expression that might name the array element
+   * that {@code targetExpr} denotes, or a predicate that is always false if {@code targetExpr} is
+   * not an array access. An array element has no {@link VariableElement}, so {@link
+   * #mightNameAssignedVariable} does not handle it. An expression names the element {@code
+   * rows[0]} if it contains an array access whose array might alias {@code rows}, such as {@code
+   * rows[0]}, {@code rows[i]}, or {@code alias[0]}, or a method call that might return the element.
+   * This method is conservative: it returns a predicate that is true of each expression that
+   * contains an array access or a method call (or a parenthesis, as in a cast).
+   *
+   * @param targetExpr the Java expression for the left-hand side of an assignment
+   * @return a predicate that is true of each Java expression that might name the array element that
+   *     {@code targetExpr} denotes
+   */
+  private static Predicate<String> mightNameAssignedElement(JavaExpression targetExpr) {
+    if (!(targetExpr instanceof ArrayAccess)) {
+      return expression -> false;
+    }
+    return expression -> expression.indexOf('[') >= 0 || expression.indexOf('(') >= 0;
   }
 
   /**
@@ -1449,11 +1501,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Returns true if the value of {@code operand}, an operand of a comparison, is the result of a
    * primitive conversion or cast that might round the value, possibly through assignments, exact
-   * widening conversions (see {@link #isExactWidening}), and casts that widen exactly (see {@link
-   * #isExactConversion}), as for {@code (double) l} or {@code d = l} where {@code d} is a {@code
-   * double} and {@code l} is a {@code long}. Returns false for an exact widening of a value that is
-   * not itself converted, as for a {@code float} variable {@code f} in {@code limit == f}, where
-   * {@code limit} is a {@code double}, or for {@code (double) n}, where {@code n} is an {@code int}.
+   * widening conversions (see {@link #isExactWidening}), casts that widen exactly (see {@link
+   * #isExactConversion}), and identity casts (see {@link #isIdentityCast}), as for {@code
+   * (double) l} or {@code d = l} where {@code d} is a {@code double} and {@code l} is a {@code
+   * long}. Returns false for an exact widening of a value that is not itself converted, as for a
+   * {@code float} variable {@code f} in {@code limit == f}, where {@code limit} is a {@code
+   * double}, for {@code (double) n}, where {@code n} is an {@code int}, or for {@code (double) d},
+   * where {@code d} is a {@code double}.
    *
    * @param operand an operand of a comparison
    * @return true if the value of {@code operand} is the result of a conversion or cast that might
@@ -1467,9 +1521,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       } else if (node instanceof WideningConversionNode widening && isExactWidening(widening)) {
         node = widening.getOperand();
       } else if (node instanceof TypeCastNode cast
-          && isExactConversion(cast.getOperand(), cast.getType().getKind())) {
+          && (isIdentityCast(cast)
+              || isExactConversion(cast.getOperand(), cast.getType().getKind()))) {
         // The control flow graph represents an explicit cast, as in `(double) n` for an `int` `n`,
-        // as a `TypeCastNode` rather than as a `WideningConversionNode`.
+        // as a `TypeCastNode` rather than as a `WideningConversionNode`.  An identity cast, as in
+        // `(double) d` for a `double` `d`, does not change the value.  The caller separately checks
+        // whether the bound of the operand might describe a value from before rounding (see
+        // `boundMightPrecedeRounding`).
         node = cast.getOperand();
       } else {
         return node instanceof WideningConversionNode
@@ -1494,6 +1552,18 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    */
   private boolean isExactWidening(WideningConversionNode widening) {
     return isExactConversion(widening.getOperand(), widening.getType().getKind());
+  }
+
+  /**
+   * Returns true if the given cast converts a primitive value to its own type, as {@code (double)
+   * d} does for a {@code double} {@code d}. Such a cast does not change the value.
+   *
+   * @param cast a cast
+   * @return true if {@code cast} converts a primitive value to its own type
+   */
+  private static boolean isIdentityCast(TypeCastNode cast) {
+    TypeKind to = cast.getType().getKind();
+    return to.isPrimitive() && cast.getOperand().getType().getKind() == to;
   }
 
   /**
