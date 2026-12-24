@@ -4637,7 +4637,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       CompilationUnit cu = supertype.findCompilationUnit().orElse(null);
       Class<?> clazz =
           declaration == null
-              ? classWithCanonicalName(binaryName, qualifiedNameCandidates(typeName, cu))
+              ? classWithCanonicalName(
+                  binaryName, qualifiedNameCandidates(typeName, binaryName, cu))
               : namedClasspathClass(declaration, identifiers, cu);
       if (clazz != null && !isDeclaredLike(stubDecl, clazz)) {
         return clazz;
@@ -4691,30 +4692,68 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * {@code p.Host.A$B.N}. The name denotes a class on the classpath whose canonical name is one of
    * these, rather than a type declaration of the stub file that merely has the same binary name.
    *
+   * <p>The result contains only the names of the scope that supplied the name, as {@link
+   * #resolveInContext} determines it: a single-type import shadows the current package, which
+   * shadows an import on demand (JLS 6.4.1). So, if a single-type import yields {@code
+   * binaryName}, then a name that an import on demand makes, and that yields the same binary name,
+   * is not a candidate. If no scope yields {@code binaryName}, then the result contains the names
+   * of every scope.
+   *
    * @param typeName a type name as written in the stub file
+   * @param binaryName the binary name that resolution of {@code typeName} yields
    * @param cu the stub file's compilation unit in which {@code typeName} is written, or null for a
    *     detached node
    * @return the fully qualified names that {@code typeName} can stand for
    */
   private Set<String> qualifiedNameCandidates(
-      @FullyQualifiedName String typeName, @Nullable CompilationUnit cu) {
-    Set<String> result = new HashSet<>();
-    result.add(typeName);
+      @FullyQualifiedName String typeName,
+      @BinaryName String binaryName,
+      @Nullable CompilationUnit cu) {
     ImportContext context = importContext(cu);
+    // The names that each scope makes of `typeName`, in the order in which `resolveInContext`
+    // consults the scopes.
+    List<Set<String>> scopes = new ArrayList<>();
+    Set<String> singleTypeImportNames = new HashSet<>();
     for (String declName : context.singleTypeImports()) {
       String merged = mergeImport(declName, typeName);
       if (merged != null) {
-        result.add(merged);
+        singleTypeImportNames.add(merged);
       }
     }
+    scopes.add(singleTypeImportNames);
     if (context.pkgName() != null) {
-      result.add(context.pkgName() + "." + typeName);
+      scopes.add(Collections.singleton(context.pkgName() + "." + typeName));
     }
+    Set<String> onDemandImportNames = new HashSet<>();
     for (String prefix : context.onDemandImports()) {
-      result.add(prefix + "." + typeName);
+      onDemandImportNames.add(prefix + "." + typeName);
     }
-    result.add("java.lang." + typeName);
-    return result;
+    onDemandImportNames.add("java.lang." + typeName);
+    scopes.add(onDemandImportNames);
+    scopes.add(Collections.singleton(typeName));
+
+    Set<String> all = new HashSet<>();
+    for (Set<String> scope : scopes) {
+      Set<String> selected = new HashSet<>();
+      for (String name : scope) {
+        @SuppressWarnings("signature") // a fully qualified name followed by a type name
+        @FullyQualifiedName String fqName = name;
+        String nameBinaryName;
+        try {
+          nameBinaryName = classBinaryName(fqName, cu);
+        } catch (UndeterminedNameException | ClassFormatError e) {
+          nameBinaryName = null;
+        }
+        if (binaryName.equals(nameBinaryName)) {
+          selected.add(name);
+        }
+      }
+      if (!selected.isEmpty()) {
+        return selected;
+      }
+      all.addAll(scope);
+    }
+    return all;
   }
 
   /**

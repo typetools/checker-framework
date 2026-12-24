@@ -4950,6 +4950,61 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A single-type import that supplies a supertype name shadows an import on demand that would
+   * supply it too (JLS 6.4.1), even if both yield the same binary name. The classpath class {@code
+   * Host} declares {@code A$B}, which declares {@code N}, which inherits {@code Marker} from {@code
+   * I}. The stub file declares an unrelated top-level class {@code Host$A}, which declares {@code
+   * B}, which declares {@code N}, which declares {@code Marker}. Both {@code N}s have the binary
+   * name {@code Host$A$B$N}. Via {@code import pkg.Host$A.B.N;}, the supertype name {@code N}
+   * denotes the stub type, whether or not {@code import pkg.Host.A$B.*;} follows.
+   */
+  @Test
+  public void testSingleTypeImportOfSupertypeShadowsOnDemandImportOfSameBinaryName()
+      throws Exception {
+    String pkg = "org.checkerframework.framework.stub.supertypeimportprecedence";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(packageDir, pkg, "public interface I { class Marker {} }", "I", "I$Marker");
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "public class Host {"
+              + " public static class A$B { public static class N implements I {} } }",
+          "Host",
+          "Host$A$B",
+          "Host$A$B$N");
+      String pkgPath = pkg.replace('.', '/');
+      String[] stubTypes = {
+        "package " + pkg + ";",
+        "public class Host$A {",
+        "  public static class B {",
+        "    public static class N {",
+        "      public class Marker {}",
+        "    }",
+        "  }",
+        "}"
+      };
+      for (boolean withOnDemandImport : new boolean[] {false, true}) {
+        List<String> lines = new ArrayList<>();
+        lines.add("package q;");
+        lines.add("import " + pkg + ".Host$A.B.N;");
+        if (withOnDemandImport) {
+          lines.add("import " + pkg + ".Host.A$B.*;");
+        }
+        lines.add("class C extends N {");
+        lines.add("  void m(Marker x) {}");
+        lines.add("}");
+        lines.addAll(Arrays.asList(stubTypes));
+        String jaif = convert(lines.toArray(new String[0]));
+        assertNoMethod(jaif, "C", "m(L" + pkgPath + "/I$Marker;)V");
+        assertMethod(jaif, "C", "m(L" + pkgPath + "/Host$A$B$N$Marker;)V");
+      }
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * Cyclic inheritance, which is illegal, does not make a resolution within a search for an
    * inherited member type depend on the order of the converter's lookups. A search of {@code A} for
    * {@code N} resolves the supertype {@code p.B.M} of {@code A}, and that resolution is cut short
