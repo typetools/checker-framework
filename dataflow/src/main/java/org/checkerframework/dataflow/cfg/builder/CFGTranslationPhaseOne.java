@@ -3388,6 +3388,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * subclasses does. A single permitted subclass must be a subtype of all the other types: if
    * {@code close()} throws a sealed exception class whose final permitted subclasses implement
    * {@code L} and {@code R} respectively, then no subclass of it is an {@code IOException & L & R}.
+   * A permitted subclass replaces the sealed type only if it might be a subtype of the sealed type
+   * with its type arguments: if the sealed type is {@code Tag<String>}, a permitted subclass that
+   * implements {@code Tag<Integer>} is not considered.
    * Each pair of the other types must have a common subclass, which is necessary but not
    * sufficient for all of them to have one.
    *
@@ -3423,7 +3426,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // permitted subclasses.  Each permitted subclass is lower in the hierarchy than the sealed
     // type, so this recursion terminates.
     for (int i = 0; i < conjuncts.size(); i++) {
-      Element element = types.asElement(types.erasure(conjuncts.get(i)));
+      TypeMirror sealedType = conjuncts.get(i);
+      Element element = types.asElement(types.erasure(sealedType));
       if (element instanceof TypeElement typeElement
           && typeElement.getModifiers().contains(Modifier.SEALED)) {
         List<? extends TypeMirror> permittedSubclasses = typeElement.getPermittedSubclasses();
@@ -3432,8 +3436,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           continue;
         }
         for (TypeMirror permitted : permittedSubclasses) {
+          TypeMirror permittedErased = types.erasure(permitted);
+          // The erasure discards the type arguments of the sealed type:  if it is Tag<String>, a
+          // permitted subclass that implements Tag<Integer> is not a subclass of it.
+          if (!mayHaveCommonSubclass(permittedErased, sealedType)) {
+            continue;
+          }
           List<TypeMirror> replaced = new ArrayList<>(conjuncts);
-          replaced.set(i, types.erasure(permitted));
+          replaced.set(i, permittedErased);
           if (mayHaveCommonSubclass(replaced, cache)) {
             return true;
           }

@@ -1288,8 +1288,14 @@ public final class ElementUtils {
    * throws some other {@code IOException}. Likewise, the result is not a bound if the method calls
    * an override that javac accepts with an unchecked warning, as when {@code close} forwards to
    * {@code Op<E>.close()} and the method that runs is {@code close() throws IOException} in a
-   * class {@code Impl<E extends Exception> implements Op<E>}. Like javac, this method trusts the
-   * type arguments in these cases; erasing the throws clause instead would make the result {@code
+   * class {@code Impl<E extends Exception> implements Op<E>}. Nor is it a bound if the method calls
+   * a merged method whose throws clause javac's merge narrows, which javac permits without even an
+   * unchecked warning (see {@link #getThrownTypesOfNoArgumentCall}): if {@code close} forwards to
+   * {@code Both<?, ?>.close()}, where {@code Both<X, Y>} inherits {@code void close() throws X} and
+   * {@code void close() throws Y}, then javac permits the call in a method whose throws clause is
+   * {@code E}, but an implementation of {@code Both<IOException, IOException>} can throw an {@code
+   * IOException} when {@code E} is {@code SQLException}. Like javac, this method trusts the type
+   * arguments in these cases; erasing the throws clause instead would make the result {@code
    * [IOException]} for every receiver of type {@code R<FileNotFoundException>}.
    *
    * <p>The result might contain unchecked exception types, but it does not cover every unchecked

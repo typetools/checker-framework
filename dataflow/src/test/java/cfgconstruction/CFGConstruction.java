@@ -264,6 +264,14 @@ public class CFGConstruction {
             inputFile, "selfSuppressionSealedJoinedBounds", clazz, /* analysis= */ null);
     cfg.checkInvariants();
     checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwLeftRight", "E", true);
+    // A permitted subclass of the sealed SealedTag replaces SealedTag<String> only if it might be a
+    // SealedTag<String> (in selfSuppressionSealedParameterized).  The permitted subclass that is an
+    // OpenFailureException is a SealedTag<Integer>, so close() cannot throw the primary exception.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionSealedParameterized", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwStringSealedTag", "E", false);
     // close() throws a non-final class that implements Tag<String> (in
     // selfSuppressionWildcardNonFinal), and no subclass of it is the primary exception of type
     // `E extends IOException & Tag<? extends Number>`.  But a subclass of a class that implements

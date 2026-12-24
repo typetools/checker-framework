@@ -611,6 +611,35 @@ public class Test {
     }
   }
 
+  // A sealed generic interface.  Its only permitted subclass that is a Tag<String> is not an
+  // OpenFailureException.
+  sealed interface SealedTag<T> permits IntegerSealedTagException, StringSealedTagException {}
+
+  static class OpenFailureException extends IOException {}
+
+  static final class IntegerSealedTagException extends OpenFailureException
+      implements SealedTag<Integer> {}
+
+  static final class StringSealedTagException extends IOException implements SealedTag<String> {}
+
+  interface CloseThrowsOpenFailure extends AutoCloseable {
+    @Override
+    void close() throws OpenFailureException;
+  }
+
+  public <E extends IOException & SealedTag<String>> void throwStringSealedTag() throws E {}
+
+  // close() cannot throw the primary exception of type E that the try block throws:  the only
+  // permitted subclass of SealedTag that is an OpenFailureException implements SealedTag<Integer>,
+  // not SealedTag<String>.  So the addSuppressed() call for that primary exception cannot throw
+  // IllegalArgumentException.
+  public <E extends IOException & SealedTag<String>> void selfSuppressionSealedParameterized(
+      CloseThrowsOpenFailure resource) throws IOException {
+    try (CloseThrowsOpenFailure r = resource) {
+      this.<E>throwStringSealedTag();
+    }
+  }
+
   // A non-final class that implements Tag<String>.  No subclass of it is a Tag<? extends Number>.
   static class StringTaggedNonFinalException extends IOException implements Tag<String> {}
 
