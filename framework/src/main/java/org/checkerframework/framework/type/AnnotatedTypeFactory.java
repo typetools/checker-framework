@@ -3003,6 +3003,17 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * expression.iterator().next()}. If {@code expression} is an array, it is the component type of
    * the array.
    *
+   * <p>If {@code expression} is a multi-catch parameter, whose type is a union type, the result is
+   * the least upper bound of the element types of the alternatives. That is a supertype of each
+   * of them if they differ only in their primary qualifiers, as for elements of type
+   * {@code @NonNull String} and {@code @Nullable String}. However, it is only an approximation if
+   * they differ in an invariant type argument: for elements of type
+   * {@code List<@NonNull String>} and {@code List<@Nullable String>}, the result might be
+   * {@code List<@Nullable String>}, which is not a supertype of {@code List<@NonNull String>}. A
+   * caller that checks assignment compatibility, as for the variable of an enhanced {@code for}
+   * loop, should also check the element type of each alternative, which {@link
+   * #getIterableElementTypeOfAlternative} returns.
+   *
    * @param expression an expression whose type is an array or implements {@link Iterable}
    * @return the type of {@code expression.iterator().next()}, or if {@code expression} is an array,
    *     the component type of the array
