@@ -13,11 +13,24 @@ public class SideEffectsOnlyAliasedCallReceiver {
     @Nullable Object get() {
       return item;
     }
+
+    @Pure
+    @Nullable Object lookup(String key) {
+      return key.isEmpty() ? null : item;
+    }
   }
 
   static class Other {
     @Nullable Object item;
+
+    @Pure
+    @Nullable Object find(Box key) {
+      return key.item;
+    }
   }
+
+  @SideEffectsOnly("#1")
+  static void touch(String s) {}
 
   @SideEffectsOnly("#1")
   static void clear(Box b) {
@@ -41,6 +54,24 @@ public class SideEffectsOnlyAliasedCallReceiver {
     if (a.get() != null) {
       clearOther(o);
       a.get().toString();
+    }
+  }
+
+  // `key` and `otherKey` might be the same object, but a String is immutable, so `touch` cannot
+  // change the value of `a.lookup(key)`.
+  void immutableArgument(Box a, String key, String otherKey) {
+    if (a.lookup(key) != null) {
+      touch(otherKey);
+      a.lookup(key).toString();
+    }
+  }
+
+  // `key` might be `b`, which `clear` modifies.
+  void aliasedMutableArgument(Other o, Box key, Box b) {
+    if (o.find(key) != null) {
+      clear(b);
+      // :: error: [dereference.of.nullable]
+      o.find(key).toString();
     }
   }
 }

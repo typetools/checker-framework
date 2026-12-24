@@ -1837,7 +1837,7 @@ public abstract class CFAbstractTransfer<
    * @param type a type
    * @return true if every value of {@code type} is immutable
    */
-  private static boolean isImmutableWithSubtypes(TypeMirror type) {
+  /*package-private*/ static boolean isImmutableWithSubtypes(TypeMirror type) {
     if (type.getKind().isPrimitive()) {
       return true;
     }
@@ -2884,7 +2884,7 @@ public abstract class CFAbstractTransfer<
      * might write the static fields of the class and every object reached through them, so this
      * method returns true if {@code operand} might be a mutable object.
      *
-     * <p>This method also returns false if {@code seOnlyExpr} is a fresh array that holds no
+     * <p>This method also returns false if {@code seOnlyExpr} is a fresh array that can hold no
      * existing object (see {@link #reachesNoExistingObject}), as {@code new Object[0]} is. The call
      * creates the array after {@code operand} was evaluated, so the array is not the object that
      * {@code operand} denotes, and it reaches no object that existed before the call.
@@ -3785,10 +3785,10 @@ public abstract class CFAbstractTransfer<
      * {@code h.box} might have a field that refers back to {@code h}, through which the call might
      * reassign {@code h.box}. Therefore, this method treats an expression that designates an object
      * like one that designates a location, unless the object reaches no mutable object other than
-     * itself (see {@link #reachesNoOtherMutableObject}) or is a fresh array that holds no existing
-     * object (see {@link #reachesNoExistingObject}). For such an object, the call writes only the
-     * object itself, so this method checks only whether the object might hold {@code location} (see
-     * {@link CFAbstractStore#sideEffectedObjectMayHoldLocation}).
+     * itself (see {@link #reachesNoOtherMutableObject}) or is a fresh array that can hold no
+     * existing object (see {@link #reachesNoExistingObject}). For such an object, the call writes
+     * only the object itself, so this method checks only whether the object might hold {@code
+     * location} (see {@link CFAbstractStore#sideEffectedObjectMayHoldLocation}).
      *
      * <p>Nor does the analysis determine which expressions denote an object that is reached through
      * {@code seOnlyExpr}: after {@code c = a.inner}, a call that side-effects {@code a} might write
@@ -3802,8 +3802,8 @@ public abstract class CFAbstractTransfer<
      * @return true if the call might write the location that {@code location} denotes
      */
     private boolean sideEffectsOnlyMayWrite(JavaExpression location, JavaExpression seOnlyExpr) {
-      // A fresh array that holds no existing object, as `new Object[0]` does, reaches only itself
-      // and other fresh arrays, which no location in the comparison denotes.
+      // A fresh array that can hold no existing object, as `new Object[0]` cannot, reaches only
+      // itself, which no location in the comparison denotes.
       boolean writesOnlyItself =
           reachesNoOtherMutableObject(seOnlyExpr.getType())
               || (seOnlyExpr instanceof ArrayCreation arrayCreation
@@ -3900,31 +3900,37 @@ public abstract class CFAbstractTransfer<
     }
 
     /**
-     * Returns true if the fresh array that the given array creation yields holds no existing
-     * object, so that a call that side-effects it reaches no object other than fresh arrays. That
-     * is the case if each initializer is a primitive, null, a class literal (which denotes a {@code
-     * Class} object that the call cannot modify, as in {@code CFAbstractStore.mayBeSameObject}), or
-     * an array creation that itself holds no existing object. For example, it is the case for
-     * {@code new Object[0]}, {@code new Object[2][3]}, and {@code new Object[] {null}}, but not for
-     * {@code new Object[] {alias}}.
+     * Returns true if the fresh array that the given array creation yields can hold no existing
+     * mutable object, neither initially nor during a call that side-effects it, so that the call
+     * reaches no object that existed before the call. That is the case if the array has no
+     * elements, as for {@code new Object[0]} and {@code new Object[] {}}, or if its elements are of
+     * a primitive or an immutable final JDK type (see {@link
+     * CFAbstractTransfer#isImmutableWithSubtypes}), as for {@code new int[3]} and {@code new
+     * String[] {s}}.
+     *
+     * <p>It is not the case for any other array, even one that initially holds only null or fresh
+     * arrays, such as {@code new Object[] {null}} or {@code new Object[2][3]}: the call might store
+     * an existing object in the array, such as one that it receives as another argument, and then
+     * modify that object through the array. A {@code @SideEffectsOnly("#1")} annotation permits
+     * {@code array[0] = h; array[0].item = null;}, because both writes are rooted at the array.
      *
      * @param arrayCreation an array creation that a call side-effects
-     * @return true if the fresh array that {@code arrayCreation} yields holds no existing object
+     * @return true if the fresh array that {@code arrayCreation} yields can hold no existing
+     *     mutable object
      */
     private boolean reachesNoExistingObject(ArrayCreation arrayCreation) {
-      for (JavaExpression initializer : arrayCreation.getInitializers()) {
-        TypeKind initializerKind = initializer.getType().getKind();
-        if (initializerKind.isPrimitive()
-            || initializerKind == TypeKind.NULL
-            || initializer instanceof ClassName) {
-          continue;
-        }
-        if (initializer instanceof ArrayCreation nested && reachesNoExistingObject(nested)) {
-          continue;
-        }
-        return false;
+      TypeMirror arrayType = arrayCreation.getType();
+      if (arrayType.getKind() == TypeKind.ARRAY
+          && isImmutableWithSubtypes(((ArrayType) arrayType).getComponentType())) {
+        return true;
       }
-      return true;
+      List<@Nullable JavaExpression> dimensions = arrayCreation.getDimensions();
+      if (dimensions.isEmpty()) {
+        return arrayCreation.getInitializers().isEmpty();
+      }
+      return dimensions.get(0) instanceof ValueLiteral length
+          && length.getValue() instanceof Integer i
+          && i == 0;
     }
 
     /**
