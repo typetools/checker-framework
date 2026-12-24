@@ -2156,9 +2156,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the {@code new} expressions, one of which created the receiver of a call, if the
-   * receiver is an object that the code being checked created: a {@code new} expression, or a
-   * local variable that {@linkplain #freshLocals always holds} {@code null} or such an object.
-   * Returns null otherwise.
+   * receiver is an object that the code being checked created: a {@code new} expression, or a local
+   * variable that {@linkplain #freshLocals always holds} {@code null} or such an object. Returns
+   * null otherwise.
    *
    * @param receiverTree the receiver at the call site, or null if there is none
    * @param receiver the receiver of the call, or null if it is an object that no caller can refer
