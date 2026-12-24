@@ -97,6 +97,7 @@ import org.checkerframework.framework.qual.TypeUseLocation;
 import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedUnionType;
 import org.checkerframework.framework.type.poly.DefaultQualifierPolymorphism;
 import org.checkerframework.framework.type.poly.QualifierPolymorphism;
 import org.checkerframework.framework.type.treeannotator.ListTreeAnnotator;
@@ -452,7 +453,19 @@ public abstract class GenericAnnotatedTypeFactory<
           "Does the constructor for %s call postInit()?", this.getClass().getSimpleName());
     }
 
+    // The defaults of an element can depend on the @DefaultQualifier annotations in the ajava file
+    // for the current compilation unit, which super.setRoot replaces.  Clear the cache before
+    // super.setRoot, which parses the new ajava file and may compute types (such as for fake
+    // overrides) that must not use the previous compilation unit's defaults.  Clear it again
+    // afterward, because defaults computed during parsing do not reflect the new ajava file.
+    boolean ajava = checker.hasOption("ajava");
+    if (ajava) {
+      this.defaults.clearDefaultsAtCache();
+    }
     super.setRoot(root);
+    if (ajava) {
+      this.defaults.clearDefaultsAtCache();
+    }
     this.scannedClasses.clear();
     this.reachableNodes.clear();
     this.flowResult = null;
@@ -2124,6 +2137,22 @@ public abstract class GenericAnnotatedTypeFactory<
   }
 
   /**
+   * Returns true if this type factory does not use dataflow analysis, or if dataflow analysis is
+   * not running and has finished for the given class. Then, the types of the expressions in the
+   * class no longer change.
+   *
+   * @param classTree a class
+   * @return true if this type factory does not use dataflow analysis, or if dataflow analysis is
+   *     not running and has finished for {@code classTree}
+   */
+  public boolean isFlowAnalysisFinished(ClassTree classTree) {
+    if (!everUseFlow) {
+      return true;
+    }
+    return !analysis.isRunning() && scannedClasses.get(classTree) == ScanState.FINISHED;
+  }
+
+  /**
    * Returns the inferred value (by the org.checkerframework.dataflow analysis) for a given tree.
    *
    * @param tree the tree
@@ -2583,6 +2612,12 @@ public abstract class GenericAnnotatedTypeFactory<
         for (AnnotatedTypeMirror typeArg : declaredType.getTypeArguments()) {
           defaultQualifierForUseTypeAnnotator.visit(typeArg);
           defaultForTypeAnnotator.visit(typeArg);
+        }
+      } else if (type.getKind() == TypeKind.UNION) {
+        // The type of a multi-catch exception parameter.  As for a parameter whose type is a single
+        // declared type, don't apply the default to the primary location of any alternative.
+        for (AnnotatedDeclaredType alternative : ((AnnotatedUnionType) type).getAlternatives()) {
+          addAnnotationsFromDefaultForType(element, alternative);
         }
       } else if (type.getKind().isPrimitive()) {
         // Don't apply the default for local variables with primitive types. (The primary

@@ -1,6 +1,7 @@
 package org.checkerframework.framework.flow;
 
 import com.sun.source.tree.Tree;
+import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -12,6 +13,7 @@ import java.util.Objects;
 import java.util.StringJoiner;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BinaryOperator;
+import java.util.function.Function;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
@@ -1252,7 +1254,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       arrayValues.remove(a);
     } else if (expr instanceof ClassName c) {
       classValues.remove(c);
-    } else if (expr instanceof ThisReference) {
+    } else if (expr instanceof ThisReference || expr instanceof SuperReference) {
+      // `this` and `super` denote the same object, so they share a slot, as in insertValue and
+      // getValue.
       thisValue = null;
     } else {
       // No other types of expressions are stored.
@@ -1404,6 +1408,78 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   }
 
   /**
+   * Removes each value in this store that might name {@code variable} (see {@link
+   * CFAbstractValue#mightName}), such as a value that has a dependent type annotation that might
+   * name {@code variable}, or replaces the value by the result of {@code replacement}, if that is
+   * non-null and does not itself name {@code variable}. Call this when {@code variable} is assigned
+   * a new value. For example, after {@code a = c}, {@code replacement} might replace a value
+   * {@code @LTLengthOf({"a", "b"})} by {@code @LTLengthOf("b")}, which remains true.
+   *
+   * <p>If this method kept such a value unchanged, the analysis would be unsound. For example,
+   * suppose that the store holds the type {@code @LTLengthOf("a")} for {@code i}. After {@code a =
+   * c}, that type would unsoundly claim that {@code i} is less than the length of the new array,
+   * because the analysis established that fact only for the old array.
+   *
+   * <p>Removing a value makes a local variable revert to its declared type. That is sound only if
+   * the declared type does not depend on the old value of {@code variable}.
+   *
+   * <p>Removing the whole value also discards its annotations in other qualifier hierarchies, even
+   * though they do not name {@code variable}. An alternative would replace only each annotation
+   * that names {@code variable} by top. The alternative would keep the other annotations, but it
+   * would hide the declared type from code that consults the declared type only when the store has
+   * no value, such as the check of a precondition about {@code this}. Neither choice is more
+   * precise in every case, and removing the whole value is simpler.
+   *
+   * @param variable a local variable (including a formal parameter) or a field that is assigned
+   * @param path the location of the assignment, at which to parse the expressions in the
+   *     annotations, or null if it is not known
+   * @param replacement returns a supertype of its argument that does not name {@code variable}, or
+   *     null to remove the value
+   */
+  public void removeValuesThatMightName(
+      VariableElement variable,
+      @Nullable TreePath path,
+      Function<? super V, ? extends @Nullable V> replacement) {
+    Function<V, @Nullable V> newValue =
+        value -> {
+          if (!value.mightName(variable, path)) {
+            return value;
+          }
+          V replaced = replacement.apply(value);
+          return replaced == null || replaced.mightName(variable, path) ? null : replaced;
+        };
+    replaceValues(localVariableValues, newValue);
+    replaceValues(fieldValues, newValue);
+    replaceValues(arrayValues, newValue);
+    replaceValues(methodCallExpressions, newValue);
+    replaceValues(classValues, newValue);
+    replaceValues(iteratedCollectionElements, newValue);
+    if (thisValue != null) {
+      thisValue = newValue.apply(thisValue);
+    }
+  }
+
+  /**
+   * Replaces each value in {@code map} by the result of {@code newValue}, or removes the entry if
+   * that is null.
+   *
+   * @param <K> the type of the keys of {@code map}
+   * @param map a map in this store
+   * @param newValue returns the new value for an old value, or null to remove the entry
+   */
+  private <K> void replaceValues(Map<K, V> map, Function<V, @Nullable V> newValue) {
+    for (Iterator<Map.Entry<K, V>> it = map.entrySet().iterator(); it.hasNext(); ) {
+      Map.Entry<K, V> entry = it.next();
+      V replaced = newValue.apply(entry.getValue());
+      if (replaced == null) {
+        it.remove();
+      } else {
+        entry.setValue(replaced);
+      }
+    }
+  }
+
+  /**
    * Updates the information in the store by considering a field assignment with target {@code
    * fieldAccess}, where the right-hand side has the abstract value {@code val}.
    *
@@ -1413,6 +1489,15 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   protected void updateForFieldAccessAssignment(FieldAccess fieldAccess, @Nullable V val) {
     removeConflicting(fieldAccess, val);
+    // If an array index in the receiver reads the assigned field, as `holder.arr` does in
+    // `boxes[holder.arr.length].arr = v`, then the assignment might change which element the
+    // receiver denotes:  if `holder` is `boxes[0]`, then afterward `boxes[holder.arr.length]` might
+    // denote a different element than the one whose field was assigned.  Likewise if an index
+    // contains a method call, which might read the field.  removeConflicting has removed any value
+    // for `fieldAccess`; do not store a new one.
+    if (indexInReceiverReadsField(fieldAccess, fieldAccess)) {
+      return;
+    }
     if (!fieldAccess.containsUnknown() && val != null) {
       // Only store information about final fields (where the receiver is
       // also fixed) if concurrent semantics are enabled.
@@ -1422,6 +1507,81 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         fieldValues.put(fieldAccess, val);
       }
     }
+  }
+
+  /**
+   * Returns true if an array index within the receiver of {@code fieldAccess} contains an access of
+   * the field that {@code written} accesses, as {@code boxes[holder.arr.length].arr} does if {@code
+   * written} is {@code boxes[holder.arr.length].arr}, or a method call (which might read the
+   * field), as {@code boxes[holder.index()].arr} does. Assigning {@code written} might change the
+   * value of such an index, and so which variable {@code fieldAccess} denotes. An access of the
+   * field through a receiver that cannot be an alias of the receiver of {@code written} (see {@link
+   * #canAlias}) does not count: if {@code boxes} is a {@code Left[]} and {@code holder} is a {@code
+   * Right}, where {@code Left} and {@code Right} are unrelated final classes that inherit the field
+   * {@code arr}, then assigning {@code boxes[holder.arr.length].arr} does not change {@code
+   * holder.arr}.
+   *
+   * <p>This does not examine other parts of the receiver. For example, in {@code n.next.next = v},
+   * if {@code n.next} is {@code n}, then afterward {@code n.next.next} denotes a different field
+   * than the one that was assigned. Not storing a value for such a common pattern would cause many
+   * false positive warnings.
+   *
+   * @param fieldAccess a field access
+   * @param written the target of a field assignment
+   * @return true if an array index within the receiver of {@code fieldAccess} accesses the field
+   *     that {@code written} accesses, or contains a method call
+   */
+  private boolean indexInReceiverReadsField(FieldAccess fieldAccess, FieldAccess written) {
+    return indexReadsField(fieldAccess.getReceiver(), written);
+  }
+
+  /**
+   * Returns true if an array index within {@code expr} contains an access of the field that {@code
+   * written} accesses, through a receiver that might be an alias of the receiver of {@code written}
+   * (see {@link #canAlias}), or a method call (which might read the field). Assigning {@code
+   * written} might change the value of such an index. For example, {@code arr[idx()]} denotes a
+   * different element after the assignment if {@code idx()} reads the field.
+   *
+   * @param expr a Java expression
+   * @param written the target of a field assignment
+   * @return true if an array index within {@code expr} accesses the field that {@code written}
+   *     accesses, or contains a method call
+   */
+  private boolean indexReadsField(JavaExpression expr, FieldAccess written) {
+    VariableElement field = written.getField();
+    JavaExpression writtenReceiver = written.getReceiver();
+    boolean[] found = {false};
+    JavaExpressionScanner<Boolean> scanner =
+        new JavaExpressionScanner<Boolean>() {
+          @Override
+          protected Void visitArrayAccess(ArrayAccess arrayAccessExpr, Boolean inIndex) {
+            visit(arrayAccessExpr.getArray(), inIndex);
+            visit(arrayAccessExpr.getIndex(), true);
+            return null;
+          }
+
+          @Override
+          protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Boolean inIndex) {
+            if (inIndex
+                && fieldAccessExpr.getField().equals(field)
+                && canAlias(fieldAccessExpr.getReceiver(), writtenReceiver)) {
+              found[0] = true;
+            }
+            return super.visitFieldAccess(fieldAccessExpr, inIndex);
+          }
+
+          @Override
+          protected Void visitMethodCall(MethodCall methodCallExpr, Boolean inIndex) {
+            // A method call might read the field, as `h.index()` does if it returns
+            // `value == null ? 0 : 1`.
+            if (inIndex) {
+              found[0] = true;
+            }
+            return super.visitMethodCall(methodCallExpr, inIndex);
+          }
+        };
+    scanner.scan(expr, false);
+    return found[0];
   }
 
   /**
@@ -1441,10 +1601,13 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     // denotes an element of a different array at each evaluation, so a value for it in the store
     // describes the initial contents of each such array.  The assignment writes the element of only
     // the array that this evaluation created.  By contrast, `(new int[][] {row})[0][0]` denotes
-    // `row[0]` at each evaluation.
+    // `row[0]` at each evaluation.  Likewise, an index whose value might depend on the identity of
+    // a fresh array, as in `a[pick(new int[1])]` for a pure method `pick`, might select a different
+    // element at each evaluation.
     if (!arrayAccess.containsUnknown()
         && val != null
-        && !mayDenoteDifferentArrays(arrayAccess.getArray())) {
+        && !mayDenoteDifferentArrays(arrayAccess.getArray())
+        && !mayDependOnFreshArrayIdentity(arrayAccess.getIndex())) {
       // Only store information about final fields (where the receiver is
       // also fixed) if concurrent semantics are enabled.
       if (sequentialSemantics) {
@@ -1463,8 +1626,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * that an initializer selects from existing arrays, as in {@code (new int[][] {row})[0]}, which
    * denotes {@code row} at each evaluation. Nor is it the case for a row of an array that does not
    * itself denote a different array at each evaluation, as in {@code matrix[(new int[0]).length]},
-   * whose array creation supplies only the index. This method is conservative: it returns true for
-   * any other expression that contains an array creation, such as {@code id(new int[1])}.
+   * whose array creation supplies only the length that is the index, unless the index's value might
+   * depend on the identity of a fresh array, as in {@code matrix[pick(new int[1])]} for a pure
+   * method {@code pick} (see {@link #mayDependOnFreshArrayIdentity}). This method is conservative:
+   * it returns true for any other expression that contains an array creation, such as {@code id(new
+   * int[1])}.
    *
    * @param array the array of an array access
    * @return true if {@code array} might denote a different array at each evaluation
@@ -1491,11 +1657,54 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         }
         return outer.getInitializers().isEmpty();
       }
-      // The row is an existing row of the array that `rowAccess.getArray()` denotes, whatever the
-      // index is, so it denotes a different array at each evaluation only if that array does.
-      return mayDenoteDifferentArrays(rowAccess.getArray());
+      // The row is an existing row of the array that `rowAccess.getArray()` denotes, so it denotes
+      // a different array at each evaluation only if that array does or if the index might select
+      // a different row at each evaluation.
+      return mayDependOnFreshArrayIdentity(rowAccess.getIndex())
+          || mayDenoteDifferentArrays(rowAccess.getArray());
     }
     return true;
+  }
+
+  /**
+   * Returns true if the value of the given expression might depend on the identity of an array that
+   * it creates, and therefore might differ at each evaluation, even if the expression is
+   * deterministic. For example, the value of {@code pick(new int[1])}, for a pure method {@code
+   * pick} that returns {@code System.identityHashCode(key) & 1}, might differ at each evaluation.
+   * By contrast, the length of a fresh array, as in {@code (new int[0]).length}, does not depend on
+   * its identity. This method is conservative: it returns true for any other use of an array
+   * creation, such as {@code (new int[] {i})[0]}.
+   *
+   * @param expr an expression, such as the index of an array access
+   * @return true if the value of {@code expr} might depend on the identity of an array that it
+   *     creates
+   */
+  private static boolean mayDependOnFreshArrayIdentity(JavaExpression expr) {
+    if (!expr.containsOfClass(ArrayCreation.class)) {
+      return false;
+    }
+    boolean[] found = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+        if (fieldAccess.getReceiver() instanceof ArrayCreation arrayCreation
+            && fieldAccess.getField().getSimpleName().contentEquals("length")) {
+          // The length of the fresh array does not depend on its identity, but its dimensions and
+          // initializers might.
+          scan(arrayCreation.getDimensions(), unused);
+          scan(arrayCreation.getInitializers(), unused);
+          return null;
+        }
+        return super.visitFieldAccess(fieldAccess, unused);
+      }
+
+      @Override
+      protected Void visitArrayCreation(ArrayCreation arrayCreation, Void unused) {
+        found[0] = true;
+        return null;
+      }
+    }.scan(expr, null);
+    return found[0];
   }
 
   /**
@@ -1510,6 +1719,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     removeConflicting(receiver);
     if (val != null) {
       localVariableValues.put(receiver, val);
+    } else {
+      localVariableValues.remove(receiver);
     }
   }
 
@@ -1527,12 +1738,15 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *                 val} (or the old value, if that was less precise). However, this is only
    *                 necessary if the field <em>g</em> is not final.
    *   <li value="2">Remove any abstract values for field accesses <em>b.g</em> where {@code
-   *                 fieldAccess} might alias any expression in the receiver <em>b</em>.
+   *                 fieldAccess} might alias any expression in the receiver <em>b</em>, or where an
+   *                 array index in <em>b</em> might read the field <em>f</em>, as {@code
+   *                 boxes[index()].g} does if {@code index()} reads <em>f</em>.
    *   <li value="3">Remove any information about method calls, including about iterated collection
    *                 elements whose reference is a method call.
    *   <li value="4">Remove any abstract values for an array access <em>b[i]</em> where {@code
    *                 fieldAccess} might alias any expression in the receiver <em>a</em> or index
-   *                 <em>i</em>.
+   *                 <em>i</em>, or where an array index might read the field <em>f</em>, as {@code
+   *                 arr[idx()]} does if {@code idx()} reads <em>f</em>.
    * </ol>
    *
    * @param fieldAccess the field access that is assigned
@@ -1546,7 +1760,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       FieldAccess otherFieldAccess = entry.getKey();
       V otherVal = entry.getValue();
       // case 2:
-      if (otherFieldAccess.getReceiver().containsModifiableAliasOf(this, fieldAccess)) {
+      if (otherFieldAccess.getReceiver().containsModifiableAliasOf(this, fieldAccess)
+          // The assignment might change an index in the receiver, and so which variable
+          // `otherFieldAccess` denotes, as for `boxes[index()].value` if `index()` reads `value`.
+          || indexInReceiverReadsField(otherFieldAccess, fieldAccess)) {
         fieldValuesIterator.remove(); // remove information completely
       }
       // case 1:
@@ -1573,7 +1790,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     while (arrayValuesIterator.hasNext()) {
       Map.Entry<ArrayAccess, V> entry = arrayValuesIterator.next();
       ArrayAccess otherArrayAccess = entry.getKey();
-      if (otherArrayAccess.containsModifiableAliasOf(this, fieldAccess)) {
+      if (otherArrayAccess.containsModifiableAliasOf(this, fieldAccess)
+          // The assignment might change an index, and so which element `otherArrayAccess`
+          // denotes, as for `arr[idx()]` if `idx()` reads the assigned field.
+          || indexReadsField(otherArrayAccess, fieldAccess)) {
         // remove information completely
         arrayValuesIterator.remove();
       }
