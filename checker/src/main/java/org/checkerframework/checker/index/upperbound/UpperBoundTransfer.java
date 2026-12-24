@@ -37,6 +37,7 @@ import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
 import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.CaseNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
+import org.checkerframework.dataflow.cfg.node.FloatLiteralNode;
 import org.checkerframework.dataflow.cfg.node.IntegerLiteralNode;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
@@ -351,7 +352,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
   /**
    * Returns true if the bound of the given value might describe a value from before a conversion
-   * rounded it to a {@code float}. Looks through widening and narrowing conversions and casts to
+   * rounded it to a {@code float}. Looks through widening and narrowing conversions, casts, and
+   * boxing and unboxing of a {@code double} (as in {@code Double boxed = (double) (float) n}) to
    * the first {@code float} value, and returns true if that value is neither a {@code float} whose
    * type the Upper Bound Checker does not take from an unrounded value (see {@link
    * #isUnroundedFloat}) nor an exact conversion to {@code float} (see {@link
@@ -389,6 +391,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         node = narrowing.getOperand();
       } else if (node instanceof TypeCastNode cast) {
         node = cast.getOperand();
+      } else if (node instanceof MethodInvocationNode invocation
+          && isDoubleBoxingOrUnboxing(invocation)) {
+        // Boxing or unboxing a `double` does not change it, and the result has the bound of the
+        // value, as `Double boxed = (double) (float) n` does.
+        node = boxedOrUnboxedValue(invocation);
       } else {
         return false;
       }
@@ -436,11 +443,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * field, or array element of type {@code float} or {@code Float}, for an assignment to one, and
    * for an unboxing or boxing of such a value, possibly cast to {@code float} or {@code Float}.
    * Their types are the declared or refined types of {@code float} locations. It is also the case
-   * for a call to a method whose declared return type is not polymorphic, other than {@code
-   * Math.min}: the type of such a call is the declared type of the value that the method returns,
-   * as for a {@code float} parameter. It is also the case for a conditional expression, or a call
-   * to {@code Math.min}, each of whose arms or arguments is such a {@code float} or an exact
-   * conversion to {@code float} (see {@link #isExactConversionToFloat}). The Upper Bound Checker
+   * for a {@code float} literal, such as {@code 10f}, whose value the compiler has already rounded
+   * to a {@code float}. It is also the case for a call to a method whose declared return type is
+   * not polymorphic, other than {@code Math.min}: the type of such a call is the declared type of
+   * the value that the method returns, as for a {@code float} parameter. It is also the case for a
+   * conditional expression, or a call to {@code Math.min}, each of whose arms or arguments is such
+   * a {@code float} or an exact conversion to {@code float} (see {@link #isExactConversionToFloat}),
+   * as for {@code Math.min(limit, 10f)} for a {@code float} {@code limit}. The Upper Bound Checker
    * gives a call to {@code Math.min} a type that it computes from the types of the arguments. It is
    * not the case for other {@code float} expressions, such as {@code b ? n : 0f} for an {@code int}
    * {@code n}, which rounds {@code n} but might have its type, {@code Math.min(b ? n : f, 0f)},
@@ -469,8 +478,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       } else if (node instanceof MethodInvocationNode invocation) {
         MethodInvocationTree invocationTree = invocation.getTree();
         if (isFloatBoxingOrUnboxing(invocation)) {
-          List<Node> arguments = invocation.getArguments();
-          node = arguments.isEmpty() ? invocation.getTarget().getReceiver() : arguments.get(0);
+          node = boxedOrUnboxedValue(invocation);
         } else if (invocationTree != null && atypeFactory.isMathMin(invocationTree)) {
           // The type of the call comes from the types of its arguments, as for a conditional
           // expression.  The factory discards the bound of an argument that the call converts from
@@ -489,10 +497,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
               .hasPrimaryAnnotation(atypeFactory.POLY);
         }
       } else {
+        // The type of a `float` literal, such as `10f`, describes the literal's value, which the
+        // compiler has already rounded to a `float`.
         return node instanceof LocalVariableNode
             || node instanceof FieldAccessNode
             || node instanceof ArrayAccessNode
-            || node instanceof AssignmentNode;
+            || node instanceof AssignmentNode
+            || node instanceof FloatLiteralNode;
       }
     }
   }
@@ -505,20 +516,63 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @return true if {@code invocation} unboxes or boxes a {@code float}
    */
   private static boolean isFloatBoxingOrUnboxing(MethodInvocationNode invocation) {
+    return isBoxingOrUnboxing(invocation, "java.lang.Float", "floatValue", TypeKind.FLOAT);
+  }
+
+  /**
+   * Returns true if the given method invocation is a call to {@code Double.doubleValue()} or {@code
+   * Double.valueOf(double)}, which unbox or box a {@code double} without changing it.
+   *
+   * @param invocation a method invocation
+   * @return true if {@code invocation} unboxes or boxes a {@code double}
+   */
+  private static boolean isDoubleBoxingOrUnboxing(MethodInvocationNode invocation) {
+    return isBoxingOrUnboxing(invocation, "java.lang.Double", "doubleValue", TypeKind.DOUBLE);
+  }
+
+  /**
+   * Returns true if the given method invocation is a call to the unboxing method of the given boxed
+   * class, such as {@code Float.floatValue()}, or to its {@code valueOf} method that boxes the
+   * given primitive type, such as {@code Float.valueOf(float)}.
+   *
+   * @param invocation a method invocation
+   * @param boxedClass the fully-qualified name of a boxed class, such as {@code "java.lang.Float"}
+   * @param unboxingMethod the name of the unboxing method of {@code boxedClass}, such as {@code
+   *     "floatValue"}
+   * @param primitive the primitive type that {@code boxedClass} boxes, such as {@code FLOAT}
+   * @return true if {@code invocation} unboxes or boxes a value of type {@code primitive}
+   */
+  private static boolean isBoxingOrUnboxing(
+      MethodInvocationNode invocation,
+      String boxedClass,
+      String unboxingMethod,
+      TypeKind primitive) {
     ExecutableElement method = invocation.getTarget().getMethod();
     TypeElement enclosingType = ElementUtils.enclosingTypeElement(method);
-    if (enclosingType == null
-        || !enclosingType.getQualifiedName().contentEquals("java.lang.Float")) {
+    if (enclosingType == null || !enclosingType.getQualifiedName().contentEquals(boxedClass)) {
       return false;
     }
     List<? extends VariableElement> parameters = method.getParameters();
-    if (method.getSimpleName().contentEquals("floatValue")) {
+    if (method.getSimpleName().contentEquals(unboxingMethod)) {
       return parameters.isEmpty();
     } else if (method.getSimpleName().contentEquals("valueOf")) {
-      return parameters.size() == 1 && parameters.get(0).asType().getKind() == TypeKind.FLOAT;
+      return parameters.size() == 1 && parameters.get(0).asType().getKind() == primitive;
     } else {
       return false;
     }
+  }
+
+  /**
+   * Returns the value that the given boxing or unboxing call boxes or unboxes: its argument for a
+   * call to {@code valueOf}, or its receiver for a call to an unboxing method.
+   *
+   * @param invocation a call that {@link #isFloatBoxingOrUnboxing} or {@link
+   *     #isDoubleBoxingOrUnboxing} returns true for
+   * @return the value that {@code invocation} boxes or unboxes
+   */
+  private static Node boxedOrUnboxedValue(MethodInvocationNode invocation) {
+    List<Node> arguments = invocation.getArguments();
+    return arguments.isEmpty() ? invocation.getTarget().getReceiver() : arguments.get(0);
   }
 
   /**
@@ -960,6 +1014,19 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * expression that has the value of {@code smaller}: the comparison converts that expression and
    * an integral {@code larger} to its type in the same monotonic way, so {@code larger > smaller}
    * holds for their unrounded values too, and a floating-point {@code larger} is not rounded.
+   * Likewise, if an assignment in {@code smaller} rounded an integral value to the type of the
+   * comparison, as {@code (f = i) < a.length} rounds {@code i} to {@code float}, and the comparison
+   * rounds an integral {@code larger} in the same way, then the integral value is less than {@code
+   * larger} (see {@link #integralRoundedLikeLarger}).
+   *
+   * <p>The expressions that have the value of {@code smaller} include the sides of an assignment
+   * that the comparison converts exactly, as {@code f} and {@code x} in {@code limit > (f = x)} for
+   * a {@code double} {@code limit} and {@code float}s {@code f} and {@code x} (see {@link
+   * #assignmentThroughExactWidening}).
+   *
+   * <p>A fact about {@code larger} that names a variable that {@code smaller} assigns is not used:
+   * it might describe the old value of the variable, as the offset {@code z} of {@code limit} does
+   * in {@code limit > (j = (z = r))}.
    *
    * <p>For a floating-point comparison whose {@code larger} operand has a bound that might describe
    * a value from before rounding to a {@code float} (see {@link #boundMightPrecedeRounding}), such
@@ -982,8 +1049,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       CFStore store,
       TransferInput<CFValue, CFStore> in) {
     // larger > smaller
+    // A fact about `larger` that names a variable that `smaller` assigns might have been computed
+    // before the assignment, as the offset `z` of `limit` is in `limit > (j = (z = r))`.  Then it
+    // would describe the old value of the variable, so omit it.
     UBQualifier largerQual =
-        UBQualifier.createUBQualifier(largerAnno, (UpperBoundChecker) atypeFactory.getChecker());
+        withoutFactsNaming(mightNameVariableAssignedIn(smaller))
+            .apply(
+                UBQualifier.createUBQualifier(
+                    largerAnno, (UpperBoundChecker) atypeFactory.getChecker()));
     // larger + 1 >= smaller, if both are integral
     UBQualifier largerQualPlus1 = largerQual.plusOffset(1);
     UBQualifier rightQualifier =
@@ -1005,11 +1078,23 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
           largerQual.isLessThanLengthQualifier() ? largerQual : UpperBoundUnknownQualifier.UNKNOWN;
       UBQualifier integralBound =
           TypesUtils.isFloatingPoint(largerType) ? largerBound : largerQualPlus1;
-      for (Node internal : nodesWithValueOf(smaller)) {
+      for (Node internal : nodesWithValueOf(assignmentThroughExactWidening(smaller))) {
         JavaExpression expr = JavaExpression.fromNode(internal);
         UBQualifier bound =
             TypesUtils.isFloatingPoint(expr.getType()) ? largerBound : integralBound;
         insertRefinedQualifier(store, expr, rightQualifier.combineFacts(bound));
+      }
+      // `nodesWithValueOf` omits an integral value that an assignment in `smaller` rounded, as `i`
+      // in `(f = i) < a.length`, because its value differs from that of `smaller`.  But if the
+      // comparison rounds an integral `larger` in the same way, then `larger > smaller` implies
+      // that the integral value is less than `larger` (see `integralRoundedLikeLarger`).  The
+      // value of `smaller` is the rounded value, so `rightQualifier` does not describe the
+      // integral value.
+      Node roundedIntegral = integralRoundedLikeLarger(larger, smaller);
+      if (roundedIntegral != null && integralBound.isLessThanLengthQualifier()) {
+        for (Node internal : nodesWithValueOf(roundedIntegral)) {
+          insertRefinedQualifier(store, JavaExpression.fromNode(internal), integralBound);
+        }
       }
       return;
     }
@@ -1028,12 +1113,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * Returns true if the value of {@code operand}, an operand of a numerical comparison, might have
    * been rounded to a {@code float} before the comparison converts it to the type of the
    * comparison: that is, if {@code operand} has type {@code float} or {@code Float}, or if it is an
-   * assignment, conversion, or cast and the value that it assigns or converts might have been
-   * rounded to a {@code float}. For example, the value of {@code d = (f = n)} for a {@code double}
-   * {@code d} and a {@code float} {@code f} might have been rounded to a {@code float}, but the
-   * value of {@code d = i} for an {@code int} {@code i} was not. The conversion that the comparison
-   * itself performs, such as that of {@code a.length} in {@code f < a.length}, does not count: it
-   * converts both operands in the same monotonic way.
+   * assignment, conversion, cast, or boxing or unboxing of a {@code double} and the value that it
+   * assigns, converts, boxes, or unboxes might have been rounded to a {@code float}. For example,
+   * the value of {@code d = (f = n)} for a {@code double} {@code d} and a {@code float} {@code f}
+   * might have been rounded to a {@code float}, but the value of {@code d = i} for an {@code int}
+   * {@code i} was not. The conversion that the comparison itself performs, such as that of {@code
+   * a.length} in {@code f < a.length}, does not count: it converts both operands in the same
+   * monotonic way.
    *
    * @param operand an operand of a numerical comparison
    * @return true if the value of {@code operand} might have been rounded to a {@code float} before
@@ -1056,6 +1142,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         node = narrowing.getOperand();
       } else if (node instanceof TypeCastNode cast) {
         node = cast.getOperand();
+      } else if (node instanceof MethodInvocationNode invocation
+          && isDoubleBoxingOrUnboxing(invocation)) {
+        node = boxedOrUnboxedValue(invocation);
       } else {
         return false;
       }
@@ -1119,8 +1208,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (comparisonMightRound(left, right)) {
       return;
     }
+    // As in `refineGT`, omit a fact about `left` that names a variable that `right` assigns.
     UBQualifier leftQualifier =
-        UBQualifier.createUBQualifier(leftAnno, (UpperBoundChecker) atypeFactory.getChecker());
+        withoutFactsNaming(mightNameVariableAssignedIn(right))
+            .apply(
+                UBQualifier.createUBQualifier(
+                    leftAnno, (UpperBoundChecker) atypeFactory.getChecker()));
     UBQualifier rightQualifier =
         UBQualifier.createUBQualifier(rightAnno, (UpperBoundChecker) atypeFactory.getChecker());
     // A literal qualifier denotes an exact value, but left is only an upper bound on right, so a
@@ -1276,11 +1369,16 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         UBQualifier.createUBQualifier(rightAnno, (UpperBoundChecker) atypeFactory.getChecker());
     UBQualifier refined = rightQualifier.combineFacts(leftQualifier);
 
-    List<Node> internals = new ArrayList<>(nodesWithValueOf(right));
-    internals.addAll(nodesWithValueOf(left));
+    // An exact widening of an assignment, as of `f = x` in `limit == (f = x)` for a `double`
+    // `limit` and `float`s `f` and `x`, has the value of the assignment.
+    Node firstOperand = assignmentThroughExactWidening(firstNode);
+    Node secondOperand = assignmentThroughExactWidening(secondNode);
+    List<Node> internals = new ArrayList<>();
+    internals.addAll(nodesWithValueOf(assignmentThroughExactWidening(right)));
+    internals.addAll(nodesWithValueOf(assignmentThroughExactWidening(left)));
     for (Node internal : internals) {
       JavaExpression je = JavaExpression.fromNode(internal);
-      if (!mightDenoteOtherValueAfter(internal, je, firstNode, secondNode)) {
+      if (!mightDenoteOtherValueAfter(internal, je, firstOperand, secondOperand)) {
         insertRefinedQualifier(store, je, refined);
       }
     }
@@ -1897,9 +1995,93 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @param qual the refined qualifier of each expression that has the value of {@code node}
    */
   private void insertRefinedQualifierForComparedNode(CFStore store, Node node, UBQualifier qual) {
-    for (Node internal : nodesWithValueWhenRefined(node)) {
+    for (Node internal : nodesWithValueWhenRefined(assignmentThroughExactWidening(node))) {
       insertRefinedQualifier(store, JavaExpression.fromNode(internal), qual);
     }
+  }
+
+  /**
+   * Returns the assignment that {@code node} converts without changing its value, if {@code node}
+   * is a widening conversion of an assignment that does not round it (see {@link
+   * #wideningMightRound}), possibly through several such conversions. Otherwise returns {@code
+   * node}. For example, in {@code limit > (f = x)} for a {@code double} {@code limit} and {@code
+   * float}s {@code f} and {@code x}, the comparison converts {@code f = x} to {@code double}. The
+   * expression for the conversion cannot represent the assignment, but the sides of the assignment,
+   * {@code f} and {@code x}, have the value of the conversion (see {@link #nodesWithValueOf}).
+   *
+   * <p>The caller must check separately whether the bound of an operand might describe a value
+   * from before rounding, as for a {@code float} that was converted from an {@code int}: this
+   * method does not.
+   *
+   * @param node a node in an operand of a comparison
+   * @return the assignment that {@code node} converts exactly, or {@code node}
+   */
+  private static Node assignmentThroughExactWidening(Node node) {
+    Node current = node;
+    while (current instanceof WideningConversionNode widening && !wideningMightRound(widening)) {
+      current = widening.getOperand();
+    }
+    return current instanceof AssignmentNode ? current : node;
+  }
+
+  /**
+   * Returns true if the given widening conversion might change the value of its operand: that is,
+   * if it converts an {@code int} or {@code long} to {@code float}, or a {@code long} to {@code
+   * double} (JLS 5.1.2).
+   *
+   * @param widening a widening conversion
+   * @return true if {@code widening} might round its operand
+   */
+  private static boolean wideningMightRound(WideningConversionNode widening) {
+    TypeKind from = widening.getOperand().getType().getKind();
+    TypeKind to = widening.getType().getKind();
+    return (to == TypeKind.FLOAT && (from == TypeKind.INT || from == TypeKind.LONG))
+        || (to == TypeKind.DOUBLE && from == TypeKind.LONG);
+  }
+
+  /**
+   * Returns the integral value that an assignment in {@code smaller} rounded, if {@code larger >
+   * smaller} implies that the integral value is less than {@code larger}. Otherwise returns null.
+   *
+   * <p>That is the case if {@code smaller} is an assignment, or a chain of assignments, whose
+   * innermost right-hand side is a conversion of an integral value to {@code float} or {@code
+   * double} that might round it (see {@link #wideningMightRound}), as {@code f = i} is for a {@code
+   * float} {@code f} and an {@code int} {@code i}; the targets of the assignments and the
+   * comparison have the type of the conversion, so nothing converts the rounded value again; and
+   * {@code larger} is an integral value that the comparison converts to that type. Then the
+   * comparison rounds both integral values to the same type, and rounding to a type is monotonic:
+   * if the integral value of {@code larger} were at most the other, then its rounded value would
+   * be at most the other's rounded value. For example, {@code (f = i) < a.length} implies {@code i
+   * < a.length}. It is not the case if {@code larger} is a floating-point value: if {@code larger}
+   * is 16777216.5 and {@code i} is 16777217, then {@code larger > (f = i)}, because {@code f} is
+   * 16777216.0f. Nor is it the case if the comparison converts the rounded value to {@code
+   * double}, as in {@code (double) (f = i) < a.length}: that conversion does not round {@code
+   * a.length} in the same way.
+   *
+   * @param larger the greater operand of a strict comparison
+   * @param smaller the lesser operand of the comparison
+   * @return the integral value that an assignment in {@code smaller} rounded, or null
+   */
+  private static @Nullable Node integralRoundedLikeLarger(Node larger, Node smaller) {
+    if (!(smaller instanceof AssignmentNode)
+        || !(larger instanceof WideningConversionNode largerWidening)
+        || !TypesUtils.isIntegralPrimitive(largerWidening.getOperand().getType())) {
+      return null;
+    }
+    TypeKind comparisonKind = larger.getType().getKind();
+    Node node = smaller;
+    while (node instanceof AssignmentNode assignment) {
+      if (assignment.getType().getKind() != comparisonKind) {
+        return null;
+      }
+      node = assignment.getExpression();
+    }
+    if (node instanceof WideningConversionNode widening
+        && widening.getType().getKind() == comparisonKind
+        && wideningMightRound(widening)) {
+      return widening.getOperand();
+    }
+    return null;
   }
 
   /**

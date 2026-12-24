@@ -71,6 +71,27 @@ public class AssignmentInComparison {
     }
   }
 
+  // The right operand reassigns `z`, the offset of `limit`, after the left operand reads `limit`.
+  static void greaterOperandOffsetReassigned(
+      int[] a, @LTLengthOf(value = "#1", offset = "#3") int limit, int z, int r) {
+    int j;
+    if (limit > (j = (z = r))) {
+      // `z` is `r`, not the offset of `limit`.
+      // :: error: [assignment]
+      @LTLengthOf(value = "a", offset = "z") int k = j;
+    }
+  }
+
+  static void greaterOrEqualOperandOffsetReassigned(
+      int[] a, @LTLengthOf(value = "#1", offset = "#3") int limit, int z, int r) {
+    int j;
+    if (limit >= (j = (z = r))) {
+      // `z` is `r`, not the offset of `limit`.
+      // :: error: [assignment]
+      @LTLengthOf(value = "a", offset = "z") int k = j;
+    }
+  }
+
   @SideEffectFree
   static int choose() {
     return (int) System.nanoTime();

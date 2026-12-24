@@ -176,6 +176,58 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  // The comparison converts `f` to `double` exactly, but it does not round `a.length` to `float`
+  // as the assignment rounds `i`.  If `i` and `a.length` are 16777217, then `f` is 16777216.0f, so
+  // the comparison is true, but `i` is not less than `a.length`.
+  void lessThanFloatAssignmentWidenedToDouble(int[] a, int i) {
+    float f;
+    double d;
+    if ((d = (f = i)) < a.length) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // Converting `f = x` to `double` is exact, so `f` and `x` have the value that is compared.
+  void comparedExactlyWidenedFloatAssignment(int[] a, @LTLengthOf("#1") double limit, float x) {
+    float f;
+    if (limit > (f = x)) {
+      @LTLengthOf("a") float copyF = f;
+      @LTLengthOf("a") float copyX = x;
+    }
+  }
+
+  void comparedOrEqualExactlyWidenedFloatAssignment(
+      int[] a, @LTLengthOf("#1") double limit, float x) {
+    float f;
+    if (limit >= (f = x)) {
+      @LTLengthOf("a") float copyF = f;
+      @LTLengthOf("a") float copyX = x;
+    }
+  }
+
+  void equalExactlyWidenedFloatAssignment(int[] a, @LTLengthOf("#1") double limit, float x) {
+    float f;
+    if (limit == (f = x)) {
+      @LTLengthOf("a") float copyF = f;
+      @LTLengthOf("a") float copyX = x;
+    }
+  }
+
+  // Boxing a `double` keeps the value that rounding to `float` gave it.  If `n` is 67108870 and
+  // `a.length` is 67108871, then `boxed` is 67108872.0.
+  void boxedRoundedFloatInDouble(int[] a, @LTLengthOf("#1") int n, int i) {
+    Double boxed = (double) (float) n;
+    // :: error: (assignment)
+    @LTLengthOf("a") Double copy = boxed;
+    double d = boxed;
+    double e;
+    if (d > (e = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
   // The type of `f` is the type of `n`, but rounding makes `f` greater than `n`.  If `n` is
   // 67108870, `a.length` is 67108871, and `i` is 67108871, then `f` is 67108872.0f, so
   // `(f = n) > (d = i)` is true, but `i` is not less than `a.length`.
@@ -324,6 +376,12 @@ public class FloatingPointUpperBoundRounding {
   void mathMinFloatOverload(int[] a, @LTLengthOf("#1") int n) {
     // :: error: (argument)
     requireBound(a, Math.min(n, 67108872.0f));
+  }
+
+  // A `float` literal is not rounded at run time, so the call keeps the bound of `limit`.
+  void mathMinFloatLiteral(int[] a, @LTLengthOf("#1") float limit) {
+    float m = Math.min(limit, 10f);
+    @LTLengthOf("a") float copy = m;
   }
 
   // The `double` overload of Math.min does not round an `int`.
