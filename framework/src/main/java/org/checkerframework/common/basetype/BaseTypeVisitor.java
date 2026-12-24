@@ -3780,20 +3780,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private AnnotatedTypeMirror getUncapturedCastType(TypeCastTree typeCastTree) {
     // The type of the cast expression is the capture of the cast type (JLS 15.16): each of its
-    // wildcard type arguments is a captured type variable.
-    AnnotatedTypeMirror castExpressionType = atypeFactory.getAnnotatedType(typeCastTree);
-    if (castExpressionType.getKind() != TypeKind.DECLARED) {
-      return castExpressionType;
+    // wildcard type arguments is a captured type variable.  The uncaptured type has the type
+    // arguments as written.  It is computed from the cast expression rather than from the type
+    // tree `typeCastTree.getType()`, so that (as for the captured type) tree annotators such as
+    // PropagationTreeAnnotator set its primary annotations, and the defaults are those of the
+    // lexical scope of the cast.  The defaults of a type tree are those of the declaration of a
+    // member select, such as `Outer<String>.Inner`, and the checker-wide defaults for an annotated
+    // type tree, such as `@NonNull Outer<String>`.
+    AnnotatedTypeMirror uncapturedCastType = atypeFactory.getUncapturedAnnotatedType(typeCastTree);
+    if (uncapturedCastType.getKind() != TypeKind.DECLARED) {
+      return atypeFactory.getAnnotatedType(typeCastTree);
     }
-    // The type of the type tree has the type arguments as written.  Its primary annotations might
-    // differ, because tree annotators such as PropagationTreeAnnotator set the primary
-    // annotations of the cast expression.  Copy them exactly, rather than calling
-    // `replaceAnnotations`, which keeps only one of two conflicting annotations such as `@Tainted
-    // @Untainted`; validateTypeOf must see both in order to report `conflicting.annos`.
-    AnnotatedTypeMirror uncapturedCastType =
-        atypeFactory.getAnnotatedTypeFromTypeTree(typeCastTree.getType());
-    uncapturedCastType.clearPrimaryAnnotations();
-    uncapturedCastType.addAnnotations(castExpressionType.getPrimaryAnnotations());
     return uncapturedCastType;
   }
 
