@@ -421,6 +421,8 @@ public final class PurityChecker {
    * implements the two methods with the same method (see {@link #isSameImplementation}), even if
    * not every object of the declared type does.
    *
+   * <p>The result is empty if {@code declaration} has no parameter at {@code index}.
+   *
    * @param annoProvider the annotation provider
    * @param declaration a method that a call might invoke
    * @param index the 0-based index of a formal parameter of {@code declaration}
@@ -438,6 +440,10 @@ public final class PurityChecker {
       ExecutableElement parameterFunction,
       ProcessingEnvironment env) {
     EnumSet<PurityKind> result = EnumSet.noneOf(PurityKind.class);
+    if (index < 0 || index >= declaration.getParameters().size()) {
+      // `declaration` has no such parameter, so a call through it passes no such argument.
+      return result;
+    }
     if (parameterType.getKind() == TypeKind.WILDCARD) {
       TypeMirror extendsBound = ((WildcardType) parameterType).getExtendsBound();
       parameterType =
