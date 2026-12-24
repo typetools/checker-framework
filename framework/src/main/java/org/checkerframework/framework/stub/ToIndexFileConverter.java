@@ -2607,9 +2607,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @throws LinkageError if {@code c} declares a member type named {@code identifier}, but the
    *     class whose binary name is that of the member type is loadable and is not confirmed to be
    *     that member type, such as because the class files disagree about whether {@code c} declares
-   *     it; or if no class with the member type's binary name is a member type of {@code c}, and
-   *     neither the class file of {@code c} nor the member types of {@code c} can be read, so that
-   *     whether {@code c} declares a member type named {@code identifier} cannot be determined
+   *     it; or if no class with the member type's binary name is a member type of {@code c}, the
+   *     class file of {@code c} cannot be read, and the member types of {@code c} cannot be read or
+   *     disagree with their binary names about their simple names, so that whether {@code c}
+   *     declares a member type named {@code identifier} cannot be determined
    */
   private static @Nullable Class<?> declaredMemberType(Class<?> c, @Identifier String identifier)
       throws UnloadableMemberTypeException {
@@ -2676,8 +2677,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param identifier the simple name of a member type
    * @return true if {@code c} declares a member type named {@code identifier}
    * @throws LinkageError if the class file of {@code c} cannot be read and a member type of {@code
-   *     c} cannot be loaded, so that whether {@code c} declares a member type named {@code
-   *     identifier} cannot be determined
+   *     c} cannot be loaded, or its class file disagrees with its binary name about whether its
+   *     simple name is {@code identifier}, so that whether {@code c} declares a member type named
+   *     {@code identifier} cannot be determined
    */
   private static boolean declaresMemberTypeNamed(Class<?> c, @Identifier String identifier) {
     Set<String> memberTypeNames = declaredMemberTypeNames.get(c).orElse(null);
@@ -2687,9 +2689,24 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // The class file of `c` cannot be read, such as because it is not available as a resource.
     // `getDeclaredClasses()` throws a LinkageError if a member type of `c` cannot be loaded; then
     // `c` might declare a member type named `identifier` whose class file is not on the classpath.
+    String memberTypePrefix = c.getName() + "$";
     for (Class<?> memberType : c.getDeclaredClasses()) {
-      if (memberType.getSimpleName().equals(identifier)) {
+      // The simple name of a member type comes from the member type's own class file.  If that
+      // class file was edited or rewritten, the simple name can disagree with the binary name,
+      // which is the binary name of `c`, `$`, and the simple name (JLS 13.1).  Then the simple name
+      // of the member type is unknown.
+      boolean simpleNameMatches = memberType.getSimpleName().equals(identifier);
+      boolean binaryNameMatches = memberType.getName().equals(memberTypePrefix + identifier);
+      if (simpleNameMatches && binaryNameMatches) {
         return true;
+      }
+      if (simpleNameMatches || binaryNameMatches) {
+        throw new IncompatibleClassChangeError(
+            memberType.getName()
+                + " has simple name "
+                + memberType.getSimpleName()
+                + ", which disagrees with its binary name as a member type of "
+                + c.getName());
       }
     }
     return false;
