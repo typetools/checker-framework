@@ -79,9 +79,15 @@ value for each node that `nodesWithValueOf()` returns.  For
 `this.mono == sideEffectingCall()`, `nodesWithValueOf()` omits a field that the
 call might write, but `insertValueForNodesWithValueOf` also inserts the value
 that the store keeps for such a field across the call, such as a refinement to
-the target of a monotonic qualifier.  An override that selects its own nodes
-should still call `insertValueForNodesWithValueOf` for the operand, or it loses
-that refinement.  An overload of `insertValueForNodesWithValueOf` that also
+the target of a monotonic qualifier.  `insertValueForNodesWithValueOf` does not
+call `nodesWithValueOf()`, so an override of `nodesWithValueOf()` does not
+affect it.  An override that only adds nodes should still call
+`insertValueForNodesWithValueOf` for the operand, and insert values for the
+added nodes itself, or it loses the refinement of such a field.  An override
+that omits nodes must not call `insertValueForNodesWithValueOf`, which would
+insert values for the omitted nodes; it must insert values for the nodes that it
+returns itself, and so it does not keep the refinement of a field that a call
+might write.  An overload of `insertValueForNodesWithValueOf` that also
 takes the comparison's operands inserts no value for an expression that might
 denote a different value after the comparison (see
 `mightDenoteOtherValueAfter()`).
