@@ -1143,7 +1143,8 @@ public class MustCallConsistencyAnalyzer {
         return true;
       } else {
         // The expression can be a resource alias in more than one Obligation, such as the result of
-        // a call whose @MustCallAlias parameter corresponds to several arguments.  Replace each such
+        // a call whose @MustCallAlias parameter corresponds to several arguments.  Replace each
+        // such
         // Obligation.
         List<Obligation> toRemove = new ArrayList<>(1);
         List<Obligation> toAdd = new ArrayList<>(1);

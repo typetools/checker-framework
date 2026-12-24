@@ -549,7 +549,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   public boolean shouldCache;
 
   /** Size of LRU cache if one isn't specified using the atfCacheSize option. */
-  private static final int DEFAULT_CACHE_SIZE = 300;
+  public static final int DEFAULT_CACHE_SIZE = 300;
 
   /** Mapping from a Tree to its annotated type; defaults have been applied. */
   private final Map<Tree, AnnotatedTypeMirror> classAndMethodTreeCache;
@@ -599,6 +599,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   private final Map<VariableElement, AnnotatedTypeMirror> lambdaParamTypes = new HashMap<>();
 
+  /**
+   * Compares lambda parameter types. Used by {@link #recordLambdaParameterType} to decide whether a
+   * lambda parameter's type changed.
+   */
+  private final SameTypeAtmComparer lambdaParamTypeComparer;
+
   /** Mapping from a Tree to its TreePath. Shared between all instances. */
   private final TreePathCacher treePathCache;
 
@@ -647,6 +653,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     uid = ++uidCounter;
     this.processingEnv = checker.getProcessingEnvironment();
     this.checker = checker;
+    this.lambdaParamTypeComparer = new SameTypeAtmComparer(processingEnv);
     this.assumeSideEffectFree =
         checker.hasOption("assumeSideEffectFree") || checker.hasOption("assumePure");
     this.assumeDeterministic =
@@ -1024,6 +1031,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // Unlike elementCache, this is keyed by elements of the compilation unit being processed and
     // is unbounded, so it must be cleared whether or not caching is enabled.
     lambdaParamTypes.clear();
+    // A TypeArgumentInference can cache results whether or not caching is enabled.
+    typeArgumentInference.clearCache();
 
     // The previous compilation unit's ajava annotations do not apply to the new one.
     boolean hadCurrentFileAjavaTypes = currentFileAjavaTypes != null;
@@ -1271,7 +1280,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @return the object that infers type arguments
    */
   protected TypeArgumentInference createTypeArgumentInference() {
-    return new DefaultTypeArgumentInference();
+    // Do not call getCacheSize() unless caching is enabled:  -AatfCacheSize is ignored (and not
+    // validated) if -AatfDoNotCache is provided.  If caching is disabled, the cache is not used.
+    return shouldCache
+        ? new DefaultTypeArgumentInference(getCacheSize())
+        : new DefaultTypeArgumentInference();
   }
 
   public TypeArgumentInference getTypeArgumentInference() {
@@ -1887,15 +1900,38 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * <p>Call this only with a type from a completed inference; see {@link #lambdaParamTypes}.
    *
+   * <p>This method has two other effects. If {@code type} is not the same as the previously
+   * recorded type of {@code param} (or there is none), this method clears the type argument
+   * inference cache (see {@link TypeArgumentInference#clearCache}). If caching was enabled when
+   * this factory was constructed, this method discards the cached types of {@code param} and of its
+   * declaration.
+   *
    * @param param an implicitly typed lambda parameter
    * @param type the type that inference determined for {@code param}
    */
   public void recordLambdaParameterType(VariableElement param, AnnotatedTypeMirror type) {
-    lambdaParamTypes.put(param, type.deepCopy());
-    if (shouldCache) {
+    AnnotatedTypeMirror oldType = lambdaParamTypes.put(param, type.deepCopy());
+    // A cached inference result may have been computed from the old type of the parameter, for
+    // example the result for `id(x)` in `x -> id(x)`.  The inference cache does not record which
+    // lambda parameters each result depends on, so discard all of its results.  The inference
+    // implementation may keep a cache even when this factory's caches are disabled, so notify it
+    // regardless of whether they are.
+    if (oldType == null || !lambdaParamTypeComparer.visit(type, oldType, null)) {
+      typeArgumentInference.clearCache();
+    }
+    // The caches are null only if caching was disabled at construction.  Do not test shouldCache,
+    // which a method such as getAnnotatedTypeLhs sets to false temporarily:  a cached type that
+    // this method does not discard would be read once shouldCache is restored.
+    if (elementCache != null) {
       // A request made before inference finished may have cached a type computed from a target
-      // type that was not yet known.
+      // type that was not yet known, or from a different inference problem whose outermost tree is
+      // the same (see DefaultTypeArgumentInference).  Both the element's type and the type of its
+      // declaration are cached, and fromMember consults the latter before reading lambdaParamTypes.
       elementCache.remove(param);
+      Tree paramDecl = declarationFromElement(param);
+      if (paramDecl != null) {
+        fromMemberTreeCache.remove(paramDecl);
+      }
     }
   }
 
@@ -3454,8 +3490,36 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * <p>An override must not side-effect {@code annos}, which might be unmodifiable or might be
    * owned by an abstract value. To return different annotations, copy {@code annos} first.
    *
-   * @param annos annotations to box, from a primitive of type {@code primitiveKind}; this method
-   *     does not side-effect {@code annos}
+   * <p>{@code annos} might instead be the annotations of a boxed primitive, such as those of the
+   * declared return type of the boxing method {@code Integer.valueOf(int)}. At a boxing conversion,
+   * dataflow adapts three values: the value being boxed, the declared return type, and the store's
+   * value for the boxing call (which has the same key in the store as an explicit call such as
+   * {@code Integer.valueOf(x)}). Dataflow first takes the more specific of the adapted declared
+   * return type and the adapted store value (in each hierarchy where they are incomparable, the
+   * adapted declared return type), and then the more specific of that and the adapted value being
+   * boxed (in each hierarchy where they are incomparable, the adapted value being boxed). So, a
+   * qualifier on the declared return type or in the store that this method preserves can still win,
+   * if it is more specific than the qualifier that this method gives the value being boxed.
+   *
+   * <p>This method may omit a qualifier hierarchy from its result. In each hierarchy that it omits,
+   * dataflow gives an adapted value the qualifier, if any, of the call's unadapted value (the more
+   * specific of the declared return type and the store's value), and then limits it and compares
+   * the adapted values as described below. So, omitting a hierarchy does not necessarily omit a
+   * qualifier in that hierarchy from the result of the boxing conversion.
+   *
+   * <p>Dataflow limits each adapted value to the qualifier upper bound of the boxed primitive type
+   * before comparing them (see {@link QualifierUpperBounds#limitToBound}), so the result might
+   * differ from what this method returns.
+   *
+   * <p>At the boxing of an enhanced for loop's element, as in {@code for (Integer x : anIntArray)},
+   * dataflow adapts the element instead of the declared return type, and uses the declared return
+   * type only in a hierarchy that this method omits and for which the store has no value.
+   *
+   * <p>An override must accept annotations that are valid on the boxed primitive of {@code
+   * primitiveKind}, not just annotations that are valid on {@code primitiveKind}.
+   *
+   * @param annos annotations to box, usually from a primitive of type {@code primitiveKind}; this
+   *     method does not side-effect {@code annos}
    * @param primitiveKind a primitive type to box, such as {@code int}
    * @return result of converting {@code annos} from {@code primitiveKind} to its boxed primitive,
    *     such as {@code Integer}
@@ -3558,8 +3622,47 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * <p>An override must not side-effect {@code annos}, which might be unmodifiable or might be
    * owned by an abstract value. To return different annotations, copy {@code annos} first.
    *
-   * @param annos annotations to unbox, from a boxed primitive such as {@code Integer}; this method
-   *     does not side-effect {@code annos}
+   * <p>{@code annos} might instead be the annotations of a primitive value, such as those of the
+   * declared return type of the unboxing method {@code Integer.intValue()}. At an unboxing
+   * conversion, dataflow adapts three values: the receiver being unboxed, the declared return type,
+   * and the store's value for the unboxing call (which has the same key in the store as an explicit
+   * call such as {@code x.intValue()}). Dataflow first takes the more specific of the adapted
+   * declared return type and the adapted store value (in each hierarchy where they are
+   * incomparable, the adapted declared return type), and then the more specific of that and the
+   * adapted receiver (in each hierarchy where they are incomparable, the adapted receiver). So, a
+   * qualifier on the declared return type or in the store that this method preserves can still win,
+   * if it is more specific than the qualifier that this method gives the receiver.
+   *
+   * <p>This method may omit a qualifier hierarchy from its result. In each hierarchy that it omits,
+   * dataflow gives an adapted value the qualifier, if any, of the call's unadapted value (the more
+   * specific of the declared return type and the store's value), and then limits it and compares
+   * the adapted values as described below. So, omitting a hierarchy does not necessarily omit a
+   * qualifier in that hierarchy from the result of the unboxing conversion.
+   *
+   * <p>Dataflow limits each adapted value to the qualifier upper bound of the primitive type before
+   * comparing them (see {@link QualifierUpperBounds#limitToBound}), so the result might differ from
+   * what this method returns. For example, the Lock Checker unboxes a {@code @GuardedBy("lock")}
+   * value to a {@code @GuardedBy({}) int}, even if this method returns {@code @GuardedBy("lock")}.
+   *
+   * <p>At the unboxing of an enhanced for loop's element, as in {@code for (int x :
+   * anIntegerArray)}, dataflow instead adapts the annotations of the element, and it does not adapt
+   * the declared return type of the unboxing method or compare it by specificity with the adapted
+   * element. Dataflow uses the declared return type only as a fallback: in a hierarchy in which
+   * this method returns no qualifier and neither the element nor the store has a qualifier (as when
+   * the element's type is a type variable), the result has the qualifier of the declared return
+   * type.
+   *
+   * <p>By contrast, {@link #getUnboxedType} does not compare qualifiers within a hierarchy: in each
+   * hierarchy for which this method returns an annotation for the receiver, {@link #getUnboxedType}
+   * uses that annotation, and it uses the declared return type only in a hierarchy that this method
+   * omits. So, {@link #getUnboxedType} and dataflow can differ when this method maps the receiver's
+   * qualifier to a supertype of a qualifier that it preserves on the declared return type.
+   *
+   * <p>An override must accept annotations that are valid on {@code primitiveKind}, not just
+   * annotations that are valid on a boxed primitive.
+   *
+   * @param annos annotations to unbox, usually from a boxed primitive such as {@code Integer}; this
+   *     method does not side-effect {@code annos}
    * @param primitiveKind the primitive type that the boxed primitive unboxes to, such as {@code
    *     int}
    * @return result of converting {@code annos} from the boxed primitive to {@code primitiveKind}
