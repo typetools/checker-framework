@@ -15,6 +15,7 @@ import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
@@ -2362,6 +2363,11 @@ public abstract class CFAbstractTransfer<
         if (selector instanceof AssignmentTree assignment) {
           parts.add(JavaExpression.fromTree(assignment.getVariable()));
           selector = assignment.getExpression();
+        } else if (selector instanceof TypeCastTree cast
+            && !TreeUtils.typeOf(cast).getKind().isPrimitive()
+            && !TreeUtils.typeOf(cast.getExpression()).getKind().isPrimitive()) {
+          // A reference cast does not change the value, so its operand is another alias of it.
+          selector = cast.getExpression();
         } else {
           parts.add(JavaExpression.fromTree(selector));
           break;
