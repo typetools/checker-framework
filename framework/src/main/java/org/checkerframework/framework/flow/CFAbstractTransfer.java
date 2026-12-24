@@ -5398,10 +5398,10 @@ public abstract class CFAbstractTransfer<
     // If there are multiple case constants then a new store is created for each case constant
     // and then they are lubbed. This method returns the lubbed result.
     // The case compares the case constant to the value that the selector expression had when it
-    // was evaluated.  If an earlier case might have written a location since then, then the
-    // selector expression might not have that value any more, so only the synthetic variable is
-    // refined.
-    boolean selectorMayHaveChanged = earlierCasesMayWrite(n);
+    // was evaluated.  If an earlier case might have written a location since then, then a part of
+    // the selector expression might not have that value any more, so only the parts that the
+    // writes cannot change are refined, as is the synthetic variable.
+    @Nullable WrittenLocations earlierWrites = earlierCasesWrites(n);
     for (Node caseOperand : n.getCaseOperands()) {
       TransferResult<V, S> result =
           new ConditionalTransferResult<>(
@@ -5409,10 +5409,36 @@ public abstract class CFAbstractTransfer<
       V caseValue = in.getValueOfSubNode(caseOperand);
       AssignmentNode assign = n.getSwitchOperand();
       V switchValue = store.getValue(JavaExpression.fromNode(assign.getTarget()));
-      if (!selectorMayHaveChanged) {
+      Node selector = assign.getExpression();
+      if (earlierWrites != null && earlierWrites.isEmpty()) {
         result =
             strengthenAnnotationOfEqualTo(
-                result, caseOperand, assign.getExpression(), caseValue, switchValue, false);
+                result, caseOperand, selector, caseValue, switchValue, false);
+      } else if (earlierWrites != null) {
+        // Refine the selector expression in a scratch result, and keep the refinement of each part
+        // that the writes cannot change, as of a local variable that no guard assigns.
+        TransferResult<V, S> refined =
+            strengthenAnnotationOfEqualTo(
+                new ConditionalTransferResult<>(
+                    result.getResultValue(),
+                    result.getThenStore().copy(),
+                    result.getElseStore().copy(),
+                    false),
+                caseOperand,
+                selector,
+                caseValue,
+                switchValue,
+                false);
+        for (Node part : nodesWithValueOf(selector)) {
+          JavaExpression partExpr = JavaExpression.fromNode(part);
+          if (earlierWrites.mayChange(partExpr, false)) {
+            continue;
+          }
+          V refinedValue = refined.getThenStore().getValue(partExpr);
+          if (refinedValue != null) {
+            result.getThenStore().replaceValue(partExpr, refinedValue);
+          }
+        }
       }
       // Update value of switch temporary variable
       result =
@@ -5434,26 +5460,27 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns true if code that is evaluated after the selector expression of the switch that
-   * contains the given case, and before the case compares its constants to the selector's value,
-   * might write a variable, field, or array element. That code is the guards and the record
-   * patterns (which call record component accessors) of the earlier cases. For example, in {@code
-   * switch (f) { case String s when (f = null) != null -> ...; case ... }}, a later case compares
-   * the value that {@code f} had before the guard reassigned it.
+   * Returns the locations that code that is evaluated after the selector expression of the switch
+   * that contains the given case, and before the case compares its constants to the selector's
+   * value, might write. That code is the guards and the record patterns (which call record
+   * component accessors) of the earlier cases. For example, in {@code switch (f) { case String s
+   * when (f = null) != null -> ...; case ... }}, a later case compares the value that {@code f} had
+   * before the guard reassigned it.
    *
-   * <p>Returns true if the switch cannot be found.
+   * <p>Returns null if the switch or the case cannot be found, in which case any location might
+   * have been written.
    *
    * @param n a case
-   * @return true if an earlier case of the switch that contains {@code n} has a guard that might
-   *     write a location or a record pattern
+   * @return the locations that the guards and record patterns of the earlier cases of the switch
+   *     that contains {@code n} might write, or null if they are not known
    */
   @SuppressWarnings("interning:not.interned") // reference equality of trees
-  private boolean earlierCasesMayWrite(CaseNode n) {
+  private @Nullable WrittenLocations earlierCasesWrites(CaseNode n) {
     CaseTree caseTree = n.getTree();
     TreePath path = analysis.atypeFactory.getPath(caseTree);
     TreePath parentPath = path == null ? null : path.getParentPath();
     if (parentPath == null) {
-      return true;
+      return null;
     }
     Tree switchTree = parentPath.getLeaf();
     List<? extends CaseTree> cases;
@@ -5462,27 +5489,26 @@ public abstract class CFAbstractTransfer<
     } else if (switchTree instanceof SwitchExpressionTree switchExpression) {
       cases = switchExpression.getCases();
     } else {
-      return true;
+      return null;
     }
+    WrittenLocations writes = new WrittenLocations();
     for (CaseTree earlier : cases) {
       if (earlier == caseTree) {
-        return false;
+        return writes;
       }
       ExpressionTree guard = CaseUtils.getGuard(earlier);
       if (guard != null) {
-        WrittenLocations guardWrites = new WrittenLocations();
-        guardWrites.scan(guard, null);
-        if (!guardWrites.isEmpty()) {
-          return true;
-        }
+        writes.scan(guard, null);
       }
       for (Tree label : CaseUtils.getLabels(earlier)) {
         if (TreeUtils.isDeconstructionPatternTree(label)) {
-          return true;
+          // Scanning a record pattern adds the writes of the record component accessors that
+          // matching it calls.
+          writes.scan(label, null);
         }
       }
     }
-    return true;
+    return null;
   }
 
   /**
