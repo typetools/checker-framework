@@ -56,6 +56,24 @@ public class ReceiverReassignedInArgument {
     f.toString();
   }
 
+  // The argument assigns an element of an int[], which cannot be the same array as `items`.
+  void assignPrimitiveArrayElementInArgument(
+      @Nullable ReceiverReassignedInArgument[] items, int[] counts) {
+    // :: error: (dereference.of.nullable)
+    items[0].sefTake(counts[0]++);
+    items[0].toString();
+  }
+
+  // The argument assigns an element of the receiver's array, which might be the receiver.
+  void assignSameArrayElementInArgument(
+      @Nullable ReceiverReassignedInArgument[] items,
+      @Nullable ReceiverReassignedInArgument[] others) {
+    // :: error: (dereference.of.nullable)
+    items[0].sefTake(others[0] = null);
+    // :: error: (dereference.of.nullable)
+    items[0].toString();
+  }
+
   // Evaluating the argument does not execute the lambda body, and a side-effect-free method does
   // not execute it either.
   void assignInLambdaBody() {
