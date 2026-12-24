@@ -6,6 +6,7 @@ import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.LiteralTree;
@@ -2403,17 +2404,25 @@ public abstract class CFAbstractTransfer<
         return result;
       }
       List<JavaExpression> parts = new ArrayList<>();
+      // The expressions that might, but need not, evaluate to the tested value, such as `xs` and
+      // `ys` in `switch (b ? xs : ys)`.  A call that might change one of them might change the
+      // tested value.  But they are not aliases of one another, so they are not parts:  this
+      // method does not unrefine them, and the refinements of one are not shared with the others.
+      List<JavaExpression> possibleAliases = new ArrayList<>();
       ExpressionTree selector = TreeUtils.switchSelector(switchPath.getLeaf());
       while (true) {
         selector = TreeUtils.withoutParens(selector);
         if (selector instanceof AssignmentTree assignment) {
           parts.add(JavaExpression.fromTree(assignment.getVariable()));
           selector = assignment.getExpression();
-        } else if (selector instanceof TypeCastTree cast
-            && !TreeUtils.typeOf(cast).getKind().isPrimitive()
-            && !TreeUtils.typeOf(cast.getExpression()).getKind().isPrimitive()) {
+        } else if (isReferenceCast(selector)) {
           // A reference cast does not change the value, so its operand is another alias of it.
-          selector = cast.getExpression();
+          selector = ((TypeCastTree) selector).getExpression();
+        } else if (selector instanceof ConditionalExpressionTree conditional) {
+          parts.add(JavaExpression.fromTree(conditional));
+          collectPossibleSelectorAliases(conditional.getTrueExpression(), possibleAliases);
+          collectPossibleSelectorAliases(conditional.getFalseExpression(), possibleAliases);
+          break;
         } else {
           parts.add(JavaExpression.fromTree(selector));
           break;
@@ -2427,7 +2436,9 @@ public abstract class CFAbstractTransfer<
         }
       }
       if (parts.stream()
-          .anyMatch(part -> changedAliases.contains(part) || mightChange.test(part))) {
+              .anyMatch(part -> changedAliases.contains(part) || mightChange.test(part))
+          || possibleAliases.stream()
+              .anyMatch(alias -> changedAliases.contains(alias) || mightChange.test(alias))) {
         List<JavaExpression> stableParts = new ArrayList<>(parts.size());
         for (JavaExpression part : parts) {
           if (isStableSelectorPart(part)) {
@@ -2440,6 +2451,7 @@ public abstract class CFAbstractTransfer<
         // switch.  The store cannot tell whether it still does, so conservatively regard it as
         // changed too.
         changedAliases.addAll(parts);
+        changedAliases.addAll(possibleAliases);
         // The switch temporary variable is another alias of the tested value, so its refinement
         // might be stale as well.  Clearing it also lets computeMatchedValue use the fresh
         // refinements that the postconditions of `n` give the parts, instead of combining them with
@@ -2450,6 +2462,45 @@ public abstract class CFAbstractTransfer<
       }
     }
     return result;
+  }
+
+  /**
+   * Returns true if {@code tree} is a cast from a reference type to a reference type. Such a cast
+   * does not change the value, so its operand is an alias of it.
+   *
+   * @param tree an expression
+   * @return true if {@code tree} is a reference cast
+   */
+  private static boolean isReferenceCast(ExpressionTree tree) {
+    return tree instanceof TypeCastTree cast
+        && !TreeUtils.typeOf(cast).getKind().isPrimitive()
+        && !TreeUtils.typeOf(cast.getExpression()).getKind().isPrimitive();
+  }
+
+  /**
+   * Adds to {@code result} each expression that {@code tree} might evaluate to, as an alias: {@code
+   * tree} itself, the targets of assignments, the operands of reference casts, and the branches of
+   * conditional expressions. For example, for {@code b ? (s = xs) : ys}, these are the conditional
+   * expression, {@code s}, {@code xs}, and {@code ys}.
+   *
+   * @param tree an expression
+   * @param result the list to which to add the expressions; side-effected by this method
+   */
+  private static void collectPossibleSelectorAliases(
+      ExpressionTree tree, List<JavaExpression> result) {
+    ExpressionTree expr = TreeUtils.withoutParens(tree);
+    if (expr instanceof AssignmentTree assignment) {
+      result.add(JavaExpression.fromTree(assignment.getVariable()));
+      collectPossibleSelectorAliases(assignment.getExpression(), result);
+    } else if (isReferenceCast(expr)) {
+      collectPossibleSelectorAliases(((TypeCastTree) expr).getExpression(), result);
+    } else if (expr instanceof ConditionalExpressionTree conditional) {
+      result.add(JavaExpression.fromTree(conditional));
+      collectPossibleSelectorAliases(conditional.getTrueExpression(), result);
+      collectPossibleSelectorAliases(conditional.getFalseExpression(), result);
+    } else {
+      result.add(JavaExpression.fromTree(expr));
+    }
   }
 
   /**

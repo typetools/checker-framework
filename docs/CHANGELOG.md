@@ -215,6 +215,12 @@ from the temporary variable's:  for example, every `int` is `@Interned`, but an
 `Integer` need not be.  So an override should not assume that the value has the
 qualifiers of the switch temporary variable.
 
+`CFAbstractTransfer.refineBindingVariable()` takes the qualifiers of the
+matched value as an `AnnotationMirrorSet`, instead of an `AnnotatedTypeMirror`;
+the caller supplies the qualifiers directly.  The overload that takes an
+`AnnotatedTypeMirror` has been removed, so a subclass that overrides it must
+override the new signature instead, or the base transfer will not call it.
+
 `QualifierPolymorphism.resolve(AnnotatedExecutableType, AnnotatedExecutableType)`
 takes an additional first argument, the member reference.
 
