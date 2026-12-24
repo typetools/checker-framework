@@ -51,7 +51,6 @@ import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -6737,25 +6736,57 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // check happens only once every ground type argument is known.  Replacing a ground type
     // argument that violates its bound changes the substitution for the other bounds, so check them
     // all again until none changes.
-    boolean changed;
-    do {
-      changed = false;
-      for (Iterator<Integer> iter = lambdaParamTypeIndexes.iterator(); iter.hasNext(); ) {
-        int i = iter.next();
+    //
+    // A candidate can violate its bound only because of another candidate that is itself replaced.
+    // So that the result does not depend on the order of the type parameters, a failing candidate
+    // is replaced only if it still fails when every other failing candidate has been replaced.  If
+    // every failing candidate would pass in that case, then they violate their bounds only
+    // together, and all of them are replaced.  Each iteration replaces at least one candidate, so
+    // the loop terminates.
+    while (true) {
+      List<Integer> failing = new ArrayList<>();
+      for (int i : lambdaParamTypeIndexes) {
         TypeVariable typeVariable = (TypeVariable) declaredType.getTypeArguments().get(i);
         AnnotatedTypeMirror arg = typeVarToTypeArg.get(typeVariable);
         assert arg != null : "@AssumeAssertion(nullness): the loop above grounds every type arg";
         if (!isWithinDeclaredBound(
             arg, typeVariable, declaredType, functionalType, typeVarToTypeArg)) {
-          typeVarToTypeArg.put(
-              typeVariable,
-              groundSuperWildcardFromJavac(
-                  i, functionalType, groundTargetJavaType, declaredType, typeVarToTypeArg));
-          iter.remove();
-          changed = true;
+          failing.add(i);
         }
       }
-    } while (changed);
+      if (failing.isEmpty()) {
+        break;
+      }
+      // The ground type arguments if every failing candidate is replaced by its fallback.
+      Map<TypeVariable, AnnotatedTypeMirror> trial = new HashMap<>(typeVarToTypeArg);
+      Map<Integer, AnnotatedTypeMirror> fallbacks = new HashMap<>(failing.size());
+      for (int i : failing) {
+        AnnotatedTypeMirror fallback =
+            groundSuperWildcardFromJavac(
+                i, functionalType, groundTargetJavaType, declaredType, typeVarToTypeArg);
+        fallbacks.put(i, fallback);
+        trial.put((TypeVariable) declaredType.getTypeArguments().get(i), fallback);
+      }
+      List<Integer> toReplace = new ArrayList<>(failing.size());
+      for (int i : failing) {
+        TypeVariable typeVariable = (TypeVariable) declaredType.getTypeArguments().get(i);
+        AnnotatedTypeMirror arg = typeVarToTypeArg.get(typeVariable);
+        assert arg != null : "@AssumeAssertion(nullness): the loop above grounds every type arg";
+        // `isWithinDeclaredBound` uses `arg` for `typeVariable` itself, and `trial` for the others.
+        if (!isWithinDeclaredBound(arg, typeVariable, declaredType, functionalType, trial)) {
+          toReplace.add(i);
+        }
+      }
+      if (toReplace.isEmpty()) {
+        toReplace = failing;
+      }
+      for (int i : toReplace) {
+        AnnotatedTypeMirror fallback = fallbacks.get(i);
+        assert fallback != null : "@AssumeAssertion(nullness): computed for every failing index";
+        typeVarToTypeArg.put((TypeVariable) declaredType.getTypeArguments().get(i), fallback);
+        lambdaParamTypeIndexes.remove(Integer.valueOf(i));
+      }
+    }
 
     // The ground functional type must be created using type variable substitution or else the
     // underlying type will not match the annotated type.

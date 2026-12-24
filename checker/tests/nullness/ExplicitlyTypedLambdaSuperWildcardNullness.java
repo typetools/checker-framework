@@ -416,6 +416,33 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     return (PlainBox<@Nullable String> x) -> result;
   }
 
+  // Two ground type arguments come from the lambda's parameter types.  The second one, `List<?
+  // extends @Nullable String>`, violates its own bound and falls back to javac's type argument.
+  // The first one violates its bound only while the second one is unrepaired, so it is kept, and
+  // the lambda may return null.  The result does not depend on the order of the type parameters.
+
+  interface Holder<T extends @Nullable Object> {}
+
+  interface OrderedFirst<A extends @Nullable Holder<? super B>, B extends List<? extends String>> {
+    A apply(A a, B b);
+  }
+
+  interface OrderedSecond<B extends List<? extends String>, A extends @Nullable Holder<? super B>> {
+    A apply(A a, B b);
+  }
+
+  OrderedFirst<? super Holder<? super List<? extends String>>, ? super ArrayList<String>>
+      dependentBoundDeclaredFirst() {
+    return (@Nullable Holder<? super List<? extends String>> a,
+        List<? extends @Nullable String> b) -> null;
+  }
+
+  OrderedSecond<? super ArrayList<String>, ? super Holder<? super List<? extends String>>>
+      dependentBoundDeclaredSecond() {
+    return (@Nullable Holder<? super List<? extends String>> a,
+        List<? extends @Nullable String> b) -> null;
+  }
+
   // The lambda parameter's type violates the declared bound of the type parameter, so the ground
   // type argument is javac's type argument, `List<? extends String>`, rather than the lower bound,
   // `List<String>`.
