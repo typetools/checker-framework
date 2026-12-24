@@ -3,6 +3,7 @@ package org.checkerframework.framework.util.typeinference8;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
+import com.sun.tools.javac.code.Type;
 import java.util.ArrayList;
 import java.util.List;
 import javax.lang.model.element.TypeElement;
@@ -28,6 +29,7 @@ import org.checkerframework.framework.util.typeinference8.util.Java8InferenceCon
 import org.checkerframework.framework.util.typeinference8.util.Resolution;
 import org.checkerframework.framework.util.typeinference8.util.Theta;
 import org.checkerframework.javacutil.BugInCF;
+import org.checkerframework.javacutil.InternalUtils;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TreeUtilsAfterJava17.DeconstructionPatternUtils;
 import org.checkerframework.javacutil.TypesUtils;
@@ -135,8 +137,11 @@ public class RecordPatternTypeInference {
     TypeElement record = TypesUtils.getTypeElement(TreeUtils.typeOf(pattern));
     assert record != null : "@AssumeAssertion(nullness): a record pattern's type is a record";
     if (isNested()
-        && !typeFactory.types.isCastable(
-            matchedType.getUnderlyingType(), typeFactory.types.erasure(record.asType()))) {
+        && !com.sun.tools.javac.code.Types.instance(
+                InternalUtils.getJavacContext(typeFactory.getProcessingEnv()))
+            .isCastable(
+                (Type) matchedType.getUnderlyingType(),
+                (Type) typeFactory.types.erasure(record.asType()))) {
       // Inference for a generic record class need not detect this case: for example, it creates no
       // constraint if the matched type is not parameterized.
       return createImpossibleMatchResult(matchedType);
