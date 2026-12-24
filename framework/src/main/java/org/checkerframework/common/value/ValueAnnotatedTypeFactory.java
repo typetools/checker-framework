@@ -981,16 +981,7 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
           && TypeKindUtils.isNumericPrimitive(exprKind)
           && castKind != null
           && TypeKindUtils.isIntegral(castKind)) {
-        Range castRange =
-            !isUnsigned
-                ? Range.create(castKind)
-                : switch (castKind) {
-                  case BYTE -> Range.create(0, 0xFFL);
-                  case SHORT -> Range.create(0, 0xFFFFL);
-                  case INT -> Range.create(0, 0xFFFFFFFFL);
-                  // castNumbers represents an unsigned long or a char by its signed value.
-                  default -> Range.create(castKind);
-                };
+        Range castRange = isUnsigned ? unsignedCastRange(castKind) : Range.create(castKind);
         return createIntRangeAnnotation(castRange);
       }
     }
@@ -1006,6 +997,16 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
         throw new UnsupportedOperationException(
             "ValueAnnotatedTypeFactory: can't convert int to boolean");
       } else {
+        TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
+        if (isUnsigned
+            && (castKind == TypeKind.BYTE
+                || castKind == TypeKind.SHORT
+                || castKind == TypeKind.INT)) {
+          // An unsigned cast produces a value in the unsigned range of the type.  A range that
+          // already lies within it is unchanged.
+          Range unsignedRange = unsignedCastRange(castKind);
+          return createIntRangeAnnotation(unsignedRange.contains(range) ? range : unsignedRange);
+        }
         return createIntRangeAnnotation(NumberUtils.castRange(castType, range));
       }
     } else {
@@ -1013,6 +1014,23 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
           ValueCheckerUtils.getValuesCastedToType(exprAnno, castType, isUnsigned, this);
       return createResultingAnnotation(castType, values);
     }
+  }
+
+  /**
+   * Returns the range of values that an unsigned cast to {@code castKind} can produce, as in {@code
+   * (@Unsigned byte) i}. For example, the result for {@code byte} is {@code [0, 255]}.
+   *
+   * @param castKind an integral type kind
+   * @return the range of values that an unsigned cast to {@code castKind} can produce
+   */
+  private static Range unsignedCastRange(TypeKind castKind) {
+    return switch (castKind) {
+      case BYTE -> Range.create(0, 0xFFL);
+      case SHORT -> Range.create(0, 0xFFFFL);
+      case INT -> Range.create(0, 0xFFFFFFFFL);
+      // castNumbers represents an unsigned long or a char by its signed value.
+      default -> Range.create(castKind);
+    };
   }
 
   /**
