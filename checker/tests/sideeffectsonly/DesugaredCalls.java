@@ -574,6 +574,35 @@ public class DesugaredCalls {
     try (c) {}
   }
 
+  // The method that runs might be `WorkCloseBase.close()`, which an implementation of
+  // `QuietCloseable` can inherit without overriding it.  So the `@SideEffectFree` contract of
+  // `QuietCloseable.close()` does not constrain it, and the call might modify arbitrary state.
+  abstract static class UnannotatedCloseBase implements AutoCloseable {
+    @Override
+    public abstract void close();
+  }
+
+  interface QuietCloseable {
+    @SideEffectFree
+    void close();
+  }
+
+  static class WorkCloseBase extends UnannotatedCloseBase {
+    @Override
+    public void close() {
+      log.add("closed");
+    }
+  }
+
+  static class InheritsWorkClose extends WorkCloseBase implements QuietCloseable {}
+
+  @SideEffectsOnly("this")
+  <T extends UnannotatedCloseBase & QuietCloseable> void tryWithResourcesOnClassAndInterfaceClose(
+      T c) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    try (c) {}
+  }
+
   @SideEffectsOnly("this")
   void tryWithResourcesOnUnannotatedClose(Reader reader) throws IOException {
     // `Reader.close()` has no side-effect annotation, so it might modify arbitrary state.
