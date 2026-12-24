@@ -207,10 +207,10 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * that has the erasure of {@code javacType}.
    *
    * <p>This method returns false, after possibly side-effecting {@code javacType}, if {@code
-   * javacType} has a part that this method does not handle: a wildcard with a lower bound whose
-   * Java type differs from that of the corresponding lower bound in {@code projected}, a captured
-   * type variable, or any other part that differs from the corresponding part of {@code projected}
-   * and is not a declared type, an array type, or a wildcard.
+   * javacType} has a part that this method does not handle: a lower-bounded wildcard that
+   * corresponds to an upper-bounded wildcard in {@code projected}, a captured type variable, or any
+   * other part that differs from the corresponding part of {@code projected} and is not a declared
+   * type, an array type, or a wildcard.
    *
    * @param projected a type whose qualifiers to copy
    * @param javacType the type into which to copy the qualifiers; side-effected by this method
@@ -318,11 +318,12 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * Replaces the qualifiers of the lower-bounded wildcard {@code javacWildcard} by those of {@code
    * projectedTypeArg}, which it contains, without changing the Java type of {@code javacWildcard}.
    * The lower bound of {@code javacWildcard} gets the qualifiers of the lower bound of {@code
-   * projectedTypeArg} (which is {@code projectedTypeArg} itself if it is not a wildcard). If {@code
-   * projectedTypeArg} is a wildcard, the upper bound of {@code javacWildcard} gets the qualifiers
-   * of its upper bound; otherwise, the upper bound of {@code javacWildcard} keeps its default
-   * qualifiers, so that {@code javacWildcard} contains every type argument that its Java type
-   * contains and whose qualifiers are within those bounds.
+   * projectedTypeArg} (which is {@code projectedTypeArg} itself if it is not a wildcard), or keeps
+   * its default qualifiers if the two lower bounds have different erasures (see {@link
+   * #copyQualifiersToLowerBound}). If {@code projectedTypeArg} is a wildcard, the upper bound of
+   * {@code javacWildcard} gets the qualifiers of its upper bound; otherwise, the upper bound of
+   * {@code javacWildcard} keeps its default qualifiers, so that {@code javacWildcard} contains
+   * every type argument that its Java type contains and whose qualifiers are within those bounds.
    *
    * @param projectedTypeArg a type argument whose qualifiers to copy
    * @param javacWildcard the lower-bounded wildcard into which to copy the qualifiers;
@@ -335,16 +336,46 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       AnnotatedWildcardType javacWildcard,
       AnnotatedTypeFactory f) {
     if (projectedTypeArg.getKind() != TypeKind.WILDCARD) {
-      // The Java type of the lower bound of `javacWildcard` is a subtype of `projectedTypeArg`, so
-      // `copyQualifiers` succeeds only if the two have the same erasure.
-      return copyQualifiers(projectedTypeArg, javacWildcard.getSuperBound(), f);
+      return copyQualifiersToLowerBound(projectedTypeArg, javacWildcard.getSuperBound(), f);
     }
     AnnotatedWildcardType projectedWildcard = (AnnotatedWildcardType) projectedTypeArg;
     if (projectedWildcard.getUnderlyingType().getSuperBound() == null) {
       return false;
     }
-    return copyQualifiers(projectedWildcard.getSuperBound(), javacWildcard.getSuperBound(), f)
+    return copyQualifiersToLowerBound(
+            projectedWildcard.getSuperBound(), javacWildcard.getSuperBound(), f)
         && copyQualifiers(projectedWildcard.getExtendsBound(), javacWildcard.getExtendsBound(), f);
+  }
+
+  /**
+   * Replaces the qualifiers of {@code javacLowerBound}, the lower bound of a wildcard, by those of
+   * {@code projectedLowerBound}, without changing the Java type of {@code javacLowerBound}. The
+   * Java type of {@code javacLowerBound} is a subtype of that of {@code projectedLowerBound}. If
+   * their erasures differ, as for {@code Object} and {@code String} when {@code List<Object>} is
+   * matched against {@code List<? super String>}, {@link #copyQualifiers} cannot copy the
+   * qualifiers, so {@code javacLowerBound} keeps its default qualifiers. The wildcard then keeps
+   * its Java shape, so that a client can assign to the binding variable every value that its Java
+   * type permits.
+   *
+   * @param projectedLowerBound a lower bound whose qualifiers to copy
+   * @param javacLowerBound the lower bound into which to copy the qualifiers; side-effected by this
+   *     method
+   * @param f the annotated type factory
+   * @return true if this method copied the qualifiers or left the default qualifiers, false if it
+   *     does not handle the two types
+   */
+  private static boolean copyQualifiersToLowerBound(
+      AnnotatedTypeMirror projectedLowerBound,
+      AnnotatedTypeMirror javacLowerBound,
+      AnnotatedTypeFactory f) {
+    TypeMirror projectedJavaType = projectedLowerBound.getUnderlyingType();
+    TypeMirror javacJavaType = javacLowerBound.getUnderlyingType();
+    if ((javacLowerBound.getKind() == TypeKind.DECLARED
+            || javacLowerBound.getKind() == TypeKind.ARRAY)
+        && !TypesUtils.isErasedSameType(projectedJavaType, javacJavaType, f.types)) {
+      return true;
+    }
+    return copyQualifiers(projectedLowerBound, javacLowerBound, f);
   }
 
   /**

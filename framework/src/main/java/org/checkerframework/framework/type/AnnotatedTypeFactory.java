@@ -2108,9 +2108,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * {@link #dependsOnRecordPatternMatchedType} is true, as {@code x} is within {@code if (o
    * instanceof Box(var x)) { x.f(); }}, or a field access, method invocation, or array access whose
    * receiver is such an expression, as {@code x.f()} is, or a method invocation with an argument
-   * that is such an expression, as {@code id(x)} is. The dataflow analysis refines only the
-   * primary qualifiers of a binding variable, so the type arguments of a use of the variable come
-   * from the type that this class computes.
+   * that is such an expression, as {@code id(x)} is, or a conditional expression with a result
+   * expression that is such an expression, as {@code b ? x : y} is. The dataflow analysis refines
+   * only the primary qualifiers of a binding variable, so the type arguments of a use of the
+   * variable come from the type that this class computes.
    *
    * @param tree an expression
    * @return true if the type of {@code tree} depends on the type of the expression that a record
@@ -2141,6 +2142,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         t = TreeUtils.withoutParens(methodInvocationTree.getMethodSelect());
       } else if (t instanceof ArrayAccessTree arrayAccessTree) {
         t = TreeUtils.withoutParens(arrayAccessTree.getExpression());
+      } else if (t instanceof ConditionalExpressionTree conditionalTree) {
+        if (expressionDependsOnRecordPatternMatchedType(conditionalTree.getTrueExpression())) {
+          return true;
+        }
+        t = TreeUtils.withoutParens(conditionalTree.getFalseExpression());
       } else {
         return false;
       }
