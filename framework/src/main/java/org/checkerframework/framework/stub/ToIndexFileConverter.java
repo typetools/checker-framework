@@ -1079,11 +1079,20 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     }
     String binaryName;
     boolean undetermined = false;
+    // The binary name of an unreadable top-level class that `name`, as a fully qualified name,
+    // denotes, or null.
+    String unreadableName = null;
     try {
       binaryName = classBinaryNameOrThrow(expr, declaration, name, identifiers);
     } catch (UndeterminedNameException e) {
       binaryName = null;
       undetermined = true;
+      // A resolution can also fail at an unreadable class that the name does not denote, such as a
+      // supertype whose member types are searched, so use only the class that the name itself
+      // names.
+      if (name.equals(e.unreadableName)) {
+        unreadableName = e.unreadableName;
+      }
     }
     if (binaryName == null) {
       CompilationUnit cu = expr.findCompilationUnit().orElse(null);
@@ -1098,6 +1107,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
             : null;
       }
       if (undetermined) {
+        if (unreadableName != null && isJaifDefined(unreadableName)) {
+          // `name` is the fully qualified name of a top-level class whose class file cannot be
+          // read.  The exact definition of that class supplies its targets.
+          return getTargetsFromDefinition(annotationDefs.get(unreadableName));
+        }
         // `name` might denote a type, such as an inherited member type, other than the one that a
         // definition with the same simple name defines.  The caller treats the annotation as a
         // declaration annotation.
@@ -1106,8 +1120,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // No type in scope, no import, and no type in the current package has the name `name`, so
       // `name` denotes no definition of an annotation interface in another package, even one that
       // `annotationDefs` maps by the simple name `name`.  Use only a definition whose binary name
-      // is `name` itself.
-      return isJaifDefined(name) ? getTargetsFromDefinition(annotationDefs.get(name)) : null;
+      // is `name` itself.  A simple name in a named package cannot denote a type in the unnamed
+      // package (JLS 7.4.2).
+      return isJaifDefined(name) && (identifiers.length > 1 || importPackage(cu).isEmpty())
+          ? getTargetsFromDefinition(annotationDefs.get(name))
+          : null;
     }
     if (getTargetsCache.containsKey(binaryName)) {
       return getTargetsCache.get(binaryName);
@@ -1140,15 +1157,31 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param def an annotation interface's definition in the input JAIF file, or null
    * @return the element types in the {@code @Target} meta-annotation of {@code def}, or null if
-   *     {@code def} is null or has no {@code @Target}
+   *     {@code def} is null or has no {@code @Target} whose value is an array of element types
    */
   private static @Nullable List<ElementType> getTargetsFromDefinition(@Nullable AnnotationDef def) {
-    List<String> targetNames = def == null ? null : def.targets();
+    if (def == null) {
+      return null;
+    }
+    // `AnnotationDef.targets()` recognizes only the built-in definition of `@Target`, not one that
+    // the input JAIF file defines explicitly, so find the meta-annotation by its name.
+    List<?> targetNames = null;
+    for (Annotation metaAnno : def.tlAnnotationsHere) {
+      if (metaAnno.def().name.equals("java.lang.annotation.Target")
+          && metaAnno.getFieldValue("value") instanceof List<?> value) {
+        targetNames = value;
+        break;
+      }
+    }
     if (targetNames == null) {
       return null;
     }
     List<ElementType> result = new ArrayList<>(targetNames.size());
-    for (String targetName : targetNames) {
+    for (Object targetObject : targetNames) {
+      if (!(targetObject instanceof String targetName)) {
+        // The value is not an array of element types, so the targets are unknown.
+        return null;
+      }
       // An element type may be written qualified, as in `ElementType.TYPE_USE`.
       String simpleName = targetName.substring(targetName.lastIndexOf('.') + 1);
       try {
@@ -1862,7 +1895,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // enclosing scope, so the caller must not search them.
       @SuppressWarnings("signature") // a binary name, `$`, and an identifier
       @BinaryName String binaryName = qualifiedStubBinaryName(declaration) + "$" + identifier;
-      return unloadableMemberType(binaryName);
+      return unloadableMemberType(binaryName, e.accessFlags);
     }
     // A member annotation interface that the input JAIF file defines hides every inherited member
     // type of the same name.
@@ -1879,11 +1912,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param binaryName the binary name of a member type that a class on the classpath declares but
    *     that cannot be loaded
+   * @param accessFlags the access flags of the member type, from the InnerClasses attribute of the
+   *     class file of the class that declares it, or null if they are unknown
    * @return an {@link UnloadableMemberType} with the given binary name
    */
-  private UnloadableMemberType unloadableMemberType(@BinaryName String binaryName) {
+  private UnloadableMemberType unloadableMemberType(
+      @BinaryName String binaryName, @Nullable Integer accessFlags) {
     unloadableMemberTypeNames.add(binaryName);
-    return new UnloadableMemberType(binaryName);
+    return new UnloadableMemberType(binaryName, accessFlags);
   }
 
   /**
@@ -1914,8 +1950,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * supertype nor to a type in an enclosing scope.
    *
    * @param binaryName the binary name of the member type, such as {@code p.C$N}
+   * @param accessFlags the access flags of the member type, from the InnerClasses attribute of the
+   *     class file of the class that declares it, or null if they are unknown
    */
-  private record UnloadableMemberType(@BinaryName String binaryName) {}
+  private record UnloadableMemberType(
+      @BinaryName String binaryName, @Nullable Integer accessFlags) {}
 
   /**
    * A member annotation interface that the input JAIF file defines as a member of a type, such as
@@ -1976,7 +2015,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return true;
     }
     if (loaded == null) {
-      return true;
+      // A class file that cannot be loaded can still record, in its InnerClasses attribute, that it
+      // is not that member type, such as a top-level class whose name contains `$`.
+      return isPossibleMemberChain(ownerBinaryName, identifiers, start);
     }
     try {
       Class<?> c = loaded;
@@ -1991,6 +2032,36 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // How the class is nested cannot be determined, so it does not contradict the JAIF file.
       return true;
     }
+  }
+
+  /**
+   * Returns true unless the class file of a class whose binary name is {@code ownerBinaryName}
+   * followed by some of the elements of {@code identifiers} from index {@code start} on, each
+   * preceded by {@code $}, records that the class is not the member type that those identifiers
+   * name, as {@link #isPossibleMemberClassFile} determines. For example, for {@code q.Outer} and
+   * the identifiers {@code A} and {@code B}, the class files of {@code q.Outer$A} and {@code
+   * q.Outer$A$B} are checked. A class file that is absent or that cannot be read does not
+   * contradict the nesting.
+   *
+   * @param ownerBinaryName the binary name of a type
+   * @param identifiers a type name that has been split at its {@code .} separators
+   * @param start the index of the first element of {@code identifiers} that names a member type of
+   *     the type named {@code ownerBinaryName}
+   * @return false if a class file is known not to be that of the member type that its binary name
+   *     suggests, and true otherwise
+   */
+  @SuppressWarnings("signature") // a binary name, `$`, and an identifier
+  private static boolean isPossibleMemberChain(
+      String ownerBinaryName, @Identifier String[] identifiers, int start) {
+    String enclosing = ownerBinaryName;
+    for (int i = start; i < identifiers.length; i++) {
+      @BinaryName String member = enclosing + "$" + identifiers[i];
+      if (!isPossibleMemberClassFile(member, enclosing, identifiers[i])) {
+        return false;
+      }
+      enclosing = member;
+    }
+    return true;
   }
 
   /**
@@ -2660,7 +2731,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           firstBinaryName
               + "$"
               + String.join("$", Arrays.copyOfRange(identifiers, 1, identifiers.length));
-      return classExists(result) ? result : null;
+      if (isJaifDefined(result)) {
+        return result;
+      }
+      // A loadable class with this binary name, such as a top-level class `q.Outer$A`, is the member
+      // type only if its class file does not record another nesting.
+      return loadClass(result) != null && isPossibleMemberChain(firstBinaryName, identifiers, 1)
+          ? result
+          : null;
     }
     @DotSeparatedIdentifiers String importPackage = importPackage(cu);
     try {
@@ -2938,7 +3016,61 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
     }
     String binaryName = loadClassBinaryName(fqName);
-    return binaryName == null ? null : loadClass(binaryName);
+    if (binaryName == null) {
+      return null;
+    }
+    Class<?> clazz = loadClass(binaryName);
+    // `loadClassBinaryName` reads some `.` separators of `fqName` as `$`, so `clazz` might be an
+    // unrelated class, such as a top-level class `q.Mid$Outer` for `q.Mid.Outer`.
+    return clazz != null && hasNestingOf(clazz, fqName, binaryName) ? clazz : null;
+  }
+
+  /**
+   * Returns true if a class that {@link #loadClassBinaryName} found for a fully qualified name is
+   * the type that the name denotes: each identifier of the name whose preceding {@code .} the
+   * binary name replaces by {@code $} names a member type of the type that the preceding
+   * identifiers name. A {@code $} that the name itself contains, as in a top-level class {@code
+   * q.Mid$Outer} written as such, is part of an identifier. If how the class is nested cannot be
+   * determined, then this method returns true.
+   *
+   * @param clazz the class whose binary name is {@code binaryName}
+   * @param fqName a fully qualified name, such as {@code q.Mid.Outer}
+   * @param binaryName {@code fqName} with its last zero or more {@code .} separators replaced by
+   *     {@code $}, such as {@code q.Mid$Outer}
+   * @return true unless {@code clazz} is known not to be the type that {@code fqName} denotes
+   */
+  private static boolean hasNestingOf(Class<?> clazz, String fqName, String binaryName) {
+    // The `.` separators that `binaryName` replaces are the last ones of `fqName`.
+    int lastKept = fqName.length();
+    int replaced = 0;
+    while (true) {
+      int dot = fqName.lastIndexOf('.', lastKept - 1);
+      if (dot < 0 || binaryName.charAt(dot) != '$') {
+        break;
+      }
+      replaced++;
+      lastKept = dot;
+    }
+    if (replaced == 0) {
+      return true;
+    }
+    try {
+      Class<?> c = clazz;
+      String rest = fqName;
+      for (int i = 0; i < replaced; i++) {
+        int dot = rest.lastIndexOf('.');
+        String simpleName = rest.substring(dot + 1);
+        if (c == null || !c.getSimpleName().equals(simpleName)) {
+          return false;
+        }
+        c = c.getDeclaringClass();
+        rest = rest.substring(0, dot);
+      }
+      return c != null && c.getName().equals(rest);
+    } catch (LinkageError | SecurityException e) {
+      // How the class is nested cannot be determined.
+      return true;
+    }
   }
 
   /**
@@ -3010,9 +3142,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // import is written, or that is not static, is skipped, so that the search continues with the
       // other supertypes.
       member = memberType(ownerDecl, identifier, usePackage, true);
-      if (member instanceof UnloadableMemberType) {
-        // The member type cannot be loaded, so whether it is static cannot be determined.
-        return UndeterminedMemberType.INSTANCE;
+      if (member instanceof UnloadableMemberType unloadable) {
+        // The member type cannot be loaded, but the class file of the classpath class that declares
+        // it might record whether it is static.
+        return unloadableStaticMemberType(
+            classpathClass(ownerDecl),
+            unloadable.binaryName(),
+            unloadable.accessFlags(),
+            usePackage);
       }
     } else if (owner instanceof Class<?> ownerClass) {
       try {
@@ -3024,8 +3161,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         return UndeterminedMemberType.INSTANCE;
       } catch (UnloadableMemberTypeException e) {
         // `ownerClass` declares the member type, which hides the ones in its supertypes, but the
-        // member type cannot be loaded, so whether it is static cannot be determined.
-        return UndeterminedMemberType.INSTANCE;
+        // member type cannot be loaded.
+        @SuppressWarnings("signature") // a binary name, `$`, and an identifier
+        @BinaryName String binaryName = ownerClass.getName() + "$" + identifier;
+        return unloadableStaticMemberType(ownerClass, binaryName, e.accessFlags, usePackage);
       }
       if (member == null) {
         // `classMemberType` applies the rules of inheritance and hiding (JLS 8.5).  It skips an
@@ -3045,6 +3184,46 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return member;
     }
     return isStaticMemberType(member) ? member : null;
+  }
+
+  /**
+   * Returns the static member type that a static import makes available, where the type that the
+   * import imports from declares a member type that cannot be loaded. The access flags that the
+   * class file of the declaring class records for the member type determine the result, if they
+   * are known.
+   *
+   * @param declaringClass the class on the classpath that declares the member type, or null if it
+   *     is unknown
+   * @param binaryName the binary name of the member type
+   * @param accessFlags the access flags of the member type, from the InnerClasses attribute of the
+   *     class file of {@code declaringClass}, or null if they are unknown
+   * @param usePackage the package in which the static import is written; the unnamed package is
+   *     {@code ""}
+   * @return null if the member type is known not to be static, so that the import makes available
+   *     no member type with its name (the member type still hides the member types of the same name
+   *     in the supertypes of its declaring class); a {@link JaifMemberType} if the member type is
+   *     known to be static and accessible and the input JAIF file defines an annotation interface
+   *     with its binary name; and otherwise {@link UndeterminedMemberType#INSTANCE}
+   */
+  private @Nullable Object unloadableStaticMemberType(
+      @Nullable Class<?> declaringClass,
+      @BinaryName String binaryName,
+      @Nullable Integer accessFlags,
+      String usePackage) {
+    if (declaringClass == null) {
+      return UndeterminedMemberType.INSTANCE;
+    }
+    if (isKnownNonStatic(declaringClass, accessFlags)) {
+      return null;
+    }
+    if (isJaifDefined(binaryName)
+        && isKnownStaticAndImportable(declaringClass, accessFlags, usePackage)) {
+      // The class file of `declaringClass` confirms the identity of the member type, so its exact
+      // definition in the input JAIF file describes it, even though its own class file cannot be
+      // read.
+      return new JaifMemberType(binaryName);
+    }
+    return UndeterminedMemberType.INSTANCE;
   }
 
   /**
@@ -3312,6 +3491,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       @FullyQualifiedName String fqName, @Nullable CompilationUnit cu) {
     String usePackage = importPackage(cu);
     @Identifier String[] identifiers = identifiers(fqName);
+    if (identifiers.length == 1 && !usePackage.isEmpty()) {
+      // A simple name names a class in the unnamed package, which a name in a named package cannot
+      // refer to (JLS 7.4.2).
+      return null;
+    }
     StringBuilder prefix = new StringBuilder();
     for (int i = 1; i <= identifiers.length; i++) {
       // `prefix` is the first `i` identifiers of the name.
@@ -3382,13 +3566,20 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       int end,
       @Nullable String usePackage,
       @Nullable CompilationUnit cu) {
-    if (end == identifiers.length || identifiers[end - 1].indexOf('$') >= 0) {
+    if (identifiers[end - 1].indexOf('$') >= 0) {
       // Neither the supertypes of the class nor whether it is a top-level class can be read.  A
       // name that denotes the class itself is unresolved, which yields the same descriptor.
       throw new UndeterminedNameException();
     }
     @SuppressWarnings("signature") // a top-level class in a package, whose name has no `$`
     @BinaryName String binaryName = prefixName;
+    if (end == identifiers.length) {
+      // The name denotes the class itself, whose binary name is the name, because its last
+      // identifier has no `$` and no shorter prefix names a loadable top-level class.  The name is
+      // unresolved, which yields the same descriptor, but the input JAIF file's exact definition
+      // of the class, if any, still supplies its `@Target`.
+      throw new UndeterminedNameException(binaryName);
+    }
     MemberChainPrefix prefix = unloadableMemberChainPrefix(binaryName, identifiers, end);
     Class<?> loaded = prefix.loaded();
     if (loaded == null) {
@@ -3504,9 +3695,29 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     /** Unique identifier for serialization. */
     private static final long serialVersionUID = 20261208L;
 
+    /**
+     * The fully qualified name, which is also a binary name, of a top-level class whose class file
+     * cannot be read and that the name being resolved denotes in its entirety, or null if the
+     * resolution did not identify such a class. For example, it is {@code q.A} if the name is
+     * {@code q.A}, no prefix of it names a class, and the class file {@code q/A.class} is too new
+     * for this JVM.
+     */
+    final @Nullable @BinaryName String unreadableName;
+
     /** Creates an UndeterminedNameException, which has no message, cause, or stack trace. */
     UndeterminedNameException() {
+      this(null);
+    }
+
+    /**
+     * Creates an UndeterminedNameException, which has no message, cause, or stack trace.
+     *
+     * @param unreadableName the binary name of an unreadable top-level class that the name being
+     *     resolved denotes in its entirety, or null
+     */
+    UndeterminedNameException(@Nullable @BinaryName String unreadableName) {
       super(null, null, false, false);
+      this.unreadableName = unreadableName;
     }
   }
 
@@ -4139,14 +4350,16 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           // of the same name.  Its binary name is that of `c`, `$`, and its simple name (JLS 13.1).
           @SuppressWarnings("signature") // a binary name, `$`, and an identifier
           @BinaryName String binaryName = c.getName() + "$" + identifier;
-          return unloadableMemberType(binaryName);
+          return unloadableMemberType(binaryName, e.accessFlags);
         }
         if (e.isKnownNotInherited(c, pathPackage.equals(c.getPackageName()))
-            || (usePackage != null && e.isKnownInaccessible(c, usePackage))) {
+            || (usePackage != null && e.isKnownInaccessible(c, usePackage))
+            || (staticOnly && e.isKnownNonStatic(c))) {
           // The class file of `c` shows that the member type, such as a private one, is not
-          // inherited along the path, or that it is not accessible where the name is written, as
-          // for a loadable member type above.  It hides the member types of the same name in the
-          // supertypes of `c`, but not those of the other types in `worklist`.
+          // inherited along the path, that it is not accessible where the name is written, or that
+          // it is not static when only a static one is sought, as for a loadable member type above.
+          // It hides the member types of the same name in the supertypes of `c`, but not those of
+          // the other types in `worklist`.
           continue;
         }
         if (usePackage != null && e.isKnownProtectedInOtherPackage(c, usePackage)) {
@@ -4242,6 +4455,67 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           && !c.isInterface()
           && !c.getPackageName().equals(usePackage);
     }
+
+    /**
+     * Returns true if the access flags of the member type show that it is not static, as {@link
+     * ToIndexFileConverter#isKnownNonStatic(Class, Integer)} determines.
+     *
+     * @param c the class that declares the member type
+     * @return true if the member type is known not to be static
+     */
+    boolean isKnownNonStatic(Class<?> c) {
+      return ToIndexFileConverter.isKnownNonStatic(c, accessFlags);
+    }
+  }
+
+  /**
+   * Returns true if the {@code inner_class_access_flags} of a member type show that it is not
+   * static. A member interface, enum, record, or annotation interface is implicitly static, and the
+   * compiler records it as static, as is every member type of an interface (JLS 8.5.1, 9.5).
+   *
+   * @param c the class that declares the member type
+   * @param accessFlags the access flags of the member type, from the InnerClasses attribute of the
+   *     class file of {@code c}, or null if they are unknown
+   * @return true if the member type is known not to be static; false if it is static or if its
+   *     access flags are unknown
+   */
+  private static boolean isKnownNonStatic(Class<?> c, @Nullable Integer accessFlags) {
+    return accessFlags != null
+        && !c.isInterface()
+        && (accessFlags & (java.lang.reflect.Modifier.STATIC | java.lang.reflect.Modifier.INTERFACE))
+            == 0;
+  }
+
+  /**
+   * Returns true if the {@code inner_class_access_flags} of a member type show that it is static
+   * and that a static import in the given package makes it available: it is public, or it is
+   * package-private and declared in that package, or it is a member type of an interface.
+   *
+   * @param c the class that declares the member type
+   * @param accessFlags the access flags of the member type, from the InnerClasses attribute of the
+   *     class file of {@code c}, or null if they are unknown
+   * @param usePackage the package in which the static import is written; the unnamed package is
+   *     {@code ""}
+   * @return true if the member type is known to be static and accessible to a static import in
+   *     {@code usePackage}
+   */
+  private static boolean isKnownStaticAndImportable(
+      Class<?> c, @Nullable Integer accessFlags, String usePackage) {
+    if (accessFlags == null) {
+      return false;
+    }
+    boolean isStatic =
+        c.isInterface()
+            || (accessFlags
+                    & (java.lang.reflect.Modifier.STATIC | java.lang.reflect.Modifier.INTERFACE))
+                != 0;
+    // A protected member type of a class in another package is not a candidate (see
+    // `isProtectedFallback`), so require more than `isMemberTypeAccessible` does.
+    boolean isProtectedElsewhere =
+        (accessFlags & java.lang.reflect.Modifier.PROTECTED) != 0
+            && !c.isInterface()
+            && !c.getPackageName().equals(usePackage);
+    return isStatic && isMemberTypeAccessible(c, accessFlags, usePackage) && !isProtectedElsewhere;
   }
 
   /**
@@ -5360,8 +5634,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           && (e.isKnownNotInherited(
                   classpathDeclaringType,
                   classpathDeclaringType.getPackageName().equals(pathPackage))
-              || (usePackage != null
-                  && e.isKnownInaccessible(classpathDeclaringType, usePackage)))) {
+              || (usePackage != null && e.isKnownInaccessible(classpathDeclaringType, usePackage))
+              || (staticOnly && e.isKnownNonStatic(classpathDeclaringType)))) {
         return null;
       }
       if (classpathDeclaringType != null
