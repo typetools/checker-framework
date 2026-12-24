@@ -1862,6 +1862,8 @@ public class ToIndexFileConverterTest {
           "C$N");
       String jaif = convertOnDemandImportOfUnloadableMemberType(pkg);
       assertNoMethod(jaif, "D", "m(Lr/C$N;)V");
+      // The class file of `C` lists `N`, so its binary name is known.
+      assertMethod(jaif, "D", "m(Lorg/checkerframework/framework/stub/ondemandunloadable/C$N;)V");
     } finally {
       deleteRecursively(packageDir);
     }
@@ -3684,6 +3686,139 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * The class file of a top-level class that is too new for this JVM lists the member types that
+   * the class declares and shows that the class is top-level, whether the name of the class is
+   * written in its own package, supplied by an import on demand, or fully qualified, and whether or
+   * not the name of the class contains {@code $}. The class files of the top-level classes {@code
+   * Host} and {@code Host$Gen} are too new, but the classes {@code Host$N} and {@code Host$Gen$N}
+   * that they declare can be loaded.
+   */
+  @Test
+  public void testMemberTypeOfTooNewClassInEachScope() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.toonewhostscopes";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir, pkg, "public class Host { public static class N {} }", "Host", "Host$N");
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "public class Host$Gen { public static class N {} }",
+          "Host$Gen",
+          "Host$Gen$N");
+      makeClassFileVersionUnsupported(packageDir.resolve("Host.class"));
+      makeClassFileVersionUnsupported(packageDir.resolve("Host$Gen.class"));
+      String pkgPath = pkg.replace('.', '/');
+      String jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".*;",
+              "class D {",
+              "  void m(Host.N x) {}",
+              "  void n(Host$Gen.N x) {}",
+              "  void o(" + pkg + ".Host$Gen.N x) {}",
+              "}",
+              "package " + pkg + ";",
+              "class C {",
+              "  void m(Host.N x) {}",
+              "  void n(Host$Gen.N x) {}",
+              "}");
+      assertMethod(jaif, "D", "m(L" + pkgPath + "/Host$N;)V");
+      assertMethod(jaif, "D", "n(L" + pkgPath + "/Host$Gen$N;)V");
+      assertMethod(jaif, "D", "o(L" + pkgPath + "/Host$Gen$N;)V");
+      assertMethod(jaif, "C", "m(L" + pkgPath + "/Host$N;)V");
+      assertMethod(jaif, "C", "n(L" + pkgPath + "/Host$Gen$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A class that has the binary name of a member type that a class whose class file is too new
+   * lists, but that is an unrelated top-level class, is not that member type. The class file of
+   * {@code Owner} is too new for this JVM, and it lists a member type {@code N}, whose class file
+   * is missing. The unrelated top-level class {@code Owner$N} inherits {@code X} from {@code Base},
+   * but the member type {@code Owner.N} might not, so the name {@code Owner.N.X} is unresolved.
+   */
+  @Test
+  public void testUnrelatedClassWithBinaryNameOfMemberTypeOfTooNewClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.toonewownerunrelated";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(packageDir, pkg, "public class Owner { public static class N {} }", "Owner");
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "public class Owner$N extends Base {} class Base { public static class X {} }",
+          "Owner$N",
+          "Base",
+          "Base$X");
+      makeClassFileVersionUnsupported(packageDir.resolve("Owner.class"));
+      String pkgPath = pkg.replace('.', '/');
+      String jaif =
+          convert(
+              "package q;",
+              "class D {",
+              "  void m(" + pkg + ".Owner.N.X x) {}",
+              "}",
+              "package " + pkg + ";",
+              "class C {",
+              "  void m(Owner.N.X x) {}",
+              "}");
+      assertNoMethod(jaif, "D", "m(L" + pkgPath + "/Base$X;)V");
+      assertMethod(jaif, "D", "m(L" + pkgPath + "/Owner/N/X;)V");
+      assertNoMethod(jaif, "C", "m(L" + pkgPath + "/Base$X;)V");
+      assertMethod(jaif, "C", "m(LOwner/N/X;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A member type that the stub file declares without an access modifier, and whose class file
+   * cannot be loaded, has the access flags that the class file of the classpath counterpart of its
+   * declaring type lists. The classpath class {@code Base} declares a protected member type {@code
+   * N}, which cannot be loaded because its superclass is not on the classpath; the stub file omits
+   * the access modifier of {@code N}. Written in another package, {@code Sub.N} denotes the public
+   * {@code I.N}, as in {@link #testUnloadableProtectedMemberTypeIsFallback}.
+   */
+  @Test
+  public void testStubMemberTypeWithoutModifierUsesUnloadableCounterpartFlags() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadablestubprotected";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "public class Sub extends Base implements I {}"
+              + " class Missing {}"
+              + " class Base { protected static class N extends Missing {} }"
+              + " interface I { class N {} }",
+          "Sub",
+          "Base",
+          "Base$N",
+          "I",
+          "I$N");
+      String pkgPath = pkg.replace('.', '/');
+      String jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".*;",
+              "class C {",
+              "  void m(Sub.N x) {}",
+              "}",
+              "package " + pkg + ";",
+              "class Base {",
+              "  static class N {}",
+              "}");
+      assertNoMethod(jaif, "C", "m(L" + pkgPath + "/Base$N;)V");
+      assertMethod(jaif, "C", "m(L" + pkgPath + "/I$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * As in {@link #testInheritedMemberTypeOfClassWithUnloadableMemberType}, but the class file of
    * the member type {@code N} is too new for this JVM, so reading the member types of {@code B}
    * throws an {@link UnsupportedClassVersionError}. The converter loads {@code B$X} by its binary
@@ -4745,6 +4880,8 @@ public class ToIndexFileConverterTest {
               "}");
       String outerTarget = "m(L" + pkg.replace('.', '/') + "/Outer$Target;)V";
       assertNoMethod(jaif, "Outer$C", outerTarget);
+      // The method remains, with its parameter type unresolved.
+      assertMethod(jaif, "Outer$C", "m(LTarget;)V");
       assertMethod(jaif, "Outer$D", outerTarget);
     } finally {
       deleteRecursively(packageDir);
