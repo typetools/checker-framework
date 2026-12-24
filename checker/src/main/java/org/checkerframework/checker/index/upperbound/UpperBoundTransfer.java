@@ -733,9 +733,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       Predicate<String> stalePrevious,
       Predicate<String> staleNew) {
     if (atypeFactory.hasLowerBoundTypeByClass(other, Positive.class)) {
-      Long minValue =
-          ValueCheckerUtils.getMinValue(
-              other.getTree(), atypeFactory.getValueAnnotatedTypeFactory());
+      Long minValue = getMinValue(other, atypeFactory.getValueAnnotatedTypeFactory());
       // Not a LessThanLengthOf if adding 1 overflows every offset; then it is UNKNOWN.
       UBQualifier typeOfNode =
           (minValue != null && minValue > 1)
