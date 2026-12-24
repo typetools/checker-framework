@@ -134,6 +134,13 @@ public class RecordPatternTypeInference {
   public Result infer(AnnotatedTypeMirror matchedType) {
     TypeElement record = TypesUtils.getTypeElement(TreeUtils.typeOf(pattern));
     assert record != null : "@AssumeAssertion(nullness): a record pattern's type is a record";
+    if (isNested()
+        && !typeFactory.types.isCastable(
+            matchedType.getUnderlyingType(), typeFactory.types.erasure(record.asType()))) {
+      // Inference for a generic record class need not detect this case: for example, it creates no
+      // constraint if the matched type is not parameterized.
+      return createImpossibleMatchResult(matchedType);
+    }
     if (record.getTypeParameters().isEmpty()) {
       return createResult(
           matchedType, null, false, typeFactory.getDefaultRecordPatternType(pattern));
@@ -216,7 +223,8 @@ public class RecordPatternTypeInference {
    * Outer<?>(Inner(var x))}, then javac checks {@code Inner} against the capture of {@code ?}, but
    * the matched type of {@code Inner(var x)} is {@code ArrayList<String>}. No {@code ArrayList} is
    * an {@code Inner}, so the nested record pattern never matches, its accessors are never invoked,
-   * and any type for it is sound. Like javac, this method uses the Java type of the record pattern.
+   * and any type for it is sound. The same holds whether or not {@code Inner} is generic. Like
+   * javac, this method uses the Java type of the record pattern.
    *
    * @param matchedType the type of the values that are matched against the record pattern
    * @return the result of inference
