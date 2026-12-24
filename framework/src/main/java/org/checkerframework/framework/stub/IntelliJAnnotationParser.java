@@ -1121,7 +1121,9 @@ public final class IntelliJAnnotationParser {
    * separate the name of a nested class from the name of its enclosing class. This method first
    * looks up {@code className} unchanged, so that it finds a class whose name contains a literal
    * '$', such as {@code p.My$Class}. If that lookup fails, this method looks up {@code className}
-   * with each '$' replaced by '.'.
+   * with each '$' replaced by '.', and it returns the result only if the result's binary name is
+   * {@code className}. Thus, a request for a top-level class {@code p.A$B} that does not exist does
+   * not yield a different class {@code p.A.B} whose binary name is {@code p.A.B}.
    *
    * @param className a class name read from an {@code annotations.xml} file
    * @param elements the element utilities
@@ -1132,6 +1134,9 @@ public final class IntelliJAnnotationParser {
     TypeElement result = elements.getTypeElement(className);
     if (result == null && className.indexOf('$') != -1) {
       result = elements.getTypeElement(className.replace('$', '.'));
+      if (result != null && !ElementUtils.getBinaryName(result).equals(className)) {
+        result = null;
+      }
     }
     return result;
   }
