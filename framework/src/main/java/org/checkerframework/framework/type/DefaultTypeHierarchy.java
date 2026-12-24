@@ -125,6 +125,11 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
         TreeUtils.getMethod(Covariant.class, "value", 0, checker.getProcessingEnvironment());
   }
 
+  @Override
+  public boolean hasInvariantArrayComponents() {
+    return invariantArrayComponents;
+  }
+
   /**
    * Creates the equality comparer.
    *
@@ -926,17 +931,8 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
   @Override
   public Boolean visitPrimitive_Declared(
       AnnotatedPrimitiveType subtype, AnnotatedDeclaredType supertype, Void p) {
-    AnnotatedTypeFactory atypeFactory = subtype.atypeFactory;
-    Types types = atypeFactory.types;
-    AnnotatedPrimitiveType narrowedType = subtype;
-    if (TypesUtils.isBoxedPrimitive(supertype.getUnderlyingType())) {
-      TypeMirror unboxedSuper = types.unboxedType(supertype.getUnderlyingType());
-      if (unboxedSuper.getKind() != subtype.getKind()
-          && TypesUtils.canBeNarrowingPrimitiveConversion(unboxedSuper, types)) {
-        narrowedType = atypeFactory.getNarrowedPrimitive(subtype, unboxedSuper);
-      }
-    }
-    AnnotatedTypeMirror boxedSubtype = atypeFactory.getBoxedType(narrowedType);
+    AnnotatedTypeMirror boxedSubtype =
+        subtype.atypeFactory.getBoxedType(subtype, supertype.getUnderlyingType());
     return isPrimarySubtype(boxedSubtype, supertype);
   }
 
@@ -1046,9 +1042,14 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
 
     if (TypesUtils.isCapturedTypeVariable(subTM) && TypesUtils.isCapturedTypeVariable(superTM)) {
       // This case happens when the captured type variables should be the same type, but
-      // aren't because type argument inference isn't implemented correctly.
+      // aren't because type argument inference isn't implemented correctly.  Require each to
+      // contain the other, because containment in one direction does not imply subtyping.  For
+      // example, the capture `C2` of `? super C1` contains `@Nullable C1`, but `@Nullable C1` is
+      // not a subtype of `C2`.
       if (isContainedWithinBounds(
-          subtype, supertype.getLowerBound(), supertype.getUpperBound(), false)) {
+              subtype, supertype.getLowerBound(), supertype.getUpperBound(), false)
+          && isContainedWithinBounds(
+              supertype, subtype.getLowerBound(), subtype.getUpperBound(), false)) {
         return true;
       }
     }
