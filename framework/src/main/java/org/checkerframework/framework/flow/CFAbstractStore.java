@@ -480,21 +480,27 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   }
 
   /**
-   * Returns true if {@code expr} contains an access of a static field as a proper subexpression,
-   * such as {@code GLOBAL.content}, {@code GLOBAL[i]}, or {@code GLOBAL.size()}. Modifying an
-   * object that the static field reaches might change the value of such an expression, but it
-   * cannot change the value of the static field itself.
+   * Returns true if {@code expr} contains an access of a static field that might reach a mutable
+   * object as a proper subexpression, such as {@code GLOBAL.content}, {@code GLOBAL[i]}, or {@code
+   * GLOBAL.size()}. Modifying an object that the static field reaches might change the value of
+   * such an expression, but it cannot change the value of the static field itself.
+   *
+   * <p>This method ignores a static field whose type reaches no mutable object, as {@link
+   * MethodCall#typeReachesNoMutableObject} determines, such as the {@code int} field {@code INDEX}
+   * in {@code values[INDEX]}: modifying an object cannot change what such a field reaches.
    *
    * @param expr an expression
-   * @return true if {@code expr} contains an access of a static field other than {@code expr}
-   *     itself
+   * @return true if {@code expr} contains an access of a static field, other than {@code expr}
+   *     itself, that might reach a mutable object
    */
   private static boolean dereferencesStaticField(JavaExpression expr) {
     boolean[] found = {false};
     new JavaExpressionScanner<Void>() {
       @Override
       protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
-        if (fieldAccess != expr && fieldAccess.isStatic()) {
+        if (fieldAccess != expr
+            && fieldAccess.isStatic()
+            && !MethodCall.typeReachesNoMutableObject(fieldAccess.getType())) {
           found[0] = true;
         }
         return super.visitFieldAccess(fieldAccess, unused);

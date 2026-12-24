@@ -310,7 +310,7 @@ public class MethodCall extends JavaExpression {
    * @return true if every value of {@code type} {@linkplain JavaExpression reaches} no mutable
    *     object
    */
-  private static boolean typeReachesNoMutableObject(TypeMirror type) {
+  public static boolean typeReachesNoMutableObject(TypeMirror type) {
     type = TypesUtils.upperBound(type);
     if (type instanceof IntersectionType intersectionType) {
       for (TypeMirror bound : intersectionType.getBounds()) {
