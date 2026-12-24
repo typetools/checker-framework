@@ -1686,6 +1686,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * special-cases purity annotations: that method lubs a purity argument with whatever purity
    * annotation is already present on {@code elt}.
    *
+   * <p>If {@code @SideEffectsOnly} is written on {@code elt}, this method does not infer
+   * side-effect-freedom for it: writing both {@code @SideEffectsOnly} and {@code @SideEffectFree}
+   * (or {@code @Pure}) on a method is an error ({@code purity.annotation.conflict}), and inferred
+   * annotations count as written in the next round of inference. It still infers determinism for
+   * such a method.
+   *
    * @param purityKinds the set of purity kinds to use to infer the annotation
    * @param wpi the whole program inference instance to use to do the inferring
    * @param elt the element whose purity is being inferred
@@ -1694,6 +1700,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       EnumSet<PurityKind> purityKinds, WholeProgramInference wpi, ExecutableElement elt) {
     boolean sef = purityKinds.contains(PurityKind.SIDE_EFFECT_FREE);
     boolean det = purityKinds.contains(PurityKind.DETERMINISTIC);
+    if (sef && !writtenPurityKinds(elt).contains(PurityKind.SIDE_EFFECT_FREE)) {
+      AnnotationMirror seOnly = atypeFactory.getDeclAnnotation(elt, SideEffectsOnly.class);
+      if (seOnly != null && atypeFactory.isDeclAnnotationWrittenOn(elt, seOnly)) {
+        sef = false;
+      }
+    }
 
     if (sef && det) {
       wpi.addMethodDeclarationAnnotation(elt, PURE, true);
