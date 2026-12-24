@@ -21,6 +21,7 @@ public class SideEffectsOnlyFreshArrayInComparison {
   }
 
   void freshArrayWithoutInitializers(Holder h, Object witness) {
+    // :: error: [new.array]
     if (h.item == touch(new @Nullable Object[2][3], witness)) {
       h.item.toString();
     }

@@ -1678,7 +1678,8 @@ public abstract class CFAbstractTransfer<
         List<Node> secondParts = nodesWithValueOf(secondNode);
         for (Node secondPart : secondParts) {
           JavaExpression secondInternal = JavaExpression.fromNode(secondPart);
-          if (!secondInternal.isDeterministic(analysis.atypeFactory)) {
+          if (!secondInternal.isDeterministic(analysis.atypeFactory)
+              || mightDenoteOtherValueAfter(secondPart, secondInternal, firstNode, secondNode)) {
             continue;
           }
           if (CFAbstractStore.canInsertJavaExpression(secondInternal)) {
@@ -1697,6 +1698,82 @@ public abstract class CFAbstractTransfer<
       }
     }
     return res;
+  }
+
+  /**
+   * Returns true if, after the comparison of {@code firstNode} and {@code secondNode}, the
+   * expression {@code partExpr} might denote a different value than the one that was compared,
+   * because an operand reassigns a variable that it names. For example, in {@code x == pick(m, key,
+   * x = "missing")}, the comparison reads {@code x} before the second operand reassigns it, so a
+   * fact learned from the comparison must not be stored for the new value of {@code x}. This is
+   * conservative: it also returns true for {@code pick(x = "missing") == x}, which reads {@code x}
+   * after the assignment, because the order of the operands is not known.
+   *
+   * <p>An assignment target within an operand, such as {@code a} in {@code (a = b) == c}, has as
+   * its new value the value that was compared. For it, this method returns true only if an operand
+   * might reassign a variable that determines which variable or element it denotes, such as {@code
+   * k} in {@code (rows[k] = f(k = 1)) == saved}, or if the other operand might reassign it.
+   *
+   * @param part a part of {@code firstNode} or {@code secondNode} (see {@link #nodesWithValueOf})
+   * @param partExpr the Java expression for {@code part}
+   * @param firstNode an operand of a comparison
+   * @param secondNode the other operand of the comparison
+   * @return true if {@code partExpr} might denote a different value after the comparison than the
+   *     one that was compared
+   */
+  protected boolean mightDenoteOtherValueAfter(
+      Node part, JavaExpression partExpr, Node firstNode, Node secondNode) {
+    DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
+    if (!dependentTypesHelper.hasDependentAnnotations()) {
+      // No transfer function tracks which variables an expression names.
+      return false;
+    }
+    if (!part.isLValue()) {
+      return dependentTypesHelper.mightNameVariableAssignedIn(
+          partExpr.toString(), firstNode, secondNode);
+    }
+    // `part` is the target of an assignment within one operand.  Examine the variables that
+    // determine which variable or element it denotes:  the assignment to the target itself does not
+    // change that.
+    if (partExpr instanceof FieldAccess fieldAccess) {
+      if (dependentTypesHelper.mightNameVariableAssignedIn(
+          fieldAccess.getReceiver().toString(), firstNode, secondNode)) {
+        return true;
+      }
+    } else if (partExpr instanceof ArrayAccess arrayAccess) {
+      if (dependentTypesHelper.mightNameVariableAssignedIn(
+              arrayAccess.getArray().toString(), firstNode, secondNode)
+          || dependentTypesHelper.mightNameVariableAssignedIn(
+              arrayAccess.getIndex().toString(), firstNode, secondNode)) {
+        return true;
+      }
+    } else if (!(partExpr instanceof LocalVariable)) {
+      return true;
+    }
+    // The other operand might reassign the target after the comparison has read it.
+    Node otherOperand = containsNode(firstNode, part) ? secondNode : firstNode;
+    return dependentTypesHelper.mightNameVariableAssignedIn(partExpr.toString(), otherOperand);
+  }
+
+  /**
+   * Returns true if {@code part} is {@code operand} itself or, if {@code operand} is an assignment,
+   * the target of an assignment in {@code operand}'s chain of nested assignments or the rhs of the
+   * innermost one.
+   *
+   * @param operand a node, possibly an assignment node
+   * @param part a node
+   * @return true if {@code part} is a part of {@code operand}
+   */
+  @SuppressWarnings("interning:not.interned") // reference equality of nodes
+  private static boolean containsNode(Node operand, Node part) {
+    Node n = operand;
+    while (n instanceof AssignmentNode assignment) {
+      if (assignment.getTarget() == part) {
+        return true;
+      }
+      n = assignment.getExpression();
+    }
+    return n == part;
   }
 
   /**
