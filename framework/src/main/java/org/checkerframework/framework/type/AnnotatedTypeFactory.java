@@ -1932,13 +1932,14 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       Tree paramDecl = declarationFromElement(param);
       if (paramDecl != null) {
         fromMemberTreeCache.remove(paramDecl);
-        // The type of a local variable declared with `var`, such as `y` in
-        // `x -> { var y = x; return y; }`, is copied from its initializer, which might depend on
-        // `param`.  Discard the cached types of such variables in the lambda body.
+        // The type of a variable declared in the lambda body might depend on `param`.  For
+        // example, the type of `y` in `x -> { var y = x; return y; }` is copied from its
+        // initializer, and the type of an implicitly typed parameter of a nested lambda might be
+        // inferred from `param`.  Discard the cached types of all variables in the lambda body.
         TreePath paramPath = getPath(paramDecl);
         TreePath lambdaPath = paramPath == null ? null : paramPath.getParentPath();
         if (lambdaPath != null && lambdaPath.getLeaf() instanceof LambdaExpressionTree lambda) {
-          removeCachedTypesOfVarDeclaredVariables(lambda.getBody());
+          removeCachedTypesOfDeclaredVariables(lambda.getBody());
         }
       }
       // The type of an expression in the lambda body, such as a use of `param` or a method
@@ -1949,21 +1950,19 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Removes, from {@link #elementCache} and {@link #fromMemberTreeCache}, the types of the
-   * variables declared with {@code var} within {@code tree}. Requires that the caches are non-null.
+   * Removes, from {@link #elementCache} and {@link #fromMemberTreeCache}, the types of all the
+   * variables declared within {@code tree}. Requires that the caches are non-null.
    *
    * @param tree a tree, such as a lambda body
    */
-  private void removeCachedTypesOfVarDeclaredVariables(Tree tree) {
+  private void removeCachedTypesOfDeclaredVariables(Tree tree) {
     new TreeScanner<Void, Void>() {
       @Override
       public Void visitVariable(VariableTree variableTree, Void p) {
-        if (TreeUtils.isVariableTreeDeclaredUsingVar(variableTree)) {
-          fromMemberTreeCache.remove(variableTree);
-          VariableElement elt = TreeUtils.elementFromDeclaration(variableTree);
-          if (elt != null) {
-            elementCache.remove(elt);
-          }
+        fromMemberTreeCache.remove(variableTree);
+        VariableElement elt = TreeUtils.elementFromDeclaration(variableTree);
+        if (elt != null) {
+          elementCache.remove(elt);
         }
         return super.visitVariable(variableTree, p);
       }
