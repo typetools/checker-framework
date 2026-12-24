@@ -499,10 +499,10 @@ public class VariableBounds {
   }
 
   /**
-   * If {@code bound} is a use of a variable, adds to that variable's qualifier bounds of kind {@code
-   * kind} the elements of {@code qualifiers} that are in hierarchies in which the use has no primary
-   * annotation. A primary annotation determines the qualifier of the use in its own hierarchy, so a
-   * qualifier in that hierarchy says nothing about the variable.
+   * If {@code bound} is a use of a variable, adds to that variable's qualifier bounds of kind
+   * {@code kind} the elements of {@code qualifiers} that are in hierarchies in which the use has no
+   * primary annotation. A primary annotation determines the qualifier of the use in its own
+   * hierarchy, so a qualifier in that hierarchy says nothing about the variable.
    *
    * @param bound a bound of this variable
    * @param kind the kind of qualifier bound to add to the variable that {@code bound} is a use of
