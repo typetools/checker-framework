@@ -179,14 +179,21 @@ public class MethodCall extends JavaExpression {
     if (!isSideEffectFree(provider)) {
       return false;
     }
-    for (JavaExpression argument : getArgumentsThatMightReachResult()) {
+    List<JavaExpression> argumentsThatMightReachResult = getArgumentsThatMightReachResult();
+    for (JavaExpression argument : argumentsThatMightReachResult) {
       if (!argument.isDefinitelyReachedThrough(provider, reachers)) {
         return false;
       }
     }
-    // The receiver of a static method is a class name, which reaches no object, so only the
-    // arguments can reach the result.
-    return ElementUtils.isStatic(method) || receiver.isDefinitelyReachedThrough(provider, reachers);
+    if (ElementUtils.isStatic(method)) {
+      // The receiver of a static method is a class name, which reaches no object, so only the
+      // arguments can reach the result.  If no argument might reach the result, then the result is
+      // a fresh object or pre-existing state that is reachable only through static fields, such as
+      // a singleton that `getInstance()` returns.  Such a result is not definitely reached through
+      // `reachers`.
+      return !argumentsThatMightReachResult.isEmpty();
+    }
+    return receiver.isDefinitelyReachedThrough(provider, reachers);
   }
 
   /**
