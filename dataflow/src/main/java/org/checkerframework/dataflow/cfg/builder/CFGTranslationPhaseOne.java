@@ -2966,6 +2966,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * an intersection type, then the result contains the exceptions of the {@code close} of each
    * bound, as for {@code var r = (I & J) o}.
    *
+   * <p>Like javac, the result trusts the type arguments of the resource's type. An override that
+   * javac accepts only with an unchecked warning might throw a checked exception that the result
+   * does not permit: for example, {@code void close() throws IOException} in {@code class Impl<E
+   * extends Exception> implements R<E>} might run for a resource of type {@code R<Other>}, for
+   * which the result is {@code [Other]}. The CFG has no edge for such an exception, just as javac
+   * requires no handler for it. Labeling the edges with the erased {@code throws} clause instead,
+   * such as {@code Exception} for {@code throws E}, would give every resource of type {@code
+   * R<IOException>} an edge to each handler for a checked exception.
+   *
    * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
    * @return the types in the {@code throws} clause of {@code close}, as a member of the type of the
