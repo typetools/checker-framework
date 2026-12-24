@@ -2709,8 +2709,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * names a member type of the type that the preceding identifiers name.
    *
    * <p>As for {@link #isJaifMember}, a class on the classpath with the same binary name that is not
-   * that member type, such as a top-level class {@code q.Outer$String}, contradicts the nesting that
-   * the binary name suggests, so it is not the result.
+   * that member type, such as a top-level class {@code q.Outer$String}, contradicts the nesting
+   * that the binary name suggests, so it is not the result.
    *
    * @param owner the fully qualified name of the type whose member type the identifier at index
    *     {@code start} names
@@ -4099,7 +4099,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
             }
           }
           // A member type that `c` declares hides every member type of the same name in the
-          // supertypes of `c`, even if it is not inherited, not accessible, or not static (JLS 8.5).
+          // supertypes of `c`, even if it is not inherited, not accessible, or not static (JLS
+          // 8.5).
           continue;
         }
         // A member annotation interface that the input JAIF file defines as a member of `c` hides
@@ -5564,13 +5565,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // does not.  A name that denotes a type ends with the type's simple name.
     if (stubDecl != null
         && stubDecl.getNameAsString().equals(identifiers[identifiers.length - 1])) {
-      // If `declaration` is null, then the name, such as a fully qualified one, does not start with
-      // a type in scope.
+      // If `declaration` is null, then the name, such as a fully qualified one or one that an
+      // import supplies, does not start with a type in scope.
+      CompilationUnit cu = supertype.findCompilationUnit().orElse(null);
       Class<?> clazz =
           declaration == null
-              ? classWithCanonicalName(binaryName, typeName)
-              : namedClasspathClass(
-                  declaration, identifiers, supertype.findCompilationUnit().orElse(null));
+              ? classWithCanonicalName(binaryName, qualifiedNameCandidates(typeName, cu))
+              : namedClasspathClass(declaration, identifiers, cu);
       if (clazz != null && !isDeclaredLike(stubDecl, clazz)) {
         return clazz;
       }
@@ -5584,28 +5585,69 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // if its class file cannot be read.
       return UndeterminedMemberType.INSTANCE;
     }
-    return loadClass(binaryName);
+    try {
+      return loadClass(binaryName);
+    } catch (ClassFormatError e) {
+      // The class file cannot be read, so the class's member types and supertypes cannot be read.
+      // It is not an absent supertype, which a search could skip.  Do not abort the conversion.
+      return UndeterminedMemberType.INSTANCE;
+    }
   }
 
   /**
-   * Returns the class on the classpath with the given binary name, if its canonical name is the
-   * given name. A class whose canonical name is a fully qualified name is the class that the name
-   * denotes, if that name is not obscured. A top-level class {@code p.Outer$Inner}, whose canonical
-   * name is {@code p.Outer$Inner}, is not the class that {@code p.Outer.Inner} denotes.
+   * Returns the class on the classpath with the given binary name, if its canonical name is one of
+   * the given names. A class whose canonical name is a fully qualified name is the class that the
+   * name denotes, if that name is not obscured. A top-level class {@code p.Outer$Inner}, whose
+   * canonical name is {@code p.Outer$Inner}, is not the class that {@code p.Outer.Inner} denotes.
    *
    * @param binaryName a binary name
-   * @param name a type name, such as a fully qualified one
+   * @param names fully qualified names that a type name can stand for, as {@link
+   *     #qualifiedNameCandidates} returns them
    * @return the class on the classpath with binary name {@code binaryName}, or null if there is
-   *     none, it cannot be loaded or read, or its canonical name is not {@code name}
+   *     none, it cannot be loaded or read, or its canonical name is not in {@code names}
    */
   private static @Nullable Class<?> classWithCanonicalName(
-      @BinaryName String binaryName, String name) {
+      @BinaryName String binaryName, Set<String> names) {
     try {
       Class<?> clazz = loadClass(binaryName);
-      return clazz != null && name.equals(clazz.getCanonicalName()) ? clazz : null;
+      return clazz != null && names.contains(clazz.getCanonicalName()) ? clazz : null;
     } catch (LinkageError | SecurityException e) {
       return null;
     }
+  }
+
+  /**
+   * Returns the fully qualified names that a type name, written in a compilation unit of the stub
+   * file where its first identifier does not name a type in scope, can stand for: the name itself,
+   * as a fully qualified name, and the names that the package and imports of the compilation unit
+   * make of it. For example, via {@code import p.Host.A$B.N;}, the name {@code N} can stand for
+   * {@code p.Host.A$B.N}. The name denotes a class on the classpath whose canonical name is one of
+   * these, rather than a type declaration of the stub file that merely has the same binary name.
+   *
+   * @param typeName a type name as written in the stub file
+   * @param cu the stub file's compilation unit in which {@code typeName} is written, or null for a
+   *     detached node
+   * @return the fully qualified names that {@code typeName} can stand for
+   */
+  private Set<String> qualifiedNameCandidates(
+      @FullyQualifiedName String typeName, @Nullable CompilationUnit cu) {
+    Set<String> result = new HashSet<>();
+    result.add(typeName);
+    ImportContext context = importContext(cu);
+    for (String declName : context.singleTypeImports()) {
+      String merged = mergeImport(declName, typeName);
+      if (merged != null) {
+        result.add(merged);
+      }
+    }
+    if (context.pkgName() != null) {
+      result.add(context.pkgName() + "." + typeName);
+    }
+    for (String prefix : context.onDemandImports()) {
+      result.add(prefix + "." + typeName);
+    }
+    result.add("java.lang." + typeName);
+    return result;
   }
 
   /**

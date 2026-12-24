@@ -6609,16 +6609,15 @@ public class ToIndexFileConverterTest {
           fieldOfStubWithDefs(
               jaifLines, "package p;", "import " + pkg + ".*;", "class C {", "  @A String f;", "}");
       Assert.assertNull("import on demand: @A was recorded on the field", f.lookup("A"));
-      Assert.assertNotNull(
-          "import on demand: @A was not recorded on the type", f.type.lookup("A"));
+      Assert.assertNotNull("import on demand: @A was not recorded on the type", f.type.lookup("A"));
     } finally {
       deleteRecursively(packageDir);
     }
   }
 
   /**
-   * A simple name that no type in scope, no import, and no type of the current package has does
-   * not denote an annotation interface of another package that the input JAIF file defines, even if
+   * A simple name that no type in scope, no import, and no type of the current package has does not
+   * denote an annotation interface of another package that the input JAIF file defines, even if
    * that is the only definition with that simple name.
    */
   @Test
