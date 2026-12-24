@@ -196,6 +196,32 @@ public class UpperBoundComparisonChangesSequence {
     }
   }
 
+  class Resetter implements AutoCloseable {
+    // Not side-effect-free.
+    @Override
+    public void close() {
+      a = new int[0];
+    }
+  }
+
+  // Leaving the try-with-resources statement calls `close()`, which replaces `this.a`, after the
+  // case reads `this.a.length`.  If this.a has length 2 and i is 1 before the comparison, then the
+  // comparison is 2 > 1, but this.a is empty after it.
+  void switchCaseImplicitClose(int k, @NonNegative int i, Resetter resource) {
+    int j;
+    if ((switch (k) {
+          default -> {
+            try (Resetter r = resource) {
+              yield this.a.length;
+            }
+          }
+        })
+        > (j = i)) {
+      // :: error: (array.access.unsafe.high)
+      int x = this.a[j];
+    }
+  }
+
   @NonNegative int keepSecond(Object o, @NonNegative int x) {
     return x;
   }

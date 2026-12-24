@@ -4,11 +4,13 @@ import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompoundAssignmentTree;
+import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TryTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreeScanner;
 import java.util.ArrayList;
@@ -1374,8 +1376,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Returns true if {@code node} is a switch expression, and the code in its cases might write a
    * variable, field, or array element: that is, if a case contains an assignment, an increment or
-   * decrement, a call to a method that is not side-effect-free, an object creation, or a string
-   * concatenation, which might call a {@code toString()} method.
+   * decrement, a call to a method that is not side-effect-free, an object creation, a string
+   * concatenation, which might call a {@code toString()} method, or a construct that implicitly
+   * calls methods: a try-with-resources statement, which calls {@code close()} after its body might
+   * have yielded a value, an enhanced {@code for} loop over an {@code Iterable}, or a record
+   * pattern, which calls record component accessors.
    *
    * <p>The qualifier of a switch expression is computed from the qualifiers of the values that its
    * cases yield, which describe the values that the expressions in them had when the values were
@@ -1415,7 +1420,15 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         if (tree instanceof AssignmentTree
             || tree instanceof CompoundAssignmentTree
             || tree instanceof NewClassTree
-            || TreeUtils.isStringConcatenation(tree)) {
+            || TreeUtils.isStringConcatenation(tree)
+            // A try-with-resources statement implicitly calls `close()` on each resource, after
+            // its body might have yielded a value.
+            || (tree instanceof TryTree tryTree && !tryTree.getResources().isEmpty())
+            // A loop over an `Iterable` implicitly calls `iterator()`, `hasNext()`, and `next()`.
+            || (tree instanceof EnhancedForLoopTree loop
+                && TreeUtils.typeOf(loop.getExpression()).getKind() != TypeKind.ARRAY)
+            // Matching a record pattern implicitly calls record component accessors.
+            || TreeUtils.isDeconstructionPatternTree(tree)) {
           found[0] = true;
           return null;
         }

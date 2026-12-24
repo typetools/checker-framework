@@ -1092,11 +1092,27 @@ public class DependentTypesHelper {
    * expression (see {@link DependentTypesError#isExpressionError}). Returns false for an annotation
    * that has no such element.
    *
+   * <p>Unlike {@link #errorElements}, this method does not decode the error strings, so it does not
+   * fail for an error string that {@link DependentTypesError#unparse} cannot decode, such as one
+   * whose expression contains a newline.
+   *
    * @param am an annotation
    * @return true if a Java expression element of {@code am} contains an expression error string
    */
   public boolean hasExpressionError(AnnotationMirror am) {
-    return hasDependentAnnotations() && isExpressionAnno(am) && !errorElements(am).isEmpty();
+    if (!hasDependentAnnotations() || !isExpressionAnno(am)) {
+      return false;
+    }
+    for (ExecutableElement element : getListOfExpressionElements(am)) {
+      List<String> value =
+          AnnotationUtils.getElementValueArray(am, element, String.class, Collections.emptyList());
+      for (String v : value) {
+        if (DependentTypesError.isExpressionError(v)) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /**
