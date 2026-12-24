@@ -450,9 +450,9 @@ public class OffsetEquation {
 
   /**
    * Returns the first index of a or b in string, at or after index, or -1 if neither char occurs in
-   * string at or after index. Ignores occurrences within parentheses, brackets, or braces that start
-   * at or after index, so that an expression such as {@code offsets[i - 1]}, {@code f(x + 1)}, or
-   * {@code new int[] {-1}.length} is not split. Also ignores occurrences within string and
+   * string at or after index. Ignores occurrences within parentheses, brackets, or braces that
+   * start at or after index, so that an expression such as {@code offsets[i - 1]}, {@code f(x +
+   * 1)}, or {@code new int[] {-1}.length} is not split. Also ignores occurrences within string and
    * character literals, and does not count parentheses, brackets, or braces within them, as in
    * {@code s.indexOf('(') + n}.
    *
