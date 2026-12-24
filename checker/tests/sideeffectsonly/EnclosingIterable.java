@@ -77,8 +77,16 @@ public class EnclosingIterable {
     }
   }
 
+  // Unlike `Iterable.iterator()`, whose side effects are unspecified, this interface's `iterator()`
+  // side-effects only its receiver.
+  interface ReceiverOnlyIterable extends Iterable<Object> {
+    @Override
+    @SideEffectsOnly("this")
+    Iterator<Object> iterator();
+  }
+
   // A loop over the caller's own `this`, with or without a cast, side-effects only `this`.
-  static class SelfIterable implements Iterable<Object> {
+  static class SelfIterable implements ReceiverOnlyIterable {
     @Override
     @SideEffectsOnly("this")
     public Iterator<Object> iterator() {
@@ -92,7 +100,7 @@ public class EnclosingIterable {
 
     @SideEffectsOnly("this")
     void loopCast() {
-      for (Object o : (Iterable<Object>) this) {}
+      for (Object o : (ReceiverOnlyIterable) this) {}
     }
   }
 
