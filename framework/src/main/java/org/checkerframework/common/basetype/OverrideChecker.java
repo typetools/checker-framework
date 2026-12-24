@@ -809,13 +809,31 @@ public class OverrideChecker {
       return false;
     }
 
-    seOnlySubExpressions = atFunctionalInterfaceMethod(seOnlySubExpressions);
-    if (seOnlySubExpressions == null) {
+    List<JavaExpression> translatedSubExpressions =
+        atFunctionalInterfaceMethod(seOnlySubExpressions);
+    if (translatedSubExpressions == null) {
       return false;
     }
 
-    for (JavaExpression seOnlySubExpression : seOnlySubExpressions) {
-      if (!isPermittedSideEffect(seOnlySubExpression, seOnlySuperExpressions)) {
+    // Canonicalize both lists in the interface method's frame, as `checkSideEffectsOnly` does for
+    // an override, so that two calls that dispatch to the same method are equal.  For example, a
+    // translated `#1.box()` retains the referenced method's `Base.box`, whereas the interface
+    // method's `#1.box()` names `Sub.box` if its first parameter has type `Sub`, which overrides
+    // `box()`.  `atFunctionalInterfaceMethod` has already translated or rejected every call on
+    // `super`, and `canonicalize` does not change the method of a call on `super`.
+    TypeMirror thisType = overriddenType.getUnderlyingType();
+    Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives = new HashMap<>();
+    List<JavaExpression> permitted =
+        CollectionsP.mapList(
+            e ->
+                DisallowedSideEffects.canonicalize(
+                    e, thisType, visitor.atypeFactory, representatives),
+            seOnlySuperExpressions);
+    for (JavaExpression seOnlySubExpression : translatedSubExpressions) {
+      JavaExpression canonical =
+          DisallowedSideEffects.canonicalize(
+              seOnlySubExpression, thisType, visitor.atypeFactory, representatives);
+      if (!isPermittedSideEffect(canonical, permitted)) {
         return false;
       }
     }
@@ -882,13 +900,14 @@ public class OverrideChecker {
    * dispatches virtually. (It does have a counterpart if every receiver is an instance of a final
    * class that does not override {@code m}.) A parameter, or an element {@code #n[k]}, also has no
    * counterpart if the conversion from the interface method's argument might change its value, as a
-   * primitive narrowing conversion might. For a constructor reference, the expression {@code this}
-   * is dropped, because the object under construction did not exist before the call. An expression
-   * that is reached through that object, such as {@code this.f}, may denote an object that existed
-   * before the call, but the interface method's annotation cannot name it; this method returns null
-   * in that case. For a bound or {@code super} reference, {@code this} is the bound receiver, which
-   * the interface method's annotation cannot name either; this method returns null in that case
-   * too.
+   * primitive narrowing conversion might, or might change the meaning of an expression that uses
+   * it, as a boxing or unboxing conversion might; see {@link #conversionPreservesValue}. For a
+   * constructor reference, the expression {@code this} is dropped, because the object under
+   * construction did not exist before the call. An expression that is reached through that object,
+   * such as {@code this.f}, may denote an object that existed before the call, but the interface
+   * method's annotation cannot name it; this method returns null in that case. For a bound or
+   * {@code super} reference, {@code this} is the bound receiver, which the interface method's
+   * annotation cannot name either; this method returns null in that case too.
    *
    * <p>This method requires that {@link #overriderTree} is a method reference.
    *
@@ -1098,36 +1117,25 @@ public class OverrideChecker {
    * yields the same value. A reference conversion yields the same object. A primitive conversion
    * might not: converting the {@code int} 16777217 to {@code float} yields 16777216. This method
    * conservatively returns false for every conversion that involves a primitive type, except an
-   * identity conversion and a boxing or unboxing conversion between a primitive type and its box.
+   * identity conversion.
+   *
+   * <p>A boxing or unboxing conversion preserves the numeric value but not the meaning of every
+   * expression that uses it. For example, {@code #1 == KEY}, where {@code KEY} is an {@code
+   * Integer}, compares references if {@code #1} is an {@code Integer} but compares numbers if
+   * {@code #1} is an {@code int}. A translated expression records neither which comparison it
+   * makes nor which conversions it applies, so this method returns false for such a conversion.
    *
    * @param from the type of the interface method's parameter
    * @param to the type of the referenced method's parameter
    * @return true if the conversion from {@code from} to {@code to} yields the same value
    */
   private boolean conversionPreservesValue(TypeMirror from, TypeMirror to) {
-    if (!from.getKind().isPrimitive() && !to.getKind().isPrimitive()) {
+    boolean fromPrimitive = from.getKind().isPrimitive();
+    boolean toPrimitive = to.getKind().isPrimitive();
+    if (!fromPrimitive && !toPrimitive) {
       return true;
     }
-    TypeMirror fromValue = primitiveValueType(from);
-    TypeMirror toValue = primitiveValueType(to);
-    return fromValue != null && toValue != null && types.isSameType(fromValue, toValue);
-  }
-
-  /**
-   * Returns the given type if it is primitive, its unboxed type if it is a boxed primitive, and
-   * null otherwise.
-   *
-   * @param type a type
-   * @return the primitive type whose values {@code type} holds, or null
-   */
-  private @Nullable TypeMirror primitiveValueType(TypeMirror type) {
-    if (type.getKind().isPrimitive()) {
-      return type;
-    }
-    if (TypesUtils.isBoxedPrimitive(type)) {
-      return types.unboxedType(type);
-    }
-    return null;
+    return fromPrimitive && toPrimitive && types.isSameType(from, to);
   }
 
   /**
@@ -1147,17 +1155,14 @@ public class OverrideChecker {
       if (left == null || right == null) {
         return null;
       }
-      try {
-        return switch (binary.getOperationKind()) {
-          case PLUS -> Math.addExact(left, right);
-          case MINUS -> Math.subtractExact(left, right);
-          case MULTIPLY -> Math.multiplyExact(left, right);
-          default -> null;
-        };
-      } catch (ArithmeticException e) {
-        // Overflow:  the index is not an in-bounds slot anyway.
-        return null;
-      }
+      // Use Java `int` arithmetic, which wraps around on overflow, because that is the index that
+      // the expression denotes at run time.  The caller checks that the final index is in bounds.
+      return switch (binary.getOperationKind()) {
+        case PLUS -> left + right;
+        case MINUS -> left - right;
+        case MULTIPLY -> left * right;
+        default -> null;
+      };
     }
     return null;
   }

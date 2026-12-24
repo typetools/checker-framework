@@ -371,6 +371,48 @@ public class MethodRefSideEffectsOnly {
     ChildMutator m = MethodRefSideEffectsOnly::mutatesHugeIndex;
   }
 
+  @SideEffectsOnly("#1[2147483647 + 1 + 2147483647 + 1].child")
+  static void mutatesWrappedIndex(Node... nodes) {}
+
+  void varargsElementWrappedIndexOk() {
+    // In Java `int` arithmetic, the index is 0, which is the interface method's `#1`.
+    ChildMutator m = MethodRefSideEffectsOnly::mutatesWrappedIndex;
+  }
+
+  static class GetterBase {
+    final Node node = new Node();
+
+    @Pure
+    Node node() {
+      return node;
+    }
+  }
+
+  static class GetterSub extends GetterBase {
+    @Pure
+    @Override
+    Node node() {
+      return super.node();
+    }
+  }
+
+  @SideEffectsOnly("#1.node()")
+  static void editsNode(GetterBase b) {
+    b.node().child.add(1);
+  }
+
+  interface SubNodeEditor {
+    @SideEffectsOnly("#1.node()")
+    void run(GetterSub s);
+  }
+
+  void overriddenGetterOk() {
+    // Both `#1.node()` dispatch to the same getter on the same argument, though the referenced
+    // method's annotation names `GetterBase.node` and the interface method's names
+    // `GetterSub.node`.
+    SubNodeEditor e = MethodRefSideEffectsOnly::editsNode;
+  }
+
   static class Parent {
     Collection<Integer> data = new java.util.ArrayList<>();
   }
