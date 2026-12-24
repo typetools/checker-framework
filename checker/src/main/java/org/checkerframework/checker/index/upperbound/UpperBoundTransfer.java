@@ -459,14 +459,15 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Returns true if the given value, of type {@code double}, might be the result of a conversion of
-   * a {@code long} to {@code double}, which might round the value up, so that the bound of the
-   * {@code long} might not hold for it. Looks through widening and narrowing conversions, casts,
-   * and the arms of a conditional expression. For example, returns true for {@code l}, {@code
-   * (double) l}, and {@code b ? l : d} for a {@code long} {@code l} and a {@code double} {@code d}.
+   * Returns true if the given value, of type {@code double} or {@code Double}, might be the result
+   * of a conversion of a {@code long} to {@code double}, which might round the value up, so that
+   * the bound of the {@code long} might not hold for it. Looks through widening and narrowing
+   * conversions, casts, boxing conversions, and the arms of a conditional expression. For example,
+   * returns true for {@code l}, {@code (double) l}, and {@code b ? l : d} for a {@code long} {@code
+   * l} and a {@code double} {@code d}, and for the boxing in {@code Double boxed = (double) l}.
    * Returns false for {@code (int) l}, whose {@code int} value converts to {@code double} exactly.
    *
-   * @param value a value of type {@code double}
+   * @param value a value of type {@code double} or {@code Double}
    * @return true if {@code value} might be a {@code long} value rounded to {@code double}
    */
   private boolean mightRoundLongToDouble(Node value) {
@@ -475,6 +476,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       if (node instanceof TernaryExpressionNode ternary) {
         return mightRoundLongToDouble(ternary.getThenOperand())
             || mightRoundLongToDouble(ternary.getElseOperand());
+      }
+      if (node instanceof MethodInvocationNode invocation && invocation.isBoxing()) {
+        // A boxing conversion does not change the value, and the boxed value has the bound of the
+        // value that it boxes.
+        node = invocation.getArgument(0);
+        continue;
       }
       Node operand;
       if (node instanceof WideningConversionNode widening) {

@@ -22,4 +22,11 @@ public class LongToDoubleUpperBound {
     // :: error: (assignment)
     @LTLengthOf(value = "a", offset = "k") double copy = d;
   }
+
+  // Boxing does not change the rounded value.
+  void boxedExpressionOffset(int[] a, long k, @LTLengthOf(value = "#1", offset = "#2") long n) {
+    Double boxed = (double) n;
+    // :: error: (assignment)
+    @LTLengthOf(value = "a", offset = "k") Double copy = boxed;
+  }
 }
