@@ -4321,7 +4321,7 @@ public abstract class CFAbstractTransfer<
    * @param written the locations that are written, which this method side-effects
    * @param target the target of an assignment
    */
-  private static void scanTargetAfterFirstRead(WrittenLocations written, ExpressionTree target) {
+  private void scanTargetAfterFirstRead(WrittenLocations written, ExpressionTree target) {
     ExpressionTree tree = TreeUtils.withoutParens(target);
     if (tree instanceof MemberSelectTree select) {
       if (ElementUtils.isStatic(TreeUtils.elementFromUse(select))) {
