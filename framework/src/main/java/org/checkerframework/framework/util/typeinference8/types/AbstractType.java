@@ -395,13 +395,12 @@ public abstract class AbstractType {
    * Pair<@NonNull U, @NonNull String>}, then the result is {@code @Nullable Pair<@NonNull
    * U, @Nullable String>}. If {@code superArg} is a proper type, the result is {@code superArg}'s
    * annotated type. If both are array types, the component type of the result is computed in the
-   * same way from their component types: for example, if {@code superArg} is
-   * {@code Pair<B, @Nullable String>[]} and {@code viewArg} is
-   * {@code Pair<@NonNull U, @NonNull String>[]}, then the result is {@code
-   * Pair<@NonNull U, @Nullable String>[]}. Otherwise, if {@code superArg} is not a declared type
-   * with the same class and the same number of type arguments as {@code viewArg} (for example, if
-   * it is a use of an inference variable or a wildcard), then the result is {@code viewArg}'s
-   * annotated type.
+   * same way from their component types: for example, if {@code superArg} is {@code
+   * Pair<B, @Nullable String>[]} and {@code viewArg} is {@code Pair<@NonNull U, @NonNull
+   * String>[]}, then the result is {@code Pair<@NonNull U, @Nullable String>[]}. Otherwise, if
+   * {@code superArg} is not a declared type with the same class and the same number of type
+   * arguments as {@code viewArg} (for example, if it is a use of an inference variable or a
+   * wildcard), then the result is {@code viewArg}'s annotated type.
    *
    * @param superArg a type argument of a parameterized type, which need not be a proper type
    * @param viewArg the corresponding type argument of a view of a type as the class of that
@@ -510,8 +509,7 @@ public abstract class AbstractType {
         return true;
       } else {
         for (int i : nonProperArgIndexes) {
-          if (i >= viewTypeArgs.size()
-              || !firstViewTypeArgs.get(i).equals(viewTypeArgs.get(i))) {
+          if (i >= viewTypeArgs.size() || !firstViewTypeArgs.get(i).equals(viewTypeArgs.get(i))) {
             return true;
           }
         }
@@ -1275,8 +1273,7 @@ public abstract class AbstractType {
    * both types, the component type of this type is a type variable whose upper bound is an
    * intersection type, or is an intersection type, and that of {@code superType} is a declared
    * type. Also returns null if array subtyping is invariant (see {@link
-   * TypeHierarchy#hasInvariantArrayComponents}),
-   * or if a component type is not a proper type.
+   * TypeHierarchy#hasInvariantArrayComponents}), or if a component type is not a proper type.
    *
    * <p>{@link IgnoredAnnotations#replaceIgnoredForSubtype} views such an intersection type as the
    * class of the other component type through only its first bound of a subclass of that class, so
