@@ -27,6 +27,8 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseTypeVisitor.FoundRequired;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.JavaExpressionScanner;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.util.PurityKind;
 import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.source.DiagMessage;
@@ -1079,6 +1081,21 @@ public class OverrideChecker {
       Set<LocalizedContract> set,
       @CompilerMessageKey String messageKey) {
 
+    // In a final class, `super.m()` and `this.m()` are the same call if the class does not
+    // override `m`.  The contracts are compared by `JavaExpression.equals`, which does not know
+    // that the class is final.  But a `ThisReference` does not record whether it is the method's
+    // own receiver or an enclosing instance such as `Outer.this`, so the rewriting would make
+    // `super.m()` equal to `Outer.this.m()`.  So, if a contract names an enclosing instance, do not
+    // rewrite.
+    TypeElement overriderClass = ElementUtils.enclosingTypeElement(overrider.getElement());
+    if (overriderClass != null
+        && ElementUtils.isFinal(overriderClass)
+        && !namesEnclosingInstance(mustSubset, overriderClass)
+        && !namesEnclosingInstance(set, overriderClass)) {
+      mustSubset = superCallsToThisInFinalClass(mustSubset, overriderClass);
+      set = superCallsToThisInFinalClass(set, overriderClass);
+    }
+
     for (LocalizedContract weak : mustSubset) {
       JavaExpression jexpr = weak.expression();
       TypeMirror jexprTM = jexpr.getType();
@@ -1141,6 +1158,64 @@ public class OverrideChecker {
   }
 
   /**
+   * Returns the given contracts, with each expression rewritten by {@link
+   * DisallowedSideEffects#superCallsToThisInFinalClass}.
+   *
+   * @param contracts localized contracts
+   * @param thisClass the class of {@code this}
+   * @return the contracts, with each call {@code super.m()} that invokes the same method as {@code
+   *     this.m()} rewritten to {@code this.m()}
+   */
+  private Set<LocalizedContract> superCallsToThisInFinalClass(
+      Set<LocalizedContract> contracts, TypeElement thisClass) {
+    if (contracts.isEmpty()) {
+      return contracts;
+    }
+    Set<LocalizedContract> result = ArraySet.newArraySetOrHashSet(contracts.size());
+    for (LocalizedContract contract : contracts) {
+      result.add(
+          new LocalizedContract(
+              DisallowedSideEffects.superCallsToThisInFinalClass(
+                  contract.expression(), thisClass, visitor.atypeFactory),
+              contract.annotation()));
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if the expression of one of the given contracts contains a {@link ThisReference}
+   * that might denote an enclosing instance, such as {@code Outer.this}, rather than the receiver of
+   * the method whose body the contracts are localized to.
+   *
+   * @param contracts localized contracts
+   * @param thisClass the class of {@code this} in the method whose body the contracts are localized
+   *     to
+   * @return true if one of the contracts might name an enclosing instance
+   */
+  private static boolean namesEnclosingInstance(
+      Set<LocalizedContract> contracts, TypeElement thisClass) {
+    TypeMirror thisType = thisClass.asType();
+    boolean[] found = {false};
+    JavaExpressionScanner<Void> scanner =
+        new JavaExpressionScanner<Void>() {
+          @Override
+          protected Void visitThisReference(ThisReference thisExpr, Void unused) {
+            if (DisallowedSideEffects.isPossiblyEnclosingInstance(thisExpr.getType(), thisType)) {
+              found[0] = true;
+            }
+            return null;
+          }
+        };
+    for (LocalizedContract contract : contracts) {
+      scanner.scan(contract.expression(), null);
+      if (found[0]) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Localizes some contracts -- that is, viewpoint-adapts them to some method body, according to
    * the value of {@link BaseTypeVisitor#methodTree}.
    *
@@ -1196,15 +1271,6 @@ public class OverrideChecker {
         // report errors here
         visitor.checker.report(methodTree, new DiagMessage(e));
         continue;
-      }
-      // In a final class, `super.m()` and `this.m()` are the same call if the class does not
-      // override `m`.  The contracts are compared by `JavaExpression.equals`, which does not know
-      // that the class is final.
-      TypeElement overriderClass = ElementUtils.enclosingTypeElement(overrider.getElement());
-      if (overriderClass != null) {
-        exprJe =
-            DisallowedSideEffects.superCallsToThisInFinalClass(
-                exprJe, overriderClass, visitor.atypeFactory);
       }
       @SuppressWarnings("nullness:argument") // the lambda stringToJavaExpr never returns null
       LocalizedContract contract = new LocalizedContract(exprJe, annotation);
