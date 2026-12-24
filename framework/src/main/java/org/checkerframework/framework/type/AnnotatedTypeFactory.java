@@ -3455,11 +3455,14 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * qualifier on the declared return type or in the store that this method preserves can still win,
    * if it is more specific than the qualifier that this method gives the value being boxed.
    *
-   * <p>This method may omit a qualifier hierarchy from its result. In each hierarchy that it omits,
-   * dataflow gives an adapted value the qualifier, if any, of the call's unadapted value (the more
-   * specific of the declared return type and the store's value), and then limits it and compares
-   * the adapted values as described below. So, omitting a hierarchy does not necessarily omit a
-   * qualifier in that hierarchy from the result of the boxing conversion.
+   * <p>This method is permitted to omit a qualifier hierarchy from its result. In each hierarchy
+   * that it omits for the declared return type or for the store's value, dataflow gives that
+   * adapted value the qualifier, if any, of the call's unadapted value (the more specific of the
+   * declared return type and the store's value). In each hierarchy that it omits for the value
+   * being boxed, dataflow gives the adapted value being boxed the qualifier of the more specific of
+   * the adapted declared return type and the adapted store value. Dataflow limits each adapted
+   * value and compares the adapted values as described below. So, omitting a hierarchy does not
+   * necessarily omit a qualifier in that hierarchy from the result of the boxing conversion.
    *
    * <p>Dataflow limits each adapted value to the qualifier upper bound of the boxed primitive type
    * before comparing them (see {@link QualifierUpperBounds#limitToBound}), so the result might
@@ -3586,10 +3589,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * qualifier on the declared return type or in the store that this method preserves can still win,
    * if it is more specific than the qualifier that this method gives the receiver.
    *
-   * <p>This method may omit a qualifier hierarchy from its result. In each hierarchy that it omits,
-   * dataflow gives an adapted value the qualifier, if any, of the call's unadapted value (the more
-   * specific of the declared return type and the store's value), and then limits it and compares
-   * the adapted values as described below. So, omitting a hierarchy does not necessarily omit a
+   * <p>This method is permitted to omit a qualifier hierarchy from its result. In each hierarchy
+   * that it omits for the declared return type or for the store's value, dataflow gives that
+   * adapted value the qualifier, if any, of the call's unadapted value (the more specific of the
+   * declared return type and the store's value). In each hierarchy that it omits for the receiver,
+   * dataflow gives the adapted receiver the qualifier of the more specific of the adapted declared
+   * return type and the adapted store value. Dataflow limits each adapted value and compares the
+   * adapted values as described below. So, omitting a hierarchy does not necessarily omit a
    * qualifier in that hierarchy from the result of the unboxing conversion.
    *
    * <p>Dataflow limits each adapted value to the qualifier upper bound of the primitive type before
