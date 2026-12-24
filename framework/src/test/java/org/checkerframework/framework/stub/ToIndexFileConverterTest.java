@@ -1460,6 +1460,32 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * An import on demand of a type that the stub file does not declare does not import from an
+   * unrelated stub type whose binary name is the guessed binary name of the imported type. Here,
+   * the top-level type {@code p.Outer$Base} is not the member type {@code p.Outer.Base}, which
+   * neither the stub file nor the classpath declares.
+   */
+  @Test
+  public void testOnDemandImportOfUndeclaredMemberTypeAndDollarTopLevelType() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import p.Outer.Base.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(Entry e) {}",
+            "}",
+            "package p;",
+            "public class Outer {}",
+            "public class Outer$Base {",
+            "  public static class Entry {}",
+            "}",
+            "package r;",
+            "public class Entry {}");
+    assertMethod(jaif, "C", "m(Lr/Entry;)V");
+  }
+
+  /**
    * An import on demand of a package does not make available a top-level type of another package
    * that is package-private on the classpath, even if the stub file omits its access modifier, so
    * the top-level type does not shadow a type that a later import on demand makes available.
@@ -2074,6 +2100,35 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A superclass that is on the classpath but cannot be loaded, because its own superclass is
+   * missing, is not absent, so a search for an inherited member type does not skip it. The stub
+   * class {@code C} extends the classpath class {@code Bad}, whose superclass {@code Missing} is
+   * not on the classpath, and implements the stub interface {@code I}, which declares {@code
+   * Target}. The converter cannot tell whether {@code Bad} declares or inherits a {@code Target}
+   * too, so it must not resolve {@code Target} to {@code I.Target}. As a control, when the
+   * superclass is the loadable class {@code Good}, the converter does resolve {@code Target} to
+   * {@code I.Target}.
+   */
+  @Test
+  public void testInheritedMemberTypeSearchStopsAtSuperclassWithMissingSuperclass()
+      throws Exception {
+    String pkg = "org.checkerframework.framework.stub.missingsupersuperclass";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Good {} class Missing {} class Bad extends Missing {}",
+          "Good",
+          "Bad");
+      assertMethod(convert(inheritedMemberTypeStub(pkg + ".Good")), "C", "m(Lq/I$Target;)V");
+      assertNoMethod(convert(inheritedMemberTypeStub(pkg + ".Bad")), "C", "m(Lq/I$Target;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * Returns a stub file in which a class {@code C} extends the given superclass and implements an
    * interface {@code I} that declares a member type {@code Target}, and in which a method of {@code
    * C} uses the simple name {@code Target}.
@@ -2464,6 +2519,8 @@ public class ToIndexFileConverterTest {
         if (xTooNew) {
           assertNoMethod(jaif, "C", "m(L" + pkgPath + "/B$X;)V");
           assertNoMethod(jaif, "C", "m(L" + pkgPath + "/I$X;)V");
+          // The converter emits `C.m`, with the unresolved name.
+          assertMethod(jaif, "C", "m(LX;)V");
         } else {
           assertMethod(jaif, "C", "m(L" + pkgPath + "/B$X;)V");
         }
@@ -2870,8 +2927,9 @@ public class ToIndexFileConverterTest {
    * A stub declaration of a type whose class on the classpath is its own superclass does not make a
    * search for an inherited member type skip the type: the class file might declare a member type
    * that the stub file omits. The classpath class {@code Bad} extends {@code Y}, which extends
-   * {@code Bad}. The stub class {@code Outer.C} extends the stub class {@code Bad}, so the converter
-   * must not resolve {@code Target}, written in the body of {@code C}, to {@code Outer.Target}.
+   * {@code Bad}. The stub class {@code Outer.C} extends the stub class {@code Bad}, so the
+   * converter must not resolve {@code Target}, written in the body of {@code C}, to {@code
+   * Outer.Target}.
    */
   @Test
   public void testInheritedMemberTypeSearchStopsAtCircularStubSuperclass() throws Exception {
