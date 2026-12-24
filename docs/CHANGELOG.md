@@ -40,9 +40,10 @@ case expressions and before the `Types` argument:
   earlier case's guard or a record accessor that a record pattern invokes,
   can run between the evaluation of the selector expression and the case.
 * `unrepresentedSideEffectSinceSelector`: code that might have side effects,
-  and that the CFG does not represent, such as a record accessor that a record
-  pattern invokes, can run between the evaluation of the selector expression
-  and the case.
+  and whose effects the store does not apply, can run between the evaluation
+  of the selector expression and the case.  Examples are a record accessor
+  that a record pattern invokes, a `toString()` call in string conversion, and
+  an impure constructor, even though the CFG represents the constructor call.
 * `labelsMightHaveSideEffects`: testing the case's labels might have a side
   effect, because a record pattern invokes a record accessor that is not
   side-effect-free.
@@ -50,7 +51,10 @@ case expressions and before the `Types` argument:
 
 Each has a getter method of the same name.  The former four-argument
 constructor has been removed.  New method `CaseNode.getGuardSideEffectNodes()`
-returns the nodes of the case's guard that might have a side effect.
+returns the nodes of the case's guard that might have a side effect.  It returns
+an empty set if the guard cannot have a side effect, and null if the nodes are
+unknown because a side effect might occur at no node of the CFG; in that case,
+a transfer function must account for the side effects before the guard runs.
 
 A default that a type system registers for an element through
 `QualifierDefaults.addElementDefault()` takes precedence over a
@@ -234,9 +238,14 @@ from the temporary variable's:  for example, every `int` is `@Interned`, but an
 `Integer` need not be.  So an override should not assume that the value has the
 qualifiers of the switch temporary variable.
 
+Its new signature is `refineCaseLabelBindingVariable(S store, JavaExpression
+bindingExpr, @Nullable V matchedValue)`.
+
 `CFAbstractTransfer.refineBindingVariable()` takes the qualifiers of the
 matched value as an `AnnotationMirrorSet`, instead of an `AnnotatedTypeMirror`;
-the caller supplies the qualifiers directly.  The overload that takes an
+the caller supplies the qualifiers directly.  Its new signature is
+`refineBindingVariable(S store, JavaExpression bindingExpr, AnnotationMirrorSet
+matchedAnnos)`.  The overload that takes an
 `AnnotatedTypeMirror` has been removed, so a subclass that overrides it must
 override the new signature instead, or the base transfer will not call it.
 
