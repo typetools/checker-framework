@@ -230,13 +230,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       }
       // A later dimension might reassign a variable in the first dimension, as `n = m` does in
       // `a = new int[n][n = m]` and in `a = new int[m + n][n = 1]`.  Then the first dimension no
-      // longer denotes the length of `a`, so no fact is stored for it (see the test of
-      // `stalePrevious` below), for an operand that names the variable, such as `n`, or with an
-      // offset that names the variable.  A fact is still stored for an operand that the later
-      // dimension does not change, such as `m`, if it does not depend on the reassigned variable.
+      // longer denotes the length of `a`, so no fact is stored for it (see the use of `staleNew`
+      // below), for an operand that names the variable, such as `n`, or with an offset that names
+      // the variable.  A fact is still stored for an operand that the later dimension does not
+      // change, such as `m`, if it does not depend on the reassigned variable.
       Predicate<String> namesAssignedInLaterDims =
           mightNameVariableAssignedIn(nodeList.subList(1, nodeList.size()).toArray(new Node[0]));
-      Predicate<String> staleNew = namesTarget.or(namesAssignedInLaterDims);
       // The qualifiers in `in` describe the state before the assignment, so their facts that name
       // the target are about the old array.  Remove those facts before combining the qualifiers
       // with the new bound, so that no fact about the old array is restored for the new array.
@@ -247,6 +246,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       String arrayString = arrayExpr.toString();
       LessThanLengthOf newInfo =
           (LessThanLengthOf) UBQualifier.createUBQualifier(arrayString, "-1");
+      UBQualifier previousQualifier =
+          withoutFactsNaming(stalePrevious).apply(getUBQualifier(dim, in));
+      UBQualifier combined = previousQualifier.combineFacts(newInfo);
+
       // The dimension was evaluated before the assignment, so an expression in it that names the
       // target, such as `a.length` in `a = new int[i + a.length]`, is about the old array.  After
       // the assignment, the same text would name the new array.  So, store no fact for such an
@@ -259,9 +262,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // omits the qualifier `(box = other)` of the static field `Box.width`.  If the dimension is
       // itself an assignment, as in `a = new int[n = m]`, then its target `n` has the value of the
       // dimension afterward, even though the dimension assigns `n`.
-      UBQualifier previousQualifier =
-          withoutFactsNaming(stalePrevious).apply(getUBQualifier(dim, in));
-      UBQualifier combined = previousQualifier.combineFacts(newInfo);
+      // `insertUnlessStale` checks for variables that `dim` itself assigns.
+      Predicate<String> staleNew = namesTarget.or(namesAssignedInLaterDims);
 
       // The refinements of `dim` and of its operands hold when `node` completes.  Code that is
       // evaluated later, as `i = 0` in `sink(a = new int[i + 1], a[i], i = 0)`, does not matter.
@@ -270,13 +272,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // `this.f` before `incrementF()` changes it.
       arrayDimensionAssignment = node;
       try {
-        for (Node internal : nodesWithValueWhenRefined(dim)) {
-          JavaExpression internalExpr = JavaExpression.fromNode(internal);
-          Predicate<String> stale = internal.isLValue() ? staleNew : stalePrevious;
-          if (!stale.test(internalExpr.toString())) {
-            insertRefinedQualifier(result.getRegularStore(), internalExpr, combined);
-          }
-        }
+        insertUnlessStale(result.getRegularStore(), dim, combined, staleNew);
         propagateToOperands(newInfo, dim, in, result.getRegularStore(), stalePrevious, staleNew);
       } finally {
         arrayDimensionAssignment = null;
@@ -871,18 +867,17 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
   /**
    * Inserts {@code qualifier}, without its facts whose offset satisfies {@code staleNew}, into
-   * {@code store} as the value of each expression that has the value of {@code operand} when the
-   * refinement holds (see {@link #nodesWithValueWhenRefined}), such as {@code x} and {@code y} if
-   * {@code operand} is {@code x = y}. Omits an expression that satisfies {@code staleNew}, that
-   * names a variable that evaluating {@code operand} itself might reassign (unless the expression
-   * is the target of an assignment in {@code operand}, whose new value is the one that {@code
-   * operand} has), or that names a variable that evaluating {@code other} after {@code operand}
-   * might reassign. For example, in {@code n + (n = 1)}, a bound that is derived from the sum
-   * describes the old value of {@code n}, so the bound must not be stored for {@code n}. But in
-   * {@code (n = size) + n}, the right operand {@code n} is read after the assignment, so a bound
-   * that is derived from the sum describes the current value of {@code n}. Also removes each fact
-   * whose offset names a variable that {@code operand} or {@code other} assigns: the offset might
-   * have been read before the assignment.
+   * {@code store} as the value of each expression that has the value of {@code operand} (see {@link
+   * #nodesWithValueWhenRefined}), such as {@code x} and {@code y} if {@code operand} is {@code x =
+   * y}. Omits an expression that satisfies {@code staleNew}, one that names a variable that
+   * evaluating {@code operand} itself might reassign (see {@link #insertUnlessStale}), and one that
+   * names a variable that evaluating {@code other} after {@code operand} might reassign. For
+   * example, in {@code n + (n = 1)}, a bound that is derived from the sum describes the old value
+   * of {@code n}, so the bound must not be stored for {@code n}. But in {@code (n = size) + n}, the
+   * right operand {@code n} is read after the assignment, so a bound that is derived from the sum
+   * describes the current value of {@code n}. Also removes each fact whose offset names a variable
+   * that {@code operand} or {@code other} assigns: the offset might have been read before the
+   * assignment.
    *
    * @param operand an operand of a binary operation
    * @param other the other operand of the binary operation
@@ -899,28 +894,49 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       UBQualifier qualifier,
       CFStore store,
       Predicate<String> staleNew) {
-    Predicate<String> namesAssignedInOperand = mightNameVariableAssignedIn(operand);
-    Predicate<String> namesAssignedInOther = mightNameVariableAssignedIn(other);
     if (qualifier instanceof LessThanLengthOf ltlQualifier) {
       // An offset that names a variable that `operand` or `other` assigns might have been read
       // before the assignment, as `box.n` is in `box.n + (box = other).width`, where the offset
       // `box.n` of the right operand is read before `box` is reassigned.
-      qualifier =
-          ltlQualifier.removeOffsets(staleNew.or(namesAssignedInOperand).or(namesAssignedInOther));
+      Predicate<String> namesAssignedInOperands = mightNameVariableAssignedIn(operand, other);
+      qualifier = ltlQualifier.removeOffsets(staleNew.or(namesAssignedInOperands));
     }
-    for (Node internal : nodesWithValueWhenRefined(operand)) {
-      JavaExpression internalJe = JavaExpression.fromNode(internal);
-      String internalString = internalJe.toString();
-      if (staleNew.test(internalString)
-          // `operand` itself might reassign a variable that it names after reading the variable, as
-          // `sizes[box.n + (box = other).width]` reads `box.n` before it reassigns `box`.  Its Java
-          // expression `sizes[box.n + Box.width]` omits the qualifier `(box = other)` of the static
-          // field `Box.width`, and afterward it would name a different element.
-          || (!internal.isLValue() && namesAssignedInOperand.test(internalString))
-          || (otherIsEvaluatedLater && namesAssignedInOther.test(internalString))) {
-        continue;
+    Predicate<String> stale =
+        otherIsEvaluatedLater ? staleNew.or(mightNameVariableAssignedIn(other)) : staleNew;
+    insertUnlessStale(store, operand, qualifier, stale);
+  }
+
+  /**
+   * Inserts {@code qualifier} into {@code store}, as {@link #insertRefinedQualifierForComparedNode}
+   * does, for each expression that has the value of {@code node}, except for an expression that
+   * satisfies {@code stale} or that names a variable that evaluating {@code node} itself might
+   * reassign. If {@code node} is an assignment such as {@code x = y}, then its target {@code x} has
+   * the assigned value afterward, so the target is omitted only if {@code node} might reassign a
+   * variable that selects which variable the target denotes (see {@link #selectorMightName}), or if
+   * the target satisfies {@code stale}.
+   *
+   * @param store a store, which this method side-effects
+   * @param node a node in an operand of a comparison or in an array dimension
+   * @param qualifier the refined qualifier of each expression that has the value of {@code node}
+   * @param stale true of each expression for which to store no fact
+   */
+  private void insertUnlessStale(
+      CFStore store, Node node, UBQualifier qualifier, Predicate<String> stale) {
+    // `node` itself might reassign a variable that it names after reading the variable, as
+    // `sizes[box.n + (box = other).width]` reads `box.n` before it reassigns `box`.  Its Java
+    // expression `sizes[box.n + Box.width]` omits the qualifier `(box = other)` of the static
+    // field `Box.width`, and afterward it would name a different element.
+    Predicate<String> namesAssignedInNode = mightNameVariableAssignedIn(node);
+    for (Node internal : nodesWithValueWhenRefined(node)) {
+      JavaExpression expr = JavaExpression.fromNode(internal);
+      String exprString = expr.toString();
+      boolean changedByNode =
+          internal.isLValue()
+              ? selectorMightName(expr, namesAssignedInNode)
+              : namesAssignedInNode.test(exprString);
+      if (!changedByNode && !stale.test(exprString)) {
+        insertRefinedQualifier(store, expr, qualifier);
       }
-      insertRefinedQualifier(store, internalJe, qualifier);
     }
   }
 
