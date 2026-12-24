@@ -58,6 +58,19 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
+  // A try-with-resources statement does not call close() on a null resource.
+  void nullResourceCloseNotCalled(int tag) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (@Nullable ClearingResource alias = null) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
   void resourceCloseIsPure(int tag) {
     PureResource resource = new PureResource();
     // :: error: (dereference.of.nullable)
@@ -274,6 +287,33 @@ public class ReceiverReassignedByImplicitCall {
           }
         });
     f.toString();
+  }
+
+  abstract class GlobalClearingAbstractCloseBase {
+    @SideEffectsOnly("ReceiverReassignedByImplicitCall.global")
+    public abstract void close();
+  }
+
+  interface TickingCloseable extends AutoCloseable {
+    @Override
+    @SideEffectsOnly("ReceiverReassignedByImplicitCall.ticks")
+    void close();
+  }
+
+  // The contracts of the two close() methods are equally restrictive, so both are used, and
+  // GlobalClearingAbstractCloseBase.close() might reassign global.
+  <T extends GlobalClearingAbstractCloseBase & TickingCloseable>
+      void intersectionEquallyRestrictiveContractsAreBothUsed(int tag, T resource) {
+    // :: error: (dereference.of.nullable)
+    global.take(
+        switch (tag) {
+          default -> {
+            try (resource) {}
+            yield 0;
+          }
+        });
+    // :: error: (dereference.of.nullable)
+    global.toString();
   }
 
   interface Marker {
