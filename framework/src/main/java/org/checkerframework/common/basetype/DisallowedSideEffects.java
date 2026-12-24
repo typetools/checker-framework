@@ -882,15 +882,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
         JavaExpression atCallSite =
             receiver == null ? atDeclaration : withReceiver(atDeclaration, receiver);
-        // MethodCall.isModifiableByOtherCode() returns false if the receiver and arguments are
-        // unmodifiable, even though the method may return a mutable object, such as a static
-        // getter that returns a global list.  So, a method call is not considered unmodifiable
-        // unless its type is immutable.
-        boolean isModifiable =
-            atCallSite instanceof MethodCall
-                ? !TypesUtils.isImmutableTypeInJdk(atCallSite.getType())
-                : atCallSite.isModifiableByOtherCode();
-        if (isModifiable && !isCoveredByAnnotation(atCallSite)) {
+        if (isModifiableImplicitCallEffect(atCallSite) && !isCoveredByAnnotation(atCallSite)) {
           return false;
         }
       }
@@ -973,11 +965,32 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         } else {
           atCallSite = withReceiver(atDeclaration, receiver);
         }
-        if (isDisallowedSideEffectedExpression(atCallSite)) {
+        if (isModifiableImplicitCallEffect(atCallSite)
+            && !isFreshlyAllocated(atCallSite)
+            && !isCoveredByAnnotation(atCallSite)) {
           disallowedSideEffects.add(IPair.of(node, atCallSite));
         }
       }
     }
+  }
+
+  /**
+   * Returns true if the value of the given expression, which the contract of an implicitly invoked
+   * method permits the call to modify, might be modifiable by other code.
+   *
+   * <p>This differs from {@link JavaExpression#isModifiableByOtherCode()} for a method call. That
+   * returns false if the call's receiver and arguments are unmodifiable, even though the method
+   * might return a mutable object, as a static getter that returns a global list does. So, a method
+   * call's value is considered unmodifiable only if its type is immutable.
+   *
+   * @param expr an expression that an implicit call's contract permits the call to modify, written
+   *     at the call site
+   * @return true if the value of {@code expr} might be modifiable by other code
+   */
+  protected boolean isModifiableImplicitCallEffect(JavaExpression expr) {
+    return expr instanceof MethodCall
+        ? !TypesUtils.isImmutableTypeInJdk(expr.getType())
+        : expr.isModifiableByOtherCode();
   }
 
   /**

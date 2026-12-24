@@ -469,6 +469,39 @@ public class DesugaredCalls {
     try (c) {}
   }
 
+  // The only contract names the getter, so the error comes from the getter's result itself, not
+  // from a sibling contract that names `DesugaredCalls.log`.
+  abstract static class UnannotatedCloseableBase implements AutoCloseable {
+    @Override
+    public abstract void close();
+  }
+
+  interface GetterCloseable extends AutoCloseable {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.getLog()")
+    void close();
+  }
+
+  abstract static class MergedUnannotatedGetterCloseable extends UnannotatedCloseableBase
+      implements GetterCloseable {}
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnMergedUnannotatedGetterCloseable(MergedUnannotatedGetterCloseable c) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
+  }
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnGetterCloseable(GetterCloseable c) throws Exception {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
+  }
+
+  @SideEffectsOnly("DesugaredCalls.getLog()")
+  void tryWithResourcesOnGetterCloseablePermitted(GetterCloseable c) throws Exception {
+    try (c) {}
+  }
+
   @SideEffectsOnly("this")
   void tryWithResourcesOnUnannotatedClose(Reader reader) throws IOException {
     // `Reader.close()` has no side-effect annotation, so it might modify arbitrary state.
