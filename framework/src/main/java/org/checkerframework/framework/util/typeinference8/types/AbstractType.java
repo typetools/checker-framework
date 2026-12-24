@@ -503,7 +503,11 @@ public abstract class AbstractType {
    * corresponding type argument of {@code superTypeArgs}, when that use has no primary annotation.
    * A type argument X is compatible with the bounds of a variable if each proper lower bound of the
    * variable is a subtype of X, X is a subtype of each proper upper bound, and X has the same
-   * annotations as each proper equal bound of the same Java type.
+   * annotations as each proper equal bound of the same Java type; and also, unless the annotations
+   * of X are ignored, each qualifier lower bound of the variable is a subtype of the primary
+   * qualifier of X in the same hierarchy, that qualifier is a subtype of each qualifier upper
+   * bound, and it is equivalent to each qualifier equal bound. A qualifier bound comes from a
+   * constraint such as {@code null <: B}, which gives B no type lower bound.
    *
    * <p>The constraint {@code X <= B}, where B is a use of an inference variable, reduces to {@code
    * X = B}; so if X is not compatible with the bounds of B, then incorporation fails.
@@ -605,6 +609,48 @@ public abstract class AbstractType {
           && context.modelTypes.isSameType(properEqual.getJavaType(), type.getJavaType())
           && type.checkAnnotationEquality(properEqual) != ConstraintSet.TRUE) {
         return false;
+      }
+    }
+    if (!type.ignoreAnnotations) {
+      Set<AbstractQualifier> quals = type.getQualifiers();
+      if (!qualifiersAreSubtypes(
+              bounds.getQualifierBoundsOfKind(VariableBounds.BoundKind.LOWER), quals)
+          || !qualifiersAreSubtypes(
+              quals, bounds.getQualifierBoundsOfKind(VariableBounds.BoundKind.UPPER))
+          || !qualifiersAreSubtypes(
+              bounds.getQualifierBoundsOfKind(VariableBounds.BoundKind.EQUAL), quals)
+          || !qualifiersAreSubtypes(
+              quals, bounds.getQualifierBoundsOfKind(VariableBounds.BoundKind.EQUAL))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns true if each qualifier in {@code subs} is a subtype of each qualifier in {@code sups}
+   * that is in the same hierarchy, considering only pairs of qualifiers that are not qualifier
+   * variables. This is the comparison that incorporation makes when it reduces a {@code
+   * QualifierTyping} constraint between two such qualifiers.
+   *
+   * @param subs the potential subtypes
+   * @param sups the potential supertypes
+   * @return true if each qualifier of {@code subs} is a subtype of each qualifier of {@code sups}
+   *     in the same hierarchy, where neither is a qualifier variable
+   */
+  private boolean qualifiersAreSubtypes(
+      Set<? extends AbstractQualifier> subs, Set<? extends AbstractQualifier> sups) {
+    QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
+    for (AbstractQualifier sub : subs) {
+      if (!(sub instanceof Qualifier subQual)) {
+        continue;
+      }
+      for (AbstractQualifier sup : sups) {
+        if (sup instanceof Qualifier supQual
+            && sub.sameHierarchy(sup)
+            && !qh.isSubtypeQualifiersOnly(subQual.getAnnotation(), supQual.getAnnotation())) {
+          return false;
+        }
       }
     }
     return true;
@@ -1205,7 +1251,8 @@ public abstract class AbstractType {
    * array types as a whole. Returns null unless, after stripping equally many array levels from
    * both types, the component type of this type is a type variable whose upper bound is an
    * intersection type, or is an intersection type, and that of {@code superType} is a declared
-   * type. Also returns null if array subtyping is invariant (the {@code -AinvariantArrays} option),
+   * type. Also returns null if array subtyping is invariant (see {@link
+   * TypeHierarchy#hasInvariantArrayComponents}),
    * or if a component type is not a proper type.
    *
    * <p>{@link IgnoredAnnotations#replaceIgnoredForSubtype} views such an intersection type as the
@@ -1223,7 +1270,7 @@ public abstract class AbstractType {
    */
   private @Nullable ConstraintSet checkAnnotationSubtypeOfArrayByComponents(
       ProperType superType, @Nullable AnnotationMirror top) {
-    if (typeFactory.getChecker().hasOption("invariantArrays")) {
+    if (typeFactory.getTypeHierarchy().hasInvariantArrayComponents()) {
       return null;
     }
     AbstractType component = getComponentType();

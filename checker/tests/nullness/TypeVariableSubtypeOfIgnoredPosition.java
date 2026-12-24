@@ -228,6 +228,23 @@ public class TypeVariableSubtypeOfIgnoredPosition {
     takeIHolder2AndB(h, nble);
   }
 
+  // The argument null gives B the qualifier lower bound @Nullable, rather than a lower bound that
+  // is a type.  Only the first component, NullableNonNullIHolder2<U>, makes B a @Nullable type, so
+  // inference views H through it.
+  static <
+          U extends @Nullable Object,
+          H extends NullableNonNullIHolder2<U> & NonNullNullableIHolder2<U>>
+      void testIntersectionAgreeingComponentInconsistentNull(H h) {
+    takeIHolder2AndB(h, null);
+  }
+
+  static <
+          U extends @Nullable Object,
+          H extends NonNullNullableIHolder2<U> & NullableNonNullIHolder2<U>>
+      void testIntersectionAgreeingComponentInconsistentNullReversed(H h) {
+    takeIHolder2AndB(h, null);
+  }
+
   // Both components of the upper bound of H are subtypes of IHolder2.  Inference accepts H as a
   // subtype of IHolder2<B, @Nullable String>.  Because IHolder2 is an interface, the type hierarchy
   // compares only the primary annotations of each component, so it accepts H whatever the type
