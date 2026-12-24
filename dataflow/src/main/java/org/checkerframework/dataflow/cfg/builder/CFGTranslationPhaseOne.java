@@ -2923,7 +2923,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     MethodInvocationNode closeCallNode =
         new MethodInvocationNode(closeCall, closeAccessNode, Collections.emptyList(), resourcePath);
     closeCallNode.setInSource(false);
-    extendWithImplicitMethodInvocationNode(closeCallNode, (ExpressionTree) receiverTree);
+    // For a resource whose type is an intersection type, javac requires handling every exception
+    // that the close() of any of its AutoCloseable components throws, not just those that every
+    // close() declaration permits.
+    extendWithImplicitMethodInvocationNode(
+        closeCallNode,
+        (ExpressionTree) receiverTree,
+        ElementUtils.resolveTryWithResourcesCloseThrownTypes(
+            TreeUtils.typeOf(receiverTree), env));
 
     if (resourceMayBeNull) {
       addLabelForNextNode(afterCloseLabel);
@@ -3639,9 +3646,27 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   private void extendWithImplicitMethodInvocationNode(
       MethodInvocationNode node, ExpressionTree receiverTree) {
     ExecutableElement method = node.getTarget().getMethod();
-    List<? extends TypeMirror> thrownTypes =
+    extendWithImplicitMethodInvocationNode(
+        node,
+        receiverTree,
         ElementUtils.resolveNoArgumentCallThrownTypes(
-            TreeUtils.typeOf(receiverTree), method.getSimpleName().toString(), env);
+            TreeUtils.typeOf(receiverTree), method.getSimpleName().toString(), env));
+  }
+
+  /**
+   * Extends the CFG with the given MethodInvocationNode, which is a no-argument call that the CFG
+   * inserts, as {@link #extendWithImplicitMethodInvocationNode(MethodInvocationNode,
+   * ExpressionTree)} does, but with the given exception types.
+   *
+   * @param node an invocation that the CFG inserts
+   * @param receiverTree the receiver of the invocation
+   * @param thrownTypes the exception types that the invocation is declared to throw
+   */
+  private void extendWithImplicitMethodInvocationNode(
+      MethodInvocationNode node,
+      ExpressionTree receiverTree,
+      List<? extends TypeMirror> thrownTypes) {
+    ExecutableElement method = node.getTarget().getMethod();
     ExtendedNode extendedNode = extendWithInvocationNode(node, method, thrownTypes);
     if (implicitCallTerminatesExecution(node, receiverTree)) {
       extendedNode.setTerminatesExecution(true);

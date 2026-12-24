@@ -1164,6 +1164,48 @@ public final class ElementUtils {
   }
 
   /**
+   * Returns the exception types that the implicit {@code close()} call of a try-with-resources
+   * statement may throw, for a resource of the given type, as javac's Flow computes them.
+   *
+   * <p>This is the result of {@link #resolveNoArgumentCallThrownTypes}, unless the resource's type
+   * is an intersection type, such as the type of {@code r} in {@code try (var r = (A & C) x)}. Then
+   * javac resolves {@code close()} separately on each component of the intersection type that is a
+   * subtype of {@link AutoCloseable}, and the call may throw every exception that any of those
+   * resolutions permits. For example, if the interface {@code A} extends {@link AutoCloseable} and
+   * declares {@code close() throws IOException}, and the interface {@code C} extends {@link
+   * AutoCloseable} and declares {@code close() throws FileNotFoundException}, then the result
+   * contains {@code IOException}, though {@link #resolveNoArgumentCallThrownTypes} returns the
+   * intersection of the two {@code throws} clauses, {@code FileNotFoundException}. A type variable
+   * is not an intersection type, even if its bound is, so for a type variable the result is that of
+   * {@link #resolveNoArgumentCallThrownTypes}.
+   *
+   * @param resourceType the type of a resource of a try-with-resources statement
+   * @param env the processing environment
+   * @return the exception types that the implicit {@code close()} call is declared to throw
+   */
+  public static List<? extends TypeMirror> resolveTryWithResourcesCloseThrownTypes(
+      TypeMirror resourceType, ProcessingEnvironment env) {
+    Type type = (Type) resourceType;
+    if (!type.isCompound()) {
+      return resolveNoArgumentCallThrownTypes(resourceType, "close", env);
+    }
+    com.sun.tools.javac.code.Types javacTypes =
+        com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
+    TypeElement autoCloseable = env.getElementUtils().getTypeElement("java.lang.AutoCloseable");
+    assert autoCloseable != null : "@AssumeAssertion(nullness): AutoCloseable is in java.base";
+    List<Type> result = new ArrayList<>();
+    // As in javac's Flow.visitTry, the components are the superclass and the interfaces.
+    for (Type component : javacTypes.interfaces(type).prepend(javacTypes.supertype(type))) {
+      if (javacTypes.asSuper(component, (Symbol) autoCloseable) != null) {
+        for (TypeMirror thrown : resolveNoArgumentCallThrownTypes(component, "close", env)) {
+          addThrownType((Type) thrown, result, javacTypes);
+        }
+      }
+    }
+    return Collections.unmodifiableList(result);
+  }
+
+  /**
    * Returns the intersection of two {@code throws} clauses, as javac's Check.intersect does: the
    * types in either list that are subtypes of some type in the other list, omitting any type that
    * is a subtype of another type in the result.
