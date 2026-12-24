@@ -31,6 +31,26 @@ public class FreshArrayElementAssignment {
     (new @Nullable Object[][] {row})[0][0].toString();
   }
 
+  // The constant index selects the existing row, not the fresh one.
+  void elementOfExistingRowBesideFreshRow(@Nullable Object[] row) {
+    (new @Nullable Object[][] {row, new @Nullable Object[1]})[0][0] = "";
+    (new @Nullable Object[][] {row, new @Nullable Object[1]})[0][0].toString();
+  }
+
+  // The constant index selects the fresh row.
+  void elementOfFreshRowBesideExistingRow(@Nullable Object[] row) {
+    (new @Nullable Object[][] {row, new @Nullable Object[1]})[1][0] = "";
+    // :: error: (dereference.of.nullable)
+    (new @Nullable Object[][] {row, new @Nullable Object[1]})[1][0].toString();
+  }
+
+  // The index might select the fresh row.
+  void elementOfRowAtUnknownIndexBesideFreshRow(@Nullable Object[] row, int i) {
+    (new @Nullable Object[][] {row, new @Nullable Object[1]})[i][0] = "";
+    // :: error: (dereference.of.nullable)
+    (new @Nullable Object[][] {row, new @Nullable Object[1]})[i][0].toString();
+  }
+
   // The fresh array supplies only the index, so the assignment writes the element `matrix[0][0]`.
   void elementOfExistingArrayWithFreshArrayInIndex(@Nullable Object[][] matrix) {
     matrix[(new int[0]).length][0] = "";

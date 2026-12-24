@@ -149,6 +149,30 @@ class AssignmentInComparison {
     }
   }
 
+  static class CountingException extends Exception {
+    int counter;
+  }
+
+  static class CountingException1 extends CountingException {}
+
+  static class CountingException2 extends CountingException {}
+
+  static void mightThrow() throws CountingException1, CountingException2 {}
+
+  // The right operand writes a field of `e`.  A subclass of either alternative of the union type
+  // of `e` might implement `List`, so `e` might be the list that `a` denotes.
+  void fieldWriteInRightOperandOfUnionTypedHolder(@NonEmpty List<String> a, List<String> c) {
+    try {
+      mightThrow();
+    } catch (CountingException1 | CountingException2 e) {
+      List<String> b;
+      if (a == (b = ((e.counter = 0) == 0 ? c : c))) {
+        // :: error: [assignment]
+        @NonEmpty List<String> m = b;
+      }
+    }
+  }
+
   // The right operand writes a field of `source`, which cannot be the list that `a` denotes.
   void fieldWriteInRightOperandOfOtherObject(
       @NonEmpty List<String> a, Source source, List<String> c) {

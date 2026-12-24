@@ -51,6 +51,7 @@ import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import javax.lang.model.type.UnionType;
 import javax.lang.model.type.WildcardType;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -2988,8 +2989,9 @@ public abstract class CFAbstractTransfer<
      * them is an interface: either both are interfaces, or one is an interface and the other is a
      * class that is not final. A type variable or an intersection type is treated as each of its
      * erased bounds, as in {@link TypesUtils#canAlias}: for example, a {@code T[]} where {@code T
-     * extends Comparable<T>} and a {@code Number[]} might both be an {@code Integer[]}. Returns
-     * false for any other types, for which {@link CFAbstractAnalysis#canAlias} decides.
+     * extends Comparable<T>} and a {@code Number[]} might both be an {@code Integer[]}. A union
+     * type is treated as each of its alternatives, as in {@link TypesUtils#canAlias}. Returns false
+     * for any other types, for which {@link CFAbstractAnalysis#canAlias} decides.
      *
      * @param a a type
      * @param b another type
@@ -2997,6 +2999,19 @@ public abstract class CFAbstractTransfer<
      *     the other
      */
     private boolean mayHaveCommonSubtype(TypeMirror a, TypeMirror b) {
+      // A value of a union type, such as the type of `e` in `catch (E1 | E2 e)`, has the type of
+      // at least one alternative, as in `TypesUtils.canAlias`.
+      if (a.getKind() == TypeKind.UNION) {
+        for (TypeMirror alternative : ((UnionType) a).getAlternatives()) {
+          if (mayHaveCommonSubtype(alternative, b)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      if (b.getKind() == TypeKind.UNION) {
+        return mayHaveCommonSubtype(b, a);
+      }
       TypeMirror typeA = a;
       TypeMirror typeB = b;
       while (typeA.getKind() == TypeKind.ARRAY && typeB.getKind() == TypeKind.ARRAY) {
