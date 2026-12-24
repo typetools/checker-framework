@@ -500,6 +500,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       if (!atypeFactory.isImpossibleRecordPatternMatch(deconstructionPatternTree)
           && !enclosingRecordPatternMatchImpossible()) {
         checkRecordPatternAccessorReceivers(deconstructionPatternTree);
+        checkRecordPatternAccessorPreconditions(deconstructionPatternTree);
       }
       checkNestedTypePatterns(deconstructionPatternTree);
     }
@@ -528,13 +529,110 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       AnnotatedTypeMirror erasedAccessorReceiver = accessorReceiver.getErased();
       AnnotatedTypeMirror erasedPatternType = erasedAccessorReceiver.shallowCopy(false);
       erasedPatternType.addAnnotations(patternType.getPrimaryAnnotations());
-      if (!typeHierarchy.isSubtype(erasedPatternType, erasedAccessorReceiver)) {
+      if (!skipRecordPatternReceiverSubtypeCheck(recordPattern, patternType, accessorReceiver)
+          && !typeHierarchy.isSubtype(erasedPatternType, erasedAccessorReceiver)) {
         checker.reportError(
             recordPattern,
             "method.invocation",
             accessorType.getElement(),
             patternType.toString(),
             accessorReceiver.toString());
+      }
+    }
+  }
+
+  /**
+   * Indicates whether to skip the subtype check of the receiver of an accessor that the record
+   * pattern {@code recordPattern} invokes implicitly. This is the analogue, for a record pattern,
+   * of {@link #skipReceiverSubtypeCheck}, which a checker can override to grant a receiver that the
+   * type hierarchy alone does not, such as a receiver whose guarding lock is held. A record pattern
+   * has no receiver expression; an overriding method can use the expression that a top-level record
+   * pattern is matched against.
+   *
+   * <p>An overriding method may itself report errors, and it may be called once per accessor.
+   *
+   * <p>This implementation returns false.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree} whose type was inferred
+   * @param patternType the inferred type of {@code recordPattern}, which is the type of the
+   *     receiver of each implicit accessor call
+   * @param accessorReceiver the receiver type of the accessor's declaration, as a member of {@code
+   *     patternType}
+   * @return true if the receiver subtype check should be skipped
+   */
+  protected boolean skipRecordPatternReceiverSubtypeCheck(
+      Tree recordPattern,
+      AnnotatedDeclaredType patternType,
+      AnnotatedDeclaredType accessorReceiver) {
+    return false;
+  }
+
+  /**
+   * Reports a {@code contracts.precondition} error for each precondition of an accessor that the
+   * record pattern {@code recordPattern} invokes implicitly, if the precondition does not hold
+   * immediately before the record pattern is matched. The types of the record components are the
+   * return types of the accessors, so an accessor's postconditions and return type can be trusted
+   * only if its preconditions hold.
+   *
+   * <p>The receiver of an implicit accessor call has no name, so a precondition on {@code this}
+   * uses the primary qualifiers of the inferred type of the record pattern, and a precondition on
+   * any other expression that mentions {@code this}, such as a field of the record, is assumed to
+   * have the top qualifier. A precondition on an expression that does not mention {@code this},
+   * such as a static field, uses the store before the record pattern.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree} whose type was inferred
+   */
+  protected void checkRecordPatternAccessorPreconditions(Tree recordPattern) {
+    AnnotatedDeclaredType patternType = atypeFactory.getRecordPatternType(recordPattern);
+    @Nullable CFAbstractStore<?, ?> store = atypeFactory.getStoreBefore(recordPattern);
+    if (store == null) {
+      // The record pattern is unreachable.
+      return;
+    }
+    for (AnnotatedExecutableType accessorType : atypeFactory.getRecordAccessorTypes(patternType)) {
+      ExecutableElement accessor = accessorType.getElement();
+      Set<Precondition> preconditions =
+          atypeFactory.getContractsFromMethod().getPreconditions(accessor);
+      if (preconditions.isEmpty()) {
+        continue;
+      }
+      StringToJavaExpression stringToJavaExpr =
+          stringExpr -> StringToJavaExpression.atMethodDecl(stringExpr, accessor, checker);
+      for (Precondition p : preconditions) {
+        String expressionString = p.expressionString;
+        AnnotationMirror anno =
+            p.viewpointAdaptDependentTypeAnnotation(atypeFactory, stringToJavaExpr, recordPattern);
+        JavaExpression exprJe;
+        try {
+          exprJe = StringToJavaExpression.atMethodDecl(expressionString, accessor, checker);
+        } catch (JavaExpressionParseException e) {
+          checker.report(recordPattern, new DiagMessage(e));
+          continue;
+        }
+        AnnotationMirror inferredAnno = null;
+        if (exprJe instanceof ThisReference) {
+          inferredAnno =
+              qualHierarchy.findAnnotationInSameHierarchy(
+                  patternType.getPrimaryAnnotations(), anno);
+        } else if (!exprJe.containsOfClass(ThisReference.class)
+            && CFAbstractStore.canInsertJavaExpression(exprJe)) {
+          CFAbstractValue<?> value = store.getValue(exprJe);
+          if (value != null) {
+            inferredAnno =
+                qualHierarchy.findAnnotationInSameHierarchy(value.getAnnotations(), anno);
+          }
+        }
+        if (inferredAnno == null) {
+          inferredAnno = qualHierarchy.getTopAnnotation(anno);
+        }
+        if (!checkContract(exprJe, anno, inferredAnno, store)) {
+          checker.reportError(
+              recordPattern,
+              "contracts.precondition",
+              accessor.getSimpleName().toString(),
+              contractExpressionAndType(exprJe.toString(), inferredAnno),
+              contractExpressionAndType(exprJe.toString(), anno));
+        }
       }
     }
   }

@@ -8,6 +8,7 @@ import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.InstanceOfTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
@@ -63,6 +64,7 @@ import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TreeUtilsAfterJava17.PatternCaseLabelUtils;
 import org.checkerframework.javacutil.TypeSystemError;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
@@ -331,6 +333,68 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
     }
 
     return false;
+  }
+
+  /**
+   * As {@link #skipReceiverSubtypeCheck} does for an explicit call, permits an accessor whose
+   * receiver is {@code @GuardSatisfied} to be invoked implicitly by a record pattern whose type is
+   * {@code @GuardSatisfied}, or whose type is {@code @GuardedBy(...)} if the guarding locks are
+   * held. Only a top-level record pattern is matched against an expression whose locks can be
+   * checked, so this method returns false for a nested record pattern.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree} whose type was inferred
+   * @param patternType the inferred type of {@code recordPattern}
+   * @param accessorReceiver the receiver type of the accessor's declaration
+   * @return true if the receiver subtype check should be skipped
+   */
+  @Override
+  protected boolean skipRecordPatternReceiverSubtypeCheck(
+      Tree recordPattern,
+      AnnotatedDeclaredType patternType,
+      AnnotatedDeclaredType accessorReceiver) {
+    AnnotationMirror receiverGb =
+        accessorReceiver.getPrimaryAnnotationInHierarchy(atypeFactory.GUARDEDBYUNKNOWN);
+    if (receiverGb == null
+        || !atypeFactory.areSameByClass(receiverGb, checkerGuardSatisfiedClass)) {
+      return false;
+    }
+    AnnotationMirror primaryGb =
+        patternType.getPrimaryAnnotationInHierarchy(atypeFactory.GUARDEDBYUNKNOWN);
+    if (primaryGb != null && atypeFactory.areSameByClass(primaryGb, checkerGuardSatisfiedClass)) {
+      return true;
+    }
+    if (primaryGb == null || !atypeFactory.areSameByClass(primaryGb, checkerGuardedByClass)) {
+      return false;
+    }
+    ExpressionTree matchedExpression = matchedExpressionOfTopLevelRecordPattern(recordPattern);
+    if (matchedExpression == null) {
+      return false;
+    }
+    checkLock(matchedExpression, primaryGb);
+    return true;
+  }
+
+  /**
+   * Returns the expression that the record pattern {@code recordPattern} is matched against, if it
+   * is a top-level pattern of an {@code instanceof} expression or of a case label.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   * @return the expression that {@code recordPattern} is matched against, or null if {@code
+   *     recordPattern} is nested in another pattern
+   */
+  private @Nullable ExpressionTree matchedExpressionOfTopLevelRecordPattern(Tree recordPattern) {
+    TreePath path = atypeFactory.getPath(recordPattern);
+    if (path == null) {
+      return null;
+    }
+    TreePath parentPath = path.getParentPath();
+    Tree parent = parentPath.getLeaf();
+    if (parent instanceof InstanceOfTree instanceOfTree) {
+      return instanceOfTree.getExpression();
+    } else if (PatternCaseLabelUtils.isPatternCaseLabelTree(parent)) {
+      return TreePathUtil.switchSelectorOfCaseLabel(parentPath);
+    }
+    return null;
   }
 
   @Override
