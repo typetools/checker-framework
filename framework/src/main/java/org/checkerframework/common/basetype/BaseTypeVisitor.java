@@ -3105,10 +3105,19 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         invokedMethod.getTypeVariables());
     // Before checkArguments, which scans the arguments.
     Set<LambdaExpressionTree> pendingBefore = pendingFunctionalArguments();
-    checkFunctionalArguments(method, tree.getArguments());
-    List<AnnotatedTypeMirror> params =
-        AnnotatedTypes.adaptParameters(atypeFactory, invokedMethod, tree.getArguments(), tree);
-    checkArguments(params, tree.getArguments(), methodName, method.getParameters());
+    List<AnnotatedTypeMirror> params;
+    boolean argumentsChecked = false;
+    try {
+      checkFunctionalArguments(method, tree.getArguments());
+      params =
+          AnnotatedTypes.adaptParameters(atypeFactory, invokedMethod, tree.getArguments(), tree);
+      checkArguments(params, tree.getArguments(), methodName, method.getParameters());
+      argumentsChecked = true;
+    } finally {
+      if (!argumentsChecked) {
+        discardFunctionalArgumentRequirements(pendingBefore);
+      }
+    }
     finishFunctionalArgumentRequirements(pendingBefore);
     checkVarargs(invokedMethod, tree);
 
@@ -3457,12 +3466,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     CharSequence constructorName = ElementUtils.getSimpleDescription(superConstructor);
 
     Set<LambdaExpressionTree> pendingBefore = pendingFunctionalArguments();
-    if (checkPurityAnnotations && !infer) {
-      // An anonymous class's arguments are passed to its super constructor.  This is called before
-      // checkArguments, which scans the arguments.
-      checkFunctionalArguments(superConstructor, passedArguments);
+    boolean argumentsChecked = false;
+    try {
+      if (checkPurityAnnotations && !infer) {
+        // An anonymous class's arguments are passed to its super constructor.  This is called
+        // before checkArguments, which scans the arguments.
+        checkFunctionalArguments(superConstructor, passedArguments);
+      }
+      checkArguments(params, passedArguments, constructorName, superConstructor.getParameters());
+      argumentsChecked = true;
+    } finally {
+      if (!argumentsChecked) {
+        discardFunctionalArgumentRequirements(pendingBefore);
+      }
     }
-    checkArguments(params, passedArguments, constructorName, superConstructor.getParameters());
     finishFunctionalArgumentRequirements(pendingBefore);
     checkVarargs(constructorType, tree);
 
@@ -3529,12 +3546,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * If a {@code @SideEffectsOnly} annotation applies to the functional interface method that the
-   * given lambda implements -- whether that method declares the annotation or inherits it -- checks
-   * that the lambda's body side-effects at most the expressions that the annotation lists. Nothing
-   * else checks a lambda's body against that annotation: unlike an overriding method, a lambda does
-   * not inherit the annotation, and unlike a method reference, a lambda has no declaration to
-   * compare the annotation against.
+   * For each method through which a call can run the given lambda (see {@link #methodsThatRun}) to
+   * which a {@code @SideEffectsOnly} annotation applies -- whether that method declares the
+   * annotation or inherits it -- checks that the lambda's body side-effects at most the expressions
+   * that the annotation lists. Such a method is the functional interface method that the lambda
+   * implements, or another method of the functional interface, of one of its supertypes, or of
+   * another bound of an intersection target type. Nothing else checks a lambda's body against that
+   * annotation: unlike an overriding method, a lambda does not inherit the annotation, and unlike a
+   * method reference, a lambda has no declaration to compare the annotation against.
    *
    * <p>An expression that mentions the interface method's {@code this} is ignored. It denotes the
    * object that evaluating the lambda expression creates, and that object has no state that the
@@ -3542,7 +3561,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * <p>A lambda parameter that an expression names must be effectively final.
    *
-   * <p>A lambda whose interface method is {@code @SideEffectFree} or {@code @Pure} is not checked.
+   * <p>A method that is {@code @SideEffectFree} or {@code @Pure} is not checked here; {@link
+   * #checkLambdaPurity} checks the lambda against it.
    *
    * @param tree a lambda expression
    */
@@ -3550,16 +3570,41 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (!checkPurityAnnotationsOption) {
       return;
     }
-    ExecutableElement interfaceMethod = atypeFactory.getFunctionTypeFromTree(tree).getElement();
-    // The interface method might inherit the annotation rather than declare it, and
-    // `@SideEffectsOnly` is not inherited as an annotation, so `getDeclAnnotation` would not find
-    // it; see `AnnotatedTypeFactory.getSideEffectsOnlyExpressionMap`.
-    Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
-        atypeFactory.getSideEffectsOnlyExpressionMap(interfaceMethod);
-    if (seOnlyExpressionStrings == null
-        || getPureOrSideEffectFreeAnnotation(interfaceMethod) != null) {
-      return;
+    ExecutableElement functionalMethod = atypeFactory.getFunctionTypeFromTree(tree).getElement();
+    // The annotations that have been checked.  Two methods can have the same annotations, as when
+    // one inherits them from the other.
+    List<Map<ExecutableElement, List<String>>> checked = new ArrayList<>(1);
+    for (ExecutableElement method : methodsThatRun(tree, functionalMethod)) {
+      // The method might inherit the annotation rather than declare it, and `@SideEffectsOnly` is
+      // not inherited as an annotation, so `getDeclAnnotation` would not find it; see
+      // `AnnotatedTypeFactory.getSideEffectsOnlyExpressionMap`.
+      Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
+          atypeFactory.getSideEffectsOnlyExpressionMap(method);
+      if (seOnlyExpressionStrings == null
+          || getPureOrSideEffectFreeAnnotation(method) != null
+          || checked.contains(seOnlyExpressionStrings)) {
+        continue;
+      }
+      checked.add(seOnlyExpressionStrings);
+      checkLambdaSideEffectsOnly(tree, method, seOnlyExpressionStrings);
     }
+  }
+
+  /**
+   * Checks that the lambda's body side-effects at most the expressions that the {@code
+   * SideEffectsOnly} annotations of {@code interfaceMethod} list. See {@link
+   * #checkLambdaSideEffectsOnly(LambdaExpressionTree)}.
+   *
+   * @param tree a lambda expression
+   * @param interfaceMethod a method through which a call can run {@code tree}, which is neither
+   *     {@code @SideEffectFree} nor {@code @Pure}
+   * @param seOnlyExpressionStrings the result of {@link
+   *     AnnotatedTypeFactory#getSideEffectsOnlyExpressionMap} for {@code interfaceMethod}
+   */
+  private void checkLambdaSideEffectsOnly(
+      LambdaExpressionTree tree,
+      ExecutableElement interfaceMethod,
+      Map<ExecutableElement, List<String>> seOnlyExpressionStrings) {
     List<? extends VariableTree> lambdaParameters = tree.getParameters();
     if (interfaceMethod.getParameters().size() != lambdaParameters.size()) {
       // javac rejects a lambda whose arity differs from that of the interface method that the
@@ -3736,6 +3781,21 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         checkUnconsumedFunctionalArgumentRequirements(lambda);
       }
     }
+  }
+
+  /**
+   * Discards, without checking them, the requirements that {@link #checkFunctionalArguments}
+   * recorded for the current invocation. Call this instead of {@link
+   * #finishFunctionalArgumentRequirements} if checking the invocation's arguments threw an
+   * exception, so that no requirement outlives the invocation.
+   *
+   * @param pendingBefore the lambdas whose requirements were pending before {@link
+   *     #checkFunctionalArguments} was called for the current invocation, as returned by {@link
+   *     #pendingFunctionalArguments}; their requirements were recorded by an enclosing invocation
+   *     and are retained
+   */
+  private void discardFunctionalArgumentRequirements(Set<LambdaExpressionTree> pendingBefore) {
+    functionalArgumentRequirements.keySet().retainAll(pendingBefore);
   }
 
   /**
@@ -3940,9 +4000,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * through other type variables, a type variable of the class. A type variable of the class whose
    * bound's erasure is a class other than {@code Object}, as in {@code T extends Number}, does not
    * count, because an overrider can specialize it only to a subclass, which is not a functional
-   * interface. It is also true where {@code method} has a parameter whose type is a type variable
-   * of {@code method} whose upper bound is, directly or through other type variables, an
-   * intersection type whose erasure is a functional-interface type that holds code (see {@link
+   * interface. Nor does a type variable of the class whose bound is a sealed interface whose
+   * permitted subtypes are final classes, as in {@code T extends Closed} where {@code sealed
+   * interface Closed permits Only} and {@code final class Only implements Closed} (see {@link
+   * #hasClosedSealedBound}). It is also true where {@code method} has a parameter whose type is a
+   * type variable of {@code method} whose upper bound is, directly or through other type variables,
+   * an intersection type whose erasure is a functional-interface type that holds code (see {@link
    * PurityChecker#functionalMethodOfType}), as in {@code <T extends Callback & Extra> int run(T
    * f)}: an overrider can take the erasure of the bound, as in {@code int run(Callback f)}. An
    * intersection type whose erasure is a class, as in {@code <T extends Number & Comparable<T>> int
@@ -3966,7 +4029,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       TypeMirror type = param.asType();
       while (type instanceof TypeVariable typeVar) {
         if (!(typeVar.asElement().getEnclosingElement() instanceof ExecutableElement)
-            && !hasNonObjectClassBound(typeVar)) {
+            && !hasNonObjectClassBound(typeVar)
+            && !hasClosedSealedBound(typeVar)) {
           // A type variable of a class, which an overrider can specialize to a functional type.
           return true;
         }
@@ -4011,6 +4075,56 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
     Element boundElement = ((DeclaredType) erasure).asElement();
     return boundElement.getKind().isClass() && !ElementUtils.isObject((TypeElement) boundElement);
+  }
+
+  /**
+   * Returns true if the erasure of the upper bound of {@code typeVar}, after following any type
+   * variables, is a sealed interface whose permitted subtypes are all final classes or, in turn,
+   * such sealed interfaces, as for {@code T extends Closed} where {@code sealed interface Closed
+   * permits Only} and {@code final class Only implements Closed}. Then {@code typeVar} can stand
+   * only for such a type. None of them is a functional interface: a sealed interface is not one
+   * (JLS 9.8), and neither is a class. So an overrider that specializes {@code typeVar} cannot have
+   * a functional-interface parameter in its place.
+   *
+   * @param typeVar a type variable
+   * @return true if the erasure of the upper bound of {@code typeVar} is a sealed interface whose
+   *     permitted subtypes are all final classes or such sealed interfaces
+   */
+  private boolean hasClosedSealedBound(TypeVariable typeVar) {
+    TypeMirror bound = typeVar.getUpperBound();
+    while (bound instanceof TypeVariable boundVar) {
+      bound = boundVar.getUpperBound();
+    }
+    // The erasure of an intersection type is its first bound.  Every type that the type variable
+    // can stand for is a subtype of it.
+    TypeMirror erasure = types.erasure(bound);
+    if (erasure.getKind() != TypeKind.DECLARED) {
+      return false;
+    }
+    return isClosedSealedInterface((TypeElement) ((DeclaredType) erasure).asElement());
+  }
+
+  /**
+   * Returns true if {@code type} is a sealed interface whose permitted subtypes are all final
+   * classes or, in turn, such sealed interfaces.
+   *
+   * @param type a class or interface
+   * @return true if {@code type} is a sealed interface whose permitted subtypes are all final
+   *     classes or such sealed interfaces
+   */
+  private static boolean isClosedSealedInterface(TypeElement type) {
+    if (!type.getKind().isInterface() || !type.getModifiers().contains(Modifier.SEALED)) {
+      return false;
+    }
+    for (TypeMirror permitted : type.getPermittedSubclasses()) {
+      TypeElement subtype = (TypeElement) ((DeclaredType) permitted).asElement();
+      boolean isFinalClass =
+          subtype.getKind().isClass() && subtype.getModifiers().contains(Modifier.FINAL);
+      if (!isFinalClass && !isClosedSealedInterface(subtype)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   @Override
