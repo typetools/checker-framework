@@ -102,8 +102,8 @@ public class ValueLiteral extends JavaExpression {
   }
 
   /**
-   * Returns true if this is the literal {@code null} cast to a reference type, such as {@code
-   * (Box) null}: its value is {@code null} and its type is not the null type.
+   * Returns true if this is the literal {@code null} cast to a reference type, such as {@code (Box)
+   * null}: its value is {@code null} and its type is not the null type.
    *
    * @return true if this is the literal {@code null} cast to a reference type
    */
