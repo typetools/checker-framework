@@ -3884,12 +3884,17 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       @Identifier String[] identifiers,
       @Nullable CompilationUnit cu) {
     Object type = declaration;
-    int i = 1;
-    for (; i < identifiers.length && type instanceof TypeDeclaration<?> typeDecl; i++) {
-      type = memberType(typeDecl, identifiers[i]);
-    }
-    for (; i < identifiers.length && type instanceof Class<?> enclosingClass; i++) {
-      type = classMemberType(enclosingClass, identifiers[i], null, cu);
+    // A member type of a classpath class can be a type that the stub file declares, such as one
+    // that the class inherits from a stub-declared supertype, so the steps can alternate.
+    for (int i = 1; i < identifiers.length; i++) {
+      if (type instanceof TypeDeclaration<?> typeDecl) {
+        type = memberType(typeDecl, identifiers[i]);
+      } else if (type instanceof Class<?> enclosingClass) {
+        type = classMemberType(enclosingClass, identifiers[i], null, cu);
+      } else {
+        // There is no such member type, or it is undetermined or cannot be loaded.
+        return null;
+      }
     }
     return type instanceof Class<?> clazz ? clazz : null;
   }
