@@ -821,6 +821,9 @@ public class NullnessTransfer
    * expr}, as {@code this} might be {@code other} in {@code other.f}. It is also the case for a
    * {@linkplain #containsStaticFieldAccess static field that {@code expr} accesses} through a
    * different qualifier, as {@code this.f} and {@code B.f} might denote the same static field.
+   * Finally, it is the case if an expression of the annotation {@linkplain
+   * #sideEffectsOnlyMentionsEnclosingInstance refers to an enclosing instance}, such as {@code
+   * Outer.this.f}, which viewpoint adaptation replaces by the receiver of the call.
    *
    * @param n a method invocation
    * @param expr an expression
@@ -833,6 +836,9 @@ public class NullnessTransfer
       // The store's handling of the side effects of a method without a @SideEffectsOnly
       // annotation is sound.
       return false;
+    }
+    if (sideEffectsOnlyMentionsEnclosingInstance(n.getTarget().getMethod())) {
+      return true;
     }
     JavaExpression exprWithThis = JavaExpression.superToThis(expr);
     for (JavaExpression seOnlyExpr : seOnlyExprs) {
@@ -861,19 +867,30 @@ public class NullnessTransfer
    * seOnlyExpr}: a method that may modify {@code a[0]} might change {@code row[1]} if {@code row}
    * is {@code a[0]}.
    *
+   * <p>An element of primitive type, such as {@code counts[0]} of an {@code int[]}, refers to no
+   * object, so modifying it can change only that element. So an array access in {@code
+   * seOnlyExpr} whose type is primitive overlaps only an array access in {@code expr} of the same
+   * primitive type: an {@code int[]} is never the same array as an array of another type.
+   *
    * @param expr an expression
    * @param seOnlyExpr an expression that a method might modify
    * @return true if an array access in {@code expr} might denote the same element as an array
    *     access in {@code seOnlyExpr}
    */
-  private static boolean mayAccessSameArrayElement(JavaExpression expr, JavaExpression seOnlyExpr) {
+  private boolean mayAccessSameArrayElement(JavaExpression expr, JavaExpression seOnlyExpr) {
     List<ArrayAccess> exprAccesses = arrayAccesses(expr);
     if (exprAccesses.isEmpty()) {
       return false;
     }
+    javax.lang.model.util.Types types = analysis.getTypes();
     for (ArrayAccess seOnlyAccess : arrayAccesses(seOnlyExpr)) {
       Long seOnlyIndex = constantIndex(seOnlyAccess);
+      TypeMirror seOnlyElementType = seOnlyAccess.getType();
       for (ArrayAccess exprAccess : exprAccesses) {
+        if (seOnlyElementType.getKind().isPrimitive()
+            && !types.isSameType(exprAccess.getType(), seOnlyElementType)) {
+          continue;
+        }
         Long exprIndex = constantIndex(exprAccess);
         if (seOnlyIndex == null
             || exprIndex == null
@@ -950,12 +967,17 @@ public class NullnessTransfer
 
   /**
    * Returns true if the object that {@code base} denotes might be the object that {@code from}
-   * denotes or an object that is reachable from it through fields and array elements, judging by
-   * their types.
+   * denotes or an object that is reachable from it through fields, array elements, and the results
+   * of side-effect-free methods, judging by their types.
    *
    * <p>The result is true unless every object that is reachable from {@code from} has a type that
-   * is known. That is the case for a final class whose instance fields have such types, as for
-   * {@code String} and the boxed primitive types, and for an array whose elements have such types.
+   * is known. That is the case for a final class whose instance fields and side-effect-free
+   * instance methods have such types, as for {@code String} and the boxed primitive types, and for
+   * an array whose elements have such types. A side-effect-free method counts because its result
+   * is treated as reached through its receiver (see {@code MethodCall.containsAsReceiver}), so a
+   * method annotated {@code @SideEffectsOnly("#1")} may write {@code holder.child().f}. Methods
+   * declared in the JDK, such as {@code String.chars()} and {@code Object.getClass()}, do not
+   * count; their results are new objects or are not part of the receiver's state.
    * An object of any other type might be an instance of a subclass whose fields refer to any
    * object, and an object of an inner class refers to its enclosing instance.
    *
@@ -1013,6 +1035,19 @@ public class NullnessTransfer
                   ? (TypeElement) ((DeclaredType) superclass).asElement()
                   : null;
         }
+        // The result of a side-effect-free method counts as reached through its receiver (see
+        // MethodCall.containsAsReceiver), so a method that may modify `from` may write through
+        // `from.getter()`.
+        for (ExecutableElement method :
+            ElementFilter.methodsIn(atypeFactory.getElementUtils().getAllMembers(typeElement))) {
+          TypeMirror returnType = method.getReturnType();
+          if (!ElementUtils.isStatic(method)
+              && returnType.getKind() != TypeKind.VOID
+              && !isDeclaredInJdk(method)
+              && atypeFactory.isSideEffectFree(method)) {
+            referencedTypes.add(returnType);
+          }
+        }
       } else {
         // A type variable, an intersection type, or another type whose objects are not known.
         return true;
@@ -1028,6 +1063,36 @@ public class NullnessTransfer
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if the given resource of a try-with-resources statement is definitely null: it is
+   * a variable declaration whose initializer is the literal {@code null}, possibly parenthesized or
+   * cast. A try-with-resources statement does not call {@code close()} on a null resource (JLS
+   * 14.20.3.1).
+   *
+   * @param resource a resource of a try-with-resources statement
+   * @return true if the resource is definitely null
+   */
+  private static boolean isDefinitelyNullResource(Tree resource) {
+    if (!(resource instanceof VariableTree variableTree)) {
+      return false;
+    }
+    ExpressionTree initializer = variableTree.getInitializer();
+    return initializer != null
+        && TreeUtils.withoutParensOrCasts(initializer).getKind() == Tree.Kind.NULL_LITERAL;
+  }
+
+  /**
+   * Returns true if {@code method} is declared in a class or interface of the JDK, in a package
+   * whose name starts with {@code java.}.
+   *
+   * @param method a method
+   * @return true if {@code method} is declared in the JDK
+   */
+  private static boolean isDeclaredInJdk(ExecutableElement method) {
+    TypeElement declaringType = ElementUtils.enclosingTypeElement(method);
+    return declaringType != null && declaringType.getQualifiedName().toString().startsWith("java.");
   }
 
   /**
@@ -1056,6 +1121,42 @@ public class NullnessTransfer
       }
     }.scan(expr, null);
     return result[0];
+  }
+
+  /**
+   * Returns true if an expression of the {@code @SideEffectsOnly} annotation that applies to {@code
+   * method} refers to an enclosing instance (see {@link #containsEnclosingInstance}), or cannot be
+   * parsed. Viewpoint adaptation to a call site replaces such an instance, such as {@code
+   * Outer.this}, by the receiver of the call, which is not that instance, so the adapted expression
+   * does not denote what the method may modify.
+   *
+   * @param method a method
+   * @return true if the {@code @SideEffectsOnly} annotation of {@code method} refers to an
+   *     enclosing instance or cannot be parsed
+   */
+  private boolean sideEffectsOnlyMentionsEnclosingInstance(ExecutableElement method) {
+    Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
+        atypeFactory.getSideEffectsOnlyExpressionMap(method);
+    if (seOnlyExpressionStrings == null) {
+      return false;
+    }
+    for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
+      for (String exprString : entry.getValue()) {
+        JavaExpression atDeclaration;
+        try {
+          atDeclaration =
+              StringToJavaExpression.atMethodDecl(
+                  exprString, entry.getKey(), nullnessTypeFactory.getChecker());
+        } catch (JavaExpressionParseException e) {
+          return true;
+        }
+        if (containsEnclosingInstance(
+            atDeclaration, ElementUtils.enclosingTypeElement(entry.getKey()))) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /**
@@ -1224,8 +1325,11 @@ public class NullnessTransfer
             boolean foundInvocation = false;
             for (Node node : nodes) {
               if (node instanceof MethodInvocationNode invocation) {
-                if (!seOnlyExpressionsCannotChangeReceiver(
-                    analysis.getSideEffectsOnlyExpressions(invocation))) {
+                // As for an implicit invocation (see implicitCallSideEffectsOnlyExpressions),
+                // viewpoint adaptation would replace an enclosing instance by the receiver.
+                if (sideEffectsOnlyMentionsEnclosingInstance(invocation.getTarget().getMethod())
+                    || !seOnlyExpressionsCannotChangeReceiver(
+                        analysis.getSideEffectsOnlyExpressions(invocation))) {
                   return false;
                 }
                 foundInvocation = true;
@@ -1390,10 +1494,14 @@ public class NullnessTransfer
                 || super.visitAssert(tree, p);
           }
 
-          // A try-with-resources statement implicitly invokes close() on each resource.
+          // A try-with-resources statement implicitly invokes close() on each resource that is not
+          // null.  super.visitTry scans the resources' initializers and the blocks.
           @Override
           public Boolean visitTry(TryTree tree, Void p) {
             for (Tree resource : tree.getResources()) {
+              if (isDefinitelyNullResource(resource)) {
+                continue;
+              }
               // A resource is a variable declaration or an expression.  The type of a variable
               // declaration tree is the type of the variable.
               JavaExpression resourceExpr =

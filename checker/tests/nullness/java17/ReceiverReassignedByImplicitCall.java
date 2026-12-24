@@ -58,6 +58,19 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
+  // A try-with-resources statement does not call close() on a null resource.
+  void nullResourceCloseNotCalled(int tag) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (@Nullable ClearingResource alias = null) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
   void resourceCloseIsPure(int tag) {
     PureResource resource = new PureResource();
     // :: error: (dereference.of.nullable)

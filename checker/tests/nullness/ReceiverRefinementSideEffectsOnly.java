@@ -58,6 +58,14 @@ public class ReceiverRefinementSideEffectsOnly {
       }
     }
 
+    @SideEffectsOnly("#1")
+    void clearThroughGetterOrThrow(FinalHolder holder) throws IOException {
+      holder.child().f = null;
+      if (count > 10) {
+        throw new IOException();
+      }
+    }
+
     @SideEffectFree
     void sefAccept(int i) {}
 
@@ -93,6 +101,60 @@ public class ReceiverRefinementSideEffectsOnly {
       // :: error: (dereference.of.nullable)
       other.f.toString();
     }
+  }
+
+  static final class FinalChild {
+    @Nullable Counter f;
+  }
+
+  static final FinalChild SHARED_CHILD = new FinalChild();
+
+  // A FinalHolder has no instance fields, but a side-effect-free method's result counts as reached
+  // through its receiver, so a method that may modify a FinalHolder may modify the FinalChild that
+  // child() returns.
+  static final class FinalHolder {
+    @SideEffectFree
+    FinalChild child() {
+      return SHARED_CHILD;
+    }
+  }
+
+  static final class Clearer {
+    @SideEffectsOnly("#1")
+    int clearThroughGetterAndReturn(FinalHolder holder) {
+      holder.child().f = null;
+      return 0;
+    }
+  }
+
+  // `other` might be `holder.child()`, so the call might make its receiver null, though `other`
+  // and `holder` have unrelated final types and FinalHolder has no instance fields.
+  void sideEffectsOnlyReceiverReachableThroughGetter(FinalChild other, FinalHolder holder)
+      throws IOException {
+    // :: error: (dereference.of.nullable)
+    other.f.clearThroughGetterOrThrow(holder);
+    // :: error: (dereference.of.nullable)
+    other.f.toString();
+  }
+
+  void sideEffectsOnlyReceiverReachableThroughGetterInHandler(
+      FinalChild other, FinalHolder holder) {
+    try {
+      // :: error: (dereference.of.nullable)
+      other.f.clearThroughGetterOrThrow(holder);
+    } catch (IOException e) {
+      // :: error: (dereference.of.nullable)
+      other.f.toString();
+    }
+  }
+
+  // The argument might make the receiver null.  Its int result is widened to a long.
+  void sideEffectsOnlyReceiverReachableThroughGetterInArgument(
+      FinalChild other, FinalHolder holder, Clearer clearer) {
+    // :: error: (dereference.of.nullable)
+    other.f.sefAcceptLong(clearer.clearThroughGetterAndReturn(holder));
+    // :: error: (dereference.of.nullable)
+    other.f.toString();
   }
 
   // `a[i]` and `a[0]` are the same element if `i` is 0, so the call might make its receiver null.
