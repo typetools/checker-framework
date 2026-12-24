@@ -3460,8 +3460,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * any, of the call's unadapted value (the more specific of the declared return type and the
    * store's value). It gives the adapted value being boxed the qualifier of the result of the first
    * comparison above if that result exists, and otherwise the qualifier of the call's unadapted
-   * value. For example, if this method maps the declared return type's {@code @A} to {@code @B}
-   * but omits that hierarchy for the value being boxed, then the adapted value being boxed gets
+   * value. For example, if this method maps the declared return type's {@code @A} to {@code @B} but
+   * omits that hierarchy for the value being boxed, then the adapted value being boxed gets
    * {@code @B}, not {@code @A}. Dataflow also limits and compares the adapted values as described
    * below. So, omitting a hierarchy does not necessarily omit a qualifier in that hierarchy from
    * the result of the boxing conversion.
@@ -3597,11 +3597,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * any, of the call's unadapted value (the more specific of the declared return type and the
    * store's value). It gives the adapted receiver the qualifier of the result of the first
    * comparison above if that result exists, and otherwise the qualifier of the call's unadapted
-   * value. For example, if this method maps the declared return type's {@code @A} to {@code @B}
-   * but omits that hierarchy for the receiver, then the adapted receiver gets {@code @B}, not
+   * value. For example, if this method maps the declared return type's {@code @A} to {@code @B} but
+   * omits that hierarchy for the receiver, then the adapted receiver gets {@code @B}, not
    * {@code @A}. Dataflow also limits and compares the adapted values as described below. So,
-   * omitting a hierarchy does not necessarily omit a qualifier in that hierarchy from the result
-   * of the unboxing conversion.
+   * omitting a hierarchy does not necessarily omit a qualifier in that hierarchy from the result of
+   * the unboxing conversion.
    *
    * <p>Dataflow limits each adapted value to the qualifier upper bound of the primitive type before
    * comparing them (see {@link QualifierUpperBounds#limitToBound}), so the result might differ from
