@@ -768,4 +768,74 @@ public class SwitchGuardEmptiesSelector {
       case List<String> last -> {}
     }
   }
+
+  // A guard of a nested switch empties the list through `inner`, which aliases `outer`, the binding
+  // variable of the enclosing switch's case.  That unrefines the enclosing switch's temporary
+  // variable as well.
+  void nestedSwitchSideEffectsOnlyLastCase() {
+    switch (fresh()) {
+      case List<String> outer
+          when (switch (outer) {
+                case List<String> inner when clearOnly(inner) -> true;
+                case List<String> ignored -> false;
+              }) -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  // The analysis does not model the side effects of a constructor, so a constructor that is not
+  // side-effect-free might empty the list that the switch tests.
+
+  static class Clears {
+    Clears(List<?> l) {
+      l.clear();
+    }
+  }
+
+  static class DoesNotClear {
+    @SideEffectFree
+    DoesNotClear(List<?> l) {}
+  }
+
+  void constructorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when new Clears(first) == null -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  void constructorFieldSelectorLastCase() {
+    if (field.isEmpty()) {
+      return;
+    }
+    switch (field) {
+      case List<String> first when new Clears(first) == null -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  void sideEffectFreeConstructorLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when new DoesNotClear(first) == null -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(last);
+      }
+    }
+  }
 }
