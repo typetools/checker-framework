@@ -4944,6 +4944,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * to one from a later supertype that is, as for {@link #classMemberType(Class, String, String,
    * String, CompilationUnit)}.
    *
+   * <p>If {@code staticOnly} is true, then a member type that is not static is not a candidate, as
+   * for {@link #classMemberType(Class, String, String, String, CompilationUnit, boolean)}. Such a
+   * member type hides the member types of the same name in the supertypes of the type that declares
+   * it, but not those of another supertype.
+   *
    * @param declaration a type declaration in the stub file
    * @param identifier the simple name of a member type
    * @param mixedPackages true if {@code declaration} and its subtypes along the inheritance path
@@ -4951,35 +4956,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param usePackage the package in which the name of the member type is written, or null not to
    *     check whether an inherited member type is accessible there; the unnamed package is {@code
    *     ""}
+   * @param staticOnly true to skip an inherited member type that is not static
    * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
    *     {@link Class} if it is on the classpath, null if there is none, or {@link
    *     UndeterminedMemberType#INSTANCE} if it cannot be determined
-   */
-  private @Nullable Object inheritedMemberType(
-      TypeDeclaration<?> declaration,
-      @Identifier String identifier,
-      boolean mixedPackages,
-      @Nullable String usePackage) {
-    return inheritedMemberType(declaration, identifier, mixedPackages, usePackage, false);
-  }
-
-  /**
-   * Returns the member type named {@code identifier} that {@code declaration} inherits, as {@link
-   * #inheritedMemberType(TypeDeclaration, String, boolean, String)} does. If {@code staticOnly} is
-   * true, then a member type that is not static is not a candidate, as for {@link
-   * #classMemberType(Class, String, String, String, CompilationUnit, boolean)}. Such a member type
-   * hides the member types of the same name in the supertypes of the type that declares it, but not
-   * those of another supertype.
-   *
-   * @param declaration a type declaration in the stub file
-   * @param identifier the simple name of a member type
-   * @param mixedPackages true if {@code declaration} and its subtypes along the inheritance path
-   *     are not all in one package
-   * @param usePackage the package in which the name of the member type is written, or null, as for
-   *     {@link #inheritedMemberType(TypeDeclaration, String, boolean, String)}
-   * @param staticOnly true to skip an inherited member type that is not static
-   * @return the inherited member type, as for {@link #inheritedMemberType(TypeDeclaration, String,
-   *     boolean, String)}
    */
   private @Nullable Object inheritedMemberType(
       TypeDeclaration<?> declaration,
