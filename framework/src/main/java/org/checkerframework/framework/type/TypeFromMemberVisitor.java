@@ -411,14 +411,36 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    *     has type arguments
    */
   private static boolean hasGenericSupertype(TypeMirror type, TypeMirror target, Types types) {
+    return hasGenericSupertype(type, target, types, new ArrayList<>());
+  }
+
+  /**
+   * Returns true if some proper supertype of {@code type} has type arguments and might be compared
+   * against {@code target}; see {@link #hasGenericSupertype(TypeMirror, TypeMirror, Types)}. Does
+   * not inspect a supertype that is in {@code visited}, so that a supertype that is reachable along
+   * several inheritance paths is inspected only once.
+   *
+   * @param type a type
+   * @param target a type
+   * @param types the type utilities
+   * @param visited the supertypes that have already been inspected; this method adds to it
+   * @return true if some supertype of {@code type} that might be compared against {@code target}
+   *     has type arguments
+   */
+  private static boolean hasGenericSupertype(
+      TypeMirror type, TypeMirror target, Types types, List<TypeMirror> visited) {
     for (TypeMirror supertype : types.directSupertypes(type)) {
+      if (visited.stream().anyMatch(v -> types.isSameType(v, supertype))) {
+        continue;
+      }
+      visited.add(supertype);
       if (supertype.getKind() == TypeKind.DECLARED
           && !((DeclaredType) supertype).getTypeArguments().isEmpty()
           && (target.getKind() != TypeKind.DECLARED
               || TypesUtils.isErasedSameType(supertype, target, types))) {
         return true;
       }
-      if (hasGenericSupertype(supertype, target, types)) {
+      if (hasGenericSupertype(supertype, target, types, visited)) {
         return true;
       }
     }
