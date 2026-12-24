@@ -298,7 +298,7 @@ public class OverrideChecker {
       // purity check.  The method reference might implement methods of other types as well, such
       // as other bounds of an intersection type.
       if (isMethodReference) {
-        checkMethodReferencePurity();
+        return checkMethodReferencePurity();
       }
       return true;
     }
@@ -308,7 +308,7 @@ public class OverrideChecker {
     result &= checkParameters();
     if (isMethodReference) {
       result &= checkMemberReferenceReceivers();
-      checkMethodReferencePurity();
+      result &= checkMethodReferencePurity();
     } else {
       result &= checkReceiverOverride();
     }
@@ -337,13 +337,15 @@ public class OverrideChecker {
    * <p>Under {@code -Ainfer}, reports no error. Instead, {@link
    * BaseTypeVisitor#inferMethodReferencePurity} uses the method reference to infer the purity of
    * the same methods.
+   *
+   * @return true if this reported no error
    */
-  private void checkMethodReferencePurity() {
+  private boolean checkMethodReferencePurity() {
     // Do not report errors while inferring.  The purity annotations on the functional interface
     // method may have been written by inference, which has not yet taken this method reference
     // into account.  The annotations are checked when the inference output is type-checked.
     if (!visitor.checkPurityAnnotations || visitor.infer) {
-      return;
+      return true;
     }
     // Apply the command-line assumptions to the referenced method, so that a method reference is
     // treated like a lambda whose body calls the referenced method.  Like such a call, a
@@ -418,6 +420,7 @@ public class OverrideChecker {
               PurityUtils.getPurityKinds(visitor.atypeFactory, declaration)),
           UNQUALIFIED_TYPE_FORMATTER.format(declarationType));
     }
+    return toReport.isEmpty();
   }
 
   /**
