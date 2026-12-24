@@ -448,7 +448,9 @@ public abstract class JavaExpression {
    *       immutable type nor itself reached through the method's {@code this}.
    *       <p>The assumption remains unsound for a side-effect-free method that returns state that
    *       neither its receiver nor its arguments reach, such as a static field; no annotation
-   *       states which state a side-effect-free method returns.
+   *       states which state a side-effect-free method returns. A caller can compensate by also
+   *       treating the call itself, with its receiver {@code super} rewritten as {@code this}, as
+   *       side-effected, as {@code CFAbstractAnalysis} does.
    * </ul>
    *
    * <p>Because the over-approximating result is the method's {@code this}, a caller that treats

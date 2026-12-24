@@ -31,6 +31,7 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.source.SourceChecker;
@@ -357,6 +358,21 @@ public abstract class CFAbstractAnalysis<
                       && JavaExpression.isCallersOwnReceiver(
                           invocationTree, enclosingClassOf(methodInvocationNode), types),
                   atypeFactory);
+          // If `superToThisForCallSite` over-approximated an expression such as `super.get()` by
+          // the receiver, then the expression also side-effects the call's result, which need
+          // not be part of the receiver:  a side-effect-free `get()` might return the value of a
+          // static field.  `CFAbstractStore.mayChangeValueThroughCallResult` accounts for that
+          // only for an expression that contains the call, so also record the call itself,
+          // rewritten as `this.get()`.  The store compares that conservatively; see below.
+          JavaExpression overApproximatedCall =
+              (atDeclaration instanceof ThisReference
+                      && JavaExpression.superToThis(parsed).containsOfClass(SuperReference.class))
+                  ? JavaExpression.superToThisIncludingOverridableCalls(parsed)
+                      .atMethodInvocation(methodInvocationNode)
+                  : null;
+          if (overApproximatedCall != null && !overApproximatedCall.containsUnknown()) {
+            seOnlyExpressions.add(overApproximatedCall);
+          }
           // Test `atDeclaration` rather than `parsed`.  `superToThisForCallSite` has rewritten a
           // `super` that is not the receiver of an overridable call, as in `boxes[super.index]`
           // for a field `index`, to `this`; such an index is the caller's `this.index`.  The test
