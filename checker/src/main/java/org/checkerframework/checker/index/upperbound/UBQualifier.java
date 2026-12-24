@@ -78,10 +78,26 @@ public abstract class UBQualifier {
       case "org.checkerframework.checker.index.qual.LTOMLengthOf" ->
           parseLTOMLengthOf(am, offset, ubChecker);
       case "org.checkerframework.checker.index.qual.PolyUpperBound" ->
-          // TODO:  Ignores offset.  Should we check that offset is not set?
-          PolyQualifier.POLY;
+          // PolyQualifier cannot represent an offset, and dropping an offset can make the
+          // qualifier claim a smaller upper bound than the value has.
+          isZeroOffset(offset) ? PolyQualifier.POLY : UpperBoundUnknownQualifier.UNKNOWN;
       default -> throw new TypeSystemError("createUBQualifier(%s, %s, ...)", am, offset);
     };
+  }
+
+  /**
+   * Returns true if {@code offset} is null or denotes the integer 0, as do {@code "0"} and {@code
+   * "-0"}.
+   *
+   * @param offset an offset, or null
+   * @return true if {@code offset} is null or denotes the integer 0
+   */
+  private static boolean isZeroOffset(@Nullable String offset) {
+    if (offset == null) {
+      return true;
+    }
+    OffsetEquation eq = OffsetEquation.createOffsetFromJavaExpression(offset);
+    return !eq.hasError() && eq.isOnlyInt() && eq.getIntPart() == 0;
   }
 
   /** A cache for the {@link #nCopiesEmptyString} method. */
@@ -1376,6 +1392,62 @@ public abstract class UBQualifier {
       } else {
         return new LessThanLengthOf(newMap);
       }
+    }
+
+    /**
+     * Returns a copy of this qualifier without each sequence-offset pair in which the sequence or
+     * the offset satisfies {@code remove}. If no pairs remain, returns UNKNOWN.
+     *
+     * @param remove a predicate on a Java expression string, such as a sequence or an offset
+     * @return a copy of this qualifier without the pairs whose sequence or offset satisfies {@code
+     *     remove}
+     */
+    public UBQualifier removeExpressions(Predicate<String> remove) {
+      return removeExpressions(remove, remove);
+    }
+
+    /**
+     * Returns a copy of this qualifier without each sequence-offset pair in which the offset
+     * satisfies {@code remove}. If no pairs remain, returns UNKNOWN.
+     *
+     * @param remove a predicate on an offset
+     * @return a copy of this qualifier without the pairs whose offset satisfies {@code remove}
+     */
+    public UBQualifier removeOffsets(Predicate<String> remove) {
+      return removeExpressions(sequence -> false, remove);
+    }
+
+    /**
+     * Returns a copy of this qualifier without each sequence-offset pair in which the sequence
+     * satisfies {@code removeSequence} or the offset satisfies {@code removeOffset}. If no pairs
+     * remain, returns UNKNOWN.
+     *
+     * @param removeSequence a predicate on a sequence
+     * @param removeOffset a predicate on an offset
+     * @return a copy of this qualifier without the pairs whose sequence satisfies {@code
+     *     removeSequence} or whose offset satisfies {@code removeOffset}
+     */
+    private UBQualifier removeExpressions(
+        Predicate<String> removeSequence, Predicate<String> removeOffset) {
+      Map<String, Set<OffsetEquation>> newMap = new HashMap<>(map.size());
+      for (Map.Entry<String, Set<OffsetEquation>> entry : map.entrySet()) {
+        if (removeSequence.test(entry.getKey())) {
+          continue;
+        }
+        Set<OffsetEquation> offsets = new HashSet<>(entry.getValue().size());
+        for (OffsetEquation eq : entry.getValue()) {
+          if (!removeOffset.test(eq.toString())) {
+            offsets.add(eq);
+          }
+        }
+        if (!offsets.isEmpty()) {
+          newMap.put(entry.getKey(), offsets);
+        }
+      }
+      if (newMap.isEmpty()) {
+        return UpperBoundUnknownQualifier.UNKNOWN;
+      }
+      return new LessThanLengthOf(newMap);
     }
 
     /** Functional interface that operates on {@link OffsetEquation}s. */
