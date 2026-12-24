@@ -1571,7 +1571,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * #canAlias}) does not count: if {@code boxes} is a {@code Left[]} and {@code holder} is a {@code
    * Right}, where {@code Left} and {@code Right} are unrelated final classes that inherit the field
    * {@code arr}, then assigning {@code boxes[holder.arr.length].arr} does not change {@code
-   * holder.arr}.
+   * holder.arr}. An access of a static field always counts, because it is the same location
+   * regardless of the receiver.
    *
    * <p>This does not examine other parts of the receiver. For example, in {@code n.next.next = v},
    * if {@code n.next} is {@code n}, then afterward {@code n.next.next} denotes a different field
@@ -1590,9 +1591,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   /**
    * Returns true if an array index within {@code expr} contains an access of the field that {@code
    * written} accesses, through a receiver that might be an alias of the receiver of {@code written}
-   * (see {@link #canAlias}), or a method call (which might read the field). Assigning {@code
-   * written} might change the value of such an index. For example, {@code arr[idx()]} denotes a
-   * different element after the assignment if {@code idx()} reads the field.
+   * (see {@link #canAlias}) or through any receiver if the field is static, or a method call (which
+   * might read the field). Assigning {@code written} might change the value of such an index. For
+   * example, {@code arr[idx()]} denotes a different element after the assignment if {@code idx()}
+   * reads the field.
    *
    * @param expr a Java expression
    * @param written the target of a field assignment
@@ -1614,9 +1616,12 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
 
           @Override
           protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Boolean inIndex) {
+            // A static field is the same location regardless of the receiver, as for `Left.f`
+            // and `Right.f` where `Left` and `Right` inherit `f`.
             if (inIndex
                 && fieldAccessExpr.getField().equals(field)
-                && canAlias(fieldAccessExpr.getReceiver(), writtenReceiver)) {
+                && (fieldAccessExpr.isStatic()
+                    || canAlias(fieldAccessExpr.getReceiver(), writtenReceiver))) {
               found[0] = true;
             }
             return super.visitFieldAccess(fieldAccessExpr, inIndex);
