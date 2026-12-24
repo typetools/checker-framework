@@ -250,6 +250,34 @@ public class CFGConstruction {
     checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwTagged", "E", false);
     checkAddSuppressedThrowsIllegalArgumentException(
         cfg, "throwTagged", "java.lang.RuntimeException", true);
+    // A single permitted subclass must satisfy every bound of `E extends IOException & Left &
+    // Right`.  In selfSuppressionSealedSplitBounds, one permitted subclass of the exception that
+    // close() throws is a Left and the other is a Right, so close() cannot throw the primary
+    // exception.  In selfSuppressionSealedJoinedBounds, one permitted subclass is both.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionSealedSplitBounds", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwLeftRight", "E", false);
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionSealedJoinedBounds", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwLeftRight", "E", true);
+    // close() throws a non-final class that implements Tag<String> (in
+    // selfSuppressionWildcardNonFinal), and no subclass of it is the primary exception of type
+    // `E extends IOException & Tag<? extends Number>`.  But a subclass of a class that implements
+    // Tag<Integer> might be (in selfSuppressionWildcardMatching).
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionWildcardNonFinal", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwNumberTagged", "E", false);
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionWildcardMatching", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwNumberTagged", "E", true);
     // The throws clause of close() is `E extends IOException & Tagged` (in
     // selfSuppressionIntersectionBound), but an override that javac accepts with an unchecked
     // warning might throw any IOException, such as the UntaggedException that the try block throws.
