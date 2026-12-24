@@ -71,9 +71,10 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
-  // A side effect on only the selector expression does not unrefine the switch temporary variable,
-  // which is an alias of the selector expression.  The stale refinement of the temporary variable
-  // must neither refine a binding variable nor restore the refinement of the selector expression.
+  // The store does not unrefine the switch temporary variable, which is an alias of the selector
+  // expression, after a side effect on only the selector expression.  The stale refinement of the
+  // temporary variable must neither refine a binding variable nor restore the refinement of the
+  // selector expression.
 
   @SideEffectsOnly("#1")
   static boolean clearOnly(List<?> l) {
@@ -166,6 +167,14 @@ public class SwitchGuardEmptiesSelector {
         // :: error: (argument)
         requireNonEmpty(last);
       }
+    }
+  }
+
+  void sideEffectsOnlyBindingVariableMethodCallSelectorLastCase() {
+    switch (fresh()) {
+      case List<String> first when clearOnly(first) -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
     }
   }
 
@@ -350,9 +359,10 @@ public class SwitchGuardEmptiesSelector {
     return false;
   }
 
-  // The guard changes only `xs`, but `saved` and the switch temporary variable are aliases of `xs`,
-  // so the guard unrefines all three, and its postcondition refines `xs`.  That fresh
-  // refinement also applies to the alias `saved`, so it refines the binding variable.
+  // The guard changes only `xs`, so the store does not unrefine its aliases.  The analysis
+  // unrefines both parts of the selector and the switch temporary variable, and the guard's
+  // postcondition refines `xs`.  That fresh refinement also applies to the alias `saved`, so it
+  // refines the binding variable.
   void sideEffectsOnlyPostconditionAssignmentSelectorLastCase(List<String> xs) {
     if (xs.isEmpty()) {
       return;
@@ -510,9 +520,9 @@ public class SwitchGuardEmptiesSelector {
     switch (fresh()) {
       case List<String> outer
           when (switch (outer) {
-                case List<String> inner when clearOnly(inner) -> true;
-                case List<String> ignored -> false;
-              }) -> {}
+            case List<String> inner when clearOnly(inner) -> true;
+            case List<String> ignored -> false;
+          }) -> {}
       // :: error: (argument)
       case List<String> last -> requireNonEmpty(last);
     }
