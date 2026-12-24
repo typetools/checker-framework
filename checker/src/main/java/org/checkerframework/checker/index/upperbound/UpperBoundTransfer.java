@@ -325,7 +325,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     AnnotationMirror replacement =
         atypeFactory.convertUBQualifierToAnnotation(boundAfterRounding(qualifier, node));
     JavaExpression target = JavaExpression.fromNode(node.getTarget());
-    if (CFAbstractStore.canInsertJavaExpression(target)) {
+    // If the right-hand side might relocate the target, as in `p.value = ((p = q) == q ? n : n)`,
+    // then afterward the target denotes a location that the assignment might not have written, and
+    // `processCommonAssignment` has already stored a value for it that accounts for that.
+    if (CFAbstractStore.canInsertJavaExpression(target) && !rhsMayRelocateTarget(node)) {
       if (result.containsTwoStores()) {
         result.getThenStore().replaceValue(target, replacement);
         result.getElseStore().replaceValue(target, replacement);
@@ -347,7 +350,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * is less than -2<sup>53</sup>, and rounding it changes it by at most 1024, so that the rounded
    * value plus {@code k} is still negative. A bound with an offset that is an expression, such as
    * {@code @LTLengthOf(value = "a", offset = "x")}, might not hold, because {@code x} might be a
-   * {@code long}. Otherwise, no bound is known to hold.
+   * {@code long}. Nor might a bound whose sequence the right-hand side changes after computing the
+   * value (see {@link #qualifierWhenAssignmentCompletes}). Otherwise, no bound is known to hold.
    *
    * @param qualifier the qualifier of the assigned value, a {@link LessThanLengthOf} or polymorphic
    *     qualifier
@@ -355,8 +359,15 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @return the part of {@code qualifier} that holds for the stored value
    */
   private UBQualifier boundAfterRounding(UBQualifier qualifier, AssignmentNode node) {
-    if (qualifier instanceof LessThanLengthOf ltl && onlyRoundsLongToDouble(node)) {
-      return ltl.keepOnlyIntOffsets();
+    if (qualifier instanceof LessThanLengthOf && onlyRoundsLongToDouble(node)) {
+      // The qualifier might describe a sequence that the right-hand side changes after the value is
+      // computed, as in `d = keep(n, a = new int[0])` for a method `keep` whose return type is
+      // polymorphic:  the type of the call is the type of `n`, which is about the old `a`.
+      UBQualifier whenAssignmentCompletes =
+          qualifierWhenAssignmentCompletes(qualifier, node.getExpression(), node);
+      if (whenAssignmentCompletes instanceof LessThanLengthOf ltl) {
+        return ltl.keepOnlyIntOffsets();
+      }
     }
     return UpperBoundUnknownQualifier.UNKNOWN;
   }
