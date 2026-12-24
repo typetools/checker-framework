@@ -71,6 +71,14 @@ public class ReceiverRefinementSideEffectsOnly {
       }
     }
 
+    // The contract permits a modification of `inner`'s enclosing instance.
+    @SideEffectsOnly("#1")
+    void modifyInnerOrThrow(InnerSubclass inner) throws IOException {
+      if (count > 10) {
+        throw new IOException();
+      }
+    }
+
     @SideEffectFree
     void sefAccept(int i) {}
 
@@ -158,6 +166,30 @@ public class ReceiverRefinementSideEffectsOnly {
       FinalChild other, FinalHolder holder, Clearer clearer) {
     // :: error: (dereference.of.nullable)
     other.f.sefAcceptLong(clearer.clearThroughGetterAndReturn(holder));
+    // :: error: (dereference.of.nullable)
+    other.f.toString();
+  }
+
+  static class Enclosing {
+    @Nullable Counter f;
+
+    class Inner {}
+  }
+
+  // InnerSubclass is a final static class with no fields, but each of its instances refers to an
+  // enclosing instance of Enclosing, which it inherits from the inner class Inner.
+  static final class InnerSubclass extends Enclosing.Inner {
+    InnerSubclass(Enclosing enclosing) {
+      enclosing.super();
+    }
+  }
+
+  // `other` might be the enclosing instance of `inner`, so the call might make its receiver null,
+  // though `other` and `inner` have unrelated types.
+  void sideEffectsOnlyReceiverIsInheritedEnclosingInstance(Enclosing other, InnerSubclass inner)
+      throws IOException {
+    // :: error: (dereference.of.nullable)
+    other.f.modifyInnerOrThrow(inner);
     // :: error: (dereference.of.nullable)
     other.f.toString();
   }

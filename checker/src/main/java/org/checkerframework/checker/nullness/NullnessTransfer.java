@@ -995,7 +995,8 @@ public class NullnessTransfer
    * declared in the JDK, such as {@code String.chars()} and {@code Object.getClass()}, do not
    * count; their results are new objects or are not part of the receiver's state.
    * An object of any other type might be an instance of a subclass whose fields refer to any
-   * object, and an object of an inner class refers to its enclosing instance.
+   * object, and an object of an inner class, or of a subclass of one, refers to an enclosing
+   * instance.
    *
    * <p>The result is conservative, even though {@code CFAbstractAnalysis.canAlias}, which this
    * method uses to compare types, is not conservative when an interface type is involved. This
@@ -1040,6 +1041,12 @@ public class NullnessTransfer
           continue;
         }
         for (TypeElement c = typeElement; c != null; ) {
+          if (c.getNestingKind() != NestingKind.TOP_LEVEL
+              && !c.getModifiers().contains(Modifier.STATIC)) {
+            // An instance of a subclass of an inner class refers to an enclosing instance, which
+            // no field lists.
+            return true;
+          }
           for (VariableElement field : ElementFilter.fieldsIn(c.getEnclosedElements())) {
             if (!ElementUtils.isStatic(field)) {
               referencedTypes.add(field.asType());
@@ -1851,16 +1858,17 @@ public class NullnessTransfer
            * method, {@code PureBase.close()} implements {@code AutoCloseable.close()}.
            *
            * <p>Second, one of the methods is a method of an interface and the other is an
-           * abstract public method of a class, and the contract of {@code method} is at least as
-           * restrictive as that of {@code other} (see {@link #contractRestrictiveness}).  The
+           * abstract public method of a class, and the contract of {@code method} is more
+           * restrictive than that of {@code other} (see {@link #contractRestrictiveness}).  The
            * abstract method has no implementation, so the method that an invocation dispatches
            * to implements both methods, and it must obey both contracts, in particular that of
            * {@code method}.  For example, for {@code T extends Base & PureClose}, where the class
            * {@code Base} declares {@code public abstract void close()} and the interface {@code
            * PureClose} declares a side-effect-free {@code close()}, every implementation of
            * {@code close()} is side-effect-free; the same holds if the abstract method is the
-           * side-effect-free one.  If the contracts are equally restrictive, the interface
-           * method's contract is the one that is used.
+           * side-effect-free one.  If the contracts are equally restrictive, as for two {@code
+           * @SideEffectsOnly} annotations with different expressions, this method returns false
+           * for both orders of the arguments, so both contracts are kept.
            *
            * @param method a method of a component of an intersection type
            * @param other a method of another component of the intersection type
@@ -1883,10 +1891,9 @@ public class NullnessTransfer
             }
             int methodRestrictiveness = contractRestrictiveness(method);
             int otherRestrictiveness = contractRestrictiveness(other);
-            if (methodRestrictiveness != otherRestrictiveness) {
-              return methodRestrictiveness > otherRestrictiveness;
-            }
-            return methodIsInterface;
+            // If the contracts are equally restrictive, keep both, so that a caller uses the
+            // effects that either permits.
+            return methodRestrictiveness > otherRestrictiveness;
           }
 
           /*

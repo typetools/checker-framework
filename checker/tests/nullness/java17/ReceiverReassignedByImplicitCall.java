@@ -289,6 +289,33 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
+  abstract class GlobalClearingAbstractCloseBase {
+    @SideEffectsOnly("ReceiverReassignedByImplicitCall.global")
+    public abstract void close();
+  }
+
+  interface TickingCloseable extends AutoCloseable {
+    @Override
+    @SideEffectsOnly("ReceiverReassignedByImplicitCall.ticks")
+    void close();
+  }
+
+  // The contracts of the two close() methods are equally restrictive, so both are used, and
+  // GlobalClearingAbstractCloseBase.close() might reassign global.
+  <T extends GlobalClearingAbstractCloseBase & TickingCloseable>
+      void intersectionEquallyRestrictiveContractsAreBothUsed(int tag, T resource) {
+    // :: error: (dereference.of.nullable)
+    global.take(
+        switch (tag) {
+          default -> {
+            try (resource) {}
+            yield 0;
+          }
+        });
+    // :: error: (dereference.of.nullable)
+    global.toString();
+  }
+
   interface Marker {
     // A static method is not the close() that a try-with-resources statement invokes.  This one
     // is not side-effect-free.
