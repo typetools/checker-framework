@@ -1374,8 +1374,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Returns true if {@code node} is a switch expression, and the code in its cases might write a
    * variable, field, or array element: that is, if a case contains an assignment, an increment or
-   * decrement, a method call, an object creation, or a string concatenation, which might call a
-   * {@code toString()} method.
+   * decrement, a call to a method that is not side-effect-free, an object creation, or a string
+   * concatenation, which might call a {@code toString()} method.
    *
    * <p>The qualifier of a switch expression is computed from the qualifiers of the values that its
    * cases yield, which describe the values that the expressions in them had when the values were
@@ -1388,7 +1388,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @param node a node
    * @return true if {@code node} is a switch expression whose cases might write a location
    */
-  private static boolean switchCasesMayWrite(Node node) {
+  private boolean switchCasesMayWrite(Node node) {
     if (!(node instanceof SwitchExpressionNode switchNode)) {
       return false;
     }
@@ -1402,9 +1402,18 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         if (tree instanceof LambdaExpressionTree || tree instanceof ClassTree) {
           return null;
         }
+        if (tree instanceof MethodInvocationTree invocation) {
+          ExecutableElement method = TreeUtils.elementFromUse(invocation);
+          if (!atypeFactory.isSideEffectFree(method)) {
+            found[0] = true;
+            return null;
+          }
+          // A side-effect-free call, such as `s.length()`, writes nothing, but its receiver and
+          // arguments might.
+          return super.scan(tree, p);
+        }
         if (tree instanceof AssignmentTree
             || tree instanceof CompoundAssignmentTree
-            || tree instanceof MethodInvocationTree
             || tree instanceof NewClassTree
             || TreeUtils.isStringConcatenation(tree)) {
           found[0] = true;

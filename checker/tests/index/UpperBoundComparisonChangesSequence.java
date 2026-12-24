@@ -185,6 +185,17 @@ public class UpperBoundComparisonChangesSequence {
     }
   }
 
+  // The case of the switch expression calls only a side-effect-free method, which writes nothing.
+  void switchCaseSideEffectFreeCall(int k, @NonNegative int i, String s) {
+    int j;
+    if ((switch (k) {
+          default -> s.length();
+        })
+        > (j = i)) {
+      char c = s.charAt(j);
+    }
+  }
+
   @NonNegative int keepSecond(Object o, @NonNegative int x) {
     return x;
   }
