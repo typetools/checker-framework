@@ -44,7 +44,8 @@ public class SideEffectsOnlyFreshArrayInComparison {
     }
   }
 
-  // The call might store an existing object, such as `h`, in a row of the array, and then modify it.
+  // The call might store an existing object, such as `h`, in a row of the array, and then modify
+  // it.
   void freshArrayWithoutInitializers(Holder h, Object witness) {
     // :: error: [new.array]
     if (h.item == touch(new @Nullable Object[2][3], witness)) {

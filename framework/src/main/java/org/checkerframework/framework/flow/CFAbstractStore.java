@@ -753,9 +753,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * b} that a stored call {@code a.get()} reads, if {@code a} might be {@code b}. This does not
    * hold if either object is immutable, such as a {@code String} (see {@link
    * CFAbstractTransfer#isImmutableWithSubtypes}): the call cannot modify an immutable {@code
-   * seOnlyExpr}, and the stored call reads no mutable state through an immutable {@code input}.
-   * For example, a call that side-effects only a {@code String} {@code otherKey} does not change
-   * {@code a.get(key)}, even though {@code key} and {@code otherKey} might be the same object.
+   * seOnlyExpr}, and the stored call reads no mutable state through an immutable {@code input}. For
+   * example, a call that side-effects only a {@code String} {@code otherKey} does not change {@code
+   * a.get(key)}, even though {@code key} and {@code otherKey} might be the same object.
    *
    * @param analysis the analysis, which determines which expressions can alias
    * @param input the receiver or an argument of a stored method call
@@ -1678,14 +1678,14 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * as in {@code (new int[][] {new int[1]})[0]}, or that an initializer might obtain from a method
    * call, as in {@code (new int[][] {make()})[0]}. It is not the case for a row of a fresh array
    * that an initializer selects from existing arrays, as in {@code (new int[][] {row})[0]}, which
-   * denotes {@code row} at each evaluation. If the index is an integer literal, only the initializer
-   * that it selects matters, so neither is it the case for {@code (new int[][] {row, new
-   * int[1]})[0]}. Nor is it the case for a row of an array that does not itself denote a different
-   * array at each evaluation, as in {@code matrix[(new int[0]).length]}, whose array creation
-   * supplies only the length that is the index, unless the index's value might depend on the
-   * identity of a fresh array, as in {@code matrix[pick(new int[1])]} for a pure method {@code pick}
-   * (see {@link #mayDependOnFreshArrayIdentity}). This method is conservative: it returns true for
-   * any other expression that contains an array creation, such as {@code id(new int[1])}.
+   * denotes {@code row} at each evaluation. If the index is an integer literal, only the
+   * initializer that it selects matters, so neither is it the case for {@code (new int[][] {row,
+   * new int[1]})[0]}. Nor is it the case for a row of an array that does not itself denote a
+   * different array at each evaluation, as in {@code matrix[(new int[0]).length]}, whose array
+   * creation supplies only the length that is the index, unless the index's value might depend on
+   * the identity of a fresh array, as in {@code matrix[pick(new int[1])]} for a pure method {@code
+   * pick} (see {@link #mayDependOnFreshArrayIdentity}). This method is conservative: it returns
+   * true for any other expression that contains an array creation, such as {@code id(new int[1])}.
    *
    * @param array the array of an array access
    * @return true if {@code array} might denote a different array at each evaluation

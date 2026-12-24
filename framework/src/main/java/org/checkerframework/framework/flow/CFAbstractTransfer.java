@@ -2159,13 +2159,13 @@ public abstract class CFAbstractTransfer<
    * argument, or an index of an array access in the chain, which a later evaluation reads again: as
    * for any refinement of the result of a call, a deterministic method returns the same value when
    * it is called again on the same receiver and arguments (see {@link
-   * #receiverCallWritesMayChangeOperands}). For example, a call {@code holder()} that writes only an
-   * unrelated counter does not change the value of {@code holder().item}. The field accesses and
+   * #receiverCallWritesMayChangeOperands}). For example, a call {@code holder()} that writes only
+   * an unrelated counter does not change the value of {@code holder().item}. The field accesses and
    * array accesses perform no writes, but an index is evaluated after the call and might.
    *
    * <p>The call may be to a static method. Its receiver is then a class name, which no write
-   * changes. A caller that scans the whole call also scans its qualifier, such as {@code
-   * qualify()} in {@code qualify().holder().item}, which is conservative.
+   * changes. A caller that scans the whole call also scans its qualifier, such as {@code qualify()}
+   * in {@code qualify().holder().item}, which is conservative.
    *
    * @param expr an expression
    * @param tree the tree for {@code expr}

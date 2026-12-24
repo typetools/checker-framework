@@ -912,8 +912,7 @@ public class Reassignment {
 
   // The right operand reassigns `a`, which the type of `i` names, before `j` is assigned.  So the
   // equality does not give `j` the bound of `i`, which describes the old `a`.
-  void intEqualityReassignsArrayOfBound(
-      int[] a, int[] empty, @IndexFor("#1") int i, int j) {
+  void intEqualityReassignsArrayOfBound(int[] a, int[] empty, @IndexFor("#1") int i, int j) {
     if (i == (j = keepSecondInt(a = empty, 0))) {
       // :: error: [array.access.unsafe.high]
       a[j] = 0;
