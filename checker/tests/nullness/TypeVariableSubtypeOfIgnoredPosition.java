@@ -151,6 +151,57 @@ public class TypeVariableSubtypeOfIgnoredPosition {
     takePairIHolder2(nonNullU, nble, h);
   }
 
+  interface NonNullUNullableStringPairIHolder2<U extends @Nullable Object>
+      extends IHolder2<Pair<@NonNull U, @Nullable String>, @NonNull String> {}
+
+  // As testIntersectionAgreeingNestedArgument, but both components agree with the fixed type
+  // argument @Nullable String of Pair<B, @Nullable String>.  The first component would make B
+  // @NonNull U, which conflicts with the lower bound @Nullable U of B, from `nble`, so inference
+  // views H through the second component.
+  static <
+          U extends @Nullable Object,
+          H extends NonNullUNullableStringPairIHolder2<U> & NullablePairIHolder2<U>>
+      void testIntersectionAgreeingNestedArgumentInconsistent(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takePairIHolder2(nonNullU, nble, h);
+  }
+
+  static <
+          U extends @Nullable Object,
+          H extends NullablePairIHolder2<U> & NonNullUNullableStringPairIHolder2<U>>
+      void testIntersectionAgreeingNestedArgumentInconsistentReversed(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takePairIHolder2(nonNullU, nble, h);
+  }
+
+  interface NonNullPairArrayIHolder2<U extends @Nullable Object>
+      extends IHolder2<Pair<@NonNull U, @NonNull String>[], @NonNull String> {}
+
+  interface NullablePairArrayIHolder2<U extends @Nullable Object>
+      extends IHolder2<Pair<@Nullable U, @Nullable String>[], @NonNull String> {}
+
+  static <B extends @Nullable Object> void takePairArrayIHolder2(
+      Box<@NonNull B> b, B other, IHolder2<Pair<B, @Nullable String>[], @NonNull String> h) {}
+
+  // As testIntersectionAgreeingNestedArgument, but the type argument that contains B is an array.
+  // Only the second component, NullablePairArrayIHolder2<U>, agrees with the fixed type argument
+  // @Nullable String of the array's component type, so inference views H through it, which makes B
+  // @Nullable U.
+  static <
+          U extends @Nullable Object,
+          H extends NonNullPairArrayIHolder2<U> & NullablePairArrayIHolder2<U>>
+      void testIntersectionAgreeingArrayArgument(Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takePairArrayIHolder2(nonNullU, nble, h);
+  }
+
+  static <
+          U extends @Nullable Object,
+          H extends NullablePairArrayIHolder2<U> & NonNullPairArrayIHolder2<U>>
+      void testIntersectionAgreeingArrayArgumentReversed(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takePairArrayIHolder2(nonNullU, nble, h);
+  }
+
   static <B extends @Nullable Object> void takeIHolder2First(
       IHolder2<B, @Nullable String> h, Box<@NonNull B> b, B other) {}
 
