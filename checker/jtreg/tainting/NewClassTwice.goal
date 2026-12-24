@@ -1,0 +1,7 @@
+NewClassTwice.java:14:27: compiler.err.proc.messager: [type.argument] incompatible type argument for type parameter S of G.
+found   : @Tainted String
+required: @Untainted Object
+NewClassTwice.java:17:11: compiler.err.proc.messager: [type.argument] incompatible type argument for type parameter S of G.
+found   : @Tainted String
+required: @Untainted Object
+2 errors
