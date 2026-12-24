@@ -830,13 +830,17 @@ public final class IndexFileParser {
   public void addDef(AnnotationDef ad, String basename) throws ParseException {
     // System.out.println("addDef:" + ad);
 
-    if (defs.containsKey(ad.name)) {
+    AnnotationDef existingDef = defs.get(ad.name);
+    // An entry for `ad.name` that is another definition's short name is not a duplicate.
+    if (existingDef != null && existingDef.name.equals(ad.name)) {
       // TODO:  permit identical re-definition
       System.err.println("Duplicate definition of annotation type " + ad.name);
     }
     defs.put(ad.name, ad);
-    // Add short name; but if it's already there, remove it to avoid ambiguity.
-    if (!basename.equals(ad.name)) {
+    // Add short name; but if it's already there, remove it to avoid ambiguity.  A definition whose
+    // name is the short name itself, such as one in the unnamed package, keeps it.
+    AnnotationDef exactDef = defs.get(basename);
+    if (!basename.equals(ad.name) && (exactDef == null || !exactDef.name.equals(basename))) {
       if (defs.containsKey(basename)) {
         // not "defs.remove(basename)" because then a subsequent
         // one could get added, which would be wrong.
