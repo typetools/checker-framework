@@ -28,4 +28,15 @@ class EnsuresCalledMethodsVarargsSignaturePolymorphic {
     h.invoke(1, s1);
     @CalledMethods("close") Socket s1_1 = s1;
   }
+
+  static class Holder {
+    Socket sock;
+  }
+
+  void reassignedArgument(MethodHandle h, Holder s, Holder t) throws Throwable {
+    // After the call, `s.sock` is `t.sock`, which was not passed to `invoke`.
+    h.invoke(s.sock, s = t);
+    // :: error: [assignment]
+    @CalledMethods("close") Socket sock = s.sock;
+  }
 }

@@ -1,5 +1,7 @@
 package org.checkerframework.checker.calledmethods;
 
+import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.Tree;
 import java.util.Arrays;
 import java.util.Collections;
@@ -239,23 +241,44 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
                 .ensuresCalledMethodsVarargsValueElement,
             String.class);
     List<Node> varargsArguments;
+    // The trees of the elements of varargsArguments, in the same order.  No argument is evaluated
+    // after the last of them.
+    List<? extends ExpressionTree> varargsTrees;
     if (ElementUtils.isSignaturePolymorphic(elt)) {
       // The CFG does not wrap the arguments in an array.
       varargsArguments = node.getArguments();
+      @SuppressWarnings("nullness:dereference.of.nullable") // an invocation node has a tree
+      List<? extends ExpressionTree> argumentTrees = node.getTree().getArguments();
+      varargsTrees = argumentTrees;
     } else {
       int varArgsPos = elt.getParameters().size() - 1;
       // In the CFG, explicit passing of multiple arguments in the varargs position is represented
       // via an ArrayCreationNode.  This is the only case we handle for now.
-      if (!(node.getArguments().get(varArgsPos) instanceof ArrayCreationNode arrayCreationNode)) {
+      if (!(node.getArguments().get(varArgsPos) instanceof ArrayCreationNode arrayCreationNode)
+          || !(arrayCreationNode.getTree() instanceof NewArrayTree newArrayTree)) {
+        return;
+      }
+      List<? extends ExpressionTree> initializerTrees = newArrayTree.getInitializers();
+      if (initializerTrees == null) {
         return;
       }
       varargsArguments = arrayCreationNode.getInitializers();
+      varargsTrees = initializerTrees;
     }
 
     // Add the called methods to each varargs argument.
     AccumulationStore thenStore = result.getThenStore();
     AccumulationStore elseStore = result.getElseStore();
-    for (Node arg : varargsArguments) {
+    for (int i = 0; i < varargsArguments.size(); i++) {
+      // A later argument might reassign a variable in the argument expression, as `s` in
+      // `h.invoke(s.sock, s = t)`.  Afterward, the expression denotes a different value than the
+      // one that was passed.
+      if (capturedValueMightChange(
+          varargsTrees.get(i), varargsTrees.subList(i + 1, varargsTrees.size()))) {
+        continue;
+      }
+
+      Node arg = varargsArguments.get(i);
       @SuppressWarnings("nullness:argument") // an argument node has a tree
       AnnotatedTypeMirror currentType = atypeFactory.getAnnotatedType(arg.getTree());
       AnnotationMirror newType = getUpdatedCalledMethodsType(currentType, ensuredMethodNames);

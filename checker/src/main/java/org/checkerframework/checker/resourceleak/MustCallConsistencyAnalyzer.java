@@ -1142,17 +1142,16 @@ public class MustCallConsistencyAnalyzer {
         // This satisfies case 1.
         return true;
       } else {
-        Obligation toRemove = null;
-        Obligation toAdd = null;
+        // The expression can be a resource alias in more than one Obligation, such as the result of
+        // a call whose @MustCallAlias parameter corresponds to several arguments.  Replace each such
+        // Obligation.
+        List<Obligation> toRemove = new ArrayList<>(1);
+        List<Obligation> toAdd = new ArrayList<>(1);
         for (Obligation obligation : obligations) {
           ResourceAlias alias = obligation.getResourceAlias(expression);
           if (alias != null) {
             // This satisfies case 2 above. Remove all its aliases, then return below.
-            if (toRemove != null) {
-              throw new TypeSystemError(
-                  "tried to remove multiple sets containing a reset expression at once");
-            }
-            toRemove = obligation;
+            toRemove.add(obligation);
             // -AcountMustCall treats the invocation as creating a new resource, which toAdd
             // tracks.  Treating the invocation as creating a resource could over-count, because
             // @CreatesMustCallFor doesn't guarantee that a new resource is created: it just
@@ -1170,14 +1169,15 @@ public class MustCallConsistencyAnalyzer {
                     ? countFoundObligation(
                         new CreatesMustCallForKey(invocation, expression), expression.getType())
                     : obligation.countKeys;
-            toAdd = new Obligation(ImmutableSet.of(alias), obligation.whenToEnforce, countKeys);
+            toAdd.add(new Obligation(ImmutableSet.of(alias), obligation.whenToEnforce, countKeys));
           }
         }
 
-        if (toRemove != null) {
-          assert toAdd != null : "@AssumeAssertion(nullness): toAdd is set whenever toRemove is";
-          obligations.remove(toRemove);
-          addObligation(obligations, toAdd);
+        if (!toRemove.isEmpty()) {
+          obligations.removeAll(toRemove);
+          for (Obligation obligation : toAdd) {
+            addObligation(obligations, obligation);
+          }
           // This satisfies case 2.
           return true;
         }

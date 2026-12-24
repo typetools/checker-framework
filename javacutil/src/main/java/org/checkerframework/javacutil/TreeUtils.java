@@ -2596,11 +2596,19 @@ public final class TreeUtils {
    * Returns true if the given method invocation is an invocation of a method with a vararg
    * parameter, and the invocation has zero vararg actuals.
    *
+   * <p>A call to a signature polymorphic method (JLS 15.12.3), such as {@code
+   * MethodHandle.invokeExact}, is not a varargs invocation (see {@link
+   * #isVarargsCall(MethodInvocationTree)}), but every argument corresponds to the varargs
+   * parameter. Therefore, this method returns true for such a call with no arguments.
+   *
    * @param invok the method invocation
    * @return true if the given method invocation is an invocation of a method with a vararg
    *     parameter, and the invocation has zero vararg actuals
    */
   public static boolean isCallToVarargsMethodWithZeroVarargsActuals(MethodInvocationTree invok) {
+    if (ElementUtils.isSignaturePolymorphic(elementFromUse(invok))) {
+      return invok.getArguments().isEmpty();
+    }
     if (!isVarargsCall(invok)) {
       return false;
     }
