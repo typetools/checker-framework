@@ -15,6 +15,7 @@ import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
@@ -2393,8 +2394,8 @@ public abstract class CFAbstractTransfer<
     if (path == null) {
       return result;
     }
-    // The stable parts of the switches that this method has unrefined.  They alias the value that
-    // such a switch tests, which might also be a part of an enclosing switch.
+    // The parts of the switches that this method has unrefined.  They alias the value that such a
+    // switch tests, which might also be a part of an enclosing switch.
     List<JavaExpression> changedAliases = new ArrayList<>();
     Tree child = tree;
     for (TreePath parentPath = path.getParentPath();
@@ -2429,6 +2430,11 @@ public abstract class CFAbstractTransfer<
         if (selector instanceof AssignmentTree assignment) {
           parts.add(JavaExpression.fromTree(assignment.getVariable()));
           selector = assignment.getExpression();
+        } else if (selector instanceof TypeCastTree cast
+            && !TreeUtils.typeOf(cast).getKind().isPrimitive()
+            && !TreeUtils.typeOf(cast.getExpression()).getKind().isPrimitive()) {
+          // A reference cast does not change the value, so its operand is another alias of it.
+          selector = cast.getExpression();
         } else {
           parts.add(JavaExpression.fromTree(selector));
           break;
@@ -2451,7 +2457,10 @@ public abstract class CFAbstractTransfer<
           }
         }
         result.add(stableParts);
-        changedAliases.addAll(stableParts);
+        // An unstable part, such as a non-final field, might also alias a part of an enclosing
+        // switch.  The store cannot tell whether it still does, so conservatively regard it as
+        // changed too.
+        changedAliases.addAll(parts);
         // The switch temporary variable is another alias of the tested value, so its refinement
         // might be stale as well.  Clearing it also lets computeMatchedValue use the fresh
         // refinements that the postconditions of `n` give the parts, instead of combining them with
