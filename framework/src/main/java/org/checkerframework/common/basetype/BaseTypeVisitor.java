@@ -4336,8 +4336,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
       for (ExecutableElement method : ElementFilter.methodsIn(supertype.getEnclosedElements())) {
         if (!method.equals(functionalMethod)
-            && isOverrideEquivalent(
-                method, interfaceType, functionalMethod, functionalMethodType)
+            && isOverrideEquivalent(method, interfaceType, functionalMethod, functionalMethodType)
             && found.add(method)) {
           result.add(new CallableDeclaration(method, targetType));
         }

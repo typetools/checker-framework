@@ -107,8 +107,8 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
    * <p>Likewise, if {@code tree} is a switch expression, possibly in parentheses or casts, then its
    * selector and the other code in its cases are scanned, and each of its result expressions (the
    * expression of a rule such as {@code case 0 -> f} or the value of a {@code yield} statement) is
-   * treated in the same way as {@code tree}. For example, {@code return switch (mode) { case 0 -> f;
-   * default -> { yield f; } };} does not call {@code f}, but {@code yield f.apply("")} does.
+   * treated in the same way as {@code tree}. For example, {@code return switch (mode) { case 0 ->
+   * f; default -> { yield f; } };} does not call {@code f}, but {@code yield f.apply("")} does.
    *
    * <p>The body might not have been attributed yet; see {@link #visitIdentifier}. In such a body,
    * {@code tree} is treated as {@link #parameter} if it is an identifier with the same name,
