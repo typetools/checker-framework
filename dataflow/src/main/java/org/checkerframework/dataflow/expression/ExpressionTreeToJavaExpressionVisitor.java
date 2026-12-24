@@ -921,8 +921,15 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
       if (castType instanceof ClassName className
           && !className.getType().getKind().isPrimitive()
           && className.getType().getKind() != TypeKind.VOID) {
+        TypeMirror type = className.getType();
+        // A cast's type has no type arguments, because this visitor does not parse a
+        // parameterized type.  The bare name of a generic class denotes its raw type, but
+        // resolving the name yields the declaration's type, such as `G<T>` for `class G<T>`.
+        if (type.getKind() != TypeKind.TYPEVAR) {
+          type = types.erasure(type);
+        }
         // The cast to Object selects the `ValueLiteral(TypeMirror, Object)` constructor.
-        return new ValueLiteral(className.getType(), (Object) null);
+        return new ValueLiteral(type, (Object) null);
       }
     }
     return defaultAction(exprTree, unused);
