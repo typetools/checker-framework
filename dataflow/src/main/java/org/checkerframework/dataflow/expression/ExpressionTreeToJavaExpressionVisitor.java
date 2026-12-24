@@ -841,6 +841,24 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
       }
     }
 
+    // Handle interface-qualified super (e.g., I.super), which denotes the current object, as
+    // unqualified super does.  `SuperReference.toString()` prints it this way.  A class-qualified
+    // super, such as Outer.super, might denote an enclosing instance and is not supported.
+    if (name.equals("super")) {
+      ClassName className = typeTreeToClassName(scope);
+      if (className == null || !JavaExpression.isInterfaceType(className.getType())) {
+        throw new JavaExpressionParseExceptionUnchecked(
+            JavaExpressionParseException.construct(
+                exprTree.toString(), "\".super\" is supported only after an interface name"));
+      }
+      if (thisReference == null) {
+        throw new JavaExpressionParseExceptionUnchecked(
+            JavaExpressionParseException.construct(
+                exprTree.toString(), "\"super\" is not allowed here"));
+      }
+      return new SuperReference(className.getType());
+    }
+
     // Check if the expression refers to a fully-qualified non-nested class name.
     PackageSymbol packageSymbol = resolver.findPackage(scope.toString(), pathToCompilationUnit);
     if (packageSymbol != null) {
