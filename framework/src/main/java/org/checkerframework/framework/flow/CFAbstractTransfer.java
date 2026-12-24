@@ -1876,11 +1876,15 @@ public abstract class CFAbstractTransfer<
    * {@code node} is not an assignment, the code in the subexpressions of {@code node}, such as the
    * call to {@code f()} in {@code i + f()} or {@code a[f()]}, except the qualifier of a static
    * field access or static method call, which is evaluated before the field or method reads
-   * anything. The writes that a candidate performs itself, such as those of the call in {@code
-   * x.g()}, precede its value. So the result omits a candidate that is {@code node} or the rhs of
-   * the innermost assignment because of them only if they might write a variable, field, or array
-   * element that an operand of the candidate reads, as when the call in {@code x.g()} writes {@code
-   * x}: a later evaluation of {@code x.g()} reads {@code x} again. For example:
+   * anything, as {@code qualify()} is in {@code qualify().f} and in {@code qualify().holder.item}
+   * for a static field {@code holder}. The writes that a candidate performs itself, such as those
+   * of the call in {@code x.g()}, precede its value, and so do the writes of a call that is the
+   * innermost receiver of a chain of field accesses and array accesses, such as {@code holder()} in
+   * {@code holder().item} and {@code s.array()} in {@code s.array()[0]}. So the result omits a
+   * candidate that is {@code node} or the rhs of the innermost assignment because of them only if
+   * they might write a variable, field, or array element that an operand of the candidate or of the
+   * call reads, or an index of the chain, as when the call in {@code x.g()} writes {@code x}: a
+   * later evaluation of {@code x.g()} reads {@code x} again. For example:
    *
    * <ul>
    *   <li>The result for {@code n = n.next} is just {@code n}, because after the assignment {@code
@@ -1971,7 +1975,8 @@ public abstract class CFAbstractTransfer<
     // The writes that `node` itself performs, if it is not an assignment.
     WrittenLocations ownWrites = new WrittenLocations();
     // The call that is the innermost receiver of `node`, if `node` is a chain of field accesses
-    // such as `holder().item`, and the writes that the call itself performs.
+    // and array accesses such as `holder().item` or `s.array()[0]`, and the writes that the call
+    // itself performs.
     ReceiverCall receiverCall = null;
     WrittenLocations receiverCallWrites = new WrittenLocations();
     List<Node> result = new ArrayList<>(candidates.size());
@@ -1986,21 +1991,26 @@ public abstract class CFAbstractTransfer<
           // which is conservative. A static field access or static method call is an exception:
           // its qualifier, such as `qualify()` in `qualify().f` or `qualify().get()`, is evaluated
           // before the field or method reads anything, and `expr` (`C.f` or `C.get()`) does not
-          // contain it, so its writes do not matter. The arguments of a static method call do.
+          // contain it, so its writes do not matter. The arguments of a static method call do. So
+          // is a chain of field accesses that starts with a static field, as in
+          // `qualify().holder.item` (see `isFieldAccessesOfStaticField`).
           Tree tree = node.getTree();
           if (!(node instanceof AssignmentNode)
               && tree != null
-              && !(expr instanceof FieldAccess fa && fa.isStatic())) {
+              && !isFieldAccessesOfStaticField(expr)) {
             MethodInvocationTree staticCall = staticMethodInvocation(expr, tree);
-            receiverCall = staticCall == null ? receiverCallOfFieldAccesses(expr, tree) : null;
+            receiverCall = staticCall == null ? receiverCallOfAccesses(expr, tree) : null;
             if (staticCall != null) {
               for (ExpressionTree argument : staticCall.getArguments()) {
                 locationsWrittenUntilComparison.scan(argument, null);
               }
             } else if (receiverCall != null) {
-              // The field accesses perform no writes.  The writes of the call itself are checked
-              // separately below.
+              // The field accesses and array accesses perform no writes, but their indices might.
+              // The writes of the call itself are checked separately below.
               receiverCall.tree().accept(locationsWrittenUntilComparison, null);
+              for (ExpressionTree indexTree : receiverCall.indexTrees()) {
+                locationsWrittenUntilComparison.scan(indexTree, null);
+              }
               receiverCallWrites.addOwnWrites(receiverCall.tree());
             } else {
               tree.accept(locationsWrittenUntilComparison, null);
@@ -2020,9 +2030,10 @@ public abstract class CFAbstractTransfer<
         if (ownWrites.operandMayChange(expr)) {
           continue;
         }
-        // Likewise for the writes of the call in `holder().item` (see
-        // `receiverCallOfFieldAccesses`).
-        if (receiverCall != null && receiverCallWrites.operandMayChange(receiverCall.call())) {
+        // Likewise for the writes of the call in `holder().item` or `s.array()[i]` (see
+        // `receiverCallOfAccesses`).
+        if (receiverCall != null
+            && receiverCallWritesMayChangeOperands(receiverCall, receiverCallWrites)) {
           continue;
         }
       }
@@ -2117,45 +2128,66 @@ public abstract class CFAbstractTransfer<
 
   /**
    * A call to a method that is not static and that is the innermost receiver of a chain of accesses
-   * of non-static fields, as {@code holder()} is in {@code holder().inner.item}.
+   * of non-static fields and of array elements, as {@code holder()} is in {@code
+   * holder().inner.item} and {@code s.array()} is in {@code s.array()[i]}.
    *
    * @param call the expression for the method call
    * @param tree the tree for the method call
+   * @param indices the expressions for the indices of the array accesses in the chain
+   * @param indexTrees the trees for the indices of the array accesses in the chain
    */
-  private record ReceiverCall(MethodCall call, MethodInvocationTree tree) {}
+  private record ReceiverCall(
+      MethodCall call,
+      MethodInvocationTree tree,
+      List<JavaExpression> indices,
+      List<ExpressionTree> indexTrees) {}
 
   /**
    * Returns the call that is the innermost receiver of the given expression, if the expression is a
-   * chain of accesses of non-static fields whose innermost receiver is a call to a method that is
-   * not static, as {@code holder().inner.item} is. Otherwise returns null.
+   * chain of accesses of non-static fields and of array elements whose innermost receiver is a call
+   * to a method that is not static, as {@code holder().inner.item} and {@code s.array()[i]} are.
+   * Otherwise returns null.
    *
-   * <p>The writes that such a call itself performs precede the reads of the fields, so the values
-   * that the reads yield, and that a comparison tests, reflect them. A later evaluation of the
-   * chain evaluates the call again, and the store accounts for the writes of that evaluation. So
-   * the writes of the call matter only if they might change its receiver or an argument, which a
-   * later evaluation reads again: as for any refinement of the result of a call, a deterministic
-   * method returns the same value when it is called again on the same receiver and arguments. For
-   * example, a call {@code holder()} that writes only an unrelated counter does not change the
-   * value of {@code holder().item}.
+   * <p>The writes that such a call itself performs precede the reads of the fields and elements, so
+   * the values that the reads yield, and that a comparison tests, reflect them. A later evaluation
+   * of the chain evaluates the call again, and the store accounts for the writes of that
+   * evaluation. So the writes of the call matter only if they might change its receiver or an
+   * argument, or an index of an array access in the chain, which a later evaluation reads again: as
+   * for any refinement of the result of a call, a deterministic method returns the same value when
+   * it is called again on the same receiver and arguments (see {@link
+   * #receiverCallWritesMayChangeOperands}). For example, a call {@code holder()} that writes only an
+   * unrelated counter does not change the value of {@code holder().item}. The field accesses and
+   * array accesses perform no writes, but an index is evaluated after the call and might.
    *
    * @param expr an expression
    * @param tree the tree for {@code expr}
    * @return the call that is the innermost receiver of {@code expr}, or null
    */
-  private static @Nullable ReceiverCall receiverCallOfFieldAccesses(
-      JavaExpression expr, Tree tree) {
-    boolean isFieldAccess = false;
+  private static @Nullable ReceiverCall receiverCallOfAccesses(JavaExpression expr, Tree tree) {
+    boolean isAccess = false;
+    List<JavaExpression> indices = new ArrayList<>();
+    List<ExpressionTree> indexTrees = new ArrayList<>();
     JavaExpression current = expr;
     Tree currentTree = tree;
-    while (current instanceof FieldAccess fa
-        && !fa.isStatic()
-        && currentTree instanceof ExpressionTree currentExpressionTree
-        && TreeUtils.withoutParens(currentExpressionTree) instanceof MemberSelectTree select) {
-      isFieldAccess = true;
-      current = fa.getReceiver();
-      currentTree = select.getExpression();
+    while (currentTree instanceof ExpressionTree currentExpressionTree) {
+      ExpressionTree withoutParens = TreeUtils.withoutParens(currentExpressionTree);
+      if (current instanceof FieldAccess fa
+          && !fa.isStatic()
+          && withoutParens instanceof MemberSelectTree select) {
+        current = fa.getReceiver();
+        currentTree = select.getExpression();
+      } else if (current instanceof ArrayAccess aa
+          && withoutParens instanceof ArrayAccessTree accessTree) {
+        indices.add(aa.getIndex());
+        indexTrees.add(accessTree.getIndex());
+        current = aa.getArray();
+        currentTree = accessTree.getExpression();
+      } else {
+        break;
+      }
+      isAccess = true;
     }
-    if (isFieldAccess
+    if (isAccess
         && current instanceof MethodCall mc
         && !ElementUtils.isStatic(mc.getElement())
         && currentTree instanceof ExpressionTree currentExpressionTree
@@ -2163,9 +2195,54 @@ public abstract class CFAbstractTransfer<
         // `current` might instead be an implicit conversion of `callTree`, such as a call to an
         // unboxing method.
         && mc.getElement().equals(TreeUtils.elementFromUse(callTree))) {
-      return new ReceiverCall(mc, callTree);
+      return new ReceiverCall(mc, callTree, indices, indexTrees);
     }
     return null;
+  }
+
+  /**
+   * Returns true if the given writes, which the call of {@code receiverCall} itself performs, might
+   * change a value that a later evaluation of the chain of accesses reads again (see {@link
+   * #receiverCallOfAccesses}): the receiver or an argument of the call, or an index of an array
+   * access in the chain.
+   *
+   * @param receiverCall the innermost receiver call of a chain of accesses
+   * @param receiverCallWrites the writes that the call of {@code receiverCall} itself performs
+   * @return true if {@code receiverCallWrites} might change the receiver or an argument of the
+   *     call, or an index of an array access in the chain
+   */
+  private boolean receiverCallWritesMayChangeOperands(
+      ReceiverCall receiverCall, WrittenLocations receiverCallWrites) {
+    if (receiverCallWrites.operandMayChange(receiverCall.call())) {
+      return true;
+    }
+    for (JavaExpression index : receiverCall.indices()) {
+      if (receiverCallWrites.valueMayChange(index, false)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if the given expression is a static field access, or a chain of accesses of
+   * non-static fields whose innermost receiver is a static field access, as {@code C.holder.item}
+   * is for a static field {@code holder}. The qualifier of the static field, such as {@code
+   * qualify()} in {@code qualify().holder.item}, is evaluated before any field is read, and the
+   * expression does not contain it. The field accesses themselves perform no writes.
+   *
+   * @param expr an expression
+   * @return true if {@code expr} is a chain of field accesses that starts with a static field
+   */
+  private static boolean isFieldAccessesOfStaticField(JavaExpression expr) {
+    JavaExpression current = expr;
+    while (current instanceof FieldAccess fa) {
+      if (fa.isStatic()) {
+        return true;
+      }
+      current = fa.getReceiver();
+    }
+    return false;
   }
 
   /**
@@ -2257,20 +2334,37 @@ public abstract class CFAbstractTransfer<
     // `written` before the targets are checked.
     WrittenLocations rhsOwnWrites = new WrittenLocations();
     JavaExpression rhsExpr = JavaExpression.fromNode(rhs);
-    boolean rhsIsStaticFieldAccess = rhsExpr instanceof FieldAccess fa && fa.isStatic();
+    boolean rhsIsStaticFieldAccess = isFieldAccessesOfStaticField(rhsExpr);
     MethodInvocationTree rhsStaticCall =
         rhsTree == null ? null : staticMethodInvocation(rhsExpr, rhsTree);
+    // The call that is the innermost receiver of `rhs`, if `rhs` is a chain of field accesses and
+    // array accesses such as `holder().item` (see `receiverCallOfAccesses()`), and the writes that
+    // the call itself performs.  As in `computeNodesWithValueOf()`, they precede the reads of the
+    // fields and elements, so they matter for `rhs` only if they change an operand of the call or
+    // an index.
+    ReceiverCall rhsReceiverCall =
+        rhsTree == null || rhsStaticCall != null || rhsIsStaticFieldAccess
+            ? null
+            : receiverCallOfAccesses(rhsExpr, rhsTree);
+    WrittenLocations rhsReceiverCallWrites = new WrittenLocations();
     if (rhsTree != null) {
       // Adds the writes of the subexpressions of `rhsTree`, but not its own writes.  If `rhs` is a
       // static field access or static method call, then the writes of its qualifier, such as
       // `qualify()` in `y = qualify().f` or `y = (arg = replacement).get(arg)`, do not matter for
       // `rhs`:  as in `computeNodesWithValueOf()`, the qualifier is evaluated before the arguments
-      // and before the field or method reads anything.  They do matter for the targets, so they
-      // are added to `written` below.
+      // and before the field or method reads anything.  Nor do the writes of the call in `y =
+      // holder().item`, except as `rhsReceiverCallWrites` checks.  They do matter for the targets,
+      // so they are added to `written` below.
       if (rhsStaticCall != null) {
         for (ExpressionTree argument : rhsStaticCall.getArguments()) {
           written.scan(argument, null);
         }
+      } else if (rhsReceiverCall != null) {
+        rhsReceiverCall.tree().accept(written, null);
+        for (ExpressionTree indexTree : rhsReceiverCall.indexTrees()) {
+          written.scan(indexTree, null);
+        }
+        rhsReceiverCallWrites.addOwnWrites(rhsReceiverCall.tree());
       } else if (!rhsIsStaticFieldAccess) {
         rhsTree.accept(written, null);
       }
@@ -2294,12 +2388,16 @@ public abstract class CFAbstractTransfer<
     // whose expression is that of its operand (`i`) but whose value differs from the operand's.
     if (!conversionMayChangeValue(rhs)
         && !mayBeChanged(rhs, written)
-        && !operandMayBeChanged(rhs, rhsOwnWrites)) {
+        && !operandMayBeChanged(rhs, rhsOwnWrites)
+        && !(rhsReceiverCall != null
+            && receiverCallWritesMayChangeOperands(rhsReceiverCall, rhsReceiverCallWrites))) {
       sides[chain.size()] = rhs;
       resultSize++;
     }
     if (rhsTree != null) {
-      if (rhsIsStaticFieldAccess || rhsStaticCall != null) {
+      // The writes of the qualifier of a static field or static method, and of the receiver call
+      // of a chain of accesses, follow the evaluation of the receivers and indices of the targets.
+      if (rhsIsStaticFieldAccess || rhsStaticCall != null || rhsReceiverCall != null) {
         written.scan(rhsTree, null);
       } else {
         written.addOwnWrites(rhsTree);
