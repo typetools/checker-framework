@@ -34,13 +34,15 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 New method `BaseTypeVisitor.reportPurityErrors(PurityResult, EnumSet, Map)`
 reports purity errors.  For a lambda body, its `Map` argument holds the purity
 requirements collected for the lambda:  each method through which a call can
-run the lambda, and each callee that the lambda is passed to, with the purity
-kinds that it requires.  Some entries might require no purity, such as an
-unannotated `Function.apply` with an empty set, or only purity that the lambda
-body has.  By default, each error names only the methods that require a purity
-kind that the reported operation violates; an override must filter the map in
-the same way.  For a method body, the map is empty, and the errors name no
-requiring method.  The
+run the lambda, with the purity kinds that it requires, and each callee that the
+lambda is passed to, with the purity kinds that it requires beyond those that
+the parameter's functional interface method requires.  A callee that requires
+no additional purity kind is omitted.  Some entries might require no purity,
+such as an unannotated `Function.apply` with an empty set, or only purity that
+the lambda body has.  By default, each error names only the methods that require
+a purity kind that the reported operation violates; an override must filter the
+map in the same way.  For a method body, the map is empty, and the errors name
+no requiring method.  The
 existing two-argument `reportPurityErrors`, which reports the purity errors of
 both method bodies and lambda bodies, calls it.  A visitor that customizes
 purity diagnostics can override either method; overriding the new one gives

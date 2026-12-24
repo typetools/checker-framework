@@ -302,7 +302,7 @@ public class OverrideChecker {
       // purity check.  The method reference might implement methods of other types as well, such
       // as other bounds of an intersection type.
       if (isMethodReference) {
-        checkMethodReferencePurity();
+        return checkMethodReferencePurity();
       }
       return true;
     }
@@ -312,7 +312,7 @@ public class OverrideChecker {
     result &= checkParameters();
     if (isMethodReference) {
       result &= checkMemberReferenceReceivers();
-      checkMethodReferencePurity();
+      result &= checkMethodReferencePurity();
     } else {
       result &= checkReceiverOverride();
     }
@@ -343,13 +343,15 @@ public class OverrideChecker {
    * <p>Under {@code -Ainfer}, reports no error. Instead, {@link
    * BaseTypeVisitor#inferMethodReferencePurity} uses the method reference to infer the purity of
    * the same methods.
+   *
+   * @return true if this reported no error
    */
-  private void checkMethodReferencePurity() {
+  private boolean checkMethodReferencePurity() {
     // Do not report errors while inferring.  The purity annotations on the functional interface
     // method may have been written by inference, which has not yet taken this method reference
     // into account.  The annotations are checked when the inference output is type-checked.
     if (!visitor.checkPurityAnnotations || visitor.infer) {
-      return;
+      return true;
     }
     // Apply the command-line assumptions to the referenced method, so that a method reference is
     // treated like a lambda whose body calls the referenced method.  Like such a call, a
@@ -423,7 +425,8 @@ public class OverrideChecker {
               PurityUtils.getPurityKinds(visitor.atypeFactory, declaration)),
           UNQUALIFIED_TYPE_FORMATTER.format(declarationType));
     }
-    checkMethodReferenceFunctionalParameters(declarations);
+    boolean functionalParametersOk = checkMethodReferenceFunctionalParameters(declarations);
+    return toReport.isEmpty() && functionalParametersOk;
   }
 
   /**
@@ -441,14 +444,16 @@ public class OverrideChecker {
    *
    * @param declarations the methods through which a call can run the referenced method, as computed
    *     by {@link BaseTypeVisitor#callableDeclarationsThatRun}
+   * @return true if this reported no error
    */
-  private void checkMethodReferenceFunctionalParameters(List<CallableDeclaration> declarations) {
+  private boolean checkMethodReferenceFunctionalParameters(List<CallableDeclaration> declarations) {
     ExecutableElement referenced = overrider.getElement();
     ProcessingEnvironment env = visitor.atypeFactory.getProcessingEnv();
     if (PurityChecker.functionalParameterKinds(visitor.atypeFactory, referenced, env).isEmpty()) {
       // The referenced method assumes nothing of its functional-interface arguments.
-      return;
+      return true;
     }
+    boolean result = true;
     int offset = methodRefParameterOffset();
     MemberReferenceTree memberTree = (MemberReferenceTree) overriderTree;
     // A `super` method reference runs the referenced method itself, not an override of it.
@@ -513,6 +518,7 @@ public class OverrideChecker {
               receiverType,
               exactReceiverClass,
               isSuperReference)) {
+            result = false;
             visitor.checker.reportErrorOnce(
                 overriderTree,
                 "purity.methodref.functional.parameter",
@@ -526,6 +532,7 @@ public class OverrideChecker {
         }
       }
     }
+    return result;
   }
 
   /**

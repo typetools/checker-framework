@@ -51,7 +51,6 @@ import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -5774,14 +5773,16 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * the same generic class has, for each wildcard type argument without a {@code super} bound, the
    * greatest lower bound of the two {@code extends} bounds; for each wildcard type argument with a
    * {@code super} bound, the least upper bound of the two {@code super} bounds, as computed by
-   * {@link #lambdaParameterPartsLUB}; and for each type argument that the type hierarchy treats as
-   * {@link org.checkerframework.framework.qual.Covariant}, the greatest lower bound of the two type
+   * {@link #lambdaParameterPartsLUB}, and the greatest lower bound of the two wildcards' upper
+   * qualifiers; and for each type argument that the type hierarchy treats as {@link
+   * org.checkerframework.framework.qual.Covariant}, the greatest lower bound of the two type
    * arguments. For example, the greatest lower bound of {@code View<? extends @Nullable String>}
    * and {@code View<? extends String>} is {@code View<? extends String>} in either order, and so is
    * the greatest lower bound of {@code View<?>} and {@code View<? extends String>} if the bound of
    * the type parameter of {@code View} is {@code @Nullable Object}. In either order, the greatest
    * lower bound of {@code View<? super String>} and {@code View<? super @Nullable String>} is
-   * {@code View<? super @Nullable String>}.
+   * {@code View<? super @Nullable String>}, and that of {@code View<@Nullable ? super String>} and
+   * {@code View<@NonNull ? super String>} is {@code View<@NonNull ? super String>}.
    *
    * @param type1 a part of a lambda parameter type
    * @param type2 a part of a lambda parameter type
@@ -5866,6 +5867,27 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
                 superLub.getUnderlyingType(), glbArg.getSuperBound().getUnderlyingType())) {
               glbArg.setSuperBound(superLub);
             }
+            // Likewise, the upper qualifiers of the greatest lower bound, which are those of the
+            // extends bound, are the greatest lower bound of the two wildcards' upper qualifiers.
+            // Otherwise, for `View<@Nullable ? super X>` and `View<@NonNull ? super X>`, the
+            // result would depend on their order.
+            AnnotatedTypeMirror extends1 = arg1.getExtendsBound();
+            AnnotatedTypeMirror extends2 = arg2.getExtendsBound();
+            // The extends bound of glbArg might be shared with an operand; do not side-effect it.
+            AnnotatedTypeMirror glbExtends = glbArg.getExtendsBound().deepCopy();
+            for (AnnotationMirror top : qualHierarchy.getTopAnnotations()) {
+              AnnotationMirror anno1 = extends1.getPrimaryAnnotationInHierarchy(top);
+              AnnotationMirror anno2 = extends2.getPrimaryAnnotationInHierarchy(top);
+              if (anno1 != null && anno2 != null) {
+                AnnotationMirror upperGlb =
+                    qualHierarchy.greatestLowerBoundShallow(
+                        anno1, extends1.getUnderlyingType(), anno2, extends2.getUnderlyingType());
+                if (upperGlb != null) {
+                  glbExtends.replaceAnnotation(upperGlb);
+                }
+              }
+            }
+            glbArg.setExtendsBound(glbExtends);
           } else if (covariantIndexes.contains(i)
               && glbArgs.get(i).getKind() != TypeKind.WILDCARD
               && args1.get(i).getKind() != TypeKind.WILDCARD
@@ -5923,7 +5945,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * extends} bound of a wildcard type argument, and each other type argument as the least upper
    * bound of the corresponding parts of its operands. So this method refines those parts of {@code
    * lub} in place, together with the corresponding parts of {@code type1} and {@code type2}, rather
-   * than computing their least upper bound again.
+   * than computing their least upper bound again. If the Java type of an operand is a proper
+   * subtype of that of {@code lub}, as {@code Child<X>} is of {@code CovView<X>}, then this method
+   * uses the operand's supertype whose erasure is that of {@code lub}.
    *
    * @param lub the least upper bound of {@code type1} and {@code type2}, as computed by {@link
    *     AnnotatedTypes#leastUpperBound}; side-effected by this method
@@ -5940,19 +5964,18 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           arrayType1.getComponentType(),
           arrayType2.getComponentType());
     } else if (lub instanceof AnnotatedDeclaredType lubDeclared
-        && type1 instanceof AnnotatedDeclaredType declared1
-        && type2 instanceof AnnotatedDeclaredType declared2
+        && type1 instanceof AnnotatedDeclaredType
+        && type2 instanceof AnnotatedDeclaredType
         // The type arguments of a raw type are wildcards whose extends bound is the bound of the
         // type parameter.  That bound might be the raw type itself, as in `class C<E extends C>`,
         // so combining such type arguments would not terminate.
-        && !declared1.isUnderlyingTypeRaw()
-        && !declared2.isUnderlyingTypeRaw()
         && !lubDeclared.isUnderlyingTypeRaw()
-        && types.isSameType(
-            types.erasure(declared1.getUnderlyingType()),
-            types.erasure(declared2.getUnderlyingType()))
-        && types.isSameType(
-            types.erasure(lub.getUnderlyingType()), types.erasure(declared1.getUnderlyingType()))) {
+        // An operand whose Java type is a proper subtype of the least upper bound's, such as
+        // `Child<X>` for `CovView<X>`, is viewed as the corresponding supertype, `CovView<X>`.
+        && projectToErasureOf(type1, lubDeclared) instanceof AnnotatedDeclaredType declared1
+        && projectToErasureOf(type2, lubDeclared) instanceof AnnotatedDeclaredType declared2
+        && !declared1.isUnderlyingTypeRaw()
+        && !declared2.isUnderlyingTypeRaw()) {
       List<AnnotatedTypeMirror> args1 = declared1.getTypeArguments();
       List<AnnotatedTypeMirror> args2 = declared2.getTypeArguments();
       List<AnnotatedTypeMirror> lubArgs = lubDeclared.getTypeArguments();
@@ -5989,6 +6012,37 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         }
       }
     }
+  }
+
+  /**
+   * Returns {@code type} viewed as its supertype whose erasure is the erasure of {@code target},
+   * for {@link #refineLambdaParameterPartsLUB}. For example, if {@code type} is {@code Child<X>},
+   * which extends {@code CovView<X>}, and {@code target} is a {@code CovView}, then the result is
+   * {@code CovView<X>}, with the qualifiers of {@code type}.
+   *
+   * @param type a declared type whose erasure is a subtype of the erasure of {@code target}; not
+   *     side-effected
+   * @param target a declared type; not side-effected
+   * @return {@code type} if it has the same erasure as {@code target}, otherwise the supertype of
+   *     {@code type} whose erasure is that of {@code target}, or null if there is none
+   */
+  private @Nullable AnnotatedTypeMirror projectToErasureOf(
+      AnnotatedTypeMirror type, AnnotatedDeclaredType target) {
+    TypeMirror targetErasure = types.erasure(target.getUnderlyingType());
+    if (types.isSameType(types.erasure(type.getUnderlyingType()), targetErasure)) {
+      return type;
+    }
+    if (type.getKind() != TypeKind.DECLARED
+        || ((AnnotatedDeclaredType) type).isUnderlyingTypeRaw()
+        || !types.isSubtype(types.erasure(type.getUnderlyingType()), targetErasure)) {
+      return null;
+    }
+    AnnotatedTypeMirror result = AnnotatedTypes.asSuper(this, type, target);
+    if (result.getKind() != TypeKind.DECLARED
+        || !types.isSameType(types.erasure(result.getUnderlyingType()), targetErasure)) {
+      return null;
+    }
+    return result;
   }
 
   /**
@@ -6682,25 +6736,57 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // check happens only once every ground type argument is known.  Replacing a ground type
     // argument that violates its bound changes the substitution for the other bounds, so check them
     // all again until none changes.
-    boolean changed;
-    do {
-      changed = false;
-      for (Iterator<Integer> iter = lambdaParamTypeIndexes.iterator(); iter.hasNext(); ) {
-        int i = iter.next();
+    //
+    // A candidate can violate its bound only because of another candidate that is itself replaced.
+    // So that the result does not depend on the order of the type parameters, a failing candidate
+    // is replaced only if it still fails when every other failing candidate has been replaced.  If
+    // every failing candidate would pass in that case, then they violate their bounds only
+    // together, and all of them are replaced.  Each iteration replaces at least one candidate, so
+    // the loop terminates.
+    while (true) {
+      List<Integer> failing = new ArrayList<>();
+      for (int i : lambdaParamTypeIndexes) {
         TypeVariable typeVariable = (TypeVariable) declaredType.getTypeArguments().get(i);
         AnnotatedTypeMirror arg = typeVarToTypeArg.get(typeVariable);
         assert arg != null : "@AssumeAssertion(nullness): the loop above grounds every type arg";
         if (!isWithinDeclaredBound(
             arg, typeVariable, declaredType, functionalType, typeVarToTypeArg)) {
-          typeVarToTypeArg.put(
-              typeVariable,
-              groundSuperWildcardFromJavac(
-                  i, functionalType, groundTargetJavaType, declaredType, typeVarToTypeArg));
-          iter.remove();
-          changed = true;
+          failing.add(i);
         }
       }
-    } while (changed);
+      if (failing.isEmpty()) {
+        break;
+      }
+      // The ground type arguments if every failing candidate is replaced by its fallback.
+      Map<TypeVariable, AnnotatedTypeMirror> trial = new HashMap<>(typeVarToTypeArg);
+      Map<Integer, AnnotatedTypeMirror> fallbacks = new HashMap<>(failing.size());
+      for (int i : failing) {
+        AnnotatedTypeMirror fallback =
+            groundSuperWildcardFromJavac(
+                i, functionalType, groundTargetJavaType, declaredType, typeVarToTypeArg);
+        fallbacks.put(i, fallback);
+        trial.put((TypeVariable) declaredType.getTypeArguments().get(i), fallback);
+      }
+      List<Integer> toReplace = new ArrayList<>(failing.size());
+      for (int i : failing) {
+        TypeVariable typeVariable = (TypeVariable) declaredType.getTypeArguments().get(i);
+        AnnotatedTypeMirror arg = typeVarToTypeArg.get(typeVariable);
+        assert arg != null : "@AssumeAssertion(nullness): the loop above grounds every type arg";
+        // `isWithinDeclaredBound` uses `arg` for `typeVariable` itself, and `trial` for the others.
+        if (!isWithinDeclaredBound(arg, typeVariable, declaredType, functionalType, trial)) {
+          toReplace.add(i);
+        }
+      }
+      if (toReplace.isEmpty()) {
+        toReplace = failing;
+      }
+      for (int i : toReplace) {
+        AnnotatedTypeMirror fallback = fallbacks.get(i);
+        assert fallback != null : "@AssumeAssertion(nullness): computed for every failing index";
+        typeVarToTypeArg.put((TypeVariable) declaredType.getTypeArguments().get(i), fallback);
+        lambdaParamTypeIndexes.remove(Integer.valueOf(i));
+      }
+    }
 
     // The ground functional type must be created using type variable substitution or else the
     // underlying type will not match the annotated type.
@@ -6811,14 +6897,18 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * and {@code source} is {@code Map<@Nullable String, String>}, then the result is {@code Map<?
    * extends @Nullable String, ? extends String>}. The {@code extends} bound of a wildcard of {@code
    * shape} gets the qualifiers of the corresponding type argument of {@code source}, and so does
-   * its {@code super} bound if it is the same Java type. If the corresponding type argument of
-   * {@code source} is itself a different {@code extends} wildcard, then the {@code extends} bound
-   * of the wildcard of {@code shape} is adapted to that of {@code source}; if it is a {@code super}
-   * wildcard whose {@code super} bound is the same Java type as that of the wildcard of {@code
-   * shape}, then the wildcard of {@code shape} gets the {@code super} bound of {@code source},
-   * qualifiers included. If {@code source} is an array type and {@code shape} is a declared type,
-   * such as {@code Serializable}, then {@code shape} gets the primary qualifiers of {@code source}.
-   * Other positions keep the qualifiers of {@code shape}, if any.
+   * its {@code super} bound: all of them if it is the same Java type, and otherwise the primary
+   * qualifiers, as in {@code ? super @Nullable String} for the type argument {@code @Nullable
+   * Object}. If the corresponding type argument of {@code source} is itself a different {@code
+   * extends} wildcard, then the {@code extends} bound of the wildcard of {@code shape} is adapted
+   * to that of {@code source}; if it is a different {@code super} wildcard, then the wildcard of
+   * {@code shape} gets the primary qualifiers of the {@code super} bound of {@code source}, or that
+   * whole {@code super} bound if it is the same Java type, and the upper qualifiers of {@code
+   * source}. If {@code source} is an array type and {@code shape} is a declared type, such as
+   * {@code Serializable}, then {@code shape} gets the primary qualifiers of {@code source}. If
+   * {@code source} is a type variable and {@code shape} is a declared type, then {@code shape} is
+   * adapted to the upper bound of {@code source}. Other positions keep the qualifiers of {@code
+   * shape}, if any.
    *
    * @param shape an annotated type whose Java type is a supertype of that of {@code source}; is
    *     side-effected
@@ -6844,6 +6934,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       // `Serializable` keeps the reference, so it keeps the reference's qualifiers.
       shape.replaceAnnotations(source.getPrimaryAnnotations());
       return shape;
+    }
+    if (shape.getKind() == TypeKind.DECLARED && source.getKind() == TypeKind.TYPEVAR) {
+      // A declared supertype of a type variable is a supertype of its upper bound, which has the
+      // effective qualifiers of the type variable.  The caller checks the result against the type
+      // variable itself.
+      return adaptQualifiersToShape(shape, ((AnnotatedTypeVariable) source).getUpperBound());
     }
     if (shape.getKind() != TypeKind.DECLARED || source.getKind() != TypeKind.DECLARED) {
       return shape;
@@ -6879,6 +6975,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         } else if (types.isSameType(
             shapeWildcard.getSuperBound().getUnderlyingType(), sourceArg.getUnderlyingType())) {
           shapeWildcard.setSuperBound(sourceArg.deepCopy());
+        } else {
+          // `? super X` contains sourceArg if X is a subtype of sourceArg.  The Java type X is a
+          // subtype of the Java type of sourceArg, so give X the primary qualifiers of sourceArg.
+          shapeWildcard.setSuperBound(
+              withPrimaryQualifiersOf(shapeWildcard.getSuperBound(), sourceArg));
         }
       } else if (shapeArg instanceof AnnotatedWildcardType shapeWildcard
           && sourceArg instanceof AnnotatedWildcardType sourceWildcard
@@ -6890,12 +6991,20 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
               adaptQualifiersToShape(
                   shapeWildcard.getExtendsBound(), sourceWildcard.getExtendsBound()));
         } else if (shapeWildcard.getUnderlyingType().getSuperBound() != null
-            && sourceWildcard.getUnderlyingType().getSuperBound() != null
-            && types.isSameType(
-                shapeWildcard.getSuperBound().getUnderlyingType(),
-                sourceWildcard.getSuperBound().getUnderlyingType())) {
-          // `? super X` contains `? super Y` if Y is X with the same qualifiers.
-          shapeWildcard.setSuperBound(sourceWildcard.getSuperBound().deepCopy());
+            && sourceWildcard.getUnderlyingType().getSuperBound() != null) {
+          // `? super X` contains `? super Y` if X is a subtype of Y and the upper bound of `? super
+          // Y` is a subtype of that of `? super X`.  The wildcards differ, so the Java type X is a
+          // proper subtype of the Java type Y; give X the primary qualifiers of Y.
+          AnnotatedTypeMirror sourceSuper = sourceWildcard.getSuperBound();
+          shapeWildcard.setSuperBound(
+              types.isSameType(
+                      shapeWildcard.getSuperBound().getUnderlyingType(),
+                      sourceSuper.getUnderlyingType())
+                  ? sourceSuper.deepCopy()
+                  : withPrimaryQualifiersOf(shapeWildcard.getSuperBound(), sourceSuper));
+          shapeWildcard.setExtendsBound(
+              withPrimaryQualifiersOf(
+                  shapeWildcard.getExtendsBound(), sourceWildcard.getExtendsBound()));
         }
       } else {
         shapeArgs.set(i, adaptQualifiersToShape(shapeArg, sourceArg));
@@ -6903,6 +7012,23 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     }
     shapeDeclared.setTypeArguments(shapeArgs);
     return shape;
+  }
+
+  /**
+   * Returns a copy of {@code type} with the primary qualifiers of {@code source}, for {@link
+   * #adaptQualifiersToShape}. If {@code source} has no primary qualifier in some hierarchy, as an
+   * unannotated type variable does not, then the result keeps the primary qualifier of {@code type}
+   * in that hierarchy.
+   *
+   * @param type an annotated type; not side-effected
+   * @param source an annotated type; not side-effected
+   * @return a copy of {@code type} with the primary qualifiers of {@code source}
+   */
+  private AnnotatedTypeMirror withPrimaryQualifiersOf(
+      AnnotatedTypeMirror type, AnnotatedTypeMirror source) {
+    AnnotatedTypeMirror result = type.deepCopy();
+    result.replaceAnnotations(source.getPrimaryAnnotations());
+    return result;
   }
 
   /**
