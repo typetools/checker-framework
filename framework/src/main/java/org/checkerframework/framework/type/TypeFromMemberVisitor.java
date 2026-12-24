@@ -215,9 +215,8 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * declared type without type arguments, a wildcard whose lower bound with the copied qualifiers
    * is not a subtype of the corresponding declared type in {@code projected} (because a supertype
    * of the lower bound has other type arguments), a captured type variable, or any other part that
-   * differs
-   * from the corresponding part of {@code projected} and is not a declared type, an array type, or
-   * a wildcard.
+   * differs from the corresponding part of {@code projected} and is not a declared type, an array
+   * type, or a wildcard.
    *
    * @param projected a type whose qualifiers to copy
    * @param javacType the type into which to copy the qualifiers; side-effected by this method

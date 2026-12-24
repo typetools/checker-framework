@@ -538,8 +538,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Indicates whether to skip the subtype check of the receiver of an accessor that the record
-   * pattern {@code recordPattern} invokes implicitly. This is the analogue, for a record pattern, of
-   * {@link #skipReceiverSubtypeCheck}, which a checker can override to grant a receiver that the
+   * pattern {@code recordPattern} invokes implicitly. This is the analogue, for a record pattern,
+   * of {@link #skipReceiverSubtypeCheck}, which a checker can override to grant a receiver that the
    * type hierarchy alone does not, such as a receiver whose guarding lock is held. A record pattern
    * has no receiver expression; an overriding method can use the expression that a top-level record
    * pattern is matched against.
@@ -549,8 +549,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * <p>This implementation returns false.
    *
    * @param recordPattern a {@code DeconstructionPatternTree} whose type was inferred
-   * @param patternType the inferred type of {@code recordPattern}, which is the type of the receiver
-   *     of each implicit accessor call
+   * @param patternType the inferred type of {@code recordPattern}, which is the type of the
+   *     receiver of each implicit accessor call
    * @param accessorReceiver the receiver type of the accessor's declaration, as a member of {@code
    *     patternType}
    * @return true if the receiver subtype check should be skipped
