@@ -30,6 +30,11 @@ public class ReceiverRefinementSideEffectsOnly {
     }
 
     @SideEffectsOnly("this.count")
+    int bumpAndGet() {
+      return ++count;
+    }
+
+    @SideEffectsOnly("this.count")
     void bumpIf(boolean b) {
       if (b) {
         count++;
@@ -204,6 +209,30 @@ public class ReceiverRefinementSideEffectsOnly {
       // :: error: (dereference.of.nullable)
       a[i].toString();
     }
+  }
+
+  // bump() writes the scalar field `a[i].count`, not the element `a[i]`, so it cannot make its
+  // receiver null.
+  void sideEffectsOnlyScalarFieldOfArrayElement(@Nullable Counter[] a, int i) {
+    // :: error: (dereference.of.nullable)
+    a[i].bump();
+    a[i].toString();
+  }
+
+  void sideEffectsOnlyScalarFieldOfArrayElementInHandler(@Nullable Counter[] a, int i) {
+    try {
+      // :: error: (dereference.of.nullable)
+      a[i].bumpOrThrow();
+    } catch (IOException e) {
+      a[i].toString();
+    }
+  }
+
+  // The argument writes `a[i].count`, which is not the element `a[0]`, even if `i` is 0.
+  void sideEffectsOnlyArgumentScalarFieldOfArrayElement(@Nullable Counter[] a, int i) {
+    // :: error: (dereference.of.nullable) :: error: (dereference.of.nullable)
+    a[0].sefAccept(a[i].bumpAndGet());
+    a[0].toString();
   }
 
   @Nullable Counter f;

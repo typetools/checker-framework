@@ -872,6 +872,13 @@ public class NullnessTransfer
    * seOnlyExpr} whose type is primitive overlaps only an array access in {@code expr} of the same
    * primitive type: an {@code int[]} is never the same array as an array of another type.
    *
+   * <p>Only the location that is written matters, not the array accesses that locate it. If {@code
+   * seOnlyExpr} is a field access, such as {@code a[i].count}, then modifying it writes a field,
+   * not the element {@code a[i]}, so it cannot change {@code a[i]} or {@code a[0]}. The store
+   * handles an access of the same field through a receiver that might be the same object, such as
+   * {@code a[0].count}, and {@link #mayWriteThroughAliasedBase} handles a write through the
+   * field's value.
+   *
    * @param expr an expression
    * @param seOnlyExpr an expression that a method might modify
    * @return true if an array access in {@code expr} might denote the same element as an array
@@ -882,8 +889,17 @@ public class NullnessTransfer
     if (exprAccesses.isEmpty()) {
       return false;
     }
+    // The array elements that modifying seOnlyExpr writes.
+    List<ArrayAccess> writtenAccesses;
+    if (seOnlyExpr instanceof ArrayAccess seOnlyArrayAccess) {
+      writtenAccesses = List.of(seOnlyArrayAccess);
+    } else if (seOnlyExpr instanceof FieldAccess) {
+      writtenAccesses = List.of();
+    } else {
+      writtenAccesses = arrayAccesses(seOnlyExpr);
+    }
     javax.lang.model.util.Types types = analysis.getTypes();
-    for (ArrayAccess seOnlyAccess : arrayAccesses(seOnlyExpr)) {
+    for (ArrayAccess seOnlyAccess : writtenAccesses) {
       Long seOnlyIndex = constantIndex(seOnlyAccess);
       TypeMirror seOnlyElementType = seOnlyAccess.getType();
       for (ArrayAccess exprAccess : exprAccesses) {
