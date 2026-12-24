@@ -2107,7 +2107,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * that a record pattern is matched against. Such an expression is a use of a variable for which
    * {@link #dependsOnRecordPatternMatchedType} is true, as {@code x} is within {@code if (o
    * instanceof Box(var x)) { x.f(); }}, or a field access, method invocation, or array access whose
-   * receiver is such an expression, as {@code x.f()} is. The dataflow analysis refines only the
+   * receiver is such an expression, as {@code x.f()} is, or a method invocation with an argument
+   * that is such an expression, as {@code id(x)} is. The dataflow analysis refines only the
    * primary qualifiers of a binding variable, so the type arguments of a use of the variable come
    * from the type that this class computes.
    *
@@ -2130,6 +2131,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       } else if (t instanceof MemberSelectTree memberSelectTree) {
         t = TreeUtils.withoutParens(memberSelectTree.getExpression());
       } else if (t instanceof MethodInvocationTree methodInvocationTree) {
+        // Type argument inference can make the type of the invocation depend on the type of an
+        // argument, as for `id(x)` where `static <T> T id(T t)`.
+        for (ExpressionTree arg : methodInvocationTree.getArguments()) {
+          if (expressionDependsOnRecordPatternMatchedType(arg)) {
+            return true;
+          }
+        }
         t = TreeUtils.withoutParens(methodInvocationTree.getMethodSelect());
       } else if (t instanceof ArrayAccessTree arrayAccessTree) {
         t = TreeUtils.withoutParens(arrayAccessTree.getExpression());
