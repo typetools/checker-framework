@@ -1461,9 +1461,9 @@ public class ToIndexFileConverterTest {
 
   /**
    * An import on demand of a type that the stub file does not declare does not import from an
-   * unrelated stub type whose binary name is the guessed binary name of the imported type. Here, the
-   * top-level type {@code p.Outer$Base} is not the member type {@code p.Outer.Base}, which neither
-   * the stub file nor the classpath declares.
+   * unrelated stub type whose binary name is the guessed binary name of the imported type. Here,
+   * the top-level type {@code p.Outer$Base} is not the member type {@code p.Outer.Base}, which
+   * neither the stub file nor the classpath declares.
    */
   @Test
   public void testOnDemandImportOfUndeclaredMemberTypeAndDollarTopLevelType() throws Exception {
@@ -2097,11 +2097,12 @@ public class ToIndexFileConverterTest {
   /**
    * A superclass that is on the classpath but cannot be loaded, because its own superclass is
    * missing, is not absent, so a search for an inherited member type does not skip it. The stub
-   * class {@code C} extends the classpath class {@code Bad}, whose superclass {@code Missing} is not
-   * on the classpath, and implements the stub interface {@code I}, which declares {@code Target}.
-   * The converter cannot tell whether {@code Bad} declares or inherits a {@code Target} too, so it
-   * must not resolve {@code Target} to {@code I.Target}. As a control, when the superclass is the
-   * loadable class {@code Good}, the converter does resolve {@code Target} to {@code I.Target}.
+   * class {@code C} extends the classpath class {@code Bad}, whose superclass {@code Missing} is
+   * not on the classpath, and implements the stub interface {@code I}, which declares {@code
+   * Target}. The converter cannot tell whether {@code Bad} declares or inherits a {@code Target}
+   * too, so it must not resolve {@code Target} to {@code I.Target}. As a control, when the
+   * superclass is the loadable class {@code Good}, the converter does resolve {@code Target} to
+   * {@code I.Target}.
    */
   @Test
   public void testInheritedMemberTypeSearchStopsAtSuperclassWithMissingSuperclass()
