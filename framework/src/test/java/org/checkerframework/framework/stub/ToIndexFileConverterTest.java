@@ -2867,6 +2867,81 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A stub declaration of a type whose class on the classpath is its own superclass does not make a
+   * search for an inherited member type skip the type: the class file might declare a member type
+   * that the stub file omits. The classpath class {@code Bad} extends {@code Y}, which extends
+   * {@code Bad}. The stub class {@code Outer.C} extends the stub class {@code Bad}, so the converter
+   * must not resolve {@code Target}, written in the body of {@code C}, to {@code Outer.Target}.
+   */
+  @Test
+  public void testInheritedMemberTypeSearchStopsAtCircularStubSuperclass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.circularstubsuperclass";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(packageDir, pkg, "class Bad extends Y {} class Y {}", "Bad");
+      writeClassFiles(packageDir, pkg, "class Bad {} class Y extends Bad {}", "Y");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class Bad {}",
+              "class Outer {",
+              "  class Target {}",
+              "  class C extends Bad {",
+              "    void m(Target x) {}",
+              "  }",
+              "}");
+      assertNoMethod(jaif, "Outer$C", "m(L" + pkg.replace('.', '/') + "/Outer$Target;)V");
+      // The converter emits `Outer.C.m`, with the unresolved name.
+      assertMethod(jaif, "Outer$C", "m(LTarget;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A fully qualified supertype name denotes the classpath class whose owner chain it spells, not a
+   * stub type that merely has the same binary name. The fully qualified name {@code A.B.N} denotes
+   * the classpath member type {@code N} of the member type {@code B} of {@code A}, which inherits
+   * {@code X} from the classpath interface {@code I}. The stub file declares a top-level class
+   * {@code A$B} whose member type {@code N}, which has the same binary name, declares its own
+   * {@code X}. The converter resolves {@code X}, written in the body of the stub class {@code C}
+   * that extends {@code A.B.N}, to {@code I.X}.
+   */
+  @Test
+  public void testFullyQualifiedSupertypeIsNotStubTypeWithSameBinaryName() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.qualifiedsupertypeownerchain";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class A { static class B { static class N implements I {} } }"
+              + " interface I { class X {} }",
+          "A",
+          "A$B",
+          "A$B$N",
+          "I",
+          "I$X");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class C extends " + pkg + ".A.B.N {",
+              "  void m(X x) {}",
+              "}",
+              "class A$B {",
+              "  static class N {",
+              "    class X {}",
+              "  }",
+              "}");
+      String pkgPath = pkg.replace('.', '/');
+      assertMethod(jaif, "C", "m(L" + pkgPath + "/I$X;)V");
+      assertNoMethod(jaif, "C", "m(L" + pkgPath + "/A$B$N$X;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A stub type that merely has the binary name of a classpath member type that a supertype name
    * denotes does not replace that member type. The classpath class {@code Base} declares {@code
    * Deep}, which inherits {@code X} from {@code I}. The stub file declares an unrelated top-level

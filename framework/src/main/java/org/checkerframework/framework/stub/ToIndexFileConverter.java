@@ -258,8 +258,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * The type declarations of the stub file for which {@link #classpathClass} found a class file
    * with the same binary name that cannot be read, such as because its version is too new for this
-   * JVM. Such a type declaration has no usable classpath counterpart, but the class file might
-   * declare member types that the stub file omits, so its member types cannot be determined.
+   * JVM, or whose class is its own superclass or superinterface. Such a type declaration has no
+   * usable classpath counterpart, but the class file might declare member types that the stub file
+   * omits, so its member types cannot be determined.
    */
   private final Set<TypeDeclaration<?>> unreadableClasspathClasses =
       Collections.newSetFromMap(new IdentityHashMap<>());
@@ -2134,14 +2135,25 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     }
     Class<?> clazz;
     try {
-      clazz = loadClass(qualifiedStubBinaryName(declaration));
-    } catch (LinkageError e) {
-      // The class cannot be loaded, so `declaration` has no usable counterpart on the classpath.
-      // A ClassFormatError, such as an UnsupportedClassVersionError, means that its class file
+      // Do not call `loadClass`, which returns null for a ClassCircularityError, as for a class
+      // that is not on the classpath.
+      clazz =
+          Class.forName(
+              qualifiedStubBinaryName(declaration),
+              false,
+              ToIndexFileConverter.class.getClassLoader());
+    } catch (ClassFormatError | ClassCircularityError e) {
+      // The class exists but cannot be loaded, so `declaration` has no usable counterpart on the
+      // classpath, but the class might declare member types that the stub file omits.  A
+      // ClassFormatError, such as an UnsupportedClassVersionError, means that its class file
       // cannot be read.  A ClassCircularityError means that it is its own superclass or
       // superinterface.
       clazz = null;
       unreadableClasspathClasses.add(declaration);
+    } catch (ClassNotFoundException | LinkageError | SecurityException e) {
+      // No class has the binary name of `declaration`, a class that it depends on is not found or
+      // is incompatible with it, or the class loader refuses to load it, as for `loadClass`.
+      clazz = null;
     }
     if (clazz != null && !isDeclaredAs(clazz, declaration)) {
       clazz = null;
@@ -2903,7 +2915,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // does not.  A name that denotes a type ends with the type's simple name.
     if (stubDecl != null
         && stubDecl.getNameAsString().equals(identifiers[identifiers.length - 1])) {
-      Class<?> clazz = namedClasspathClass(declaration, identifiers);
+      // If the first identifier names no type in scope, as in a fully qualified name, then
+      // `namedClasspathClass` cannot walk the name from a declaration.  Use the classpath class
+      // with the binary name only if the name spells its whole owner chain; then the name does not
+      // denote a stub declaration with another owner chain.
+      Class<?> clazz =
+          declaration == null
+              ? classpathClassSpelledBy(binaryName, identifiers)
+              : namedClasspathClass(declaration, identifiers);
       if (clazz != null && !isDeclaredLike(stubDecl, clazz)) {
         return clazz;
       }
@@ -2936,6 +2955,45 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       type = classMemberType(enclosingClass, identifiers[i], null);
     }
     return type instanceof Class<?> clazz ? clazz : null;
+  }
+
+  /**
+   * Returns the class on the classpath with the given binary name, if {@code identifiers} spells
+   * its whole owner chain: the last identifier is the simple name of the class, each earlier one
+   * is the simple name of the class that declares the class that the next one names, and the
+   * identifiers before the one that names a top-level class, if any, are the package of that
+   * top-level class. For example, {@code p.A.B.N} spells the owner chain of the member type {@code
+   * N} of the member type {@code B} of the top-level class {@code p.A}, but not that of the member
+   * type {@code N} of the top-level class {@code p.A$B}, which has the same binary name.
+   *
+   * @param binaryName a binary name
+   * @param identifiers a type name that has been split at its {@code .} separators
+   * @return the class on the classpath named {@code binaryName}, or null if there is none, if it
+   *     cannot be loaded, or if {@code identifiers} does not spell its whole owner chain
+   */
+  private static @Nullable Class<?> classpathClassSpelledBy(
+      @BinaryName String binaryName, @Identifier String[] identifiers) {
+    try {
+      Class<?> clazz = loadClass(binaryName);
+      Class<?> c = clazz;
+      for (int i = identifiers.length - 1; c != null && i >= 0; i--) {
+        if (!c.getSimpleName().equals(identifiers[i])) {
+          return null;
+        }
+        Class<?> declaringClass = c.getDeclaringClass();
+        if (declaringClass == null) {
+          // `c` is top-level, so the identifiers before index `i`, if any, name its package.
+          String pkg = String.join(".", Arrays.copyOfRange(identifiers, 0, i));
+          return i == 0 || pkg.equals(c.getPackageName()) ? clazz : null;
+        }
+        c = declaringClass;
+      }
+      // The identifiers do not reach a top-level class, or there is no such class.
+      return null;
+    } catch (LinkageError | SecurityException e) {
+      // The class, or a class that declares it, cannot be loaded or read.
+      return null;
+    }
   }
 
   /**
