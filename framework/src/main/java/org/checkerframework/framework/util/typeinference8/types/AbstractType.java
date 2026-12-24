@@ -388,11 +388,16 @@ public abstract class AbstractType {
    * Pair<@NonNull U, @NonNull String>}, then the result is {@code Pair<@NonNull U, @Nullable
    * String>}.
    *
-   * <p>The primary annotations and the enclosing type of the result are those of {@code viewArg}.
-   * If {@code superArg} is a proper type, the result is {@code superArg}'s annotated type. If both
-   * are array types, the component type of the result is computed in the same way from their
-   * component types: for example, if {@code superArg} is {@code Pair<B, @Nullable String>[]} and
-   * {@code viewArg} is {@code Pair<@NonNull U, @NonNull String>[]}, then the result is {@code
+   * <p>The enclosing type of the result is that of {@code viewArg}. The primary annotations of the
+   * result are those of {@code superArg}, which are fixed, in each hierarchy in which {@code
+   * superArg} has one, and otherwise those of {@code viewArg}: for example, if {@code superArg} is
+   * {@code @Nullable Pair<B, @Nullable String>} and {@code viewArg} is {@code @NonNull
+   * Pair<@NonNull U, @NonNull String>}, then the result is {@code @Nullable Pair<@NonNull
+   * U, @Nullable String>}. If {@code superArg} is a proper type, the result is {@code superArg}'s
+   * annotated type. If both are array types, the component type of the result is computed in the
+   * same way from their component types: for example, if {@code superArg} is
+   * {@code Pair<B, @Nullable String>[]} and {@code viewArg} is
+   * {@code Pair<@NonNull U, @NonNull String>[]}, then the result is {@code
    * Pair<@NonNull U, @Nullable String>[]}. Otherwise, if {@code superArg} is not a declared type
    * with the same class and the same number of type arguments as {@code viewArg} (for example, if
    * it is a use of an inference variable or a wildcard), then the result is {@code viewArg}'s
@@ -429,6 +434,7 @@ public abstract class AbstractType {
           args.add(replaceInferencePositions(superArgArgs.get(i), viewArgArgs.get(i)));
         }
         result.setTypeArguments(args);
+        result.replaceAnnotations(superArg.getAnnotatedType().getPrimaryAnnotations());
         return result;
       }
     }
@@ -438,6 +444,7 @@ public abstract class AbstractType {
       if (superComponent != null && viewComponent != null) {
         AnnotatedArrayType result = (AnnotatedArrayType) viewArg.getAnnotatedType().deepCopy();
         result.setComponentType(replaceInferencePositions(superComponent, viewComponent));
+        result.replaceAnnotations(superArg.getAnnotatedType().getPrimaryAnnotations());
         return result;
       }
     }
@@ -448,9 +455,19 @@ public abstract class AbstractType {
    * Returns true if this is a proper type whose upper bound (see {@link
    * IgnoredAnnotations#upperBoundIfTypeVariable}) is an intersection type, {@code superType} has a
    * type argument that is not a proper type, and at least two bounds of the intersection type give
-   * views of this type as the class of {@code superType} whose type arguments differ. Then {@link
+   * views of this type as the class of {@code superType} whose type arguments differ at a position
+   * where the type argument of {@code superType} is not a proper type. Then {@link
    * #asSuperThroughAgreeingBound} chooses among those views by the current bounds of the inference
-   * variables in {@code superType}.
+   * variables in {@code superType}, and the choice determines the bounds that reducing the
+   * constraint adds to those variables.
+   *
+   * <p>If the views differ only at positions where the type argument of {@code superType} is a
+   * proper type, then the choice does not depend on the bounds of the inference variables, and
+   * every choice adds the same bounds. For example, if this type is {@code H extends
+   * NullableNonNullIHolder2<U> & NullableIHolder2<U>}, where those bounds extend {@code
+   * IHolder2<@Nullable U, @NonNull String>} and {@code IHolder2<@Nullable U, @Nullable String>},
+   * and {@code superType} is {@code IHolder2<B, @Nullable String>}, then either view makes B equal
+   * to {@code @Nullable U}, so this method returns false.
    *
    * @param superType a parameterized declared type, which need not be a proper type
    * @return true if the choice that {@link #asSuperThroughAgreeingBound} makes for {@code
@@ -464,14 +481,13 @@ public abstract class AbstractType {
     if (superTypeArgs == null) {
       return false;
     }
-    boolean hasNonProperArg = false;
-    for (AbstractType arg : superTypeArgs) {
-      if (!arg.isProper()) {
-        hasNonProperArg = true;
-        break;
+    List<Integer> nonProperArgIndexes = new ArrayList<>();
+    for (int i = 0; i < superTypeArgs.size(); i++) {
+      if (!superTypeArgs.get(i).isProper()) {
+        nonProperArgIndexes.add(i);
       }
     }
-    if (!hasNonProperArg) {
+    if (nonProperArgIndexes.isEmpty()) {
       return false;
     }
     AbstractType upperBound = IgnoredAnnotations.upperBoundIfTypeVariable(this);
@@ -490,8 +506,15 @@ public abstract class AbstractType {
       }
       if (firstViewTypeArgs == null) {
         firstViewTypeArgs = viewTypeArgs;
-      } else if (!firstViewTypeArgs.equals(viewTypeArgs)) {
+      } else if (firstViewTypeArgs.size() != viewTypeArgs.size()) {
         return true;
+      } else {
+        for (int i : nonProperArgIndexes) {
+          if (i >= viewTypeArgs.size()
+              || !firstViewTypeArgs.get(i).equals(viewTypeArgs.get(i))) {
+            return true;
+          }
+        }
       }
     }
     return false;

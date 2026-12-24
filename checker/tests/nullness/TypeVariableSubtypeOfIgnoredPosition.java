@@ -245,6 +245,53 @@ public class TypeVariableSubtypeOfIgnoredPosition {
     takeIHolder2AndB(h, null);
   }
 
+  static <B extends @Nullable Object> void takeTwoIHolder2s(
+      IHolder2<B, @Nullable String> h1, IHolder2<B, @Nullable String> h2) {}
+
+  // Two arguments whose types are type variables with intersection upper bounds.  Both components
+  // of the upper bound of K make B @Nullable U, so the view of K does not depend on the bounds of
+  // B, and inference reduces K <: IHolder2<B, @Nullable String> without deferring it.  Then B has
+  // the bound @Nullable U whichever argument comes first, and inference views H through its
+  // second component.
+  static <
+          U extends @Nullable Object,
+          H extends NonNullNullableIHolder2<U> & NullableIHolder2<U>,
+          K extends NullableNonNullIHolder2<U> & NullableIHolder2<U>>
+      void testTwoIntersections(H h, K k) {
+    takeTwoIHolder2s(h, k);
+    takeTwoIHolder2s(k, h);
+  }
+
+  interface NonNullOuterPairIHolder2<U extends @Nullable Object>
+      extends IHolder2<@NonNull Pair<@Nullable U, @Nullable String>, @NonNull String> {}
+
+  interface NullableOuterPairIHolder2<U extends @Nullable Object>
+      extends IHolder2<@Nullable Pair<@Nullable U, @Nullable String>, @NonNull String> {}
+
+  static <B extends @Nullable Object> void takeNullableOuterPairIHolder2(
+      Box<@NonNull B> b,
+      B other,
+      IHolder2<@Nullable Pair<B, @Nullable String>, @NonNull String> h) {}
+
+  // The type argument @Nullable Pair<B, @Nullable String> contains the inference variable B, but
+  // its primary annotation @Nullable is fixed.  Only the second component,
+  // NullableOuterPairIHolder2<U>, agrees with it, so inference views H through that component.
+  static <
+          U extends @Nullable Object,
+          H extends NonNullOuterPairIHolder2<U> & NullableOuterPairIHolder2<U>>
+      void testIntersectionAgreeingOuterAnnotation(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takeNullableOuterPairIHolder2(nonNullU, nble, h);
+  }
+
+  static <
+          U extends @Nullable Object,
+          H extends NullableOuterPairIHolder2<U> & NonNullOuterPairIHolder2<U>>
+      void testIntersectionAgreeingOuterAnnotationReversed(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takeNullableOuterPairIHolder2(nonNullU, nble, h);
+  }
+
   // Both components of the upper bound of H are subtypes of IHolder2.  Inference accepts H as a
   // subtype of IHolder2<B, @Nullable String>.  Because IHolder2 is an interface, the type hierarchy
   // compares only the primary annotations of each component, so it accepts H whatever the type
