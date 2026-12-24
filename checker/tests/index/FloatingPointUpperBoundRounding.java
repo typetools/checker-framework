@@ -547,6 +547,6 @@ public class FloatingPointUpperBoundRounding {
     q.f = g;
     p.f = n;
     // :: error: (assignment)
-    @LTLengthOf("a") float use = q.f;
+    @LTLengthOf("a") int use = (int) q.f;
   }
 }
