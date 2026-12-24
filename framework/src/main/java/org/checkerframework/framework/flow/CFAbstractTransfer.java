@@ -19,8 +19,10 @@ import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -2937,11 +2939,19 @@ public abstract class CFAbstractTransfer<
             return null;
           }
         };
-    for (Node part : splitAssignments(n.getSwitchOperand().getExpression())) {
+    // A cast, as in `switch ((Outer) read())`, is represented as Unknown, which would hide the
+    // method call in its operand.  So also clear the value of the operand of each cast.  Clearing
+    // more values is sound, so this does not distinguish reference casts from primitive ones.
+    Deque<Node> parts = new ArrayDeque<>(splitAssignments(n.getSwitchOperand().getExpression()));
+    while (!parts.isEmpty()) {
+      Node part = parts.removeFirst();
       JavaExpression partExpr = JavaExpression.fromNode(part);
       methodCallClearer.scan(partExpr, null);
       if (clearModifiable && mightBeChangedByOtherCode(partExpr)) {
         result.clearValue(partExpr);
+      }
+      if (part instanceof TypeCastNode cast) {
+        parts.addAll(splitAssignments(cast.getOperand()));
       }
     }
     return result;
@@ -2976,13 +2986,14 @@ public abstract class CFAbstractTransfer<
    * {@code node} might make stale, if {@code node} is a node of a guard that might have a side
    * effect. The store does not unrefine a method call whose receiver and arguments are unmodifiable
    * at a side effect, even though the method might read mutable state that the side effect changes;
-   * see {@link #clearStaleSelectorValues}. If {@code node} is a record pattern, whose accessor
-   * calls the CFG does not represent, then this method also clears the value of each part that the
-   * accessors might change, such as a field. The analysis calls this method before it calls the
-   * transfer function for {@code node}, so that the values are cleared exactly where the side
-   * effect occurs: a fact that holds before {@code node} is available to the earlier nodes of the
-   * guard, and a fact that {@code node} or a later node establishes, such as a postcondition of a
-   * method that the guard calls, is kept.
+   * see {@link #clearStaleSelectorValues}. If {@code node} is a record pattern or a string
+   * conversion, whose calls the CFG does not represent, or an object creation, whose side effects
+   * the store does not apply, then this method also clears the value of each part that those calls
+   * might change, such as a field. The analysis calls this method before it calls the transfer
+   * function for {@code node}, so that the values are cleared exactly where the side effect occurs:
+   * a fact that holds before {@code node} is available to the earlier nodes of the guard, and a
+   * fact that {@code node} or a later node establishes, such as a postcondition of a method that
+   * the guard calls, is kept.
    *
    * @param node a node that the analysis is about to analyze
    * @param input the input to the transfer function for {@code node}; not modified
@@ -3000,8 +3011,13 @@ public abstract class CFAbstractTransfer<
     }
     // A record pattern in the guard, as in `r instanceof R(var c)`, invokes record accessors that
     // the CFG does not represent, so the store does not unrefine the selector expression at them.
-    // Such an accessor might change a selector part that is not a method call, such as a field.
-    boolean clearModifiable = node instanceof DeconstructorPatternNode;
+    // Likewise, string conversion calls toString(), which the CFG does not represent, and the store
+    // does not apply the side effects of a constructor.  Such code might change a selector part
+    // that is not a method call, such as a field.
+    boolean clearModifiable =
+        node instanceof DeconstructorPatternNode
+            || node instanceof StringConversionNode
+            || node instanceof ObjectCreationNode;
     if (input.containsTwoStores()) {
       S thenStore = input.getThenStore();
       S elseStore = input.getElseStore();
