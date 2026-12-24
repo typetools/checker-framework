@@ -159,7 +159,8 @@ public class CaseNode extends Node {
    * version is 21 or later. Otherwise, it is an IncompatibleClassChangeError, which the code that
    * javac generates throws for those source versions: for example, for an exhaustive switch over an
    * enum compiled for Java 17, given a constant that was added to the enum after the switch was
-   * compiled.
+   * compiled. If the exception type is not available, the CFG has no such exceptional successor.
+   * Therefore, a true result does not guarantee that this node has a MatchException successor.
    *
    * <p>A false result means only that the CFG tests this case's labels, not that they can fail to
    * match. For example, given an enum with constants {@code A} and {@code B}, {@code case A, B}
