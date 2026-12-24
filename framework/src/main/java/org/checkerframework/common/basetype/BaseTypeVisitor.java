@@ -3867,8 +3867,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * if a subclass overrides {@link #visitLambdaExpression} without calling {@code super}. A
    * requirement that the visit of the lambda consumed is not checked again.
    *
-   * @param recorded the lambdas for which requirements were recorded for the current invocation,
-   *     as returned by {@link #recordFunctionalArguments}
+   * @param recorded the lambdas for which requirements were recorded for the current invocation, as
+   *     returned by {@link #recordFunctionalArguments}
    */
   private void finishFunctionalArgumentRequirements(List<LambdaExpressionTree> recorded) {
     for (LambdaExpressionTree lambda : recorded) {
@@ -3882,8 +3882,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * #finishFunctionalArgumentRequirements} if checking the invocation's arguments threw an
    * exception, so that no requirement outlives the invocation.
    *
-   * @param recorded the lambdas for which requirements were recorded for the current invocation,
-   *     as returned by {@link #recordFunctionalArguments}
+   * @param recorded the lambdas for which requirements were recorded for the current invocation, as
+   *     returned by {@link #recordFunctionalArguments}
    */
   private void discardFunctionalArgumentRequirements(List<LambdaExpressionTree> recorded) {
     for (LambdaExpressionTree lambda : recorded) {
@@ -3978,8 +3978,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * the given lambda or method reference, which a call through any of the methods can run.
    * Whole-program inference lubs the recorded purity with the purity that it already has for each
    * method. The lambda or method reference constrains each method's purity just as an overriding
-   * method does; see the treatment of overridden methods in {@link #checkPurityAnnotations}. Nothing
-   * is recorded for a method whose body this visitor skips (see {@link #isBodySkipped}).
+   * method does; see the treatment of overridden methods in {@link #checkPurityAnnotations}.
+   * Nothing is recorded for a method whose body this visitor skips (see {@link #isBodySkipped}).
    *
    * @param methods the methods through which a call can run {@code tree}, as {@link
    *     #methodsThatRun} returns them
@@ -4145,9 +4145,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * interface. Nor does a type variable of the class whose bound is a sealed interface whose
    * permitted subtypes are final classes, as in {@code T extends Closed} where {@code sealed
    * interface Closed permits Only} and {@code final class Only implements Closed} (see {@link
-   * #hasClosedSealedBound}). An overrider's other parameter types are the same as {@code
-   * method}'s, or are the erasures of intersection bounds; see {@link
-   * #erasedBoundFunctionalMethods}.
+   * #hasClosedSealedBound}). An overrider's other parameter types are the same as {@code method}'s,
+   * or are the erasures of intersection bounds; see {@link #erasedBoundFunctionalMethods}.
    *
    * @param method a method
    * @return true if {@code method} can be overridden and has a parameter whose type is, or is
