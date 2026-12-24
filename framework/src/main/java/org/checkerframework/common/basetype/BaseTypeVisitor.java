@@ -5766,7 +5766,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * qualifiers of {@code exprPart}. Each type variable that the lower bound of a wildcard type
    * argument mentions must be determined by an invariant position (see {@link
    * #collectDeterminedTypeVariables}) or by the lower bound itself (see {@link
-   * #collectLowerBoundDeterminedTypeVariables}).
+   * #collectLowerBoundDeterminedTypeVariables}). The type arguments of {@code java.lang.Class},
+   * which {@link TypeHierarchy#isSubtype} ignores, are not examined.
    *
    * @param exprPart a part of a covariant type argument of the type of the casted expression
    * @param castPart the corresponding part of the type argument of the type of the cast
@@ -5786,6 +5787,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       DeclaredType genericPart,
       List<TypeParameterElement> covariantCastTypeParameters,
       Set<Element> determinedCastTypeParameters) {
+    if (TypesUtils.isClass(exprPart.getUnderlyingType())) {
+      // The qualifiers of the type arguments of Class never matter, as for `interface Child<T>
+      // extends View<Pair<Class<? super T>, T>>`, and Class has no enclosing type.  The declaration
+      // fixes the primary qualifier of exprPart.
+      return true;
+    }
     AnnotatedDeclaredType exprLevel = exprPart;
     AnnotatedDeclaredType castLevel = castPart;
     TypeMirror genericLevel = genericPart;

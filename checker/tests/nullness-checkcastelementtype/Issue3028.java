@@ -779,6 +779,22 @@ public class Issue3028 {
         (IndirectFixedFirstQualifier<@NonNull String>) v;
   }
 
+  interface ClassLowerBoundView<T> extends View<CovariantView2<Class<? super T>, T>> {}
+
+  // The qualifiers of the type arguments of Class never matter, so the lower bound `? super T`
+  // need not be determined.  The second type argument of CovariantView2 is still compared.
+  void covariantDowncastClassTypeArgument(
+      View<CovariantView2<Class<? super @NonNull String>, @NonNull String>> v) {
+    Object c = (ClassLowerBoundView<@NonNull String>) v;
+  }
+
+  // The value of `v` can be a `ClassLowerBoundView<@Nullable String>`.
+  void unsafeCovariantDowncastClassTypeArgument(
+      View<CovariantView2<Class<? super @NonNull String>, @Nullable String>> v) {
+    // :: warning: [cast.unsafe]
+    Object c = (ClassLowerBoundView<@NonNull String>) v;
+  }
+
   interface FixedNonNullView extends View<@NonNull String> {}
 
   // The declaration of FixedNonNullView fixes the type argument of View, and a
