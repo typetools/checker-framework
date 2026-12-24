@@ -283,6 +283,26 @@ public class UnboxingKeepsConditionalRefinement {
     h.source.toString();
   }
 
+  static class Lazy {
+    static @Nullable Boolean value;
+  }
+
+  static class Inner {
+    static @Nullable Boolean value;
+  }
+
+  // The outer assignment might initialize class Lazy, whose initializer might write `Inner.value`,
+  // so the outer assignment does not refine `Inner.value`.  It does refine the local variable `b`.
+  void nestedAssignmentAfterStaticField(@Nullable Boolean b, @Nullable Boolean other) {
+    // :: error: [condition.nullable]
+    if (Lazy.value = (b = (Inner.value = other))) {
+      // :: error: [dereference.of.nullable]
+      Inner.value.toString();
+      b.toString();
+      Lazy.value.toString();
+    }
+  }
+
   // Unboxing a reference cast refines the cast's operand.
   void castCondition(@Nullable Boolean b) {
     // :: error: [condition.nullable]
@@ -295,6 +315,21 @@ public class UnboxingKeepsConditionalRefinement {
     // :: error: [dereference.of.nullable]
     ((Boolean) o).booleanValue();
     o.toString();
+  }
+
+  static class ArrayHolder {
+    static final int ZERO = 0;
+    @Nullable Boolean[] values = new @Nullable Boolean[1];
+  }
+
+  // After `h = other`, `h.values[ArrayHolder.ZERO]` denotes an element of `other.values`, not the
+  // element that was unboxed, so unboxing does not refine it.
+  @SuppressWarnings("static") // access a static field through an instance
+  void castOfUnstableOperand(ArrayHolder h, ArrayHolder other) {
+    // :: error: [dereference.of.nullable]
+    ((Boolean) h.values[(h = other).ZERO]).booleanValue();
+    // :: error: [dereference.of.nullable]
+    h.values[ArrayHolder.ZERO].booleanValue();
   }
 
   void castOfAssignment(@Nullable Boolean b, @Nullable Boolean other) {
