@@ -760,7 +760,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * any of them permits (see {@link #isCoveredImplicitCall}), then the call's side effects are
    * permitted. Otherwise, each declaration that has a side-effect contract is checked, so that no
    * contract hides an effect that another contract reveals. If none of them has a contract, then
-   * the call might modify arbitrary state.
+   * the call might modify arbitrary state. In every case, an expression in any declaration's
+   * contract that cannot be parsed is reported.
    *
    * @param node the tree to report an error at
    * @param declarations the declarations that the implicit call might invoke, as returned by {@link
@@ -771,6 +772,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   protected void checkImplicitCall(
       Tree node, List<ExecutableElement> declarations, @Nullable JavaExpression receiver) {
+    // Report a malformed contract even if another declaration's contract permits the call's side
+    // effects.  The malformed contract might come from a declaration that is not being compiled,
+    // whose annotation is checked nowhere else.
+    reportUnparseableSideEffectsOnly(node, declarations);
     for (ExecutableElement declaration : declarations) {
       if (modifiesNothing(declaration) || isCoveredImplicitCall(declaration, receiver)) {
         return;
@@ -786,6 +791,44 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (!checkedAny) {
       // This reports that the call might modify arbitrary state.
       checkImplicitCall(node, declarations.get(0), receiver);
+    }
+  }
+
+  /**
+   * Reports {@code purity.unparseable.sideeffectsonly} at {@code node} for each expression in the
+   * {@link SideEffectsOnly} contract of any of the given declarations that cannot be parsed. This
+   * reports the same error that {@link #checkImplicitCall(Tree, ExecutableElement, JavaExpression)}
+   * reports for such an expression, and {@code reportErrorOnce} reports it only once.
+   *
+   * @param node the tree to report an error at
+   * @param declarations the declarations that an implicit call might invoke
+   */
+  protected void reportUnparseableSideEffectsOnly(
+      Tree node, List<ExecutableElement> declarations) {
+    for (ExecutableElement declaration : declarations) {
+      if (modifiesNothing(declaration)) {
+        // checkImplicitCall(Tree, ExecutableElement, JavaExpression) does not parse the contract.
+        continue;
+      }
+      Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
+          checker.getTypeFactory().getSideEffectsOnlyExpressionMap(declaration);
+      if (seOnlyExpressionStrings == null) {
+        continue;
+      }
+      for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
+        ExecutableElement declaringMethod = entry.getKey();
+        for (String exprString : entry.getValue()) {
+          try {
+            StringToJavaExpression.atMethodDecl(exprString, declaringMethod, checker);
+          } catch (JavaExpressionParseException ex) {
+            checker.reportErrorOnce(
+                node,
+                "purity.unparseable.sideeffectsonly",
+                exprString,
+                ElementUtils.getSimpleDescription(declaration));
+          }
+        }
+      }
     }
   }
 
