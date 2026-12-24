@@ -11,16 +11,22 @@ import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.ReturnTree;
+import com.sun.source.tree.SwitchExpressionTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreeScanner;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Objects;
+import java.util.Set;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.VariableElement;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.util.PurityChecker;
+import org.checkerframework.javacutil.SwitchExpressionScanner;
+import org.checkerframework.javacutil.SwitchExpressionScanner.FunctionalSwitchExpressionScanner;
 import org.checkerframework.javacutil.TreeUtils;
 
 /**
@@ -28,9 +34,9 @@ import org.checkerframework.javacutil.TreeUtils;
  * on the purity of the argument, in the sense of {@code
  * BaseTypeVisitor.mightRelyOnFunctionalParameter}.
  *
- * <p>To use it, call {@code scan(body, null)} on a fresh scanner, and then read {@link #found}.
- * Scanning has no other effect, and the visit methods return null. Scanning stops early once {@link
- * #found} is true.
+ * <p>To use it, call {@code scan(body, null)} on a fresh scanner, and then read {@link #found} and,
+ * if needed, {@link #sawUnattributed}. Scanning has no other effect, and the visit methods return
+ * null. Scanning stops early once {@link #found} is true.
  */
 class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
 
@@ -45,6 +51,19 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
 
   /** True if a use that relies on the purity of the argument has been found. */
   boolean found = false;
+
+  /**
+   * True if an identifier that has no element has been scanned, which indicates that the body has
+   * not been attributed.
+   */
+  boolean sawUnattributed = false;
+
+  /**
+   * Result expressions of switch expressions that are in a context that uses their value only as a
+   * reference. When {@link #scan} reaches one of them, it treats it as {@link #scanUnlessParameter}
+   * does.
+   */
+  private final Set<Tree> valueOnlyResults = Collections.newSetFromMap(new IdentityHashMap<>());
 
   /**
    * Creates a scanner for uses of {@code parameter}.
@@ -62,7 +81,14 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
 
   @Override
   public Void scan(@Nullable Tree tree, Void p) {
-    return found ? null : super.scan(tree, p);
+    if (found) {
+      return null;
+    }
+    if (tree != null && valueOnlyResults.remove(tree)) {
+      scanUnlessParameter((ExpressionTree) tree);
+      return null;
+    }
+    return super.scan(tree, p);
   }
 
   /**
@@ -78,6 +104,12 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
    * calls {@code f}. This method does not distinguish reference casts from primitive casts, because
    * distinguishing them requires type information that an unattributed body lacks.
    *
+   * <p>Likewise, if {@code tree} is a switch expression, possibly in parentheses or casts, then its
+   * selector and the other code in its cases are scanned, and each of its result expressions (the
+   * expression of a rule such as {@code case 0 -> f} or the value of a {@code yield} statement) is
+   * treated in the same way as {@code tree}. For example, {@code return switch (mode) { case 0 -> f;
+   * default -> { yield f; } };} does not call {@code f}, but {@code yield f.apply("")} does.
+   *
    * <p>The body might not have been attributed yet; see {@link #visitIdentifier}. In such a body,
    * {@code tree} is treated as {@link #parameter} if it is an identifier with the same name,
    * possibly in parentheses or casts. If the identifier is in fact {@link #parameter}, the context
@@ -90,13 +122,28 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
     if (tree == null) {
       return;
     }
-    if (TreeUtils.withoutParensOrCasts(tree) instanceof ConditionalExpressionTree conditional) {
+    ExpressionTree unwrapped = TreeUtils.withoutParensOrCasts(tree);
+    if (unwrapped instanceof ConditionalExpressionTree conditional) {
       scan(conditional.getCondition(), null);
       scanUnlessParameter(conditional.getTrueExpression());
       scanUnlessParameter(conditional.getFalseExpression());
       return;
     }
-    if (TreeUtils.withoutParensOrCasts(tree) instanceof IdentifierTree identifier) {
+    if (unwrapped instanceof SwitchExpressionTree switchExpression) {
+      // Mark each result expression, and then scan the switch expression.  When the scan reaches a
+      // marked result expression, `scan` treats it as this method does.
+      SwitchExpressionScanner<Void, Void> resultCollector =
+          new FunctionalSwitchExpressionScanner<>(
+              (ExpressionTree result, Void unused) -> {
+                valueOnlyResults.add(result);
+                return null;
+              },
+              (r1, r2) -> null);
+      resultCollector.scanSwitchExpression(switchExpression, null);
+      scan(switchExpression, null);
+      return;
+    }
+    if (unwrapped instanceof IdentifierTree identifier) {
       Element elt = TreeUtils.elementFromTree(identifier);
       if (elt == null
           ? identifier.getName().contentEquals(parameter.getSimpleName())
@@ -139,6 +186,9 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
   @Override
   public Void visitIdentifier(IdentifierTree tree, Void p) {
     Element elt = TreeUtils.elementFromTree(tree);
+    if (elt == null) {
+      sawUnattributed = true;
+    }
     if (elt == null
         ? tree.getName().contentEquals(parameter.getSimpleName())
         : parameter.equals(elt)) {
@@ -221,12 +271,48 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
     return super.visitInstanceOf(tree, p);
   }
 
+  /**
+   * Returns true if the value of {@code tree} might be {@link #parameter}: {@code tree} is a use of
+   * {@link #parameter} (see {@link #isParameter}), or a conditional expression or switch
+   * expression, possibly in parentheses or casts, one of whose result expressions satisfies this
+   * method. For example, it returns true for {@code (enabled ? f : null)}.
+   *
+   * @param tree an expression
+   * @return true if the value of {@code tree} might be {@link #parameter}
+   */
+  private boolean mightBeParameter(ExpressionTree tree) {
+    ExpressionTree unwrapped = TreeUtils.withoutParensOrCasts(tree);
+    if (unwrapped instanceof ConditionalExpressionTree conditional) {
+      return mightBeParameter(conditional.getTrueExpression())
+          || mightBeParameter(conditional.getFalseExpression());
+    }
+    if (unwrapped instanceof SwitchExpressionTree switchExpression) {
+      SwitchExpressionScanner<Boolean, Void> scanner =
+          new FunctionalSwitchExpressionScanner<>(
+              (ExpressionTree result, Void unused) -> mightBeParameter(result),
+              (b1, b2) -> Boolean.TRUE.equals(b1) || Boolean.TRUE.equals(b2));
+      return Boolean.TRUE.equals(scanner.scanSwitchExpression(switchExpression, null));
+    }
+    return isParameter(tree);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>A call of a method other than {@link #parameterFunction} and its overrides, such as {@code
+   * f.hashCode()} or {@code (enabled ? f : null).hashCode()}, does not rely on the purity of the
+   * argument, so its receiver is scanned as {@link #scanUnlessParameter} does. Its arguments, and
+   * any other code in its receiver, are scanned as usual.
+   */
   @Override
   public Void visitMethodInvocation(MethodInvocationTree tree, Void p) {
+    // `mightBeParameter` returns true only for an attributed receiver, so `elementFromUse` does not
+    // throw.
     if (tree.getMethodSelect() instanceof MemberSelectTree select
-        && isParameter(select.getExpression())
+        && mightBeParameter(select.getExpression())
         && !PurityChecker.isSameOrOverrides(
             TreeUtils.elementFromUse(tree), parameterFunction, env)) {
+      scanUnlessParameter(select.getExpression());
       scan(tree.getTypeArguments(), p);
       scan(tree.getArguments(), p);
       return null;
@@ -241,13 +327,16 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
    * treated like a call of the referenced method on the parameter: it relies on the purity of the
    * argument only if the referenced method is {@link #parameterFunction} or overrides it, as for
    * {@code f::get}. Only for such a method reference does the checker assume the purity that the
-   * caller guarantees; see {@code PurityChecker.functionalParameterCallPurity}.
+   * caller guarantees; see {@code PurityChecker.functionalParameterCallPurity}. As for a method
+   * invocation, the qualifier can also be a conditional expression or switch expression, as in
+   * {@code (enabled ? f : null)::hashCode}.
    */
   @Override
   public Void visitMemberReference(MemberReferenceTree tree, Void p) {
-    if (isParameter(tree.getQualifierExpression())
+    if (mightBeParameter(tree.getQualifierExpression())
         && !PurityChecker.isSameOrOverrides(
             TreeUtils.elementFromUse(tree), parameterFunction, env)) {
+      scanUnlessParameter(tree.getQualifierExpression());
       scan(tree.getTypeArguments(), p);
       return null;
     }

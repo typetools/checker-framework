@@ -812,6 +812,73 @@ public class PurityFunctionalMethodRef {
     UnannotatedObjectMaker g = PurityFunctionalMethodRef::castConditionalCall;
   }
 
+  /** Calls a method other than f's functional method on a conditional expression. */
+  @SideEffectFree
+  static Object conditionalReceiver(Function<String, Integer> f) {
+    return (enabled ? f : null).hashCode();
+  }
+
+  /** Calls f in the condition of a receiver of a call to a method other than apply. */
+  @SideEffectFree
+  static Object conditionalReceiverCallInCondition(Function<String, Integer> f) {
+    return (f.apply("") == 0 ? f : null).hashCode();
+  }
+
+  /** Refers to a method other than f's functional method, through a conditional expression. */
+  @SideEffectFree
+  static IntSupplier conditionalQualifier(Function<String, Integer> f) {
+    return (enabled ? f : null)::hashCode;
+  }
+
+  void conditionalReceiversOfParameter() {
+    UnannotatedObjectMaker a = PurityFunctionalMethodRef::conditionalReceiver;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedObjectMaker b = PurityFunctionalMethodRef::conditionalReceiverCallInCondition;
+    UnannotatedHasher c = PurityFunctionalMethodRef::conditionalQualifier;
+  }
+
+  static int mode;
+
+  /** Returns f or null through a switch expression; no result expression calls f. */
+  @SideEffectFree
+  static Object switchReturn(Function<String, Integer> f) {
+    return switch (mode) {
+      case 0 -> f;
+      case 1 -> {
+        yield f;
+      }
+      default -> null;
+    };
+  }
+
+  /** Calls f in a yield value of a switch expression. */
+  @SideEffectFree
+  static Object switchYieldCall(Function<String, Integer> f) {
+    return switch (mode) {
+      case 0 -> f;
+      default -> {
+        yield f.apply("");
+      }
+    };
+  }
+
+  /** Calls f in the selector of a switch expression. */
+  @SideEffectFree
+  static Object switchSelectorCall(Function<String, Integer> f) {
+    return switch (f.apply("")) {
+      case 0 -> f;
+      default -> null;
+    };
+  }
+
+  void switchesOfParameter() {
+    UnannotatedObjectMaker a = PurityFunctionalMethodRef::switchReturn;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedObjectMaker b = PurityFunctionalMethodRef::switchYieldCall;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedObjectMaker c = PurityFunctionalMethodRef::switchSelectorCall;
+  }
+
   /** Returns a lambda whose expression body is f; neither the lambda nor its body calls f. */
   @SideEffectFree
   static Supplier<Function<String, Integer>> deferExpression(Function<String, Integer> f) {

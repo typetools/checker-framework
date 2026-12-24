@@ -2116,7 +2116,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * {@code parameter} only as an operand of a binary operator such as {@code ==}, as the
    * destination or the value of an assignment, as the value of a variable initializer or of a
    * return statement, or as the receiver of a call to, or the qualifier of a method reference to, a
-   * method other than {@code parameterFunction} and its overrides, such as {@code hashCode}. The
+   * method other than {@code parameterFunction} and its overrides, such as {@code hashCode}. Each
+   * such use can also be a result expression of a conditional expression or switch expression. The
    * call runs {@code method}'s own body if {@code method} cannot be overridden, if every receiver
    * of the call is an instance of a final class that neither declares nor inherits an override of
    * {@code method} (a final class has no subclass that could override it), or if the call is
@@ -2183,6 +2184,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         && !isFinalClassImplementing(receiverType, method, exactReceiverClass)) {
       return true;
     }
+    Boolean cached = bodyReliesOnFunctionalParameter.get(parameter);
+    if (cached != null) {
+      return cached;
+    }
     if (!(atypeFactory.declarationFromElement(method) instanceof MethodTree methodTree)
         || methodTree.getBody() == null) {
       return true;
@@ -2191,8 +2196,21 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         new FunctionalParameterUseScanner(
             parameter, parameterFunction, atypeFactory.getProcessingEnv());
     scanner.scan(methodTree.getBody(), null);
+    // A scan of an unattributed body treats more identifiers as uses than a scan of the attributed
+    // body does, so only its negative result also holds once javac attributes the body.
+    if (!scanner.found || !scanner.sawUnattributed) {
+      bodyReliesOnFunctionalParameter.put(parameter, scanner.found);
+    }
     return scanner.found;
   }
+
+  /**
+   * A cache for {@link #mightRelyOnFunctionalParameter}: maps a functional-interface parameter of a
+   * method whose body is in source code to true if a use of the parameter in that body relies on
+   * the purity of the argument. It holds no result that might change once javac attributes the
+   * body. The functional method of the parameter's type is determined by the parameter.
+   */
+  private final Map<VariableElement, Boolean> bodyReliesOnFunctionalParameter = new HashMap<>();
 
   /**
    * Returns true if {@code method} can be overridden.
@@ -4302,7 +4320,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
 
     List<CallableDeclaration> result = new ArrayList<>();
+    // The declarations in `result`, for fast membership tests.
+    Set<ExecutableElement> found = new HashSet<>();
     result.add(new CallableDeclaration(functionalMethod, targetType));
+    found.add(functionalMethod);
     TypeElement functionalInterface = (TypeElement) targetType.asElement();
     // Use the functional interface's declared type, whose type arguments are its own type
     // variables, so that a wildcard in the type of `tree` does not matter.
@@ -4316,7 +4337,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       for (ExecutableElement method : ElementFilter.methodsIn(supertype.getEnclosedElements())) {
         if (!method.equals(functionalMethod)
             && isOverrideEquivalent(
-                method, interfaceType, functionalMethod, functionalMethodType)) {
+                method, interfaceType, functionalMethod, functionalMethodType)
+            && found.add(method)) {
           result.add(new CallableDeclaration(method, targetType));
         }
       }
@@ -4343,8 +4365,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           }
           for (ExecutableElement method :
               ElementFilter.methodsIn(supertype.getEnclosedElements())) {
-            if (result.stream().noneMatch(callable -> callable.declaration().equals(method))
+            if (!found.contains(method)
                 && isOverrideEquivalent(method, bound, functionalMethod, targetMethodType)) {
+              found.add(method);
               result.add(new CallableDeclaration(method, bound));
             }
           }
