@@ -1737,7 +1737,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     for (int i = 1; i < identifiers.length; i++) {
       TypeDeclaration<?> nestedType = memberTypeDeclaration(declaration, identifiers[i]);
       if (nestedType == null) {
-        Object inherited = inheritedMemberType(declaration, identifiers[i], false, usePackage);
+        Object inherited =
+            inheritedMemberType(declaration, identifiers[i], false, usePackage, false);
         if (inherited instanceof UndeterminedMemberType) {
           throw new UndeterminedNameException();
         } else if (!(inherited instanceof TypeDeclaration<?> inheritedDecl)) {
@@ -3251,7 +3252,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     int innermostDollar = -1;
     while (true) {
       String binaryName = candidate.toString();
-      if (classFileExists(binaryName)
+      if (hasClassFile(binaryName)
           && (innermostDollar < 0
               || isPossibleMemberClassFile(
                   binaryName,
