@@ -624,40 +624,6 @@ public class ValueTransfer extends CFTransfer {
   }
 
   /**
-   * {@inheritDoc}
-   *
-   * <p>An integral value that is converted to {@code float} keeps its {@code IntVal} or {@code
-   * IntRange} annotation, even if the conversion rounds it (see {@code
-   * ValueAnnotatedTypeFactory.roundToFloat}). {@link #mightWidenInexactly} accounts for that when
-   * such a {@code float} is compared, but not after the {@code float} is widened to a {@code
-   * double} that is stored, as in {@code double d = (float) i;}: the range of {@code d} might not
-   * contain its value, and {@code d} has type {@code double}, so nothing indicates the earlier
-   * rounding. So this method rounds the annotation of a {@code float} that is widened to {@code
-   * double}.
-   */
-  @Override
-  public TransferResult<CFValue, CFStore> visitWideningConversion(
-      WideningConversionNode n, TransferInput<CFValue, CFStore> p) {
-    TransferResult<CFValue, CFStore> result = super.visitWideningConversion(n, p);
-    TypeMirror operandType = n.getOperand().getType();
-    CFValue value = result.getResultValue();
-    if (value == null || TypeKindUtils.primitiveOrBoxedToTypeKind(operandType) != TypeKind.FLOAT) {
-      return result;
-    }
-    // `anno` is null if `value` has no Value Checker annotation; then there is nothing to round.
-    AnnotationMirror anno = getValueAnnotation(value);
-    if (anno == null) {
-      return result;
-    }
-    AnnotationMirror rounded = atypeFactory.roundToFloat(anno, operandType);
-    if (!AnnotationUtils.areSame(rounded, anno)) {
-      result.setResultValue(
-          analysis.createSingleAnnotationValue(rounded, value.getUnderlyingType()));
-    }
-    return result;
-  }
-
-  /**
    * If array.length is encountered, transforms its @IntVal annotation into an @ArrayLen annotation
    * for array.
    */
@@ -1366,6 +1332,11 @@ public class ValueTransfer extends CFTransfer {
     int numResultValues = lefts.size() * rights.size();
     List<Boolean> resultValues = new ArrayList<>(numResultValues);
 
+    // The values with which to refine each operand; the elements correspond to those of `lefts` and
+    // `rights`.
+    List<? extends Number> storedLefts = valuesAsWritten(leftType, leftAnno, lefts);
+    List<? extends Number> storedRights = valuesAsWritten(rightType, rightAnno, rights);
+
     // These lists are used to refine the values in the store based on the results of the
     // comparison.
     List<Number> thenLeftVals = new ArrayList<>(numResultValues);
@@ -1393,11 +1364,11 @@ public class ValueTransfer extends CFTransfer {
             };
         resultValues.add(result);
         if (result) {
-          thenLeftVals.add(lefts.get(leftIndex));
-          thenRightVals.add(rights.get(rightIndex));
+          thenLeftVals.add(storedLefts.get(leftIndex));
+          thenRightVals.add(storedRights.get(rightIndex));
         } else {
-          elseLeftVals.add(lefts.get(leftIndex));
-          elseRightVals.add(rights.get(rightIndex));
+          elseLeftVals.add(storedLefts.get(leftIndex));
+          elseRightVals.add(storedRights.get(rightIndex));
         }
       }
     }
@@ -1408,6 +1379,30 @@ public class ValueTransfer extends CFTransfer {
     createAnnotationFromResultsAndAddToStore(elseStore, elseRightVals, rightNode);
 
     return resultValues;
+  }
+
+  /**
+   * Returns the values with which to refine an expression after a comparison. If {@code type} is
+   * integral and {@code anno} is an {@code @IntVal} annotation, those are the values that {@code
+   * anno} contains. Otherwise, they are {@code castValues}.
+   *
+   * <p>An {@code @IntVal} annotation can write a negative value as the unsigned number with the
+   * same bits. For example, a {@code byte} that is {@code @IntVal(200)} has the run-time value -56.
+   * A comparison uses the run-time value, but the greatest lower bound of {@code @IntVal(-56)} and
+   * the stored annotation {@code @IntVal(200)} is bottom, so refinement must use 200.
+   *
+   * @param type the type of an expression
+   * @param anno the Value Checker annotation of the expression
+   * @param castValues the values of {@code anno}, cast to {@code type}
+   * @return the values with which to refine the expression; each element corresponds to the element
+   *     of {@code castValues} at the same index
+   */
+  private List<? extends Number> valuesAsWritten(
+      TypeMirror type, AnnotationMirror anno, List<? extends Number> castValues) {
+    return TypesUtils.isIntegralPrimitiveOrBoxed(type)
+            && AnnotationUtils.areSameByName(anno, ValueAnnotatedTypeFactory.INTVAL_NAME)
+        ? atypeFactory.getIntValues(anno)
+        : castValues;
   }
 
   /**
@@ -1747,7 +1742,7 @@ public class ValueTransfer extends CFTransfer {
         // conversion whose result the store does not round, as in `float f = i;` or `double d =
         // l;`.  If so, its range might not contain its value.  A conversion of a `float` to
         // `double`, as in `double d = (float) i;`, rounds the annotation of the `float`
-        // (`visitWideningConversion` and a cast do so), so the precision of the type of `node`
+        // (`getWidenedAnnotations` and a cast do so), so the precision of the type of `node`
         // determines whether its annotation might be stale.
         TypeKind kind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
         if (kind == null || !TypeKindUtils.isFloatingPoint(kind)) {
@@ -1756,7 +1751,7 @@ public class ValueTransfer extends CFTransfer {
         if (anno != null
             && AnnotationUtils.areSameByName(anno, ValueAnnotatedTypeFactory.DOUBLEVAL_NAME)) {
           // The @DoubleVal annotation of a `double` describes its run-time values, as for
-          // `double d = 16777217.0;`:  `visitWideningConversion` and a cast round the annotation of
+          // `double d = 16777217.0;`:  `getWidenedAnnotations` and a cast round the annotation of
           // a `float` that is converted to `double`.
           if (kind == TypeKind.DOUBLE) {
             return false;
@@ -1889,7 +1884,8 @@ public class ValueTransfer extends CFTransfer {
    *
    * @param store the store
    * @param results the result values, of the type of the expression that {@code node} represents
-   *     (which is the type before any widening conversion)
+   *     (which is the type before any widening conversion), except that a negative value can be
+   *     written as the unsigned number with the same bits, such as 200 for the {@code byte} -56
    * @param node the node whose existing annotation to refine
    */
   private void createAnnotationFromResultsAndAddToStore(CFStore store, List<?> results, Node node) {

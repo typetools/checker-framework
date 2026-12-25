@@ -41,6 +41,19 @@ public class SwitchSelectorAssignmentRelocatesGuard {
     }
   }
 
+  // The guard might change `field`, so the case refines `n` but not `field`.
+  void fieldWrittenByGuard(E n) {
+    switch (field = n) {
+      case E e when reset() -> {}
+      case B -> {
+        @EnumVal("B") E x = n;
+        // :: error: (assignment)
+        @EnumVal("B") E y = field;
+      }
+      case A -> {}
+    }
+  }
+
   static E choose(int ignored) {
     return E.B;
   }
