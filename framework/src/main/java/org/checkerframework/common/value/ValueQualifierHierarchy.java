@@ -721,7 +721,7 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
         // the range of `long` (or 2^63, the conversion of `Long.MAX_VALUE`) is the conversion of
         // an integer, so the conversions of the integers in the range are the integral `double`s
         // from the conversion of its lower bound to the conversion of its upper bound.
-        Range subRange = atypeFactory.getRange(subAnno);
+        Range subRange = getNonNullRange(subAnno);
         if (subRange.isNothing()) {
           return true;
         }
