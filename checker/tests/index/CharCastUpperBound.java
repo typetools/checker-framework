@@ -62,13 +62,15 @@ public class CharCastUpperBound {
     return a[(char) c];
   }
 
-  void nonNegativeDouble(int limit, @DoubleVal({1.5, 100.5}) double d) {
+  // The value 0.5 makes the cast yield `@NonNegative char`.  If the cast yielded `@Positive char`,
+  // then the Lower Bound Checker would issue a cast.unsafe warning, which is irrelevant here.
+  void nonNegativeDouble(int limit, @DoubleVal({0.5, 100.5}) double d) {
     if (d < limit) {
       @LessThan("limit") char c = (char) d;
     }
   }
 
-  void possiblyNegativeDouble(int limit, @DoubleVal({-1.0, 1.5}) double d) {
+  void possiblyNegativeDouble(int limit, @DoubleVal({-1.0, 0.5}) double d) {
     if (d < limit) {
       // :: error: [assignment]
       @LessThan("limit") char c = (char) d;
