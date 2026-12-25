@@ -2,6 +2,7 @@ package org.checkerframework.framework.util.typeinference8.types;
 
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -17,6 +18,7 @@ import org.checkerframework.framework.util.typeinference8.types.VariableBounds.B
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext;
 import org.checkerframework.javacutil.AnnotationMirrorMap;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
+import org.checkerframework.javacutil.AnnotationUtils;
 
 /**
  * A use of an inference variable. This class keeps track of whether the use of this variable has a
@@ -205,6 +207,40 @@ public class UseOfVariable extends AbstractType {
    */
   boolean hasVariableQualifiers() {
     return !hasPrimaryAnno && !ignoreAnnotations;
+  }
+
+  /**
+   * Adds a qualifier bound for the variable that this is a use of, consisting of the qualifiers in
+   * {@code annotations} whose hierarchy has no primary annotation on this use. Unlike {@link
+   * #addQualifierBound}, which adds nothing if this use has a primary annotation in any hierarchy,
+   * this method adds the qualifiers of every hierarchy in which this use is not annotated. Like
+   * {@link #addQualifierBound}, this method adds nothing if this use ignores annotations.
+   *
+   * @param kind the kind of bound
+   * @param annotations the qualifiers to add
+   */
+  public void addQualifierBoundInUnannotatedHierarchies(
+      BoundKind kind, Set<? extends AbstractQualifier> annotations) {
+    if (ignoreAnnotations) {
+      return;
+    }
+    if (!hasPrimaryAnno) {
+      variable.getBounds().addQualifierBound(kind, annotations);
+      return;
+    }
+    Set<String> annotatedHierarchies = new HashSet<>();
+    for (AnnotationMirror top : tops) {
+      annotatedHierarchies.add(AnnotationUtils.annotationName(top));
+    }
+    Set<AbstractQualifier> unannotated = new HashSet<>();
+    for (AbstractQualifier qual : annotations) {
+      if (!annotatedHierarchies.contains(qual.hierarchyName)) {
+        unannotated.add(qual);
+      }
+    }
+    if (!unannotated.isEmpty()) {
+      variable.getBounds().addQualifierBound(kind, unannotated);
+    }
   }
 
   /**

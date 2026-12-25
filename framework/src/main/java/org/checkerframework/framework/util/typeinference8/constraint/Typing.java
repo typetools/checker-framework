@@ -418,7 +418,9 @@ public class Typing extends TypeConstraint {
    * level of nesting, as {@link #reduceSubtypeArray} does when it recurs on a component subtype
    * constraint.
    *
-   * <p>This method adds no bound from a component type that ignores annotations.
+   * <p>This method adds no bound from a component type that ignores annotations. It adds no
+   * qualifier in a hierarchy in which the use of the variable has a primary annotation (see {@link
+   * UseOfVariable#addQualifierBoundInUnannotatedHierarchies}).
    *
    * <p>An instantiation that ignores annotations, such as the one that the use {@code Box<@NonNull
    * B>} gives a variable B, can make an array type such as {@code B[]} proper before this
@@ -463,7 +465,7 @@ public class Typing extends TypeConstraint {
         && sOriginComponent.isUseOfVariable()
         && !tComponentType.ignoreAnnotations) {
       ((UseOfVariable) sOriginComponent)
-          .addQualifierBound(
+          .addQualifierBoundInUnannotatedHierarchies(
               BoundKind.LOWER,
               AbstractQualifier.removeUnsolvedPolymorphic(tComponentType.getQualifiers()));
     }
@@ -473,7 +475,7 @@ public class Typing extends TypeConstraint {
         && tOriginComponent.isUseOfVariable()
         && !sComponentType.ignoreAnnotations) {
       ((UseOfVariable) tOriginComponent)
-          .addQualifierBound(
+          .addQualifierBoundInUnannotatedHierarchies(
               BoundKind.UPPER,
               AbstractQualifier.removeUnsolvedPolymorphic(sComponentType.getQualifiers()));
     }
