@@ -306,7 +306,9 @@ public abstract class AbstractType {
    * Pair<B, @Nullable String>}, or in the bound of a wildcard, such as {@code ? extends B}; see
    * {@link #isConsistentWithVariableBounds}. The reduction of the constraint makes that type
    * argument an equal, lower, or upper bound of the variable, so a view that is not consistent
-   * would make inference fail.
+   * would make inference fail. For the same reason, if {@code superType} uses a variable more than
+   * once, as in {@code IHolder2<B, B>}, then the bounds that the view gives that variable must also
+   * be compatible with one another.
    *
    * <p>A bound's view agrees with {@code superType} if the type hierarchy accepts the view as a
    * subtype of {@code superType} with each type argument, at any depth, that is not a proper type
@@ -360,7 +362,7 @@ public abstract class AbstractType {
           || view.isRaw()
           || viewTypeArgs == null
           || viewTypeArgs.size() != superTypeArgs.size()
-          || !isConsistentWithVariableBounds(viewTypeArgs, superTypeArgs)) {
+          || !isConsistentWithVariableBounds(viewTypeArgs, superTypeArgs, new ArrayList<>())) {
         continue;
       }
       if (firstConsistentView == null) {
@@ -572,17 +574,30 @@ public abstract class AbstractType {
    * example, {@code @NonNull U} is compatible with an equal bound {@code @Nullable U} of B if the
    * type argument is {@code ? extends B}, but not if it is {@code ? super B} or B.
    *
+   * <p>If {@code superTypeArgs} contains more than one use of a variable, then the bounds that the
+   * view gives that variable must also be compatible with one another. For example, if {@code
+   * superTypeArgs} is {@code <B, B>}, then {@code <@NonNull U, @NonNull U>} is consistent, but
+   * {@code <@Nullable U, @NonNull U>} is not, even if B has no bounds.
+   *
    * @param viewTypeArgs the type arguments of a view of a type as the class of a parameterized type
    * @param superTypeArgs the type arguments of that parameterized type; the same length as {@code
    *     viewTypeArgs}
+   * @param impliedBounds the bounds that the type arguments of the view that have already been
+   *     checked give to inference variables; this method adds to it
    * @return true if the type arguments of the view are compatible with the current bounds of the
-   *     inference variables that are type arguments of the parameterized type
+   *     inference variables that are type arguments of the parameterized type, and with {@code
+   *     impliedBounds}
    */
   private boolean isConsistentWithVariableBounds(
-      List<AbstractType> viewTypeArgs, List<AbstractType> superTypeArgs) {
+      List<AbstractType> viewTypeArgs,
+      List<AbstractType> superTypeArgs,
+      List<ImpliedBound> impliedBounds) {
     for (int i = 0; i < superTypeArgs.size(); i++) {
       if (!argumentIsConsistentWithVariableBounds(
-          viewTypeArgs.get(i), superTypeArgs.get(i), VariableBounds.BoundKind.EQUAL)) {
+          viewTypeArgs.get(i),
+          superTypeArgs.get(i),
+          VariableBounds.BoundKind.EQUAL,
+          impliedBounds)) {
         return false;
       }
     }
@@ -592,7 +607,7 @@ public abstract class AbstractType {
   /**
    * Returns true if {@code viewArg} is compatible with the current proper bounds of the inference
    * variables that {@code superArg} contains at the corresponding positions; see {@link
-   * #isConsistentWithVariableBounds(List, List)}.
+   * #isConsistentWithVariableBounds(List, List, List)}.
    *
    * @param viewArg a type argument of a view of a type as the class of a parameterized type, or a
    *     part of one
@@ -601,11 +616,16 @@ public abstract class AbstractType {
    *     that {@code viewArg} is for {@code superArg}. For example, {@code LOWER} means that {@code
    *     viewArg} must be a subtype of {@code superArg}. If {@code superArg} is a wildcard, then
    *     this is {@code EQUAL}, and {@code superArg} must contain {@code viewArg}.
+   * @param impliedBounds the bounds that the parts of the view that have already been checked give
+   *     to inference variables; this method adds to it
    * @return true if {@code viewArg} is compatible with the current bounds of the inference
-   *     variables in {@code superArg}
+   *     variables in {@code superArg}, and with {@code impliedBounds}
    */
   private boolean argumentIsConsistentWithVariableBounds(
-      AbstractType viewArg, AbstractType superArg, VariableBounds.BoundKind kind) {
+      AbstractType viewArg,
+      AbstractType superArg,
+      VariableBounds.BoundKind kind,
+      List<ImpliedBound> impliedBounds) {
     if (!(viewArg instanceof ProperType properViewArg)
         || viewArg.getTypeKind() == TypeKind.WILDCARD
         || superArg.isProper()) {
@@ -614,16 +634,30 @@ public abstract class AbstractType {
     if (superArg instanceof UseOfVariable use) {
       // A use with a primary annotation gives the variable bounds whose annotations are ignored,
       // so the annotations of the view's type argument do not constrain it.
-      return !use.getAnnotatedType().getPrimaryAnnotations().isEmpty()
-          || isConsistentWithBounds(properViewArg, use.getVariable().getBounds(), kind);
+      if (!use.getAnnotatedType().getPrimaryAnnotations().isEmpty()) {
+        return true;
+      }
+      ImpliedBound impliedBound = new ImpliedBound(use.getVariable(), properViewArg, kind);
+      if (!isConsistentWithBounds(properViewArg, use.getVariable().getBounds(), kind)
+          || !isConsistentWithImpliedBounds(impliedBound, impliedBounds)) {
+        return false;
+      }
+      impliedBounds.add(impliedBound);
+      return true;
     }
     if (superArg.getTypeKind() == TypeKind.WILDCARD) {
       if (superArg.isUpperBoundedWildcard()) {
         return argumentIsConsistentWithVariableBounds(
-            viewArg, superArg.getWildcardUpperBound(), VariableBounds.BoundKind.LOWER);
+            viewArg,
+            superArg.getWildcardUpperBound(),
+            VariableBounds.BoundKind.LOWER,
+            impliedBounds);
       } else if (superArg.isLowerBoundedWildcard()) {
         return argumentIsConsistentWithVariableBounds(
-            viewArg, superArg.getWildcardLowerBound(), VariableBounds.BoundKind.UPPER);
+            viewArg,
+            superArg.getWildcardLowerBound(),
+            VariableBounds.BoundKind.UPPER,
+            impliedBounds);
       } else {
         return true;
       }
@@ -653,21 +687,95 @@ public abstract class AbstractType {
       return superArgArgs == null
           || viewArgArgs == null
           || superArgArgs.size() != viewArgArgs.size()
-          || isConsistentWithVariableBounds(viewArgArgs, superArgArgs);
+          || isConsistentWithVariableBounds(viewArgArgs, superArgArgs, impliedBounds);
     }
     if (superArg.getTypeKind() == TypeKind.ARRAY && viewArg.getTypeKind() == TypeKind.ARRAY) {
       AbstractType superComponent = superArg.getComponentType();
       AbstractType viewComponent = viewArg.getComponentType();
       return superComponent == null
           || viewComponent == null
-          || argumentIsConsistentWithVariableBounds(viewComponent, superComponent, kind);
+          || argumentIsConsistentWithVariableBounds(
+              viewComponent, superComponent, kind, impliedBounds);
     }
     return true;
   }
 
   /**
+   * A bound that viewing a type as the class of a parameterized type gives to an inference variable
+   * in that parameterized type. For example, the view {@code IHolder2<@Nullable U, @NonNull U>} as
+   * the class of {@code IHolder2<B, ? extends B>} gives B the equal bound {@code @Nullable U} and
+   * the lower bound {@code @NonNull U}.
+   *
+   * @param variable an inference variable
+   * @param type the bound, which is not a wildcard
+   * @param kind the kind of bound that {@code type} is for {@code variable}
+   */
+  private record ImpliedBound(Variable variable, ProperType type, VariableBounds.BoundKind kind) {}
+
+  /**
+   * Returns true if {@code impliedBound} is compatible with each bound in {@code impliedBounds} for
+   * the same inference variable. Two bounds are compatible if some type can satisfy both: for
+   * example, the equal bound {@code @Nullable U} is compatible with the lower bound {@code @NonNull
+   * U}, but not with the upper bound {@code @NonNull U}.
+   *
+   * @param impliedBound a bound that a view gives to an inference variable
+   * @param impliedBounds other bounds that the same view gives to inference variables
+   * @return true if {@code impliedBound} is compatible with {@code impliedBounds}
+   */
+  private boolean isConsistentWithImpliedBounds(
+      ImpliedBound impliedBound, List<ImpliedBound> impliedBounds) {
+    ProperType type = impliedBound.type();
+    VariableBounds.BoundKind kind = impliedBound.kind();
+    for (ImpliedBound other : impliedBounds) {
+      if (other.variable() != impliedBound.variable()) {
+        continue;
+      }
+      boolean consistent;
+      if (other.kind() == VariableBounds.BoundKind.EQUAL) {
+        consistent = isConsistentWithEqualBound(type, kind, other.type());
+      } else if (kind == VariableBounds.BoundKind.EQUAL) {
+        consistent = isConsistentWithEqualBound(other.type(), other.kind(), type);
+      } else if (kind == other.kind()) {
+        consistent = true;
+      } else {
+        ProperType lower = kind == VariableBounds.BoundKind.LOWER ? type : other.type();
+        ProperType upper = kind == VariableBounds.BoundKind.LOWER ? other.type() : type;
+        consistent = lower.isSubType(upper) == ConstraintSet.TRUE;
+      }
+      if (!consistent) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns true if an inference variable that is equal to {@code equalBound} can also have the
+   * bound {@code type}. If {@code kind} is {@code EQUAL} and the Java types of {@code type} and
+   * {@code equalBound} differ, then this method returns true, because the two types cannot be
+   * compared by their annotations.
+   *
+   * @param type a proper type that is not a wildcard
+   * @param kind the kind of bound that {@code type} is for the inference variable
+   * @param equalBound a proper type that is not a wildcard and that is an equal bound of the
+   *     inference variable
+   * @return true if {@code type}, as a bound of kind {@code kind}, is compatible with {@code
+   *     equalBound}
+   */
+  private boolean isConsistentWithEqualBound(
+      ProperType type, VariableBounds.BoundKind kind, ProperType equalBound) {
+    return switch (kind) {
+      case LOWER -> type.isSubType(equalBound) == ConstraintSet.TRUE;
+      case UPPER -> equalBound.isSubType(type) == ConstraintSet.TRUE;
+      case EQUAL ->
+          !context.modelTypes.isSameType(equalBound.getJavaType(), type.getJavaType())
+              || type.checkAnnotationEquality(equalBound) == ConstraintSet.TRUE;
+    };
+  }
+
+  /**
    * Returns true if {@code type} is compatible with {@code bounds}, the current bounds of an
-   * inference variable; see {@link #isConsistentWithVariableBounds(List, List)}.
+   * inference variable; see {@link #isConsistentWithVariableBounds(List, List, List)}.
    *
    * @param type a proper type that is not a wildcard
    * @param bounds the bounds of an inference variable
@@ -700,15 +808,7 @@ public abstract class AbstractType {
           || properEqual.getTypeKind() == TypeKind.WILDCARD) {
         continue;
       }
-      boolean consistent =
-          switch (kind) {
-            case LOWER -> type.isSubType(properEqual) == ConstraintSet.TRUE;
-            case UPPER -> properEqual.isSubType(type) == ConstraintSet.TRUE;
-            case EQUAL ->
-                !context.modelTypes.isSameType(properEqual.getJavaType(), type.getJavaType())
-                    || type.checkAnnotationEquality(properEqual) == ConstraintSet.TRUE;
-          };
-      if (!consistent) {
+      if (!isConsistentWithEqualBound(type, kind, properEqual)) {
         return false;
       }
     }
