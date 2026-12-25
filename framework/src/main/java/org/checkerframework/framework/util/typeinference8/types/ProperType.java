@@ -857,8 +857,8 @@ public class ProperType extends AbstractType {
     AnnotatedTypeMirror thisATM = compared.type1();
     AnnotatedTypeMirror otherATM = compared.type2();
     // Compare using the type hierarchy in both directions rather than AnnotatedTypeMirror#equals,
-    // which requires the underlying types to be the same object.  Compare the enclosing types too,
-    // which the type hierarchy does not.
+    // which requires the underlying types to be the same object.  Compare the type arguments of
+    // enclosing types too, which the type hierarchy does not.
     if (context.areMutualSubtypesIncludingEnclosingTypes(thisATM, otherATM)) {
       return ConstraintSet.TRUE;
     }
@@ -902,12 +902,12 @@ public class ProperType extends AbstractType {
     //
     // AnnotatedTypeMirror#equals does not compare enclosing types, so compare them separately.
     // Otherwise, a set of bounds would reject a bound that differs from a stored one only in the
-    // annotations of an enclosing type, as in `Outer<@NonNull String>.Inner` and `Outer<@Nullable
-    // String>.Inner`, and that bound would produce no constraints.  The comparison of the enclosing
-    // types compares the bounds of each wildcard within them too, because the type hierarchy does
-    // not distinguish `Outer<List<? super @NonNull String>>` from `Outer<List<? super @Nullable
-    // String>>`.  The enclosing types are compared only if the rest is equal, because the
-    // comparison uses the type hierarchy.
+    // type arguments of an enclosing type, as in `Outer<@NonNull String>.Inner` and
+    // `Outer<@Nullable String>.Inner`, and that bound would produce no constraints.  The comparison
+    // of the enclosing types compares the bounds of each wildcard within them too, because the type
+    // hierarchy does not distinguish `Outer<List<? super @NonNull String>>` from `Outer<List<?
+    // super @Nullable String>>`.  The enclosing types are compared only if the rest is equal,
+    // because the comparison uses the type hierarchy.
     //
     // The remaining fields are not compared: originVariables is determined by origin, and
     // upToDateVersion and partCache only record work already done.
@@ -1047,7 +1047,8 @@ public class ProperType extends AbstractType {
 
   /**
    * Returns true if {@code a} and {@code b} have the same Java type and each is a subtype of the
-   * other, as is each pair of their corresponding enclosing types (see {@link
+   * other, as is each pair of their corresponding enclosing types, ignoring the primary annotations
+   * of the enclosing types (see {@link
    * Java8InferenceContext#areMutualSubtypesIncludingEnclosingTypes}). Unlike {@link
    * AnnotatedTypeMirror#equals}, which {@link #equals} uses, this does not require the underlying
    * Java types to be the same object, so it can compare types made by separate applications of
@@ -1057,7 +1058,8 @@ public class ProperType extends AbstractType {
    * @param a an annotated type
    * @param b an annotated type
    * @return true if {@code a} and {@code b} have the same Java type and each is a subtype of the
-   *     other, as is each pair of their corresponding enclosing types
+   *     other, as is each pair of their corresponding enclosing types, ignoring the primary
+   *     annotations of the enclosing types
    */
   private boolean isSameAnnotatedType(AnnotatedTypeMirror a, AnnotatedTypeMirror b) {
     return context.types.isSameType((Type) a.getUnderlyingType(), (Type) b.getUnderlyingType())

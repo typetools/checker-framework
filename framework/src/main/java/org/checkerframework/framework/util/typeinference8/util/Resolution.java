@@ -201,13 +201,13 @@ public final class Resolution {
       }
       // `addBound` changes the instantiation only if it accepts the bound and returns true.  It
       // rejects `t` if `t` equals a stored bound (see ProperType#equals), even if the two differ in
-      // the annotations of their enclosing types.  That never discards a `t` whose primary
+      // the primary annotations of their enclosing types.  That never discards a `t` whose primary
       // annotations are not ignored: ProperType#equals distinguishes such a `t` from every bound
       // that ignores annotations, and `var` has no proper EQUAL bound that does not ignore
       // annotations, or VariableBounds#setInstantiationFromEqualBound would have made that bound
       // the instantiation.  A `t` that still ignores annotations, because the qualifier lower
       // bounds do not cover every hierarchy, can be discarded; then the instantiation keeps the
-      // annotations of the enclosing types of a stored bound.
+      // primary annotations of the enclosing types of a stored bound.
       added |= var.getBounds().addBound(null, BoundKind.EQUAL, t);
     }
     if (added) {
