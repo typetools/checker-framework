@@ -1,5 +1,5 @@
-// Test case for type argument inference of a generic method reference that is an operand of a
-// conditional expression, when the conditional expression is an argument of a generic method call.
+// Test case for type argument inference of a generic method reference that is within a conditional,
+// parenthesized, or switch expression that is an argument of a generic method call.
 // The target type of the method reference mentions the inference variables of the outer call.
 
 import java.util.List;
@@ -19,5 +19,16 @@ public class MethodRefInConditional {
 
   static void parenthesized(List<Integer> list) {
     each(list, (MethodRefInConditional::first));
+  }
+
+  static void switchExpression(List<Integer> list, int i) {
+    each(
+        list,
+        switch (i) {
+          case 0 -> MethodRefInConditional::first;
+          default -> {
+            yield MethodRefInConditional::second;
+          }
+        });
   }
 }
