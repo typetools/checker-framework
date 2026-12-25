@@ -284,6 +284,24 @@ public class SameLenTransfer extends CFTransfer {
   }
 
   /**
+   * Returns true if the right-hand side of {@code node} might reassign a variable that selects
+   * which variable {@code target} denotes, as {@code h = p} does in {@code h.arr = (h = p).arr}. A
+   * write to the target itself within the right-hand side, as in {@code h.arr = (h.arr = x)}, does
+   * not count, because {@code node} overwrites it.
+   *
+   * @param target the left-hand side of {@code node}
+   * @param node an assignment
+   * @return true if the right-hand side of {@code node} might reassign a variable that selects
+   *     which variable {@code target} denotes
+   */
+  private boolean rhsMightReassignSelector(JavaExpression target, AssignmentNode node) {
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    return IndexUtil.selectorMightName(
+        target,
+        expr -> dependentTypesHelper.mightNameVariableAssignedIn(expr, node.getExpression()));
+  }
+
+  /**
    * Insert a @SameLen annotation into the store as the SameLen type of each array listed in it.
    *
    * @param sameLenAnno a {@code @SameLen} annotation. Not just an annotation in the SameLen
@@ -482,10 +500,13 @@ public class SameLenTransfer extends CFTransfer {
    * candidate might change what it denotes:
    *
    * <ul>
-   *   <li>the candidate itself and, for an assignment target, the right-hand side of the
-   *       assignment, as {@code k = 1} in {@code arr[k] = (k = 1)}, unless the target denotes a
-   *       fixed variable (see {@link IndexUtil#denotesFixedVariable}), which the assignment writes
-   *       after evaluating its right-hand side, as {@code a} in {@code a = pick(a = other, x)};
+   *   <li>the candidate itself, unless it is an assignment target that denotes a fixed variable
+   *       (see {@link IndexUtil#denotesFixedVariable});
+   *   <li>for an assignment target, the right-hand side of the assignment, if it might reassign a
+   *       variable that selects which variable the target denotes, as {@code k = 1} does in {@code
+   *       arr[k] = (k = 1)}. A write to the target itself, as {@code a = other} in {@code a =
+   *       pick(a = other, x)}, does not matter, because the assignment writes the target after
+   *       evaluating its right-hand side;
    *   <li>for an assignment target, the assignment itself, if it might change which variable the
    *       target denotes, as {@code boxes[holder.arr.length].arr = x} might if {@code holder} is
    *       {@code boxes[0]};
@@ -525,12 +546,8 @@ public class SameLenTransfer extends CFTransfer {
         targetNamesValue = namesValueAfterward(target, laterNodes, enclosing);
       } else {
         targetNamesValue =
-            namesValueAfterward(
-                    target,
-                    laterNodes,
-                    enclosing,
-                    assignment.getTarget(),
-                    assignment.getExpression())
+            namesValueAfterward(target, laterNodes, enclosing, assignment.getTarget())
+                && !rhsMightReassignSelector(target, assignment)
                 && !IndexUtil.selectorMightName(
                     target, expr -> mightNameVariableAssignedBy(expr, assignment));
       }

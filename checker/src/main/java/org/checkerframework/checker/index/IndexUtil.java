@@ -13,7 +13,9 @@ import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
@@ -129,8 +131,8 @@ public final class IndexUtil {
    */
   @SuppressWarnings("interning:not.interned") // AST node comparison
   public static boolean isEvaluatedBefore(Node first, Node second, AnnotatedTypeFactory factory) {
-    Tree firstTree = first.getTree();
-    Tree secondTree = second.getTree();
+    Tree firstTree = operandTree(first);
+    Tree secondTree = operandTree(second);
     if (firstTree == null || secondTree == null) {
       return false;
     }
@@ -146,5 +148,26 @@ public final class IndexUtil {
         && parent.getLeaf() instanceof BinaryTree binary
         && TreeUtils.withoutParens(binary.getLeftOperand()) == firstTree
         && TreeUtils.withoutParens(binary.getRightOperand()) == secondTree;
+  }
+
+  /**
+   * Returns the tree of the source code expression whose value {@code node} represents, ignoring
+   * the conversions that the control flow graph applies to an operand of a binary operation. The
+   * tree of an unboxing conversion is a synthetic call such as {@code x.intValue()}, which does not
+   * appear in the source code; for such a node, this method returns the tree for {@code x}.
+   *
+   * @param node a node
+   * @return the tree of the expression that {@code node} converts, or the tree of {@code node} if
+   *     it is not a conversion; null if there is no such tree
+   */
+  private static @Nullable Tree operandTree(Node node) {
+    // Binary numeric promotion unboxes an operand and then widens it.
+    while (node instanceof WideningConversionNode widening) {
+      node = widening.getOperand();
+    }
+    if (node instanceof MethodInvocationNode invocation && invocation.isUnboxing()) {
+      node = invocation.getTarget().getReceiver();
+    }
+    return node.getTree();
   }
 }

@@ -2045,4 +2045,149 @@ public class Reassignment {
     }
     r.run();
   }
+
+  static class Limits {
+    // Not a compile-time constant, so the Value Checker does not know its value.
+    static final int LIMIT = new Object().hashCode();
+
+    static final int ZERO = 0;
+  }
+
+  Limits limits(int x, int y) {
+    return new Limits();
+  }
+
+  Limits limitsOfArray(int x, int[] y) {
+    return new Limits();
+  }
+
+  // The right operand reassigns `i` after the left operand reads it, so the comparison does not
+  // bound the new value of `i`.  The right operand also reassigns `end`, which the type of `i`
+  // names.
+  void lessThanRightOperandReassignsLeftOperand(int i, int end) {
+    if (i < end) {
+      if (i < limits(i = 100, end = 0).LIMIT) {
+        // :: error: [assignment]
+        @LessThan("Limits.LIMIT") int k = i;
+      }
+    }
+  }
+
+  // The same, for a non-strict comparison.
+  void lessThanOrEqualRightOperandReassignsLeftOperand(int i, int end) {
+    if (i < end) {
+      if (i <= limits(i = 100, end = 0).LIMIT) {
+        // :: error: [assignment]
+        @LessThan("Limits.LIMIT + 1") int k = i;
+      }
+    }
+  }
+
+  // The left operand reassigns `i` before the right operand reads it, so the comparison bounds the
+  // new value of `i`.
+  void lessThanLeftOperandReassignsRightOperand(int i, int j) {
+    if (limits(i = j, 0).LIMIT > i) {
+      @LessThan("Limits.LIMIT") int k = i;
+    }
+  }
+
+  // The right operand reassigns `end`, which the type of `i` names, but not `i` itself, so the
+  // comparison bounds `i`.
+  void lessThanKeepsBoundOfUnchangedOperand(int i, int end) {
+    if (i < end) {
+      if (i < limits(3, end = 0).LIMIT) {
+        @LessThan("Limits.LIMIT") int k = i;
+      }
+    }
+  }
+
+  // The subtraction reads `x` before the right operand reassigns it, so the bound of the new `x`,
+  // which names `a`, does not bound `y`.
+  void subtrahendNotRefinedByReassignedMinuend(int[] a, int[] b, int[] c, int x, int y, int t) {
+    if (x < b.length && t < a.length) {
+      if (x - y >= limitsOfArray(x = t, b = c).ZERO) {
+        // :: error: [assignment]
+        @LTLengthOf("a") int k = y;
+      }
+    }
+  }
+
+  // The same, for a strict comparison.
+  void subtrahendNotRefinedByReassignedMinuendStrict(
+      int[] a, int[] b, int[] c, int x, int y, int t) {
+    if (x < b.length && t < a.length) {
+      if (x - y > limitsOfArray(x = t, b = c).ZERO) {
+        // :: error: [assignment]
+        @LTLengthOf("a") int k = y;
+      }
+    }
+  }
+
+  // The type of `limit` names both `a`, which the right operand reassigns, and `b`.  The comparison
+  // ignores the fact about `a`, but uses the fact about `b`.
+  void comparisonKeepsOtherFactOfStaleAnnotation(
+      int[] a, int[] b, int[] shorter, @NonNegative int i, int limit) {
+    if (limit < a.length && limit < b.length) {
+      if (limit > i + positiveOf(a = shorter)) {
+        b[i] = 0;
+        // :: error: [array.access.unsafe.high]
+        a[i] = 0;
+      }
+    }
+  }
+
+  // The same, for a non-strict comparison.
+  void nonStrictComparisonKeepsOtherFactOfStaleAnnotation(
+      int[] a, int[] b, int[] shorter, @NonNegative int i, int limit) {
+    if (limit < a.length && limit < b.length) {
+      if (limit >= i + positiveOf(a = shorter)) {
+        b[i] = 0;
+        // :: error: [array.access.unsafe.high]
+        a[i] = 0;
+      }
+    }
+  }
+
+  // The outer assignment writes `h.arr` after its right-hand side does, and nothing reassigns `h`,
+  // so after the equality test `h.arr` has the same length as `x`.
+  void equalityFinalAssignmentOverwritesFieldWriteInRhs(Holder h, int[] x) {
+    if ((h.arr = (h.arr = x)) == x) {
+      int @SameLen("x") [] proof = h.arr;
+    }
+  }
+
+  // The right-hand side reassigns `h` after the target `h.arr` was evaluated, so afterward `h.arr`
+  // denotes a field of a different object.
+  void equalityRhsReassignsReceiverOfTarget(Holder h, Holder other, int[] x) {
+    if ((h.arr = pickSecond(positiveOfObject(h = other), x)) == x) {
+      // :: error: [assignment]
+      int @SameLen("x") [] proof = h.arr;
+    }
+  }
+
+  @LTLengthOf("#1") Integer boxedBound(int[] x, int ignored) {
+    throw new RuntimeException();
+  }
+
+  // The left operand, which the comparison unboxes, reassigns `i` before the right operand reads
+  // it, so the comparison bounds the new value of `i`.
+  void comparisonBoxedLeftOperandReassignsRightOperand(
+      int[] a, @NonNegative int i, @NonNegative int start) {
+    if (boxedBound(a, i = start) > i) {
+      a[i] = 0;
+    }
+    if ((boxedBound(a, i = start)) >= i) {
+      a[i] = 0;
+    }
+  }
+
+  // The right operand, which the comparison unboxes, reassigns `i` after the left operand reads it,
+  // so the comparison does not bound the new value of `i`.
+  void comparisonBoxedRightOperandReassignsLeftOperand(
+      int[] a, @NonNegative int i, @NonNegative int start) {
+    if (i < boxedBound(a, i = start)) {
+      // :: error: [array.access.unsafe.high.range]
+      a[i] = 0;
+    }
+  }
 }

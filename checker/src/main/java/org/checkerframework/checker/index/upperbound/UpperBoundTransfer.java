@@ -569,12 +569,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       CFStore store,
       TransferInput<CFValue, CFStore> in) {
     // larger > smaller
-    UBQualifier largerQual =
-        UBQualifier.createUBQualifier(largerAnno, (UpperBoundChecker) atypeFactory.getChecker());
+    UBQualifier largerQual = qualifierWithoutStaleFacts(larger, largerAnno, smaller);
     // larger + 1 >= smaller
     UBQualifier largerQualPlus1 = largerQual.plusOffset(1);
-    UBQualifier rightQualifier =
-        UBQualifier.createUBQualifier(smallerAnno, (UpperBoundChecker) atypeFactory.getChecker());
+    UBQualifier rightQualifier = qualifierWithoutStaleFacts(smaller, smallerAnno, larger);
     UBQualifier refinedRight = rightQualifier.combineFacts(largerQualPlus1);
 
     // See refineGTE.
@@ -599,28 +597,27 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Returns true if {@code operandJe}, the Java expression for {@code operand}, might name a
-   * variable that is reassigned after {@code operand} reads it: a variable that {@code operand}
-   * itself reassigns, or that {@code other} reassigns, unless {@code other} is evaluated before
-   * {@code operand}. For example, in {@code i + j < (j = n)}, the right operand reassigns {@code j}
-   * after the left operand reads it. But in {@code bound(a, i = start) > i}, the left operand
-   * reassigns {@code i} before the right operand reads it, so {@code i} names the value that was
-   * compared.
+   * Returns the upper bound qualifier of {@code operand}, an operand of a comparison, without each
+   * fact that might describe the old value of a variable that the comparison reassigns.
    *
-   * @param operandJe the Java expression for {@code operand}
+   * <p>If any fact of an operand might be stale, then {@link IndexRefinementInfo} gives the top
+   * annotation for the operand. In that case, this method recovers the facts that name no variable
+   * that the comparison reassigns. For example, in {@code limit > i + positiveOf(a = shorter)},
+   * where {@code limit} is {@code @LTLengthOf({"a", "b"})}, the result is {@code @LTLengthOf("b")}.
+   *
    * @param operand an operand of a comparison
+   * @param anno the annotation that {@link IndexRefinementInfo} gives for {@code operand}
    * @param other the other operand of the comparison
-   * @return true if {@code operandJe} might name a variable that is reassigned after {@code
-   *     operand} reads it
+   * @return the upper bound qualifier of {@code operand}, without stale facts
    */
-  private boolean mightBeReassignedAfterRead(JavaExpression operandJe, Node operand, Node other) {
-    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
-    String operandString = operandJe.toString();
-    if (dependentTypesHelper.mightNameVariableAssignedIn(operandString, operand)) {
-      return true;
+  private UBQualifier qualifierWithoutStaleFacts(Node operand, AnnotationMirror anno, Node other) {
+    UpperBoundChecker ubChecker = (UpperBoundChecker) atypeFactory.getChecker();
+    UBQualifier qualifier = UBQualifier.createUBQualifier(anno, ubChecker);
+    if (!qualifier.isUnknown()) {
+      return qualifier;
     }
-    return !IndexUtil.isEvaluatedBefore(other, operand, atypeFactory)
-        && dependentTypesHelper.mightNameVariableAssignedIn(operandString, other);
+    AnnotationMirror recovered = annotationWithoutFactsAssignedIn(operand, operand, other);
+    return recovered == null ? qualifier : UBQualifier.createUBQualifier(recovered, ubChecker);
   }
 
   /**
@@ -635,10 +632,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       AnnotationMirror rightAnno,
       CFStore store,
       TransferInput<CFValue, CFStore> in) {
-    UBQualifier leftQualifier =
-        UBQualifier.createUBQualifier(leftAnno, (UpperBoundChecker) atypeFactory.getChecker());
-    UBQualifier rightQualifier =
-        UBQualifier.createUBQualifier(rightAnno, (UpperBoundChecker) atypeFactory.getChecker());
+    UBQualifier leftQualifier = qualifierWithoutStaleFacts(left, leftAnno, right);
+    UBQualifier rightQualifier = qualifierWithoutStaleFacts(right, rightAnno, left);
     // A literal qualifier denotes an exact value, but left is only an upper bound on right, so a
     // literal left qualifier yields no refinement of right.
     UBQualifier refinedRight =
@@ -650,8 +645,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     // fact about an expression that names such a variable, and do not store a fact whose offset
     // names such a variable.  Except when refining `right` itself (see mightBeReassignedAfterRead),
     // the order of the operands is not taken into account, which is conservative.  The qualifiers
-    // of the operands themselves (`leftAnno` and `rightAnno`) were already checked; see
-    // IndexRefinementInfo.
+    // of the operands themselves contain no stale facts; see qualifierWithoutStaleFacts.
     Predicate<String> assignedInLeft = mightNameVariableAssignedIn(left);
     Predicate<String> assignedInOperands = mightNameVariableAssignedIn(left, right);
     if (leftQualifier.isLessThanLengthQualifier()) {
@@ -703,7 +697,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
           || stale.test(JavaExpression.fromNode(offsetNode).toString())) {
         return;
       }
-      UBQualifier minuendQual = withoutFactsNaming(stale).apply(getUBQualifier(minuend, in));
+      // If the comparison reassigns a variable that the minuend names, then the store in `in` might
+      // describe the new value of the variable, as in `x - y >= limits(x = t).ZERO` where `ZERO` is
+      // a static field.  Use the value that the analysis computed when the minuend was evaluated.
+      UBQualifier minuendQual =
+          stale.test(JavaExpression.fromNode(minuend).toString())
+              ? getUBQualifier(atypeFactory.getQualifierHierarchy(), analysis.getValue(minuend))
+              : getUBQualifier(minuend, in);
+      minuendQual = withoutFactsNaming(stale).apply(minuendQual);
       UBQualifier subtrahendQual = withoutFactsNaming(stale).apply(getUBQualifier(subtrahend, in));
 
       UBQualifier newQual =
