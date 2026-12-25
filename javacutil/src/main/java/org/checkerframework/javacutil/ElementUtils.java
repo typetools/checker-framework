@@ -1180,7 +1180,7 @@ public final class ElementUtils {
     // on the exceptions that the call might throw at run time can use
     // getRuntimeThrownTypesBoundOfNoArgumentCall.
     for (MethodSymbol other : candidates) {
-      if (other == method) {
+      if (other.equals(method)) {
         continue;
       }
       Type otherType = javacTypes.memberType(site, other);
