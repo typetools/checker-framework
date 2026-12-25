@@ -449,4 +449,84 @@ public class TypeVariableSubtypeOfIgnoredPosition {
       void testTwoIntersectionsSameNestedViews(H h, K k) {
     takeTwoPairIHolder2s(h, k);
   }
+
+  interface NullableUNonNullUIHolder2<U extends @Nullable Object>
+      extends IHolder2<@Nullable U, @NonNull U> {}
+
+  interface NonNullUNullableUIHolder2<U extends @Nullable Object>
+      extends IHolder2<@NonNull U, @Nullable U> {}
+
+  interface NonNullUNonNullUIHolder2<U extends @Nullable Object>
+      extends IHolder2<@NonNull U, @NonNull U> {}
+
+  static <B extends @Nullable Object> B getSame(IHolder2<B, B> h) {
+    throw new Error();
+  }
+
+  static <B extends @Nullable Object> void takeSameExtends(IHolder2<B, ? extends B> h) {}
+
+  static <B extends @Nullable Object> void takeSameSuper(IHolder2<B, ? super B> h) {}
+
+  static <B extends @Nullable Object> void takeExtendsSuper(IHolder2<? extends B, ? super B> h) {}
+
+  // The type IHolder2<B, B> uses B twice.  The first component of the upper bound of H would make B
+  // equal to both @Nullable U and @NonNull U, so inference views H through the second component,
+  // which makes B @NonNull U.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUNonNullUIHolder2<U> & NonNullUNonNullUIHolder2<U>>
+      void testIntersectionRepeatedVariable(H h) {
+    @NonNull U u = getSame(h);
+  }
+
+  static <
+          U extends @Nullable Object,
+          H extends NonNullUNullableUIHolder2<U> & NonNullUNonNullUIHolder2<U>>
+      void testIntersectionRepeatedVariableSecondArgument(H h) {
+    @NonNull U u = getSame(h);
+  }
+
+  // The first component would make B @NonNull U, with the lower bound @Nullable U.
+  static <
+          U extends @Nullable Object,
+          H extends NonNullUNullableUIHolder2<U> & NonNullUNonNullUIHolder2<U>>
+      void testIntersectionRepeatedVariableExtendsWildcard(H h) {
+    takeSameExtends(h);
+  }
+
+  // The first component would give B the upper bound @NonNull U, and make B equal to @Nullable U or
+  // give B the lower bound @Nullable U.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUNonNullUIHolder2<U> & NonNullUNonNullUIHolder2<U>>
+      void testIntersectionRepeatedVariableSuperWildcard(H h) {
+    takeSameSuper(h);
+    takeExtendsSuper(h);
+  }
+
+  interface NullableUPairNonNullUIHolder2<U extends @Nullable Object>
+      extends IHolder2<Pair<@Nullable U, @NonNull String>, @NonNull U> {}
+
+  interface NonNullUPairNonNullUIHolder2<U extends @Nullable Object>
+      extends IHolder2<Pair<@NonNull U, @NonNull String>, @NonNull U> {}
+
+  static <B extends @Nullable Object> void takePairSuper(
+      IHolder2<Pair<B, @NonNull String>, ? super B> h) {}
+
+  // One use of B is nested in Pair, and another is not.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUPairNonNullUIHolder2<U> & NonNullUPairNonNullUIHolder2<U>>
+      void testIntersectionRepeatedVariableNested(H h) {
+    takePairSuper(h);
+  }
+
+  // Each component makes B @Nullable U in some position, so no view makes B @NonNull U.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUNonNullUIHolder2<U> & NonNullUNullableUIHolder2<U>>
+      void testIntersectionRepeatedVariableError(H h) {
+    // :: error: [type.arguments.not.inferred]
+    @NonNull U u = getSame(h);
+  }
 }
