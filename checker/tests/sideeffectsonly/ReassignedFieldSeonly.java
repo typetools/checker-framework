@@ -1212,6 +1212,48 @@ public class ReassignedFieldSeonly {
       this.next = InnerLink.this;
       this.next.value = 1;
     }
+
+    // The object under construction is not an argument of the constructor.
+    @SideEffectsOnly("#1")
+    InnerLink(InnerLink p) {
+      this.next = p;
+      p.next.value++;
+    }
+
+    @SideEffectsOnly("#1")
+    InnerLink(InnerLink p, int unused) {
+      this.next = p;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.next.value++;
+    }
+  }
+
+  // The enclosing instance might be an argument of the constructor, even if the class of the object
+  // under construction is a subclass of the class of the enclosing instance.
+  static class EnclosingLink {
+    int value;
+    EnclosingLink next;
+
+    @SideEffectFree
+    EnclosingLink() {}
+
+    class InnerSubLink extends EnclosingLink {
+      @SideEffectsOnly({"#1", "EnclosingLink.this"})
+      InnerSubLink(EnclosingLink p, EnclosingLink q) {
+        EnclosingLink.this.next = q;
+        // :: error: (purity.incorrect.sideeffectsonly)
+        p.next.value++;
+      }
+
+      // The superclass constructor is passed the object under construction, but that object is
+      // still
+      // not an argument of this constructor.
+      @SideEffectsOnly("#1")
+      InnerSubLink(EnclosingLink p) {
+        this.next = p;
+        p.next.value++;
+      }
+    }
   }
 
   // An enclosing instance existed before the call.

@@ -2235,8 +2235,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * Returns true if the given expression is {@code this}, and it denotes the object that the
    * constructor being checked creates. Returns false if the code being checked is not a
-   * constructor, or if the class has an enclosing instance, whose {@code this} might be written in
-   * the same way.
+   * constructor.
+   *
+   * <p>If the class has an enclosing instance, then a {@code this} whose type is a supertype of the
+   * class might be that enclosing instance, as {@code Outer.this} is if the class extends {@code
+   * Outer}. So, for such a class, only a {@code this} whose type is the class itself is the object
+   * under construction: no enclosing instance has exactly that type.
    *
    * @param expr an expression
    * @return true if {@code expr} denotes the object that the constructor being checked creates
@@ -2248,12 +2252,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     TypeElement classElt = (TypeElement) constructor.getEnclosingElement();
     NestingKind nesting = classElt.getNestingKind();
-    if (!(nesting == NestingKind.TOP_LEVEL || nesting == NestingKind.MEMBER)
-        || TypesUtils.hasEnclosingType(classElt.asType())) {
+    if (!(nesting == NestingKind.TOP_LEVEL || nesting == NestingKind.MEMBER)) {
       return false;
     }
     Types types = checker.getTypeUtils();
-    return types.isSubtype(types.erasure(classElt.asType()), types.erasure(expr.getType()));
+    TypeMirror classType = types.erasure(classElt.asType());
+    TypeMirror exprType = types.erasure(expr.getType());
+    if (TypesUtils.hasEnclosingType(classElt.asType())) {
+      return types.isSameType(classType, exprType);
+    }
+    return types.isSubtype(classType, exprType);
   }
 
   /**
