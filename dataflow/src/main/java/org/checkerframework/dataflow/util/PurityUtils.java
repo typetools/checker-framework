@@ -294,8 +294,8 @@ public final class PurityUtils {
 
   /**
    * Returns the type of the parameter of {@code method} that receives argument {@code i}. For a
-   * varargs method, an argument at or after the last parameter is given the varargs component
-   * type, because only a primitive argument is of interest and a primitive cannot be the array.
+   * varargs method, an argument at or after the last parameter is given the varargs component type,
+   * because only a primitive argument is of interest and a primitive cannot be the array.
    *
    * @param method a method
    * @param parameters the parameters of {@code method}
