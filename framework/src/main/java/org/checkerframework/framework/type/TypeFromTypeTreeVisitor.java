@@ -494,6 +494,12 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
    * this method is already computing a supertype of that class, as for {@code Sub<S>.Inner} in
    * {@code class Sub<S> extends Super<S> implements Comparable<Sub<S>.Inner>}.
    *
+   * <p>When this method returns null, the enclosing type lacks the qualifiers that are written on
+   * the type arguments of the prefix, so a checker can miss an error. For example, in {@code class
+   * Sub<S, U extends Sub<@Nullable String, U>.Inner> extends Super<S>}, the upper bound of {@code
+   * U} lacks {@code @Nullable}, so the Nullness Checker does not report a dereference of the result
+   * of a method of {@code Inner} whose return type is the type parameter of {@code Super}.
+   *
    * @param prefixType the type of the prefix of a member select (the part before the last dot),
    *     such as {@code Sub<@Nullable String>} in {@code Sub<@Nullable String>.Inner}; it is not yet
    *     defaulted
