@@ -290,11 +290,9 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
     TypeKind castTypeKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType.getUnderlyingType());
     TypeKind exprTypeKind = TypeKindUtils.primitiveOrBoxedToTypeKind(exprType.getUnderlyingType());
 
-    if (castTypeKind == null || exprTypeKind == null) {
+    if (castTypeKind == null) {
       return super.isTypeCastSafe(castType, exprType);
     }
-
-    // The cast is from a numeric type and is to a numeric type.
 
     AnnotationMirror castAnno = castType.getPrimaryAnnotation();
     AnnotationMirror exprAnno = exprType.getPrimaryAnnotation();
@@ -308,9 +306,18 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
     // This check converts the values as signed values.  For an `@Unsigned` cast, this checker
     // computes the cast type from unsigned values instead, so this check does not show such a cast
     // to be safe unless the signed and unsigned conversions produce the same values.
+    //
+    // A cast from a reference type such as Object or Number (for which `exprTypeKind` is null) does
+    // not convert the value; it throws an exception if the value does not have the cast type.  The
+    // check is sound for such a cast because the conversion does not change a value that already
+    // has
+    // the cast type.  The check requires an integer range because `getCastResultAnnotation` cannot
+    // convert every annotation, such as `@StringVal`, to a numeric type.
     if (exprAnno != null
         && TypeKindUtils.isNumericPrimitive(castTypeKind)
-        && TypeKindUtils.isNumericPrimitive(exprTypeKind)) {
+        && (exprTypeKind == null
+            ? atypeFactory.isIntRange(exprAnno)
+            : TypeKindUtils.isNumericPrimitive(exprTypeKind))) {
       TypeMirror castTM = castType.getUnderlyingType();
       AnnotationMirror resultAnno =
           atypeFactory.getCastResultAnnotation(
@@ -318,6 +325,10 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
       if (qualHierarchy.isSubtypeShallow(resultAnno, castTM, castAnno, castTM)) {
         return true;
       }
+    }
+
+    if (exprTypeKind == null) {
+      return super.isTypeCastSafe(castType, exprType);
     }
 
     if (TypeKindUtils.isIntegral(castTypeKind) && TypeKindUtils.isIntegral(exprTypeKind)) {
