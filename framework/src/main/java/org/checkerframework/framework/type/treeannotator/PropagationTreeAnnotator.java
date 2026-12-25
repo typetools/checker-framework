@@ -138,15 +138,9 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
             // supertype of it, such as `Object`.
             annosTM = boxed.getUnderlyingType();
           } else {
-            // A boxed initializer is unboxed to its own primitive type, which might then be
-            // widened to the component type, as in `new long[] {anInteger}` (JLS 5.1.8, 5.1.2).
-            // An initializer whose type is a type variable, such as `T extends Integer`, unboxes
-            // to the primitive type of its bound.  `applyUnboxing` takes each hierarchy that
-            // `getUnboxedAnnotations` omits from the unboxing method's return type.
-            AnnotatedPrimitiveType unboxed = atypeFactory.applyUnboxing(initType);
-            annos =
-                convertPrimitive(
-                    unboxed.getAnnotations(), unboxed.getKind(), componentTM.getKind());
+            // The initializer is unboxed and might then be widened to the component type, as in
+            // `new long[] {anInteger}`.
+            annos = unboxAndConvert(initType, componentTM.getKind());
             annosTM = componentTM;
           }
         } else if (initIsPrimitive) {
@@ -359,6 +353,32 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
   }
 
   /**
+   * Returns the annotations of the value that results from unboxing a value of type {@code type}
+   * (JLS 5.1.8) and then converting it to {@code toKind}.
+   *
+   * <p>If unboxing conversion applies to {@code type}, then the value unboxes to its own primitive
+   * type before any primitive conversion, as when converting an {@code Integer}, or a {@code T
+   * extends Integer}, to {@code long}. Otherwise, the value unboxes directly to {@code toKind}.
+   * This happens for a cast such as {@code (int) anObject}. It also happens for an array
+   * initializer that is a generic method call, such as {@code Collections.max(List.of(1, 2))} in
+   * {@code new int[] {Collections.max(List.of(1, 2))}}: while type argument inference for the call
+   * is in progress, the type of the call is the method's declared return type, such as {@code T}.
+   *
+   * @param type a non-primitive type
+   * @param toKind the primitive type to convert to, such as {@code long}
+   * @return the annotations of the converted value
+   */
+  private AnnotationMirrorSet unboxAndConvert(AnnotatedTypeMirror type, TypeKind toKind) {
+    if (!TypesUtils.isUnboxable(type.getUnderlyingType(), atypeFactory.types)) {
+      return atypeFactory.getUnboxedAnnotations(type.getAnnotations(), toKind);
+    }
+    // `applyUnboxing` takes each hierarchy that `getUnboxedAnnotations` omits from the return type
+    // of the unboxing method, such as `Integer.intValue()`.
+    AnnotatedPrimitiveType unboxed = atypeFactory.applyUnboxing(type);
+    return convertPrimitive(unboxed.getAnnotations(), unboxed.getKind(), toKind);
+  }
+
+  /**
    * Returns the annotations that a widening or narrowing primitive conversion (JLS 5.1.2, 5.1.3)
    * from {@code fromKind} to {@code toKind} gives a value whose annotations are {@code annos}, as
    * computed by {@link AnnotatedTypeFactory#getWidenedAnnotations} or {@link
@@ -498,19 +518,9 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
       boolean castIsPrimitive = TypesUtils.isPrimitive(type.getUnderlyingType());
       if (castIsPrimitive && !exprIsPrimitive) {
         // A cast of a reference to a primitive type unboxes the expression before any primitive
-        // conversion (JLS 5.5).  The expression unboxes to its own primitive type, as in
-        // `(long) anInteger` or `(long) t` where `T extends Integer`, or, if its type is not a
-        // boxed primitive, to the cast type, as in `(int) anObject`.
-        if (exprKind == null) {
-          exprKind = type.getKind();
-          expressionAnnos = atypeFactory.getUnboxedAnnotations(expressionAnnos, exprKind);
-        } else {
-          // `applyUnboxing` takes each hierarchy that `getUnboxedAnnotations` omits from the
-          // unboxing method's return type, such as that of `Integer.intValue()`.
-          expressionAnnos = atypeFactory.applyUnboxing(exprType).getAnnotations();
-        }
-      }
-      if (castKind != null && exprKind != null) {
+        // conversion (JLS 5.5).
+        expressionAnnos = unboxAndConvert(exprType, type.getKind());
+      } else if (castKind != null && exprKind != null) {
         expressionAnnos = convertPrimitive(expressionAnnos, exprKind, castKind);
       }
       // A cast of a primitive to a reference type, such as `(Integer) anInt` or `(Object) anInt`,
