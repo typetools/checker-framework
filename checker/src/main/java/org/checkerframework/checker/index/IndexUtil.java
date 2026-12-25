@@ -127,6 +127,7 @@ public final class IndexUtil {
    * @return true if {@code first} and {@code second} represent the left and the right operand of
    *     the same binary operation
    */
+  @SuppressWarnings("interning:not.interned") // AST node comparison
   public static boolean isEvaluatedBefore(Node first, Node second, AnnotatedTypeFactory factory) {
     Tree firstTree = first.getTree();
     Tree secondTree = second.getTree();
