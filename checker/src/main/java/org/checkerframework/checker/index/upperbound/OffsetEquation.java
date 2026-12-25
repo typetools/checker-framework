@@ -1,5 +1,6 @@
 package org.checkerframework.checker.index.upperbound;
 
+import com.sun.source.tree.Tree;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -10,8 +11,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.value.ValueAnnotatedTypeFactory;
 import org.checkerframework.common.value.ValueCheckerUtils;
 import org.checkerframework.dataflow.cfg.node.Node;
-import org.checkerframework.dataflow.cfg.node.NumericalAdditionNode;
-import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
+import org.checkerframework.dataflow.expression.BinaryOperation;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.framework.util.dependenttypes.DependentTypesError;
@@ -479,51 +479,45 @@ public class OffsetEquation {
   /**
    * Creates an offset equation from the Node.
    *
-   * <p>If node is an addition or subtraction node, then this method is called recursively on the
-   * left and right-hand nodes and the two equations are added/subtracted to each other depending on
-   * the value of op.
-   *
-   * <p>Otherwise, the returned equation is created by converting the node to a {@link
-   * org.checkerframework.dataflow.expression.JavaExpression} and then added as a term to the
-   * returned equation. If op is '-' then it is a subtracted term.
+   * <p>The equation has a separate term for each operand of a sum or difference, at any depth. For
+   * example, if node is {@code b - (c - 1)} and op is '-', then the returned equation is {@code c -
+   * b - 1}. Each term is the string representation of a {@link JavaExpression}. If an operand
+   * cannot be represented as a {@link JavaExpression}, then the returned equation has an error.
    *
    * @param node the Node from which to create an offset equation
    * @param factory an AnnotationProvider
    * @param op '+' or '-'
-   * @return an offset equation from the Node
+   * @return an offset equation for node if op is '+', or for the negation of node if op is '-'
    */
   public static OffsetEquation createOffsetFromNode(
       Node node, AnnotationProvider factory, char op) {
     assert op == '+' || op == '-';
     OffsetEquation eq = new OffsetEquation();
-    createOffsetFromNode(node, factory, eq, op);
+    eq.addJavaExpression(op, JavaExpression.fromNode(node));
     return eq;
   }
 
   /**
-   * Updates an offset equation from a Node.
+   * Adds {@code expression} to this equation or subtracts it from this equation, side-effecting
+   * this equation. If {@code expression} is a sum or difference, then adds or subtracts each of its
+   * operands separately. If an operand is {@link Unknown}, then this equation gets an error.
    *
-   * @param node the Node from which to create an offset equation
-   * @param factory an AnnotationProvider
-   * @param eq an OffsetEquation to update
-   * @param op '+' or '-'
+   * @param op '+' to add {@code expression}, or '-' to subtract it
+   * @param expression the expression to add or subtract
    */
-  private static void createOffsetFromNode(
-      Node node, AnnotationProvider factory, OffsetEquation eq, char op) {
-    JavaExpression je = JavaExpression.fromNode(node);
-    if (je instanceof Unknown || je == null) {
-      if (node instanceof NumericalAdditionNode nan) {
-        createOffsetFromNode(nan.getLeftOperand(), factory, eq, op);
-        createOffsetFromNode(nan.getRightOperand(), factory, eq, op);
-      } else if (node instanceof NumericalSubtractionNode nsn) {
-        createOffsetFromNode(nsn.getLeftOperand(), factory, eq, op);
-        char other = op == '+' ? '-' : '+';
-        createOffsetFromNode(nsn.getRightOperand(), factory, eq, other);
-      } else {
-        eq.error = node.toString();
-      }
+  private void addJavaExpression(char op, JavaExpression expression) {
+    if (expression instanceof Unknown) {
+      error = expression.toString();
+    } else if (expression instanceof BinaryOperation sum
+        && sum.getOperationKind() == Tree.Kind.PLUS) {
+      addJavaExpression(op, sum.getLeft());
+      addJavaExpression(op, sum.getRight());
+    } else if (expression instanceof BinaryOperation difference
+        && difference.getOperationKind() == Tree.Kind.MINUS) {
+      addJavaExpression(op, difference.getLeft());
+      addJavaExpression(op == '+' ? '-' : '+', difference.getRight());
     } else {
-      eq.addTerm(op, je.toString());
+      addTerm(op, expression.toString());
     }
   }
 }
