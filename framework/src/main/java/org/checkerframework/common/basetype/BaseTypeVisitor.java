@@ -299,11 +299,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   protected @Nullable MethodTree methodTree = null;
 
   /**
-   * The result of {@link #validateTypeOf} for each type cast and each array creation in the current
-   * compilation unit that it has validated. Both {@link #commonAssignmentCheck} and the visitor
-   * method for the expression ({@link #visitTypeCast} or {@link #visitNewArray}) validate an
-   * expression that initializes or is assigned to a variable. Reusing the result reports each error
-   * in the type that the expression writes, such as a "type.argument" error, only once.
+   * The result of {@link #validateTypeOf} for each type cast, each array creation, and each class
+   * instance creation in the current compilation unit that it has validated. Both {@link
+   * #commonAssignmentCheck} and the visitor method for the expression ({@link #visitTypeCast},
+   * {@link #visitNewArray}, or {@link #visitNewClass}) validate an expression that initializes or
+   * is assigned to a variable. Reusing the result reports each error in the type that the
+   * expression writes, such as a "type.argument" error, only once.
    */
   private final IdentityHashMap<Tree, Boolean> expressionValidity = new IdentityHashMap<>();
 
@@ -5971,7 +5972,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   public boolean validateTypeOf(Tree tree) {
     if (tree instanceof ParenthesizedTree parenthesizedTree) {
       ExpressionTree withoutParens = TreeUtils.withoutParens(parenthesizedTree);
-      if (withoutParens instanceof TypeCastTree || withoutParens instanceof NewArrayTree) {
+      if (withoutParens instanceof TypeCastTree
+          || withoutParens instanceof NewArrayTree
+          || withoutParens instanceof NewClassTree) {
         // Validate the expression itself, as the visitor method for it does, so that the result
         // for it is reused and its errors are reported only once.  For example,
         // commonAssignmentCheck validates the initializer `((@Tainted @Untainted String) o)`.
@@ -6021,30 +6024,24 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           }
         }
       }
-      // The type of a cast expression is the capture of the cast type, whose captured type
-      // variables do not correspond to the wildcard trees in the cast type tree.  For a declared
-      // cast type, validate the cast type as written, so that BaseTypeValidator validates, for
-      // example, the bound `Strict<@Nullable String>` in `(List<? extends Strict<@Nullable
-      // String>>) o` with the tree that writes it.  BaseTypeValidator#visitParameterizedType
-      // applies capture conversion itself.  For any other cast type, such as an intersection type,
-      // getUncapturedCastType returns the captured type.
-      case TYPE_CAST -> {
+      case TYPE_CAST, NEW_ARRAY, NEW_CLASS -> {
         Boolean previousResult = expressionValidity.get(tree);
         if (previousResult != null) {
-          // Do not report the errors in the cast type again.
+          // Do not report the errors in the type that the expression writes again.
           return previousResult;
         }
-        boolean result = validateType(tree, getUncapturedCastType((TypeCastTree) tree));
-        expressionValidity.put(tree, result);
-        return result;
-      }
-      case NEW_ARRAY -> {
-        Boolean previousResult = expressionValidity.get(tree);
-        if (previousResult != null) {
-          // Do not report the errors in the array type again.
-          return previousResult;
-        }
-        boolean result = validateType(tree, atypeFactory.getAnnotatedType(tree));
+        // The type of a cast expression is the capture of the cast type, whose captured type
+        // variables do not correspond to the wildcard trees in the cast type tree.  For a declared
+        // cast type, validate the cast type as written, so that BaseTypeValidator validates, for
+        // example, the bound `Strict<@Nullable String>` in `(List<? extends Strict<@Nullable
+        // String>>) o` with the tree that writes it.  BaseTypeValidator#visitParameterizedType
+        // applies capture conversion itself.  For any other cast type, such as an intersection
+        // type, getUncapturedCastType returns the captured type.
+        type =
+            tree instanceof TypeCastTree typeCastTree
+                ? getUncapturedCastType(typeCastTree)
+                : atypeFactory.getAnnotatedType(tree);
+        boolean result = validateType(tree, type);
         expressionValidity.put(tree, result);
         return result;
       }
