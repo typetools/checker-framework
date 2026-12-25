@@ -233,10 +233,10 @@ public final class Resolution {
    * bound, or there is no such supertype, then {@code t} is {@link #lubOfLowerBounds} of {@link
    * org.checkerframework.framework.util.typeinference8.types.VariableBounds#findProperLowerAndIgnoringEqualBounds},
    * and no bound is added if the Java type of {@code t} is not that of the instantiation. Before
-   * this method computes {@code t} for a variable that depends on a variable whose instantiation
-   * this method has changed (see {@link #ignoringInDependencyOrder}), it incorporates the new
-   * bounds, so that {@code t} reflects the new instantiations. It incorporates the new bounds again
-   * at the end.
+   * this method computes {@code t} for a variable that depends on another variable in {@code vars}
+   * whose instantiation ignores annotations (see {@link #ignoringInDependencyOrder}), it
+   * incorporates any new bounds, so that {@code t} reflects the new instantiations. It incorporates
+   * the new bounds again at the end.
    *
    * <p>If the primary annotations of {@code t} are not ignored, then it replaces the instantiation,
    * and incorporation applies {@code t} wherever the old instantiation was applied.
@@ -262,7 +262,10 @@ public final class Resolution {
     // that this method added for the cycle until they reach a fixed point.
     for (Map.Entry<Variable, Set<Variable>> entry : ignoringInDependencyOrder(vars).entrySet()) {
       Variable var = entry.getKey();
-      if (!Collections.disjoint(entry.getValue(), changed)) {
+      // Do not test whether `changed` contains a direct dependency of `var`.  If the direct
+      // dependency is in a cycle, then `changed` might contain only another member of the cycle,
+      // because processing a member of the cycle can clear `changed`.
+      if (!changed.isEmpty() && !entry.getValue().isEmpty()) {
         // The new instantiation of a variable earlier in the order reaches the lower bounds of
         // `var` only through incorporation.  A lower bound's origin can contain a variable, not in
         // the order, whose instantiation has an origin that contains the earlier one.  Applying
@@ -304,13 +307,14 @@ public final class Resolution {
       }
       // `addBound` changes the instantiation only if it accepts the bound and returns true.  It
       // rejects `t` if `t` equals a stored bound (see ProperType#equals), which compares their
-      // enclosing types only up to mutual subtyping.  That never discards a `t` whose primary
-      // annotations are not ignored: ProperType#equals distinguishes such a `t` from every bound
-      // that ignores annotations, and `var` has no proper EQUAL bound that does not ignore
-      // annotations, or VariableBounds#setInstantiationFromEqualBound would have made that bound
-      // the instantiation.  A `t` that still ignores annotations, because the qualifier lower
-      // bounds do not cover every hierarchy, can be discarded; then the instantiation keeps the
-      // annotations of the enclosing types of a stored bound.
+      // enclosing types only up to mutual subtyping and ignores the primary annotations of the
+      // enclosing types.  That never discards a `t` whose primary annotations are not ignored:
+      // ProperType#equals distinguishes such a `t` from every bound that ignores annotations, and
+      // `var` has no proper EQUAL bound that does not ignore annotations, or
+      // VariableBounds#setInstantiationFromEqualBound would have made that bound the instantiation.
+      // A `t` that still ignores annotations, because the qualifier lower bounds do not cover every
+      // hierarchy, can be discarded; then the instantiation keeps the primary annotations of the
+      // enclosing types of a stored bound.
       if (var.getBounds().addBound(null, BoundKind.EQUAL, t)) {
         changed.add(var);
       }
@@ -909,8 +913,14 @@ public final class Resolution {
       } else {
         // If `lubProperType` ignores annotations, then the result keeps ignoring them even if
         // `lubAnnos` covers every hierarchy.  If it did not, inference would check it against the
-        // target type, and for `U local = m(u, null)` would reject `@Nullable U` even though
-        // `local` can hold null; see InferenceFactory#assignedToVariable.
+        // target type, and for `U local = pickNN(nn, null)`, where the lower bound of the
+        // inference variable comes from `@NonNull T a` and so ignores annotations, would reject
+        // `@Nullable U` even though `local` can hold null; see InferenceFactory#assignedToVariable.
+        // If `lubProperType` does not ignore annotations, as for `U local = pick(u, null)`, then
+        // inference does check `@Nullable U` against the target type and rejects it.  That is a
+        // false positive, which test InferTypeVariableWithNull documents.  Changing only the
+        // annotation of the lower bound would avoid it, but would yield inconsistent bounds; see
+        // the Javadoc of `lubWithQualifiers`.
         //
         // The lower bound might not have a primary annotation in every hierarchy, because it can
         // itself be a type variable, as for the capture of `? super U`.  So `lubWithQualifiers`

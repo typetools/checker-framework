@@ -160,6 +160,57 @@ public class TypeVariableSubtypeOfIgnoredPosition {
     takePairIHolder2(nonNullU, nble, h);
   }
 
+  interface NonNullUNullableStringPairIHolder2<U extends @Nullable Object>
+      extends IHolder2<Pair<@NonNull U, @Nullable String>, @NonNull String> {}
+
+  // As testIntersectionAgreeingNestedArgument, but both components agree with the fixed type
+  // argument @Nullable String of Pair<B, @Nullable String>.  The first component would make B
+  // @NonNull U, which conflicts with the lower bound @Nullable U of B, from `nble`, so inference
+  // views H through the second component.
+  static <
+          U extends @Nullable Object,
+          H extends NonNullUNullableStringPairIHolder2<U> & NullablePairIHolder2<U>>
+      void testIntersectionAgreeingNestedArgumentInconsistent(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takePairIHolder2(nonNullU, nble, h);
+  }
+
+  static <
+          U extends @Nullable Object,
+          H extends NullablePairIHolder2<U> & NonNullUNullableStringPairIHolder2<U>>
+      void testIntersectionAgreeingNestedArgumentInconsistentReversed(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takePairIHolder2(nonNullU, nble, h);
+  }
+
+  interface NonNullPairArrayIHolder2<U extends @Nullable Object>
+      extends IHolder2<Pair<@NonNull U, @NonNull String>[], @NonNull String> {}
+
+  interface NullablePairArrayIHolder2<U extends @Nullable Object>
+      extends IHolder2<Pair<@Nullable U, @Nullable String>[], @NonNull String> {}
+
+  static <B extends @Nullable Object> void takePairArrayIHolder2(
+      Box<@NonNull B> b, B other, IHolder2<Pair<B, @Nullable String>[], @NonNull String> h) {}
+
+  // As testIntersectionAgreeingNestedArgument, but the type argument that contains B is an array.
+  // Only the second component, NullablePairArrayIHolder2<U>, agrees with the fixed type argument
+  // @Nullable String of the array's component type, so inference views H through it, which makes B
+  // @Nullable U.
+  static <
+          U extends @Nullable Object,
+          H extends NonNullPairArrayIHolder2<U> & NullablePairArrayIHolder2<U>>
+      void testIntersectionAgreeingArrayArgument(Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takePairArrayIHolder2(nonNullU, nble, h);
+  }
+
+  static <
+          U extends @Nullable Object,
+          H extends NullablePairArrayIHolder2<U> & NonNullPairArrayIHolder2<U>>
+      void testIntersectionAgreeingArrayArgumentReversed(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takePairArrayIHolder2(nonNullU, nble, h);
+  }
+
   static <B extends @Nullable Object> void takeIHolder2First(
       IHolder2<B, @Nullable String> h, Box<@NonNull B> b, B other) {}
 
@@ -184,6 +235,70 @@ public class TypeVariableSubtypeOfIgnoredPosition {
           Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
     takeIHolder2First(h, nonNullU, nble);
     takeIHolder2AndB(h, nble);
+  }
+
+  // The argument null gives B the qualifier lower bound @Nullable, rather than a lower bound that
+  // is a type.  Only the first component, NullableNonNullIHolder2<U>, makes B a @Nullable type, so
+  // inference views H through it.
+  static <
+          U extends @Nullable Object,
+          H extends NullableNonNullIHolder2<U> & NonNullNullableIHolder2<U>>
+      void testIntersectionAgreeingComponentInconsistentNull(H h) {
+    takeIHolder2AndB(h, null);
+  }
+
+  static <
+          U extends @Nullable Object,
+          H extends NonNullNullableIHolder2<U> & NullableNonNullIHolder2<U>>
+      void testIntersectionAgreeingComponentInconsistentNullReversed(H h) {
+    takeIHolder2AndB(h, null);
+  }
+
+  static <B extends @Nullable Object> void takeTwoIHolder2s(
+      IHolder2<B, @Nullable String> h1, IHolder2<B, @Nullable String> h2) {}
+
+  // Two arguments whose types are type variables with intersection upper bounds.  Both components
+  // of the upper bound of K make B @Nullable U, so the view of K does not depend on the bounds of
+  // B, and inference reduces K <: IHolder2<B, @Nullable String> without deferring it.  Then B has
+  // the bound @Nullable U whichever argument comes first, and inference views H through its
+  // second component.
+  static <
+          U extends @Nullable Object,
+          H extends NonNullNullableIHolder2<U> & NullableIHolder2<U>,
+          K extends NullableNonNullIHolder2<U> & NullableIHolder2<U>>
+      void testTwoIntersections(H h, K k) {
+    takeTwoIHolder2s(h, k);
+    takeTwoIHolder2s(k, h);
+  }
+
+  interface NonNullOuterPairIHolder2<U extends @Nullable Object>
+      extends IHolder2<@NonNull Pair<@Nullable U, @Nullable String>, @NonNull String> {}
+
+  interface NullableOuterPairIHolder2<U extends @Nullable Object>
+      extends IHolder2<@Nullable Pair<@Nullable U, @Nullable String>, @NonNull String> {}
+
+  static <B extends @Nullable Object> void takeNullableOuterPairIHolder2(
+      Box<@NonNull B> b,
+      B other,
+      IHolder2<@Nullable Pair<B, @Nullable String>, @NonNull String> h) {}
+
+  // The type argument @Nullable Pair<B, @Nullable String> contains the inference variable B, but
+  // its primary annotation @Nullable is fixed.  Only the second component,
+  // NullableOuterPairIHolder2<U>, agrees with it, so inference views H through that component.
+  static <
+          U extends @Nullable Object,
+          H extends NonNullOuterPairIHolder2<U> & NullableOuterPairIHolder2<U>>
+      void testIntersectionAgreeingOuterAnnotation(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takeNullableOuterPairIHolder2(nonNullU, nble, h);
+  }
+
+  static <
+          U extends @Nullable Object,
+          H extends NullableOuterPairIHolder2<U> & NonNullOuterPairIHolder2<U>>
+      void testIntersectionAgreeingOuterAnnotationReversed(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H h) {
+    takeNullableOuterPairIHolder2(nonNullU, nble, h);
   }
 
   // Both components of the upper bound of H are subtypes of IHolder2, with different type
@@ -249,5 +364,169 @@ public class TypeVariableSubtypeOfIgnoredPosition {
     takeIHolder2Array(nonNullU, nble, hs);
     takeIHolder2Array(nonNullU, nble, id(hs));
     iHolder2Array(nonNullU, nble, hs);
+  }
+
+  static <B extends @Nullable Object> void takeIHolder2Extends(
+      Box<B> b, IHolder2<? extends B, @Nullable String> h) {}
+
+  static <B extends @Nullable Object> void takeIHolder2Super(
+      Box<B> b, IHolder2<? super B, @Nullable String> h) {}
+
+  // The inference variable B is the bound of a wildcard.  Both components of the upper bound of H
+  // agree with the type argument @Nullable String.  The first argument makes B @NonNull U, and only
+  // the second component, NonNullNullableIHolder2<U>, has a type argument that `? extends @NonNull
+  // U` contains.
+  static <U extends @Nullable Object, H extends NullableIHolder2<U> & NonNullNullableIHolder2<U>>
+      void testIntersectionExtendsWildcard(Box<@NonNull U> nonNullU, H h) {
+    takeIHolder2Extends(nonNullU, h);
+  }
+
+  // As above, but only the first component, NonNullIHolder2<U>, has a type argument that `? extends
+  // @NonNull U` contains, and only the second component agrees with the type argument @Nullable
+  // String.
+  static <U extends @Nullable Object, H extends NonNullIHolder2<U> & NullableIHolder2<U>>
+      void testIntersectionExtendsWildcardInconsistent(Box<@NonNull U> nonNullU, H h) {
+    takeIHolder2Extends(nonNullU, h);
+  }
+
+  // The first argument makes B @Nullable U, and only the second component, NullableIHolder2<U>, has
+  // a type argument that `? super @Nullable U` contains.
+  static <U extends @Nullable Object, H extends NonNullNullableIHolder2<U> & NullableIHolder2<U>>
+      void testIntersectionSuperWildcard(Box<@Nullable U> nullableU, H h) {
+    takeIHolder2Super(nullableU, h);
+  }
+
+  static <B extends @Nullable Object> void takePairIHolder2Extends(
+      Box<B> b, IHolder2<? extends Pair<B, @Nullable String>, @NonNull String> h) {}
+
+  static <B extends @Nullable Object> void takePairIHolder2Super(
+      Box<B> b, IHolder2<? super Pair<B, @Nullable String>, @NonNull String> h) {}
+
+  // The inference variable B is nested within the bound of a wildcard.  The first argument makes B
+  // @Nullable U, and only the second component, NullablePairIHolder2<U>, is consistent with that.
+  static <
+          U extends @Nullable Object,
+          H extends NonNullUNullableStringPairIHolder2<U> & NullablePairIHolder2<U>>
+      void testIntersectionNestedInWildcard(Box<@Nullable U> nullableU, H h) {
+    takePairIHolder2Extends(nullableU, h);
+    takePairIHolder2Super(nullableU, h);
+  }
+
+  interface SubPair<P1 extends @Nullable Object, P2 extends @Nullable Object>
+      extends Pair<P1, P2> {}
+
+  interface NonNullUSubPairIHolder2<U extends @Nullable Object>
+      extends IHolder2<SubPair<@NonNull U, @Nullable String>, @NonNull String> {}
+
+  interface NullableUSubPairIHolder2<U extends @Nullable Object>
+      extends IHolder2<SubPair<@Nullable U, @Nullable String>, @NonNull String> {}
+
+  // As above, but the type argument of each component is a subtype of the wildcard's bound that is
+  // of a different class.
+  static <
+          U extends @Nullable Object,
+          H extends NonNullUSubPairIHolder2<U> & NullableUSubPairIHolder2<U>>
+      void testIntersectionSubclassNestedInWildcard(Box<@Nullable U> nullableU, H h) {
+    takePairIHolder2Extends(nullableU, h);
+  }
+
+  interface NullablePairIHolder2Copy<U extends @Nullable Object>
+      extends IHolder2<Pair<@Nullable U, @Nullable String>, @NonNull String> {}
+
+  static <B extends @Nullable Object> void takeTwoPairIHolder2s(
+      IHolder2<Pair<B, @Nullable String>, @NonNull String> h,
+      IHolder2<? extends Pair<? extends B, @Nullable String>, @NonNull String> k) {}
+
+  // Both components of the upper bound of K give the same view of K as an IHolder2, though the two
+  // occurrences of Pair<@Nullable U, @Nullable String> are different objects.  So inference need
+  // not defer the constraint on K, which gives B the lower bound @Nullable U.  Inference must
+  // reduce that constraint before it chooses a component of the upper bound of H, because only the
+  // second component, NullablePairIHolder2<U>, is consistent with that lower bound.
+  static <
+          U extends @Nullable Object,
+          H extends NonNullUNullableStringPairIHolder2<U> & NullablePairIHolder2<U>,
+          K extends NullablePairIHolder2<U> & NullablePairIHolder2Copy<U>>
+      void testTwoIntersectionsSameNestedViews(H h, K k) {
+    takeTwoPairIHolder2s(h, k);
+  }
+
+  interface NullableUNonNullUIHolder2<U extends @Nullable Object>
+      extends IHolder2<@Nullable U, @NonNull U> {}
+
+  interface NonNullUNullableUIHolder2<U extends @Nullable Object>
+      extends IHolder2<@NonNull U, @Nullable U> {}
+
+  interface NonNullUNonNullUIHolder2<U extends @Nullable Object>
+      extends IHolder2<@NonNull U, @NonNull U> {}
+
+  static <B extends @Nullable Object> B getSame(IHolder2<B, B> h) {
+    throw new Error();
+  }
+
+  static <B extends @Nullable Object> void takeSameExtends(IHolder2<B, ? extends B> h) {}
+
+  static <B extends @Nullable Object> void takeSameSuper(IHolder2<B, ? super B> h) {}
+
+  static <B extends @Nullable Object> void takeExtendsSuper(IHolder2<? extends B, ? super B> h) {}
+
+  // The type IHolder2<B, B> uses B twice.  The first component of the upper bound of H would make B
+  // equal to both @Nullable U and @NonNull U, so inference views H through the second component,
+  // which makes B @NonNull U.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUNonNullUIHolder2<U> & NonNullUNonNullUIHolder2<U>>
+      void testIntersectionRepeatedVariable(H h) {
+    @NonNull U u = getSame(h);
+  }
+
+  static <
+          U extends @Nullable Object,
+          H extends NonNullUNullableUIHolder2<U> & NonNullUNonNullUIHolder2<U>>
+      void testIntersectionRepeatedVariableSecondArgument(H h) {
+    @NonNull U u = getSame(h);
+  }
+
+  // The first component would make B @NonNull U, with the lower bound @Nullable U.
+  static <
+          U extends @Nullable Object,
+          H extends NonNullUNullableUIHolder2<U> & NonNullUNonNullUIHolder2<U>>
+      void testIntersectionRepeatedVariableExtendsWildcard(H h) {
+    takeSameExtends(h);
+  }
+
+  // The first component would give B the upper bound @NonNull U, and make B equal to @Nullable U or
+  // give B the lower bound @Nullable U.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUNonNullUIHolder2<U> & NonNullUNonNullUIHolder2<U>>
+      void testIntersectionRepeatedVariableSuperWildcard(H h) {
+    takeSameSuper(h);
+    takeExtendsSuper(h);
+  }
+
+  interface NullableUPairNonNullUIHolder2<U extends @Nullable Object>
+      extends IHolder2<Pair<@Nullable U, @NonNull String>, @NonNull U> {}
+
+  interface NonNullUPairNonNullUIHolder2<U extends @Nullable Object>
+      extends IHolder2<Pair<@NonNull U, @NonNull String>, @NonNull U> {}
+
+  static <B extends @Nullable Object> void takePairSuper(
+      IHolder2<Pair<B, @NonNull String>, ? super B> h) {}
+
+  // One use of B is nested in Pair, and another is not.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUPairNonNullUIHolder2<U> & NonNullUPairNonNullUIHolder2<U>>
+      void testIntersectionRepeatedVariableNested(H h) {
+    takePairSuper(h);
+  }
+
+  // Each component makes B @Nullable U in some position, so no view makes B @NonNull U.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUNonNullUIHolder2<U> & NonNullUNullableUIHolder2<U>>
+      void testIntersectionRepeatedVariableError(H h) {
+    // :: error: [type.arguments.not.inferred]
+    @NonNull U u = getSame(h);
   }
 }

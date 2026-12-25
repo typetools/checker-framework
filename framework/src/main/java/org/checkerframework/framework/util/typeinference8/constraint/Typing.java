@@ -311,9 +311,12 @@ public class Typing extends TypeConstraint {
       // among those one that agrees with the proper type arguments of T, over the first such
       // bound, which javac uses.
       // Which bound is chosen depends on the bounds that the inference variables have now, so if
-      // the bounds give different views, then defer the choice until the other constraints in this
-      // constraint set, such as those of later arguments of a method invocation, have been reduced
-      // and have added their bounds.
+      // the bounds give views that differ at a type argument of T that contains an inference
+      // variable, then defer the choice until the other constraints in this constraint set, such
+      // as those of later arguments of a method invocation, have been reduced and have added their
+      // bounds.  If the views differ only at proper type arguments of T, then the choice does not
+      // depend on the bounds and adds the same bounds either way, so the constraint is not
+      // deferred, and a deferred constraint can use the bounds that it adds.
       if (!deferred && !T.isRaw() && capturedS.hasDifferingIntersectionViews(T)) {
         deferred = true;
         return new ReductionResult.Deferred(this);
@@ -415,7 +418,9 @@ public class Typing extends TypeConstraint {
    * level of nesting, as {@link #reduceSubtypeArray} does when it recurs on a component subtype
    * constraint.
    *
-   * <p>This method adds no bound from a component type that ignores annotations.
+   * <p>This method adds no bound from a component type that ignores annotations. It adds no
+   * qualifier in a hierarchy in which the use of the variable has a primary annotation (see {@link
+   * UseOfVariable#addQualifierBoundInUnannotatedHierarchies}).
    *
    * <p>An instantiation that ignores annotations, such as the one that the use {@code Box<@NonNull
    * B>} gives a variable B, can make an array type such as {@code B[]} proper before this
@@ -460,7 +465,7 @@ public class Typing extends TypeConstraint {
         && sOriginComponent.isUseOfVariable()
         && !tComponentType.ignoreAnnotations) {
       ((UseOfVariable) sOriginComponent)
-          .addQualifierBound(
+          .addQualifierBoundInUnannotatedHierarchies(
               BoundKind.LOWER,
               AbstractQualifier.removeUnsolvedPolymorphic(tComponentType.getQualifiers()));
     }
@@ -470,7 +475,7 @@ public class Typing extends TypeConstraint {
         && tOriginComponent.isUseOfVariable()
         && !sComponentType.ignoreAnnotations) {
       ((UseOfVariable) tOriginComponent)
-          .addQualifierBound(
+          .addQualifierBoundInUnannotatedHierarchies(
               BoundKind.UPPER,
               AbstractQualifier.removeUnsolvedPolymorphic(sComponentType.getQualifiers()));
     }
