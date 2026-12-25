@@ -1185,6 +1185,40 @@ public class ReassignedFieldSeonly {
     Node[] items;
   }
 
+  static final class ArraySlotted {
+    Node marker;
+    Node[] items;
+    final int[] slots = new int[1];
+
+    @Pure
+    int slot() {
+      return slots[0];
+    }
+  }
+
+  // A store to another field does not change an element of an array that a getter returns.
+  @SideEffectsOnly({"#1.marker", "#1.items[#1.slot()]"})
+  static void assignMarkerThenAssignArraySlot(ArraySlotted h) {
+    h.marker = null;
+    h.items[h.slot()] = null;
+  }
+
+  // A store to that element does.
+  @SideEffectsOnly({"#1.slots", "#1.items[#1.slot()]"})
+  static void assignArraySlotThenAssignItem(ArraySlotted h) {
+    h.slots[0] = 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.items[h.slot()] = null;
+  }
+
+  // A store to an element of an array that might be the same one does too.
+  @SideEffectsOnly({"#1.marker", "#2", "#1.items[#1.slot()]"})
+  static void assignAliasedSlotThenAssignItem(ArraySlotted h, int[] other) {
+    other[0] = 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.items[h.slot()] = null;
+  }
+
   // A method that always returns the same literal does so whatever its receiver is.
   @SideEffectsOnly({"#1.selector", "#1.items[#1.selector.slot()]"})
   static void reassignSelectorThenAssignConstantSlot(SelectorHolder h, Selector s) {

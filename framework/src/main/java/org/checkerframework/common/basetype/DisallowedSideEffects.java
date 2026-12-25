@@ -1,6 +1,7 @@
 package org.checkerframework.common.basetype;
 
 import com.sun.source.tree.AnnotationTree;
+import com.sun.source.tree.ArrayAccessTree;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.ClassTree;
@@ -1579,9 +1580,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * change which object it denotes, because the method might read the state that {@code target}
    * denotes. This is so even if the method is pure: a pure method returns the same value only when
    * the state that it reads is unchanged. The exception is a method that returns a chain of fields
-   * of its receiver, in the sense of {@link #fieldsReturnedByCall}: then the method call is treated
-   * like that chain of field accesses. For example, if a final method {@code self()} returns {@code
-   * this}, then {@code p.next.self()} is treated as {@code p.next}, including when {@code
+   * and array elements of its receiver, in the sense of {@link #fieldsReturnedByCall}: then the
+   * method call is treated like that chain. For example, if a final method {@code self()} returns
+   * {@code this}, then {@code p.next.self()} is treated as {@code p.next}, including when {@code
    * strictlyWithin} is true.
    *
    * <p>A {@code target} that is part of an object that the code being checked created might still
@@ -1694,8 +1695,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>This is used for an assignment of {@code null} and for an update of a value, which do not
    * redirect a field or array access but can change what a method returns. A method call that
-   * {@link #fieldsReturnedByCall} handles is a chain of field accesses, which such an assignment
-   * does not redirect.
+   * {@link #fieldsReturnedByCall} handles is a chain of field and array accesses, which such an
+   * assignment does not redirect.
    *
    * <p>A {@code target} that is part of an object that the code being checked created changes the
    * result of a method call only if the call might be passed that object, in the sense of {@link
@@ -1812,26 +1813,27 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * If the given method call always returns the value of a chain of fields of its receiver, returns
-   * that chain, written in terms of the call's receiver. If it always returns the same literal,
-   * returns that literal. Otherwise returns null.
+   * If the given method call always returns the value of a chain of fields and array elements of
+   * its receiver, returns that chain, written in terms of the call's receiver. If it always returns
+   * the same literal, returns that literal. Otherwise returns null.
    *
    * <p>The method must take no arguments, the call must not dispatch to an overriding method (the
    * method is static, private, or final, its class is final, the receiver's type is a final class,
    * or the receiver is {@code super}), its source code must be available, and its body must consist
    * of a single statement {@code return e;}, where {@code e} is a literal, {@code this}, {@code
-   * C.this} for the method's class {@code C}, a field, or a field access whose receiver is such an
-   * expression. For example, if a final method {@code getNode()} has the body {@code return node;},
-   * then this method returns {@code p.node} for {@code p.getNode()}. A store that does not change
-   * {@code p.node}, such as {@code p.getNode().value = 1}, does not change what {@code p.getNode()}
-   * returns.
+   * C.this} for the method's class {@code C}, a field, a field access whose receiver is such an
+   * expression, or an access of an element of such an expression whose index is a literal, as
+   * {@code slots[0]} is. For example, if a final method {@code getNode()} has the body {@code
+   * return node;}, then this method returns {@code p.node} for {@code p.getNode()}. A store that
+   * does not change {@code p.node}, such as {@code p.getNode().value = 1}, does not change what
+   * {@code p.getNode()} returns.
    *
    * <p>If the receiver's type is a final class, the body that is examined is that of the method
    * that the class declares or inherits, which might override the call's method.
    *
    * @param call a method call
-   * @return the chain of field accesses or the literal that {@code call} returns, or null if it is
-   *     not known
+   * @return the chain of field and array accesses or the literal that {@code call} returns, or null
+   *     if it is not known
    */
   private @Nullable JavaExpression fieldsReturnedByCall(MethodCall call) {
     if (!call.getArguments().isEmpty()) {
@@ -1974,8 +1976,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * Returns the given expression from the body of a method, written in terms of the receiver of a
    * call to the method, if the expression is {@code this}, {@code C.this} where {@code C} is the
-   * class that declares the method, a field, or a field access whose receiver is such an
-   * expression. Otherwise returns null.
+   * class that declares the method, a field, a field access whose receiver is such an expression,
+   * or an access of an element of such an expression whose index is an integral or character
+   * literal, as {@code slots[0]} is. Otherwise returns null.
    *
    * <p>This does not require the method's class to have been attributed. The field of an
    * unattributed field access is looked up in the class of its receiver.
@@ -1986,9 +1989,26 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param method the declaration of the method
    * @return {@code tree}, with {@code this} replaced by {@code receiver}, or null
    */
-  private static @Nullable JavaExpression fieldChain(
+  private @Nullable JavaExpression fieldChain(
       ExpressionTree tree, JavaExpression receiver, TypeElement declaringClass, MethodTree method) {
     ExpressionTree t = TreeUtils.withoutParens(tree);
+    if (t instanceof ArrayAccessTree arrayAccessTree) {
+      // A store that changes the element is an array-element store, which might change which
+      // object or value the result denotes; see `mightDenoteReceiverWithin`.
+      if (!(TreeUtils.withoutParens(arrayAccessTree.getIndex()) instanceof LiteralTree literal)) {
+        return null;
+      }
+      JavaExpression index = literalExpression(literal);
+      if (index == null || integralLiteralValue(index) == null) {
+        return null;
+      }
+      JavaExpression array =
+          fieldChain(arrayAccessTree.getExpression(), receiver, declaringClass, method);
+      if (array == null || array.getType().getKind() != TypeKind.ARRAY) {
+        return null;
+      }
+      return new ArrayAccess(((ArrayType) array.getType()).getComponentType(), array, index);
+    }
     JavaExpression fieldReceiver;
     VariableElement field;
     if (t instanceof IdentifierTree identifier) {
