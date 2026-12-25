@@ -868,16 +868,16 @@ public class NullnessTransfer
    * is {@code a[0]}.
    *
    * <p>An element of primitive type, such as {@code counts[0]} of an {@code int[]}, refers to no
-   * object, so modifying it can change only that element. So an array access in {@code
-   * seOnlyExpr} whose type is primitive overlaps only an array access in {@code expr} of the same
-   * primitive type: an {@code int[]} is never the same array as an array of another type.
+   * object, so modifying it can change only that element. So an array access in {@code seOnlyExpr}
+   * whose type is primitive overlaps only an array access in {@code expr} of the same primitive
+   * type: an {@code int[]} is never the same array as an array of another type.
    *
    * <p>Only the location that is written matters, not the array accesses that locate it. If {@code
    * seOnlyExpr} is a field access, such as {@code a[i].count}, then modifying it writes a field,
    * not the element {@code a[i]}, so it cannot change {@code a[i]} or {@code a[0]}. The store
    * handles an access of the same field through a receiver that might be the same object, such as
-   * {@code a[0].count}, and {@link #mayWriteThroughAliasedBase} handles a write through the
-   * field's value.
+   * {@code a[0].count}, and {@link #mayWriteThroughAliasedBase} handles a write through the field's
+   * value.
    *
    * @param expr an expression
    * @param seOnlyExpr an expression that a method might modify
@@ -989,14 +989,13 @@ public class NullnessTransfer
    * <p>The result is true unless every object that is reachable from {@code from} has a type that
    * is known. That is the case for a final class whose instance fields and side-effect-free
    * instance methods have such types, as for {@code String} and the boxed primitive types, and for
-   * an array whose elements have such types. A side-effect-free method counts because its result
-   * is treated as reached through its receiver (see {@code MethodCall.containsAsReceiver}), so a
+   * an array whose elements have such types. A side-effect-free method counts because its result is
+   * treated as reached through its receiver (see {@code MethodCall.containsAsReceiver}), so a
    * method annotated {@code @SideEffectsOnly("#1")} may write {@code holder.child().f}. Methods
    * declared in the JDK, such as {@code String.chars()} and {@code Object.getClass()}, do not
-   * count; their results are new objects or are not part of the receiver's state.
-   * An object of any other type might be an instance of a subclass whose fields refer to any
-   * object, and an object of an inner class, or of a subclass of one, refers to an enclosing
-   * instance.
+   * count; their results are new objects or are not part of the receiver's state. An object of any
+   * other type might be an instance of a subclass whose fields refer to any object, and an object
+   * of an inner class, or of a subclass of one, refers to an enclosing instance.
    *
    * <p>The result is conservative, even though {@code CFAbstractAnalysis.canAlias}, which this
    * method uses to compare types, is not conservative when an interface type is involved. This
