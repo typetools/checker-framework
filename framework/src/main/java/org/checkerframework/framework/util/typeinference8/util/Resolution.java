@@ -234,10 +234,10 @@ public final class Resolution {
    * bound, or there is no such supertype, then {@code t} is {@link #lubOfLowerBounds} of {@link
    * org.checkerframework.framework.util.typeinference8.types.VariableBounds#findProperLowerAndIgnoringEqualBounds},
    * and no bound is added if the Java type of {@code t} is not that of the instantiation. Before
-   * this method computes {@code t} for a variable that depends on a variable whose instantiation
-   * this method has changed (see {@link #ignoringInDependencyOrder}), it incorporates the new
-   * bounds, so that {@code t} reflects the new instantiations. It incorporates the new bounds again
-   * at the end.
+   * this method computes {@code t} for a variable that depends on another variable in {@code vars}
+   * whose instantiation ignores annotations (see {@link #ignoringInDependencyOrder}), it
+   * incorporates any new bounds, so that {@code t} reflects the new instantiations. It incorporates
+   * the new bounds again at the end.
    *
    * <p>If the primary annotations of {@code t} are not ignored, then it replaces the instantiation,
    * and incorporation applies {@code t} wherever the old instantiation was applied.
@@ -263,7 +263,10 @@ public final class Resolution {
     // that this method added for the cycle until they reach a fixed point.
     for (Map.Entry<Variable, Set<Variable>> entry : ignoringInDependencyOrder(vars).entrySet()) {
       Variable var = entry.getKey();
-      if (!Collections.disjoint(entry.getValue(), changed)) {
+      // Do not test whether `changed` contains a direct dependency of `var`.  If the direct
+      // dependency is in a cycle, then `changed` might contain only another member of the cycle,
+      // because processing a member of the cycle can clear `changed`.
+      if (!changed.isEmpty() && !entry.getValue().isEmpty()) {
         // The new instantiation of a variable earlier in the order reaches the lower bounds of
         // `var` only through incorporation.  A lower bound's origin can contain a variable, not in
         // the order, whose instantiation has an origin that contains the earlier one.  Applying
