@@ -12,14 +12,18 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.UnionType;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypesUtils;
 
 /** Util for checked exception constraints. */
 public final class CheckedExceptionsUtil {
@@ -33,9 +37,10 @@ public final class CheckedExceptionsUtil {
    * lambda body can throw; for a method reference, they are the checked exceptions in the throws
    * clause of the compile-time declaration.
    *
-   * <p>For an exception thrown by a method invocation, {@code javaType} is the exception type as
-   * declared by the invoked method, whereas {@code annotatedType} is the exception type of the
-   * invocation, in which the method's type variables have been substituted.
+   * <p>For an exception thrown by a method or constructor invocation, both types are the exception
+   * type of the invocation, in which type arguments have been substituted for type variables. For
+   * example, if a method is declared as {@code <X extends Exception> void m(Class<X> c) throws X},
+   * then the exception type of {@code m(IOException.class)} is {@code IOException}, not {@code X}.
    *
    * @param javaType the exception type
    * @param annotatedType the exception type, with annotations
@@ -188,7 +193,8 @@ public final class CheckedExceptionsUtil {
         result = new ArrayList<>();
       }
       AnnotatedExecutableType method = context.typeFactory.methodFromUse(node).executableType();
-      addCheckedExceptions(TreeUtils.elementFromUse(node).getThrownTypes(), method, result);
+      addCheckedExceptions(
+          TreeUtils.elementFromUse(node), TreeUtils.typeFromUse(node), method, result);
       return result;
     }
 
@@ -200,28 +206,44 @@ public final class CheckedExceptionsUtil {
       }
       AnnotatedExecutableType constructor =
           context.typeFactory.constructorFromUse(node).executableType();
-      addCheckedExceptions(TreeUtils.elementFromUse(node).getThrownTypes(), constructor, result);
+      addCheckedExceptions(
+          TreeUtils.elementFromUse(node), TreeUtils.typeFromUse(node), constructor, result);
       return result;
     }
 
     /**
-     * Adds to {@code result} each of {@code declaredThrownTypes} that is a checked exception,
-     * paired with the corresponding thrown type of {@code invokedType}.
+     * Adds to {@code result} each checked exception that an invocation can throw.
      *
-     * @param declaredThrownTypes the thrown types as declared by the invoked method or constructor
-     * @param invokedType the type of the invoked method or constructor
+     * @param element the invoked method or constructor
+     * @param javaInvokedType the type of {@code element} at the invocation, according to javac
+     * @param annotatedInvokedType the type of {@code element} at the invocation, with annotations
      * @param result the list to add to; side-effected by this method
      */
     private void addCheckedExceptions(
-        List<? extends TypeMirror> declaredThrownTypes,
-        AnnotatedExecutableType invokedType,
+        ExecutableElement element,
+        ExecutableType javaInvokedType,
+        AnnotatedExecutableType annotatedInvokedType,
         List<ThrownCheckedException> result) {
-      Iterator<AnnotatedTypeMirror> annotatedThrownTypes = invokedType.getThrownTypes().iterator();
-      for (TypeMirror declaredThrownType : declaredThrownTypes) {
-        AnnotatedTypeMirror annotatedThrownType = annotatedThrownTypes.next();
-        if (isCheckedException(declaredThrownType, context)) {
-          result.add(new ThrownCheckedException(declaredThrownType, annotatedThrownType));
+      Iterator<? extends TypeMirror> declaredTypes = element.getThrownTypes().iterator();
+      Iterator<AnnotatedTypeMirror> annotatedTypes =
+          annotatedInvokedType.getThrownTypes().iterator();
+      for (TypeMirror javaType : javaInvokedType.getThrownTypes()) {
+        TypeMirror declaredType = declaredTypes.next();
+        AnnotatedTypeMirror annotatedType = annotatedTypes.next();
+        if (!isCheckedException(javaType, context)) {
+          continue;
         }
+        if (declaredType instanceof TypeVariable declaredTypeVar
+            && annotatedType.getUnderlyingType() instanceof TypeVariable typeVar
+            && TypesUtils.areSame(declaredTypeVar, typeVar)) {
+          // The type factory did not substitute a type argument for the type variable.  This
+          // happens if inference of the type arguments of the invocation is already running:  to
+          // find the target type of a lambda's result expression, that inference infers the type
+          // arguments of the call that the lambda is an argument of.
+          annotatedType = AnnotatedTypeMirror.createType(javaType, context.typeFactory, false);
+          context.typeFactory.addDefaultAnnotations(annotatedType);
+        }
+        result.add(new ThrownCheckedException(javaType, annotatedType));
       }
     }
   }
