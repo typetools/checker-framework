@@ -304,13 +304,13 @@ public final class Resolution {
       }
       // `addBound` changes the instantiation only if it accepts the bound and returns true.  It
       // rejects `t` if `t` equals a stored bound (see ProperType#equals), even if the two differ in
-      // the annotations of their enclosing types.  That never discards a `t` whose primary
+      // the primary annotations of their enclosing types.  That never discards a `t` whose primary
       // annotations are not ignored: ProperType#equals distinguishes such a `t` from every bound
       // that ignores annotations, and `var` has no proper EQUAL bound that does not ignore
       // annotations, or VariableBounds#setInstantiationFromEqualBound would have made that bound
       // the instantiation.  A `t` that still ignores annotations, because the qualifier lower
       // bounds do not cover every hierarchy, can be discarded; then the instantiation keeps the
-      // annotations of the enclosing types of a stored bound.
+      // primary annotations of the enclosing types of a stored bound.
       if (var.getBounds().addBound(null, BoundKind.EQUAL, t)) {
         changed.add(var);
       }
@@ -906,8 +906,14 @@ public final class Resolution {
       } else {
         // If `lubProperType` ignores annotations, then the result keeps ignoring them even if
         // `lubAnnos` covers every hierarchy.  If it did not, inference would check it against the
-        // target type, and for `U local = m(u, null)` would reject `@Nullable U` even though
-        // `local` can hold null; see InferenceFactory#assignedToVariable.
+        // target type, and for `U local = pickNN(nn, null)`, where the lower bound of the
+        // inference variable comes from `@NonNull T a` and so ignores annotations, would reject
+        // `@Nullable U` even though `local` can hold null; see InferenceFactory#assignedToVariable.
+        // If `lubProperType` does not ignore annotations, as for `U local = pick(u, null)`, then
+        // inference does check `@Nullable U` against the target type and rejects it.  That is a
+        // false positive, which test InferTypeVariableWithNull documents.  Changing only the
+        // annotation of the lower bound would avoid it, but would yield inconsistent bounds; see
+        // the Javadoc of `lubWithQualifiers`.
         //
         // The lower bound might not have a primary annotation in every hierarchy, because it can
         // itself be a type variable, as for the capture of `? super U`.  So `lubWithQualifiers`
