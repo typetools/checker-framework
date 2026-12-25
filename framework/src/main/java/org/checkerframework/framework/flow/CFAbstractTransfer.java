@@ -2115,7 +2115,7 @@ public abstract class CFAbstractTransfer<
     V factoryValue;
     if (invocationTree != null) {
       factoryValue = getValueFromFactory(invocationTree, n);
-    } else if (n.isBoxing() && n.getIterableExpression() == null) {
+    } else if (n.isBoxing()) {
       // A boxing call without a tree, in a custom CFG.  Use the declared return type of the boxing
       // method, which is what the type factory gives a call with a tree.  Then the call has a value
       // even if neither the store nor the operand has one.
@@ -2132,13 +2132,8 @@ public abstract class CFAbstractTransfer<
     // a later conversion of the same value would read it from the store and adapt it again, and a
     // later explicit call such as `x.intValue()` would get the adapted value.  Instead, store the
     // unadapted value, so that a postcondition about the call, such as one about
-    // `Integer.valueOf(#1)`, can read it.  For the boxing or unboxing of an enhanced for loop's
-    // element, `factoryValue` is the element before the conversion, which is not the call's value,
-    // so keep just the store's value.
-    V unadaptedValue =
-        ((n.isUnboxing() || n.isBoxing()) && n.getIterableExpression() != null)
-            ? storeValue
-            : resValue;
+    // `Integer.valueOf(#1)`, can read it.
+    V unadaptedValue = resValue;
     if (n.isUnboxing()) {
       // For an unboxing call such as `x.intValue()`, `factoryValue` (the type that the type
       // factory computes for the call) comes from the declared return type of `intValue()`, which
@@ -2147,44 +2142,24 @@ public abstract class CFAbstractTransfer<
       // type, such as `@FenumUnqualified int`, says nothing about `x`.
       V operandValue = in.getValueOfSubNode(n.getTarget().getReceiver());
       // Adapt `factoryValue` too, so that its qualifiers cannot override the qualifiers that
-      // `getUnboxedAnnotations` gives the unboxed value.  For the unboxing of an enhanced for
-      // loop's element, as in `for (int x : anIntegerArray)`, `factoryValue` is the type of the
-      // element before unboxing, such as `@Interned Integer`.  Otherwise, `factoryValue` is the
-      // declared return type of the unboxing method, such as `@NotPromoted int`.  Adapt
-      // `storeValue` as well:  the unboxing call has the same key in the store as an explicit call
-      // such as `x.intValue()`, whose stored value has not been adapted for unboxing.  (A
-      // conversion does not store its adapted value; see `unadaptedValue` above.)
-      // In each hierarchy that `getUnboxedAnnotations` omits, the unboxed value has the qualifier
-      // of `fallback`.
-      V fallback = resValue;
-      if (n.getIterableExpression() != null) {
-        // For the unboxing of an enhanced for loop's element, `factoryValue` is the element before
-        // unboxing.  If its type is a type variable, such as `T` for `List<T>`, then it and
-        // `storeValue` might lack a qualifier in some hierarchy.  In each such hierarchy, use the
-        // declared return type of the unboxing method.
-        V declaredValue =
-            analysis.createAbstractValue(
-                analysis.atypeFactory.getAnnotatedType(method).getReturnType());
-        if (fallback == null) {
-          fallback = declaredValue;
-        } else if (declaredValue != null) {
-          V completedFallback =
-              createAbstractValue(fallback.getAnnotations(), n.getType(), declaredValue);
-          if (completedFallback != null) {
-            fallback = completedFallback;
-          }
-        }
-      }
+      // `getUnboxedAnnotations` gives the unboxed value.  `factoryValue` is the declared return
+      // type of the unboxing method, such as `@NotPromoted int`.  Adapt `storeValue` as well:  the
+      // unboxing call has the same key in the store as an explicit call such as `x.intValue()`,
+      // whose stored value has not been adapted for unboxing.  (A conversion does not store its
+      // adapted value; see `unadaptedValue` above.)
       resValue =
           moreSpecificValue(
-              getUnboxedValue(n.getType(), factoryValue, fallback),
-              getUnboxedValue(n.getType(), storeValue, fallback));
+              getUnboxedValue(n.getType(), factoryValue, resValue),
+              getUnboxedValue(n.getType(), storeValue, resValue));
       // If the adapted `factoryValue` and `storeValue` exist, their qualifiers complete the adapted
-      // operand value.  Otherwise, as for a call without a tree in a custom CFG, `fallback` does.
-      resValue =
-          moreSpecificValue(
-              getUnboxedValue(n.getType(), operandValue, resValue != null ? resValue : fallback),
-              resValue);
+      // operand value.  Otherwise, as for a call without a tree in a custom CFG, the declared
+      // return type of the unboxing method does.
+      V fallback =
+          resValue != null
+              ? resValue
+              : analysis.createAbstractValue(
+                  analysis.atypeFactory.getAnnotatedType(method).getReturnType());
+      resValue = moreSpecificValue(getUnboxedValue(n.getType(), operandValue, fallback), resValue);
     } else if (n.isBoxing()) {
       // For a boxing call such as `Integer.valueOf(x)`, `factoryValue` comes from the declared
       // return type of `valueOf()`, which lacks the qualifiers of `x`.  So also use the qualifiers
@@ -2192,23 +2167,19 @@ public abstract class CFAbstractTransfer<
       V operandValue = in.getValueOfSubNode(n.getArgument(0));
       // In each hierarchy that `getBoxedAnnotations` omits, the boxed value has the qualifier of
       // `fallback`.
-      // For the boxing of an enhanced for loop's element, as in `for (Integer x : anIntArray)`,
-      // `factoryValue` is the type of the element before boxing, such as `@Interned int`, so it is
-      // no fallback; use the store's value.
-      V fallback = (n.getIterableExpression() != null) ? storeValue : resValue;
+      V fallback = resValue;
       if (fallback == null) {
-        // Neither the type factory nor the store supplies a fallback, as for an enhanced for loop.
-        // Use the declared return type of the boxing method.
+        // Neither the type factory nor the store supplies a fallback.  Use the declared return type
+        // of the boxing method.
         fallback =
             analysis.createAbstractValue(
                 analysis.atypeFactory.getAnnotatedType(method).getReturnType());
       }
       // Adapt `factoryValue` and `storeValue`, so that their qualifiers cannot override the
-      // qualifiers that `getBoxedAnnotations` gives the boxed value.  For the boxing of an enhanced
-      // for loop's element, `factoryValue` is the element before boxing.  Otherwise,
-      // `factoryValue` is the declared return type of the boxing method, and `storeValue` is the
-      // value of an explicit call such as `Integer.valueOf(x)`, which has the same key in the
-      // store.
+      // qualifiers that `getBoxedAnnotations` gives the boxed value.  `factoryValue` is the
+      // declared return type of the boxing method, and `storeValue` is the value of an explicit
+      // call such as `Integer.valueOf(x)`, which has the same key in the store.  In each hierarchy
+      // that `getBoxedAnnotations` omits, the boxed value has the qualifier of `resValue`.
       resValue =
           moreSpecificValue(
               getBoxedValue(n.getType(), factoryValue, fallback),
@@ -2873,8 +2844,7 @@ public abstract class CFAbstractTransfer<
    * qualifier upper bound of {@code type} (see {@link QualifierUpperBounds#limitToBound}).
    *
    * <p>The limit applies to the completed annotations, because {@code fallback} need not respect
-   * the bound of {@code type}. For example, for the unboxing of an enhanced for loop's element, as
-   * in {@code for (int x : anIntegerArray)}, {@code fallback} might be the boxed element.
+   * the bound of {@code type}.
    *
    * @param annos the annotations of the result; might lack an annotation in some hierarchy
    * @param type the type of the result

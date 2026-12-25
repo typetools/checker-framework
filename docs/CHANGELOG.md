@@ -104,23 +104,19 @@ adapts to top, and `@B` only if the store's value adapts to `@B`.  If the
 adaptation method returns no qualifier for the store's value, then the result
 is the more specific of `@B` and the store's unadapted qualifier:  for example,
 `@B` if the store's value is top, and `@A` if the store's value is `@A` and
-`@A` is more specific than `@B`.  For a
-conversion other than of an enhanced for loop's element, the type factory's
-value is the declared return type of the conversion method, such as
-`Integer.valueOf()`.  For the conversion of an enhanced for loop's element, the
-type factory's value is the element before conversion; in the first stage,
-boxing then falls back to the store's value, or if
-the store has none, to the declared return type of the boxing method, and
-unboxing falls back as for other conversions, except that in a hierarchy in
-which neither value has a qualifier (as for an element whose type is a type
-variable) and the adaptation method returns none, it falls back to the
-declared return type of the unboxing method, such as `Integer.intValue()`.
-For an element whose type is a type variable, such as `T` for `T extends @Odd
-Integer`, dataflow passes the qualifier of the bound, such as `@Odd`, to the
-adaptation method, which might preserve it.  Because dataflow analysis limits
-each qualifier, after the fallback, before comparing them, the result might
-differ from the qualifier that the adaptation method returns, and from the
-result of limiting the qualifier that the comparison of the unlimited
+`@A` is more specific than `@B`.  With the
+default type factory, the type factory's value is the declared return type of
+the conversion method, such as `Integer.valueOf()`, including for the
+conversion of an enhanced for loop's element.  A type factory can refine the
+type that it computes for that call, so its value can differ.  For a converted
+value whose type is a type variable, such as `T` for `T extends @Odd Integer`,
+in a hierarchy in which the converted value has no qualifier, dataflow passes
+the qualifier of the bound, such as `@Odd`, to the adaptation method, which
+might preserve it.  In a hierarchy in which the converted value has a
+qualifier, dataflow passes that qualifier instead.  Because dataflow analysis
+limits each qualifier, after the fallback, before comparing them, the result
+might differ from the qualifier that the adaptation method returns, and from
+the result of limiting the qualifier that the comparison of the unlimited
 qualifiers would choose.
 
 When a local variable or a field is assigned,
@@ -189,6 +185,10 @@ Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 variable or intersection type whose upper bound unboxes to a numeric primitive,
 such as `T extends Integer`.
 
+In `CFGTranslationPhaseOne`, renamed `createEnhancedForLoopIteratorVariable()` to
+`createIteratorVariableForEnhancedForLoop()` and
+`createEnhancedForLoopArrayVariable()` to `createArrayVariableForEnhancedForLoop()`.
+
 New overridable methods `BaseTypeVisitor.checkInstanceofSafety()` and
 `BaseTypeVisitor.checkCaseLabelPattern()` check the reference type of an
 `instanceof`, and the binding variable of a type pattern in an `instanceof` or a
@@ -205,6 +205,12 @@ takes an additional first argument, the member reference.
 
 Removed `AnnotatedTypes.expandVarargsParametersFromTypes()`.
 
+`ControlFlowGraph.getAllBlocks()` and `ControlFlowGraph.getAllNodes()` take a
+predicate over a node and an exception type, rather than over only an exception
+type.  New overridable method
+`GenericAnnotatedTypeFactory.isIgnoredExceptionalEdge()` returns true if the type
+factory ignores an exceptional edge.
+
 Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
 `isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
 applies the referenced method in variable-arity mode.
@@ -216,6 +222,10 @@ compound checker computes, such as a purity diagnostic, only once.
 New method `TreeUtils.withoutParensOrReferenceCasts()` removes enclosing
 parentheses and casts between reference types, but not casts that involve a
 primitive type.
+
+New method `AbstractAnalysis.getUnconvertedNodesForTree()` is like
+`getNodesForTree()`, but its result includes the nodes before any implicit
+conversion of the tree's value.  Its result may also include conversion nodes.
 
 ### Closed issues
 
