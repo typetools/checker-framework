@@ -841,6 +841,10 @@ public class NullnessTransfer
    * {@linkplain #containsStaticFieldAccess static field that {@code expr} accesses} through a
    * different qualifier, as {@code this.f} and {@code B.f} might denote the same static field.
    *
+   * <p>Returns false if {@code expr} is a {@link MonotonicNonNull} field with a stable receiver
+   * (see {@link #isMonotonicNonNullFieldWithStableReceiver}). Such a change might replace the
+   * field's value, but it cannot make the field null.
+   *
    * @param n a method invocation
    * @param expr an expression
    * @return true if modifying a {@code @SideEffectsOnly} expression of the invoked method might
@@ -851,6 +855,12 @@ public class NullnessTransfer
     if (seOnlyExprs == null) {
       // The store's handling of the side effects of a method without a @SideEffectsOnly
       // annotation is sound.
+      return false;
+    }
+    if (isMonotonicNonNullFieldWithStableReceiver(expr)) {
+      // An unnoticed change can replace the value of a monotonic field, such as a static field
+      // that `seOnlyExprs` names through a different qualifier, but cannot make the field null.
+      // The store retains the non-null refinement of such a field across the call.
       return false;
     }
     JavaExpression exprWithThis = JavaExpression.superToThis(expr);

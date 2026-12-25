@@ -158,4 +158,33 @@ public class MonotonicNonNullReceiverRefinement {
       current().mnn.act();
     }
   }
+
+  static @MonotonicNonNull MonotonicNonNullReceiverRefinement staticMnn;
+
+  static @Nullable MonotonicNonNullReceiverRefinement staticNble;
+
+  @SideEffectsOnly("MonotonicNonNullReceiverRefinement.staticMnn")
+  void replaceStaticMnn() {
+    staticMnn = new MonotonicNonNullReceiverRefinement();
+  }
+
+  @SideEffectsOnly("MonotonicNonNullReceiverRefinement.staticNble")
+  void clearStaticNble() {
+    staticNble = null;
+  }
+
+  // The call can replace the static monotonic field, but it cannot make the field null.
+  void sideEffectsOnlyStaticMonotonicReceiver() {
+    // :: error: (dereference.of.nullable)
+    staticMnn.replaceStaticMnn();
+    staticMnn.act();
+  }
+
+  // The call can make the static field null.
+  void sideEffectsOnlyStaticNullableReceiver() {
+    // :: error: (dereference.of.nullable)
+    staticNble.clearStaticNble();
+    // :: error: (dereference.of.nullable)
+    staticNble.act();
+  }
 }
