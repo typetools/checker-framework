@@ -45,6 +45,7 @@ public class GenericCallReceiverBound {
   }
 
   // The receiver's type is a union type.
+  @SuppressWarnings("ainfertest") // only check WPI for crashes
   static void union(boolean b) {
     try {
       throwsBoth(b);
