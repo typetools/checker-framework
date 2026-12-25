@@ -294,8 +294,12 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
       return super.isTypeCastSafe(castType, exprType);
     }
 
+    // A type variable use, such as `T` in `<T extends Integer>`, might have no primary annotation.
     AnnotationMirror castAnno = castType.getPrimaryAnnotation();
     AnnotationMirror exprAnno = exprType.getPrimaryAnnotation();
+    if (castAnno == null || exprAnno == null) {
+      return super.isTypeCastSafe(castType, exprType);
+    }
     if (castAnno.equals(exprAnno)) {
       return true;
     }
@@ -313,8 +317,7 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
     // has
     // the cast type.  The check requires an integer range because `getCastResultAnnotation` cannot
     // convert every annotation, such as `@StringVal`, to a numeric type.
-    if (exprAnno != null
-        && TypeKindUtils.isNumericPrimitive(castTypeKind)
+    if (TypeKindUtils.isNumericPrimitive(castTypeKind)
         && (exprTypeKind == null
             ? atypeFactory.isIntRange(exprAnno)
             : TypeKindUtils.isNumericPrimitive(exprTypeKind))) {

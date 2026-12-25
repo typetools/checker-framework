@@ -13,6 +13,7 @@ module org.checkerframework.checker.qual {
 
   exports org.checkerframework.checker.builder.qual;
   exports org.checkerframework.checker.calledmethods.qual;
+  exports org.checkerframework.checker.collectionownership.qual;
   exports org.checkerframework.checker.compilermsgs.qual;
   exports org.checkerframework.checker.fenum.qual;
   exports org.checkerframework.checker.formatter.qual;
@@ -34,6 +35,7 @@ module org.checkerframework.checker.qual {
   exports org.checkerframework.checker.tainting.qual;
   exports org.checkerframework.checker.units.qual;
   exports org.checkerframework.common.aliasing.qual;
+  exports org.checkerframework.common.delegation.qual;
   exports org.checkerframework.common.initializedfields.qual;
   exports org.checkerframework.common.reflection.qual;
   exports org.checkerframework.common.returnsreceiver.qual;

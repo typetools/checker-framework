@@ -1,15 +1,18 @@
 package org.checkerframework.framework.flow;
 
+import com.sun.source.util.TreePath;
 import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.WildcardType;
 import javax.lang.model.util.Types;
+import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.AbstractValue;
 import org.checkerframework.dataflow.analysis.Analysis;
@@ -22,6 +25,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcard
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.util.AnnotatedTypes;
+import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
@@ -257,6 +261,28 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
   @Pure
   public TypeMirror getUnderlyingType() {
     return underlyingType;
+  }
+
+  /**
+   * Returns true if this value might state a fact that names {@code variable}, which is a local
+   * variable (including a formal parameter) or a field. When {@code variable} is reassigned, such a
+   * fact describes its old value, so the analysis discards this value (see {@link
+   * CFAbstractStore#removeValuesThatMightName}).
+   *
+   * <p>This implementation examines the dependent type annotations of this value (see {@link
+   * DependentTypesHelper#mightName(java.util.Collection, VariableElement, TreePath)}). A subclass
+   * that holds other facts that name variables must override this method to examine them, too.
+   *
+   * @param variable a local variable (including a formal parameter) or a field
+   * @param path the location at which to parse the expressions in the facts, or null to examine
+   *     only their text
+   * @return true if this value might state a fact that names {@code variable}
+   */
+  public boolean mightName(VariableElement variable, @Nullable TreePath path) {
+    return analysis
+        .getTypeFactory()
+        .getDependentTypesHelper()
+        .mightName(annotations, variable, path);
   }
 
   /**
@@ -766,23 +792,33 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
         boolean canCombinedSetBeMissingAnnos) {
       TypeMirror typeVarTM = typeVar.getUnderlyingType();
       if (canCombinedSetBeMissingAnnos) {
-        // anno is the primary annotation on the use of a type variable. typeVar is a use of
-        // the same type variable that does not have a primary annotation. The glb of the
-        // two type variables is computed as follows. If anno is a supertype (or equal) to
-        // the annotation on the upper bound of typeVar, then typeVar is the glb, so no
-        // annotation is added to glbset.
-        // If anno is a subtype of the annotation on the upper bound of typeVar, then the
-        // glb is typeVar with a primary annotation of glb(anno, lowerBound), where
-        // lowerBound is the annotation on the lower bound of typeVar.
-        AnnotationMirror upperBound = typeVar.getAnnotationInHierarchy(top);
+        // `annotation` is the primary annotation on the use of a type variable. typeVar is a use
+        // of the same type variable that does not have a primary annotation.
+        // If `annotation` is a supertype of (or equal to) the annotation on the upper bound of
+        // typeVar, then typeVar is the glb, so this method returns null and adds no annotation
+        // to the glb set.
+        // If `annotation` is a subtype of (or equal to) the annotation on the lower bound of
+        // typeVar, then the glb is typeVar with primary annotation `annotation`.
+        // Otherwise, no type that is typeVar with a primary annotation is both a subtype of
+        // typeVar and a supertype of every value of both types; for example, the type whose
+        // primary annotation is the glb of `annotation` and the annotation on the lower bound of
+        // typeVar (often bottom) omits values of both types.  This method returns null, so the
+        // glb is the unannotated typeVar, which is sound as a dataflow refinement.  A subclass
+        // can retain the information in `annotation` in another way, as AccumulationValue and
+        // KeyForValue do.
+        @SuppressWarnings("nullness:assignment") // a type variable has an effective annotation
+        @NonNull AnnotationMirror upperBound = typeVar.getAnnotationInHierarchy(top);
         if (qualHierarchy.isSubtypeQualifiersOnly(upperBound, annotation)) {
           return null;
-        } else {
-          AnnotationMirrorSet lBSet =
-              AnnotatedTypes.findEffectiveLowerBoundAnnotations(qualHierarchy, typeVar);
-          AnnotationMirror lowerBound = qualHierarchy.findAnnotationInHierarchy(lBSet, top);
-          return combineTwoAnnotations(annotation, typeVarTM, lowerBound, typeVarTM, top);
         }
+        AnnotationMirrorSet lBSet =
+            AnnotatedTypes.findEffectiveLowerBoundAnnotations(qualHierarchy, typeVar);
+        @SuppressWarnings("nullness:assignment") // lBSet has an annotation in every hierarchy
+        @NonNull AnnotationMirror lowerBound = qualHierarchy.findAnnotationInHierarchy(lBSet, top);
+        if (qualHierarchy.isSubtypeQualifiersOnly(annotation, lowerBound)) {
+          return annotation;
+        }
+        return null;
       } else {
         return combineTwoAnnotations(
             annotation, typeVarTM, typeVar.getAnnotationInHierarchy(top), typeVarTM, top);

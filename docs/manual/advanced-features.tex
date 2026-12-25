@@ -238,6 +238,24 @@ rules are used in order, until one applies.
 If the unannotated type is the type of a local variable, then the first 5 rules are skipped and only
 rules 6 and 7 apply. If rule 7 applies, it makes the type of local variables top so they can be refined.
 
+A type system designer can also register a default for a particular element
+and for the elements that it encloses, by calling
+\<QualifierDefaults.addElementDefault> (Section~\ref{creating-typesystem-defaults}).
+Such a default is treated like a \<@DefaultQualifier> annotation (rule 6)
+written on that element, except that it takes precedence over a
+\<@DefaultQualifier> annotation that is written on that same element.
+Therefore, a \<@DefaultQualifier> annotation on a nested element takes
+precedence over it.
+
+A default for \<OTHERWISE>, whether written as \<@DefaultQualifier> or
+registered, applies only if no \<@DefaultQualifier> or registered default for a
+more concrete location applies,
+even a default on an element that encloses the \<OTHERWISE> default's element.
+(\<ALL> is not a more concrete location.)
+A default for a concrete location does not apply where a default for \<ALL>
+in the same type hierarchy on a nearer element applies, so an \<OTHERWISE> default on an element
+nested within the \<ALL> default's element takes precedence over both.
+
 % (Implementation detail:  setting defaults is implemented by the
 % \refclass{framework/util}{QualifierDefaults} class.)
 
@@ -1050,6 +1068,12 @@ Type systems that cannot support a run-time test are:
   \hyperref[initialized-fields-checker]{Initialized Fields Checker} to ensure all
   fields are set in the constructor (see
   \chapterpageref{initialized-fields-checker})
+\iffalse % Remove this conditional when the Delegation Checker is added.
+\item
+  \hyperref[delegation-checker]{Delegation Checker} to ensure that a
+  wrapper class delegates properly (see
+  \chapterpageref{delegation-checker})
+\fi
 \item
   \hyperref[aliasing-checker]{Aliasing Checker} to identify whether
   expressions have aliases (see \chapterpageref{aliasing-checker})
@@ -1446,6 +1470,61 @@ systems) ``\code{<self>}''.
 % representation, and it is simple
 % simpler than defining specification fields or ghost fields
 %% TODO: we might eventually have an @SpecField annotation
+
+
+\subsectionAndLabel{Reassigning a variable that a type names}{java-expressions-reassignment}
+
+A type that names a variable describes the variable's current value.  For
+example, \<@IndexFor("a") int i> states that \<i> is a valid index for the
+array that \<a> currently refers to.  If \<a> is reassigned, the type of
+\<i> refers to the new array, so the type might no longer be true.
+
+A refined type (Section~\ref{type-refinement}) that names the reassigned
+variable is discarded.  For example, within the \<then> branch of
+\code{if (i < a.length)}, the type of \<i> is refined to
+\<@LTLengthOf("a")>; after \<a = c;>, that refinement is discarded.  Some
+checkers, such as the Upper Bound Checker, the Less Than Checker, and the
+Map Key Checker, keep a fact that does not name \<a>:  if the type of \<i>
+is also refined to \<@LTLengthOf("b")>, then after \<a = c;> it is still
+\<@LTLengthOf("b")>.  Other checkers discard the whole refined type: for
+example, after \<a = c;>, the Search Index Checker discards the refined
+type \<@SearchIndexFor(\{"a", "b"\})>, including its fact about \<b>.  A
+self-assignment such as \<a = a;> does not change the value of \<a>, so it
+does not discard a refined type that names \<a>.  However, like any
+assignment to a variable, it does discard the refined types of expressions
+that contain the variable.  For example, if \<h.map.containsKey(h.key)> has
+refined the type of the expression \<h.key> to \<@KeyFor("h.map")>, then
+\<h = h;> discards that refinement, because it is the refined type of an
+expression that contains \<h>, not merely a type that names \<h>.
+Because a method call might read any field, assigning a field also
+discards a refined type that contains a method call, such as
+\<@LTLengthOf("this.getArray()")>.  An exception is \<String.length()>,
+which reads no field other than those of its string.
+
+This rule applies to the reassignment of a local variable (including a
+formal parameter) or a field.  Assigning an array element, as in
+\code{maps[0] = new HashMap<>();}, does not discard a refined type that names
+the element, such as \<@KeyFor("maps[0]")>.
+
+A lambda expression might run after any statement of the code that creates
+it.  So, within a lambda expression (or a local or anonymous class), the
+refined type of a captured effectively final local variable is discarded if
+the code that declares the variable reassigns a variable that the type
+names, even if the reassignment follows the lambda expression.
+
+The checker does not check that a declared type that names the reassigned
+variable still holds after the reassignment, it does not account for a
+method call that reassigns a field that a type names, and it does not
+discard a refined type that names an assigned array element.  These
+omissions are unsound.  For example, the Index Checker issues no error for the following
+code, which throws an \<ArrayIndexOutOfBoundsException>:
+
+\begin{Verbatim}
+  int[] a = new int[10];
+  @IndexFor("a") int i = 5;
+  a = new int[0];
+  a[i] = 0;
+\end{Verbatim}
 
 
 \subsectionAndLabel{Limitations}{java-expressions-limitations}
