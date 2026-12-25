@@ -214,6 +214,29 @@ public class CovariantCast {
     CovNestedSuperOnly<@Tainted String> n = (CovNestedSuperOnly<@Tainted String>) v;
   }
 
+  interface UntaintedNestedSuperOnly<T extends @Untainted Object> extends View<List<? super T>> {
+    void set(T value);
+  }
+
+  // As for lowerBoundDeterminedNestedLowerBound.  @Untainted String has a proper supertype, but not
+  // within the declared upper bound of T, so T is @Untainted String.
+  void upperBoundDeterminedNestedLowerBound(View<List<? super @Untainted String>> v) {
+    UntaintedNestedSuperOnly<@Untainted String> n = (UntaintedNestedSuperOnly<@Untainted String>) v;
+  }
+
+  // As for lowerBoundDeterminedNestedLowerBound.  @Tainted S has no proper supertype, so T is
+  // @Tainted S.
+  <S> void typeVariableDeterminedNestedLowerBound(View<List<? super @Tainted S>> v) {
+    NestedSuperOnly<@Tainted S> n = (NestedSuperOnly<@Tainted S>) v;
+  }
+
+  // The value of `v` can be a `NestedSuperOnly<@Tainted S>`.
+  <S> void unsafeTypeVariableNestedLowerBoundWithProperSupertype(
+      View<List<? super @Untainted S>> v) {
+    // :: warning: [cast.unsafe]
+    NestedSuperOnly<@Untainted S> n = (NestedSuperOnly<@Untainted S>) v;
+  }
+
   // The invariant type argument of the expression bound ViewB<@Tainted String> determines T.
   <X extends ViewB<@Tainted String> & View<@Tainted String>> void sameClassExpressionBound(X x) {
     ViewB<@Tainted String> b = (ViewB<@Tainted String>) x;
@@ -334,5 +357,69 @@ public class CovariantCast {
           X6 extends @Untainted Pair<X5, X5>>
       void repeatedFinalBounds(View<X6> v) {
     ViewB<X6> b = (ViewB<X6>) v;
+  }
+
+  // The subtype check compares the invariant type argument of the expression bound
+  // ViewB<List<? super @Untainted String>> by structural equality, which does not compare the
+  // lower bound of the wildcard, so that bound does not determine T.  The value of `x` can be a
+  // `ViewB<List<? super @Untainted String>>`.
+  <X extends ViewB<List<? super @Untainted String>> & View<List<? super @Untainted String>>>
+      void unsafeSameClassNestedLowerBound(X x) {
+    // :: warning: [cast.unsafe]
+    ViewB<List<? super @Tainted String>> b = (ViewB<List<? super @Tainted String>>) x;
+  }
+
+  interface Wrap<E> {}
+
+  interface WrapNested<E> extends View2<E, Wrap<List<? super E>>> {
+    void set(E value);
+  }
+
+  // The subtype check compares the invariant type argument Wrap<...> by structural equality, which
+  // does not compare the lower bound of the wildcard, so the value of `v` can be a
+  // `WrapNested<@Untainted String>`.
+  void unsafeLowerBoundWithinInvariantTypeArgument(
+      View2<@Tainted String, Wrap<List<? super @Tainted String>>> v) {
+    // :: warning: [cast.unsafe]
+    WrapNested<@Tainted String> w = (WrapNested<@Tainted String>) v;
+  }
+
+  interface CovWrapNested<E> extends CovView2<E, Wrap<List<? super E>>> {
+    void set(E value);
+  }
+
+  // The type argument of Wrap is invariant, so the subtype check compares it by structural
+  // equality, and the value of `v` can be a `CovWrapNested<@Untainted String>`.
+  void unsafeLowerBoundWithinCovariantTypeArgument(
+      CovView2<@Tainted String, Wrap<List<? super @Tainted String>>> v) {
+    // :: warning: [cast.unsafe]
+    CovWrapNested<@Tainted String> w = (CovWrapNested<@Tainted String>) v;
+  }
+
+  @Covariant(0)
+  interface ReadOnly<T> extends View<CovList<? super T>> {}
+
+  // Whatever the type argument of a ReadOnly is, it is a subtype of @Tainted String, and ReadOnly
+  // is covariant, so every ReadOnly is a `ReadOnly<@Tainted String>`.
+  void covariantTargetNestedLowerBound(View<CovList<? super @Tainted String>> v) {
+    ReadOnly<@Tainted String> r = (ReadOnly<@Tainted String>) v;
+  }
+
+  // The value of `v` can be a `ReadOnly<@Tainted String>`.
+  void unsafeCovariantTargetNestedLowerBound(View<CovList<? super @Tainted String>> v) {
+    // :: warning: [cast.unsafe]
+    ReadOnly<@Untainted String> r = (ReadOnly<@Untainted String>) v;
+  }
+
+  interface Shared<T> {}
+
+  interface ClassChild<T> extends Shared<Class<T>> {
+    void set(T value);
+  }
+
+  // The subtype check compares the invariant type argument of Shared by structural equality, which
+  // compares the type argument of Class, so it determines T.
+  void invariantClassTypeArgument(Shared<Class<@Untainted String>> s) {
+    ClassChild<@Untainted String> c = (ClassChild<@Untainted String>) s;
   }
 }
