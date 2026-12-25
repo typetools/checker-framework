@@ -27,6 +27,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiPredicate;
 import javax.annotation.processing.ProcessingEnvironment;
@@ -144,29 +145,20 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   protected final List<JavaExpression> newPrimitiveArrayAssignmentTargets;
 
-  /**
-   * The targets in {@link #nonFreshAssignmentTargets} that are field accesses, indexed by field;
-   * see {@link #candidateTargets}.
-   */
-  private final Map<VariableElement, List<JavaExpression>> nonFreshTargetsByField;
+  /** The targets in {@link #nonFreshAssignmentTargets}, indexed; see {@link #candidateTargets}. */
+  private final TargetIndex nonFreshTargetIndex;
+
+  /** The targets in {@link #newAssignmentTargets}, indexed; see {@link #candidateTargets}. */
+  private final TargetIndex newTargetIndex;
 
   /**
-   * The targets in {@link #newAssignmentTargets} that are field accesses, indexed by field; see
-   * {@link #candidateTargets}.
+   * The targets in {@link #newPrimitiveArrayAssignmentTargets}, indexed; see {@link
+   * #candidateTargets}.
    */
-  private final Map<VariableElement, List<JavaExpression>> newTargetsByField;
+  private final TargetIndex newPrimitiveArrayTargetIndex;
 
-  /**
-   * The targets in {@link #otherAssignmentTargets} that are field accesses, indexed by field; see
-   * {@link #candidateTargets}.
-   */
-  private final Map<VariableElement, List<JavaExpression>> otherTargetsByField;
-
-  /**
-   * The targets in {@link #newPrimitiveArrayAssignmentTargets} that are field accesses, indexed by
-   * field; see {@link #candidateTargets}.
-   */
-  private final Map<VariableElement, List<JavaExpression>> newPrimitiveArrayTargetsByField;
+  /** The targets in {@link #otherAssignmentTargets}, indexed; see {@link #candidateTargets}. */
+  private final TargetIndex otherTargetIndex;
 
   /**
    * The type of {@code this} in the code being checked: the class that contains it. {@link
@@ -309,10 +301,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       otherAssignmentTargets.add(
           canonicalize(updated, thisType, checker.getTypeFactory(), representatives));
     }
-    this.nonFreshTargetsByField = targetsByField(nonFreshAssignmentTargets);
-    this.newTargetsByField = targetsByField(newAssignmentTargets);
-    this.otherTargetsByField = targetsByField(otherAssignmentTargets);
-    this.newPrimitiveArrayTargetsByField = targetsByField(newPrimitiveArrayAssignmentTargets);
+    this.nonFreshTargetIndex = TargetIndex.of(nonFreshAssignmentTargets);
+    this.newTargetIndex = TargetIndex.of(newAssignmentTargets);
+    this.newPrimitiveArrayTargetIndex = TargetIndex.of(newPrimitiveArrayAssignmentTargets);
+    this.otherTargetIndex = TargetIndex.of(otherAssignmentTargets);
     this.assumeSideEffectFree = assumeSideEffectFree;
     this.assumePureGetters = assumePureGetters;
   }
@@ -1267,8 +1259,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // Even a listed target is not covered if its receiver might denote a different object than on
     // entry.  For example, under `@SideEffectsOnly({"#1.next", "#1.next.value"})`, after
     // `p.next = q;` the target `p.next.value` is `q.value`.
-    for (JavaExpression target :
-        candidateTargets(nonFreshAssignmentTargets, nonFreshTargetsByField, modified, false)) {
+    for (JavaExpression target : candidateTargets(nonFreshTargetIndex, modified, false)) {
       if (mightDenoteReceiverWithin(target, modified, false)) {
         return false;
       }
@@ -1277,15 +1268,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // to one of its own fields is covered.  But a callee that is passed `modified` might also
     // modify the objects that are reached through it, and a field of the new object might be an
     // object that existed before the call.  A new array of primitives has no such field.
-    for (JavaExpression target :
-        candidateTargets(newAssignmentTargets, newTargetsByField, modified, isAssignmentTarget)) {
+    for (JavaExpression target : candidateTargets(newTargetIndex, modified, isAssignmentTarget)) {
       if (mightDenoteReceiverWithin(target, modified, isAssignmentTarget)) {
         return false;
       }
     }
-    for (JavaExpression target :
-        candidateTargets(
-            newPrimitiveArrayAssignmentTargets, newPrimitiveArrayTargetsByField, modified, true)) {
+    for (JavaExpression target : candidateTargets(newPrimitiveArrayTargetIndex, modified, true)) {
       if (mightDenoteReceiverWithin(target, modified, true)) {
         return false;
       }
@@ -1294,86 +1282,130 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if the given expression is a local variable, {@code this}, or a class name, or a
-   * chain of field accesses whose innermost receiver is one of those. Such an expression contains
-   * no array access and no method call.
+   * Assignment targets, indexed so that {@link #candidateTargets} can find the ones that might
+   * change a chain of field and array accesses without examining every target.
    *
-   * @param expr an expression
-   * @return true if {@code expr} is a chain of field accesses
+   * @param all all the targets
+   * @param byField the targets that are field accesses, indexed by field
+   * @param bySlot the targets that are array accesses whose index is an integral literal, indexed
+   *     by the value of that literal, in the sense of {@link #integralLiteralValue}
+   * @param unknownSlot the targets that are array accesses whose index is not an integral literal
+   * @param arrayElements the targets that are array accesses: the union of the lists in {@code
+   *     bySlot} and {@code unknownSlot}
    */
-  private static boolean isFieldChain(JavaExpression expr) {
-    JavaExpression e = expr;
-    while (e instanceof FieldAccess fieldAccess) {
-      e = fieldAccess.getReceiver();
-    }
-    return e instanceof LocalVariable || e instanceof ThisReference || e instanceof ClassName;
-  }
+  private record TargetIndex(
+      List<JavaExpression> all,
+      Map<VariableElement, List<JavaExpression>> byField,
+      Map<Long, List<JavaExpression>> bySlot,
+      List<JavaExpression> unknownSlot,
+      List<JavaExpression> arrayElements) {
 
-  /**
-   * Returns the given assignment targets that are field accesses, indexed by field.
-   *
-   * @param targets assignment targets
-   * @return the targets in {@code targets} that are field accesses, indexed by field
-   */
-  private static Map<VariableElement, List<JavaExpression>> targetsByField(
-      List<JavaExpression> targets) {
-    Map<VariableElement, List<JavaExpression>> result = new HashMap<>();
-    for (JavaExpression target : targets) {
-      if (target instanceof FieldAccess fieldAccess) {
-        result.computeIfAbsent(fieldAccess.getField(), k -> new ArrayList<>(1)).add(target);
-      }
-    }
-    return result;
-  }
-
-  /**
-   * Returns the assignment targets among the given ones that might make {@link
-   * #mightDenoteReceiverWithin} return true for {@code objectExpr}.
-   *
-   * <p>If {@code objectExpr} is a {@linkplain #isFieldChain chain of field accesses}, then only a
-   * store to one of its fields can change which object it denotes or its value: it contains no
-   * array access and no method call. Using {@code targetsByField} to find those targets avoids a
-   * quadratic number of checks in a method that has many stores. For any other {@code objectExpr},
-   * this returns all of {@code targets}.
-   *
-   * <p>If {@code strictlyWithin} is true, then the outermost field of {@code objectExpr} is not
-   * used, unless it also appears farther inside {@code objectExpr}: {@link
-   * #mightDenoteReceiverWithin} ignores {@code objectExpr} itself, and no receiver within {@code
-   * objectExpr} is an access of that field.
-   *
-   * @param targets assignment targets
-   * @param targetsByField the targets in {@code targets} that are field accesses, indexed by field,
-   *     as computed by {@link #targetsByField}
-   * @param objectExpr an expression for an object or a value
-   * @param strictlyWithin the value that will be passed to {@link #mightDenoteReceiverWithin}
-   * @return the targets in {@code targets} that might change which object {@code objectExpr}
-   *     denotes or its value
-   */
-  private static List<JavaExpression> candidateTargets(
-      List<JavaExpression> targets,
-      Map<VariableElement, List<JavaExpression>> targetsByField,
-      JavaExpression objectExpr,
-      boolean strictlyWithin) {
-    if (!isFieldChain(objectExpr)) {
-      return targets;
-    }
-    List<JavaExpression> result = new ArrayList<>(0);
-    Set<VariableElement> fields = new HashSet<>(2);
-    JavaExpression e = objectExpr;
-    if (strictlyWithin && e instanceof FieldAccess outerAccess) {
-      e = outerAccess.getReceiver();
-    }
-    while (e instanceof FieldAccess fieldAccess) {
-      VariableElement field = fieldAccess.getField();
-      if (fields.add(field)) {
-        List<JavaExpression> fieldTargets = targetsByField.get(field);
-        if (fieldTargets != null) {
-          result.addAll(fieldTargets);
+    /**
+     * Returns an index of the given assignment targets.
+     *
+     * @param targets assignment targets
+     * @return an index of {@code targets}
+     */
+    static TargetIndex of(List<JavaExpression> targets) {
+      Map<VariableElement, List<JavaExpression>> byField = new HashMap<>();
+      Map<Long, List<JavaExpression>> bySlot = new HashMap<>();
+      List<JavaExpression> unknownSlot = new ArrayList<>(0);
+      List<JavaExpression> arrayElements = new ArrayList<>(0);
+      for (JavaExpression target : targets) {
+        if (target instanceof FieldAccess fieldAccess) {
+          byField.computeIfAbsent(fieldAccess.getField(), k -> new ArrayList<>(1)).add(target);
+        } else if (target instanceof ArrayAccess arrayAccess) {
+          arrayElements.add(target);
+          Long slot = integralLiteralValue(arrayAccess.getIndex());
+          if (slot == null) {
+            unknownSlot.add(target);
+          } else {
+            bySlot.computeIfAbsent(slot, k -> new ArrayList<>(1)).add(target);
+          }
         }
       }
-      e = fieldAccess.getReceiver();
+      return new TargetIndex(targets, byField, bySlot, unknownSlot, arrayElements);
     }
-    return result;
+  }
+
+  /**
+   * Returns the assignment targets in the given index that might make {@link
+   * #mightDenoteReceiverWithin} return true for {@code objectExpr}.
+   *
+   * <p>Suppose that {@code objectExpr} is a chain of field and array accesses whose innermost
+   * receiver is a local variable, {@code this}, or a class name. It contains no method call as a
+   * receiver, so only a store to one of its fields or to an array element can change which object
+   * it denotes or its value. Moreover, a store to an element whose index is a literal can change an
+   * array access within {@code objectExpr} only if that access's index is not a literal with a
+   * different value: a store to {@code a[1]} does not change {@code p.items[0]}. (The index of an
+   * array access is not a receiver within it; see {@link JavaExpression#containsAsReceiver}.) Using
+   * the index to find those targets avoids a quadratic number of checks in a method that has many
+   * stores. For any other {@code objectExpr}, this returns all of the targets.
+   *
+   * <p>If {@code strictlyWithin} is true, then the outermost field or array access of {@code
+   * objectExpr} is not used, unless its field or slot also appears farther inside {@code
+   * objectExpr}: {@link #mightDenoteReceiverWithin} ignores {@code objectExpr} itself.
+   *
+   * <p>The result is a view of the lists in {@code index}, not a copy, so a caller that stops at
+   * the first matching target does not pay to copy the others.
+   *
+   * @param index an index of assignment targets
+   * @param objectExpr an expression for an object or a value
+   * @param strictlyWithin the value that will be passed to {@link #mightDenoteReceiverWithin}
+   * @return the targets in {@code index} that might change which object {@code objectExpr} denotes
+   *     or its value
+   */
+  private static Iterable<JavaExpression> candidateTargets(
+      TargetIndex index, JavaExpression objectExpr, boolean strictlyWithin) {
+    // The lists of stores to the fields and array elements of the chain, each list once.
+    List<List<JavaExpression>> buckets = new ArrayList<>(2);
+    Set<VariableElement> fields = new HashSet<>(2);
+    Set<Long> slots = new HashSet<>(2);
+    boolean hasUnknownSlot = false;
+    // True if `e` is `objectExpr` itself and `mightDenoteReceiverWithin` will ignore it.
+    boolean ignore = strictlyWithin;
+    JavaExpression e = objectExpr;
+    while (true) {
+      if (e instanceof FieldAccess fieldAccess) {
+        VariableElement field = fieldAccess.getField();
+        if (!ignore && fields.add(field)) {
+          List<JavaExpression> fieldTargets = index.byField().get(field);
+          if (fieldTargets != null) {
+            buckets.add(fieldTargets);
+          }
+        }
+        e = fieldAccess.getReceiver();
+      } else if (e instanceof ArrayAccess arrayAccess) {
+        if (!ignore) {
+          Long slot = integralLiteralValue(arrayAccess.getIndex());
+          if (slot == null) {
+            hasUnknownSlot = true;
+          } else {
+            slots.add(slot);
+          }
+        }
+        e = arrayAccess.getArray();
+      } else {
+        break;
+      }
+      ignore = false;
+    }
+    if (!(e instanceof LocalVariable || e instanceof ThisReference || e instanceof ClassName)) {
+      return index.all();
+    }
+    if (hasUnknownSlot) {
+      // A store to any element might be a store to an element of the chain.
+      buckets.add(index.arrayElements());
+    } else if (!slots.isEmpty()) {
+      buckets.add(index.unknownSlot());
+      for (Long slot : slots) {
+        List<JavaExpression> slotTargets = index.bySlot().get(slot);
+        if (slotTargets != null) {
+          buckets.add(slotTargets);
+        }
+      }
+    }
+    return () -> buckets.stream().flatMap(List::stream).iterator();
   }
 
   /**
@@ -1448,7 +1480,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     ExpressionTree t = TreeUtils.withoutParensOrReferenceCasts(tree);
     return t instanceof MemberSelectTree memberSelect
         && TreeUtils.isExplicitThisDereference(memberSelect)
-        && classElt.equals(TypesUtils.getTypeElement(TreeUtils.typeOf(memberSelect)));
+        && Objects.equals(classElt, TypesUtils.getTypeElement(TreeUtils.typeOf(memberSelect)));
   }
 
   /**
@@ -1553,16 +1585,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // can change the value of an index too.
       // A plain field chain, such as `this.index`, is changed only by a store to one of its fields,
       // not by an array-element store; see `candidateTargets`.
-      for (List<JavaExpression> targets :
+      for (Iterable<JavaExpression> targets :
           List.of(
-              candidateTargets(nonFreshAssignmentTargets, nonFreshTargetsByField, indexPart, false),
-              candidateTargets(newAssignmentTargets, newTargetsByField, indexPart, false),
-              candidateTargets(
-                  newPrimitiveArrayAssignmentTargets,
-                  newPrimitiveArrayTargetsByField,
-                  indexPart,
-                  false),
-              candidateTargets(otherAssignmentTargets, otherTargetsByField, indexPart, false))) {
+              candidateTargets(nonFreshTargetIndex, indexPart, false),
+              candidateTargets(newTargetIndex, indexPart, false),
+              candidateTargets(newPrimitiveArrayTargetIndex, indexPart, false),
+              candidateTargets(otherTargetIndex, indexPart, false))) {
         for (JavaExpression target : targets) {
           if (mightDenoteReceiverWithin(target, indexPart, false)) {
             return true;
@@ -2099,7 +2127,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * Returns true if the given expression always evaluates to {@code null}: it is the {@code null}
    * literal or one of the given local variables, possibly within parentheses and reference casts,
-   * or it is a conditional expression each of whose branches is such an expression.
+   * or it is a conditional expression each of whose branches is such an expression, or an
+   * assignment expression whose right-hand side is such an expression, as {@code (nil = null)} is.
    *
    * @param tree an expression tree
    * @param nullOnlyLocals local variables that always hold {@code null}
@@ -2118,6 +2147,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         yield isNullOnly(conditional.getTrueExpression(), nullOnlyLocals)
             && isNullOnly(conditional.getFalseExpression(), nullOnlyLocals);
       }
+      case ASSIGNMENT -> isNullOnly(((AssignmentTree) t).getExpression(), nullOnlyLocals);
       default -> false;
     };
   }
