@@ -93,13 +93,8 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
     Set<? extends AnnotationMirror> prev = null;
     if (arrayTree.getInitializers() != null && !arrayTree.getInitializers().isEmpty()) {
       // We have initializers, either with or without an array type.
-      // The factory that determines whether a type is relevant, or null if the factory is not a
-      // GenericAnnotatedTypeFactory, in which case every type is relevant.
-      GenericAnnotatedTypeFactory<?, ?, ?, ?> gatf =
-          atypeFactory instanceof GenericAnnotatedTypeFactory<?, ?, ?, ?> g ? g : null;
-      // The converted initializers whose types are relevant, and those whose types are not.
-      List<AnnotatedTypeMirror> relevantInits = new ArrayList<>();
-      List<AnnotatedTypeMirror> irrelevantInits = new ArrayList<>();
+      // The types of the converted initializers.
+      List<AnnotatedTypeMirror> initTypes = new ArrayList<>();
 
       // TODO (issue #599): This only works at the top level.  It should work at all levels of
       // the array.
@@ -150,22 +145,22 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
           annosTM = componentTM;
         }
 
-        // The join is independent of the order of the initializers:  if any initializer has a
-        // relevant type, the join is the LUB of the initializers that have relevant types (an
-        // initializer that has an irrelevant type, such as a boxed `Integer` for a checker that
-        // ignores `Integer`, contributes nothing, not even a hierarchy that its qualifiers lack).
-        // Otherwise, it is the LUB of all initializers.
-        AnnotatedTypeMirror contribution =
+        AnnotatedTypeMirror convertedType =
             AnnotatedTypeMirror.createType(annosTM, atypeFactory, false);
-        contribution.addAnnotations(annos);
-        if (gatf == null || gatf.isRelevant(annosTM)) {
-          relevantInits.add(contribution);
-        } else {
-          irrelevantInits.add(contribution);
-        }
+        convertedType.addAnnotations(annos);
+        initTypes.add(convertedType);
       }
-      prev =
-          lubPerHierarchy(relevantInits.isEmpty() ? irrelevantInits : relevantInits, componentTM);
+
+      // If the component type is relevant, then every initializer contributes to the join, because
+      // a read of any element yields a value of a relevant type.  If the component type is
+      // irrelevant, such as `Appendable` for the Regex Checker, then an initializer of irrelevant
+      // type contributes only if every initializer has an irrelevant type.  Otherwise, its
+      // qualifier, which is usually top, would hide those of the relevant initializers.
+      if (!isRelevant(componentTM)
+          && initTypes.stream().anyMatch(t -> isRelevant(t.getUnderlyingType()))) {
+        initTypes.removeIf(t -> !isRelevant(t.getUnderlyingType()));
+      }
+      prev = lubPerHierarchy(initTypes, componentTM);
     } else {
       prev = componentType.getPrimaryAnnotations();
     }
@@ -264,6 +259,18 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
   }
 
   /**
+   * Returns true if {@code tm} is relevant to the type-checker. If the type factory does not define
+   * relevance, then every type is relevant.
+   *
+   * @param tm a type
+   * @return true if {@code tm} is relevant to the type-checker
+   */
+  private boolean isRelevant(TypeMirror tm) {
+    return !(atypeFactory instanceof GenericAnnotatedTypeFactory<?, ?, ?, ?> gatf)
+        || gatf.isRelevant(tm);
+  }
+
+  /**
    * Returns the least upper bound, hierarchy by hierarchy, of the primary qualifiers of some types,
    * each of which might lack a qualifier in some hierarchies. Such a type can arise because a
    * conversion hook such as {@link AnnotatedTypeFactory#getUnboxedAnnotations} may omit a
@@ -276,23 +283,19 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
    * in that hierarchy, which is left for the assignment context or for defaulting to supply. A type
    * that lacks a qualifier in a hierarchy, and for which the factory supplies no default, does not
    * contribute to the least upper bound in that hierarchy. The result does not depend on the order
-   * of {@code types}, except in a hierarchy whose least upper bound depends on the Java types. When
-   * every type has a qualifier in every hierarchy, the result is the same as that of repeated calls
-   * to {@link QualifierHierarchy#leastUpperBoundsShallow}, in which the accumulated result has type
-   * {@code componentTM} if that has the same relevance as the elements of {@code types}, and
-   * otherwise the type of the first of {@code types}.
+   * of {@code types}, except in a hierarchy whose least upper bound depends on the Java types.
    *
-   * @param types the types whose qualifiers to join, at least one, all of which are relevant or all
-   *     of which are irrelevant; is not side-effected
+   * <p>Every type contributes to the result, even if some of {@code types} are relevant to the
+   * type-checker and others are not.
+   *
+   * @param types the types whose qualifiers to join, at least one; is not side-effected
    * @param componentTM the array component type, which is the type of the result
    * @return the least upper bound of the qualifiers in the hierarchies where any type has one
    */
   private AnnotationMirrorSet lubPerHierarchy(
       List<AnnotatedTypeMirror> types, TypeMirror componentTM) {
     AnnotationMirrorSet result = new AnnotationMirrorSet();
-    // The factory that determines whether a type is relevant, or null if every type is relevant.
-    GenericAnnotatedTypeFactory<?, ?, ?, ?> gatf =
-        atypeFactory instanceof GenericAnnotatedTypeFactory<?, ?, ?, ?> g ? g : null;
+    boolean componentIsRelevant = isRelevant(componentTM);
     // The types completed with defaults, computed only when needed.
     @Nullable AnnotatedTypeMirror[] completed = new AnnotatedTypeMirror[types.size()];
     for (AnnotationMirror top : qualHierarchy.getTopAnnotations()) {
@@ -307,8 +310,6 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
         continue;
       }
       AnnotationMirror lub = null;
-      // The type of `lub`; set when `lub` is first set.
-      TypeMirror lubTM = componentTM;
       for (int i = 0; i < types.size(); i++) {
         AnnotatedTypeMirror type = types.get(i);
         AnnotationMirror anno = type.getPrimaryAnnotationInHierarchy(top);
@@ -326,23 +327,16 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
         }
         if (lub == null) {
           lub = anno;
+        } else {
           // `lub` describes an array component, not any one initializer, so its type is the
           // component type.  For a hierarchy whose qualifiers depend on the Java type, using an
           // initializer's type, such as `String`, could discard another initializer's qualifier.
-          // But if the component type and the initializer types differ in relevance, then
-          // `leastUpperBoundShallow` would return the qualifier of the relevant type and discard
-          // the other.  For example, the component type `Appendable` is irrelevant for the Regex
-          // Checker, and the initializer type `Integer` is irrelevant for it but the component
-          // type `Object` is relevant.  In that case, use the type of the first initializer
-          // instead.  Every element of `types` has the same relevance, so the join is then the
-          // join of the qualifiers.
-          lubTM =
-              gatf == null
-                      || gatf.isRelevant(componentTM) == gatf.isRelevant(type.getUnderlyingType())
-                  ? componentTM
-                  : type.getUnderlyingType();
-        } else {
-          lub = qualHierarchy.leastUpperBoundShallow(lub, lubTM, anno, type.getUnderlyingType());
+          TypeMirror typeTM = type.getUnderlyingType();
+          // If the two types passed to `leastUpperBoundShallow` differ in relevance, it returns the
+          // qualifier of the relevant one and discards the other.  To join the qualifiers, pass
+          // the component type twice in that case.
+          TypeMirror annoTM = isRelevant(typeTM) == componentIsRelevant ? typeTM : componentTM;
+          lub = qualHierarchy.leastUpperBoundShallow(lub, componentTM, anno, annoTM);
         }
       }
       if (lub != null) {
