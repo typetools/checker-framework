@@ -242,7 +242,7 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
    * <p>A refinement that depends on the value being integral, such as that {@code x > 0} implies
    * {@code x >= 1}, does not hold for a floating-point value. So this method inserts {@code
    * floatingPointAnno} rather than {@code integralAnno} for an expression of floating-point type,
-   * such as {@code f} in {@code (f = i) > 0}, where {@code f} is a {@code float} and {@code i} is
+   * such as {@code d} in {@code (d = i) > 0}, where {@code d} is a {@code double} and {@code i} is
    * an {@code int}.
    *
    * @param store the store to modify
