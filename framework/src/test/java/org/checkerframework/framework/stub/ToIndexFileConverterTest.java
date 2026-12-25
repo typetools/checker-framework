@@ -2540,29 +2540,67 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * A superclass that is on the classpath but cannot be loaded, because its own superclass is
-   * missing, is not absent, so a search for an inherited member type does not skip it. The stub
-   * class {@code C} extends the classpath class {@code Bad}, whose superclass {@code Missing} is
-   * not on the classpath, and implements the stub interface {@code I}, which declares {@code
-   * Target}. The converter cannot tell whether {@code Bad} declares or inherits a {@code Target}
-   * too, so it must not resolve {@code Target} to {@code I.Target}. As a control, when the
-   * superclass is the loadable class {@code Good}, the converter does resolve {@code Target} to
-   * {@code I.Target}.
+   * A superclass that is on the classpath but cannot be loaded does not prevent the converter from
+   * resolving the other names in the body of a stub class. The stub class {@code C} extends the
+   * classpath class {@code Bad}, whose superclass {@code Missing} is not on the classpath. {@code
+   * Bad} might inherit a member type named {@code String} or {@code List}, but treating each name
+   * in the body of {@code C} as undetermined would lose the annotations on the methods of {@code
+   * C}.
    */
   @Test
-  public void testInheritedMemberTypeSearchStopsAtSuperclassWithMissingSuperclass()
-      throws Exception {
-    String pkg = "org.checkerframework.framework.stub.missingsupersuperclass";
+  public void testNamesInSubclassOfUnloadableClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadablesuperclass";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(packageDir, pkg, "class Missing {} class Bad extends Missing {}", "Bad");
+      String jaif =
+          convert(
+              "package q;",
+              "import java.util.List;",
+              "class C extends " + pkg + ".Bad {",
+              "  void m(String x) {}",
+              "  void n(List x) {}",
+              "}");
+      assertMethod(jaif, "C", "m(Ljava/lang/String;)V");
+      assertMethod(jaif, "C", "n(Ljava/util/List;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * The converter resolves a member type that the stub file omits, even if the superclass of the
+   * declaring class cannot be loaded. The classpath class {@code Outer} declares {@code Inner} and
+   * extends {@code Bad}, whose superclass {@code Missing} is not on the classpath. The stub
+   * declaration of {@code Outer} omits {@code Inner}.
+   */
+  @Test
+  public void testOmittedMemberTypeOfSubclassOfUnloadableClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadableomittedmember";
     Path packageDir = testClassesDirectory(pkg);
     try {
       writeClassFiles(
           packageDir,
           pkg,
-          "class Good {} class Missing {} class Bad extends Missing {}",
-          "Good",
-          "Bad");
-      assertMethod(convert(inheritedMemberTypeStub(pkg + ".Good")), "C", "m(Lq/I$Target;)V");
-      assertNoMethod(convert(inheritedMemberTypeStub(pkg + ".Bad")), "C", "m(Lq/I$Target;)V");
+          "class Missing {} class Bad extends Missing {}"
+              + " class Outer extends Bad { public static class Inner {} }",
+          "Bad",
+          "Outer",
+          "Outer$Inner");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class Outer extends Bad {}",
+              "package q;",
+              "import " + pkg + ".Outer;",
+              "import " + pkg + ".Outer.Inner;",
+              "class C {",
+              "  void m(Inner x) {}",
+              "  void n(Outer.Inner x) {}",
+              "}");
+      String inner = "L" + pkg.replace('.', '/') + "/Outer$Inner;";
+      assertMethod(jaif, "C", "m(" + inner + ")V");
+      assertMethod(jaif, "C", "n(" + inner + ")V");
     } finally {
       deleteRecursively(packageDir);
     }
