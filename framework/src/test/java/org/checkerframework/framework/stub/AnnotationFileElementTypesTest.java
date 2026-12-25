@@ -1,12 +1,15 @@
 package org.checkerframework.framework.stub;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PrintStream;
 import java.io.UncheckedIOException;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -88,6 +91,7 @@ public class AnnotationFileElementTypesTest {
    * @return the diagnostics, each formatted as its kind, a colon, and its message, such as
    *     "WARNING: Ignoring Foo.stub: ..."
    * @throws IOException if the source file cannot be written or the compiler cannot be run
+   * @throws AssertionError if the compilation fails
    */
   private List<String> diagnostics(
       String checker, @Nullable ClassLoader checkerLoader, String... checkerOptions)
@@ -110,6 +114,7 @@ public class AnnotationFileElementTypesTest {
             System.getProperty("java.class.path")));
     JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
     DiagnosticCollector<JavaFileObject> collector = new DiagnosticCollector<>();
+    boolean success;
     try (StandardJavaFileManager fileManager = compiler.getStandardFileManager(null, null, null)) {
       Iterable<? extends JavaFileObject> javaFiles = fileManager.getJavaFileObjects(sourceFile);
       JavaCompiler.CompilationTask task =
@@ -121,7 +126,7 @@ public class AnnotationFileElementTypesTest {
             (Processor) checkerLoader.loadClass(checker).getDeclaredConstructor().newInstance();
         task.setProcessors(Collections.singletonList(processor));
       }
-      task.call();
+      success = task.call();
     } catch (UncheckedIOException e) {
       throw e.getCause();
     } catch (ReflectiveOperationException e) {
@@ -131,6 +136,9 @@ public class AnnotationFileElementTypesTest {
     for (Diagnostic<? extends JavaFileObject> diagnostic : collector.getDiagnostics()) {
       result.add(diagnostic.getKind() + ": " + diagnostic.getMessage(Locale.ROOT));
     }
+    // No test expects the compilation to fail, so a failure indicates a problem that the expected
+    // diagnostics might otherwise mask.
+    Assert.assertTrue("Compilation failed; diagnostics: " + result, success);
     return result;
   }
 
@@ -384,6 +392,26 @@ public class AnnotationFileElementTypesTest {
     File jar = AnnotationFileTestUtil.write(new File(tmp.getRoot(), "stubs.jar"), "not a jar file");
     assertOneWarning(
         "Could not read annotation resource: " + jar.getPath() + ": ", diagnostics(jar.getPath()));
+  }
+
+  /**
+   * Tests that a named ajava archive that cannot be opened yields a warning, and that nothing is
+   * printed to standard error.
+   */
+  @Test
+  public void corruptAjavaArchive() throws IOException {
+    File zip = AnnotationFileTestUtil.write(new File(tmp.getRoot(), "ajava.zip"), "not a zip file");
+    ByteArrayOutputStream err = new ByteArrayOutputStream();
+    PrintStream originalErr = System.err;
+    List<String> diagnostics;
+    System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
+    try {
+      diagnostics = diagnostics(CHECKER, null, "-Aajava=" + zip.getPath());
+    } finally {
+      System.setErr(originalErr);
+    }
+    assertOneWarning("Could not read annotation resource: " + zip.getPath() + ": ", diagnostics);
+    Assert.assertEquals("", err.toString(StandardCharsets.UTF_8));
   }
 
   /**

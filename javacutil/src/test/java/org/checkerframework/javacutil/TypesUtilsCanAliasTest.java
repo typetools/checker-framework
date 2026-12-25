@@ -17,7 +17,7 @@ import javax.lang.model.util.Types;
 import org.junit.Assert;
 import org.junit.Test;
 
-/** Tests for {@link TypesUtils#canAlias}. */
+/** Tests for {@link TypesUtils#canAlias} and {@link TypesUtils#classBoundsAreRelated}. */
 public class TypesUtilsCanAliasTest {
 
   /** Creates a new TypesUtilsCanAliasTest. */
@@ -109,11 +109,43 @@ public class TypesUtilsCanAliasTest {
     Assert.assertEquals(b + " and " + a, expected, TypesUtils.canAlias(b, a, javacTypes));
   }
 
+  /**
+   * Asserts that {@link TypesUtils#classBoundsAreRelated} returns the expected result for the given
+   * types, in either order.
+   *
+   * @param expected the expected result
+   * @param a a type
+   * @param b another type
+   */
+  private static void assertClassBoundsAreRelated(boolean expected, TypeMirror a, TypeMirror b) {
+    Assert.assertEquals(
+        a + " and " + b, expected, TypesUtils.classBoundsAreRelated(a, b, javacTypes));
+    Assert.assertEquals(
+        b + " and " + a, expected, TypesUtils.classBoundsAreRelated(b, a, javacTypes));
+  }
+
   /** Class types can alias exactly when one is a subclass of the other. */
   @Test
   public void declaredTypes() {
     assertCanAlias(true, type("java.lang.Integer"), type("java.lang.Number"));
     assertCanAlias(false, type("java.lang.Integer"), type("java.lang.String"));
+  }
+
+  /**
+   * A primitive type cannot alias any type, even its boxed type or a type that it can be cast to,
+   * because a primitive value is not an object.
+   */
+  @Test
+  public void primitiveTypes() {
+    TypeMirror intType = types.getPrimitiveType(TypeKind.INT);
+    assertCanAlias(false, intType, intType);
+    assertCanAlias(false, intType, type("java.lang.Integer"));
+    assertCanAlias(false, intType, type("java.lang.Byte"));
+    assertCanAlias(false, intType, type("java.lang.Object"));
+    // An array of a primitive type is an object.
+    TypeMirror intArray = types.getArrayType(intType);
+    assertCanAlias(true, intArray, intArray);
+    assertCanAlias(true, intArray, type("java.lang.Object"));
   }
 
   /**
@@ -133,6 +165,26 @@ public class TypesUtilsCanAliasTest {
     // The erasure of the union type is Number, and no class is a subclass of both Number and
     // String.
     assertCanAlias(false, integerOrLong, type("java.lang.String"));
+  }
+
+  /**
+   * The class bounds of a union type are those of the alternatives' least upper bound, so they can
+   * be related to the class bounds of a type that is unrelated to every alternative.
+   */
+  @Test
+  public void unionTypeClassBounds() {
+    TypeMirror integerOrLong = union(type("java.lang.Integer"), type("java.lang.Long"));
+    assertClassBoundsAreRelated(true, integerOrLong, type("java.lang.Integer"));
+    assertClassBoundsAreRelated(true, integerOrLong, type("java.lang.Number"));
+    // `classBoundsAreRelated()` does not consider interface bounds.
+    assertClassBoundsAreRelated(true, integerOrLong, type("java.lang.Runnable"));
+    // The class bound of the least upper bound of Integer and Long is Number, which is a supertype
+    // of Double.  A `(Integer | Long)[]` whose run-time class is `Number[]` can contain a Double.
+    assertClassBoundsAreRelated(true, integerOrLong, type("java.lang.Double"));
+    TypeMirror doubleOrFloat = union(type("java.lang.Double"), type("java.lang.Float"));
+    assertClassBoundsAreRelated(true, integerOrLong, doubleOrFloat);
+    // No String is a Number.
+    assertClassBoundsAreRelated(false, integerOrLong, type("java.lang.String"));
   }
 
   /**
@@ -200,6 +252,26 @@ public class TypesUtilsCanAliasTest {
     assertCanAlias(false, typeVariable, type("java.lang.String"));
     // Thread is a Runnable, but no class is a subclass of both Number and Thread.
     assertCanAlias(false, typeVariable, type("java.lang.Thread"));
+  }
+
+  /**
+   * Two type variables whose class bounds are related can alias, even if their secondary interface
+   * bounds cannot be cast to each other, because a generic array creation can make a value of a
+   * type variable be an object that does not have its secondary bounds. Two interface types that
+   * cannot be cast to each other cannot alias.
+   */
+  @Test
+  public void disjointSecondaryInterfaceBounds() {
+    Type i = type("java.lang.constant.ClassDesc");
+    Type j = type("java.lang.constant.MethodTypeDesc");
+    // The test is meaningful only if the two interfaces cannot be cast to each other.
+    Assert.assertFalse(javacTypes.isCastable(i, j));
+    assertCanAlias(false, i, j);
+    TypeMirror x = typeVariable(intersection(type("java.lang.Number"), i));
+    TypeMirror y = typeVariable(intersection(type("java.lang.Integer"), j));
+    assertCanAlias(true, x, y);
+    // The class bounds are unrelated.
+    assertCanAlias(false, x, typeVariable(intersection(type("java.lang.String"), j)));
   }
 
   /** A final class can alias a type variable if the final class satisfies every bound. */
@@ -333,5 +405,35 @@ public class TypesUtilsCanAliasTest {
     assertCanAlias(false, types.getArrayType(integerArray), types.getArrayType(stringArray));
     assertCanAlias(false, runnableArray, types.getArrayType(types.getPrimitiveType(TypeKind.INT)));
     assertCanAlias(false, runnableArray, type("java.lang.Runnable"));
+  }
+
+  /**
+   * An array of a type variable whose bound is an array of an interface can be the same array as an
+   * array of a type variable whose bound is an array of an unrelated interface, because one object
+   * can implement both interfaces.
+   */
+  @Test
+  public void arrayOfTypeVariableWithInterfaceArrayBound() {
+    TypeMirror runnables = arrayOfTypeVariableWithArrayBound("java.lang.Runnable");
+    TypeMirror comparables = arrayOfTypeVariableWithArrayBound("java.lang.Comparable");
+    Assert.assertTrue(TypesUtils.classBoundsAreRelated(runnables, comparables, javacTypes));
+    Assert.assertTrue(TypesUtils.classBoundsAreRelated(comparables, runnables, javacTypes));
+    assertCanAlias(true, runnables, comparables);
+    // Arrays of arrays of unrelated classes cannot be the same array.
+    TypeMirror integers = arrayOfTypeVariableWithArrayBound("java.lang.Integer");
+    TypeMirror strings = arrayOfTypeVariableWithArrayBound("java.lang.String");
+    Assert.assertFalse(TypesUtils.classBoundsAreRelated(integers, strings, javacTypes));
+    assertCanAlias(false, integers, strings);
+  }
+
+  /**
+   * Returns the type {@code T[]}, where {@code T extends C[]} for the given class or interface
+   * {@code C}.
+   *
+   * @param canonicalName the canonical name of a class or interface
+   * @return an array type whose component type is a type variable whose bound is an array type
+   */
+  private static TypeMirror arrayOfTypeVariableWithArrayBound(String canonicalName) {
+    return types.getArrayType(typeVariable(arrayOf(type(canonicalName))));
   }
 }
