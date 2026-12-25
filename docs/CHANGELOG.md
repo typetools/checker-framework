@@ -7,6 +7,26 @@
 
 ### User-visible changes
 
+A refined type that names a local variable (including a formal parameter) or a
+field is discarded when the variable is reassigned.  Assigning an array element,
+as in `maps[0] = other`, does not discard a refined type that names the element,
+such as `@KeyFor("maps[0]")`.  For example, within the `then` branch of
+`if (i < a.length)`, the type of `i` is refined to `@LTLengthOf("a")`; after
+`a = c`, that refinement is discarded.  Whether a fact that does not name `a` is
+kept depends on the checker.  The Upper Bound Checker keeps it: if the type of
+`i` is also refined to `@LTLengthOf("b")`, then after `a = c` it is still
+`@LTLengthOf("b")`.  Other checkers, such as the Search Index Checker, discard
+the whole refined type, including its fact about `b`.  A self-assignment such as
+`a = a` does not discard the refined type.  Within a lambda expression or a
+local or anonymous class, the refined type of a captured effectively final local
+variable is discarded if the code that declares the variable reassigns a
+variable that the type names, before or after the lambda expression or class.
+This affects every type system with expressions in its annotations, such as the
+Index Checker and `@KeyFor`.  Because a method call might read any field,
+assigning a field also discards a refined type that contains a method call other
+than `String.length()`, such as `@LTLengthOf("this.getArray()")`.  See the
+manual section "Reassigning a variable that a type names".
+
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 The `@SideEffectsOnly` check issues `purity.incorrect.sideeffectsonly` at a
@@ -75,6 +95,103 @@ New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 unboxing conversion.  A type system that adapts qualifiers at boxing or
 unboxing should override those methods rather than `getBoxedType()` and
 `getUnboxedType()`.
+
+Dataflow analysis gives the result of a boxing or unboxing conversion the more
+specific of the qualifiers of the converted value, of the type factory's value,
+and of the store's value, each adapted by
+`AnnotatedTypeFactory.getBoxedAnnotations()` and
+`AnnotatedTypeFactory.getUnboxedAnnotations()` and then limited to the
+qualifier upper bound of the result type.  Dataflow analysis compares these
+limited qualifiers:  if the limited qualifier of the converted value is
+incomparable with the others, the result has the limited qualifier of the
+converted value.  Where the adaptation method returns no
+qualifier, dataflow falls back in two stages.  First, it adapts the type
+factory's value and the store's value; in a hierarchy for which the adaptation
+method returns no qualifier for one of them, that one has the more specific of
+the unadapted qualifiers of the type factory's value and of the store's value.
+Second, it adapts the converted value; in a hierarchy for which the adaptation
+method returns no qualifier for it, the result has the qualifier from the first
+stage, not the qualifier of the converted value.  For example, suppose that
+the adaptation method maps the type factory's qualifier `@B` to top and returns
+no qualifier for the converted value.  If the adaptation method returns a
+qualifier for the store's value, then the result is that adapted qualifier
+(the more specific of it and top):  for example, top if the store's value
+adapts to top, and `@B` only if the store's value adapts to `@B`.  If the
+adaptation method returns no qualifier for the store's value, then the result
+is the more specific of `@B` and the store's unadapted qualifier:  for example,
+`@B` if the store's value is top, and `@A` if the store's value is `@A` and
+`@A` is more specific than `@B`.  For a
+conversion other than of an enhanced for loop's element, the type factory's
+value is the declared return type of the conversion method, such as
+`Integer.valueOf()`.  For the conversion of an enhanced for loop's element, the
+type factory's value is the element before conversion; in the first stage,
+boxing then falls back to the store's value, or if
+the store has none, to the declared return type of the boxing method, and
+unboxing falls back as for other conversions, except that in a hierarchy in
+which neither value has a qualifier (as for an element whose type is a type
+variable) and the adaptation method returns none, it falls back to the
+declared return type of the unboxing method, such as `Integer.intValue()`.
+For an element whose type is a type variable, such as `T` for `T extends @Odd
+Integer`, dataflow passes the qualifier of the bound, such as `@Odd`, to the
+adaptation method, which might preserve it.  Because dataflow analysis limits
+each qualifier, after the fallback, before comparing them, the result might
+differ from the qualifier that the adaptation method returns, and from the
+result of limiting the qualifier that the comparison of the unlimited
+qualifiers would choose.
+
+When a local variable or a field is assigned,
+`CFAbstractTransfer.processCommonAssignment()` removes from the store each value
+that might name the assigned variable, via the new methods
+`CFAbstractStore.removeValuesThatMightName()`, `CFAbstractValue.mightName()`,
+and `DependentTypesHelper.mightName()`.  If the result of the new method
+`CFAbstractTransfer.valueNotNaming()` for such a value is informative according
+to the new method `CFAbstractTransfer.isInformative()`, and if it does not
+itself name the assigned variable, that result replaces the value instead.  By
+default, `isInformative()` returns true if the value has an annotation other
+than top; an override can also consider other facts, as `KeyForTransfer` does
+for the maps of a `KeyForValue`.  If the assigned value itself
+names the assigned variable, the variable gets the value that
+`CFAbstractTransfer.valueNotNaming()` returns.  A self-assignment, such as
+`m = m`, is an exception:  it neither removes nor replaces the values that name
+the variable, and the variable gets the assigned value even if that value names
+the variable.  Matching text is not enough:  the two sides must perform the same
+conversions, and every part of the target must be deterministic and
+side-effect-free, so `c.take().arr = c.take().arr` is not a self-assignment if
+`take()` has side effects; see `DependentTypesHelper.isSelfAssignment()`.  The
+store is otherwise updated as for any assignment; for example, assigning a
+field removes the values of method calls.
+`CFAbstractTransfer.processCommonAssignment()` now returns the value of the
+assignment expression, possibly null, instead of `void`, and its `rhsValue`
+parameter can be null; this is an incompatible change.  An override must
+return that value, which is usually the result of its call to
+`super.processCommonAssignment()`.  The new method
+`DependentTypesHelper.mightNameVariableAssignedIn()` returns true if an
+annotation might name a variable that an expression, such as the operand
+`a = b` of a comparison, assigns; the new method
+`DependentTypesHelper.assignsVariableThat()` generalizes it to any test of the
+assigned variable.  The new method
+`CFAbstractTransfer.mightDenoteOtherValueAfter()` returns true if, after a
+comparison such as `x == f(x = y)`, an expression might denote a different value
+than the one that was compared; a transfer function should not refine such an
+expression.
+
+A subclass of `CFAbstractValue` that holds facts outside its annotations that
+name variables, as `KeyForValue` does, should override
+`CFAbstractValue.mightName()`.  To retain such facts when a variable is
+reassigned, its transfer function should override
+`CFAbstractTransfer.valueNotNaming()` and `CFAbstractTransfer.isInformative()`,
+as `KeyForTransfer` does.
+
+`CFAbstractStore.updateForLocalVariableAssignment(lv, null)` removes the value
+of `lv` from the store, instead of keeping its old value.
+
+If a transfer function produces no value (null) for a node, then
+`AbstractAnalysis` discards the value that an earlier visit of the node produced,
+instead of keeping it.
+
+New method `TypeHierarchy.hasInvariantArrayComponents()` returns true if one
+array type is a subtype of another only if their component types have the same
+qualifiers, as with `-AinvariantArrays`.
 
 New methods in `JavaExpression`:
 
