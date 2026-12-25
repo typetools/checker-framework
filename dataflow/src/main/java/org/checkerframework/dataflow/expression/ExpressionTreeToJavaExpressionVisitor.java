@@ -56,6 +56,7 @@ import org.checkerframework.javacutil.TypesUtils;
 import org.checkerframework.javacutil.trees.TreeBuilder;
 import org.plumelib.javacparse.JavacParse;
 import org.plumelib.util.CollectionsP;
+import org.plumelib.util.IPair;
 
 /**
  * A visitor class that converts a javac {@link ExpressionTree} to a {@link JavaExpression}. This
@@ -659,9 +660,13 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
 
     // Resolve method
     ExecutableElement methodElement;
+    // The type in which the method was found: `receiverType` or one of its enclosing types.
+    TypeMirror foundInType;
     try {
-      methodElement =
+      IPair<ExecutableElement, TypeMirror> found =
           getMethodElement(methodName, receiverType, pathToCompilationUnit, arguments, resolver);
+      methodElement = found.first;
+      foundInType = found.second;
     } catch (JavaExpressionParseException e) {
       throw new JavaExpressionParseExceptionUnchecked(e);
     }
@@ -710,8 +715,18 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
     } else if (methodSelect instanceof IdentifierTree) {
       // Static or instance method call with implicit receiver, like `method()`.
       if (isInstance) {
-        assert thisReference != null : "@AssumeAssertion(nullness): isInstance => thisReference";
-        receiverExpr = thisReference;
+        if (thisReference == null) {
+          throw new JavaExpressionParseExceptionUnchecked(
+              JavaExpressionParseException.construct(
+                  invocation.toString(),
+                  "an instance method cannot be called without a receiver in a static context"));
+        }
+        @SuppressWarnings({"interning:not.interned", "TypeEquals"}) // Checking for exact object
+        boolean foundInEnclosingType = foundInType != receiverType;
+        // A method that is a member of an enclosing class but not of the class itself is called on
+        // the enclosing instance, as in `Outer.this.method()`, just as an unqualified field of an
+        // enclosing class is accessed on the enclosing instance.
+        receiverExpr = foundInEnclosingType ? new ThisReference(foundInType) : thisReference;
       } else {
         Element classElem = methodElement.getEnclosingElement();
         receiverExpr = new ClassName(ElementUtils.getType(classElem));
@@ -751,7 +766,10 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
   }
 
   /**
-   * Returns the ExecutableElement for a method, or throws an exception.
+   * Returns the ExecutableElement for a method, together with the type in which it was found, or
+   * throws an exception. The method is looked up in {@code receiverType} and then in each type that
+   * encloses it, so the type in which it was found is {@code receiverType} or one of its enclosing
+   * types.
    *
    * <p>This method takes into account autoboxing.
    *
@@ -760,10 +778,10 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
    * @param pathToCompilationUnit the path to the compilation unit
    * @param arguments the arguments
    * @param resolver the resolver
-   * @return the ExecutableElement for a method, or throws an exception
+   * @return the ExecutableElement for a method and the type in which it was found
    * @throws JavaExpressionParseException if the string cannot be parsed as a method name
    */
-  private ExecutableElement getMethodElement(
+  private IPair<ExecutableElement, TypeMirror> getMethodElement(
       String methodName,
       TypeMirror receiverType,
       TreePath pathToCompilationUnit,
@@ -779,7 +797,7 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
       if (element == null) {
         throw JavaExpressionParseException.construct(methodName, "no such method");
       }
-      return element;
+      return IPair.of(element, receiverType);
     }
 
     // Search for method in each enclosing class.
@@ -787,7 +805,7 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
       ExecutableElement element =
           resolver.findMethod(methodName, receiverType, pathToCompilationUnit, argumentTypes);
       if (element != null) {
-        return element;
+        return IPair.of(element, receiverType);
       }
       receiverType = getTypeOfEnclosingClass((DeclaredType) receiverType);
     }
@@ -872,6 +890,13 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
 
   @Override
   public JavaExpression visitNewArray(NewArrayTree exprTree, Void unused) {
+    Tree elementTypeTree = exprTree.getType();
+    if (elementTypeTree == null) {
+      // `exprTree` is a nested array initializer, such as `{1}` in `new int[][] {{1}}`.
+      throw new JavaExpressionParseExceptionUnchecked(
+          JavaExpressionParseException.construct(
+              exprTree.toString(), "a nested array initializer is not supported"));
+    }
     List<@Nullable JavaExpression> dimensions = new ArrayList<>();
     for (ExpressionTree dim : exprTree.getDimensions()) {
       dimensions.add(dim == null ? null : dim.accept(this, null));
@@ -885,11 +910,10 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
         initializers.add(init.accept(this, null));
       }
     }
-    TypeMirror arrayType = convertTreeToTypeMirror((JCTree) exprTree.getType());
+    TypeMirror arrayType = convertTreeToTypeMirror((JCTree) elementTypeTree);
     if (arrayType == null) {
       throw new JavaExpressionParseExceptionUnchecked(
-          JavaExpressionParseException.construct(
-              exprTree.getType().toString(), "type not parsable"));
+          JavaExpressionParseException.construct(elementTypeTree.toString(), "type not parsable"));
     }
     for (int i = 0; i < dimensions.size(); i++) {
       arrayType = TypesUtils.createArrayType(arrayType, env.getTypeUtils());
@@ -1051,6 +1075,7 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
    * @param typeTree a type
    * @return a TypeMirror corresponding to {@code typeTree}, or null if {@code typeTree} isn't
    *     handled
+   * @throws JavaExpressionParseExceptionUnchecked if {@code typeTree} contains an unknown name
    */
   private @Nullable TypeMirror convertTreeToTypeMirror(JCTree typeTree) {
     if (typeTree instanceof MemberSelectTree memberSelectTree) {
@@ -1066,11 +1091,7 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
         throw new BugInCF(msg);
       }
     } else if (typeTree instanceof IdentifierTree identTree2) {
-      try {
-        return identTree2.accept(this, null).getType();
-      } catch (Throwable e) {
-        throw new BugInCF("Problem while parsing " + typeTree, e);
-      }
+      return identTree2.accept(this, null).getType();
     } else if (typeTree instanceof JCTree.JCPrimitiveTypeTree primitiveTypeTree) {
       return switch (primitiveTypeTree.getPrimitiveTypeKind()) {
         case BOOLEAN -> types.getPrimitiveType(TypeKind.BOOLEAN);
