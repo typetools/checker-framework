@@ -45,6 +45,7 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
@@ -52,6 +53,7 @@ import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.FullyQualifiedName;
+import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.ArrayCreation;
@@ -2884,6 +2886,203 @@ public class DependentTypesHelper {
       parent = p.getParentPath();
     }
     return result;
+  }
+
+  /**
+   * Returns true if evaluating {@code expression} might read the variable that {@code target}
+   * denotes, so that assigning {@code target} might change the value of {@code expression}. Unlike
+   * {@link #mightName(String, VariableElement, TreePath)}, this method uses the types of array
+   * accesses: an assignment of an array element does not affect an access of an array that cannot be
+   * the same array. For example, if {@code cube} is an {@code int[][][]}, then assigning {@code
+   * cube[0][0]} does not affect {@code cube[0]}, but if {@code rows} is an {@code int[][]}, then
+   * assigning {@code rows[i]} might affect {@code rows[0].length}. Also unlike {@code mightName},
+   * this method treats a method call, other than one of {@code String.length()}, as reading every
+   * field and every array element.
+   *
+   * <p>{@code expression} must denote what it denotes at the assignment. That is so if it was
+   * created from a part of the assignment, rather than parsed at a different location.
+   *
+   * @param expression a Java expression
+   * @param target the Java expression for the left-hand side of an assignment
+   * @return true if {@code expression} might read the variable that {@code target} denotes
+   */
+  public boolean mightRead(JavaExpression expression, JavaExpression target) {
+    /* Sets {@code found} if the scanned expression might read the variable. */
+    class ReadFinder extends JavaExpressionScanner<Void> {
+      /* True if the scanned expression might read the variable. */
+      boolean found = false;
+
+      @Override
+      protected Void visitLocalVariable(LocalVariable localVarExpr, Void p) {
+        if (target instanceof LocalVariable targetLocal
+            && localVarExpr.getElement().equals(targetLocal.getElement())) {
+          found = true;
+        }
+        return super.visitLocalVariable(localVarExpr, p);
+      }
+
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Void p) {
+        // Any two receivers might be aliases.
+        if (target instanceof FieldAccess targetField
+            && fieldAccessExpr.getField().equals(targetField.getField())) {
+          found = true;
+        }
+        return super.visitFieldAccess(fieldAccessExpr, p);
+      }
+
+      @Override
+      protected Void visitArrayAccess(ArrayAccess arrayAccessExpr, Void p) {
+        if (target instanceof ArrayAccess
+            && mightBeElementsOfSameArray(arrayAccessExpr.getType(), target.getType())) {
+          found = true;
+        }
+        return super.visitArrayAccess(arrayAccessExpr, p);
+      }
+
+      @Override
+      protected Void visitMethodCall(MethodCall methodCallExpr, Void p) {
+        // String.length() reads only the string's own state.  Its receiver is scanned.
+        if (!(target instanceof LocalVariable) && !isStringLength(methodCallExpr)) {
+          found = true;
+        }
+        return super.visitMethodCall(methodCallExpr, p);
+      }
+
+      @Override
+      protected Void visitUnknown(Unknown unknownExpr, Void p) {
+        found = true;
+        return super.visitUnknown(unknownExpr, p);
+      }
+    }
+    ReadFinder finder = new ReadFinder();
+    finder.scan(expression, null);
+    return finder.found;
+  }
+
+  /**
+   * Like {@link #mightRead(JavaExpression, JavaExpression)}, but parses {@code expression} at
+   * {@code path}. Returns true if {@code expression} cannot be parsed.
+   *
+   * @param expression a standardized Java expression
+   * @param target the Java expression for the left-hand side of an assignment
+   * @param path the location of the assignment, or null if it is not known
+   * @return true if {@code expression} might read the variable that {@code target} denotes
+   */
+  public boolean mightRead(String expression, JavaExpression target, @Nullable TreePath path) {
+    if (path == null) {
+      return true;
+    }
+    try {
+      return mightRead(
+          StringToJavaExpression.atPath(expression, path, factory.getChecker()), target);
+    } catch (JavaExpressionParseException e) {
+      return true;
+    }
+  }
+
+  /**
+   * Returns true if one array might have both an element of static type {@code type1} and an element
+   * of static type {@code type2}. For a primitive type, that is possible only if the two types are
+   * the same. For two reference types, it might be possible even if the types differ, because arrays
+   * are covariant: an {@code Object[]} might be an {@code int[][]}. This method is conservative: it
+   * returns true for any two class or interface types, even unrelated ones.
+   *
+   * @param type1 the static type of an array access
+   * @param type2 the static type of an array access
+   * @return true if the two types might be those of accesses of the same array
+   */
+  private boolean mightBeElementsOfSameArray(TypeMirror type1, TypeMirror type2) {
+    TypeMirror t1 = factory.types.erasure(type1);
+    TypeMirror t2 = factory.types.erasure(type2);
+    while (t1 instanceof ArrayType array1 && t2 instanceof ArrayType array2) {
+      t1 = array1.getComponentType();
+      t2 = array2.getComponentType();
+    }
+    if (t1.getKind().isPrimitive() || t2.getKind().isPrimitive()) {
+      return t1.getKind() == t2.getKind();
+    }
+    if (t1.getKind() == TypeKind.ARRAY || t2.getKind() == TypeKind.ARRAY) {
+      // Exactly one of the types is an array type.  The other might be a supertype of it, such as
+      // Object.
+      return factory.types.isSubtype(t1, t2) || factory.types.isSubtype(t2, t1);
+    }
+    return true;
+  }
+
+  /**
+   * Returns the expressions that select which variable {@code target} denotes: the receiver of a
+   * field access, or the array and the index of an array access. Returns an empty list for any other
+   * expression, such as a local variable.
+   *
+   * @param target the Java expression for the left-hand side of an assignment
+   * @return the expressions that select which variable {@code target} denotes
+   */
+  public static List<JavaExpression> selectors(JavaExpression target) {
+    if (target instanceof FieldAccess fieldAccess) {
+      return Collections.singletonList(fieldAccess.getReceiver());
+    } else if (target instanceof ArrayAccess arrayAccess) {
+      return List.of(arrayAccess.getArray(), arrayAccess.getIndex());
+    } else {
+      return Collections.emptyList();
+    }
+  }
+
+  /**
+   * Returns true if evaluating the operands of a comparison might change which variable {@code
+   * target} denotes, where {@code target} is the target of an assignment in {@code ownOperand}. For
+   * example, {@code k = 1} changes what {@code rows[k]} denotes in {@code (rows[k] = f(k = 1)) ==
+   * saved}. The assignment itself might do so too: in {@code (rows[rows[0].length] = incoming) ==
+   * saved}, it changes the index if it assigns {@code rows[0]}. But in {@code (cube[0][0] =
+   * incoming) == saved}, where {@code cube} is an {@code int[][][]}, it does not change {@code
+   * cube[0]} (see {@link #mightRead(JavaExpression, JavaExpression)}).
+   *
+   * @param target the Java expression for the target of an assignment
+   * @param ownOperand the operand of the comparison that contains the assignment, or the part of it
+   *     that is an assignment node, whose expression might be another assignment node
+   * @param otherOperand the other operand of the comparison
+   * @return true if evaluating the operands might change which variable {@code target} denotes
+   */
+  public boolean mightChangeSelector(JavaExpression target, Node ownOperand, Node otherOperand) {
+    for (JavaExpression selector : selectors(target)) {
+      if (mightNameVariableAssignedIn(selector.toString(), otherOperand)
+          || mightChangeValue(selector, ownOperand)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if evaluating {@code operand} might change the value of {@code selector}. Examines
+   * the writes of a chain of assignments, such as {@code a = b = c}, using the types of their
+   * targets (see {@link #mightRead(JavaExpression, JavaExpression)}), and examines the other
+   * assignments in {@code operand} using {@link #mightNameVariableAssignedIn(String, Node...)}.
+   *
+   * @param selector an expression that selects which variable an assignment assigns
+   * @param operand an operand of a comparison
+   * @return true if evaluating {@code operand} might change the value of {@code selector}
+   */
+  private boolean mightChangeValue(JavaExpression selector, Node operand) {
+    String selectorString = selector.toString();
+    if (!mightNameVariableAssignedIn(selectorString, operand)) {
+      return false;
+    }
+    Node rest = operand;
+    while (rest instanceof AssignmentNode assignment) {
+      if (!(assignment.getTree() instanceof AssignmentTree)) {
+        // The tree of a compound assignment, increment, or decrement does not separate its write
+        // from the evaluation of its operands.
+        return true;
+      }
+      Node assigned = assignment.getTarget();
+      if (mightRead(selector, JavaExpression.fromNode(assigned))
+          || mightNameVariableAssignedIn(selectorString, assigned)) {
+        return true;
+      }
+      rest = assignment.getExpression();
+    }
+    return mightNameVariableAssignedIn(selectorString, rest);
   }
 
   /**

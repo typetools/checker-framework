@@ -785,6 +785,105 @@ public class Reassignment {
     }
   }
 
+  // The index of the target reads `rows[0]`, which the assignment might assign, so afterward
+  // `rows[rows[0].length]` might denote a different element than the one that was compared.
+  void equalityOperandChangesItsOwnIndex(int @MinLen(1) [][] rows, int[] incoming, int[] saved) {
+    if (rows[0].length < rows.length) {
+      if ((rows[rows[0].length] = incoming) == saved) {
+        // :: error: [assignment]
+        int @SameLen("rows[rows[0].length]") [] c = saved;
+      }
+    }
+  }
+
+  // The same, where the target is a field whose receiver reads the field `f` of `h`, which might
+  // be `boxes[0]`.
+  void equalityOperandChangesItsOwnReceiver(
+      Reassignment[] boxes, Reassignment h, int[] incoming, int[] saved) {
+    if (h.f.length < boxes.length) {
+      if ((boxes[h.f.length].f = incoming) == saved) {
+        // :: error: [assignment]
+        int @SameLen("boxes[h.f.length].f") [] c = saved;
+      }
+    }
+  }
+
+  // Assigning an `int` element does not change `cells[0]`, so the equality gives `cells[0][0]` the
+  // refined type of `i`.
+  void equalityOperandAssignsPrimitiveElement(
+      int @MinLen(1) [] @MinLen(1) [] cells, int n, int i, int[] stable) {
+    if (i < stable.length) {
+      if ((cells[0][0] = n) == i) {
+        @LTLengthOf("stable") int k = cells[0][0];
+      }
+    }
+  }
+
+  // The assignment might change `cells[0]`, which is the index of its target, so the equality does
+  // not give `cells[cells[0]]` the refined type of `i`.
+  void equalityOperandChangesItsOwnPrimitiveIndex(
+      @IntRange(from = 0, to = 1) int @MinLen(2) [] cells,
+      @IntRange(from = 0, to = 1) int n,
+      int i,
+      int[] stable) {
+    if (i < stable.length) {
+      if ((cells[cells[0]] = n) == i) {
+        // :: error: [assignment]
+        @LTLengthOf("stable") int k = cells[cells[0]];
+      }
+    }
+  }
+
+  // `String.length()` does not read the assigned element, so a bound on it is established.
+  void dimensionOperandIsStringLength(int @MinLen(1) [][] out, String s) {
+    out[0] = new int[s.length() + 1];
+    @LTLengthOf("out[0]") int k = s.length();
+  }
+
+  // The same, where the call of `String.length()` is the index of the target.
+  void targetIndexIsStringLength(int[][] out, String s, int n) {
+    if (n >= 0 && s.length() < out.length) {
+      out[s.length()] = new int[n + 1];
+      @LTLengthOf("out[s.length()]") int k = n;
+    }
+  }
+
+  // The array of the target is an element of an `int[][][]`, so assigning an element of an
+  // `int[][]` does not change it.
+  void targetIsStableNestedArrayElement(int @MinLen(1) [] @MinLen(1) [][] cube, int n) {
+    if (n >= 0) {
+      cube[0][0] = new int[n];
+      @LTEqLengthOf("cube[0][0]") int k = n;
+    }
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  @IntRange(from = 0, to = 100) int size() {
+    return 1;
+  }
+
+  // The method `size()` might read `out[0]`, so no bound whose offset calls it is established.
+  void dimensionOffsetCallsMethod(int @MinLen(1) [][] out, @IntRange(from = 0, to = 100) int n) {
+    out[0] = new int[n + size()];
+    // :: error: [assignment]
+    @LTLengthOf(value = "out[0]", offset = "size() - 1") int k = n;
+  }
+
+  // The same, for a subtraction.
+  void dimensionSubtractionOffsetCallsMethod(
+      int @MinLen(1) [][] out, @IntRange(from = 100, to = 200) int n) {
+    out[0] = new int[n - size()];
+    // :: error: [assignment]
+    @LTLengthOf(value = "out[0]", offset = "-size() - 1") int k = n;
+  }
+
+  // The bound on `n` that does not depend on the method call is still established.
+  void dimensionBoundBesideMethodCall(
+      int @MinLen(1) [][] out, @IntRange(from = 0, to = 100) int n) {
+    out[0] = new int[n + size()];
+    @LTEqLengthOf("out[0]") int k = n;
+  }
+
   // The lambda might run after `rows[0]` is replaced, so within it `j` does not have the refined
   // type that names `rows[0]`.
   void lambdaRunsAfterArrayElementAssignment(int @MinLen(1) [][] rows, int j) {

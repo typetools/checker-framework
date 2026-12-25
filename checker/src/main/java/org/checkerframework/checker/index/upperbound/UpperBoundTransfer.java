@@ -45,7 +45,6 @@ import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
-import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.util.NodeUtils;
@@ -184,17 +183,17 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // True of each expression that might name a variable that a dimension assigns.  The
       // assignments in the dimensions are collected once, rather than once per expression.
       Predicate<String> namesAssignedInDims = mightNameVariableAssignedIn(dims);
-      if (arrayExpr instanceof ArrayAccess arrayAccess
-          && (containsNonPrimitiveArrayAccess(arrayAccess.getArray())
-              || containsNonPrimitiveArrayAccess(arrayAccess.getIndex())
-              || arrayAccess.getArray().containsOfClass(MethodCall.class)
-              || arrayAccess.getIndex().containsOfClass(MethodCall.class))) {
+      DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+      if (arrayExpr instanceof ArrayAccess
+          && DependentTypesHelper.selectors(arrayExpr).stream()
+              .anyMatch(selector -> dependentTypesHelper.mightRead(selector, arrayExpr))) {
         // The array or the index of the target might read the element that the assignment
         // assigns, as `rows[0].length` does in `rows[rows[0].length] = new int[n + 1]` when it
         // evaluates to 0.  Then afterward the target's text might denote a different element than
         // the one that was assigned.  A method call might read the element too, as `index()` might
-        // in `rows[index()] = new int[n + 1]` (see `expressionNamesTarget` below).  A target such
-        // as `rows[0]` or `rows[sizes[0]]` reads no element that holds an array.
+        // in `rows[index()] = new int[n + 1]`.  The selectors of a target such as `rows[0]`,
+        // `rows[sizes[0]]`, `rows[s.length()]` (where `s` is a String), or `cube[0][0]` (where
+        // `cube` is an `int[][][]`) do not read the assigned element.
         return result;
       }
       // For an array-element target, `namesTarget` is true of every expression that contains an
@@ -225,23 +224,32 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // primitive type, such as `sizes[0]` in `out[0] = new int[sizes[0]]` or in
       // `out[0] = new int[sizes[0] + 1]`.  But a method call might read the assigned element, as
       // `sizes()` might in `out[0] = new int[sizes()[0] + 1]`, so a fact about an expression that
-      // contains a method call is not stored.  This is consistent with the store, which discards
-      // the values of method calls when an array element is assigned.
+      // contains a method call, other than one of `String.length()`, is not stored.  This is
+      // consistent with the store, which discards the values of method calls when an array element
+      // is assigned.
       Predicate<JavaExpression> expressionNamesTarget =
-          expression ->
-              (arrayExpr instanceof ArrayAccess && !expression.containsUnknown())
-                  ? (containsNonPrimitiveArrayAccess(expression)
-                      || expression.containsOfClass(MethodCall.class))
-                  : namesTarget.test(expression.toString());
+          arrayExpr instanceof ArrayAccess
+              ? expression -> dependentTypesHelper.mightRead(expression, arrayExpr)
+              : expression -> namesTarget.test(expression.toString());
       boolean dimNamesTarget = expressionNamesTarget.test(dimExpr);
       // An offset of a fact that is derived from the dimension is (a part of) an operand of the
       // dimension.  For an array-element target, `namesTarget` is true of every offset that
-      // contains an array access, but if `expressionNamesTarget` is false of the whole dimension,
-      // then no part of it can denote the assigned element.  So, keep an offset such as
-      // `sizes[0]` in `out[0] = new int[n + sizes[0]]`.  The facts from `in` are filtered by
-      // `stalePrevious`, which does not depend on the dimension.
-      Predicate<String> staleOffset =
-          arrayExpr instanceof ArrayAccess && !dimNamesTarget ? expression -> false : namesTarget;
+      // contains an array access and of no other offset, so use the more precise `mightRead`:
+      // keep an offset such as `sizes[0]` in `out[0] = new int[n + sizes[0]]`, but not `size()` in
+      // `out[0] = new int[n + size()]`.  If `mightRead` is false of the whole dimension, then it is
+      // false of each part, so there is no need to parse the offsets.  The facts from `in` are
+      // filtered by `stalePrevious`, which does not depend on the dimension.
+      Predicate<String> staleOffset;
+      if (!(arrayExpr instanceof ArrayAccess)) {
+        staleOffset = namesTarget;
+      } else if (!dimNamesTarget) {
+        staleOffset = expression -> false;
+      } else {
+        Tree targetTree = node.getTarget().getTree();
+        TreePath targetPath = targetTree == null ? null : atypeFactory.getPath(targetTree);
+        staleOffset =
+            expression -> dependentTypesHelper.mightRead(expression, arrayExpr, targetPath);
+      }
       // A later dimension might reassign a variable in the first dimension, as `n = m` does in
       // `a = new int[n][n = m]` and in `a = new int[m + n][n = 1]`.  Then the first dimension no
       // longer denotes the length of `a`, so no fact is stored for it (see the test of
@@ -299,14 +307,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *     target} denotes
    */
   private static boolean selectorMightName(JavaExpression target, Predicate<String> test) {
-    if (target instanceof FieldAccess fieldAccess) {
-      return test.test(fieldAccess.getReceiver().toString());
-    } else if (target instanceof ArrayAccess arrayAccess) {
-      return test.test(arrayAccess.getArray().toString())
-          || test.test(arrayAccess.getIndex().toString());
-    } else {
-      return false;
-    }
+    return DependentTypesHelper.selectors(target).stream()
+        .anyMatch(selector -> test.test(selector.toString()));
   }
 
   /**
@@ -376,34 +378,6 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     TreePath path = targetTree == null ? null : atypeFactory.getPath(targetTree);
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
     return expression -> dependentTypesHelper.mightName(expression, variable, path);
-  }
-
-  /**
-   * Returns true if {@code expression} contains an array access whose type is not primitive. When
-   * an array element that holds an array is assigned, only such an access might denote the assigned
-   * element: an element of primitive type, such as {@code sizes[0]} where {@code sizes} is an
-   * {@code int[]}, is never the same element as one that holds an array.
-   *
-   * @param expression a Java expression
-   * @return true if {@code expression} contains an array access whose type is not primitive
-   */
-  private static boolean containsNonPrimitiveArrayAccess(JavaExpression expression) {
-    /* Sets {@code found} if the scanned expression contains a non-primitive array access. */
-    class ArrayAccessFinder extends JavaExpressionScanner<Void> {
-      /* True if the scanned expression contains an array access whose type is not primitive. */
-      boolean found = false;
-
-      @Override
-      protected Void visitArrayAccess(ArrayAccess arrayAccessExpr, Void p) {
-        if (!arrayAccessExpr.getType().getKind().isPrimitive()) {
-          found = true;
-        }
-        return super.visitArrayAccess(arrayAccessExpr, p);
-      }
-    }
-    ArrayAccessFinder finder = new ArrayAccessFinder();
-    finder.scan(expression, null);
-    return finder.found;
   }
 
   /**
