@@ -293,6 +293,7 @@ public class EnclosingInstanceSeonly {
 
   // `owner` might denote a different object at the call than at the creation.
   @SideEffectsOnly("#1")
+  // :: error: (purity.reassigned.sideeffectsonly)
   static void removeLastOfNewItorAfterReassignment(
       EnclosingInstanceSeonly owner, EnclosingInstanceSeonly other) {
     Itor itor = owner.new Itor();
