@@ -1,8 +1,12 @@
 package org.checkerframework.framework.flow;
 
 import com.sun.source.tree.AnnotatedTypeTree;
+import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.BinaryTree;
+import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.LiteralTree;
@@ -10,18 +14,26 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
+import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TypeCastTree;
+import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
+import java.util.stream.Stream;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
@@ -29,8 +41,10 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import javax.lang.model.type.WildcardType;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.PolyNull;
@@ -51,9 +65,16 @@ import org.checkerframework.dataflow.cfg.node.AbstractNodeVisitor;
 import org.checkerframework.dataflow.cfg.node.AnyPatternNode;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
 import org.checkerframework.dataflow.cfg.node.AssignmentNode;
+import org.checkerframework.dataflow.cfg.node.BinaryOperationNode;
+import org.checkerframework.dataflow.cfg.node.BitwiseAndNode;
+import org.checkerframework.dataflow.cfg.node.BitwiseOrNode;
+import org.checkerframework.dataflow.cfg.node.BitwiseXorNode;
+import org.checkerframework.dataflow.cfg.node.BooleanLiteralNode;
 import org.checkerframework.dataflow.cfg.node.CaseNode;
 import org.checkerframework.dataflow.cfg.node.ClassNameNode;
+import org.checkerframework.dataflow.cfg.node.ConditionalAndNode;
 import org.checkerframework.dataflow.cfg.node.ConditionalNotNode;
+import org.checkerframework.dataflow.cfg.node.ConditionalOrNode;
 import org.checkerframework.dataflow.cfg.node.DeconstructorPatternNode;
 import org.checkerframework.dataflow.cfg.node.EqualToNode;
 import org.checkerframework.dataflow.cfg.node.ExpressionStatementNode;
@@ -61,6 +82,7 @@ import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.InstanceOfNode;
 import org.checkerframework.dataflow.cfg.node.LambdaResultExpressionNode;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
+import org.checkerframework.dataflow.cfg.node.MarkerNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -71,8 +93,11 @@ import org.checkerframework.dataflow.cfg.node.StringConversionNode;
 import org.checkerframework.dataflow.cfg.node.SwitchExpressionNode;
 import org.checkerframework.dataflow.cfg.node.TernaryExpressionNode;
 import org.checkerframework.dataflow.cfg.node.ThisNode;
+import org.checkerframework.dataflow.cfg.node.TypeCastNode;
+import org.checkerframework.dataflow.cfg.node.ValueLiteralNode;
 import org.checkerframework.dataflow.cfg.node.VariableDeclarationNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
+import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
@@ -90,8 +115,11 @@ import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
+import org.checkerframework.framework.type.QualifierUpperBounds;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.Contract;
 import org.checkerframework.framework.util.Contract.ConditionalPostcondition;
@@ -99,6 +127,7 @@ import org.checkerframework.framework.util.Contract.Postcondition;
 import org.checkerframework.framework.util.Contract.Precondition;
 import org.checkerframework.framework.util.ContractsFromMethod;
 import org.checkerframework.framework.util.StringToJavaExpression;
+import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
@@ -294,6 +323,22 @@ public abstract class CFAbstractTransfer<
       if (fixedInitialStore != null) {
         // copy knowledge
         store = analysis.createCopiedStore(fixedInitialStore);
+        // The fixed initial store of a method of a local or anonymous class is the store where the
+        // class is declared.  The code that declares a captured local variable, or the method
+        // itself, might reassign a variable that the value of the captured variable names, before
+        // the method runs, as when the method runs a second time.
+        // The facts of the captured values were established in the class that encloses the
+        // declaration of the method's class, or were inherited from the class that declares the
+        // captured variable.
+        CFGMethod capturingMethod = (CFGMethod) underlyingAST;
+        ClassTree methodClass = capturingMethod.getClassTree();
+        TreePath classPath = atypeFactory.getPath(methodClass);
+        ClassTree captureClass =
+            classPath == null ? null : TreePathUtil.enclosingClass(classPath.getParentPath());
+        removeFactsNamingVariablesAssignedInScope(
+            store,
+            enclosingScopes(atypeFactory.getPath(capturingMethod.getMethod())),
+            captureClass == null ? methodClass : captureClass);
       } else {
         store = analysis.createEmptyStore(sequentialSemantics);
       }
@@ -317,7 +362,8 @@ public abstract class CFAbstractTransfer<
 
       addInitialFieldValues(store, method.getClassTree(), methodDeclTree);
 
-      addFinalLocalValues(store, methodElem);
+      // The method might run more than once, so an assignment in its body might precede a use.
+      addFinalLocalValues(store, methodElem, enclosingScopes(atypeFactory.getPath(methodDeclTree)));
 
       if (shouldPerformWholeProgramInference(methodDeclTree, methodElem)) {
         Map<AnnotatedDeclaredType, ExecutableElement> overriddenMethods =
@@ -342,6 +388,8 @@ public abstract class CFAbstractTransfer<
 
     } else if (underlyingAST.getKind() == UnderlyingAST.Kind.LAMBDA) {
       CFGLambda lambda = (CFGLambda) underlyingAST;
+      // The body of the lambda expression and the code that creates it.
+      List<Tree> lambdaScopes = enclosingScopes(atypeFactory.getPath(lambda.getLambdaTree()));
       if (fixedInitialStore != null) {
         // Create a copy and keep only the field values (nothing else applies).
         store = analysis.createCopiedStore(fixedInitialStore);
@@ -351,6 +399,14 @@ public abstract class CFAbstractTransfer<
         // store.localVariableValues.clear();
         store.classValues.clear();
         store.arrayValues.clear();
+        // The code that declares a captured local variable, or the code that creates the lambda
+        // expression, might reassign a variable that the value of the captured variable names,
+        // after the lambda expression is created.  The lambda body might run after that
+        // reassignment.
+        // The facts of the captured values were established in the class that encloses the lambda
+        // expression, or were inherited from the class that declares the captured variable.
+        removeFactsNamingVariablesAssignedInScope(
+            store, lambdaScopes, enclosingClass(lambda.getLambdaTree()));
         // If the lambda is leaked or the lambda is impure, remove any information about
         // modifiable method values from the initial store.
         TreePath lambdaBody = atypeFactory.getPath(lambda.getLambdaTree().getBody());
@@ -409,7 +465,7 @@ public abstract class CFAbstractTransfer<
         }
       }
       if (enclosingElement != null) {
-        addFinalLocalValues(store, enclosingElement);
+        addFinalLocalValues(store, enclosingElement, lambdaScopes);
       }
 
       // We want the initialization stuff, but need to throw out any refinements.
@@ -573,8 +629,11 @@ public abstract class CFAbstractTransfer<
    *
    * @param store the store to add to
    * @param enclosingElement the enclosing element of the code we are analyzing
+   * @param useScopes the bodies of the code we are analyzing and of the code that encloses it (see
+   *     {@link #enclosingScopes}); a fact that names a variable that one of them assigns is not
+   *     added
    */
-  private void addFinalLocalValues(S store, Element enclosingElement) {
+  private void addFinalLocalValues(S store, Element enclosingElement, List<Tree> useScopes) {
     // add information about effectively final variables (from outer scopes)
     for (Map.Entry<VariableElement, V> e : analysis.atypeFactory.getFinalLocalValues().entrySet()) {
 
@@ -607,8 +666,12 @@ public abstract class CFAbstractTransfer<
 
         while (enclosingMethodOfCurrentMethod != null) {
           if (enclosingMethodOfVariableDeclaration.equals(enclosingMethodOfCurrentMethod)) {
-            LocalVariable l = new LocalVariable(elem);
-            store.insertValue(l, e.getValue());
+            @Nullable V value =
+                withoutFactsNamingVariablesAssignedInScope(e.getValue(), elem, useScopes, null);
+            if (value != null) {
+              LocalVariable l = new LocalVariable(elem);
+              store.insertValue(l, value);
+            }
             break;
           }
 
@@ -616,6 +679,302 @@ public abstract class CFAbstractTransfer<
         }
       }
     }
+  }
+
+  /**
+   * Removes from the local variable values of {@code store} the facts that might name a variable
+   * that is assigned in the code that declares the local variable or in one of {@code useScopes}
+   * (see {@link #withoutFactsNamingVariablesAssignedInScope}). Removes the value of a local
+   * variable if no informative value remains.
+   *
+   * @param store a store that holds the values of captured local variables
+   * @param useScopes the bodies of the code that uses the values and of the code that encloses it
+   *     (see {@link #enclosingScopes})
+   * @param captureClass the class that encloses the code at which {@code store} captured the
+   *     values, or null if it is not known (see {@link
+   *     #withoutFactsNamingVariablesAssignedInScope})
+   */
+  private void removeFactsNamingVariablesAssignedInScope(
+      S store, List<Tree> useScopes, @Nullable ClassTree captureClass) {
+    Iterator<Map.Entry<LocalVariable, V>> localIterator =
+        store.localVariableValues.entrySet().iterator();
+    while (localIterator.hasNext()) {
+      Map.Entry<LocalVariable, V> entry = localIterator.next();
+      @Nullable V value =
+          withoutFactsNamingVariablesAssignedInScope(
+              entry.getValue(), entry.getKey().getElement(), useScopes, captureClass);
+      if (value == null) {
+        localIterator.remove();
+      } else {
+        entry.setValue(value);
+      }
+    }
+  }
+
+  /**
+   * A variable that an assignment assigns, and the location of the assignment.
+   *
+   * @param variable the variable that the assignment assigns
+   * @param path the path to the assignment, or null if it is not known
+   */
+  private record AssignedVariable(VariableElement variable, @Nullable TreePath path) {}
+
+  /**
+   * Caches the result of {@link #variablesAssignedInScope}, by the tree that was scanned. Two trees
+   * are the same only if they are the same object. It holds only trees of {@link
+   * #variablesAssignedInCacheRoot}.
+   */
+  private final IdentityHashMap<Tree, List<AssignedVariable>> variablesAssignedInCache =
+      new IdentityHashMap<>();
+
+  /**
+   * The compilation unit whose trees {@link #variablesAssignedInCache} holds, or null if it holds
+   * none.
+   */
+  private @Nullable CompilationUnitTree variablesAssignedInCacheRoot = null;
+
+  /**
+   * Returns {@code value}, a value of the effectively final local variable {@code variable}, such
+   * as its value when it was initialized or when a lambda expression was created, without the facts
+   * that might name a local variable or field that the code in which {@code variable} is declared,
+   * or code that encloses it, assigns (see {@link #declaringScopes} and {@link
+   * #variablesAssignedInScope}). Returns null if no informative value remains (see {@link
+   * #valueNotNaming} and {@link #isInformative}).
+   *
+   * <p>The value is used within a lambda expression or a class that is declared in that code. When
+   * the lambda expression or a method of the class runs, the code might have reassigned a variable
+   * that the value names, either before or after the lambda expression or the class was created.
+   * For example, in
+   *
+   * <pre>{@code
+   * final int j = i;
+   * this.a = new int[0];
+   * Runnable r = () -> { this.a[j] = 1; };
+   * }</pre>
+   *
+   * where {@code i} is less than the length of the old {@code this.a}, {@code j} is not less than
+   * the length of the new one.
+   *
+   * <p>The facts of {@code value} are written where {@code variable} is declared. Code that
+   * encloses the class in which {@code variable} is declared has a different {@code this}, so the
+   * facts cannot be parsed there. For example, a fact "this.f" about {@code L.this.f}, where {@code
+   * L} is a local class, would parse as an access of a different field {@code f} of the enclosing
+   * class. So, for an assignment in such code, only the text of the facts is examined (see {@link
+   * DependentTypesHelper#mightName(String, VariableElement, TreePath)}).
+   *
+   * <p>A value that a lambda expression captures might also contain facts that were established in
+   * the class that encloses the lambda expression ({@code captureClass}), such as a fact "this.h.f"
+   * about the field {@code h} of a local class, where the class that declares {@code variable} has
+   * a different field {@code h}. The value does not record which facts were established where, so
+   * the facts are parsed only in code whose class is both the class that declares {@code variable}
+   * and {@code captureClass}; elsewhere, only the text of the facts is examined.
+   *
+   * <p>The code that uses the value might not be within any of those scopes, and it, or the code
+   * that encloses it, might also assign such a variable. For example, a method of a local class
+   * that is declared where {@code variable} is might create a lambda expression that uses {@code
+   * variable}, assign a field that the value names, and then invoke the lambda expression. The
+   * assignments in {@code useScopes} are examined as well.
+   *
+   * @param value the value of {@code variable} when it was initialized
+   * @param variable an effectively final local variable
+   * @param useScopes the bodies of the code that uses the value and of the code that encloses it
+   *     (see {@link #enclosingScopes})
+   * @param captureClass the class that encloses the lambda expression that captured {@code value},
+   *     or null if {@code value} is the value of {@code variable} when it was initialized
+   * @return {@code value} without the facts that might name a variable that the code in which
+   *     {@code variable} is declared, or code that encloses it, assigns, or that one of {@code
+   *     useScopes} assigns, or null if no informative value remains
+   */
+  private @Nullable V withoutFactsNamingVariablesAssignedInScope(
+      V value, VariableElement variable, List<Tree> useScopes, @Nullable ClassTree captureClass) {
+    if (!analysis.getTypeFactory().getDependentTypesHelper().hasDependentAnnotations()) {
+      return value;
+    }
+    ClassTree declaringClass =
+        enclosingClass(analysis.getTypeFactory().declarationFromElement(variable));
+    @SuppressWarnings("interning:not.interned") // reference equality of class trees
+    boolean factsHaveOneClass = captureClass == null || captureClass == declaringClass;
+    // A scope is examined once, even if it both declares `variable` and contains the use.
+    List<Tree> scopes = new ArrayList<>(declaringScopes(variable));
+    for (Tree useScope : useScopes) {
+      @SuppressWarnings("interning:not.interned") // reference equality of trees
+      boolean known = scopes.stream().anyMatch(s -> s == useScope);
+      if (!known) {
+        scopes.add(useScope);
+      }
+    }
+    V result = value;
+    for (Tree scope : scopes) {
+      List<AssignedVariable> assigned = variablesAssignedInScope(scope);
+      @SuppressWarnings("interning:not.interned") // reference equality of class trees
+      boolean sameClass =
+          factsHaveOneClass && declaringClass != null && enclosingClass(scope) == declaringClass;
+      if (!sameClass) {
+        List<AssignedVariable> textOnly = new ArrayList<>(assigned.size());
+        for (AssignedVariable a : assigned) {
+          textOnly.add(new AssignedVariable(a.variable(), null));
+        }
+        assigned = textOnly;
+      }
+      result = withoutFactsNaming(result, assigned);
+      if (result == null) {
+        return null;
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns the innermost class that encloses {@code tree}, or null if it is not known.
+   *
+   * @param tree a tree, or null
+   * @return the innermost class that encloses {@code tree}, or null if it is not known
+   */
+  private @Nullable ClassTree enclosingClass(@Nullable Tree tree) {
+    if (tree == null) {
+      return null;
+    }
+    TreePath path = analysis.getTypeFactory().getPath(tree);
+    return path == null ? null : TreePathUtil.enclosingClass(path);
+  }
+
+  /**
+   * Returns {@code value} without the facts that might name one of {@code variables}, or null if no
+   * informative value remains (see {@link #valueNotNaming} and {@link #isInformative}).
+   *
+   * @param value an abstract value
+   * @param variables variables that are assigned, and the locations of the assignments
+   * @return {@code value} without the facts that might name one of {@code variables}, or null if no
+   *     informative value remains
+   */
+  private @Nullable V withoutFactsNaming(V value, List<AssignedVariable> variables) {
+    V result = value;
+    for (AssignedVariable assigned : variables) {
+      if (result.mightName(assigned.variable(), assigned.path())) {
+        result = informativeValueNotNaming(result, assigned.variable(), assigned.path());
+        if (result == null) {
+          return null;
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns the body of the method, lambda expression, or initializer in which the local variable
+   * {@code variable} is declared, followed by the bodies of the methods, lambda expressions, and
+   * initializers that enclose it, innermost first. Returns an empty list if they cannot be
+   * determined.
+   *
+   * <p>The enclosing code, not only the code in which {@code variable} is declared, might assign a
+   * variable before a lambda expression that captures {@code variable} runs. For example, a method
+   * might invoke a lambda expression that declares {@code variable} and creates an inner lambda
+   * expression that captures it, then assign a field, then invoke the inner lambda expression.
+   *
+   * @param variable a local variable
+   * @return the bodies of the code in which {@code variable} is declared and of the code that
+   *     encloses it, innermost first
+   */
+  private List<Tree> declaringScopes(VariableElement variable) {
+    GenericAnnotatedTypeFactory<V, S, T, ? extends CFAbstractAnalysis<V, S, T>> factory =
+        analysis.getTypeFactory();
+    Tree declaration = factory.declarationFromElement(variable);
+    if (declaration == null) {
+      return Collections.emptyList();
+    }
+    return enclosingScopes(factory.getPath(declaration));
+  }
+
+  /**
+   * Returns the bodies of the methods, lambda expressions, and initializers that enclose {@code
+   * path}, innermost first. If {@code path} is a method or a lambda expression, its body is first.
+   *
+   * @param path a location, or null
+   * @return the bodies of the code that encloses {@code path}, innermost first; empty if {@code
+   *     path} is null
+   */
+  private List<Tree> enclosingScopes(@Nullable TreePath path) {
+    List<Tree> result = new ArrayList<>();
+    while (path != null) {
+      Tree leaf = path.getLeaf();
+      TreePath parent = path.getParentPath();
+      if (leaf instanceof MethodTree methodTree) {
+        if (methodTree.getBody() != null) {
+          result.add(methodTree.getBody());
+        }
+      } else if (leaf instanceof LambdaExpressionTree lambdaTree) {
+        result.add(lambdaTree.getBody());
+      } else if (parent != null
+          && parent.getLeaf() instanceof ClassTree
+          && !(leaf instanceof ClassTree)) {
+        // `leaf` is a member of a class, such as an initializer block.
+        result.add(leaf);
+      }
+      path = parent;
+    }
+    return result;
+  }
+
+  /**
+   * Returns the local variables and fields that evaluating {@code scope}, or a lambda expression
+   * within it, assigns (see {@link
+   * DependentTypesHelper#assignsVariableThat(java.util.function.BiPredicate, Tree, boolean)}). A
+   * lambda expression within {@code scope} might run at any time while the code of {@code scope}
+   * runs, or afterward.
+   *
+   * @param scope the body of a method, lambda expression, or initializer
+   * @return the local variables and fields that evaluating {@code scope}, or a lambda expression
+   *     within it, assigns
+   */
+  private List<AssignedVariable> variablesAssignedInScope(Tree scope) {
+    TreePath scopePath = analysis.getTypeFactory().getPath(scope);
+    CompilationUnitTree root = scopePath == null ? null : scopePath.getCompilationUnit();
+    @SuppressWarnings("interning:not.interned") // reference equality of compilation units
+    boolean sameRoot = root == variablesAssignedInCacheRoot;
+    if (!sameRoot) {
+      // The cache holds trees of another compilation unit, which this transfer function has
+      // finished.
+      variablesAssignedInCache.clear();
+      variablesAssignedInCacheRoot = root;
+    }
+    List<AssignedVariable> cached = variablesAssignedInCache.get(scope);
+    if (cached != null) {
+      return cached;
+    }
+    List<AssignedVariable> result = new ArrayList<>();
+    analysis
+        .getTypeFactory()
+        .getDependentTypesHelper()
+        .assignsVariableThat(
+            (variable, path) -> {
+              result.add(new AssignedVariable(variable, path));
+              return false;
+            },
+            scope,
+            true);
+    variablesAssignedInCache.put(scope, result);
+    return result;
+  }
+
+  /**
+   * Returns the local variables and fields that evaluating one of {@code nodes} assigns (see {@link
+   * DependentTypesHelper#assignsVariableThat(java.util.function.BiPredicate, Node...)}).
+   *
+   * @param nodes nodes, possibly assignment nodes
+   * @return the local variables and fields that evaluating one of {@code nodes} assigns
+   */
+  private List<AssignedVariable> variablesAssignedIn(Node... nodes) {
+    List<AssignedVariable> result = new ArrayList<>();
+    analysis
+        .getTypeFactory()
+        .getDependentTypesHelper()
+        .assignsVariableThat(
+            (variable, path) -> {
+              result.add(new AssignedVariable(variable, path));
+              return false;
+            },
+            nodes);
+    return result;
   }
 
   /**
@@ -675,31 +1034,90 @@ public abstract class CFAbstractTransfer<
    */
   @Override
   public TransferResult<V, S> visitNode(Node n, TransferInput<V, S> in) {
-    V value = null;
-
-    // TODO: handle implicit/explicit this and go to correct factory method
-    Tree tree = n.getTree();
-    if (tree != null) {
-      if (TreeUtils.canHaveTypeAnnotation(tree)) {
-        value = getValueFromFactory(tree, n);
-      }
-    }
-
-    return createTransferResult(value, in);
+    return createTransferResult(getValueFromFactory(n), in);
   }
 
   /**
-   * Creates a TransferResult.
+   * Returns the abstract value of the given node according to the type factory, or null if the node
+   * has no tree or its tree cannot have a type annotation.
    *
-   * <p>This default implementation returns the input information unchanged, or in the case of
-   * conditional input information, merged.
+   * @param n a node
+   * @return the abstract value of the node according to the type factory, or null
+   */
+  private @Nullable V getValueFromFactory(Node n) {
+    // TODO: Handle implicit/explicit this and go to correct factory method.
+    Tree tree = n.getTree();
+    if (tree != null && TreeUtils.canHaveTypeAnnotation(tree)) {
+      return getValueFromFactory(tree, n);
+    }
+    return null;
+  }
+
+  /**
+   * Creates a TransferResult with the given value and the stores of the given input, merging the
+   * input's then-store and else-store if it has them.
    *
-   * @param value the value; possibly null
+   * <p>If the input has a regular store, the result has that store. If the input has a then-store
+   * and an else-store, the result also has a then-store and an else-store, but each is the least
+   * upper bound of the input's two stores. The result's then-store and else-store are distinct
+   * objects, so a caller can refine either one in place.
+   *
+   * <p>There are two situations when creating a transfer result, depending on what the then-store
+   * and else-store of the input describe:
+   *
+   * <ul>
+   *   <li>The input stores describe a node evaluated earlier, such as an operand. The facts in
+   *       their then-store and else-store need not be true when this node is true or false,
+   *       respectively. For example, the then-store of {@code isNonNull(x)} does not hold when
+   *       {@code Boolean.logicalXor(true, isNonNull(x))} is true. In that case, use this method,
+   *       which merges the input stores.
+   *   <li>The input stores describe this node, as for a cast, or this node passes them along
+   *       unchanged for a later node to use, as for a boolean literal that is the right operand of
+   *       {@code ==}. In that case, use {@link #createTransferResultKeepingStores}, which keeps the
+   *       input stores.
+   * </ul>
+   *
+   * @param value the abstract value of the result; possibly null
    * @param in the transfer input
-   * @return the input information, as a TransferResult
+   * @return a TransferResult with the given value, as modified by {@link #finishValue}, and the
+   *     merged stores of {@code in}
    */
   @SideEffectFree
   protected TransferResult<V, S> createTransferResult(@Nullable V value, TransferInput<V, S> in) {
+    if (in.containsTwoStores()) {
+      // This computes the least upper bound even when the two stores are equal, because the
+      // `equals` method of some stores ignores some facts. For example, InitializationStore ignores
+      // the values of invariant fields.
+      S thenStore = in.getThenStore().leastUpperBound(in.getElseStore());
+      S elseStore = thenStore.copy();
+      return new ConditionalTransferResult<>(
+          finishValue(value, thenStore, elseStore), thenStore, elseStore);
+    } else {
+      S store = in.getRegularStore();
+      return new RegularTransferResult<>(finishValue(value, store), store);
+    }
+  }
+
+  /**
+   * Creates a TransferResult with the given value and the stores of the given input, keeping the
+   * input's then-store and else-store if it has them.
+   *
+   * <p>For example, the input of {@code a && b} merges the stores of the short-circuit edge from
+   * {@code a} and the stores of {@code b}, so its then-store and else-store describe {@code a &&
+   * b}.
+   *
+   * <p>Use this method when the input's then-store and else-store describe the current node, or
+   * when the current node passes them along unchanged for a later node to use. Otherwise, use
+   * {@link #createTransferResult(CFAbstractValue, TransferInput)}, which explains the difference.
+   *
+   * @param value the abstract value of the result; possibly null
+   * @param in the transfer input
+   * @return a TransferResult with the given value, as modified by {@link #finishValue}, and the
+   *     stores of {@code in}
+   */
+  @SideEffectFree
+  protected TransferResult<V, S> createTransferResultKeepingStores(
+      @Nullable V value, TransferInput<V, S> in) {
     if (in.containsTwoStores()) {
       S thenStore = in.getThenStore();
       S elseStore = in.getElseStore();
@@ -712,16 +1130,15 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Creates a TransferResult just like the given one, but with the given annotation as its value.
-   *
-   * <p>This default implementation returns the input information unchanged, or in the case of
-   * conditional input information, merged.
+   * Creates a TransferResult whose value has the given annotation and type, and whose stores are
+   * those of the given input, merged as by {@link #createTransferResult(CFAbstractValue,
+   * TransferInput)}.
    *
    * @param anno the annotation for the result value
    * @param tm the type for the result value
    * @param in the transfer input
-   * @return the input information, as a TransferResult
-   * @see #createTransferResult(CFAbstractValue, TransferInput)
+   * @return a TransferResult with a value built from {@code anno} and {@code tm}, as modified by
+   *     {@link #finishValue}, and the merged stores of {@code in}
    */
   @SideEffectFree
   protected TransferResult<V, S> createTransferResult(
@@ -766,6 +1183,59 @@ public abstract class CFAbstractTransfer<
       AnnotationMirror anno, TransferResult<V, S> in) {
     return recreateTransferResult(
         analysis.createSingleAnnotationValue(anno, in.getResultValue().getUnderlyingType()), in);
+  }
+
+  /**
+   * Returns a TransferResult whose value is the literal's value according to the type factory.
+   *
+   * <p>If {@code n} is a boolean literal that is the right operand of {@code ==}, {@code !=},
+   * {@code &}, {@code |}, or {@code ^} (possibly within parentheses, {@code !} operators, and
+   * casts), the result's then-store and else-store are the then-store and else-store of {@code in}.
+   * These describe the operator's left operand, and {@link #createTransferResultOfBooleanOperator}
+   * uses them to compute the operator's then-store and else-store. Otherwise, the result's stores
+   * are those of {@code in}, merged as by {@link #createTransferResult(CFAbstractValue,
+   * TransferInput)}.
+   */
+  @Override
+  public TransferResult<V, S> visitValueLiteral(ValueLiteralNode n, TransferInput<V, S> in) {
+    if (n instanceof BooleanLiteralNode
+        && in.containsTwoStores()
+        && isRightOperandOfBooleanOperator(n.getTree())) {
+      return createTransferResultKeepingStores(getValueFromFactory(n), in);
+    }
+    return super.visitValueLiteral(n, in);
+  }
+
+  /**
+   * Returns true if the given tree is the right operand of {@code ==}, {@code !=}, {@code &},
+   * {@code |}, or {@code ^}, possibly within parentheses, {@code !} operators, and casts.
+   *
+   * @param tree a tree
+   * @return true if the tree is the right operand of a boolean operator
+   */
+  private boolean isRightOperandOfBooleanOperator(Tree tree) {
+    TreePath path = analysis.atypeFactory.getPath(tree);
+    if (path == null) {
+      return false;
+    }
+    Tree operand = tree;
+    for (TreePath parentPath = path.getParentPath();
+        parentPath != null;
+        parentPath = parentPath.getParentPath()) {
+      Tree parent = parentPath.getLeaf();
+      switch (parent.getKind()) {
+        case PARENTHESIZED, TYPE_CAST, LOGICAL_COMPLEMENT -> operand = parent;
+        case EQUAL_TO, NOT_EQUAL_TO, AND, OR, XOR -> {
+          @SuppressWarnings("interning:not.interned") // reference equality of trees
+          boolean isRightOperand = ((BinaryTree) parent).getRightOperand() == operand;
+          return isRightOperand;
+        }
+        default -> {
+          return false;
+        }
+      }
+    }
+    return false;
   }
 
   @Override
@@ -844,9 +1314,10 @@ public abstract class CFAbstractTransfer<
   @Override
   public TransferResult<V, S> visitTernaryExpression(
       TernaryExpressionNode n, TransferInput<V, S> p) {
-    TransferResult<V, S> result = super.visitTernaryExpression(n, p);
-    S thenStore = result.getThenStore();
-    S elseStore = result.getElseStore();
+    // Each branch ends by assigning the value of the expression, and the input merges the stores
+    // at the ends of the branches. So, the input's then-store and else-store describe this node.
+    S thenStore = p.getThenStore();
+    S elseStore = p.getElseStore();
 
     V thenValue = p.getValueOfSubNode(n.getThenOperand());
     V elseValue = p.getValueOfSubNode(n.getElseOperand());
@@ -870,31 +1341,201 @@ public abstract class CFAbstractTransfer<
     return visitLocalVariable(n.getSwitchExpressionVar(), vsTransferInput);
   }
 
-  /** Reverses the roles of the 'thenStore' and 'elseStore'. */
+  /**
+   * Reverses the roles of the 'thenStore' and 'elseStore', unless the operand is a constant. The
+   * then-store and else-store of a constant describe an earlier node; see {@link
+   * #visitValueLiteral}.
+   */
   @Override
-  public TransferResult<V, S> visitConditionalNot(ConditionalNotNode n, TransferInput<V, S> p) {
-    TransferResult<V, S> result = super.visitConditionalNot(n, p);
-    S thenStore = result.getThenStore();
-    S elseStore = result.getElseStore();
-    return new ConditionalTransferResult<>(result.getResultValue(), elseStore, thenStore);
+  public TransferResult<V, S> visitConditionalNot(ConditionalNotNode n, TransferInput<V, S> in) {
+    if (!in.containsTwoStores() || NodeUtils.constantBooleanValue(n.getOperand()) != null) {
+      return createTransferResultKeepingStores(getValueFromFactory(n), in);
+    }
+    // The negation's then-store is the operand's else-store, and vice versa.
+    S thenStore = in.getElseStore();
+    S elseStore = in.getThenStore();
+    return new ConditionalTransferResult<>(
+        finishValue(getValueFromFactory(n), thenStore, elseStore), thenStore, elseStore);
+  }
+
+  /**
+   * The input's then-store is that of {@code b}, and its else-store merges those of {@code a} and
+   * {@code b}, so they describe {@code a && b}.
+   */
+  @Override
+  public TransferResult<V, S> visitConditionalAnd(ConditionalAndNode n, TransferInput<V, S> in) {
+    return createTransferResultKeepingStores(getValueFromFactory(n), in);
+  }
+
+  /**
+   * The input's then-store merges those of {@code a} and {@code b}, and its else-store is that of
+   * {@code b}, so they describe {@code a || b}.
+   */
+  @Override
+  public TransferResult<V, S> visitConditionalOr(ConditionalOrNode n, TransferInput<V, S> in) {
+    return createTransferResultKeepingStores(getValueFromFactory(n), in);
+  }
+
+  /** A cast has the value of its operand, which is evaluated just before it. */
+  @Override
+  public TransferResult<V, S> visitTypeCast(TypeCastNode n, TransferInput<V, S> in) {
+    return createTransferResultKeepingStores(getValueFromFactory(n), in);
+  }
+
+  /** A marker evaluates nothing, so it does not change which node the input's stores describe. */
+  @Override
+  public TransferResult<V, S> visitMarker(MarkerNode n, TransferInput<V, S> in) {
+    return createTransferResultKeepingStores(getValueFromFactory(n), in);
+  }
+
+  @Override
+  public TransferResult<V, S> visitBitwiseAnd(BitwiseAndNode n, TransferInput<V, S> in) {
+    TransferResult<V, S> result = createTransferResultOfBooleanOperator(n, in, (l, r) -> l && r);
+    return result != null ? result : super.visitBitwiseAnd(n, in);
+  }
+
+  @Override
+  public TransferResult<V, S> visitBitwiseOr(BitwiseOrNode n, TransferInput<V, S> in) {
+    TransferResult<V, S> result = createTransferResultOfBooleanOperator(n, in, (l, r) -> l || r);
+    return result != null ? result : super.visitBitwiseOr(n, in);
+  }
+
+  @Override
+  public TransferResult<V, S> visitBitwiseXor(BitwiseXorNode n, TransferInput<V, S> in) {
+    TransferResult<V, S> result = createTransferResultOfBooleanOperator(n, in, (l, r) -> l ^ r);
+    return result != null ? result : super.visitBitwiseXor(n, in);
+  }
+
+  /** The truth table of a binary boolean operator. */
+  @FunctionalInterface
+  private interface BooleanOperator {
+    /**
+     * Returns the value of the operator for the given operands.
+     *
+     * @param left the left operand
+     * @param right the right operand
+     * @return the value of the operator
+     */
+    boolean apply(boolean left, boolean right);
+  }
+
+  /**
+   * Returns a TransferResult for the given boolean operator, whose then-store and else-store are
+   * derived from those of {@code in}. Returns null if {@code operatorNode} does not have boolean
+   * operands, or if it is {@code ==} or {@code !=} with two boxed operands, which Java compares by
+   * reference.
+   *
+   * <p>The then-store and else-store of {@code in} describe one of the operands, called the
+   * described operand: the right operand, which is evaluated last, or the left operand if the right
+   * operand is a constant (see {@link #visitValueLiteral}).
+   *
+   * <p>The result's then-store is the least upper bound of whichever of the described operand's
+   * stores can hold when the operator is true. The described operand's then-store is included if
+   * the described operand can be true when the operator is true, and is omitted otherwise.
+   * Likewise, the described operand's else-store is included if the described operand can be false
+   * when the operator is true, and is omitted otherwise. In determining this, the other operand can
+   * be either true or false, unless it is a constant. The result's else-store is defined likewise,
+   * for when the operator is false. For example, the then-store of {@code a & b} is the then-store
+   * of {@code b}, and the then-store of {@code a == false} is the else-store of {@code a}.
+   *
+   * @param operatorNode a node for a binary operator
+   * @param in the input to the transfer function for {@code operatorNode}
+   * @param truthTable the truth table of the operator
+   * @return a TransferResult for {@code operatorNode}, or null if its operands are not boolean
+   *     values
+   */
+  private @Nullable TransferResult<V, S> createTransferResultOfBooleanOperator(
+      BinaryOperationNode operatorNode, TransferInput<V, S> in, BooleanOperator truthTable) {
+    Node leftN = operatorNode.getLeftOperand();
+    Node rightN = operatorNode.getRightOperand();
+    if (!TypesUtils.isBooleanType(leftN.getType())
+        || !TypesUtils.isBooleanType(rightN.getType())
+        // The CFG does not unbox two boxed operands of == or !=, which Java compares by reference.
+        // Their references can differ even when their values are equal.
+        || ((operatorNode instanceof EqualToNode || operatorNode instanceof NotEqualNode)
+            && leftN.getType().getKind() != TypeKind.BOOLEAN
+            && rightN.getType().getKind() != TypeKind.BOOLEAN)) {
+      return null;
+    }
+    V value = getValueFromFactory(operatorNode);
+    if (!in.containsTwoStores()) {
+      return createTransferResult(value, in);
+    }
+    Boolean rightConstant = NodeUtils.constantBooleanValue(rightN);
+    boolean describedIsLeft = rightConstant != null;
+    // The value of the other operand, or null if it is not a constant.
+    Boolean otherConstant =
+        rightConstant != null ? rightConstant : NodeUtils.constantBooleanValue(leftN);
+    boolean[] otherValues =
+        otherConstant != null ? new boolean[] {otherConstant} : new boolean[] {true, false};
+    // Which of the described operand's stores the result's then-store and else-store include.
+    boolean thenIncludesThen = false;
+    boolean thenIncludesElse = false;
+    boolean elseIncludesThen = false;
+    boolean elseIncludesElse = false;
+    for (boolean otherValue : otherValues) {
+      if (describedIsLeft
+          ? truthTable.apply(true, otherValue)
+          : truthTable.apply(otherValue, true)) {
+        thenIncludesThen = true;
+      } else {
+        elseIncludesThen = true;
+      }
+      if (describedIsLeft
+          ? truthTable.apply(false, otherValue)
+          : truthTable.apply(otherValue, false)) {
+        thenIncludesElse = true;
+      } else {
+        elseIncludesElse = true;
+      }
+    }
+    // If the operator is never true, as for {@code a & false}, any then-store is sound, so use the
+    // described operand's then-store, which is the most precise one at hand; likewise if the
+    // operator is never false.
+    S thenStore = lubOfIncludedStores(thenIncludesThen, thenIncludesElse, in, in.getThenStore());
+    S elseStore =
+        (thenIncludesThen && thenIncludesElse && elseIncludesThen && elseIncludesElse)
+            // The two least upper bounds are the same; compute it once.
+            ? thenStore.copy()
+            : lubOfIncludedStores(elseIncludesThen, elseIncludesElse, in, in.getElseStore());
+    return new ConditionalTransferResult<>(
+        finishValue(value, thenStore, elseStore), thenStore, elseStore);
+  }
+
+  /**
+   * Returns the least upper bound of the included stores among the then-store and else-store of
+   * {@code in}, or {@code noneIncluded} if neither is included.
+   *
+   * @param includesThen true if the then-store of {@code in} is included
+   * @param includesElse true if the else-store of {@code in} is included
+   * @param in a transfer input that has a then-store and an else-store
+   * @param noneIncluded the store to return if neither store is included
+   * @return the least upper bound of the included stores, or {@code noneIncluded}
+   */
+  private S lubOfIncludedStores(
+      boolean includesThen, boolean includesElse, TransferInput<V, S> in, S noneIncluded) {
+    if (includesThen && includesElse) {
+      return in.getThenStore().leastUpperBound(in.getElseStore());
+    } else if (includesThen) {
+      return in.getThenStore();
+    } else if (includesElse) {
+      return in.getElseStore();
+    } else {
+      return noneIncluded;
+    }
   }
 
   @Override
   public TransferResult<V, S> visitEqualTo(EqualToNode n, TransferInput<V, S> p) {
-    TransferResult<V, S> res = super.visitEqualTo(n, p);
+    TransferResult<V, S> res = createTransferResultOfBooleanOperator(n, p, (l, r) -> l == r);
+    if (res == null) {
+      res = super.visitEqualTo(n, p);
+    }
 
     Node leftN = n.getLeftOperand();
     Node rightN = n.getRightOperand();
     V leftV = p.getValueOfSubNode(leftN);
     V rightV = p.getValueOfSubNode(rightN);
-
-    if (res.containsTwoStores()
-        && (NodeUtils.isConstantBoolean(leftN, false)
-            || NodeUtils.isConstantBoolean(rightN, false))) {
-      S thenStore = res.getElseStore();
-      S elseStore = res.getThenStore();
-      res = new ConditionalTransferResult<>(res.getResultValue(), thenStore, elseStore);
-    }
 
     // if annotations differ, use the one that is more precise for both
     // sides (and add it to the store if possible)
@@ -905,20 +1546,15 @@ public abstract class CFAbstractTransfer<
 
   @Override
   public TransferResult<V, S> visitNotEqual(NotEqualNode n, TransferInput<V, S> p) {
-    TransferResult<V, S> res = super.visitNotEqual(n, p);
+    TransferResult<V, S> res = createTransferResultOfBooleanOperator(n, p, (l, r) -> l != r);
+    if (res == null) {
+      res = super.visitNotEqual(n, p);
+    }
 
     Node leftN = n.getLeftOperand();
     Node rightN = n.getRightOperand();
     V leftV = p.getValueOfSubNode(leftN);
     V rightV = p.getValueOfSubNode(rightN);
-
-    if (res.containsTwoStores()
-        && (NodeUtils.isConstantBoolean(leftN, true)
-            || NodeUtils.isConstantBoolean(rightN, true))) {
-      S thenStore = res.getElseStore();
-      S elseStore = res.getThenStore();
-      res = new ConditionalTransferResult<>(res.getResultValue(), thenStore, elseStore);
-    }
 
     // if annotations differ, use the one that is more precise for both
     // sides (and add it to the store if possible)
@@ -955,21 +1591,31 @@ public abstract class CFAbstractTransfer<
       @Nullable V secondValue,
       boolean notEqualTo) {
     if (firstValue != null) {
+      // Do not insert a fact that might name a variable that an operand reassigns:  the value
+      // might have been computed before the reassignment, so the fact would be stale.  Such facts
+      // are removed as when a variable is reassigned (see valueNotNaming); if no informative value
+      // remains, nothing is inserted.  CFAbstractValue.mightName examines both the annotations and
+      // other facts of the value, such as those of a KeyForValue.
+      @Nullable V valueToInsert =
+          analysis.getTypeFactory().getDependentTypesHelper().hasDependentAnnotations()
+              ? withoutFactsNaming(firstValue, variablesAssignedIn(firstNode, secondNode))
+              : firstValue;
       // Only need to insert if the second value is actually different.
-      if (!firstValue.equals(secondValue)) {
+      if (valueToInsert != null && !valueToInsert.equals(secondValue)) {
         List<Node> secondParts = splitAssignments(secondNode);
         for (Node secondPart : secondParts) {
           JavaExpression secondInternal = JavaExpression.fromNode(secondPart);
-          if (!secondInternal.isDeterministic(analysis.atypeFactory)) {
+          if (!secondInternal.isDeterministic(analysis.atypeFactory)
+              || mightDenoteOtherValueAfter(secondPart, secondInternal, firstNode, secondNode)) {
             continue;
           }
           if (CFAbstractStore.canInsertJavaExpression(secondInternal)) {
             S thenStore = res.getThenStore();
             S elseStore = res.getElseStore();
             if (notEqualTo) {
-              elseStore.insertValue(secondInternal, firstValue);
+              elseStore.insertValue(secondInternal, valueToInsert);
             } else {
-              thenStore.insertValue(secondInternal, firstValue);
+              thenStore.insertValue(secondInternal, valueToInsert);
             }
             // To handle `(a = b = c) == x`, repeat for all insertable receivers of
             // split assignments instead of returning.
@@ -979,6 +1625,83 @@ public abstract class CFAbstractTransfer<
       }
     }
     return res;
+  }
+
+  /**
+   * Returns true if, after the comparison of {@code firstNode} and {@code secondNode}, the
+   * expression {@code partExpr} might denote a different value than the one that was compared,
+   * because an operand reassigns a variable that it names. For example, in {@code x == pick(m, key,
+   * x = "missing")}, the comparison reads {@code x} before the second operand reassigns it, so a
+   * fact learned from the comparison must not be stored for the new value of {@code x}. This is
+   * conservative: it also returns true for {@code pick(x = "missing") == x}, which reads {@code x}
+   * after the assignment, because the order of the operands is not known.
+   *
+   * <p>An assignment target within an operand, such as {@code a} in {@code (a = b) == c}, has as
+   * its new value the value that was compared. For it, this method returns true only if an operand
+   * might reassign a variable that determines which variable or element it denotes, such as {@code
+   * k} in {@code (rows[k] = f(k = 1)) == saved}, or if the other operand might reassign it. It does
+   * so even if the checker has no dependent annotations: in the example, the comparison describes
+   * the element {@code rows[0]}, but the expression {@code rows[k]} denotes {@code rows[1]}
+   * afterward.
+   *
+   * @param part a part of {@code firstNode} or {@code secondNode} (see {@link #splitAssignments})
+   * @param partExpr the Java expression for {@code part}
+   * @param firstNode an operand of a comparison
+   * @param secondNode the other operand of the comparison
+   * @return true if {@code partExpr} might denote a different value after the comparison than the
+   *     one that was compared
+   */
+  protected boolean mightDenoteOtherValueAfter(
+      Node part, JavaExpression partExpr, Node firstNode, Node secondNode) {
+    DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
+    if (!part.isLValue()) {
+      if (!dependentTypesHelper.hasDependentAnnotations()) {
+        // No transfer function tracks which variables an expression names.
+        return false;
+      }
+      return dependentTypesHelper.mightNameVariableAssignedIn(
+          partExpr.toString(), firstNode, secondNode);
+    }
+    // `part` is the target of an assignment within one operand.  Examine the variables that
+    // determine which variable or element it denotes:  the assignment to the target itself does not
+    // change that.  This matters even if the checker has no dependent annotations, because the
+    // target might denote a different location than the one that the assignment wrote.
+    if (partExpr instanceof FieldAccess fieldAccess) {
+      if (dependentTypesHelper.mightNameVariableAssignedIn(
+          fieldAccess.getReceiver().toString(), firstNode, secondNode)) {
+        return true;
+      }
+    } else if (partExpr instanceof ArrayAccess arrayAccess) {
+      if (dependentTypesHelper.mightNameVariableAssignedIn(
+              arrayAccess.getArray().toString(), firstNode, secondNode)
+          || dependentTypesHelper.mightNameVariableAssignedIn(
+              arrayAccess.getIndex().toString(), firstNode, secondNode)) {
+        return true;
+      }
+    } else if (!(partExpr instanceof LocalVariable)) {
+      return true;
+    }
+    // The other operand might reassign the target after the comparison has read it.
+    Node otherOperand = containsNode(firstNode, part) ? secondNode : firstNode;
+    return dependentTypesHelper.mightNameVariableAssignedIn(partExpr.toString(), otherOperand);
+  }
+
+  /**
+   * Returns true if {@code part} is one of the nodes that {@link #splitAssignments} returns for
+   * {@code operand}.
+   *
+   * @param operand a node, possibly an assignment node
+   * @param part a node
+   * @return true if {@code part} is a part of {@code operand}
+   */
+  @SuppressWarnings("interning:not.interned") // reference equality of nodes
+  private boolean containsNode(Node operand, Node part) {
+    for (Node n : splitAssignments(operand)) {
+      if (n == part) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -1033,20 +1756,24 @@ public abstract class CFAbstractTransfer<
       // the `then` and `else` store are not merged.
       S thenStore = in.getThenStore();
       S elseStore = in.getElseStore();
-      processCommonAssignment(in, lhs, rhs, thenStore, rhsValue);
-      processCommonAssignment(in, lhs, rhs, elseStore, rhsValue);
+      @Nullable V thenValue = processCommonAssignment(in, lhs, rhs, thenStore, rhsValue);
+      @Nullable V elseValue = processCommonAssignment(in, lhs, rhs, elseStore, rhsValue);
+      @Nullable V targetValue =
+          (thenValue == null || elseValue == null) ? null : thenValue.leastUpperBound(elseValue);
       return new ConditionalTransferResult<>(
-          finishValue(rhsValue, thenStore, elseStore), thenStore, elseStore);
+          finishValue(targetValue, thenStore, elseStore), thenStore, elseStore);
     } else {
       S store = in.getRegularStore();
-      processCommonAssignment(in, lhs, rhs, store, rhsValue);
-      return new RegularTransferResult<>(finishValue(rhsValue, store), store);
+      @Nullable V targetValue = processCommonAssignment(in, lhs, rhs, store, rhsValue);
+      return new RegularTransferResult<>(finishValue(targetValue, store), store);
     }
   }
 
   @Override
   public TransferResult<V, S> visitReturn(ReturnNode n, TransferInput<V, S> p) {
-    TransferResult<V, S> result = super.visitReturn(n, p);
+    // The then-store and else-store describe the returned expression. They are used to check
+    // conditional postconditions.
+    TransferResult<V, S> result = createTransferResultKeepingStores(getValueFromFactory(n), p);
 
     if (shouldPerformWholeProgramInference(n.getTree())) {
       // Retrieves class containing the method
@@ -1078,23 +1805,305 @@ public abstract class CFAbstractTransfer<
   @Override
   public TransferResult<V, S> visitLambdaResultExpression(
       LambdaResultExpressionNode n, TransferInput<V, S> in) {
-    return n.getResult().accept(this, in);
+    // The result is evaluated just before this node, so the input already describes it.
+    return createTransferResultKeepingStores(in.getValueOfSubNode(n.getResult()), in);
   }
 
   /**
    * Determines the abstract value of the right-hand side and updates the store accordingly.
    *
+   * <p>If the target is a local variable or a field, this also removes from the store each value
+   * that might name the target (see {@link CFAbstractStore#removeValuesThatMightName}), or replaces
+   * it by the value that {@link #valueNotNaming} returns, if that value has an annotation other
+   * than top. If {@code rhsValue} itself might name the target (see {@link
+   * CFAbstractValue#mightName}), the target gets the value that {@link #valueNotNaming} returns:
+   * the annotation names the target's value before the assignment, but after the assignment the
+   * same text would name the new value. A self-assignment to a pure target, such as {@code a = a},
+   * does not change the target's value, so it neither removes nor replaces the values that might
+   * name the target, and the target gets {@code rhsValue}. The store is otherwise updated as for
+   * any assignment (see {@link CFAbstractStore#updateForAssignment}).
+   *
    * @param in the store(s) before the assignment
    * @param lhs the left-hand side of the assignment
    * @param rhs the right-hand side of the assignment
    * @param store the regular input store (from {@code in})
-   * @param rhsValue the value of the right-hand side of the assignment
+   * @param rhsValue the value of the right-hand side of the assignment, or null if it has none
+   * @return the abstract value of the assignment expression, or null if it has none. This is {@code
+   *     rhsValue}, unless that might name the target, in which case it is the result of {@link
+   *     #valueNotNaming}, or if that is null, {@code rhsValue} with each annotation that might name
+   *     the target replaced by top. It is the value that the store holds for the target (except in
+   *     the last case, where the store holds no value for the target), if the store retains a value
+   *     for the target; the store might not, as for an array element under concurrent semantics.
    */
-  protected void processCommonAssignment(
-      TransferInput<V, S> in, Node lhs, Node rhs, S store, V rhsValue) {
+  protected @Nullable V processCommonAssignment(
+      TransferInput<V, S> in, Node lhs, Node rhs, S store, @Nullable V rhsValue) {
+
+    @Nullable V targetValue = rhsValue;
+    // The value of the assignment expression.  It differs from targetValue only if targetValue is
+    // null because valueNotNaming returned null.
+    @Nullable V assignmentValue = rhsValue;
+    JavaExpression target = JavaExpression.fromNode(lhs);
+    VariableElement variable =
+        target instanceof LocalVariable localVariable
+            ? localVariable.getElement()
+            : target instanceof FieldAccess fieldAccess ? fieldAccess.getField() : null;
+    DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
+    if (variable != null
+        && dependentTypesHelper.hasDependentAnnotations()
+        && !isSelfAssignment(target, lhs, rhs)) {
+      Tree lhsTree = lhs.getTree();
+      TreePath path = lhsTree == null ? null : analysis.getTypeFactory().getPath(lhsTree);
+      store.removeValuesThatMightName(
+          variable, path, value -> informativeValueNotNaming(value, variable, path));
+      if (targetValue != null && targetValue.mightName(variable, path)) {
+        V namingValue = targetValue;
+        targetValue = valueNotNaming(namingValue, variable, path);
+        assignmentValue =
+            targetValue != null ? targetValue : withTopForNaming(namingValue, variable, path);
+      }
+    }
 
     // update information in the store
-    store.updateForAssignment(lhs, rhsValue);
+    store.updateForAssignment(lhs, targetValue);
+    return assignmentValue;
+  }
+
+  /**
+   * Returns {@code value}, with each annotation that might name {@code variable} replaced by the
+   * top annotation of its hierarchy. This is the value of an assignment expression for which {@link
+   * #valueNotNaming} returns null. Returning null instead would be unsound: one tree can correspond
+   * to several nodes, as in a {@code finally} block, and {@link
+   * org.checkerframework.dataflow.analysis.AnalysisResult#getValue(Tree)} ignores the null values
+   * of nodes, so the value of another node would be used for the tree.
+   *
+   * @param value an abstract value that might name {@code variable}
+   * @param variable a local variable (including a formal parameter) or a field that is assigned
+   * @param path the location of the assignment, at which to parse the expressions in the
+   *     annotations, or null if it is not known
+   * @return {@code value}, with each annotation that might name {@code variable} replaced by top,
+   *     or null if no such value can be created
+   */
+  private @Nullable V withTopForNaming(V value, VariableElement variable, @Nullable TreePath path) {
+    DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
+    QualifierHierarchy qualHierarchy = analysis.getTypeFactory().getQualifierHierarchy();
+    AnnotationMirrorSet annos = new AnnotationMirrorSet();
+    for (AnnotationMirror anno : value.getAnnotations()) {
+      annos.add(
+          dependentTypesHelper.mightName(anno, variable, path)
+              ? qualHierarchy.getTopAnnotation(anno)
+              : anno);
+    }
+    return analysis.createAbstractValue(annos, value.getUnderlyingType());
+  }
+
+  /**
+   * Returns true if assigning {@code rhs} to {@code target} does not change the value of {@code
+   * target}, as in {@code a = a}. Returns false if a part of {@code target} is not deterministic
+   * and side-effect-free, if {@code lhs} or {@code rhs} evaluates a qualifying expression of a
+   * static member that a {@link JavaExpression} does not represent (see {@link
+   * DependentTypesHelper#isSelfAssignment}), or if {@code lhs} and {@code rhs} do not perform the
+   * same conversions at corresponding positions (see {@link #sameConversions}), because a
+   * conversion might change a value. For example, {@code end = (int) end}, where {@code end} is a
+   * {@code long}, changes {@code end}, and {@code a[(short) x] = a[x]} might assign a different
+   * element than it reads. Under concurrent semantics, also returns false if another thread might
+   * reassign a variable that selects the target, as {@code k} in {@code a[k] = a[k]} if {@code k}
+   * is a field.
+   *
+   * @param target the Java expression for {@code lhs}
+   * @param lhs the left-hand side of an assignment
+   * @param rhs the right-hand side of the assignment
+   * @return true if the assignment does not change the value of {@code target}
+   */
+  private boolean isSelfAssignment(JavaExpression target, Node lhs, Node rhs) {
+    // JavaExpression.fromNode ignores conversions, so check for them first.
+    if (!sameConversions(lhs, rhs, new IdentityHashMap<>())) {
+      return false;
+    }
+    // The trees are needed to detect qualifying expressions that JavaExpression.fromNode discards.
+    Tree lhsTree = lhs.getTree();
+    Tree rhsTree = rhs.getTree();
+    if (lhsTree == null || rhsTree == null) {
+      return false;
+    }
+    return analysis
+        .getTypeFactory()
+        .getDependentTypesHelper()
+        .isSelfAssignment(
+            lhsTree, rhsTree, target, JavaExpression.fromNode(rhs), !sequentialSemantics);
+  }
+
+  /**
+   * Returns true if {@code left} and {@code right} perform the same conversions at corresponding
+   * positions: corresponding conversions are of the same kind and to the same type. For example,
+   * for a method {@code pick(long)}, both sides of {@code pick(0).arr = pick(0).arr} widen {@code
+   * 0} to {@code long}, but in {@code pick((short) x).arr = pick(x).arr} only the left-hand side
+   * converts {@code x}. A string conversion is never considered the same as another, because it
+   * might call a {@code toString} method that is not deterministic.
+   *
+   * <p>Operands correspond only if the nodes that contain them are of the same class. Where
+   * corresponding nodes are of different classes, as an implicit and an explicit {@code this} are,
+   * neither may contain a conversion. This method does not otherwise compare the nodes; the caller
+   * compares them as Java expressions.
+   *
+   * <p>Each node of {@code left} is compared at most once: in the control flow graph, one node can
+   * be an operand of several nodes, as the target of a prefix increment such as {@code ++a[0]} is
+   * both the target of its assignment and an operand of its addition, so without this a nested
+   * increment would be compared a number of times exponential in its depth.
+   *
+   * @param left a node
+   * @param right a node
+   * @param compared maps each node of {@code left} that has already been compared to the node of
+   *     {@code right} to which it was compared and with which it has the same conversions; is
+   *     side-effected by this method
+   * @return true if {@code left} and {@code right} perform the same conversions at corresponding
+   *     positions
+   */
+  private boolean sameConversions(Node left, Node right, Map<Node, Node> compared) {
+    Node previous = compared.get(left);
+    if (previous != null) {
+      @SuppressWarnings("interning:not.interned") // `compared` maps to nodes by identity
+      boolean sameNode = previous == right;
+      return sameNode;
+    }
+    boolean same;
+    if (left.getClass() != right.getClass()) {
+      same = !containsConversion(left) && !containsConversion(right);
+    } else if (left instanceof StringConversionNode) {
+      same = false;
+    } else if ((left instanceof WideningConversionNode
+            || left instanceof NarrowingConversionNode
+            || left instanceof TypeCastNode)
+        && !analysis
+            .getTypeFactory()
+            .getProcessingEnv()
+            .getTypeUtils()
+            .isSameType(left.getType(), right.getType())) {
+      same = false;
+    } else {
+      List<Node> leftOperands = new ArrayList<>(left.getOperands());
+      List<Node> rightOperands = new ArrayList<>(right.getOperands());
+      if (leftOperands.size() != rightOperands.size()) {
+        same = !containsConversion(left) && !containsConversion(right);
+      } else {
+        same = true;
+        for (int i = 0; i < leftOperands.size(); i++) {
+          if (!sameConversions(leftOperands.get(i), rightOperands.get(i), compared)) {
+            same = false;
+            break;
+          }
+        }
+      }
+    }
+    if (same) {
+      compared.put(left, right);
+    }
+    return same;
+  }
+
+  /**
+   * Returns true if {@code node} is a conversion.
+   *
+   * @param node a node
+   * @return true if {@code node} is a conversion
+   */
+  private static boolean isConversion(Node node) {
+    return node instanceof WideningConversionNode
+        || node instanceof NarrowingConversionNode
+        || node instanceof StringConversionNode
+        || node instanceof TypeCastNode;
+  }
+
+  /**
+   * Returns true if {@code node} or one of its operands, at any depth, is a conversion.
+   *
+   * @param node a node
+   * @return true if {@code node} or one of its operands is a conversion
+   */
+  private static boolean containsConversion(Node node) {
+    return containsConversion(node, Collections.newSetFromMap(new IdentityHashMap<>()));
+  }
+
+  /**
+   * Returns true if {@code node} or one of its operands, at any depth, is a conversion. Each node
+   * is visited at most once, for the reason given in {@link #sameConversions}.
+   *
+   * @param node a node
+   * @param visited the nodes that have already been visited; is side-effected by this method
+   * @return true if {@code node} or one of its operands is a conversion
+   */
+  private static boolean containsConversion(Node node, Set<Node> visited) {
+    if (!visited.add(node)) {
+      return false;
+    }
+    if (isConversion(node)) {
+      return true;
+    }
+    for (Node operand : node.getOperands()) {
+      if (containsConversion(operand, visited)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the result of {@link #valueNotNaming}, or null if that is null or is not informative
+   * (see {@link #isInformative}). This is the value that replaces a value in the store that might
+   * name an assigned variable. A value that conveys no information would hide the declared type of
+   * the expression, which might be more precise.
+   *
+   * @param value an abstract value that has a dependent type annotation that might name {@code
+   *     variable}
+   * @param variable a local variable (including a formal parameter) or a field that is assigned
+   * @param path the location of the assignment, at which to parse the expressions in the
+   *     annotations, or null if it is not known
+   * @return a supertype of {@code value} that does not name {@code variable} and that is
+   *     informative, or null
+   */
+  private @Nullable V informativeValueNotNaming(
+      V value, VariableElement variable, @Nullable TreePath path) {
+    V result = valueNotNaming(value, variable, path);
+    return result != null && isInformative(result) ? result : null;
+  }
+
+  /**
+   * Returns true if {@code value} conveys information, so that it is worth storing in place of a
+   * value that might name an assigned variable (see {@link #valueNotNaming}). This implementation
+   * returns true if {@code value} has an annotation other than top. A subclass whose abstract value
+   * holds facts outside its annotations should override this method to account for them.
+   *
+   * @param value an abstract value
+   * @return true if {@code value} conveys information
+   */
+  protected boolean isInformative(V value) {
+    QualifierHierarchy qualHierarchy = analysis.getTypeFactory().getQualifierHierarchy();
+    for (AnnotationMirror anno : value.getAnnotations()) {
+      if (!qualHierarchy.isTop(anno)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns a value that is a supertype of {@code value} and that has no dependent type annotation
+   * that might name {@code variable} (see {@link DependentTypesHelper#mightName}), or null if this
+   * transfer function cannot compute one. For example, a type system whose annotation is a
+   * conjunction of facts, such as {@code @LessThan({"a", "b"})}, can drop each fact that names
+   * {@code variable}. This implementation returns null.
+   *
+   * <p>{@link #processCommonAssignment} uses the result both as the new value of the assigned
+   * variable and as the replacement for each value in the store that might name the variable.
+   *
+   * @param value an abstract value that has a dependent type annotation that might name {@code
+   *     variable}
+   * @param variable a local variable (including a formal parameter) or a field that is assigned
+   * @param path the location of the assignment, at which to parse the expressions in the
+   *     annotations, or null if it is not known
+   * @return a supertype of {@code value} that does not name {@code variable}, or null
+   */
+  protected @Nullable V valueNotNaming(V value, VariableElement variable, @Nullable TreePath path) {
+    return null;
   }
 
   @Override
@@ -1113,8 +2122,12 @@ public abstract class CFAbstractTransfer<
           "<unknown from visitObjectCreation>", n, constructorElt, p.getRegularStore());
     }
     S store = p.getRegularStore();
+    List<List<JavaExpression>> clearedSelectorAliases = unrefineSwitchSelectorAliases(n, store);
     // add new information based on postcondition
     processPostconditions(n, store, constructorElt, newClassTree);
+    if (!clearedSelectorAliases.isEmpty()) {
+      shareFreshRefinementsAmongAliases(clearedSelectorAliases, store);
+    }
     // TODO: This does not call `store.updateForMethodCall`, so a constructor's
     // `@SideEffectsOnly` annotation has no effect yet on type refinement at a `new` expression.
     return super.visitObjectCreation(n, p);
@@ -1138,12 +2151,117 @@ public abstract class CFAbstractTransfer<
 
     // Determine the abstract value for the method call.
     // look up the call's value from factory
-    V factoryValue = (invocationTree == null) ? null : getValueFromFactory(invocationTree, n);
+    V factoryValue;
+    if (invocationTree != null) {
+      factoryValue = getValueFromFactory(invocationTree, n);
+    } else if (n.isBoxing() && n.getIterableExpression() == null) {
+      // A boxing call without a tree, in a custom CFG.  Use the declared return type of the boxing
+      // method, which is what the type factory gives a call with a tree.  Then the call has a value
+      // even if neither the store nor the operand has one.
+      factoryValue =
+          analysis.createAbstractValue(
+              analysis.atypeFactory.getAnnotatedType(method).getReturnType());
+    } else {
+      factoryValue = null;
+    }
     // look up the call's value in the store (if possible)
     V storeValue = store.getValue(n);
     V resValue = moreSpecificValue(factoryValue, storeValue);
+    // For a boxing or unboxing conversion, do not store the adapted value that is computed below:
+    // a later conversion of the same value would read it from the store and adapt it again, and a
+    // later explicit call such as `x.intValue()` would get the adapted value.  Instead, store the
+    // unadapted value, so that a postcondition about the call, such as one about
+    // `Integer.valueOf(#1)`, can read it.  For the boxing or unboxing of an enhanced for loop's
+    // element, `factoryValue` is the element before the conversion, which is not the call's value,
+    // so keep just the store's value.
+    V unadaptedValue =
+        ((n.isUnboxing() || n.isBoxing()) && n.getIterableExpression() != null)
+            ? storeValue
+            : resValue;
+    if (n.isUnboxing()) {
+      // For an unboxing call such as `x.intValue()`, `factoryValue` (the type that the type
+      // factory computes for the call) comes from the declared return type of `intValue()`, which
+      // lacks the qualifiers of `x`.  So also use the qualifiers of `x`, the value being unboxed.
+      // Where the two are incomparable, the qualifier of `x` wins, because the declared return
+      // type, such as `@FenumUnqualified int`, says nothing about `x`.
+      V operandValue = in.getValueOfSubNode(n.getTarget().getReceiver());
+      // Adapt `factoryValue` too, so that its qualifiers cannot override the qualifiers that
+      // `getUnboxedAnnotations` gives the unboxed value.  For the unboxing of an enhanced for
+      // loop's element, as in `for (int x : anIntegerArray)`, `factoryValue` is the type of the
+      // element before unboxing, such as `@Interned Integer`.  Otherwise, `factoryValue` is the
+      // declared return type of the unboxing method, such as `@NotPromoted int`.  Adapt
+      // `storeValue` as well:  the unboxing call has the same key in the store as an explicit call
+      // such as `x.intValue()`, whose stored value has not been adapted for unboxing.  (A
+      // conversion does not store its adapted value; see `unadaptedValue` above.)
+      // In each hierarchy that `getUnboxedAnnotations` omits, the unboxed value has the qualifier
+      // of `fallback`.
+      V fallback = resValue;
+      if (n.getIterableExpression() != null) {
+        // For the unboxing of an enhanced for loop's element, `factoryValue` is the element before
+        // unboxing.  If its type is a type variable, such as `T` for `List<T>`, then it and
+        // `storeValue` might lack a qualifier in some hierarchy.  In each such hierarchy, use the
+        // declared return type of the unboxing method.
+        V declaredValue =
+            analysis.createAbstractValue(
+                analysis.atypeFactory.getAnnotatedType(method).getReturnType());
+        if (fallback == null) {
+          fallback = declaredValue;
+        } else if (declaredValue != null) {
+          V completedFallback =
+              createAbstractValue(fallback.getAnnotations(), n.getType(), declaredValue);
+          if (completedFallback != null) {
+            fallback = completedFallback;
+          }
+        }
+      }
+      resValue =
+          moreSpecificValue(
+              getUnboxedValue(n.getType(), factoryValue, fallback),
+              getUnboxedValue(n.getType(), storeValue, fallback));
+      // If the adapted `factoryValue` and `storeValue` exist, their qualifiers complete the adapted
+      // operand value.  Otherwise, as for a call without a tree in a custom CFG, `fallback` does.
+      resValue =
+          moreSpecificValue(
+              getUnboxedValue(n.getType(), operandValue, resValue != null ? resValue : fallback),
+              resValue);
+    } else if (n.isBoxing()) {
+      // For a boxing call such as `Integer.valueOf(x)`, `factoryValue` comes from the declared
+      // return type of `valueOf()`, which lacks the qualifiers of `x`.  So also use the qualifiers
+      // of `x`, the value being boxed.  Where the two are incomparable, the qualifier of `x` wins.
+      V operandValue = in.getValueOfSubNode(n.getArgument(0));
+      // In each hierarchy that `getBoxedAnnotations` omits, the boxed value has the qualifier of
+      // `fallback`.
+      // For the boxing of an enhanced for loop's element, as in `for (Integer x : anIntArray)`,
+      // `factoryValue` is the type of the element before boxing, such as `@Interned int`, so it is
+      // no fallback; use the store's value.
+      V fallback = (n.getIterableExpression() != null) ? storeValue : resValue;
+      if (fallback == null) {
+        // Neither the type factory nor the store supplies a fallback, as for an enhanced for loop.
+        // Use the declared return type of the boxing method.
+        fallback =
+            analysis.createAbstractValue(
+                analysis.atypeFactory.getAnnotatedType(method).getReturnType());
+      }
+      // Adapt `factoryValue` and `storeValue`, so that their qualifiers cannot override the
+      // qualifiers that `getBoxedAnnotations` gives the boxed value.  For the boxing of an enhanced
+      // for loop's element, `factoryValue` is the element before boxing.  Otherwise,
+      // `factoryValue` is the declared return type of the boxing method, and `storeValue` is the
+      // value of an explicit call such as `Integer.valueOf(x)`, which has the same key in the
+      // store.
+      resValue =
+          moreSpecificValue(
+              getBoxedValue(n.getType(), factoryValue, fallback),
+              getBoxedValue(n.getType(), storeValue, fallback));
+      // If the adapted `factoryValue` and `storeValue` exist, their qualifiers complete the adapted
+      // operand value.  Otherwise, `fallback` does.
+      resValue =
+          moreSpecificValue(
+              getBoxedValue(n.getType(), operandValue, resValue != null ? resValue : fallback),
+              resValue);
+    }
 
-    store.updateForMethodCall(n, resValue);
+    store.updateForMethodCall(n, unadaptedValue);
+    List<List<JavaExpression>> clearedSelectorAliases = unrefineSwitchSelectorAliases(n, store);
 
     // add new information based on postcondition
     processPostconditions(n, store, method, invocationTree);
@@ -1154,8 +2272,491 @@ public abstract class CFAbstractTransfer<
     // add new information based on conditional postcondition
     processConditionalPostconditions(n, method, invocationTree, thenStore, elseStore);
 
+    if (!clearedSelectorAliases.isEmpty()) {
+      shareFreshRefinementsAmongAliases(clearedSelectorAliases, thenStore);
+      shareFreshRefinementsAmongAliases(clearedSelectorAliases, elseStore);
+    }
+
     return new ConditionalTransferResult<>(
         finishValue(resValue, thenStore, elseStore), thenStore, elseStore);
+  }
+
+  /**
+   * If the method call {@code n} is in a case label or a guard of a switch, and it might change the
+   * value of one part of the switch selector expression, then removes the refinements of all the
+   * stable parts (see {@link #isStableSelectorPart}) and of the switch temporary variable from
+   * {@code store}. The parts of an assignment selector, such as {@code saved} and {@code xs} in
+   * {@code switch (saved = xs)}, and the switch temporary variable are aliases (see {@link
+   * #splitAssignments}). The store does not know that, so after a call to a method that is
+   * annotated as {@code @SideEffectsOnly("#1")}, such as {@code clearOnly(saved)}, it keeps the
+   * refinements of {@code xs} and of the switch temporary variable, which are stale. A later case's
+   * binding variable must not receive a stale refinement (see {@link #computeMatchedValue}).
+   * Conversely, after a call such as {@code ensureOnly(xs)}, whose postcondition refines {@code
+   * xs}, the switch temporary variable keeps its older, possibly weaker value, which must not
+   * weaken the fresh refinement that the binding variable receives.
+   *
+   * <p>The binding variable of a type pattern in the case whose label or guard contains {@code n},
+   * such as {@code first} in {@code case List<String> first when clearOnly(first)}, is another
+   * alias, so this method treats it like a part of the selector expression.
+   *
+   * <p>This method leaves the refinement of a part that is not stable, such as a field, unless the
+   * call might change it (in which case {@link CFAbstractStore#updateForMethodCall} already removed
+   * it). Code that ran earlier, such as a guard of an earlier case, might have reassigned such a
+   * part, so it might no longer alias the other parts, and its refinement might be fresh. The call
+   * is in a case label or a guard and might have side effects, so every later case regards such a
+   * part as not denoting the value that the switch tests (see {@link
+   * #selectorPartDenotesSwitchValue}), and its refinement cannot refine a binding variable.
+   *
+   * <p>Conversely, when the call might change a part that is not stable, this method unrefines the
+   * stable parts even if earlier code might have reassigned that part. The store does not record
+   * whether earlier code definitely reassigned it, so the part might still alias the stable parts.
+   *
+   * <p>This method does nothing unless side effects unrefine aliases (see {@link
+   * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}). It must be called after {@link
+   * CFAbstractStore#updateForMethodCall} and before the postconditions of {@code n} refine the
+   * store, so that a postcondition of {@code n} still refines a part. Afterward, {@link
+   * #shareFreshRefinementsAmongAliases} gives each part the refinements that the postconditions
+   * gave another part.
+   *
+   * <p>If the call is in a guard of a switch that is itself in a guard of another switch, and the
+   * two switches test the same object, as in {@code switch (xs) { case List<String> outer when
+   * switch (outer) { case List<String> inner when clearOnly(inner) -> ... }}}, then this method
+   * unrefines the parts of both switches. If the selector expression is a conditional expression,
+   * as in {@code switch (b ? xs : ys)}, then each branch might denote the tested value, and this
+   * method unrefines the switch temporary variable if the call might change a branch.
+   *
+   * @param n a method call
+   * @param store the store after {@code n}, or the store for an exceptional successor of {@code n};
+   *     this method side-effects it
+   * @return lists of aliases that this method unrefined, which are stable and include the binding
+   *     variables of type patterns: for each group of switches whose parts overlap, the list of
+   *     their parts
+   */
+  private List<List<JavaExpression>> unrefineSwitchSelectorAliases(
+      MethodInvocationNode n, S store) {
+    List<List<JavaExpression>> result = new ArrayList<>();
+    if (!analysis.atypeFactory.sideEffectsUnrefineAliases) {
+      return result;
+    }
+    MethodInvocationTree invocationTree = n.getTree();
+    if (invocationTree == null) {
+      return result;
+    }
+    ExecutableElement method = n.getTarget().getMethod();
+    if (analysis.atypeFactory.isSideEffectFree(method)) {
+      return result;
+    }
+    if (analysis.getSideEffectsOnlyExpressions(n) == null) {
+      // The call unrefines every local variable whose value it might change, so it leaves no stale
+      // refinement of a part.  A method that is annotated as @DoesNotUnrefineReceiver keeps the
+      // refinement of its receiver, but that refinement remains valid.
+      return result;
+    }
+    return unrefineSwitchSelectorAliases(
+        invocationTree, part -> store.isSideEffectedByMethodCall(n, part), store);
+  }
+
+  /**
+   * Like {@link #unrefineSwitchSelectorAliases(MethodInvocationNode, CFAbstractStore)}, but for an
+   * object creation. The analysis does not model the side effects of a constructor (see {@link
+   * #visitObjectCreation}), so a constructor that is not side-effect-free might change the value
+   * that any enclosing switch tests, such as by calling {@code clear()} on an argument that aliases
+   * it. Therefore, this method unrefines the stable parts and the switch temporary variable of
+   * every switch whose case label or guard contains {@code n}.
+   *
+   * @param n an object creation
+   * @param store the store after {@code n}, or the store for an exceptional successor of {@code n};
+   *     this method side-effects it
+   * @return lists of aliases that this method unrefined, which are stable and include the binding
+   *     variables of type patterns: for each group of switches whose parts overlap, the list of
+   *     their parts
+   */
+  private List<List<JavaExpression>> unrefineSwitchSelectorAliases(ObjectCreationNode n, S store) {
+    if (!analysis.atypeFactory.sideEffectsUnrefineAliases) {
+      return new ArrayList<>();
+    }
+    NewClassTree newClassTree = n.getTree();
+    // The initializers of an anonymous class might have side effects, even if the constructor of
+    // its superclass does not.
+    if (newClassTree.getClassBody() == null
+        && analysis.atypeFactory.isSideEffectFree(TreeUtils.elementFromUse(newClassTree))) {
+      return new ArrayList<>();
+    }
+    return unrefineSwitchSelectorAliases(newClassTree, part -> true, store);
+  }
+
+  /**
+   * Unrefines, in {@code store}, the stable parts of the selector expression and the switch
+   * temporary variable of each switch whose case label or guard contains {@code tree}, if {@code
+   * tree} might change one of the parts. See {@link
+   * #unrefineSwitchSelectorAliases(MethodInvocationNode, CFAbstractStore)}.
+   *
+   * <p>The parts of a nested switch might alias those of an enclosing switch. For example, in
+   * {@code case List<String> outer when (switch (outer) { case List<String> inner when
+   * clearOnly(inner) -> ... })}, the call changes {@code inner}, which aliases {@code outer}, which
+   * is the binding variable of the enclosing switch's case. So this method also unrefines the parts
+   * of each switch that shares a stable expression with a switch whose parts it unrefines, and of
+   * each switch that shares any expression with a nested switch whose parts it unrefines.
+   *
+   * @param tree a method call or an object creation
+   * @param mightChange returns true if evaluating {@code tree} might change the value of a part
+   * @param store the store after {@code tree}, or the store for an exceptional successor of {@code
+   *     tree}; this method side-effects it
+   * @return lists of aliases that this method unrefined, which are stable and include the binding
+   *     variables of type patterns: for each group of switches whose parts overlap, the list of
+   *     their parts
+   */
+  private List<List<JavaExpression>> unrefineSwitchSelectorAliases(
+      ExpressionTree tree, Predicate<JavaExpression> mightChange, S store) {
+    List<List<JavaExpression>> result = new ArrayList<>();
+    TreePath path = analysis.atypeFactory.getPath(tree);
+    if (path == null) {
+      return result;
+    }
+    // The alias groups of the switches in whose case labels or guards `tree` is, innermost first.
+    List<SelectorAliasGroup> groups = new ArrayList<>();
+    Tree child = tree;
+    for (TreePath parentPath = path.getParentPath();
+        parentPath != null;
+        child = parentPath.getLeaf(), parentPath = parentPath.getParentPath()) {
+      Tree parent = parentPath.getLeaf();
+      if (parent instanceof LambdaExpressionTree
+          || parent instanceof MethodTree
+          || parent instanceof ClassTree) {
+        // A call within a lambda or a class does not run where the enclosing code runs.
+        break;
+      }
+      if (!(parent instanceof CaseTree caseTree)) {
+        continue;
+      }
+      List<? extends StatementTree> statements = caseTree.getStatements();
+      @SuppressWarnings("interning:not.interned") // comparing trees by identity
+      boolean inBody =
+          child == caseTree.getBody() || (statements != null && statements.contains(child));
+      if (inBody) {
+        // The call is in the body of a case.  No case's labels or guard run after a case body.
+        continue;
+      }
+      TreePath switchPath = parentPath.getParentPath();
+      if (switchPath == null) {
+        break;
+      }
+      List<JavaExpression> parts = new ArrayList<>();
+      // The expressions that might, but need not, evaluate to the tested value, such as `xs` and
+      // `ys` in `switch (b ? xs : ys)`.  A call that might change one of them might change the
+      // tested value.  But they are not aliases of one another, so they are not parts:  this
+      // method does not unrefine them, and the refinements of one are not shared with the others.
+      List<JavaExpression> possibleAliases = new ArrayList<>();
+      ExpressionTree selector = TreeUtils.switchSelector(switchPath.getLeaf());
+      while (true) {
+        selector = TreeUtils.withoutParens(selector);
+        if (selector instanceof AssignmentTree assignment) {
+          parts.add(JavaExpression.fromTree(assignment.getVariable()));
+          selector = assignment.getExpression();
+        } else if (isReferenceCast(selector)) {
+          // A reference cast does not change the value, so its operand is another alias of it.
+          selector = ((TypeCastTree) selector).getExpression();
+        } else if (selector instanceof ConditionalExpressionTree conditional) {
+          parts.add(JavaExpression.fromTree(conditional));
+          collectPossibleSelectorAliases(conditional.getTrueExpression(), possibleAliases);
+          collectPossibleSelectorAliases(conditional.getFalseExpression(), possibleAliases);
+          break;
+        } else {
+          parts.add(JavaExpression.fromTree(selector));
+          break;
+        }
+      }
+      // The binding variable of a type pattern of this case, such as `first` in `case List<String>
+      // first when clearOnly(first)`, is another alias of the tested value.
+      for (JavaExpression bindingVar : getCaseBindingVariables(caseTree)) {
+        if (!parts.contains(bindingVar)) {
+          parts.add(bindingVar);
+        }
+      }
+      groups.add(new SelectorAliasGroup(caseTree, parts, possibleAliases));
+    }
+    if (groups.isEmpty()) {
+      return result;
+    }
+
+    // Determine which groups the call might affect:  a group that contains an expression that the
+    // call might change, and, transitively, a group that shares a stable expression with an
+    // affected group.  For example, in `switch (xs) { case List<String> outer when switch (outer) {
+    // case List<String> inner when clearOnly(inner) -> ...`, the call changes `inner`, which is the
+    // same object as `outer` and thus as `xs`.  An unstable expression of an affected switch, such
+    // as a non-final field, might also alias an expression of an enclosing switch.  The store
+    // cannot tell whether it still does, so conservatively regard the enclosing switch as affected
+    // if it shares any expression with an affected switch that it encloses.
+    boolean[] affected = new boolean[groups.size()];
+    for (int i = 0; i < groups.size(); i++) {
+      affected[i] = groups.get(i).allExpressions().anyMatch(mightChange);
+    }
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (int i = 0; i < groups.size(); i++) {
+        if (affected[i]) {
+          continue;
+        }
+        for (int j = 0; j < groups.size(); j++) {
+          // The groups are innermost first, so group j is nested in group i if j < i.
+          if (affected[j] && groups.get(i).sharesExpressionWith(groups.get(j), j > i)) {
+            affected[i] = true;
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+
+    for (int i = 0; i < groups.size(); i++) {
+      if (!affected[i]) {
+        continue;
+      }
+      SelectorAliasGroup group = groups.get(i);
+      List<JavaExpression> stableParts = new ArrayList<>(group.parts().size());
+      for (JavaExpression part : group.parts()) {
+        if (isStableSelectorPart(part)) {
+          store.clearValue(part);
+          stableParts.add(part);
+        }
+      }
+      // Merge the stable parts with those of each overlapping affected group, so that
+      // shareFreshRefinementsAmongAliases shares refinements among all the aliases.  Each stable
+      // part of either group denotes the same object.
+      for (Iterator<List<JavaExpression>> itor = result.iterator(); itor.hasNext(); ) {
+        List<JavaExpression> other = itor.next();
+        if (!Collections.disjoint(other, stableParts)) {
+          for (JavaExpression part : other) {
+            if (!stableParts.contains(part)) {
+              stableParts.add(part);
+            }
+          }
+          itor.remove();
+        }
+      }
+      result.add(stableParts);
+      // The switch temporary variable is another alias of the tested value, so its refinement
+      // might be stale as well.  Clearing it also lets computeMatchedValue use the fresh
+      // refinements that the postconditions of `tree` give the parts, instead of combining them
+      // with an older value of the temporary variable.  If the selector expression is a conditional
+      // expression, then clearing the temporary variable makes the value that a later case
+      // matches unknown.
+      for (JavaExpression switchTemp : getSwitchTemporaryVariables(group.caseTree())) {
+        store.clearValue(switchTemp);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if {@code tree} is a cast from a reference type to a reference type. Such a cast
+   * does not change the value, so its operand is an alias of it.
+   *
+   * @param tree an expression
+   * @return true if {@code tree} is a reference cast
+   */
+  private static boolean isReferenceCast(ExpressionTree tree) {
+    return tree instanceof TypeCastTree cast
+        && !TreeUtils.typeOf(cast).getKind().isPrimitive()
+        && !TreeUtils.typeOf(cast.getExpression()).getKind().isPrimitive();
+  }
+
+  /**
+   * Adds to {@code result} each expression that {@code tree} might evaluate to, as an alias: {@code
+   * tree} itself, the targets of assignments, the operands of reference casts, and the branches of
+   * conditional expressions. For example, for {@code b ? (s = xs) : ys}, these are the conditional
+   * expression, {@code s}, {@code xs}, and {@code ys}.
+   *
+   * @param tree an expression
+   * @param result the list to which to add the expressions; side-effected by this method
+   */
+  private static void collectPossibleSelectorAliases(
+      ExpressionTree tree, List<JavaExpression> result) {
+    ExpressionTree expr = TreeUtils.withoutParens(tree);
+    if (expr instanceof AssignmentTree assignment) {
+      result.add(JavaExpression.fromTree(assignment.getVariable()));
+      collectPossibleSelectorAliases(assignment.getExpression(), result);
+    } else if (isReferenceCast(expr)) {
+      collectPossibleSelectorAliases(((TypeCastTree) expr).getExpression(), result);
+    } else if (expr instanceof ConditionalExpressionTree conditional) {
+      result.add(JavaExpression.fromTree(conditional));
+      collectPossibleSelectorAliases(conditional.getTrueExpression(), result);
+      collectPossibleSelectorAliases(conditional.getFalseExpression(), result);
+    } else {
+      result.add(JavaExpression.fromTree(expr));
+    }
+  }
+
+  /**
+   * If {@code node} is a method call or an object creation in a case label or a guard of a switch,
+   * removes from {@code store}, the store for an exceptional successor of {@code node}, the
+   * refinements of the switch selector aliases that the call might have made stale before it threw
+   * the exception. See {@link #unrefineSwitchSelectorAliases(MethodInvocationNode,
+   * CFAbstractStore)} and {@link #unrefineSwitchSelectorAliases(ObjectCreationNode,
+   * CFAbstractStore)}. The store for the normal successor already lacks them.
+   *
+   * @param node a node
+   * @param store the store for an exceptional successor of {@code node}; side-effected by this
+   *     method
+   */
+  /*package-private*/ void unrefineSwitchSelectorAliasesForException(Node node, S store) {
+    if (node instanceof MethodInvocationNode invocation) {
+      unrefineSwitchSelectorAliases(invocation, store);
+    } else if (node instanceof ObjectCreationNode creation) {
+      unrefineSwitchSelectorAliases(creation, store);
+    }
+  }
+
+  /**
+   * The expressions that might denote the value that a switch tests, for a case of the switch.
+   *
+   * @param caseTree the case of the switch
+   * @param parts the expressions that denote the value that the switch tests: the parts of the
+   *     selector expression and the binding variables of the type patterns of {@code caseTree}
+   * @param possibleAliases the expressions that might denote the value that the switch tests, such
+   *     as {@code xs} and {@code ys} in {@code switch (b ? xs : ys)}
+   */
+  private record SelectorAliasGroup(
+      CaseTree caseTree, List<JavaExpression> parts, List<JavaExpression> possibleAliases) {
+
+    /**
+     * Returns the expressions that might denote the value that the switch tests.
+     *
+     * @return {@code parts} and {@code possibleAliases}
+     */
+    Stream<JavaExpression> allExpressions() {
+      return Stream.concat(parts.stream(), possibleAliases.stream());
+    }
+
+    /**
+     * Returns true if this group and {@code other} share an expression, so the values that the two
+     * switches test might be the same object. If {@code onlyStable} is true, only an expression
+     * that is stable (see {@link CFAbstractTransfer#isStableSelectorPart}) counts.
+     *
+     * @param other another group
+     * @param onlyStable if true, consider only stable expressions
+     * @return true if this group and {@code other} share an expression (a stable one, if {@code
+     *     onlyStable} is true)
+     */
+    boolean sharesExpressionWith(SelectorAliasGroup other, boolean onlyStable) {
+      return allExpressions()
+          .anyMatch(expr ->
+              (!onlyStable || isStableSelectorPart(expr))
+                  && other.allExpressions().anyMatch(expr::equals));
+    }
+  }
+
+  /**
+   * Returns the switch temporary variables, to which the CFG assigns the selector expression of the
+   * switch that contains {@code caseTree}. There is more than one if the CFG contains more than one
+   * copy of the switch, as it does for a switch in a {@code finally} block. Each copy has its own
+   * switch temporary variable.
+   *
+   * @param caseTree a case of a switch
+   * @return the switch temporary variables, one for each copy of {@code caseTree} in the CFG; empty
+   *     if the CFG has no case node for {@code caseTree}
+   */
+  private List<JavaExpression> getSwitchTemporaryVariables(CaseTree caseTree) {
+    Set<Node> nodes = analysis.getNodesForTree(caseTree);
+    if (nodes == null) {
+      return Collections.emptyList();
+    }
+    List<JavaExpression> result = new ArrayList<>(nodes.size());
+    for (Node node : nodes) {
+      if (node instanceof CaseNode caseNode) {
+        result.add(JavaExpression.fromNode(caseNode.getSwitchOperand().getTarget()));
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns the binding variables of the type patterns of {@code caseTree}, such as {@code s} in
+   * {@code case String s}. Each one is an alias of the value that the switch tests. A variable that
+   * a record pattern binds, such as {@code c} in {@code case R(var c)}, is not included.
+   *
+   * @param caseTree a case of a switch
+   * @return the binding variables of the type patterns of {@code caseTree}, without duplicates
+   */
+  private List<JavaExpression> getCaseBindingVariables(CaseTree caseTree) {
+    Set<Node> nodes = analysis.getNodesForTree(caseTree);
+    if (nodes == null) {
+      return Collections.emptyList();
+    }
+    List<JavaExpression> result = new ArrayList<>(1);
+    for (Node node : nodes) {
+      if (node instanceof CaseNode caseNode) {
+        for (Node caseOperand : caseNode.getCaseOperands()) {
+          if (isCaseLabelBindingVariable(caseOperand)) {
+            JavaExpression bindingVar = JavaExpression.fromNode(caseOperand);
+            if (!result.contains(bindingVar)) {
+              result.add(bindingVar);
+            }
+          }
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if {@code part}, a part of a switch selector expression (see {@link
+   * #splitAssignments}), still aliases the other stable parts after code in a case label or a
+   * guard, and the store can hold a refinement of it. A local variable is stable, but a field or a
+   * method call is not: code might reassign a field, and a method call might read mutable state
+   * that code changed. This is consistent with {@link #selectorPartDenotesSwitchValue}.
+   *
+   * @param part a part of a switch selector expression
+   * @return true if {@code part} is stable
+   */
+  private static boolean isStableSelectorPart(JavaExpression part) {
+    return !part.isAssignableByOtherCode()
+        && !part.containsOfClass(MethodCall.class)
+        && CFAbstractStore.canInsertJavaExpression(part);
+  }
+
+  /**
+   * Gives each part of a switch selector expression the refinements that a method call's
+   * postconditions gave another part, after {@link #unrefineSwitchSelectorAliases} unrefined all
+   * the stable parts. That method cleared every such part, so its value in {@code store} comes from
+   * a postcondition of the call and describes the current state of the value that the parts alias.
+   * For example, in {@code switch (saved = xs)}, a guard {@code ensureOnly(xs)}, where {@code
+   * ensureOnly} is annotated as {@code @SideEffectsOnly("#1")} and {@code @EnsuresNonEmpty("#1")},
+   * refines {@code xs}, so this method refines {@code saved} as well. Otherwise, {@link
+   * #computeMatchedValue} would combine the refinement of {@code xs} with the unrefined value of
+   * {@code saved} by least upper bound and lose it. This method inserts the annotations of each
+   * part's value, not the value itself, because the parts might have different types.
+   *
+   * <p>This method uses and refines only stable parts (see {@link #isStableSelectorPart}), such as
+   * local variables, because only they still alias one another after the call.
+   *
+   * @param clearedParts lists of aliases, which {@link #unrefineSwitchSelectorAliases} unrefined:
+   *     for each group of switches whose parts overlap, the stable parts of their selector
+   *     expressions and their binding variables; the lists are disjoint
+   * @param store the store after the call and its postconditions, which this method side-effects
+   */
+  private void shareFreshRefinementsAmongAliases(List<List<JavaExpression>> clearedParts, S store) {
+    for (List<JavaExpression> stableParts : clearedParts) {
+      if (stableParts.size() < 2) {
+        continue;
+      }
+      List<AnnotationMirrorSet> freshAnnos = new ArrayList<>(stableParts.size());
+      for (JavaExpression part : stableParts) {
+        V partValue = store.getValue(part);
+        freshAnnos.add(
+            partValue == null ? AnnotationMirrorSet.emptySet() : partValue.getAnnotations());
+      }
+      for (int i = 0; i < stableParts.size(); i++) {
+        for (int j = 0; j < stableParts.size(); j++) {
+          if (i != j) {
+            for (AnnotationMirror anno : freshAnnos.get(j)) {
+              store.insertValue(stableParts.get(i), anno);
+            }
+          }
+        }
+      }
+    }
   }
 
   @Override
@@ -1209,7 +2810,10 @@ public abstract class CFAbstractTransfer<
         analysis.atypeFactory.getAnnotatedType(node.getTree().getExpression());
     // The annotations to which the binding variable is refined.
     AnnotationMirrorSet bindingVarAnnos =
-        bindingVar == null ? AnnotationMirrorSet.emptySet() : expType.getAnnotations();
+        bindingVar == null
+            ? AnnotationMirrorSet.emptySet()
+            : analysis.atypeFactory.getBindingVariableRefinement(
+                (VariableTree) bindingVar.getTree(), expType);
     // The annotations to which the expression is refined.
     AnnotationMirrorSet expAnnos =
         analysis.atypeFactory.getInstanceOfRefinement(node.getTree(), expType);
@@ -1379,6 +2983,28 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Returns true if a postcondition about {@code expr} should not be added to the store after
+   * {@code invocationTree}, because {@code expr} might denote a different object after the
+   * invocation than the one that the postcondition describes. For example, in {@code r.b(r = s)}, a
+   * postcondition about {@code this} describes the original value of {@code r}, but afterward
+   * {@code r} denotes the value of {@code s}.
+   *
+   * <p>This implementation returns false. Subclasses can override it.
+   *
+   * @param expr a postcondition's expression, viewpoint-adapted to the call site
+   * @param expressionString the postcondition's expression, as written at the declaration of the
+   *     invoked method or constructor; it says which parts of {@code expr} come from the receiver
+   *     ({@code this}) and from the arguments ({@code #1}, {@code #2}, etc.)
+   * @param invocationTree the tree for the method call or for the object creation, or null if the
+   *     invocation has no tree
+   * @return true if the postcondition about {@code expr} should not be added to the store
+   */
+  protected boolean postconditionExpressionMightHaveBeenReassigned(
+      JavaExpression expr, String expressionString, @Nullable ExpressionTree invocationTree) {
+    return false;
+  }
+
+  /**
    * Adds information from the postconditions and conditional postconditions of a method to the
    * stores after an invocation.
    *
@@ -1420,6 +3046,12 @@ public abstract class CFAbstractTransfer<
       String expressionString = p.expressionString;
       try {
         JavaExpression je = stringToJavaExpr.toJavaExpression(expressionString);
+
+        if (je == null
+            || postconditionExpressionMightHaveBeenReassigned(
+                je, expressionString, invocationTree)) {
+          continue;
+        }
 
         // "insertOrRefine" is called so that the postcondition information is added to any
         // existing information rather than replacing it.  If the called method is not
@@ -1476,9 +3108,9 @@ public abstract class CFAbstractTransfer<
       elseStoreIn = applyRecordAccessorSideEffects(elseStoreIn);
       // The accessors might have changed the selector expression, so the store's value for (each
       // part of) the selector expression might be stale.
-      store = clearStaleSelectorValues(store, n, true);
-      thenStoreIn = clearStaleSelectorValues(thenStoreIn, n, true);
-      elseStoreIn = clearStaleSelectorValues(elseStoreIn, n, true);
+      store = clearStaleSelectorValues(store, n, true, true);
+      thenStoreIn = clearStaleSelectorValues(thenStoreIn, n, true, true);
+      elseStoreIn = clearStaleSelectorValues(elseStoreIn, n, true, true);
     }
     if (n.labelsMightHaveSideEffects()
         && n.getBlock() instanceof ExceptionBlock block
@@ -1500,6 +3132,8 @@ public abstract class CFAbstractTransfer<
     V switchValue = store.getValue(JavaExpression.fromNode(assign.getTarget()));
     // The value that this case matches, which refines the binding variable of a type pattern.
     V matchedValue = computeMatchedValue(n, store, getTestedReferenceValue(assign, switchValue));
+    List<Node> selectorPartsToRefine =
+        getSelectorPartsToRefine(n, assign.getExpression(), refineSelectorExpression);
     for (Node caseOperand : n.getCaseOperands()) {
       S matchStore = thenStoreIn.copy();
       V caseValue = in.getValueOfSubNode(caseOperand);
@@ -1527,12 +3161,10 @@ public abstract class CFAbstractTransfer<
       // Refine each part of the selector expression that still denotes the value that the switch
       // tests.  For example, in `switch (field = saved)`, a guard might assign `field` but cannot
       // assign the local variable `saved`.
-      for (Node selectorPart : splitAssignments(assign.getExpression())) {
-        if (refineSelectorExpression || selectorPartDenotesSwitchValue(n, selectorPart)) {
-          result =
-              strengthenAnnotationOfEqualTo(
-                  result, caseOperand, selectorPart, caseValue, switchValue, false);
-        }
+      for (Node selectorPartToRefine : selectorPartsToRefine) {
+        result =
+            strengthenAnnotationOfEqualTo(
+                result, caseOperand, selectorPartToRefine, caseValue, switchValue, false);
       }
       // Update value of switch temporary variable
       result =
@@ -1563,8 +3195,9 @@ public abstract class CFAbstractTransfer<
       registerGuardSideEffectNodes(n, guardSideEffectNodes);
     } else if (n.guardMightHaveSideEffects()) {
       // The side effects of the guard occur at no known node, so clear the values from the store
-      // that flows into the guard.
-      S guardStore = clearStaleSelectorValues(lubResult.getThenStore(), n, false);
+      // that flows into the guard.  The store does not apply those side effects, so also clear
+      // each part, and each binding variable of this case, that they might change.
+      S guardStore = clearStaleSelectorValues(lubResult.getThenStore(), n, true, false);
       lubResult =
           new ConditionalTransferResult<>(
               lubResult.getResultValue(),
@@ -1607,10 +3240,13 @@ public abstract class CFAbstractTransfer<
    *   <li>A record accessor that a record pattern of {@code n}, or of a guard of {@code n}, invokes
    *       might change the selector expression. The CFG does not represent the accessor calls, so
    *       their effect on the selector expression is applied here. The caller passes true for
-   *       {@code clearModifiable}. A field access is not cleared: for it, {@code
-   *       updateForUnknownSideEffect} keeps only facts that an assignment cannot falsify, such as a
-   *       fact about an unassignable field or a monotonic qualifier like {@code @MonotonicNonNull},
-   *       so those facts remain valid.
+   *       {@code clearModifiable}, as it does for other code whose side effects might not occur at
+   *       a node that unrefines the selector expression, such as a string conversion, a
+   *       constructor, or a guard whose side effects occur at no known node. If the store applies
+   *       the side effects, as it does for a record accessor, then a field access is not cleared:
+   *       for it, {@code updateForUnknownSideEffect} keeps only facts that an assignment cannot
+   *       falsify, such as a fact about an unassignable field or a monotonic qualifier like
+   *       {@code @MonotonicNonNull}, so those facts remain valid.
    *   <li>The store does not unrefine a method call whose receiver and arguments are unmodifiable
    *       at a side effect, such as one in a guard, even though the method might read mutable state
    *       that the side effect changes.
@@ -1625,12 +3261,20 @@ public abstract class CFAbstractTransfer<
    *
    * @param store a store; not modified
    * @param n a case node
+   *     <p>If {@code clearModifiable} is true, this method also clears the value of each binding
+   *     variable of a type pattern that is a label of {@code n}, if code with side effects might
+   *     change it, because the binding variable is an alias of the value that the switch tests.
    * @param clearModifiable if true, also clear the value of each part that code with side effects
    *     might change, not only of each part that contains a method call
+   * @param storeAppliesSideEffects true if {@link CFAbstractStore#updateForUnknownSideEffect}
+   *     removes from the store the facts that the side effects might falsify, either before this
+   *     call or when the analysis reaches the node where the side effects occur; ignored if {@code
+   *     clearModifiable} is false
    * @return a copy of {@code store}, without the values of the parts of the selector expression
    *     that might be stale
    */
-  private S clearStaleSelectorValues(S store, CaseNode n, boolean clearModifiable) {
+  private S clearStaleSelectorValues(
+      S store, CaseNode n, boolean clearModifiable, boolean storeAppliesSideEffects) {
     S result = store.copy();
     // Clears the value of each visited subexpression that contains a method call.  Whether a
     // subexpression contains a method call is computed once, in postorder, from its children,
@@ -1657,13 +3301,35 @@ public abstract class CFAbstractTransfer<
             return null;
           }
         };
-    for (Node part : splitAssignments(n.getSwitchOperand().getExpression())) {
+    // A cast, as in `switch ((Outer) read())`, is represented as Unknown, which would hide the
+    // method call in its operand.  So also clear the value of the operand of each cast.  Clearing
+    // more values is sound, so this does not distinguish reference casts from primitive ones.
+    Deque<Node> parts = new ArrayDeque<>(splitAssignments(n.getSwitchOperand().getExpression()));
+    while (!parts.isEmpty()) {
+      Node part = parts.removeFirst();
       JavaExpression partExpr = JavaExpression.fromNode(part);
       methodCallClearer.scan(partExpr, null);
       if (clearModifiable
-          && !(partExpr instanceof FieldAccess)
+          && !(storeAppliesSideEffects && partExpr instanceof FieldAccess)
           && mightBeChangedByOtherCode(partExpr)) {
         result.clearValue(partExpr);
+      }
+      if (part instanceof TypeCastNode cast) {
+        parts.addAll(splitAssignments(cast.getOperand()));
+      }
+    }
+    if (clearModifiable) {
+      // The binding variable of a type pattern of `n`, such as `first` in `case List<String> first
+      // when r instanceof R(var items)`, is an alias of the tested value, and the accessor
+      // `items()` might mutate that value.  Before the labels of `n` are tested, the binding
+      // variable has no value, so clearing it does no harm.
+      for (Node caseOperand : n.getCaseOperands()) {
+        if (isCaseLabelBindingVariable(caseOperand)) {
+          JavaExpression bindingExpr = JavaExpression.fromNode(caseOperand);
+          if (mightBeChangedByOtherCode(bindingExpr)) {
+            result.clearValue(bindingExpr);
+          }
+        }
       }
     }
     return result;
@@ -1698,13 +3364,14 @@ public abstract class CFAbstractTransfer<
    * {@code node} might make stale, if {@code node} is a node of a guard that might have a side
    * effect. The store does not unrefine a method call whose receiver and arguments are unmodifiable
    * at a side effect, even though the method might read mutable state that the side effect changes;
-   * see {@link #clearStaleSelectorValues}. If {@code node} is a record pattern, whose accessor
-   * calls the CFG does not represent, then this method also clears the value of each part that the
-   * accessors might change, such as a field. The analysis calls this method before it calls the
-   * transfer function for {@code node}, so that the values are cleared exactly where the side
-   * effect occurs: a fact that holds before {@code node} is available to the earlier nodes of the
-   * guard, and a fact that {@code node} or a later node establishes, such as a postcondition of a
-   * method that the guard calls, is kept.
+   * see {@link #clearStaleSelectorValues}. If {@code node} is a record pattern or a string
+   * conversion, whose calls the CFG does not represent, or an object creation, whose side effects
+   * the store does not apply, then this method also clears the value of each part that those calls
+   * might change, such as a field. The analysis calls this method before it calls the transfer
+   * function for {@code node}, so that the values are cleared exactly where the side effect occurs:
+   * a fact that holds before {@code node} is available to the earlier nodes of the guard, and a
+   * fact that {@code node} or a later node establishes, such as a postcondition of a method that
+   * the guard calls, is kept.
    *
    * @param node a node that the analysis is about to analyze
    * @param input the input to the transfer function for {@code node}; not modified
@@ -1722,23 +3389,107 @@ public abstract class CFAbstractTransfer<
     }
     // A record pattern in the guard, as in `r instanceof R(var c)`, invokes record accessors that
     // the CFG does not represent, so the store does not unrefine the selector expression at them.
-    // Such an accessor might change a selector part that is not a method call, such as a field.
-    boolean clearModifiable = node instanceof DeconstructorPatternNode;
+    // Likewise, string conversion calls toString(), which the CFG does not represent, and the store
+    // does not apply the side effects of a constructor.  Such code might change a selector part
+    // that is not a method call, such as a field.  Of these side effects, the store reflects only
+    // those of record accessors, which visitInstanceOf and visitCase apply.
+    boolean storeAppliesSideEffects = node instanceof DeconstructorPatternNode;
+    boolean clearModifiable =
+        storeAppliesSideEffects
+            || node instanceof StringConversionNode
+            || node instanceof ObjectCreationNode;
     if (input.containsTwoStores()) {
       S thenStore = input.getThenStore();
       S elseStore = input.getElseStore();
       for (CaseNode n : cases) {
-        thenStore = clearStaleSelectorValues(thenStore, n, clearModifiable);
-        elseStore = clearStaleSelectorValues(elseStore, n, clearModifiable);
+        thenStore =
+            clearStaleSelectorValues(thenStore, n, clearModifiable, storeAppliesSideEffects);
+        elseStore =
+            clearStaleSelectorValues(elseStore, n, clearModifiable, storeAppliesSideEffects);
       }
       return new TransferInput<>(node, analysis, thenStore, elseStore);
     } else {
       S store = input.getRegularStore();
       for (CaseNode n : cases) {
-        store = clearStaleSelectorValues(store, n, clearModifiable);
+        store = clearStaleSelectorValues(store, n, clearModifiable, storeAppliesSideEffects);
       }
       return new TransferInput<>(node, analysis, store);
     }
+  }
+
+  /**
+   * Returns the nodes that {@link #visitCase} passes to {@link #strengthenAnnotationOfEqualTo} to
+   * refine the parts of the switch selector expression (see {@link #splitAssignments}) that still
+   * denote the value that the switch tests.
+   *
+   * <p>Each returned node is readable: none is the target of an assignment, because {@link
+   * #strengthenAnnotationOfEqualTo} and its overrides may look up the value of the node, which
+   * fails for an assignment target. For example, for {@code switch (x = (y = z))}, if every part
+   * denotes the tested value, the result is the whole selector expression, whose value is the value
+   * of all its parts and which {@link #strengthenAnnotationOfEqualTo} splits into {@code x}, {@code
+   * y}, and {@code z}. If a guard might reassign {@code z} but not the local variables {@code x}
+   * and {@code y}, then the whole selector expression and {@code y = z} would also refine {@code
+   * z}, so the result contains, for each of {@code x} and {@code y}, a new node that reads it.
+   *
+   * @param n a case node
+   * @param selector the switch selector expression of {@code n}
+   * @param refineSelectorExpression true if the whole selector expression denotes the tested value
+   * @return readable nodes whose parts are the parts of {@code selector} to refine
+   */
+  private List<Node> getSelectorPartsToRefine(
+      CaseNode n, Node selector, boolean refineSelectorExpression) {
+    // The assignments in the selector expression, outermost first, and the final right-hand side.
+    List<AssignmentNode> assignments = new ArrayList<>();
+    Node rhs = selector;
+    while (rhs instanceof AssignmentNode assignment) {
+      assignments.add(assignment);
+      rhs = assignment.getExpression();
+    }
+    boolean refineRhs = refineSelectorExpression || selectorPartDenotesSwitchValue(n, rhs);
+    // The assignments at index `firstWhole` and later denote the tested value, together with all
+    // their parts.
+    int firstWhole = assignments.size();
+    while (refineRhs
+        && firstWhole > 0
+        && (refineSelectorExpression
+            || selectorPartDenotesSwitchValue(n, assignments.get(firstWhole - 1).getTarget()))) {
+      firstWhole--;
+    }
+    List<Node> result = new ArrayList<>(firstWhole + 1);
+    for (int i = 0; i < firstWhole; i++) {
+      Node target = assignments.get(i).getTarget();
+      if (selectorPartDenotesSwitchValue(n, target)) {
+        Node readable = readableCopyOfTarget(target);
+        if (readable != null) {
+          result.add(readable);
+        }
+      }
+    }
+    if (refineRhs) {
+      result.add(firstWhole < assignments.size() ? assignments.get(firstWhole) : rhs);
+    }
+    return result;
+  }
+
+  /**
+   * Returns a new node that reads the variable that {@code target} assigns, or null if this method
+   * does not support the kind of {@code target}. The new node is not an lvalue, and the analysis
+   * has no value for it.
+   *
+   * @param target the target of an assignment
+   * @return a new node that reads the variable that {@code target} assigns, or null
+   */
+  private @Nullable Node readableCopyOfTarget(Node target) {
+    Node result;
+    if (target instanceof LocalVariableNode local) {
+      result = new LocalVariableNode(local.getTree(), local.getReceiver());
+    } else if (target instanceof FieldAccessNode field) {
+      result = new FieldAccessNode(field.getTree(), field.getReceiver());
+    } else {
+      return null;
+    }
+    result.setInSource(target.getInSource());
+    return result;
   }
 
   /**
@@ -1837,31 +3588,49 @@ public abstract class CFAbstractTransfer<
    * switch temporary variable, which is an alias of it. For example, after {@code clear(xs)} in
    * {@code case List<?> l when clear(xs)}, where {@code clear} is annotated as
    * {@code @SideEffectsOnly("#1")}, the store keeps the refinement of the temporary variable but
-   * not of {@code xs}. If the selector expression still evaluates to the object that the switch
-   * tests, this method returns the current value of the selector expression, which the store
-   * updated for the side effect, so that a stale refinement of the temporary variable does not
-   * refine the binding variable or restore the refinement of the selector expression. Otherwise, it
-   * returns null.
+   * not of {@code xs}. If the call is in a case label or a guard, then {@link
+   * #unrefineSwitchSelectorAliases} also unrefines the temporary variable. In either case, if the
+   * selector expression still evaluates to the object that the switch tests, this method returns
+   * the current value of the selector expression, which the store updated for the side effect, so
+   * that a stale refinement of the temporary variable does not refine the binding variable or
+   * restore the refinement of the selector expression. Otherwise, see below.
    *
    * <p>The current value of the selector expression also reflects a postcondition of the side
    * effect, which the value of the temporary variable might not. For example, a call to a method
    * that is annotated {@code @EnsuresNonEmpty("#1")} refines the selector expression, whether the
    * call unrefines the temporary variable or, if the method is annotated
-   * {@code @SideEffectsOnly("#1")}, keeps the temporary variable's earlier value.
+   * {@code @SideEffectsOnly("#1")} and the call is not in a case label or a guard (see {@link
+   * #unrefineSwitchSelectorAliases}), keeps the temporary variable's earlier value.
    *
    * <p>If the selector expression is an assignment, such as {@code switch (field = saved)}, then
    * this method uses the current values of its parts that still evaluate to the object that the
    * switch tests, such as the local variable {@code saved}, even though a guard might have
    * reassigned {@code field}. If a side effect invalidated the refinement of one part but not of
    * the switch temporary variable, then the refinements of the other parts might be stale too, and
-   * this method uses the least upper bound of the parts' values.
+   * this method uses the least upper bound of the parts' values; otherwise, it uses the most
+   * specific of their values, which reflects a guard's postcondition. A method call that changes
+   * one part unrefines all the parts (see {@link #unrefineSwitchSelectorAliases}), so it does not
+   * leave a stale refinement on another part, and the call's postconditions refine all the parts
+   * that it cannot reassign (see {@link #shareFreshRefinementsAmongAliases}). Thus, a stale
+   * refinement of one part does not restore a refinement that a side effect invalidated on another
+   * part, and the least upper bound keeps the fresh refinements.
    *
    * <p>The result is null if code that the CFG does not represent might have had a side effect,
    * because the store reflects the effect on neither the switch temporary variable nor the selector
    * expression. For example, in {@code case List<?> l when r instanceof R(var items)}, the accessor
-   * {@code items()} might empty the list that the switch tests. The result is also null if no part
-   * of the selector expression has a current value to reconcile with, as for a binary operation or
-   * a field that a guard might have reassigned.
+   * {@code items()} might empty the list that the switch tests.
+   *
+   * <p>If the selector expression might no longer denote the value that the switch tests, such as a
+   * field that a guard might have reassigned, then its current value cannot be used to reconcile.
+   * The same holds if the selector expression has no current value to reconcile with, such as a
+   * binary operation or a method call. In that case, unless a part of an assignment can be used,
+   * this method returns {@code switchValue} if the store still holds a value for the switch
+   * temporary variable, because a side effect that might change the qualifiers of the saved value
+   * unrefines the temporary variable. For example, in {@code switch (fresh())}, a guard {@code
+   * clearOnly(other)} cannot change the value that {@code fresh()} returned. Otherwise, if side
+   * effects can unrefine aliases (see {@link
+   * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), the refinement of the switch
+   * temporary variable might be stale, and this method returns null.
    *
    * @param n a case node
    * @param store the store before {@code n}
@@ -1887,13 +3656,21 @@ public abstract class CFAbstractTransfer<
     //
     // But if a side effect invalidated one part and not another, as `clearOnly(saved)` does for
     // `switch (saved = xs)` when `clearOnly` is annotated as `@SideEffectsOnly("#1")`, then the
-    // refinement of the other part, `xs`, is stale, though it is a distinct expression.  Such a
-    // side effect leaves the switch temporary variable in the store, and the invalidated part's
+    // refinement of the other part, `xs`, is stale, though it is a distinct expression.  If such a
+    // side effect leaves the switch temporary variable in the store, then the invalidated part's
     // value is less specific than the temporary variable's.  (At the switch, every part is at least
     // as specific as the temporary variable.)  In that case, use the least upper bound of the
     // parts' values.  A side effect that removes the temporary variable from the store, such as a
     // call to an impure method, also removes the value of every part, so a part that is refined
-    // afterward, such as by a postcondition, is not stale.
+    // afterward, such as by a postcondition, is not stale.  When side effects unrefine aliases, a
+    // call that might change a part also unrefines the temporary variable (see
+    // unrefineSwitchSelectorAliases), so the temporary variable's older value does not cause the
+    // least upper bound to weaken the refinements that the call's postconditions give the parts.
+    // A later method call that changes one part, as in a guard `ensureNonEmpty(xs) ||
+    // clearOnly(saved)`, unrefines all the parts and the temporary variable (see
+    // unrefineSwitchSelectorAliases), so it does not leave a stale refinement on another part, and
+    // its postconditions refine all the parts that it cannot reassign (see
+    // shareFreshRefinementsAmongAliases), so the parts' values are fresh.
     V selectorValue = null;
     V lubOfParts = null;
     boolean somePartInvalidated = false;
@@ -1921,9 +3698,19 @@ public abstract class CFAbstractTransfer<
     }
     if (selectorValue == null) {
       // There is no current value of the selector expression to reconcile with, as for a binary
-      // operation or a field that a guard might have reassigned.  A side effect cannot change the
-      // qualifiers of a value unless side effects unrefine aliases.
-      return analysis.atypeFactory.sideEffectsUnrefineAliases ? null : switchValue;
+      // operation, a method call, or a field that a guard might have reassigned.  A side effect
+      // cannot change the qualifiers of a value unless side effects unrefine aliases.  Even if it
+      // can, the store still holds a value for the switch temporary variable only if no side
+      // effect might have changed the qualifiers of the saved value:  a call that might change it
+      // unrefines the temporary variable, either in CFAbstractStore.updateForMethodCall or, if the
+      // call names a selector part or a binding variable, in unrefineSwitchSelectorAliases.  For
+      // example, in `switch (fresh())`, a guard `clearOnly(other)` keeps the qualifiers of the
+      // value that `fresh()` returned.
+      if (!analysis.atypeFactory.sideEffectsUnrefineAliases
+          || store.getValue(JavaExpression.fromNode(n.getSwitchOperand().getTarget())) != null) {
+        return switchValue;
+      }
+      return null;
     }
     // Do not join with `switchValue`:  its refinement might be stale, and the join would discard a
     // postcondition that the intervening code established for the selector expression.
@@ -2061,36 +3848,17 @@ public abstract class CFAbstractTransfer<
         : expr.isAssignableByOtherCode();
   }
 
-  // /**
-  //  * In a cast {@code (@A C) e} of some expression {@code e} to a new type {@code @A C}, we
-  // usually
-  //  * take the annotation of the type {@code C} (here {@code @A}). However, if the inferred
-  //  * annotation of {@code e} is more precise, we keep that one.
-  //  */
-  // @Override
-  // public TransferResult<V, S> visitTypeCast(TypeCastNode n,
-  // TransferInput<V, S> p) {
-  // TransferResult<V, S> result = super.visitTypeCast(n, p);
-  // V value = result.getResultValue();
-  // V operandValue = p.getValueOfSubNode(n.getOperand());
-  // // Normally we take the value of the type cast node. However, if the old
-  // // flow-refined value was more precise, we keep that value.
-  // V resultValue = moreSpecificValue(value, operandValue);
-  // result.setResultValue(resultValue);
-  // return result;
-  // }
-
   /**
    * Returns the abstract value of {@code (value1, value2)} that is more specific. If the two are
-   * incomparable, then {@code value1} is returned.
+   * incomparable, then {@code value1} is returned. If either is null, the other is returned.
    *
-   * @param value1 an abstract value
-   * @param value2 another abstract value
+   * @param value1 an abstract value, or null
+   * @param value2 another abstract value, or null
    * @return the more specific value of the two parameters, or, if they are incomparable, {@code
-   *     value1}
+   *     value1}; null if both parameters are null
    */
   @Pure
-  public V moreSpecificValue(V value1, V value2) {
+  public @PolyNull V moreSpecificValue(@PolyNull V value1, @PolyNull V value2) {
     if (value1 == null) {
       return value2;
     }
@@ -2180,7 +3948,8 @@ public abstract class CFAbstractTransfer<
    *
    * @param store the store to refine; side-effected by this method
    * @param bindingExpr the binding variable of a type pattern
-   * @param matchedAnnos the qualifiers of the value that the type pattern is matched against
+   * @param matchedAnnos the qualifiers of the value that the type pattern is matched against,
+   *     possibly already limited by the qualifiers of the binding variable's declared type
    */
   protected void refineBindingVariable(
       S store, JavaExpression bindingExpr, AnnotationMirrorSet matchedAnnos) {
@@ -2261,6 +4030,200 @@ public abstract class CFAbstractTransfer<
             type.getKind());
 
     return analysis.createAbstractValue(widenedAnnos, type);
+  }
+
+  /**
+   * Returns an abstract value with the given primitive {@code type} and the annotations from {@code
+   * annotatedValue}, adapted for unboxing by {@link AnnotatedTypeFactory#getUnboxedAnnotations} and
+   * limited to the qualifier upper bound of {@code type} (see {@link
+   * QualifierUpperBounds#limitToBound}). For example, the Lock Checker unboxes a
+   * {@code @GuardedBy("lock")} value to a {@code @GuardedBy({}) int}, because an {@code int} is a
+   * copy that no lock guards. This is only called at an unboxing conversion.
+   *
+   * <p>If {@code annotatedValue} lacks an annotation in some hierarchy and its type is a type
+   * variable, such as {@code T} for {@code T extends @Odd Integer}, or a wildcard bounded by one,
+   * such as {@code ? extends T}, then this method uses the effective annotation of the type
+   * variable's upper bound in that hierarchy.
+   *
+   * <p>In each hierarchy in which the adapted annotations still lack an annotation, as they do if
+   * {@link AnnotatedTypeFactory#getUnboxedAnnotations} omits that hierarchy, the result has the
+   * annotation of {@code fallback}, limited to the qualifier upper bound of {@code type}.
+   *
+   * @param type the primitive type to unbox to
+   * @param annotatedValue a value to unbox
+   * @param fallback a value whose annotations complete the result, or null
+   * @return an abstract value with the given {@code type} and the annotations from {@code
+   *     annotatedValue}, adapted for unboxing; returns null if {@code annotatedValue} is null or if
+   *     the result lacks an annotation in some hierarchy
+   */
+  @SideEffectFree
+  protected @Nullable V getUnboxedValue(
+      TypeMirror type, @Nullable V annotatedValue, @Nullable V fallback) {
+    if (annotatedValue == null) {
+      return null;
+    }
+    AnnotationMirrorSet unboxedAnnos =
+        analysis.atypeFactory.getUnboxedAnnotations(
+            completeWithTypeVariableBound(annotatedValue), type.getKind());
+    // The return type is @Nullable, not @PolyNull as for getWidenedValue(), because the result can
+    // be null even when `annotatedValue` is non-null:  createAbstractValue() returns null if the
+    // completed annotations lack an annotation in some hierarchy.
+    return createAbstractValue(unboxedAnnos, type, fallback);
+  }
+
+  /**
+   * Returns the annotations of {@code value}. If the type of {@code value} is a type variable, the
+   * result also contains, in each hierarchy in which {@code value} lacks an annotation, the
+   * annotation of the nearest of the type variable's (transitive) upper bounds that has one in that
+   * hierarchy. A value whose type is a type variable lacks an annotation in a hierarchy when its
+   * qualifier in that hierarchy is that of the type variable. For example, the result for a value
+   * of type {@code T} without annotations is {@code @IntVal(1)} for {@code T extends @IntVal(1)
+   * Integer}. For {@code U extends @IntVal(1) T} and {@code T extends @IntVal({1, 2}) Integer}, the
+   * result for a value of type {@code U} without annotations is also {@code @IntVal(1)}.
+   *
+   * <p>If the type of {@code value} is a wildcard or a captured type variable, such as {@code ?
+   * extends T} or its capture, this method uses the type variable that bounds it, such as {@code
+   * T}.
+   *
+   * @param value an abstract value
+   * @return the annotations of {@code value}, completed with the annotations of the upper bound of
+   *     its type if that type is a type variable
+   */
+  private AnnotationMirrorSet completeWithTypeVariableBound(V value) {
+    AnnotationMirrorSet annos = value.getAnnotations();
+    QualifierHierarchy qualHierarchy = analysis.atypeFactory.getQualifierHierarchy();
+    if (annos.size() == qualHierarchy.getTopAnnotations().size()) {
+      return annos;
+    }
+    // Find the declared type variable that bounds the type of `value`.  A wildcard or a captured
+    // type variable has no declaration whose annotations give its bound, so use its upper bound.
+    TypeMirror type = value.getUnderlyingType();
+    while (true) {
+      if (type instanceof WildcardType wildcard && wildcard.getExtendsBound() != null) {
+        type = wildcard.getExtendsBound();
+      } else if (TypesUtils.isCapturedTypeVariable(type)) {
+        type = ((TypeVariable) type).getUpperBound();
+      } else {
+        break;
+      }
+    }
+    if (type.getKind() != TypeKind.TYPEVAR || TypesUtils.isCapturedOrSyntheticTypeVariable(type)) {
+      return annos;
+    }
+    AnnotatedTypeVariable typeVar =
+        (AnnotatedTypeVariable)
+            analysis.atypeFactory.getAnnotatedType(((TypeVariable) type).asElement());
+    AnnotationMirrorSet result = new AnnotationMirrorSet(annos);
+    // Search the bounds outward from the type variable, and take each missing annotation from the
+    // nearest bound that has one in its hierarchy.  For example, for `U extends @IntVal(1) T` and
+    // `T extends @IntVal({1, 2}) Integer`, the result for `U` is `@IntVal(1)`.
+    // AnnotatedTypes.findEffectiveAnnotations would skip the annotation on the bound `T`.
+    int numHierarchies = qualHierarchy.getTopAnnotations().size();
+    AnnotatedTypeMirror bound = typeVar.getUpperBound();
+    while (result.size() < numHierarchies) {
+      switch (bound.getKind()) {
+        case TYPEVAR -> {
+          addMissingAnnotations(result, bound.getPrimaryAnnotations(), qualHierarchy);
+          bound = ((AnnotatedTypeVariable) bound).getUpperBound();
+        }
+        case WILDCARD -> {
+          addMissingAnnotations(result, bound.getPrimaryAnnotations(), qualHierarchy);
+          bound = ((AnnotatedWildcardType) bound).getExtendsBound();
+        }
+        default -> {
+          // A declared type or an intersection type ends the search.
+          addMissingAnnotations(
+              result, AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, bound), qualHierarchy);
+          return result;
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Adds to {@code result} each annotation in {@code annos} for whose hierarchy {@code result} has
+   * no annotation.
+   *
+   * @param result the set to add to
+   * @param annos the annotations to add if their hierarchies are missing from {@code result}
+   * @param qualHierarchy the qualifier hierarchy
+   */
+  private static void addMissingAnnotations(
+      AnnotationMirrorSet result, AnnotationMirrorSet annos, QualifierHierarchy qualHierarchy) {
+    for (AnnotationMirror anno : annos) {
+      if (qualHierarchy.findAnnotationInSameHierarchy(result, anno) == null) {
+        result.add(anno);
+      }
+    }
+  }
+
+  /**
+   * Returns an abstract value with the given boxed {@code type} and the annotations from {@code
+   * annotatedValue}, adapted for boxing by {@link AnnotatedTypeFactory#getBoxedAnnotations} and
+   * limited to the qualifier upper bound of {@code type} (see {@link
+   * QualifierUpperBounds#limitToBound}). This is only called at a boxing conversion.
+   *
+   * <p>In each hierarchy in which the adapted annotations lack an annotation, as they do if {@link
+   * AnnotatedTypeFactory#getBoxedAnnotations} omits that hierarchy, the result has the annotation
+   * of {@code fallback}, limited to the qualifier upper bound of {@code type}.
+   *
+   * @param type the boxed primitive type to box to, such as {@code Integer}
+   * @param annotatedValue a value to box
+   * @param fallback a value whose annotations complete the result, or null
+   * @return an abstract value with the given {@code type} and the annotations from {@code
+   *     annotatedValue}, adapted for boxing; returns null if {@code annotatedValue} is null or if
+   *     the result lacks an annotation in some hierarchy
+   */
+  @SideEffectFree
+  protected @Nullable V getBoxedValue(
+      TypeMirror type, @Nullable V annotatedValue, @Nullable V fallback) {
+    if (annotatedValue == null) {
+      return null;
+    }
+    AnnotationMirrorSet boxedAnnos =
+        analysis.atypeFactory.getBoxedAnnotations(
+            annotatedValue.getAnnotations(), analysis.getTypes().unboxedType(type).getKind());
+    // The return type is @Nullable, not @PolyNull; see the comment in getUnboxedValue().
+    return createAbstractValue(boxedAnnos, type, fallback);
+  }
+
+  /**
+   * Returns an abstract value with the given {@code type} and {@code annos}, plus the annotation of
+   * {@code fallback} in each hierarchy in which {@code annos} lacks an annotation, limited to the
+   * qualifier upper bound of {@code type} (see {@link QualifierUpperBounds#limitToBound}).
+   *
+   * <p>The limit applies to the completed annotations, because {@code fallback} need not respect
+   * the bound of {@code type}. For example, for the unboxing of an enhanced for loop's element, as
+   * in {@code for (int x : anIntegerArray)}, {@code fallback} might be the boxed element.
+   *
+   * @param annos the annotations of the result; might lack an annotation in some hierarchy
+   * @param type the type of the result
+   * @param fallback a value whose annotations complete {@code annos}, or null
+   * @return an abstract value with the given {@code type} and {@code annos}, completed from {@code
+   *     fallback} and limited to the qualifier upper bound of {@code type}; null if the result
+   *     lacks an annotation in some hierarchy
+   */
+  @SideEffectFree
+  private @Nullable V createAbstractValue(
+      AnnotationMirrorSet annos, TypeMirror type, @Nullable V fallback) {
+    if (fallback != null) {
+      QualifierHierarchy qualHierarchy = analysis.atypeFactory.getQualifierHierarchy();
+      AnnotationMirrorSet completed = null;
+      for (AnnotationMirror fallbackAnno : fallback.getAnnotations()) {
+        if (qualHierarchy.findAnnotationInSameHierarchy(annos, fallbackAnno) == null) {
+          if (completed == null) {
+            completed = new AnnotationMirrorSet(annos);
+          }
+          completed.add(fallbackAnno);
+        }
+      }
+      if (completed != null) {
+        annos = completed;
+      }
+    }
+    annos = analysis.atypeFactory.getQualifierUpperBounds().limitToBound(type, annos);
+    return analysis.createAbstractValue(annos, type);
   }
 
   @Override

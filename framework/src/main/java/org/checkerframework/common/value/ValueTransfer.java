@@ -206,10 +206,12 @@ public class ValueTransfer extends CFTransfer {
   }
 
   /**
-   * Returns true if {@code node}'s type is {@code char} or {@code Character}.
+   * Returns true if converting {@code node} to a string yields a character rather than a number.
+   * This is the case if its type is {@code char}, {@code Character}, or a type variable or
+   * intersection type whose bound is {@code Character}.
    *
    * @param node a node
-   * @return true if {@code node}'s type is {@code char} or {@code Character}
+   * @return true if {@code node}'s type is {@code char} or unboxes to {@code char}
    */
   private static boolean isCharacter(Node node) {
     return TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType()) == TypeKind.CHAR;
@@ -1260,13 +1262,17 @@ public class ValueTransfer extends CFTransfer {
 
   private @Nullable List<Boolean> calculateBinaryComparison(
       Node leftNode,
-      CFValue leftValue,
+      @Nullable CFValue leftValue,
       Node rightNode,
-      CFValue rightValue,
+      @Nullable CFValue rightValue,
       ComparisonOperators op,
       CFStore thenStore,
       CFStore elseStore,
       boolean isLoopCondition) {
+    if (leftValue == null || rightValue == null) {
+      // The value of an operand is unknown, as for a case label whose switch selector has no value.
+      return null;
+    }
 
     AnnotationMirror leftAnno;
     AnnotationMirror rightAnno;

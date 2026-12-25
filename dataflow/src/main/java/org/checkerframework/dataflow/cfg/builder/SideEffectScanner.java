@@ -19,10 +19,10 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.DeconstructorPatternNode;
+import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.ObjectCreationNode;
-import org.checkerframework.dataflow.cfg.node.StringConcatenateNode;
 import org.checkerframework.dataflow.cfg.node.StringConversionNode;
 import org.checkerframework.javacutil.AnnotationProvider;
 import org.checkerframework.javacutil.TreeUtils;
@@ -151,31 +151,25 @@ import org.checkerframework.javacutil.TypesUtils;
     } else if (node instanceof ObjectCreationNode creation) {
       return creation.getClassBody() != null
           || !annotationProvider.isSideEffectFree(TreeUtils.elementFromUse(creation.getTree()));
-    } else if (node instanceof AssignmentNode) {
-      return true;
-    } else if (node instanceof StringConcatenateNode concatenation) {
-      return stringConversionMightHaveSideEffects(unconvertedType(concatenation.getLeftOperand()))
-          || stringConversionMightHaveSideEffects(unconvertedType(concatenation.getRightOperand()));
+    } else if (node instanceof AssignmentNode assignment) {
+      // A synthetic assignment, such as the one that stores the value of a conditional expression,
+      // writes only a compiler-generated local variable, which no other code reads.  So does an
+      // assignment to a local variable that only the CFG declares, such as the temporary variable
+      // for the selector or the result of a nested switch.  An assignment that the CFG creates for
+      // a source increment is not in the source either, but its target is a source variable.
+      return !assignment.isSynthetic()
+          && !(assignment.getTarget() instanceof LocalVariableNode target && !target.getInSource());
+    } else if (node instanceof StringConversionNode conversion) {
+      // The CFG converts each operand of string concatenation, including `+=` on a String,
+      // immediately after evaluating it and before evaluating the next operand, so the conversion
+      // node, not the later StringConcatenateNode, is where toString() runs.
+      return stringConversionMightHaveSideEffects(conversion.getOperand().getType());
     } else if (node instanceof DeconstructorPatternNode pattern) {
       // A nested deconstruction pattern has its own node, so examine only this record's accessors.
       return recordAccessorsMightHaveSideEffects(pattern.getType(), annotationProvider);
     } else {
       return false;
     }
-  }
-
-  /**
-   * Returns the type of {@code operand} before string conversion: the type of the operand of {@code
-   * operand} if it is a {@link StringConversionNode}, and otherwise the type of {@code operand}.
-   *
-   * @param operand an operand of string concatenation
-   * @return the type of {@code operand} before string conversion
-   */
-  private static TypeMirror unconvertedType(Node operand) {
-    if (operand instanceof StringConversionNode conversion) {
-      return conversion.getOperand().getType();
-    }
-    return operand.getType();
   }
 
   /**
@@ -241,11 +235,16 @@ import org.checkerframework.javacutil.TypesUtils;
   @Override
   public Void visitCompoundAssignment(CompoundAssignmentTree tree, Void p) {
     mightHaveSideEffects = true;
-    // `s += x`, for a String s, calls toString() on x (JLS 15.26.2, 5.1.11).  The CFG does not
-    // represent the call.  The left-hand side is a String, whose conversion has no side effect.
+    // `x += y` is string concatenation if either operand is a String; it calls toString() on each
+    // operand that is a reference other than a String (JLS 15.26.2, 5.1.11).  The left-hand side
+    // need not be a String:  for `Object o`, `o += ""` converts o.  The CFG does not represent the
+    // call.
+    TypeMirror varType = TreeUtils.typeOf(tree.getVariable());
+    TypeMirror exprType = TreeUtils.typeOf(tree.getExpression());
     if (tree.getKind() == Tree.Kind.PLUS_ASSIGNMENT
-        && TypesUtils.isString(TreeUtils.typeOf(tree.getVariable()))
-        && stringConversionMightHaveSideEffects(TreeUtils.typeOf(tree.getExpression()))) {
+        && (TypesUtils.isString(varType) || TypesUtils.isString(exprType))
+        && (stringConversionMightHaveSideEffects(varType)
+            || stringConversionMightHaveSideEffects(exprType))) {
       mightHaveUnrepresentedSideEffects = true;
     }
     return super.visitCompoundAssignment(tree, p);
