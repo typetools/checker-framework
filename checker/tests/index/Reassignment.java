@@ -190,6 +190,34 @@ public class Reassignment {
     return o instanceof @IndexFor("a") Integer i && (a = c).length > i;
   }
 
+  // The pattern variable `i` is in scope in the right operand of `||` if the left operand is a
+  // negated pattern match.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  boolean declaredPatternVariableAfterNegatedOr(Object o, int[] a, int[] c) {
+    // :: error: [reassignment.invalidates.type]
+    return !(o instanceof @IndexFor("a") Integer i) || (a = c).length > i;
+  }
+
+  // The pattern variable `i` is in scope in the else branch of a negated pattern match.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void declaredPatternVariableInNegatedElse(Object o, int[] a, int[] c) {
+    if (!(o instanceof @IndexFor("a") Integer i)) {
+      return;
+    } else {
+      // :: error: [reassignment.invalidates.type]
+      a = c;
+    }
+  }
+
+  // The pattern variable `i` is in scope in the body of the loop.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void declaredPatternVariableInLoop(Object o, int[] a, int[] c) {
+    while (o instanceof @IndexFor("a") Integer i) {
+      // :: error: [reassignment.invalidates.type]
+      a = c;
+    }
+  }
+
   // The declared type of the captured parameter `i` names the field `f`, which a method of an
   // anonymous class reassigns.
   void declaredCapturedByAnonymousClass(@IndexFor("f") int i, int[] c) {
@@ -1151,6 +1179,32 @@ public class Reassignment {
       }
     }
     a = c;
+  }
+
+  // A pattern variable is not in scope in the else branch.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void patternVariableNotInScopeInElse(Object o, int[] a, int[] c) {
+    if (o instanceof @IndexFor("a") Integer i) {
+      a[i] = 0;
+    } else {
+      a = c;
+    }
+  }
+
+  // A pattern variable is not in scope in the then branch if the pattern did not match.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void patternVariableNotInScopeInNegatedThen(Object o, int[] a, int[] c) {
+    if (!(o instanceof @IndexFor("a") Integer i)) {
+      a = c;
+    } else {
+      a[i] = 0;
+    }
+  }
+
+  // A pattern variable is not in scope in the right operand of `||` if the pattern did not match.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  boolean patternVariableNotInScopeAfterOr(Object o, int[] a, int[] c) {
+    return o instanceof @IndexFor("a") Integer i || (a = c).length > 0;
   }
 
   // A local or anonymous class cannot reassign a local variable of the enclosing method, so its

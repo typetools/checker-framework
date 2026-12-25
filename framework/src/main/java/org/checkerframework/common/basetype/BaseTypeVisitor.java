@@ -8,6 +8,7 @@ import com.sun.source.tree.AnnotatedTypeTree;
 import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.ArrayTypeTree;
 import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.BindingPatternTree;
 import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.CaseTree;
@@ -21,8 +22,10 @@ import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.ForLoopTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.IfTree;
 import com.sun.source.tree.InstanceOfTree;
 import com.sun.source.tree.IntersectionTypeTree;
+import com.sun.source.tree.LabeledStatementTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.LineMap;
 import com.sun.source.tree.MemberReferenceTree;
@@ -4187,9 +4190,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * methods that enclose a local or anonymous class that encloses {@code path} are added to {@code
    * capturedVariables}.
    *
-   * <p>The result for pattern variables is conservative: it contains every pattern variable that
-   * might be in scope at {@code path}, such as {@code s} in {@code if (!(o instanceof String s))
-   * return;}, and it can contain a pattern variable that is not in scope.
+   * <p>The result for pattern variables follows the scope rules of the JLS, except that it is
+   * conservative for the statements that follow a statement such as {@code if (!(o instanceof
+   * String s)) f();}: it contains {@code s}, which is in scope there only if {@code f();} cannot
+   * complete normally. See {@link #addPatternVariablesInScope}.
    *
    * @param path a path to a tree in a method body
    * @param localVariables a list to which to add the declarations of the innermost method
@@ -4255,58 +4259,161 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           addVariablesBefore(tryTree.getResources(), child, result);
         }
       }
-      if (!(parent instanceof ClassTree
-          || parent instanceof MethodTree
-          || parent instanceof CompilationUnitTree)) {
-        addPatternVariablesBefore(parent, child, result);
-      }
+      addPatternVariablesInScope(parent, child, result);
       child = parent;
     }
   }
 
   /**
-   * Adds to {@code result} the declaration of each pattern variable in {@code parent} that precedes
-   * {@code child} and that might be in scope at {@code child}. The pattern variables within {@code
-   * child}, and those within a block, lambda expression, or class within {@code parent}, are not in
-   * scope at {@code child}. For example, if {@code parent} is {@code if (o instanceof String s) {
-   * ... } else { ... }}, then {@code s} is added for either branch.
+   * Adds to {@code result} the declaration of each pattern variable that {@code parent} brings into
+   * scope at {@code child}, following JLS sections 6.3.1 and 6.3.2. For example, if {@code parent}
+   * is {@code if (o instanceof String s) { ... } else { ... }}, then {@code s} is added if {@code
+   * child} is the then branch but not if it is the else branch. If {@code parent} is a block, then
+   * the pattern variables that its earlier statements introduce are added; see {@link
+   * #addPatternVariablesOfStatementsBefore}, which is conservative.
    *
    * @param parent a tree
    * @param child a child of {@code parent}
    * @param result a list to which to add pattern variable declarations
    */
   @SuppressWarnings("interning:not.interned") // reference equality of AST nodes
-  private static void addPatternVariablesBefore(
+  private static void addPatternVariablesInScope(
       Tree parent, Tree child, List<VariableTree> result) {
+    if (parent instanceof IfTree ifTree) {
+      if (child != ifTree.getCondition()) {
+        addPatternVariablesIntroduced(
+            ifTree.getCondition(), child == ifTree.getThenStatement(), result);
+      }
+    } else if (parent instanceof ConditionalExpressionTree conditionalTree) {
+      if (child != conditionalTree.getCondition()) {
+        addPatternVariablesIntroduced(
+            conditionalTree.getCondition(), child == conditionalTree.getTrueExpression(), result);
+      }
+    } else if (parent instanceof BinaryTree binaryTree) {
+      if (child == binaryTree.getRightOperand()) {
+        if (binaryTree.getKind() == Tree.Kind.CONDITIONAL_AND) {
+          addPatternVariablesIntroduced(binaryTree.getLeftOperand(), true, result);
+        } else if (binaryTree.getKind() == Tree.Kind.CONDITIONAL_OR) {
+          addPatternVariablesIntroduced(binaryTree.getLeftOperand(), false, result);
+        }
+      }
+    } else if (parent instanceof WhileLoopTree whileTree) {
+      if (child == whileTree.getStatement()) {
+        addPatternVariablesIntroduced(whileTree.getCondition(), true, result);
+      }
+    } else if (parent instanceof ForLoopTree forLoopTree) {
+      if (child == forLoopTree.getStatement() || forLoopTree.getUpdate().contains(child)) {
+        addPatternVariablesIntroduced(forLoopTree.getCondition(), true, result);
+      }
+    } else if (parent instanceof BlockTree blockTree) {
+      addPatternVariablesOfStatementsBefore(blockTree.getStatements(), child, result);
+    } else if (parent instanceof CaseTree caseTree) {
+      // A pattern variable that a label declares is in scope in the guard and in the body.
+      for (Tree label : CaseUtils.getLabels(caseTree)) {
+        addPatternVariablesWithin(label, result);
+      }
+      ExpressionTree guard = CaseUtils.getGuard(caseTree);
+      if (child != guard) {
+        addPatternVariablesIntroduced(guard, true, result);
+      }
+      List<? extends StatementTree> statements = caseTree.getStatements();
+      if (statements != null) {
+        addPatternVariablesOfStatementsBefore(statements, child, result);
+      }
+    }
+  }
+
+  /**
+   * Adds to {@code result} the declaration of each pattern variable that {@code condition}
+   * introduces when its value is {@code conditionValue} (JLS section 6.3.1). For example, {@code o
+   * instanceof String s} introduces {@code s} when true, and {@code !(o instanceof String s)}
+   * introduces {@code s} when false.
+   *
+   * @param condition a boolean expression, or null if there is none, as in {@code for (;;)}
+   * @param conditionValue the value of {@code condition}
+   * @param result a list to which to add pattern variable declarations
+   */
+  private static void addPatternVariablesIntroduced(
+      @Nullable ExpressionTree condition, boolean conditionValue, List<VariableTree> result) {
+    if (condition == null) {
+      return;
+    }
+    ExpressionTree expression = TreeUtils.withoutParens(condition);
+    if (expression instanceof InstanceOfTree instanceOfTree) {
+      if (conditionValue) {
+        addPatternVariablesWithin(instanceOfTree.getPattern(), result);
+      }
+    } else if (expression instanceof UnaryTree unaryTree) {
+      if (unaryTree.getKind() == Tree.Kind.LOGICAL_COMPLEMENT) {
+        addPatternVariablesIntroduced(unaryTree.getExpression(), !conditionValue, result);
+      }
+    } else if (expression instanceof BinaryTree binaryTree) {
+      // Both operands of `&&` are true if the result is true.  Both operands of `||` are false if
+      // the result is false.
+      if (binaryTree.getKind()
+          == (conditionValue ? Tree.Kind.CONDITIONAL_AND : Tree.Kind.CONDITIONAL_OR)) {
+        addPatternVariablesIntroduced(binaryTree.getLeftOperand(), conditionValue, result);
+        addPatternVariablesIntroduced(binaryTree.getRightOperand(), conditionValue, result);
+      }
+    }
+  }
+
+  /**
+   * Adds to {@code result} the declaration of each pattern variable that a statement in {@code
+   * statements} before {@code stop} might introduce into the statements that follow it (JLS section
+   * 6.3.2). For example, {@code if (!(o instanceof String s)) return;} introduces {@code s}.
+   *
+   * <p>This method is conservative: it does not determine whether a statement can complete
+   * normally. For example, it adds {@code s} for {@code if (!(o instanceof String s)) f();}, which
+   * introduces {@code s} only if {@code f();} cannot complete normally.
+   *
+   * @param statements statements
+   * @param stop the tree at which to stop
+   * @param result a list to which to add pattern variable declarations
+   */
+  @SuppressWarnings("interning:not.interned") // reference equality of AST nodes
+  private static void addPatternVariablesOfStatementsBefore(
+      List<? extends StatementTree> statements, Tree stop, List<VariableTree> result) {
+    for (StatementTree statement : statements) {
+      if (statement == stop) {
+        return;
+      }
+      StatementTree unlabeled = statement;
+      while (unlabeled instanceof LabeledStatementTree labeledTree) {
+        unlabeled = labeledTree.getStatement();
+      }
+      if (unlabeled instanceof IfTree ifTree) {
+        // The condition is false afterward if the then branch cannot complete normally.
+        addPatternVariablesIntroduced(ifTree.getCondition(), false, result);
+        if (ifTree.getElseStatement() != null) {
+          // The condition is true afterward if the else branch cannot complete normally.
+          addPatternVariablesIntroduced(ifTree.getCondition(), true, result);
+        }
+      } else if (unlabeled instanceof WhileLoopTree whileTree) {
+        addPatternVariablesIntroduced(whileTree.getCondition(), false, result);
+      } else if (unlabeled instanceof DoWhileLoopTree doWhileTree) {
+        addPatternVariablesIntroduced(doWhileTree.getCondition(), false, result);
+      } else if (unlabeled instanceof ForLoopTree forLoopTree) {
+        addPatternVariablesIntroduced(forLoopTree.getCondition(), false, result);
+      }
+    }
+  }
+
+  /**
+   * Adds to {@code result} the declaration of each pattern variable within {@code tree}, such as
+   * {@code s} and {@code n} in the record pattern {@code Pair(String s, Integer n)}.
+   *
+   * @param tree a pattern or a case label, or null
+   * @param result a list to which to add pattern variable declarations
+   */
+  private static void addPatternVariablesWithin(@Nullable Tree tree, List<VariableTree> result) {
     new TreeScanner<Void, Void>() {
-      // True if this scanner has reached `child`.
-      private boolean reachedChild = false;
-
       @Override
-      public Void scan(@Nullable Tree tree, Void p) {
-        if (tree == null || reachedChild) {
-          return null;
-        }
-        if (tree == child) {
-          // The scanner visits a tree's children in source order.
-          reachedChild = true;
-          return null;
-        }
-        if (tree != parent
-            && (tree instanceof BlockTree
-                || tree instanceof LambdaExpressionTree
-                || tree instanceof ClassTree)) {
-          return null;
-        }
-        return super.scan(tree, p);
+      public Void visitBindingPattern(BindingPatternTree bindingPattern, Void p) {
+        result.add(bindingPattern.getVariable());
+        return super.visitBindingPattern(bindingPattern, p);
       }
-
-      @Override
-      public Void visitBindingPattern(BindingPatternTree tree, Void p) {
-        result.add(tree.getVariable());
-        return super.visitBindingPattern(tree, p);
-      }
-    }.scan(parent, null);
+    }.scan(tree, null);
   }
 
   /**

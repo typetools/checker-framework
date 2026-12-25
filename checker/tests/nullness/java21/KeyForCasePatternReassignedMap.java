@@ -1,0 +1,48 @@
+// Test case for https://github.com/typetools/checker-framework/issues/8621
+// The scope of a pattern variable of a switch case whose declared type names a reassigned map.
+
+// @below-java21-jdk-skip-test
+
+// None of the WPI formats supports the new Java 21 language features, so skip inference until they
+// do.
+// @infer-jaifs-skip-test
+// @infer-ajava-skip-test
+// @infer-stubs-skip-test
+
+import java.util.Map;
+import org.checkerframework.checker.nullness.qual.KeyFor;
+
+@SuppressWarnings({"case.pattern.unsafe", "instanceof.pattern.unsafe"}) // not under test
+public class KeyForCasePatternReassignedMap {
+
+  // The pattern variable `key` is in scope in the body of its case, but not in another case.
+  void inBody(Object o, Map<String, Object> m, Map<String, Object> other) {
+    switch (o) {
+      case @KeyFor("m") String key -> {
+        // :: error: [reassignment.invalidates.type]
+        m = other;
+      }
+      default -> {
+        m = other;
+      }
+    }
+  }
+
+  // The scope of the pattern variable `key`, which a statement of the first statement group
+  // introduces, is that statement group.
+  void statementGroup(int n, Object o, Map<String, Object> m, Map<String, Object> other) {
+    switch (n) {
+      case 0:
+        if (!(o instanceof @KeyFor("m") String key)) {
+          return;
+        }
+        // :: error: [reassignment.invalidates.type]
+        m = other;
+      case 1:
+        m = other;
+        break;
+      default:
+        break;
+    }
+  }
+}
