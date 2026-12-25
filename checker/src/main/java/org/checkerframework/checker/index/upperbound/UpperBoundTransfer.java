@@ -461,11 +461,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       Long minValue =
           ValueCheckerUtils.getMinValue(
               other.getTree(), atypeFactory.getValueAnnotatedTypeFactory());
-      if (minValue != null && minValue > 1) {
-        typeOfMultiplication = (LessThanLengthOf) typeOfMultiplication.plusOffset(1);
-      }
+      UBQualifier typeOfNode =
+          (minValue != null && minValue > 1)
+              ? typeOfMultiplication.plusOffset(1)
+              : typeOfMultiplication;
       UBQualifier qual = withoutFactsNaming(stalePrevious).apply(getUBQualifier(node, in));
-      UBQualifier newQual = qual.combineFacts(typeOfMultiplication);
+      UBQualifier newQual = qual.combineFacts(typeOfNode);
       insertOperandValue(node, other, otherIsEvaluatedLater, newQual, store, staleNew);
     }
   }
