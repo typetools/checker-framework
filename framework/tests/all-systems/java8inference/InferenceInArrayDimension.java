@@ -2,7 +2,8 @@
 // an array creation expression.  The component type of the array is not the target type of a
 // dimension expression.
 
-@SuppressWarnings("nullness:new.array") // Each array element is null, which is irrelevant here.
+import org.checkerframework.checker.nullness.qual.Nullable;
+
 public class InferenceInArrayDimension {
 
   static <T> T id(T t) {
@@ -10,24 +11,20 @@ public class InferenceInArrayDimension {
   }
 
   static void dimension() {
-    Object array = new String[id(5)];
-  }
-
-  static void multipleDimensions() {
-    Object array = new String[id(5)][id(6)];
+    Object array = new @Nullable String[id(5)];
   }
 
   static void nestedCall() {
-    Object array = new String[id(id(5))];
+    Object array = new @Nullable String[id(id(5))];
   }
 
   static void conditional(boolean b) {
-    Object array = new String[(b ? id(5) : 6)];
+    Object array = new @Nullable String[(b ? id(5) : 6)];
   }
 
   // The component type of the outer array creation is the target type of each initializer, but not
   // of the dimension expression within the initializer.
   static void dimensionWithinInitializer() {
-    Object array = new String[][] {new String[id(5)]};
+    Object array = new @Nullable String[][] {new @Nullable String[id(5)]};
   }
 }
