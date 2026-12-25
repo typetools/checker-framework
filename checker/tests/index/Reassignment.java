@@ -769,8 +769,10 @@ public class Reassignment {
   // bound on `n` whose offset is `sizes[0] - 1` is established.
   void dimensionOffsetIsPrimitiveArrayElement(
       int @MinLen(1) [][] out, int @MinLen(1) [] sizes, int n) {
-    out[0] = new int[n + sizes[0]];
-    @LTLengthOf(value = "out[0]", offset = "sizes[0] - 1") int k = n;
+    if (n >= 0 && sizes[0] >= 0) {
+      out[0] = new int[n + sizes[0]];
+      @LTLengthOf(value = "out[0]", offset = "sizes[0] - 1") int k = n;
+    }
   }
 
   // An operand of an equality test assigns an element of `cube[0]`, but reassigns neither
