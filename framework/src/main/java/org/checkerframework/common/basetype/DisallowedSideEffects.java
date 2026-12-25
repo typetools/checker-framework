@@ -895,7 +895,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return super.visitTry(node, aVoid);
     }
     for (Tree resource : node.getResources()) {
-      // Each resource's `close()` method is called when the block exits.
+      // Each resource's `close()` method is called when the block exits, unless the resource is
+      // null (JLS 14.20.3.1).  Its initializer is checked by `super.visitTry`.
+      if (TreeUtils.isDefinitelyNullResource(resource)) {
+        continue;
+      }
       JavaExpression resourceExpr;
       if (resource instanceof VariableTree variableTree) {
         resourceExpr = JavaExpression.fromVariableTree(variableTree);
@@ -927,9 +931,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * an interface gives no such guarantee: the method that runs might be inherited from a superclass
    * that does not implement the interface, and no override check relates the two methods.
    * Otherwise, this method checks each declaration that has a side-effect contract, so that no
-   * contract hides an effect that another contract reveals. If none of them has a contract, or if
-   * a declaration in a class has none, then the call might modify arbitrary state: an interface's
-   * contract does not constrain a method that is inherited from a class.
+   * contract hides an effect that another contract reveals. If none of them has a contract, or if a
+   * declaration in a class has none, then the call might modify arbitrary state: an interface's
+   * contract does not constrain a method that is inherited from a class. In every case, an
+   * expression in any declaration's contract that cannot be parsed is reported.
    *
    * @param node the tree to report an error at
    * @param declarations the declarations that the implicit call might invoke, as returned by {@link
@@ -940,6 +945,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   protected void checkImplicitCall(
       Tree node, List<ExecutableElement> declarations, @Nullable JavaExpression receiver) {
+    // Report a malformed contract even if another declaration's contract permits the call's side
+    // effects.  The malformed contract might come from a declaration that is not being compiled,
+    // whose annotation is checked nowhere else.
+    reportUnparseableSideEffectsOnly(node, declarations);
     for (ExecutableElement declaration : declarations) {
       TypeElement declaringType = ElementUtils.enclosingTypeElement(declaration);
       if (declaringType != null
@@ -970,6 +979,43 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // interfaces whose contracts were checked, so it might modify arbitrary state.  This reports
       // that.
       checkImplicitCall(node, uncontractedClassDeclaration, receiver);
+    }
+  }
+
+  /**
+   * Reports {@code purity.unparseable.sideeffectsonly} at {@code node} for each expression in the
+   * {@link SideEffectsOnly} contract of any of the given declarations that cannot be parsed. This
+   * reports the same error that {@link #checkImplicitCall(Tree, ExecutableElement, JavaExpression)}
+   * reports for such an expression, and {@code reportErrorOnce} reports it only once.
+   *
+   * @param node the tree to report an error at
+   * @param declarations the declarations that an implicit call might invoke
+   */
+  protected void reportUnparseableSideEffectsOnly(Tree node, List<ExecutableElement> declarations) {
+    for (ExecutableElement declaration : declarations) {
+      if (modifiesNothing(declaration)) {
+        // checkImplicitCall(Tree, ExecutableElement, JavaExpression) does not parse the contract.
+        continue;
+      }
+      Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
+          checker.getTypeFactory().getSideEffectsOnlyExpressionMap(declaration);
+      if (seOnlyExpressionStrings == null) {
+        continue;
+      }
+      for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
+        ExecutableElement declaringMethod = entry.getKey();
+        for (String exprString : entry.getValue()) {
+          try {
+            StringToJavaExpression.atMethodDecl(exprString, declaringMethod, checker);
+          } catch (JavaExpressionParseException ex) {
+            checker.reportErrorOnce(
+                node,
+                "purity.unparseable.sideeffectsonly",
+                exprString,
+                ElementUtils.getSimpleDescription(declaration));
+          }
+        }
+      }
     }
   }
 
@@ -1019,15 +1065,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
         JavaExpression atCallSite =
             receiver == null ? atDeclaration : withReceiver(atDeclaration, receiver);
-        // MethodCall.isModifiableByOtherCode() returns false if the receiver and arguments are
-        // unmodifiable, even though the method may return a mutable object, such as a static
-        // getter that returns a global list.  So, a method call is not considered unmodifiable
-        // unless its type is immutable.
-        boolean isModifiable =
-            atCallSite instanceof MethodCall
-                ? !TypesUtils.isImmutableTypeInJdk(atCallSite.getType())
-                : atCallSite.isModifiableByOtherCode();
-        if (isModifiable && !isCoveredByAnnotation(atCallSite)) {
+        if (isModifiableImplicitCallEffect(atCallSite) && !isCoveredByAnnotation(atCallSite)) {
           return false;
         }
       }
@@ -1110,11 +1148,32 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         } else {
           atCallSite = withReceiver(atDeclaration, receiver);
         }
-        if (isDisallowedSideEffectedExpression(atCallSite)) {
+        if (isModifiableImplicitCallEffect(atCallSite)
+            && !isFreshlyAllocated(atCallSite)
+            && !isCoveredByAnnotation(atCallSite)) {
           disallowedSideEffects.add(IPair.of(node, atCallSite));
         }
       }
     }
+  }
+
+  /**
+   * Returns true if the value of the given expression, which the contract of an implicitly invoked
+   * method permits the call to modify, might be modifiable by other code.
+   *
+   * <p>This differs from {@link JavaExpression#isModifiableByOtherCode()} for a method call. That
+   * returns false if the call's receiver and arguments are unmodifiable, even though the method
+   * might return a mutable object, as a static getter that returns a global list does. So, a method
+   * call's value is considered unmodifiable only if its type is immutable.
+   *
+   * @param expr an expression that an implicit call's contract permits the call to modify, written
+   *     at the call site
+   * @return true if the value of {@code expr} might be modifiable by other code
+   */
+  protected boolean isModifiableImplicitCallEffect(JavaExpression expr) {
+    return expr instanceof MethodCall
+        ? !TypesUtils.isImmutableTypeInJdk(expr.getType())
+        : expr.isModifiableByOtherCode();
   }
 
   /**

@@ -74,7 +74,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.function.Predicate;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
@@ -3091,10 +3090,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (resourceDeclarationTree instanceof VariableTree variableTree
         && variableTree.getInitializer() != null) {
       Set<Node> initializerNodes = treeToCfgNodes.get(variableTree.getInitializer());
+      // A MarkerNode, such as the null check of the enclosing instance in `outer.new R()`, does
+      // not produce the value of the resource, so ignore it.  If there is no other node, the
+      // resource may be null.
       resourceMayBeNull =
           initializerNodes == null
-              || initializerNodes.isEmpty()
-              || initializerNodes.stream().anyMatch(this::mayBeNull);
+              || initializerNodes.stream().allMatch(n -> n instanceof MarkerNode)
+              || initializerNodes.stream()
+                  .anyMatch(n -> !(n instanceof MarkerNode) && mayBeNull(n));
     }
     Label afterCloseLabel = new Label();
     if (resourceMayBeNull) {
@@ -3123,23 +3126,18 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // The current path leads to the try statement.  The path of the close() call leads to the
     // resource, which is a child of the try statement.
     TreePath resourcePath = new TreePath(getCurrentPath(), resourceDeclarationTree);
-    ExecutableElement closeMethod = TreeUtils.elementFromUse(closeCall);
     // The close() call terminates execution if any close() declaration that it might invoke is
-    // annotated @TerminatesExecution.
-    boolean closeTerminatesExecution =
-        implicitCallTerminatesExecution(closeMethod, (ExpressionTree) receiverTree);
-    // The suppressing exception types label edges only if close() terminates execution (see
-    // addSuppressingCloseCallForResource).
-    Set<TypeMirror> extraExceptionTypes =
-        closeTerminatesExecution ? suppressingExceptionTypes : Collections.emptySet();
-    // extendWithArtificialCall marks the call as terminating execution if closeTerminatesExecution
-    // is true.
+    // annotated @TerminatesExecution.  For a resource whose type is an intersection type, javac
+    // requires handling every exception that the close() of any of its AutoCloseable components
+    // throws, not just those that every close() declaration permits; `throwsClauseOfClose` contains
+    // all of them.  The suppressing exception types label edges only if close() terminates
+    // execution (see addSuppressingCloseCallForResource).
     extendWithArtificialCall(
         closeCall,
         receiverNode,
         NullReceiver.IMPOSSIBLE,
         throwsClauseOfClose,
-        extraExceptionTypes,
+        suppressingExceptionTypes,
         resourcePath);
 
     if (resourceMayBeNull) {
@@ -3207,9 +3205,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *     {@code throws} clause of the declaration of the called method, as for a member of a
    *     parameterized type or a method that the receiver's type inherits from several interfaces.
    * @param suppressingExceptionTypes the possible types of an exception that suppresses any
-   *     exception that the call throws, or the empty set if there is none. These types label
-   *     exceptional edges of the call, in addition to the types of the exceptions that the call
-   *     might throw (see {@link MethodInvocationNode#getSuppressingExceptionTypes()}).
+   *     exception that the call throws, or the empty set if there is none. If the call terminates
+   *     execution, these types label exceptional edges of the call, in addition to the types of the
+   *     exceptions that the call might throw (see {@link
+   *     MethodInvocationNode#getSuppressingExceptionTypes()}); otherwise, they are not used.
    * @param treePath the path to the call
    * @return the node for the call
    */
@@ -3227,12 +3226,16 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     MethodInvocationNode callNode =
         new MethodInvocationNode(call, accessNode, Collections.emptyList(), treePath);
     callNode.setInSource(false);
-    callNode.setSuppressingExceptionTypes(suppressingExceptionTypes);
     ExecutableElement method = callNode.getTarget().getMethod();
+    boolean terminatesExecution =
+        implicitCallTerminatesExecution(
+            method, ((MemberSelectTree) call.getMethodSelect()).getExpression());
+    Set<TypeMirror> extraExceptionTypes =
+        terminatesExecution ? suppressingExceptionTypes : Collections.emptySet();
+    callNode.setSuppressingExceptionTypes(extraExceptionTypes);
     ExtendedNode extendedNode =
-        extendWithInvocationNode(callNode, method, thrownTypes, suppressingExceptionTypes);
-    if (implicitCallTerminatesExecution(
-        method, ((MemberSelectTree) call.getMethodSelect()).getExpression())) {
+        extendWithInvocationNode(callNode, method, thrownTypes, extraExceptionTypes);
+    if (terminatesExecution) {
       extendedNode.setTerminatesExecution(true);
     }
     return callNode;
@@ -3334,8 +3337,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Returns the types in the {@code throws} clause of the {@code close} method of the resource that
    * {@code resourceDeclarationTree} declares or names, as {@link
-   * ElementUtils#getThrownTypesOfNoArgumentCall} computes them. The result can differ from the
-   * {@code throws} clause of the declaration of {@code close}. For example, if the resource has
+   * ElementUtils#resolveTryWithResourcesCloseThrownTypes} computes them. The result can differ from
+   * the {@code throws} clause of the declaration of {@code close}. For example, if the resource has
    * type {@code R<IOException>} and {@code R<E extends Exception>} declares {@code void close()
    * throws E}, the result is {@code [IOException]}, not {@code [E]}. If the type of the resource
    * inherits {@code void close() throws IOException} and {@code void close() throws SQLException}
@@ -3361,10 +3364,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *     resource
    */
   private List<? extends TypeMirror> throwsClauseOfClose(Tree resourceDeclarationTree) {
-    return thrownTypesOfClose(
-        resourceDeclarationTree,
-        type -> ElementUtils.getThrownTypesOfNoArgumentCall(type, "close", env),
-        /* intersect= */ false);
+    TypeMirror resourceType = TreeUtils.typeOf(resourceDeclarationTree);
+    List<TypeMirror> result =
+        ElementUtils.resolveTryWithResourcesCloseThrownTypes(resourceType, env);
+    if (result == null) {
+      throw new BugInCF("no close method for %s of type %s", resourceDeclarationTree, resourceType);
+    }
+    return result;
   }
 
   /**
@@ -3392,67 +3398,31 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @return a bound on the checked exceptions that {@code close} might throw at run time
    */
   private List<? extends TypeMirror> runtimeThrownTypesBoundOfClose(Tree resourceDeclarationTree) {
-    return thrownTypesOfClose(
-        resourceDeclarationTree,
-        type -> ElementUtils.getRuntimeThrownTypesBoundOfNoArgumentCall(type, "close", env),
-        /* intersect= */ true);
-  }
-
-  /**
-   * Returns the thrown types of the {@code close} method of the resource that {@code
-   * resourceDeclarationTree} declares or names, as {@code thrownTypesOfMember} computes them for
-   * the type of the resource, or for each bound of an intersection type. For an intersection type,
-   * the result is the union of the thrown types of the bounds that are subtypes of {@code
-   * AutoCloseable} (see {@link #throwsClauseOfClose}) if {@code intersect} is false, and the
-   * intersection (as in JLS 15.12.2.5) of the thrown types of the bounds that have an instance
-   * {@code close()} method if {@code intersect} is true. A bound that is not a subtype of {@code
-   * AutoCloseable} counts in the latter case, because the {@code close} method that runs overrides
-   * its {@code close()} method too.
-   *
-   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
-   *     resource
-   * @param thrownTypesOfMember computes the thrown types of {@code close} as a member of a given
-   *     type, or returns null if the type has no {@code close} method
-   * @param intersect if true, intersect the thrown types of the bounds of an intersection type
-   *     rather than taking their union
-   * @return the thrown types of {@code close}
-   */
-  private List<? extends TypeMirror> thrownTypesOfClose(
-      Tree resourceDeclarationTree,
-      Function<TypeMirror, @Nullable List<TypeMirror>> thrownTypesOfMember,
-      boolean intersect) {
     TypeMirror resourceType = TreeUtils.typeOf(resourceDeclarationTree);
     if (resourceType.getKind() == TypeKind.UNION) {
       // Do not use TypesUtils.upperBoundForMemberLookup, which would also replace a type variable
       // such as `K extends I, J` by its intersection bound.
       resourceType = ((Type.UnionClassType) resourceType).getLub();
     }
-    if (resourceType.getKind() != TypeKind.INTERSECTION) {
-      List<TypeMirror> result = thrownTypesOfMember.apply(resourceType);
-      if (result == null) {
-        throw new BugInCF(
-            "no close method for %s of type %s", resourceDeclarationTree, resourceType);
-      }
-      return result;
-    }
-    TypeMirror autoCloseable = types.erasure(getTypeMirror(AutoCloseable.class));
+    List<? extends TypeMirror> bounds =
+        resourceType.getKind() == TypeKind.INTERSECTION
+            ? ((IntersectionType) resourceType).getBounds()
+            : Collections.singletonList(resourceType);
     List<TypeMirror> result = null;
-    for (TypeMirror bound : ((IntersectionType) resourceType).getBounds()) {
+    for (TypeMirror bound : bounds) {
       // javac resolves close() only in the bounds that are subtypes of AutoCloseable, so those
-      // give the labels of the edges.  But the close() method that runs also overrides the
-      // instance close() method of every other bound, so it obeys that method's throws clause
-      // too.  A bound that has no such method does not constrain the result.
-      if (!intersect && !types.isSubtype(types.erasure(bound), autoCloseable)) {
-        continue;
-      }
-      List<TypeMirror> thrownTypes = thrownTypesOfMember.apply(bound);
+      // give the labels of the edges (see throwsClauseOfClose).  But the close() method that runs
+      // also overrides the instance close() method of every other bound, so it obeys that method's
+      // throws clause too.  A bound that has no such method does not constrain the result.
+      List<TypeMirror> thrownTypes =
+          ElementUtils.getRuntimeThrownTypesBoundOfNoArgumentCall(bound, "close", env);
       if (thrownTypes == null) {
         continue;
       }
       if (result == null) {
         result = new ArrayList<>();
         addAllIfAbsent(thrownTypes, result);
-      } else if (intersect) {
+      } else {
         List<TypeMirror> intersection = new ArrayList<>();
         for (TypeMirror thrownType : result) {
           if (isSubtypeOfAny(thrownType, thrownTypes)) {
@@ -3465,8 +3435,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           }
         }
         result = intersection;
-      } else {
-        addAllIfAbsent(thrownTypes, result);
       }
     }
     if (result == null) {

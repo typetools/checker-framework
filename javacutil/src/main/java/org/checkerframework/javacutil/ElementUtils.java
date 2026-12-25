@@ -1274,6 +1274,69 @@ public final class ElementUtils {
   }
 
   /**
+   * Returns the exception types that the implicit {@code close()} call of a try-with-resources
+   * statement may throw, for a resource of the given type, as javac's Flow computes them.
+   *
+   * <p>This is the result of {@link #getThrownTypesOfNoArgumentCall}, unless the resource's type is
+   * an intersection type, such as the type of {@code r} in {@code try (var r = (A & C) x)}. Then
+   * javac resolves {@code close()} separately on each component of the intersection type that is a
+   * subtype of {@link AutoCloseable}, and the call may throw every exception that any of those
+   * resolutions permits. For example, if the interface {@code A} extends {@link AutoCloseable} and
+   * declares {@code close() throws IOException}, and the interface {@code C} extends {@link
+   * AutoCloseable} and declares {@code close() throws FileNotFoundException}, then the result
+   * contains {@code IOException}, though {@link #getThrownTypesOfNoArgumentCall} returns the
+   * intersection of the two {@code throws} clauses, {@code FileNotFoundException}. The result also
+   * contains {@code FileNotFoundException}: it contains a type even if it is a subtype of another
+   * type in the result, because each type labels its own exceptional edge in a CFG. A type variable
+   * is not an intersection type, even if its bound is, so for a type variable the result is that of
+   * {@link #getThrownTypesOfNoArgumentCall}.
+   *
+   * <p>If the resource is a multi-catch parameter, as {@code e} in {@code catch (A | B e)}, then
+   * its type is a union type, and javac uses the least upper bound of the alternatives, which might
+   * be an intersection type.
+   *
+   * @param resourceType the type of a resource of a try-with-resources statement
+   * @param env the processing environment
+   * @return the exception types that the implicit {@code close()} call is declared to throw, or
+   *     null if {@link #resolveNoArgumentCall} finds no {@code close()} method for the resource
+   */
+  public static @Nullable List<TypeMirror> resolveTryWithResourcesCloseThrownTypes(
+      TypeMirror resourceType, ProcessingEnvironment env) {
+    Type type = (Type) resourceType;
+    if (type.getKind() == TypeKind.UNION) {
+      // Do not use TypesUtils.upperBoundForMemberLookup, which would also replace a type variable
+      // such as `K extends I & J` by its intersection bound.
+      type = ((Type.UnionClassType) type).getLub();
+    }
+    if (!type.isCompound()) {
+      return getThrownTypesOfNoArgumentCall(type, "close", env);
+    }
+    com.sun.tools.javac.code.Types javacTypes =
+        com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
+    TypeElement autoCloseable = env.getElementUtils().getTypeElement("java.lang.AutoCloseable");
+    assert autoCloseable != null : "@AssumeAssertion(nullness): AutoCloseable is in java.base";
+    List<Type> result = new ArrayList<>();
+    boolean anyCloseable = false;
+    // As in javac's Flow.visitTry, the components are the superclass and the interfaces.
+    for (Type component : javacTypes.interfaces(type).prepend(javacTypes.supertype(type))) {
+      if (javacTypes.asSuper(component, (Symbol) autoCloseable) != null) {
+        List<TypeMirror> thrownTypes = getThrownTypesOfNoArgumentCall(component, "close", env);
+        if (thrownTypes == null) {
+          continue;
+        }
+        anyCloseable = true;
+        for (TypeMirror thrown : thrownTypes) {
+          addIfAbsent((Type) thrown, result, javacTypes);
+        }
+      }
+    }
+    if (!anyCloseable) {
+      return null;
+    }
+    return new ArrayList<>(result);
+  }
+
+  /**
    * Returns the exception types that both of two throws clauses permit: each type in either list
    * that is a subtype of some type in the other list. Unlike javac's Check.intersect, the result
    * contains a type even if it is a subtype of another type in the result, because each type labels
@@ -1719,7 +1782,7 @@ public final class ElementUtils {
       if (otherOwner.equals(owner) || (otherOwner.isInterface() && !owner.isInterface())) {
         continue;
       }
-      if (otherOwner.isSubClass(owner, javacTypes)
+      if (isSubClass(otherOwner, owner, javacTypes)
           && other.overrides(method, (Symbol.TypeSymbol) otherOwner, javacTypes, false)) {
         return true;
       }
@@ -1763,10 +1826,10 @@ public final class ElementUtils {
     boolean isInterface1 = owner1.isInterface();
     boolean isInterface2 = owner2.isInterface();
     if (isInterface1 == isInterface2) {
-      if (owner1.isSubClass(owner2, javacTypes)) {
+      if (isSubClass(owner1, owner2, javacTypes)) {
         return true;
       }
-      if (owner2.isSubClass(owner1, javacTypes)) {
+      if (isSubClass(owner2, owner1, javacTypes)) {
         return false;
       }
     } else {
@@ -1776,13 +1839,38 @@ public final class ElementUtils {
       MethodSymbol classMethod = isInterface1 ? m2 : m1;
       MethodSymbol interfaceMethod = isInterface1 ? m1 : m2;
       if (!isAbstract(classMethod)
-          || classMethod.owner.isSubClass(interfaceMethod.owner, javacTypes)) {
+          || isSubClass(classMethod.owner, interfaceMethod.owner, javacTypes)) {
         return !isInterface1;
       }
     }
     // Of two concrete methods, neither of which overrides the other, neither takes precedence;
     // the call is ambiguous.  Of two abstract methods, neither takes precedence.
     return isAbstract(m2) && !isAbstract(m1);
+  }
+
+  /**
+   * Returns true if {@code sub} is {@code sup} or a subclass or subinterface of it, as javac's
+   * {@code Symbol.isSubClass} does. Unlike {@code Symbol.isSubClass}, which visits a superinterface
+   * once for each path to it and so takes time exponential in the depth of a chain of interface
+   * diamonds when the result is false, this method searches the closure of {@code sub}, which lists
+   * each supertype once and which javac caches.
+   *
+   * @param sub a class or interface
+   * @param sup a class or interface
+   * @param javacTypes the javac type utilities
+   * @return true if {@code sub} is {@code sup} or a subtype of it
+   */
+  private static boolean isSubClass(
+      Symbol sub, Symbol sup, com.sun.tools.javac.code.Types javacTypes) {
+    if (sub == sup) {
+      return true;
+    }
+    for (Type supertype : javacTypes.closure(sub.type)) {
+      if (supertype.tsym == sup) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
