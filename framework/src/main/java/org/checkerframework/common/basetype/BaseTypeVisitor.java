@@ -5004,7 +5004,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param varType the annotated type of the variable
    * @param valueType the annotated type of the value
    * @param errorLocation the location to use when reporting the error message; this is NOT the tree
-   *     for {@code valueType} in all cases
+   *     for {@code valueType} in all cases. If it is a {@code BindingPatternTree}, the assignment
+   *     initializes the binding variable, so this method does not issue a {@code monotonic} error.
    * @param errorKey the error message key to use if the check fails
    * @param extraArgs arguments to the error message key, before "found" and "expected" types
    * @return true if the check succeeds, false if an error message was issued
@@ -5023,8 +5024,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
     // TODO: integrate with subtype test.
     if (result) {
+      // A binding variable has no earlier value, so its initialization cannot violate monotonicity.
+      boolean isBindingInitialization = errorLocation instanceof BindingPatternTree;
       for (Class<? extends Annotation> mono : atypeFactory.getSupportedMonotonicTypeQualifiers()) {
-        if (valueType.hasPrimaryAnnotation(mono) && varType.hasPrimaryAnnotation(mono)) {
+        if (!isBindingInitialization
+            && valueType.hasPrimaryAnnotation(mono)
+            && varType.hasPrimaryAnnotation(mono)) {
           checker.reportError(
               errorLocation,
               "monotonic",
