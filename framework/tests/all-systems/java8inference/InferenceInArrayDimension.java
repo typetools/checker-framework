@@ -2,6 +2,7 @@
 // an array creation expression.  The component type of the array is not the target type of a
 // dimension expression.
 
+@SuppressWarnings("nullness:new.array") // Each array element is null, which is irrelevant here.
 public class InferenceInArrayDimension {
 
   static <T> T id(T t) {
