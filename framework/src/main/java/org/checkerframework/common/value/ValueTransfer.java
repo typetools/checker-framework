@@ -1933,7 +1933,7 @@ public class ValueTransfer extends CFTransfer {
   private void addAnnotationToStore(CFStore store, AnnotationMirror anno, Node node) {
     // If node is assignment, iterate over lhs and rhs; otherwise, iterator contains just node.
     for (Node internal : splitAssignments(node)) {
-      if (internal != node
+      if (node instanceof AssignmentNode
           && internal instanceof WideningConversionNode widening
           && mightWidenInexactly(widening, null, Range.EVERYTHING)) {
         // `node` is an assignment, and `anno` describes values of its type.  `internal` is the
@@ -1984,6 +1984,8 @@ public class ValueTransfer extends CFTransfer {
       // type.
       AnnotationMirror newAnno =
           qualHierarchy.greatestLowerBoundShallow(anno, je.getType(), currentAnno, je.getType());
+      assert newAnno != null
+          : "@AssumeAssertion(nullness): anno and currentAnno are in the same hierarchy";
       if (storedWideRange
           && (AnnotationUtils.areSameByName(newAnno, ValueAnnotatedTypeFactory.DOUBLEVAL_NAME)
               || AnnotationUtils.areSameByName(newAnno, ValueAnnotatedTypeFactory.INTVAL_NAME))) {
