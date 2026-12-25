@@ -168,13 +168,11 @@ public class FloatingPointUpperBoundRounding {
     @LTLengthOf("a") int use = (int) f;
   }
 
-  // A strict comparison holds for the unrounded operands too, because rounding is monotonic.  But
-  // converting `i` to `float` might round it, so `i` might not have the value of `f = i`, and the
-  // Upper Bound Checker does not refine `i`.
+  // A strict comparison holds for the unrounded operands too, because rounding is monotonic, and
+  // the comparison rounds `a.length` to `float` as the assignment rounds `i`.
   void lessThanFloat(int[] a, int i) {
     float f;
     if ((f = i) < a.length) {
-      // :: error: (assignment)
       @LTLengthOf("a") int j = i;
     }
   }
@@ -190,6 +188,58 @@ public class FloatingPointUpperBoundRounding {
   void greaterThanDouble(int[] a, int i) {
     double d;
     if (a.length > (d = i)) {
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // The comparison converts `f` to `double` exactly, but it does not round `a.length` to `float`
+  // as the assignment rounds `i`.  If `i` and `a.length` are 16777217, then `f` is 16777216.0f, so
+  // the comparison is true, but `i` is not less than `a.length`.
+  void lessThanFloatAssignmentWidenedToDouble(int[] a, int i) {
+    float f;
+    double d;
+    if ((d = (f = i)) < a.length) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // Converting `f = x` to `double` is exact, so `f` and `x` have the value that is compared.
+  void comparedExactlyWidenedFloatAssignment(int[] a, @LTLengthOf("#1") double limit, float x) {
+    float f;
+    if (limit > (f = x)) {
+      @LTLengthOf("a") int copyF = (int) f;
+      @LTLengthOf("a") int copyX = (int) x;
+    }
+  }
+
+  void comparedOrEqualExactlyWidenedFloatAssignment(
+      int[] a, @LTLengthOf("#1") double limit, float x) {
+    float f;
+    if (limit >= (f = x)) {
+      @LTLengthOf("a") int copyF = (int) f;
+      @LTLengthOf("a") int copyX = (int) x;
+    }
+  }
+
+  void equalExactlyWidenedFloatAssignment(int[] a, @LTLengthOf("#1") double limit, float x) {
+    float f;
+    if (limit == (f = x)) {
+      @LTLengthOf("a") int copyF = (int) f;
+      @LTLengthOf("a") int copyX = (int) x;
+    }
+  }
+
+  // Boxing a `double` keeps the value that rounding to `float` gave it.  If `n` is 67108870 and
+  // `a.length` is 67108871, then `boxed` is 67108872.0.
+  void boxedRoundedFloatInDouble(int[] a, @LTLengthOf("#1") int n, int i) {
+    Double boxed = (double) (float) n;
+    double d = boxed;
+    // :: error: (assignment)
+    @LTLengthOf("a") int copy = (int) d;
+    double e;
+    if (d > (e = i)) {
+      // :: error: (assignment)
       @LTLengthOf("a") int j = i;
     }
   }
@@ -224,6 +274,25 @@ public class FloatingPointUpperBoundRounding {
     if (f > (d = i)) {
       // :: error: (assignment)
       @LTLengthOf("a") int j = i;
+    }
+  }
+
+  static class FloatBox {
+    float v;
+  }
+
+  // `p` and `q` might be the same object, so the assignment to `p.v` might change `q.v`.  Rounding
+  // might make the assigned value greater than `n`, so the bound of `n` does not hold for `q.v`.
+  // If `a.length` is 67108871, `n` is 67108870, and `i` is 67108871, then `q.v` becomes
+  // 67108872.0f, and the comparison is true, but `i` is not less than `a.length`.
+  void roundedFloatThroughAlias(int[] a, @LTLengthOf("#1") int n, FloatBox p, FloatBox q, int i) {
+    if (q.v < a.length - 1) {
+      p.v = n;
+      double d;
+      if (q.v > (d = i)) {
+        // :: error: (assignment)
+        @LTLengthOf("a") int bad = (int) d;
+      }
     }
   }
 
@@ -297,6 +366,35 @@ public class FloatingPointUpperBoundRounding {
     @LTLengthOf("a") int useE = (int) e;
   }
 
+  // Casting `s` to `float` and `n` to `double` does not round them, so a comparison with either
+  // cast implies the bound for the other operand.  But the Upper Bound Checker does not propagate a
+  // bound through an explicit cast to a floating-point type.  Casting `n` to `float` might round it
+  // up, so a comparison with that cast does not imply the bound.
+  void compareWithExactCast(
+      int[] a, @LTLengthOf("#1") short s, @LTLengthOf("#1") int n, float f, double d, int i) {
+    if ((float) s > f) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int g = (int) f;
+    }
+    if ((float) s >= f) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int g = (int) f;
+    }
+    if ((double) n > d) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int e = (int) d;
+    }
+    double copy;
+    if ((double) n >= (copy = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int checked = (int) copy;
+    }
+    if ((float) n >= f) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int g = (int) f;
+    }
+  }
+
   // `limit > i` does not imply `limit >= i + 1` if `limit` is fractional.  If `n` is 9, `limit` is
   // 9.5, `i` is 9, and `a.length` is 10, then `limit > i` is true, but `i + 1` is not less than
   // `a.length`.
@@ -344,6 +442,12 @@ public class FloatingPointUpperBoundRounding {
   void mathMinFloatOverload(int[] a, @LTLengthOf("#1") int n) {
     // :: error: (argument)
     requireBound(a, (int) Math.min(n, 67108872.0f));
+  }
+
+  // A `float` literal is not rounded at run time, so the call keeps the bound of `limit`.
+  void mathMinFloatLiteral(int[] a, @LTLengthOf("#1") float limit) {
+    float m = Math.min(limit, 10f);
+    @LTLengthOf("a") int copy = (int) m;
   }
 
   // The `double` overload of Math.min does not round an `int`.
@@ -548,5 +652,37 @@ public class FloatingPointUpperBoundRounding {
     p.f = n;
     // :: error: (assignment)
     @LTLengthOf("a") int use = (int) q.f;
+  }
+
+  // The `double` overload of Math.min does not round `(float) n`, but the cast already did, and
+  // the call has the bound of `n`.  If `n` is 67108870, `a.length` is 67108871, and `i` is
+  // 67108871, then the comparisons are true, because `(float) n` is 67108872.0f.
+  void mathMinDoubleOfRoundedFloat(int[] a, @LTLengthOf("#1") int n, double e, int i) {
+    if (Math.min((float) n, 67108872.0) > e) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int bad = (int) e;
+    }
+    double copy;
+    if (Math.min((float) n, 67108872.0) > (copy = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int bad = i;
+    }
+  }
+
+  // The `double` overload of Math.min converts `n` exactly, so the call has a valid bound.
+  void mathMinDoubleOfInt(int[] a, @LTLengthOf("#1") int n, double d, double e) {
+    if (Math.min(n, d) > e) {
+      @LTLengthOf("a") int ok = (int) e;
+    }
+  }
+
+  // An identity cast does not round its operand, so the comparison implies the bound for `d`.  But
+  // the Upper Bound Checker does not propagate a bound through an explicit cast to a floating-point
+  // type.
+  void identityCast(int[] a, @LTLengthOf("#1") double limit, double d) {
+    if (d <= (double) limit) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int checked = (int) d;
+    }
   }
 }

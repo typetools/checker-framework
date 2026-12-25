@@ -249,6 +249,17 @@ public class SideEffectsOnlyWholeObjectAlias {
     }
   }
 
+  // As above, but the call receives the object through a local variable rather than through
+  // `holder.owned`.  If `arg` is `holder.owned` and `arg.owner` is `holder`, then the call sets
+  // `holder.owned` to null and returns `arg`.
+  void slotOfSideEffectedObjectWithBacklinkThroughLocal(
+      OwnedHolder holder, Owned arg, Owned fallback) {
+    if (holder.owned == clearOwner(arg, fallback)) {
+      // :: error: (dereference.of.nullable)
+      holder.owned.toString();
+    }
+  }
+
   @SideEffectsOnly("#1")
   static int[] touchInts(int @Nullable [] a) {
     if (a != null && a.length > 0) {
