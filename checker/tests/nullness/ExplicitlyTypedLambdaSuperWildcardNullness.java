@@ -629,6 +629,72 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     return (@Nullable String x) -> result;
   }
 
+  // The type variable occurs only at a contravariant position, and the lower bound is a subtype of
+  // the corresponding part of the lambda parameter's type.  The ground type argument is that part.
+
+  void contravariantAndSubtypeLowerBound() {
+    // One type argument is `X`, and the other is `? super Y`.
+    DuoSink<? super List<List<? super String[]>>> s1 =
+        (List<? super List<? super List<String[]>>> xs) -> {};
+    DuoSink<? super List<List<? super String>>> s2 =
+        (List<? super List<? super List<String>>> xs) -> {};
+    DuoSink<? super View<View<? super @Nullable String[]>>> s3 =
+        (List<? super View<? extends View<? super String[]>>> xs) -> {};
+    // `List<String[]>` is not a subtype of `List<? super @Nullable String[]>`.
+    DuoSink<? super List<List<? super @Nullable String[]>>> s4 =
+        // :: error: [lambda.param]
+        (List<? super List<? super List<String[]>>> xs) -> {};
+  }
+
+  // Neither the lower bound nor the corresponding part is a subtype of the other.  The ground type
+  // argument is their least upper bound, `Duo<View<? super String[]>, @Nullable String>`, whose
+  // nested `super` bound is the greatest lower bound of the two `super` bounds.
+
+  void contravariantAndIncomparableLowerBound() {
+    DuoSink<? super Duo<View<? super @Nullable String[]>, @Nullable String>> s1 =
+        (List<? super Duo<View<? super String[]>, String>> xs) -> {};
+    DuoSink<? super CovChild<Duo<View<? super @Nullable String[]>, @Nullable String>>> s2 =
+        (List<? super CovView<Duo<View<? super String[]>, String>>> xs) -> {};
+  }
+
+  <E extends @Nullable Object> void contravariantTypeVariable() {
+    DuoSink<? super @Nullable E> s1 = (List<? super E> xs) -> {};
+    DuoSink<? super E> s2 = (List<? super @Nullable E> xs) -> {};
+  }
+
+  <E extends CovView<View<? super @Nullable String[]>>> void contravariantTypeVariableLowerBound() {
+    DuoSink<? super E> s1 = (List<? super CovView<View<? super String[]>>> xs) -> {};
+  }
+
+  // Both lambda parameters accept the lower bound, but no `List<? super X>` is a subtype of both of
+  // their types, because `List<String>` and `List<@Nullable String>` have no upper bound that is a
+  // `List<String>` with some qualifiers.  The ground type argument is the lower bound.
+
+  void inexpressibleGreatestLowerBound() {
+    Pair<? super List<Object>> p1 =
+        (List<? super List<String>> a, List<? super List<@Nullable String>> b) -> {};
+    Pair<? super List<Object>> p2 =
+        (List<? super List<@Nullable String>> a, List<? super List<String>> b) -> {};
+  }
+
+  // The lambda parameter's type is a type variable, and the only occurrence of the functional
+  // interface's type parameter has a primary qualifier.  The ground type argument is `E`.
+
+  <E extends @Nullable Object, F extends E>
+      NullableParamOp<? super F> annotatedOccurrenceTypeVariable(E result) {
+    return (@Nullable E x) -> result;
+  }
+
+  // The lambda does not accept every value that the target permits.  There is an error only for the
+  // incompatible parameter, not for the result or for the other parameter.
+
+  <E extends @Nullable Object, F extends E> void incompatibleTypeVariableParameter() {
+    // :: error: [lambda.param]
+    UnaryOperator<? super @Nullable F> o = (E x) -> x;
+    // :: error: [lambda.param]
+    Pair<? super F> p = (E a, @NonNull E b) -> {};
+  }
+
   static <F, T> Iterable<T> transform(
       Iterable<? extends F> iterable, Function<? super F, ? extends T> function) {
     throw new Error("implementation is irrelevant");

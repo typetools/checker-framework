@@ -138,7 +138,6 @@ import org.checkerframework.framework.util.typeinference8.DefaultTypeArgumentInf
 import org.checkerframework.framework.util.typeinference8.TypeArgumentInference;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationFormatter;
-import org.checkerframework.javacutil.AnnotationMirrorMap;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationProvider;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -5598,48 +5597,62 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * The parts of the declared parameter types of an explicitly typed lambda that correspond to
-   * occurrences of a type variable, grouped by {@link ParameterPartVariance}.
+   * A part of a declared parameter type of an explicitly typed lambda that corresponds to an
+   * occurrence of a type variable {@code T} in a parameter type of the functional method. For
+   * example, if the functional method's parameter type is {@code List<@Nullable T>} and the
+   * lambda's is {@code List<@Nullable String>}, then the part is {@code @Nullable String}.
    *
-   * @param covariant the parts at covariant positions
-   * @param contravariant the parts at contravariant positions
-   * @param invariant the parts at invariant positions
+   * @param type the part of the lambda parameter type
+   * @param variance the variance of the position of the occurrence
+   * @param occurrenceQualifiers the primary qualifiers of the occurrence, such as {@code @Nullable}
+   *     for {@code @Nullable T}; empty for an unannotated occurrence. Substitution replaces the
+   *     ground type argument's primary qualifiers by them, so in their hierarchies the part does
+   *     not constrain the primary qualifier of the ground type argument.
    */
-  private record ParameterParts(
-      List<AnnotatedTypeMirror> covariant,
-      List<AnnotatedTypeMirror> contravariant,
-      List<AnnotatedTypeMirror> invariant) {
+  private record ParameterPart(
+      AnnotatedTypeMirror type,
+      ParameterPartVariance variance,
+      AnnotationMirrorSet occurrenceQualifiers) {}
 
-    /** Creates an empty set of parts. */
-    ParameterParts() {
-      this(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+  /**
+   * Returns the parts of the declared parameter types of an explicitly typed lambda that correspond
+   * to occurrences of {@code typeVariable} in the parameter types of the functional method that the
+   * lambda implements.
+   *
+   * @param functionalParamTypes the parameter types of the functional method, as computed by {@link
+   *     #functionalMethodParameterTypes}; not side-effected
+   * @param lambdaParamTypes the declared parameter types of the lambda; not side-effected
+   * @param typeVariable a type parameter of the functional interface that is the target of the
+   *     lambda
+   * @return the parts of {@code lambdaParamTypes} that correspond to occurrences of {@code
+   *     typeVariable} in {@code functionalParamTypes}
+   */
+  private List<ParameterPart> lambdaParameterParts(
+      List<AnnotatedTypeMirror> functionalParamTypes,
+      List<AnnotatedTypeMirror> lambdaParamTypes,
+      TypeVariable typeVariable) {
+    List<ParameterPart> parts = new ArrayList<>();
+    for (int i = 0; i < functionalParamTypes.size(); i++) {
+      // Combining the parts might side-effect them, so use a copy of the lambda parameter type,
+      // which other type variables use too.
+      addPartsAtTypeVariable(
+          functionalParamTypes.get(i),
+          lambdaParamTypes.get(i).deepCopy(),
+          typeVariable,
+          ParameterPartVariance.COVARIANT,
+          parts);
     }
-
-    /**
-     * Adds a part at a position with the given variance.
-     *
-     * @param variance the variance of the position of {@code part}
-     * @param part a part of a lambda parameter type
-     */
-    void add(ParameterPartVariance variance, AnnotatedTypeMirror part) {
-      switch (variance) {
-        case COVARIANT -> covariant.add(part);
-        case CONTRAVARIANT -> contravariant.add(part);
-        case INVARIANT -> invariant.add(part);
-      }
-    }
+    return parts;
   }
 
   /**
-   * Returns the ground type argument for {@code typeVariable} that the declared parameter types of
-   * an explicitly typed lambda, {@code lambdaParamTypes}, determine, from the parts of those types
-   * that correspond to occurrences of {@code typeVariable} in {@code functionalParamTypes}, the
-   * parameter types of the functional method that the lambda implements. For example, suppose that
-   * the functional interface is {@code Function<T, R>} and {@code typeVariable} is {@code T}. If
-   * the lambda is {@code (Object x) -> x.toString()}, then the result is the type of {@code x}. If
-   * the parameter type of the functional method were {@code List<T>} and the lambda were {@code
-   * (List<Object> x) -> x.size()}, then the result would be the type argument of the type of {@code
-   * x}.
+   * Returns the ground type argument for a type variable that the declared parameter types of an
+   * explicitly typed lambda determine, from the parts of those types that correspond to occurrences
+   * of the type variable. For example, suppose that the functional interface is {@code Function<T,
+   * R>} and the type variable is {@code T}. If the lambda is {@code (Object x) -> x.toString()},
+   * then the result is the type of {@code x}. If the parameter type of the functional method were
+   * {@code List<T>} and the lambda were {@code (List<Object> x) -> x.size()}, then the result would
+   * be the type argument of the type of {@code x}.
    *
    * <p>Each part constrains the ground type argument according to its {@link
    * ParameterPartVariance}. If any part is at an invariant position, the result is the greatest
@@ -5648,51 +5661,25 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * that every parameter of the lambda accepts it. Otherwise, the result is the least upper bound
    * of the parts at contravariant positions and of {@code lowerBound}.
    *
-   * <p>A part that corresponds to an occurrence of {@code typeVariable} that has a primary
-   * qualifier in some hierarchy, such as {@code @Nullable T}, constrains every part of the ground
-   * type argument except its primary qualifier in that hierarchy, which substitution replaces
-   * there. An occurrence such as {@code @Initialized T} under the Nullness Checker still constrains
-   * the primary qualifier in the nullness hierarchy. In each hierarchy, the primary qualifier of
-   * the result comes from the parts that constrain it, combined in the same way. If no part
-   * constrains the primary qualifier in some hierarchy, then the result has the effective qualifier
-   * of {@code lowerBound} in that hierarchy as its primary qualifier if it is a declared or array
-   * type, whose nested qualifiers the parts constrain, and otherwise the result is null.
+   * <p>A part that corresponds to an occurrence of the type variable that has a primary qualifier
+   * in some hierarchy, such as {@code @Nullable T}, constrains every part of the ground type
+   * argument except its primary qualifier in that hierarchy, which substitution replaces there. An
+   * occurrence such as {@code @Initialized T} under the Nullness Checker still constrains the
+   * primary qualifier in the nullness hierarchy. In each hierarchy, the primary qualifier of the
+   * result comes from the parts that constrain it, combined in the same way. If no part constrains
+   * the primary qualifier in some hierarchy, then the result has the effective qualifier of {@code
+   * lowerBound} in that hierarchy as its primary qualifier if it is a declared or array type, whose
+   * nested qualifiers the parts constrain, and otherwise the result is null.
    *
-   * <p>{@link #makeGroundTargetType} calls this method once for each type variable, so the caller
-   * computes {@code functionalParamTypes} and {@code lambdaParamTypes} once and passes them to
-   * every call.
-   *
-   * @param functionalParamTypes the parameter types of the functional method that the lambda
-   *     implements, as computed by {@link #functionalMethodParameterTypes}; not side-effected
-   * @param lambdaParamTypes the declared parameter types of the lambda; not side-effected
-   * @param typeVariable a type parameter of the functional interface that is the target of the
-   *     lambda
-   * @param lowerBound the lower bound of the wildcard type argument for {@code typeVariable}; not
+   * @param parts the parts of the lambda's declared parameter types that correspond to occurrences
+   *     of the type variable, as computed by {@link #lambdaParameterParts}; not side-effected
+   * @param lowerBound the lower bound of the wildcard type argument for the type variable; not
    *     side-effected
-   * @return the ground type argument for {@code typeVariable} that the declared parameter types of
-   *     the lambda determine, or null if no part of them constrains it
+   * @return the ground type argument for the type variable that the declared parameter types of the
+   *     lambda determine, or null if no part of them constrains it
    */
   private @Nullable AnnotatedTypeMirror lambdaParameterTypeFor(
-      List<AnnotatedTypeMirror> functionalParamTypes,
-      List<AnnotatedTypeMirror> lambdaParamTypes,
-      TypeVariable typeVariable,
-      AnnotatedTypeMirror lowerBound) {
-    ParameterParts parts = new ParameterParts();
-    AnnotationMirrorMap<ParameterParts> primaryParts = new AnnotationMirrorMap<>();
-    for (AnnotationMirror top : qualHierarchy.getTopAnnotations()) {
-      primaryParts.put(top, new ParameterParts());
-    }
-    for (int i = 0; i < functionalParamTypes.size(); i++) {
-      // The parts are combined below, which might side-effect them, so use a copy of the lambda
-      // parameter type, which other type variables use too.
-      addPartsAtTypeVariable(
-          functionalParamTypes.get(i),
-          lambdaParamTypes.get(i).deepCopy(),
-          typeVariable,
-          ParameterPartVariance.COVARIANT,
-          parts,
-          primaryParts);
-    }
+      List<ParameterPart> parts, AnnotatedTypeMirror lowerBound) {
     AnnotatedTypeMirror result = combineLambdaParameterParts(parts, lowerBound);
     if (result == null) {
       return null;
@@ -5702,9 +5689,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         result.getKind() == TypeKind.DECLARED || result.getKind() == TypeKind.ARRAY;
     // The effective qualifiers of lowerBound, computed only if needed.
     AnnotationMirrorSet lowerBoundAnnos = null;
-    for (Map.Entry<AnnotationMirror, ParameterParts> entry : primaryParts.entrySet()) {
-      AnnotationMirror top = entry.getKey();
-      AnnotatedTypeMirror primarySource = combineLambdaParameterParts(entry.getValue(), lowerBound);
+    for (AnnotationMirror top : qualHierarchy.getTopAnnotations()) {
+      List<ParameterPart> primaryParts = new ArrayList<>(parts);
+      primaryParts.removeIf(part ->
+          qualHierarchy.findAnnotationInHierarchy(part.occurrenceQualifiers(), top) != null);
+      AnnotatedTypeMirror primarySource = combineLambdaParameterParts(primaryParts, lowerBound);
       AnnotationMirror anno;
       if (primarySource != null) {
         // primarySource might have no primary qualifier in this hierarchy, as an unannotated type
@@ -5727,6 +5716,51 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
+   * Returns true if the declared parameter types of an explicitly typed lambda accept {@code
+   * typeArg} as the ground type argument for a type variable. That is, {@code typeArg}, with the
+   * primary qualifiers of the corresponding occurrence of the type variable, satisfies the
+   * constraint that {@link ParameterPartVariance} describes for each part.
+   *
+   * @param parts the parts of the lambda's declared parameter types that correspond to occurrences
+   *     of the type variable, as computed by {@link #lambdaParameterParts}; not side-effected
+   * @param typeArg a candidate ground type argument for the type variable; not side-effected
+   * @return true if the declared parameter types of the lambda accept {@code typeArg}
+   */
+  private boolean lambdaParametersAccept(List<ParameterPart> parts, AnnotatedTypeMirror typeArg) {
+    for (ParameterPart part : parts) {
+      AnnotatedTypeMirror instance = typeArg;
+      if (!part.occurrenceQualifiers().isEmpty()) {
+        instance = typeArg.deepCopy();
+        instance.replaceAnnotations(part.occurrenceQualifiers());
+      }
+      if (part.variance() != ParameterPartVariance.CONTRAVARIANT
+          && !isJavaAndAnnotatedSubtype(instance, part.type())) {
+        return false;
+      }
+      if (part.variance() != ParameterPartVariance.COVARIANT
+          && !isJavaAndAnnotatedSubtype(part.type(), instance)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns true if {@code subtype} is a subtype of {@code supertype}, considering both Java types
+   * and qualifiers. By contrast, {@link TypeHierarchy#isSubtype(AnnotatedTypeMirror,
+   * AnnotatedTypeMirror)} can crash if the Java types are not in the subtype relationship.
+   *
+   * @param subtype the possible subtype
+   * @param supertype the possible supertype
+   * @return true if {@code subtype} is a subtype of {@code supertype}
+   */
+  private boolean isJavaAndAnnotatedSubtype(
+      AnnotatedTypeMirror subtype, AnnotatedTypeMirror supertype) {
+    return types.isSubtype(subtype.getUnderlyingType(), supertype.getUnderlyingType())
+        && getTypeHierarchy().isSubtype(subtype, supertype);
+  }
+
+  /**
    * Combines parts of the declared parameter types of an explicitly typed lambda, for {@link
    * #lambdaParameterTypeFor}. If any part is at an invariant position, the result is the greatest
    * lower bound of those parts. Otherwise, the result is the greatest lower bound of the parts at
@@ -5745,17 +5779,22 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @return the combination of {@code parts}, which might be one of them, or null if there are none
    */
   private @Nullable AnnotatedTypeMirror combineLambdaParameterParts(
-      ParameterParts parts, AnnotatedTypeMirror lowerBound) {
+      List<ParameterPart> parts, AnnotatedTypeMirror lowerBound) {
+    ParameterPartVariance glbVariance =
+        parts.stream().anyMatch(part -> part.variance() == ParameterPartVariance.INVARIANT)
+            ? ParameterPartVariance.INVARIANT
+            : ParameterPartVariance.COVARIANT;
     AnnotatedTypeMirror result = null;
-    List<AnnotatedTypeMirror> glbParts =
-        !parts.invariant().isEmpty() ? parts.invariant() : parts.covariant();
-    for (AnnotatedTypeMirror part : glbParts) {
-      result = (result == null ? part : lambdaParameterPartsGLB(result, part));
+    for (ParameterPart part : parts) {
+      if (part.variance() == glbVariance) {
+        result = (result == null ? part.type() : lambdaParameterPartsGLB(result, part.type()));
+      }
     }
-    if (result == null && !parts.contravariant().isEmpty()) {
+    if (result == null && !parts.isEmpty()) {
+      // Every part is at a contravariant position.
       result = lowerBound;
-      for (AnnotatedTypeMirror part : parts.contravariant()) {
-        result = lambdaParameterPartsLUB(result, part);
+      for (ParameterPart part : parts) {
+        result = lambdaParameterPartsLUB(result, part.type());
       }
     }
     return result;
@@ -5908,9 +5947,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Returns the least upper bound of two parts of the declared parameter types of an explicitly
-   * typed lambda, for {@link #lambdaParameterTypeFor} and {@link #lambdaParameterPartsGLB}. It is
-   * the result of {@link AnnotatedTypes#leastUpperBound}, except that for each wildcard type
-   * argument with a {@code super} bound, the {@code super} bound is the result of {@link
+   * typed lambda, for {@link #lambdaParameterTypeFor} and {@link #lambdaParameterPartsGLB}. If one
+   * operand is a subtype of the other, the result is a copy of the supertype. Otherwise, it is the
+   * result of {@link AnnotatedTypes#leastUpperBound}, except that for each wildcard type argument
+   * with a {@code super} bound, the {@code super} bound is the result of {@link
    * #lambdaParameterPartsGLB}, and the {@code extends} bound of each other wildcard type argument,
    * each type argument that the type hierarchy treats as {@link
    * org.checkerframework.framework.qual.Covariant}, and each array component type is the result of
@@ -5930,7 +5970,15 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   private AnnotatedTypeMirror lambdaParameterPartsLUB(
       AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
-    // The result is a new type, so it may be side-effected.
+    // `leastUpperBound` can return a type that is not an upper bound, or can crash, even if one
+    // operand is a subtype of the other.  Examples are two uses of a type variable, such as `E` and
+    // `@Nullable E`, and two types whose type arguments are `X` and `? super Y`.
+    if (isJavaAndAnnotatedSubtype(type1, type2)) {
+      return type2.deepCopy();
+    } else if (isJavaAndAnnotatedSubtype(type2, type1)) {
+      return type1.deepCopy();
+    }
+    // The result is a new type, so it can be side-effected.
     AnnotatedTypeMirror lub = AnnotatedTypes.leastUpperBound(this, type1, type2);
     refineLambdaParameterPartsLUB(lub, type1, type2);
     return lub;
@@ -6069,9 +6117,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * of the ground type argument in that hierarchy, because substitution replaces the ground type
    * argument's primary qualifier there. It still constrains the rest of the ground type argument,
    * such as the qualifier on {@code String} in {@code View<@Nullable String>}, and its primary
-   * qualifiers in the other hierarchies. This method adds the corresponding part to {@code parts}
-   * and to the entry of {@code primaryParts} for each hierarchy in which the occurrence has no
-   * primary qualifier.
+   * qualifiers in the other hierarchies. So this method records the primary qualifiers of the
+   * occurrence.
    *
    * @param type a type that might contain {@code typeVariable}
    * @param instance an annotated type whose underlying type is the underlying type of {@code type}
@@ -6080,18 +6127,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @param variance the variance of the position of {@code type}
    * @param parts the parts to which this method adds each part of {@code instance} that corresponds
    *     to an occurrence of {@code typeVariable} in {@code type}
-   * @param primaryParts a map from each top qualifier to the parts to which this method adds each
-   *     part of {@code instance} that corresponds to an occurrence of {@code typeVariable} in
-   *     {@code type} that has no primary qualifier in that hierarchy, and so constrains the primary
-   *     qualifier of the ground type argument in that hierarchy
    */
   private void addPartsAtTypeVariable(
       AnnotatedTypeMirror type,
       AnnotatedTypeMirror instance,
       TypeVariable typeVariable,
       ParameterPartVariance variance,
-      ParameterParts parts,
-      AnnotationMirrorMap<ParameterParts> primaryParts) {
+      List<ParameterPart> parts) {
     if (!((Type) type.getUnderlyingType()).contains((Type) typeVariable)) {
       // No part of `instance` corresponds to an occurrence of typeVariable.  Returning here also
       // avoids following the type arguments of a raw type, which are wildcards whose extends bound
@@ -6100,12 +6142,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       return;
     }
     if (types.isSameType(type.getUnderlyingType(), typeVariable)) {
-      parts.add(variance, instance);
-      for (Map.Entry<AnnotationMirror, ParameterParts> entry : primaryParts.entrySet()) {
-        if (type.getPrimaryAnnotationInHierarchy(entry.getKey()) == null) {
-          entry.getValue().add(variance, instance);
-        }
-      }
+      parts.add(new ParameterPart(instance, variance, type.getPrimaryAnnotations()));
       return;
     }
     switch (type.getKind()) {
@@ -6128,8 +6165,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
                 typeArg.getKind() == TypeKind.WILDCARD || covariantIndexes.contains(i)
                     ? variance
                     : ParameterPartVariance.INVARIANT,
-                parts,
-                primaryParts);
+                parts);
           }
         }
         // The type variable might occur in the enclosing type of an inner type, as in
@@ -6137,8 +6173,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         AnnotatedDeclaredType enclosing = declared.getEnclosingType();
         AnnotatedDeclaredType instanceEnclosing = instanceDeclared.getEnclosingType();
         if (enclosing != null && instanceEnclosing != null) {
-          addPartsAtTypeVariable(
-              enclosing, instanceEnclosing, typeVariable, variance, parts, primaryParts);
+          addPartsAtTypeVariable(enclosing, instanceEnclosing, typeVariable, variance, parts);
         }
       }
       case ARRAY -> {
@@ -6148,8 +6183,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
               ((AnnotatedArrayType) instance).getComponentType(),
               typeVariable,
               checker.hasOption("invariantArrays") ? ParameterPartVariance.INVARIANT : variance,
-              parts,
-              primaryParts);
+              parts);
         }
       }
       case WILDCARD -> {
@@ -6165,8 +6199,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
               instanceWildcard.getExtendsBound(),
               typeVariable,
               variance,
-              parts,
-              primaryParts);
+              parts);
         }
         if (wildcard.getSuperBound() != null) {
           addPartsAtTypeVariable(
@@ -6174,8 +6207,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
               instanceWildcard.getSuperBound(),
               typeVariable,
               variance.flip(),
-              parts,
-              primaryParts);
+              parts);
         }
       }
       default -> {}
@@ -6608,9 +6640,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         (DeclaredType) functionalType.getUnderlyingType().asElement().asType();
     Map<TypeVariable, AnnotatedTypeMirror> typeVarToTypeArg =
         new HashMap<>(functionalType.getTypeArguments().size());
-    // The indexes of the type arguments whose ground type argument comes from the parameter types
-    // of explicitlyTypedLambda.
-    List<Integer> lambdaParamTypeIndexes = new ArrayList<>();
+    // For each type argument whose ground type argument comes from the parameter types of
+    // explicitlyTypedLambda, a map from its index to the corresponding parts of those types.
+    Map<Integer, List<ParameterPart>> lambdaParts = new LinkedHashMap<>();
     // The parameter types of lambdaMethod as a member of declaredType, and the declared parameter
     // types of explicitlyTypedLambda.  Each is computed when first needed, and then reused for
     // every type argument.
@@ -6671,6 +6703,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           // True if the type variable occurs in a parameter type of lambdaMethod, so that the
           // parameter types of explicitlyTypedLambda constrain the ground type argument.
           boolean constrainedByLambda = false;
+          List<ParameterPart> parts = new ArrayList<>();
           AnnotatedTypeMirror lambdaParamType = null;
           if (explicitlyTypedLambda != null) {
             if (functionalParamTypes == null) {
@@ -6685,9 +6718,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
                   lambdaParamTypes.add(getAnnotatedType(lambdaParam));
                 }
               }
-              lambdaParamType =
-                  lambdaParameterTypeFor(
-                      functionalParamTypes, lambdaParamTypes, typeVariable, superBound);
+              parts = lambdaParameterParts(functionalParamTypes, lambdaParamTypes, typeVariable);
+              lambdaParamType = lambdaParameterTypeFor(parts, superBound);
             }
           }
           final AnnotatedTypeMirror newArg;
@@ -6698,8 +6730,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
               lambdaParamType =
                   restrictToUpperBound(lambdaParamType, wildcardType.getExtendsBound());
             }
+            // The greatest lower bound of several parts might not be expressible as a type.  Then
+            // lambdaParamType might not be a subtype of each part, and the lambda's parameters
+            // might accept the lower bound but not lambdaParamType.
             if (lambdaParamType != null
-                && getTypeHierarchy().isSubtype(superBound, lambdaParamType)) {
+                && getTypeHierarchy().isSubtype(superBound, lambdaParamType)
+                && (lambdaParametersAccept(parts, lambdaParamType)
+                    || !lambdaParametersAccept(parts, superBound))) {
               // The ground type argument occurs in the type of a parameter of the functional
               // method, so it is the corresponding part of the declared type of the lambda
               // parameter, qualifiers included, restricted to the bound of the type parameter.  If
@@ -6712,12 +6749,18 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
               // qualifiers, so a nested qualifier might still violate the declared bound.  The
               // loop below checks the declared bound once every ground type argument is known.
               newArg = lambdaParamType;
-              lambdaParamTypeIndexes.add(i);
+              lambdaParts.put(i, parts);
             } else {
-              // The lambda does not accept every value that the target permits.
+              // The lambda does not accept every value that the target permits, or it does not
+              // accept lambdaParamType.
               newArg =
                   groundSuperWildcardFromJavac(
-                      i, functionalType, groundTargetJavaType, declaredType, typeVarToTypeArg);
+                      i,
+                      functionalType,
+                      groundTargetJavaType,
+                      declaredType,
+                      typeVarToTypeArg,
+                      parts);
             }
           } else {
             newArg = superBound;
@@ -6745,7 +6788,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // the loop terminates.
     while (true) {
       List<Integer> failing = new ArrayList<>();
-      for (int i : lambdaParamTypeIndexes) {
+      for (int i : lambdaParts.keySet()) {
         TypeVariable typeVariable = (TypeVariable) declaredType.getTypeArguments().get(i);
         AnnotatedTypeMirror arg = typeVarToTypeArg.get(typeVariable);
         assert arg != null : "@AssumeAssertion(nullness): the loop above grounds every type arg";
@@ -6761,9 +6804,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       Map<TypeVariable, AnnotatedTypeMirror> trial = new HashMap<>(typeVarToTypeArg);
       Map<Integer, AnnotatedTypeMirror> fallbacks = new HashMap<>(failing.size());
       for (int i : failing) {
+        List<ParameterPart> parts = lambdaParts.get(i);
+        assert parts != null : "@AssumeAssertion(nullness): i was a key of lambdaParts";
         AnnotatedTypeMirror fallback =
             groundSuperWildcardFromJavac(
-                i, functionalType, groundTargetJavaType, declaredType, typeVarToTypeArg);
+                i, functionalType, groundTargetJavaType, declaredType, typeVarToTypeArg, parts);
         fallbacks.put(i, fallback);
         trial.put((TypeVariable) declaredType.getTypeArguments().get(i), fallback);
       }
@@ -6784,7 +6829,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         AnnotatedTypeMirror fallback = fallbacks.get(i);
         assert fallback != null : "@AssumeAssertion(nullness): computed for every failing index";
         typeVarToTypeArg.put((TypeVariable) declaredType.getTypeArguments().get(i), fallback);
-        lambdaParamTypeIndexes.remove(Integer.valueOf(i));
+        lambdaParts.remove(i);
       }
     }
 
@@ -6816,23 +6861,27 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * <p>If javac's type argument is the same Java type as the lower bound, then the result is the
    * lower bound, nested qualifiers included. If javac's type argument is a type variable, then the
-   * result is that type variable, whose lower bound has the effective qualifiers of the lower bound
-   * of the wildcard. A lower bound that is a type variable, such as {@code E} in {@code Consumer<?
-   * super E>}, has no primary qualifiers.
+   * result is that type variable, restricted to the upper bound of the wildcard. It has no primary
+   * qualifiers if it is then a supertype of the lower bound, and otherwise it has the effective
+   * qualifiers of the lower bound as its primary qualifiers.
    *
-   * <p>Otherwise, javac's type argument is a supertype of the lower bound's underlying type. If
-   * javac's type argument, with the primary qualifiers of the lower bound and default qualifiers
-   * elsewhere, is a supertype of the lower bound and is within the declared bound of the type
-   * parameter, then it is the result. This keeps the shape of javac's type argument, such as {@code
-   * List<? extends String>} for the lower bound {@code List<String>}. Otherwise, if javac's type
-   * argument with the qualifiers of the lower bound where their positions correspond, as computed
-   * by {@link #adaptQualifiersToShape}, satisfies both conditions, then it is the result. This
-   * keeps the shape of javac's type argument and the nested qualifiers of the lower bound, such as
-   * {@code Map<? extends @Nullable String, ? extends String>} for the lower bound {@code
-   * Map<@Nullable String, String>}. Otherwise, the result is the supertype of the lower bound whose
-   * Java type is javac's type argument, which keeps the nested qualifiers of the lower bound, such
-   * as {@code @Nullable} in {@code Consumer<? super ArrayList<@Nullable String>>} when javac's type
-   * argument is {@code List<String>}.
+   * <p>Otherwise, javac's type argument is a supertype of the lower bound's underlying type. This
+   * method uses the first suitable one of the types below. A type is suitable if it is a supertype
+   * of the lower bound, it is within the declared bound of the type parameter, and the lambda's
+   * parameters accept it if they accept the lower bound. The last condition matters when no single
+   * type of javac's shape is a subtype of the types of two parameters.
+   *
+   * <p>If javac's type argument, with the primary qualifiers of the lower bound and default
+   * qualifiers elsewhere, is suitable, then it is the result. This keeps the shape of javac's type
+   * argument, such as {@code List<? extends String>} for the lower bound {@code List<String>}.
+   * Otherwise, if javac's type argument with the qualifiers of the lower bound where their
+   * positions correspond, as computed by {@link #adaptQualifiersToShape}, is suitable, then it is
+   * the result. This keeps the shape of javac's type argument and the nested qualifiers of the
+   * lower bound, such as {@code Map<? extends @Nullable String, ? extends String>} for the lower
+   * bound {@code Map<@Nullable String, String>}. Otherwise, the result is the supertype of the
+   * lower bound whose Java type is javac's type argument, which keeps the nested qualifiers of the
+   * lower bound, such as {@code @Nullable} in {@code Consumer<? super ArrayList<@Nullable String>>}
+   * when javac's type argument is {@code List<String>}.
    *
    * @param index the index of the type argument
    * @param functionalType the functional interface type, whose type argument at {@code index} is a
@@ -6843,6 +6892,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *     its own type parameters
    * @param groundArgs the ground type arguments that are known so far, for type parameters of
    *     {@code declaredType}
+   * @param parts the parts of the lambda's declared parameter types that correspond to occurrences
+   *     of the type parameter at {@code index}
    * @return the ground type argument at {@code index}
    */
   private AnnotatedTypeMirror groundSuperWildcardFromJavac(
@@ -6850,7 +6901,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       AnnotatedDeclaredType functionalType,
       DeclaredType groundTargetJavaType,
       DeclaredType declaredType,
-      Map<TypeVariable, AnnotatedTypeMirror> groundArgs) {
+      Map<TypeVariable, AnnotatedTypeMirror> groundArgs,
+      List<ParameterPart> parts) {
     AnnotatedWildcardType wildcardType =
         (AnnotatedWildcardType) functionalType.getTypeArguments().get(index);
     AnnotatedTypeMirror superBound = wildcardType.getSuperBound();
@@ -6859,32 +6911,37 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         superBound.getUnderlyingType(), correctArgType, types)) {
       return superBound;
     }
+    AnnotationMirrorSet superBoundAnnos =
+        AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, superBound);
     if (correctArgType.getKind() == TypeKind.TYPEVAR) {
-      AnnotatedTypeVariable result =
-          (AnnotatedTypeVariable) this.toAnnotatedType(correctArgType, false);
-      result
-          .getUpperBound()
-          .replaceAnnotations(wildcardType.getExtendsBound().getPrimaryAnnotations());
-      result
-          .getLowerBound()
-          .replaceAnnotations(AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, superBound));
-      return result;
+      // The declaration supplies the qualifiers of the type variable's bounds.
+      AnnotatedTypeMirror typeVarUse =
+          getAnnotatedType(((TypeVariable) correctArgType).asElement()).asUse();
+      AnnotatedTypeMirror result = restrictToUpperBound(typeVarUse, wildcardType.getExtendsBound());
+      if (getTypeHierarchy().isSubtype(superBound, result)) {
+        return result;
+      }
+      typeVarUse.replaceAnnotations(superBoundAnnos);
+      return restrictToUpperBound(typeVarUse, wildcardType.getExtendsBound());
     }
     AnnotatedTypeMirror javacArg = this.toAnnotatedType(correctArgType, false);
-    javacArg.replaceAnnotations(AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, superBound));
+    javacArg.replaceAnnotations(superBoundAnnos);
     addDefaultAnnotations(javacArg);
     TypeVariable typeVariable = (TypeVariable) declaredType.getTypeArguments().get(index);
-    if (getTypeHierarchy().isSubtype(superBound, javacArg)
-        && isWithinDeclaredBound(
-            javacArg, typeVariable, declaredType, functionalType, groundArgs)) {
+    boolean lowerBoundAccepted = lambdaParametersAccept(parts, superBound);
+    Predicate<AnnotatedTypeMirror> isSuitable =
+        candidate ->
+            getTypeHierarchy().isSubtype(superBound, candidate)
+                && isWithinDeclaredBound(
+                    candidate, typeVariable, declaredType, functionalType, groundArgs)
+                && (!lowerBoundAccepted || lambdaParametersAccept(parts, candidate));
+    if (isSuitable.test(javacArg)) {
       return javacArg;
     }
     AnnotatedTypeMirror adaptedArg =
         adaptQualifiersToShape(this.toAnnotatedType(correctArgType, false), superBound);
     addDefaultAnnotations(adaptedArg);
-    if (getTypeHierarchy().isSubtype(superBound, adaptedArg)
-        && isWithinDeclaredBound(
-            adaptedArg, typeVariable, declaredType, functionalType, groundArgs)) {
+    if (isSuitable.test(adaptedArg)) {
       return adaptedArg;
     }
     return AnnotatedTypes.asSuper(this, superBound, this.toAnnotatedType(correctArgType, false));
