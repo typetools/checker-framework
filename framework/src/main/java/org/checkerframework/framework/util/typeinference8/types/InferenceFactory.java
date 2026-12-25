@@ -1398,9 +1398,9 @@ public class InferenceFactory {
             new ProperType(result, context),
             qh,
             context.modelTypes);
-    // Compare the enclosing types too, which the type hierarchy does not.  Otherwise, an origin
-    // could be kept that, when instantiations are applied again, would replace the annotations of
-    // an enclosing type of the result by those of `input`.
+    // Compare the type arguments of enclosing types too, which the type hierarchy does not.
+    // Otherwise, an origin could be kept that, when instantiations are applied again, would replace
+    // the annotations of those type arguments of the result by those of `input`.
     if (!context.areMutualSubtypesIncludingEnclosingTypes(compared.type1(), compared.type2())) {
       return null;
     }

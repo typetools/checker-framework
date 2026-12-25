@@ -492,7 +492,9 @@ public class Typing extends TypeConstraint {
    *       upper bound of that variable.
    * </ul>
    *
-   * <p>This method adds no bound from a component type that ignores annotations.
+   * <p>This method adds no bound from a component type that ignores annotations. It adds no
+   * qualifier in a hierarchy in which the use of the variable has a primary annotation (see {@link
+   * UseOfVariable#addQualifierBoundInUnannotatedHierarchies}).
    *
    * <p>This method does the same for corresponding component types of the component types, at each
    * level of nesting, as {@link #reduceSubtypeArray} does when it recurs on a component subtype
@@ -534,7 +536,7 @@ public class Typing extends TypeConstraint {
           && sOriginComponent.isUseOfVariable()
           && !tComponentType.ignoreAnnotations) {
         ((UseOfVariable) sOriginComponent)
-            .addQualifierBound(
+            .addQualifierBoundInUnannotatedHierarchies(
                 BoundKind.LOWER,
                 AbstractQualifier.removeUnsolvedPolymorphic(tComponentType.getQualifiers()));
       }
@@ -546,7 +548,7 @@ public class Typing extends TypeConstraint {
           && tOriginComponent.isUseOfVariable()
           && !sComponentType.ignoreAnnotations) {
         ((UseOfVariable) tOriginComponent)
-            .addQualifierBound(
+            .addQualifierBoundInUnannotatedHierarchies(
                 BoundKind.UPPER,
                 AbstractQualifier.removeUnsolvedPolymorphic(sComponentType.getQualifiers()));
       }
