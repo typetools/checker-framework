@@ -1059,6 +1059,23 @@ public class Issue3028 {
     Object f = (FixedNestedFirstView<@NonNull String>) v;
   }
 
+  interface FixedNestedQualifierView<T> extends View<View2<@NonNull T, T>> {}
+
+  // The declaration of FixedNestedQualifierView fixes the qualifier of the first type argument of
+  // View2, so the wider first type argument within `v` does not matter.  The second type argument
+  // of View2 is invariant, so it forces T to be @NonNull String.
+  void covariantDowncastDeclarationFixedNestedQualifier(
+      View<View2<@Nullable String, @NonNull String>> v) {
+    Object f = (FixedNestedQualifierView<@NonNull String>) v;
+  }
+
+  // The value of `v` is a FixedNestedQualifierView<@Nullable String>.
+  void unsafeCovariantDowncastDeclarationFixedNestedQualifier(
+      View<View2<@Nullable String, @Nullable String>> v) {
+    // :: warning: [cast.unsafe]
+    Object f = (FixedNestedQualifierView<@NonNull String>) v;
+  }
+
   @Covariant(0)
   static class CovariantOuterOfInvariant<X> {
     class Member<Y> {}
@@ -1082,6 +1099,57 @@ public class Issue3028 {
       CovariantOuterOfInvariant<@Nullable String>.Member<@Nullable String> m) {
     // :: warning: [cast.unsafe]
     Object c = (MemberChild<@NonNull String>) m;
+  }
+
+  static class PartlyDeterminedMemberChild<T, U>
+      extends CovariantOuterOfInvariant<CovariantView2<T, U>>.Member<T> {
+    PartlyDeterminedMemberChild(CovariantOuterOfInvariant<CovariantView2<T, U>> outer) {
+      outer.super();
+    }
+  }
+
+  // The invariant type argument of Member forces T to be @NonNull String, so the first type
+  // argument of CovariantView2 within the value's enclosing type is @NonNull String too.  U is not
+  // determined, so the second type argument of CovariantView2 is compared.
+  void covariantEnclosingTypeArgumentPartlyDeterminedByInvariantMember(
+      CovariantOuterOfInvariant<CovariantView2<@Nullable String, @NonNull String>>.Member<
+              @NonNull String>
+          m) {
+    Object c = (PartlyDeterminedMemberChild<@NonNull String, @NonNull String>) m;
+  }
+
+  // The value of `m` can be a PartlyDeterminedMemberChild<@NonNull String, @Nullable String>.
+  void unsafeCovariantEnclosingTypeArgumentPartlyDeterminedByInvariantMember(
+      CovariantOuterOfInvariant<CovariantView2<@Nullable String, @Nullable String>>.Member<
+              @NonNull String>
+          m) {
+    // :: warning: [cast.unsafe]
+    Object c = (PartlyDeterminedMemberChild<@NonNull String, @NonNull String>) m;
+  }
+
+  static class FixedEnclosingMemberChild<T, U>
+      extends CovariantOuterOfInvariant<CovariantView2<@NonNull String, U>>.Member<T> {
+    FixedEnclosingMemberChild(CovariantOuterOfInvariant<CovariantView2<@NonNull String, U>> outer) {
+      outer.super();
+    }
+  }
+
+  // The declaration of FixedEnclosingMemberChild fixes the first type argument of CovariantView2
+  // within the enclosing type, so the wider first type argument within `m` does not matter.
+  void covariantEnclosingTypeArgumentDeclarationFixedPart(
+      CovariantOuterOfInvariant<CovariantView2<@Nullable String, @NonNull String>>.Member<
+              @NonNull String>
+          m) {
+    Object c = (FixedEnclosingMemberChild<@NonNull String, @NonNull String>) m;
+  }
+
+  // The value of `m` can be a FixedEnclosingMemberChild<@NonNull String, @Nullable String>.
+  void unsafeCovariantEnclosingTypeArgumentDeclarationFixedPart(
+      CovariantOuterOfInvariant<CovariantView2<@Nullable String, @Nullable String>>.Member<
+              @NonNull String>
+          m) {
+    // :: warning: [cast.unsafe]
+    Object c = (FixedEnclosingMemberChild<@NonNull String, @NonNull String>) m;
   }
 
   @Covariant(0)
@@ -1278,5 +1346,21 @@ public class Issue3028 {
     Object l = (List<? extends @NonNull Object>) r;
     Object l2 = (List<?>) r;
     Object l3 = (List<? extends @NonNull Object>) s;
+  }
+
+  static class RunnableItems<E extends @NonNull Runnable> {
+    E[] get() {
+      throw new AssertionError();
+    }
+  }
+
+  // The component type of `box.get()` is a captured type variable whose upper bound is the
+  // intersection `T & Runnable`, one of whose bounds is a type variable.  javac reports an
+  // unchecked
+  // cast.
+  @SuppressWarnings("unchecked")
+  <T extends @NonNull List<@NonNull String>> void upcastArrayOfCapturedIntersection(
+      RunnableItems<? extends T> box) {
+    Object a = (@NonNull List<@NonNull String>[]) box.get();
   }
 }
