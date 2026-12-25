@@ -263,13 +263,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       String arrayString = arrayExpr.toString();
       LessThanLengthOf newInfo =
           (LessThanLengthOf) UBQualifier.createUBQualifier(arrayString, "-1");
-      // The qualifier of `dim` is about the values that the expressions in it had when `dim` was
-      // evaluated.  The rest of the right-hand side and the write of `node` itself might change
-      // them, as in `a = new int[(@LTLengthOf("a") int) i]`, where the bound is about the array
-      // that `a` referred to before the assignment.
+      // Keep a fact that a method call in a later dimension might invalidate, such as
+      // `@LTLengthOf("this.b")` for `i` in `a = new int[i][resetB()]`.  The store contains that
+      // fact for `i`.  If `combined` lacked the fact, then `combined` would be incomparable to the
+      // type in the store, and inserting `combined` would discard the new fact,
+      // `@LTEqLengthOf("a")`.
       UBQualifier previousQualifier =
-          withoutFactsNaming(stalePrevious)
-              .apply(qualifierWhenAssignmentCompletes(getUBQualifier(dim, in), dim, node));
+          withoutFactsNaming(stalePrevious).apply(getUBQualifier(dim, in));
       UBQualifier combined = previousQualifier.combineFacts(newInfo);
 
       // The dimension was evaluated before the assignment, so an expression in it that names the
@@ -1560,9 +1560,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * expression whose value might change after the node is evaluated (see {@link
    * #mayChangeBeforeAssignmentCompletes}). This is like {@link
    * #qualifierWhenComparisonCompletes(UBQualifier, Node)}, but for a node in the right-hand side of
-   * an assignment. For example, in {@code a = new int[(@LTLengthOf("a") int) i]}, the bound of the
-   * dimension is about the array that {@code a} referred to before the assignment, so it does not
-   * hold for the new array.
+   * an assignment. For example, in {@code d = keep(n, a = new int[0])} for a method {@code keep}
+   * whose return type is polymorphic, the type of the call is the type of {@code n}, which is about
+   * the array that {@code a} referred to before the call, so it does not hold for the new array.
    *
    * @param qualifier a qualifier of {@code node}
    * @param node a node in the right-hand side of {@code assignment}

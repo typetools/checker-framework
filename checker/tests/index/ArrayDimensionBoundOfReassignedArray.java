@@ -1,6 +1,7 @@
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.NonNegative;
+import org.checkerframework.checker.index.qual.Positive;
 
 // The type of an array dimension describes the arrays as they were when the dimension was
 // evaluated.  If the assignment of the new array reassigns an array that the type mentions, then
@@ -25,6 +26,22 @@ public class ArrayDimensionBoundOfReassignedArray {
     if (i < b.length) {
       a = new int[(int) i];
       @LTLengthOf("b") int j = i;
+      @LTEqLengthOf("a") int k = i;
+    }
+  }
+
+  int[] field = new int[10];
+
+  @Positive int resetField() {
+    field = new int[0];
+    return 1;
+  }
+
+  // The length of `a` is `i`, even though the second dimension reassigns an array that the type of
+  // `i` mentions.
+  void laterDimensionReassignsArray(@NonNegative int i) {
+    if (i < this.field.length) {
+      int[][] a = new int[i][resetField()];
       @LTEqLengthOf("a") int k = i;
     }
   }
