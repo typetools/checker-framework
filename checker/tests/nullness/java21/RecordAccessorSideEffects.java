@@ -7,8 +7,7 @@
 // @infer-stubs-skip-test
 
 // Test that matching a record pattern, in a case label or in an instanceof, applies all side
-// effects
-// of an impure record accessor, not only its effect on the switch selector expression.
+// effects of an impure record accessor, not only its effect on the switch selector expression.
 
 import org.checkerframework.checker.nullness.qual.EnsuresNonNull;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
@@ -70,6 +69,23 @@ public class RecordAccessorSideEffects {
     if (o instanceof Clearing(int x)) {
       // :: error: [dereference.of.nullable]
       f.hashCode();
+    }
+  }
+
+  // The accessor might reassign the operand, a field.  A successful match shows that the value
+  // that the instanceof tested is non-null, but not that the field is non-null after the accessor
+  // runs.
+  void accessorClearsOperandInInstanceof() {
+    if (f instanceof Clearing(int x)) {
+      // :: error: [dereference.of.nullable]
+      f.hashCode();
+    }
+  }
+
+  // The accessor cannot reassign a local variable, so the operand is non-null after a match.
+  void accessorCannotClearLocalOperandInInstanceof(@Nullable Object o) {
+    if (o instanceof Clearing(int x)) {
+      o.hashCode();
     }
   }
 

@@ -1223,13 +1223,38 @@ public abstract class CFAbstractTransfer<
     if (bindingVar != null && !bindingVarAnnos.isEmpty()) {
       refineBindingVariable(thenStore, JavaExpression.fromNode(bindingVar), bindingVarAnnos);
     }
-    if (!expAnnos.isEmpty()) {
+    if (!expAnnos.isEmpty() && !instanceOfPatternMightChangeOperand(node)) {
       JavaExpression expr = JavaExpression.fromNode(node.getOperand());
       for (AnnotationMirror anno : expAnnos) {
         thenStore.insertOrRefine(expr, anno);
       }
     }
     return new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
+  }
+
+  /**
+   * Returns true if matching the pattern of {@code node} might change the abstract value of its
+   * operand expression after the operand is evaluated. That is the case if the pattern invokes a
+   * record accessor that is not side-effect-free and the operand is an expression that the accessor
+   * might change, such as a field that it might reassign. Then a fact that a successful match
+   * establishes about the value that {@code node} tested, such as that it is non-null, does not
+   * necessarily hold for the operand expression after the match. An accessor cannot reassign a
+   * local variable, so this method returns false for one, unless the type system's refinements also
+   * depend on the state of the referenced object (see {@link
+   * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}).
+   *
+   * @param node an instanceof node
+   * @return true if matching the pattern of {@code node} might change the abstract value of its
+   *     operand expression
+   */
+  protected boolean instanceOfPatternMightChangeOperand(InstanceOfNode node) {
+    if (!recordPatternMightHaveSideEffects(node.getPatternNode())) {
+      return false;
+    }
+    JavaExpression operand = JavaExpression.fromNode(node.getOperand());
+    // A method call might read state that the accessor changes, even if its receiver and arguments
+    // are unassignable.
+    return operand.containsOfClass(MethodCall.class) || mightBeChangedByOtherCode(operand);
   }
 
   /**
