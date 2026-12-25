@@ -1144,7 +1144,7 @@ public final class ElementUtils {
     Type javacChoiceType = javacTypes.memberType(site, javacChoice);
     List<Type> result = javacChoiceType.getThrownTypes();
     for (MethodSymbol method : candidates) {
-      if (method == javacChoice) {
+      if (method.equals(javacChoice)) {
         continue;
       }
       Type methodType = javacTypes.memberType(site, method);
@@ -1293,7 +1293,7 @@ public final class ElementUtils {
     List<MethodSymbol> methods = new ArrayList<>(candidates.size());
     methods.add(merged);
     for (MethodSymbol method : candidates) {
-      if (method != merged) {
+      if (!method.equals(merged)) {
         methods.add(method);
       }
     }
@@ -1701,11 +1701,11 @@ public final class ElementUtils {
    */
   private static boolean isSubClass(
       Symbol sub, Symbol sup, com.sun.tools.javac.code.Types javacTypes) {
-    if (sub == sup) {
+    if (sub.equals(sup)) {
       return true;
     }
     for (Type supertype : javacTypes.closure(sub.type)) {
-      if (supertype.tsym == sup) {
+      if (supertype.tsym.equals(sup)) {
         return true;
       }
     }
