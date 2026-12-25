@@ -459,6 +459,9 @@ public final class Range {
    * produces 16777216, so if this range is [16777217, 16777300], the result is [16777216,
    * 16777300].
    *
+   * <p>No range contains 2^63, which is the result of converting {@link Long#MAX_VALUE}. The result
+   * of this method represents 2^63 by {@code Long.MAX_VALUE}.
+   *
    * @return the range of the values that converting each value in this range to {@code float}
    *     produces
    */
@@ -467,12 +470,8 @@ public final class Range {
       return this;
     }
     // Rounding is monotonic, so the rounded bounds bound every rounded value.
-    float roundedTo = (float) to;
-    if (roundedTo >= 0x1p63f) {
-      // The rounded value is 2^63, which exceeds Long.MAX_VALUE, so no range can represent it.
-      return EVERYTHING;
-    }
-    return create((long) (float) from, (long) roundedTo);
+    // The conversion to `long` saturates:  it converts 2^63 to `Long.MAX_VALUE`.
+    return create((long) (float) from, (long) (float) to);
   }
 
   /**
@@ -480,6 +479,9 @@ public final class Range {
    * produces. The conversion rounds each value to the nearest {@code double} (JLS 5.1.2), which
    * changes a value whose magnitude exceeds 2^53. For example, converting 9007199254740993 to
    * {@code double} produces 9007199254740992.
+   *
+   * <p>No range contains 2^63, which is the result of converting {@link Long#MAX_VALUE}. The result
+   * of this method represents 2^63 by {@code Long.MAX_VALUE}.
    *
    * @return the range of the values that converting each value in this range to {@code double}
    *     produces
@@ -489,12 +491,8 @@ public final class Range {
       return this;
     }
     // Rounding is monotonic, so the rounded bounds bound every rounded value.
-    double roundedTo = (double) to;
-    if (roundedTo >= 0x1p63) {
-      // The rounded value is 2^63, which exceeds Long.MAX_VALUE, so no range can represent it.
-      return EVERYTHING;
-    }
-    return create((long) (double) from, (long) roundedTo);
+    // The conversion to `long` saturates:  it converts 2^63 to `Long.MAX_VALUE`.
+    return create((long) (double) from, (long) (double) to);
   }
 
   /**

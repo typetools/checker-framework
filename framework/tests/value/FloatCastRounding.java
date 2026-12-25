@@ -26,14 +26,68 @@ public class FloatCastRounding {
   }
 
   void largeLongToFloat(@IntRange(from = 0, to = Long.MAX_VALUE) long l) {
-    // (float) Long.MAX_VALUE is 2^63, which is greater than Long.MAX_VALUE.
-    // :: error: (assignment)
+    // (float) Long.MAX_VALUE is 2^63, which the checker represents by Long.MAX_VALUE.
     @IntRange(from = 0, to = Long.MAX_VALUE) float f = (float) l;
+    @IntRange(from = 0, to = Long.MAX_VALUE) double d = (double) l;
+    // Converting 2^63 to long yields Long.MAX_VALUE.
+    @IntRange(from = 0, to = Long.MAX_VALUE) long l2 = (long) (double) l;
+    // :: error: (assignment)
+    @IntRange(from = 1, to = Long.MAX_VALUE) float f2 = (float) l;
   }
 
   void smallValues(@IntRange(from = -16777216, to = 16777216) long l) {
     // Every value in the range is exactly representable as a float.
     @IntRange(from = -16777216, to = 16777216) float f = (float) l;
     @IntRange(from = -16777216, to = 16777216) double d = (double) l;
+  }
+
+  void doubleToFloat(@IntRange(from = 16777217, to = 16777300) double d) {
+    // (float) 16777217d is 16777216f.
+    // :: error: (assignment)
+    @IntRange(from = 16777217, to = 16777300) float f1 = (float) d;
+    @IntRange(from = 16777216, to = 16777300) float f2 = (float) d;
+  }
+
+  // These casts change no value.
+  void exactCasts(
+      @IntRange(from = 16777217, to = 16777300) float f,
+      @IntRange(from = 9007199254740993L, to = 9007199254741100L) double d) {
+    @IntRange(from = 16777217, to = 16777300) float f1 = (float) f;
+    @IntRange(from = 16777217, to = 16777300) double d1 = (double) f;
+    @IntRange(from = 9007199254740993L, to = 9007199254741100L) double d2 = (double) d;
+  }
+
+  // The remaining methods contain no cast, so no range is rounded.
+
+  void copy(@IntRange(from = 0) double d) {
+    double e = d;
+    @IntRange(from = 0) double g = e;
+  }
+
+  void refineFloat(@IntRange(from = 0, to = 100000000) float f) {
+    if (f > 16777216) {
+      @IntRange(from = 16777217, to = 100000000) float g = f;
+    }
+  }
+
+  // Every value of i is converted to 1e9f.
+  void equalToConstant(@IntRange(from = 1000000000, to = 1000000020) int i) {
+    if (i == 1e9f) {}
+    if (i != 1e9f) {}
+  }
+
+  void refineDouble(@IntRange(from = 0) long l, @IntRange(from = -100, to = 100) double d) {
+    if (d >= l) {
+      @IntRange(from = 0, to = 100) double e = d;
+    }
+  }
+
+  void refineArrayElement(@IntRange(from = 5) int[] a, @IntRange(from = 0) long[] b) {
+    if (a[0] > 10f) {
+      @IntRange(from = 11) int x = a[0];
+    }
+    if (b[0] < 10.0) {
+      @IntRange(from = 0, to = 9) long y = b[0];
+    }
   }
 }
