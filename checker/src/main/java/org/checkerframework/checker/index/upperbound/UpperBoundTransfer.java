@@ -1640,8 +1640,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * as {@code @LTEqLengthOf("#1")}. Viewpoint adaptation replaces {@code #1} by the argument
    * expression, such as {@code a}, but a later argument might reassign {@code a}, as in {@code
    * len(a, (a = new int[0]).length)}, so the adapted qualifier might not hold for the value of
-   * {@code a} when the call completes. The declared qualifier of any other method's return type
-   * holds when the call completes.
+   * {@code a} when the call completes. The exception is a call with no arguments whose receiver is
+   * a local variable or formal parameter, as in {@code other.size()} where {@code size()} returns
+   * {@code @LTEqLengthOf("this.values")}. Nothing is evaluated between the receiver and the call,
+   * and the call cannot reassign the variable, so the adapted qualifier holds when the call
+   * completes, even if the call reassigns {@code other.values}. The declared qualifier of any other
+   * method's return type also holds when the call completes.
    *
    * @param node a node
    * @return a node that is evaluated, when {@code node} is evaluated, no later than any node whose
@@ -1652,7 +1656,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       if (node instanceof MethodInvocationNode invocation
           && returnQualifierMightDependOnOperands(invocation)) {
         Node receiver = invocation.getTarget().getReceiver();
-        if (sourcePath(receiver) != null) {
+        if (receiver instanceof LocalVariableNode
+            && invocation.getArguments().isEmpty()
+            && !hasPolymorphicReturnQualifier(invocation)) {
+          return node;
+        } else if (sourcePath(receiver) != null) {
           node = receiver;
         } else if (!invocation.getArguments().isEmpty()) {
           node = invocation.getArguments().get(0);
@@ -1761,6 +1769,19 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
+   * Returns true if the declared return type of the called method has a polymorphic qualifier.
+   *
+   * @param invocation a method invocation
+   * @return true if the declared return type of the called method has a polymorphic qualifier
+   */
+  private boolean hasPolymorphicReturnQualifier(MethodInvocationNode invocation) {
+    return atypeFactory
+        .getAnnotatedType(invocation.getTarget().getMethod())
+        .getReturnType()
+        .hasPrimaryAnnotation(atypeFactory.POLY);
+  }
+
+  /**
    * Returns true if the qualifier of the given call might be computed from, or mention expressions
    * in, the call's receiver or arguments: that is, if the declared return type of the called method
    * has a polymorphic qualifier or a dependent qualifier such as {@code @LTLengthOf("#1")}.
@@ -1769,11 +1790,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @return true if the qualifier of {@code invocation} might depend on its receiver or arguments
    */
   private boolean returnQualifierMightDependOnOperands(MethodInvocationNode invocation) {
-    AnnotatedTypeMirror returnType =
-        atypeFactory.getAnnotatedType(invocation.getTarget().getMethod()).getReturnType();
-    if (returnType.hasPrimaryAnnotation(atypeFactory.POLY)) {
+    if (hasPolymorphicReturnQualifier(invocation)) {
       return true;
     }
+    AnnotatedTypeMirror returnType =
+        atypeFactory.getAnnotatedType(invocation.getTarget().getMethod()).getReturnType();
     AnnotationMirror anno = returnType.getPrimaryAnnotationInHierarchy(atypeFactory.UNKNOWN);
     return anno != null
         && UBQualifier.createUBQualifier(anno, (UpperBoundChecker) atypeFactory.getChecker())
