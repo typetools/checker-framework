@@ -67,6 +67,22 @@ public class RecordPatternIntersectionBound {
     }
   }
 
+  // The erasure of T[] is CharSequence[], which is not a subtype of Serializable[].
+  <T extends CharSequence & Serializable> void nonLeftmostBoundArray(Cell<T[]> c) {
+    if (c instanceof Cell<? extends Serializable[]>(var x)) {
+      x[0].toString();
+      Serializable[] s = x;
+    }
+  }
+
+  <T extends @Nullable CharSequence & @Nullable Serializable> void nonLeftmostBoundArrayNullable(
+      Cell<T[]> c) {
+    if (c instanceof Cell<? extends Serializable[]>(var x)) {
+      // :: error: [dereference.of.nullable]
+      x[0].toString();
+    }
+  }
+
   void caseLabel(Box<? extends @Nullable Comparable<String>> b) {
     switch (b) {
       case Box(var x) -> {
