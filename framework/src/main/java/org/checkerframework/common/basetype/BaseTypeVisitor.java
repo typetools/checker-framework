@@ -11,12 +11,14 @@ import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.BindingPatternTree;
 import com.sun.source.tree.BlockTree;
+import com.sun.source.tree.BreakTree;
 import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.CatchTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ConditionalExpressionTree;
+import com.sun.source.tree.ContinueTree;
 import com.sun.source.tree.DoWhileLoopTree;
 import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
@@ -49,6 +51,7 @@ import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.tree.WhileLoopTree;
+import com.sun.source.tree.YieldTree;
 import com.sun.source.util.SourcePositions;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreeScanner;
@@ -3736,8 +3739,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * variables in scope are checked. The declared type of a field that names another field is not
    * checked. Within a local or anonymous class, the declared types of the variables of the
    * enclosing methods are also checked; a reassignment of a field that such a type might name is an
-   * error, because the type is not expressed in terms of the class's own variables. Reassignments
-   * in unreachable code are not checked.
+   * error, because the type is not expressed in terms of the class's own variables. A variable that
+   * is not effectively final, which the class cannot use, is checked only if the reassignment is in
+   * an initializer of an anonymous class, because then the enclosing method resumes after the
+   * reassignment. Reassignments in unreachable code are not checked.
    *
    * @param variableTree the variable that {@code reassignmentTree} assigns, such as {@code a} in
    *     {@code a = c}
@@ -3780,17 +3785,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       if (dependentTypesHelper.isSelfAssignment(variableTree, valueTree, target, value)) {
         return;
       }
-      if (value.containsUnknown()
-          || !value.isDeterministic(atypeFactory)
-          // A JavaExpression prints a reference to an enclosing instance, such as `Outer.this`, as
-          // "this", which in a substituted annotation would denote the current object.
-          || !dependentTypesHelper.refersOnlyToCurrentObject(valueTree)) {
+      if (!isSubstitutable(value, valueTree)) {
         value = null;
       }
-      sameType =
-          types.isSameType(
-              types.erasure(TreeUtils.typeOf(variableTree)),
-              types.erasure(TreeUtils.typeOf(valueTree)));
+      sameType = haveSameErasedType(variableTree, valueTree);
     }
 
     // The store before the reassignment.  It is computed only when a declared type names the
@@ -3798,8 +3796,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     CFAbstractStore<?, ?> store = null;
     boolean storeComputed = false;
     List<VariableTree> localVariables = new ArrayList<>();
+    List<VariableTree> suspendedVariables = new ArrayList<>();
     List<VariableTree> capturedVariables = new ArrayList<>();
-    collectVariablesInScope(path, localVariables, capturedVariables);
+    collectVariablesInScope(path, localVariables, suspendedVariables, capturedVariables);
     for (VariableTree declTree : localVariables) {
       VariableElement varElt = TreeUtils.variableElementFromTree(declTree);
       AnnotatedTypeMirror declaredType = atypeFactory.getAnnotatedType(varElt);
@@ -3807,8 +3806,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         continue;
       }
       if (target instanceof LocalVariable targetLocal && targetLocal.getElement().equals(varElt)) {
-        checkOwnDeclaredType(
-            varElt, declaredType, target, value, valueTree, sameType, path, reassignmentTree);
+        if (valueTree != null) {
+          checkOwnDeclaredType(
+              varElt, declaredType, target, variableTree, valueTree, path, reassignmentTree);
+        }
         continue;
       }
       if (isDefinitelyUnassigned(declTree, varElt, path)) {
@@ -3848,27 +3849,84 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     // A local or anonymous class cannot reassign a local variable of an enclosing method, which is
     // effectively final.  It can reassign a field.
     if (target instanceof FieldAccess) {
+      for (VariableTree declTree : suspendedVariables) {
+        // The enclosing code will resume and can use the variable, even if the variable is not
+        // effectively final.
+        VariableElement varElt = TreeUtils.variableElementFromTree(declTree);
+        if (!isDefinitelyUnassigned(declTree, varElt, path)) {
+          checkEnclosingVariable(declTree, varElt, target, targetVariable, reassignmentTree);
+        }
+      }
       for (VariableTree declTree : capturedVariables) {
         VariableElement varElt = TreeUtils.variableElementFromTree(declTree);
         // A local or anonymous class can use only an effectively final variable of an enclosing
         // method.
-        if (!ElementUtils.isEffectivelyFinal(varElt)) {
-          continue;
-        }
-        AnnotatedTypeMirror declaredType = atypeFactory.getAnnotatedType(varElt);
-        // Parse the expressions in the declared type where they were written.
-        if (dependentTypesHelper.mightName(
-            declaredType, targetVariable, atypeFactory.getPath(declTree))) {
-          checker.reportError(
-              reassignmentTree,
-              "reassignment.invalidates.type",
-              varElt.getSimpleName(),
-              target,
-              declaredType,
-              "unknown");
+        if (ElementUtils.isEffectivelyFinal(varElt)) {
+          checkEnclosingVariable(declTree, varElt, target, targetVariable, reassignmentTree);
         }
       }
     }
+  }
+
+  /**
+   * Reports an error if the declared type of a variable of a method that encloses a local or
+   * anonymous class might name a field that code in the class assigns.
+   *
+   * @param declTree the declaration of {@code varElt}
+   * @param varElt a variable of a method that encloses the class
+   * @param target the Java expression for the assigned field
+   * @param targetVariable the assigned field
+   * @param reassignmentTree the assignment, compound assignment, increment, or decrement
+   */
+  private void checkEnclosingVariable(
+      VariableTree declTree,
+      VariableElement varElt,
+      JavaExpression target,
+      VariableElement targetVariable,
+      ExpressionTree reassignmentTree) {
+    AnnotatedTypeMirror declaredType = atypeFactory.getAnnotatedType(varElt);
+    // Parse the expressions in the declared type where they were written.
+    if (atypeFactory
+        .getDependentTypesHelper()
+        .mightName(declaredType, targetVariable, atypeFactory.getPath(declTree))) {
+      checker.reportError(
+          reassignmentTree,
+          "reassignment.invalidates.type",
+          varElt.getSimpleName(),
+          target,
+          declaredType,
+          "unknown");
+    }
+  }
+
+  /**
+   * Returns true if {@code value}, the new value of a reassigned variable, can be substituted for
+   * the variable in a dependent type annotation.
+   *
+   * @param value the Java expression for {@code valueTree}
+   * @param valueTree the new value of a reassigned variable
+   * @return true if {@code value} can be substituted for the variable in an annotation
+   */
+  private boolean isSubstitutable(JavaExpression value, ExpressionTree valueTree) {
+    return !value.containsUnknown()
+        && value.isDeterministic(atypeFactory)
+        // A JavaExpression prints a reference to an enclosing instance, such as `Outer.this`, as
+        // "this", which in a substituted annotation would denote the current object.
+        && atypeFactory.getDependentTypesHelper().refersOnlyToCurrentObject(valueTree);
+  }
+
+  /**
+   * Returns true if {@code tree1} and {@code tree2} have the same static type, ignoring type
+   * arguments. If so, then substituting one for the other within a larger expression does not
+   * change which field or method the larger expression accesses.
+   *
+   * @param tree1 an expression
+   * @param tree2 an expression
+   * @return true if {@code tree1} and {@code tree2} have the same erased type
+   */
+  private boolean haveSameErasedType(ExpressionTree tree1, ExpressionTree tree2) {
+    return types.isSameType(
+        types.erasure(TreeUtils.typeOf(tree1)), types.erasure(TreeUtils.typeOf(tree2)));
   }
 
   /**
@@ -3880,17 +3938,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * value must have the declared type with each occurrence of the variable replaced by the new
    * value.
    *
+   * <p>If the new value is a conditional expression, then each of its two result expressions is
+   * checked separately.
+   *
    * <p>If the new value cannot be expressed as a {@link JavaExpression}, as for {@code m = new
-   * HashMap<>()} or {@code a++}, then this method reports nothing. Reporting an error would reject
-   * common code such as resetting a map {@code m} whose declared type is {@code Map<@KeyFor("m")
-   * String, V>} to a new empty map.
+   * HashMap<>()}, then this method reports nothing. Reporting an error would reject common code
+   * such as resetting a map {@code m} whose declared type is {@code Map<@KeyFor("m") String, V>} to
+   * a new empty map.
    *
    * @param varElt the reassigned local variable
    * @param declaredType the declared type of {@code varElt}, which names {@code varElt}
    * @param targetExpr the Java expression for the reassigned variable
-   * @param value the Java expression for the new value, or null if it is not known
-   * @param valueTree the new value, or null if it is not given by a single expression
-   * @param sameType true if {@code valueTree} has the same static type as the variable
+   * @param variableTree the left-hand side of the assignment
+   * @param valueTree the new value, or a result expression of a conditional expression that is the
+   *     new value
    * @param path the path to the reassignment
    * @param reassignmentTree the assignment
    */
@@ -3898,17 +3959,38 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       VariableElement varElt,
       AnnotatedTypeMirror declaredType,
       JavaExpression targetExpr,
-      @Nullable JavaExpression value,
-      @Nullable ExpressionTree valueTree,
-      boolean sameType,
+      ExpressionTree variableTree,
+      ExpressionTree valueTree,
       TreePath path,
       ExpressionTree reassignmentTree) {
-    if (value == null || valueTree == null) {
+    if (TreeUtils.withoutParens(valueTree) instanceof ConditionalExpressionTree conditionalTree) {
+      checkOwnDeclaredType(
+          varElt,
+          declaredType,
+          targetExpr,
+          variableTree,
+          conditionalTree.getTrueExpression(),
+          path,
+          reassignmentTree);
+      checkOwnDeclaredType(
+          varElt,
+          declaredType,
+          targetExpr,
+          variableTree,
+          conditionalTree.getFalseExpression(),
+          path,
+          reassignmentTree);
       return;
     }
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    JavaExpression value = JavaExpression.fromTree(valueTree);
+    if (dependentTypesHelper.isSelfAssignment(variableTree, valueTree, targetExpr, value)
+        || !isSubstitutable(value, valueTree)) {
+      return;
+    }
     AnnotatedTypeMirror requiredType =
-        dependentTypesHelper.substitute(declaredType, targetExpr, value, path, !sameType);
+        dependentTypesHelper.substitute(
+            declaredType, targetExpr, value, path, !haveSameErasedType(variableTree, valueTree));
     if (requiredType == null
         // The new value is expressed in terms of the old value of the variable, as in
         // `a = new int[] {a[0]}`.
@@ -3936,11 +4018,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * = c; i = 0;}, the variable {@code i} is definitely unassigned at {@code a = c}.
    *
    * <p>This is a conservative approximation of the definite unassignment of the Java Language
-   * Specification: it returns true only if the declaration is a statement that has no initializer
-   * or whose initializer contains the leaf of {@code path}, no assignment to the variable precedes
-   * the end of the leaf of {@code path} in the source code, and no loop that encloses the leaf of
-   * {@code path} and that is in the scope of the variable assigns the variable (because the
-   * assignment might be executed in an earlier iteration).
+   * Specification. It returns true only if all of these are true:
+   *
+   * <ul>
+   *   <li>The declaration is a statement or is in the initializer of a basic {@code for} loop.
+   *   <li>The declaration has no initializer, its initializer contains the leaf of {@code path}, or
+   *       the declaration is in a case of a switch from which execution cannot fall through to the
+   *       case that contains the leaf of {@code path} (see {@link #casesReachedWithout}).
+   *   <li>No assignment to the variable that might be executed precedes the end of the leaf of
+   *       {@code path} in the source code. An assignment whose right-hand side contains the leaf of
+   *       {@code path}, as {@code i = (a = c).length} contains {@code a = c}, does not count,
+   *       because it writes the variable later.
+   *   <li>No loop that encloses the leaf of {@code path} and that is in the scope of the variable
+   *       assigns the variable, because the assignment might be executed in an earlier iteration.
+   * </ul>
    *
    * @param declTree the declaration of {@code varElt}
    * @param varElt a local variable
@@ -3955,21 +4046,23 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
     // The tree that contains the scope of the variable.
     Tree scope;
+    // The parts of `scope` that might be executed before the leaf of `path`.
+    List<? extends Tree> toScan;
     ExpressionTree initializer = declTree.getInitializer();
+    boolean inInitializer = false;
     if (initializer != null) {
-      // The variable has no value within its own initializer, until an assignment within the
-      // initializer gives it one, as in `@IndexFor("a") int i = f(i = 0, a = c);`.
-      boolean inInitializer = false;
       for (TreePath p = path; p != null; p = p.getParentPath()) {
         if (p.getLeaf() == initializer) {
           inInitializer = true;
           break;
         }
       }
-      if (!inInitializer) {
-        return false;
-      }
+    }
+    if (initializer != null && inInitializer) {
+      // The variable has no value within its own initializer, until an assignment within the
+      // initializer gives it one, as in `@IndexFor("a") int i = f(i = 0, a = c);`.
       scope = initializer;
+      toScan = Collections.singletonList(initializer);
     } else {
       TreePath declPath = atypeFactory.getPath(declTree);
       TreePath scopePath = declPath == null ? null : declPath.getParentPath();
@@ -3977,23 +4070,41 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         return false;
       }
       scope = scopePath.getLeaf();
-      if (scope instanceof CaseTree) {
+      List<CaseTree> cases = null;
+      if (scope instanceof CaseTree declCase) {
         // A local variable declared in a case of a switch is in scope in the later cases.
         TreePath switchPath = scopePath.getParentPath();
         if (switchPath == null) {
           return false;
         }
         scope = switchPath.getLeaf();
-      } else if (!(scope instanceof BlockTree)) {
+        cases = casesReachedWithout(declCase, scope, path);
+      } else if (!(scope instanceof BlockTree || scope instanceof ForLoopTree)) {
         return false;
+      }
+      if (cases != null) {
+        // The case that declares the variable is not executed, so neither is its initializer.
+        toScan = cases;
+      } else if (initializer != null) {
+        return false;
+      } else {
+        toScan = Collections.singletonList(scope);
       }
     }
     long end = positions.getEndPosition(root, path.getLeaf());
     if (end == Diagnostic.NOPOS) {
       return false;
     }
-    // A loop in the scope of the variable that encloses the leaf of `path`.
+    // The loops in the scope of the variable that enclose the leaf of `path`.
     List<Tree> enclosingLoops = new ArrayList<>();
+    // The assignments in the scope of the variable that enclose the leaf of `path` and that
+    // complete after it.
+    List<Tree> enclosingAssignments = new ArrayList<>();
+    // True if a lambda expression in the scope of the variable encloses `p`.  Its body might run
+    // after an assignment that encloses the lambda expression.
+    boolean inLambda = false;
+    // The child of `scope` that contains the leaf of `path`.
+    Tree scopeChild = null;
     for (TreePath p = path; p != null && p.getLeaf() != scope; p = p.getParentPath()) {
       Tree leaf = p.getLeaf();
       if (leaf instanceof ForLoopTree
@@ -4001,7 +4112,18 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           || leaf instanceof WhileLoopTree
           || leaf instanceof DoWhileLoopTree) {
         enclosingLoops.add(leaf);
+      } else if (leaf instanceof LambdaExpressionTree) {
+        inLambda = true;
+      } else if (leaf instanceof AssignmentTree && !inLambda) {
+        enclosingAssignments.add(leaf);
       }
+      scopeChild = leaf;
+    }
+    if (scope instanceof ForLoopTree forLoop
+        && (scopeChild == null || !forLoop.getInitializer().contains(scopeChild))) {
+      // The condition, the updates, and the body of the loop that declares the variable might be
+      // executed in an earlier iteration, but its initializers are executed only once.
+      enclosingLoops.add(scope);
     }
     boolean[] assigned = {false};
     // The parameter is the innermost loop that encloses both the scanned tree and the
@@ -4023,7 +4145,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
       @Override
       public Void visitAssignment(AssignmentTree tree, @Nullable Tree loop) {
-        recordIfAssigns(tree.getVariable());
+        // An assignment whose right-hand side contains the reassignment, as `i = (a = c).length`
+        // contains `a = c`, writes its variable after the reassignment, unless a loop executes it
+        // earlier.
+        if (loop != null || !enclosingAssignments.contains(tree)) {
+          recordIfAssigns(tree.getVariable());
+        }
         return super.visitAssignment(tree, loop);
       }
 
@@ -4052,8 +4179,82 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           assigned[0] = true;
         }
       }
-    }.scan(scope, null);
+    }.scan(toScan, null);
     return !assigned[0];
+  }
+
+  /**
+   * Returns the cases of {@code switchTree} that might be executed before the end of {@code path}
+   * without executing {@code declCase} first. That is the case that contains {@code path} and the
+   * cases from which execution might fall through to it, provided that execution cannot fall
+   * through from {@code declCase}. For example, in
+   *
+   * <pre>{@code
+   * switch (n) {
+   *   case 0: int i = 0; break;
+   *   case 1: f();
+   *   default: a = c;
+   * }
+   * }</pre>
+   *
+   * the result for the declaration of {@code i} and the reassignment {@code a = c} is the last two
+   * cases. The result is null if {@code path} is within {@code declCase}, or if execution might fall
+   * through from {@code declCase} to the case that contains {@code path}.
+   *
+   * <p>This is conservative: it assumes that execution falls through from a case unless its last
+   * statement is a {@code break}, {@code continue}, {@code return}, {@code throw}, or {@code yield}
+   * statement.
+   *
+   * @param declCase a case of {@code switchTree} that declares a local variable
+   * @param switchTree a switch statement or switch expression
+   * @param path a path to a tree within {@code switchTree}
+   * @return the cases that might be executed before the end of {@code path}, or null if one of them
+   *     might be {@code declCase}
+   */
+  @SuppressWarnings("interning:not.interned") // reference equality of AST nodes
+  private static @Nullable List<CaseTree> casesReachedWithout(
+      CaseTree declCase, Tree switchTree, TreePath path) {
+    List<? extends CaseTree> cases;
+    if (switchTree instanceof SwitchTree switchStatement) {
+      cases = switchStatement.getCases();
+    } else if (switchTree instanceof SwitchExpressionTree switchExpression) {
+      cases = switchExpression.getCases();
+    } else {
+      return null;
+    }
+    // The case that contains the leaf of `path`.
+    Tree pathCase = null;
+    for (TreePath p = path; p != null && p.getLeaf() != switchTree; p = p.getParentPath()) {
+      pathCase = p.getLeaf();
+    }
+    // The cases after the most recent case, among `declCase` and later ones, from which execution
+    // cannot fall through.  Null if no such case has been seen.
+    List<CaseTree> result = null;
+    // True once `declCase` has been seen.
+    boolean afterDecl = false;
+    for (CaseTree caseTree : cases) {
+      if (result != null) {
+        result.add(caseTree);
+      }
+      if (caseTree == pathCase) {
+        return result;
+      }
+      if (caseTree == declCase) {
+        afterDecl = true;
+      }
+      List<? extends StatementTree> statements = caseTree.getStatements();
+      if (afterDecl && statements != null && !statements.isEmpty()) {
+        StatementTree last = statements.get(statements.size() - 1);
+        if (last instanceof BreakTree
+            || last instanceof ContinueTree
+            || last instanceof ReturnTree
+            || last instanceof ThrowTree
+            || last instanceof YieldTree) {
+          result = new ArrayList<>();
+        }
+      }
+    }
+    return null;
   }
 
   /**
@@ -4188,7 +4389,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * are in scope at {@code path}. Those of the innermost enclosing method, including the formal
    * parameters of enclosing lambda expressions, are added to {@code localVariables}. Those of the
    * methods that enclose a local or anonymous class that encloses {@code path} are added to {@code
-   * capturedVariables}.
+   * suspendedVariables} or {@code capturedVariables}.
    *
    * <p>The result for pattern variables follows the scope rules of the JLS, except that it is
    * conservative for the statements that follow a statement such as {@code if (!(o instanceof
@@ -4197,12 +4398,21 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * @param path a path to a tree in a method body
    * @param localVariables a list to which to add the declarations of the innermost method
-   * @param capturedVariables a list to which to add the declarations of enclosing methods
+   * @param suspendedVariables a list to which to add the declarations of enclosing code that is
+   *     suspended while the code at {@code path} runs, because that code is in an initializer of an
+   *     anonymous class that the enclosing code is instantiating
+   * @param capturedVariables a list to which to add the declarations of other enclosing methods,
+   *     which might have returned when the code at {@code path} runs
    */
   @SuppressWarnings("interning:not.interned") // reference equality of AST nodes
   private void collectVariablesInScope(
-      TreePath path, List<VariableTree> localVariables, List<VariableTree> capturedVariables) {
+      TreePath path,
+      List<VariableTree> localVariables,
+      List<VariableTree> suspendedVariables,
+      List<VariableTree> capturedVariables) {
     List<VariableTree> result = localVariables;
+    // False if the code at `path` might run after the code that encloses `child` has finished.
+    boolean synchronous = true;
     Tree child = path.getLeaf();
     for (TreePath p = path.getParentPath(); p != null; p = p.getParentPath()) {
       Tree parent = p.getLeaf();
@@ -4214,17 +4424,30 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         result.add(variableTree);
       } else if (parent instanceof ClassTree) {
         // A local or anonymous class can use the effectively final local variables of the methods
-        // that enclose it.
-        result = capturedVariables;
+        // that enclose it.  An initializer of an anonymous class runs when the class is
+        // instantiated, before the enclosing code resumes.
+        TreePath classParentPath = p.getParentPath();
+        synchronous =
+            synchronous
+                && (child instanceof BlockTree || child instanceof VariableTree)
+                && classParentPath != null
+                && classParentPath.getLeaf() instanceof NewClassTree;
+        result = synchronous ? suspendedVariables : capturedVariables;
       } else if (parent instanceof MethodTree methodTree) {
         result.addAll(methodTree.getParameters());
       } else if (parent instanceof LambdaExpressionTree lambdaTree) {
         result.addAll(lambdaTree.getParameters());
+        // The lambda body might run after the code that encloses the lambda expression.
+        synchronous = false;
+        if (result == suspendedVariables) {
+          result = capturedVariables;
+        }
       } else if (parent instanceof BlockTree blockTree) {
         addVariablesBefore(blockTree.getStatements(), child, result);
       } else if (parent instanceof CaseTree caseTree) {
         List<? extends StatementTree> statements = caseTree.getStatements();
-        if (statements != null) {
+        // The guard is evaluated before the body, so no declaration in the body is in scope there.
+        if (statements != null && child != CaseUtils.getGuard(caseTree)) {
           addVariablesBefore(statements, child, result);
         }
       } else if ((parent instanceof SwitchTree || parent instanceof SwitchExpressionTree)
@@ -4315,10 +4538,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       ExpressionTree guard = CaseUtils.getGuard(caseTree);
       if (child != guard) {
         addPatternVariablesIntroduced(guard, true, result);
-      }
-      List<? extends StatementTree> statements = caseTree.getStatements();
-      if (statements != null) {
-        addPatternVariablesOfStatementsBefore(statements, child, result);
+        List<? extends StatementTree> statements = caseTree.getStatements();
+        if (statements != null) {
+          addPatternVariablesOfStatementsBefore(statements, child, result);
+        }
       }
     }
   }

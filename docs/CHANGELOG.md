@@ -21,14 +21,15 @@ element, such as `@KeyFor("maps[0]")`.  Within a lambda expression or a local
 or anonymous class, the refined type of a captured effectively final local
 variable is discarded if the code that declares the variable reassigns a
 variable that the type names, before or after the lambda expression or class.
-An assignment to a variable that the declared type of a local variable, formal
-parameter, or pattern variable in scope names is an error,
-`reassignment.invalidates.type`, unless the checker can prove that the declared
-type still holds for the new value.  An increment, decrement, or compound
-assignment of such a variable is always an error, even one such as `a += 0`
-that preserves the declared type.  For example,
+An assignment to a local variable (including a formal parameter) or field that
+the declared type of another local variable, formal parameter, or pattern
+variable in scope names is an error, `reassignment.invalidates.type`, unless the
+checker can prove that the declared type still holds for the new value.  An
+increment, decrement, or compound assignment of such a variable is always an
+error, even one such as `a += 0` that preserves the declared type.  For example,
 after `a = c`, a local variable declared as `@IndexFor("a") int i` might not be
-an index for `c`.  A self-assignment such as `a = a` is not an error, and it
+an index for `c`.  An assignment to an array element is not checked in this way.
+A self-assignment such as `a = a` is not an error, and it
 does not discard a refined type that names `a`; but, like any assignment to
 `a`, it discards a refined type of an expression that contains `a`, such as
 `a[0]` or `a.key`.  This affects every type system with expressions in its
@@ -37,10 +38,11 @@ might read any field, assigning a field also discards a refined type that
 contains a method call other than `String.length()`, such as
 `@LTLengthOf("this.getArray()")`.  In a constructor, a formal parameter's type
 that names a field refers to the field's value when the constructor body
-starts, which is its default value if the field has no initializer; to relate
-formal parameters, usually write `#2` rather than the field name.  See the
-manual section "Reassigning a variable that a type names", which also
-describes constructors that need a warning suppression.
+starts, which is its default value if neither a field initializer nor an instance
+initializer block has assigned the field; to relate formal parameters, usually
+write `#2` rather than the field name.  See the manual section "Reassigning a
+variable that a type names", which also describes constructors that need a
+warning suppression.
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 

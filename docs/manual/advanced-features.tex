@@ -1516,10 +1516,13 @@ Checker Framework handles a reassignment as follows.
   names, even if the reassignment follows the lambda expression.
 
 \item
-  An assignment to a variable that the declared type of a local variable,
-  formal parameter, or pattern variable in scope names is an error
+  An assignment to a local variable (including a formal parameter) or field
+  that the declared type of a local variable, formal parameter, or pattern
+  variable in scope names is an error
   (\<reassignment.invalidates.type>), unless the checker can prove that the
-  declared type still holds after the assignment.  The checker replaces the
+  declared type still holds after the assignment.  (An assignment to an array
+  element, such as \<maps[0] = other>, is not checked in this way, even if a
+  declared type such as \<@KeyFor("maps[0]")> names the element.)  The checker replaces the
   reassigned variable by the assigned expression in the declared type, then
   checks that the variable's current type is a subtype of the result.  For
   example:
@@ -1538,9 +1541,15 @@ Checker Framework handles a reassignment as follows.
   local variable itself names the variable, as in
   \code{@IndexFor("a") int[] a}, then the assigned value must have the
   declared type with the variable replaced by the assigned expression; for
-  example, \code{a = new int[] \{a[0]\};} is an error.
+  example, \code{a = new int[] \{a[0]\};} is an error.  If the assigned value
+  is a conditional expression, each of its two result expressions is checked.
+  If the assigned value cannot be represented as a deterministic Java
+  expression, then this check is not performed.  For example, if \<m> is
+  declared as \code{Map<@KeyFor("m") String, Object> m}, then
+  \code{m = new HashMap<>();} is permitted.
 
-  If a declared type names the reassigned variable, then an increment, a
+  If the declared type of a different variable names the reassigned
+  variable, then an increment, a
   decrement, or a compound assignment such as \<a += 2> is an error, even
   if it happens to preserve the declared type, as \<a += 0> does.  So is an
   assignment whose right-hand side cannot be represented as a Java
@@ -1564,8 +1573,9 @@ Checker Framework handles a reassignment as follows.
 
 In a constructor, a formal parameter's type that names a field refers to
 the field's value at the beginning of the constructor body, not to the value
-that the constructor assigns to the field.  If the field has no
-initializer, that value is the field's default value (such as \<null>).
+that the constructor assigns to the field.  If neither a field initializer
+nor an instance initializer block has assigned the field, that value is the
+field's default value (such as \<null>).
 Assigning the field is then an error, unless the checker can prove that the
 formal parameter's declared type still holds.  To relate one formal
 parameter to another, name the other one with the \<\#> syntax, such as
@@ -1617,8 +1627,9 @@ the two arrays have the same length, and suppress the
 The checker does not check whether a reassignment makes false a dependent
 type in the declared type of a field (an assignment to a field is still
 checked against the field's own declared type), it does not account for a
-method call that reassigns a field that a type names, and it does not
-discard a refined type that names an assigned array element.  These
+method call that reassigns a field that a type names, and, when an array
+element is assigned, it neither discards a refined type that names the
+element nor checks a declared type that names the element.  These
 omissions are unsound.
 
 

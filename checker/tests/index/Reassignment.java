@@ -76,25 +76,54 @@ public class Reassignment {
     a = b;
   }
 
-  // A local variable declared in an earlier case of a switch expression is in scope.
+  // A local variable declared in an earlier case of a switch expression is in scope, but it has no
+  // value if execution cannot fall through from that case.
   int declaredInEarlierCaseOfSwitchExpression(int[] a, int[] c, int n) {
     return switch (n) {
       case 0:
         @LTEqLengthOf("a") int i = a.length;
         yield i;
       default:
-        // :: error: [reassignment.invalidates.type]
         a = c;
         yield 0;
     };
   }
 
-  // A local variable declared in an earlier case of a switch statement is in scope.
+  // The same, for a switch statement.
   void declaredInEarlierCaseOfSwitchStatement(int[] a, int[] c, int n) {
     switch (n) {
       case 0:
         @LTEqLengthOf("a") int i = a.length;
         break;
+      default:
+        a = c;
+    }
+  }
+
+  // Execution can fall through from the case that initializes `i` to the next case, but not to the
+  // last one.
+  void declaredInEarlierCaseThatFallsThrough(int[] a, int[] c, int n) {
+    switch (n) {
+      case 0:
+        @LTEqLengthOf("a") int i = a.length;
+      case 1:
+        // :: error: [reassignment.invalidates.type]
+        a = c;
+        break;
+      default:
+        a = c;
+    }
+  }
+
+  // Execution cannot fall through from the case that initializes `i`, but a later case that assigns
+  // `i` falls through to the reassignment.
+  void assignedInLaterCaseThatFallsThrough(int[] a, int[] c, int n) {
+    switch (n) {
+      case 0:
+        @LTEqLengthOf("a") int i = a.length;
+        break;
+      case 1:
+        i = a.length;
       default:
         // :: error: [reassignment.invalidates.type]
         a = c;
@@ -251,6 +280,29 @@ public class Reassignment {
         f = c;
       }
     };
+  }
+
+  // `i` is not effectively final, but the initializer of the anonymous class runs before the
+  // enclosing method resumes, so the reassignment of `f` might make the declared type of `i` false.
+  void anonymousClassInitializerReassignsField(@IndexFor("f") int i) {
+    i = i;
+    new Object() {
+      {
+        // :: error: [reassignment.invalidates.type]
+        f = new int[0];
+      }
+    };
+  }
+
+  // The local class assigns its own field `f`, not the field that the declared type of `i` names.
+  void localClassFieldIsUnrelated(@IndexFor("this.f") int i, int[] c) {
+    class Local {
+      int[] f = new int[0];
+
+      void m() {
+        this.f = c;
+      }
+    }
   }
 
   static @org.checkerframework.checker.index.qual.PolyIndex int firstIndex(
@@ -1803,6 +1855,38 @@ public class Reassignment {
     }
   }
 
+  // `i`, which a `for` loop declares, never has a value.
+  void unassignedLocalOfForLoop(int[] a, int[] c, boolean b) {
+    for (@LTEqLengthOf("a") int i; b; ) {
+      a = c;
+      break;
+    }
+  }
+
+  // In the second iteration, `i` has the value that the first iteration assigned.
+  void unassignedLocalOfForLoopAssignedInBody(int[] a, int[] c, boolean b) {
+    for (@LTEqLengthOf("a") int i; b; ) {
+      // :: error: [reassignment.invalidates.type]
+      a = c;
+      i = a.length;
+    }
+  }
+
+  // The right-hand side of the first assignment to `i` reassigns `a`, before `i` has a value.
+  void reassignmentWithinFirstAssignment(int[] a, int[] c) {
+    @LTEqLengthOf("a") int i;
+    i = (a = c) == c ? 0 : 0;
+  }
+
+  // The same, but in the second iteration, `i` has the value that the first iteration assigned.
+  void reassignmentWithinAssignmentInLoop(int[] a, int[] c, boolean b) {
+    @LTEqLengthOf("a") int i;
+    while (b) {
+      // :: error: [reassignment.invalidates.type]
+      i = (a = c) == c ? 0 : 0;
+    }
+  }
+
   // The declared type of the pattern variable `i` names the field `f`.
   @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
   void declaredPatternVariableNamesField(Object o, int[] c) {
@@ -1819,6 +1903,14 @@ public class Reassignment {
     @IndexFor("a") int[] a = b;
     // :: error: [reassignment.invalidates.type]
     a = new @IndexFor("a") int[] {a[0]};
+  }
+
+  // The same, where the new array is one of the possible values of a conditional expression.
+  void declaredTypeNamesItselfConditional(int @MinLen(1) [] b, boolean flag) {
+    @SuppressWarnings("index") // the test does not verify the initial value
+    @IndexFor("a") int[] a = b;
+    // :: error: [reassignment.invalidates.type]
+    a = flag ? new @IndexFor("a") int[] {a[0]} : a;
   }
 
   @org.checkerframework.dataflow.qual.Pure
@@ -1890,7 +1982,8 @@ public class Reassignment {
     }
   }
 
-  @org.checkerframework.checker.index.qual.PolyIndex int same(@org.checkerframework.checker.index.qual.PolyIndex int x, int unused) {
+  @org.checkerframework.checker.index.qual.PolyIndex int same(
+      @org.checkerframework.checker.index.qual.PolyIndex int x, int unused) {
     return x;
   }
 
