@@ -1053,6 +1053,35 @@ public class AliasedLocalSeonly {
     modifyFirstElement(a);
   }
 
+  // A read through a conditional expression from `box`'s object might be the array that `a` and
+  // `b` hold.
+  @SideEffectsOnly("this")
+  void readRowThroughConditional(Cell n, boolean flag) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    Cell[][] box = {a};
+    Cell[] row = (flag ? box : box)[0];
+    // :: error: (purity.incorrect.sideeffectsonly)
+    row[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  // A pattern binding that tests an element of `box`'s object might be the array that `a` and `b`
+  // hold.
+  @SideEffectsOnly("this")
+  void bindRowFromElement(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    Object[] box = {a};
+    if (box[0] instanceof Cell[] row) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      row[0] = n;
+    }
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
   interface ArrayFactory {
     @SideEffectFree
     Cell[] get();
@@ -1111,35 +1140,6 @@ public class AliasedLocalSeonly {
       // :: error: (purity.incorrect.sideeffectsonly)
       modifyFirstElement(a);
     }
-  }
-
-  // The pattern binding reads `row` from `box`'s contents, so `row` might be the array that `a`
-  // and `copy` hold.
-  @SideEffectsOnly("this")
-  void storeThroughPatternBindingOfArrayElement(Cell n) {
-    Cell[] a = {new Cell()};
-    Cell[] copy = a;
-    Object[] box = {a};
-    if (box[0] instanceof Cell[] row) {
-      // :: error: (purity.incorrect.sideeffectsonly)
-      row[0] = n;
-    }
-    // :: error: (purity.incorrect.sideeffectsonly)
-    modifyFirstElement(copy);
-  }
-
-  // `row` is read from `box`'s contents through a conditional array operand, so `row` might be
-  // the array that `a` and `copy` hold.
-  @SideEffectsOnly("this")
-  void storeThroughRowReadFromConditionalArray(boolean flag, Cell n) {
-    Cell[] a = {new Cell()};
-    Cell[] copy = a;
-    Cell[][] box = {a};
-    Cell[] row = (flag ? box : box)[0];
-    // :: error: (purity.incorrect.sideeffectsonly)
-    row[0] = n;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    modifyFirstElement(copy);
   }
 
   @SideEffectsOnly("this")

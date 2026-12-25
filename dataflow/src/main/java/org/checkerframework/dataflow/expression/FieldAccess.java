@@ -146,6 +146,11 @@ public class FieldAccess extends JavaExpression {
       return true;
     }
     if (isStatic()) {
+      // A static field denotes the same location however its receiver is written, so
+      // `a.staticField` is `C.staticField`.
+      if (other instanceof FieldAccess otherFieldAccess && field.equals(otherFieldAccess.field)) {
+        return true;
+      }
       // A static field is not reached through its receiver if the receiver is written as an
       // expression such as `a` in `a.staticField`.  It is reached through its class, as in
       // `C.staticField`.

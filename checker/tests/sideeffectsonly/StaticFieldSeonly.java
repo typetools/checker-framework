@@ -93,7 +93,7 @@ public class StaticFieldSeonly {
     Node.global.value = 1;
   }
 
-  // The object that a static field of a listed class holds is reached through that class.
+  // The object that a static field holds on entry is reached through the class that declares it.
   @SideEffectsOnly("Node.class")
   static void writeThroughStaticFieldOfListedClass() {
     Node.global.value = 1;
