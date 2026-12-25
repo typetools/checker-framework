@@ -1,6 +1,6 @@
-// Edge cases of `@SideEffectsOnly` checking that involve aliases of local variables: inherited
-// fields and methods, conditional arrays, stores through call results, boxed array indexes and
-// dimensions, implicit enclosing instances, `catch` parameters, and `switch` selectors.
+// Edge cases of `@SideEffectsOnly` checking that involve aliases of local variables:
+// conditional arrays, stores through call results, boxed array indexes and dimensions, implicit
+// enclosing instances, `catch` parameters, and `switch` selectors.
 
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
@@ -21,102 +21,6 @@ public class AliasedLocalSeonlyEdgeCases {
   }
 
   static class Outer {
-    int counter;
-
-    Cell cell;
-
-    @SideEffectsOnly("this")
-    void bumpOuter() {
-      counter++;
-    }
-
-    @Pure
-    Cell pick(Outer o) {
-      return o.cell;
-    }
-
-    class Inner extends Outer {
-      // `counter` is inherited, so it is `this.counter`, not `Outer.this.counter`.
-      @SideEffectsOnly("this")
-      void bumpInherited() {
-        counter++;
-        this.counter++;
-        super.counter++;
-      }
-
-      // An unqualified call to an inherited method is a call on `this`, not on `Outer.this`.
-      @SideEffectsOnly("this")
-      void callInherited() {
-        bumpOuter();
-        this.bumpOuter();
-      }
-
-      @SideEffectsOnly("Outer.this")
-      void callInheritedWithEnclosingInstancePermitted() {
-        // :: error: (purity.incorrect.sideeffectsonly)
-        bumpOuter();
-        Outer.this.bumpOuter();
-      }
-
-      // A call on `super` is a call on `this`, not on `Outer.this`.
-      @SideEffectsOnly("this")
-      void callSuper() {
-        super.bumpOuter();
-      }
-
-      @SideEffectsOnly("Outer.this")
-      void callSuperWithEnclosingInstancePermitted() {
-        // :: error: (purity.incorrect.sideeffectsonly)
-        super.bumpOuter();
-      }
-
-      // `super.counter` in the annotation is `this.counter`, not `Outer.this.counter`.
-      @SideEffectsOnly("super.counter")
-      void bumpSuperCounter() {
-        counter++;
-        this.counter++;
-        super.counter++;
-      }
-
-      @SideEffectsOnly("super.counter")
-      void bumpEnclosingCounterWithSuperCounterPermitted() {
-        // :: error: (purity.incorrect.sideeffectsonly)
-        Outer.this.counter++;
-      }
-
-      @SideEffectsOnly("Outer.this.counter")
-      void bumpSuperCounterWithEnclosingCounterPermitted() {
-        // :: error: (purity.incorrect.sideeffectsonly)
-        super.counter++;
-      }
-
-      @SideEffectsOnly("this.pick(Outer.this)")
-      void pickEnclosingInstance() {
-        Cell a = this.pick(Outer.this);
-        a.val++;
-      }
-
-      // `this.pick(this)` might be a different cell than `this.pick(Outer.this)`.
-      @SideEffectsOnly("this.pick(Outer.this)")
-      void pickThis() {
-        Cell a = this.pick(this);
-        // :: error: (purity.incorrect.sideeffectsonly)
-        a.val++;
-      }
-
-      // The enclosing instance is reached through `this`.
-      @SideEffectsOnly("this")
-      void bumpEnclosing() {
-        Outer.this.counter++;
-      }
-
-      @SideEffectsOnly("Outer.this")
-      void bumpThisPermittingEnclosing() {
-        // :: error: (purity.incorrect.sideeffectsonly)
-        this.counter++;
-      }
-    }
-
     class Counter {
       int count;
 
@@ -154,6 +58,17 @@ public class AliasedLocalSeonlyEdgeCases {
 
   Cell[] left;
   Cell[] right;
+
+  // The value of an assignment expression is the value of its right-hand side, so the store into
+  // `this.left` publishes `this.right`, not the array that `a` holds.
+  @SideEffectsOnly("this")
+  void assignmentExpressionPublishesRightHandSide(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    this.left = (b = this.right);
+    this.right[0] = n;
+    modifyFirstElement(a);
+  }
 
   // Each branch reads a cell that the annotation permits to be modified.
   @SideEffectsOnly("this")
@@ -324,7 +239,7 @@ public class AliasedLocalSeonlyEdgeCases {
   // The handler that publishes its parameter cannot catch the object that `a` holds: that object
   // is not an `OtherException`.
   @SideEffectsOnly("this")
-  void freshExceptionNotCaughtByHandlerOfAnotherType() {
+  void freshExceptionNotCaughtByHandlerOfAnotherType(Cell n) {
     CellException a = new CellException();
     a.child = new Cell[] {new Cell()};
     CellException b = a;
@@ -335,6 +250,42 @@ public class AliasedLocalSeonlyEdgeCases {
     } catch (CellException ex) {
       // Nothing to do.
     }
+    this.saved.child[0] = n;
+    modifyChild(b);
+  }
+
+  // The cast's type, not the type of `a`, determines which handlers might catch the thrown value.
+  @SideEffectsOnly("this")
+  void castFreshExceptionNotCaughtByHandlerOfAnotherType(Cell n) {
+    RuntimeException a = new CellException();
+    CellException b = (CellException) a;
+    b.child = new Cell[] {new Cell()};
+    try {
+      throw (CellException) a;
+    } catch (OtherException ex) {
+      this.savedOther = ex;
+    } catch (CellException ex) {
+      // Nothing to do.
+    }
+    this.saved.child[0] = n;
+    modifyChild(b);
+  }
+
+  // Each alternative of a thrown conditional expression is matched against the handlers
+  // separately, so the handler that publishes its parameter cannot catch the object that `a` holds.
+  @SideEffectsOnly("this")
+  void freshExceptionInConditionalNotCaughtByHandlerOfAnotherType(Cell n, boolean flag) {
+    CellException a = new CellException();
+    a.child = new Cell[] {new Cell()};
+    CellException b = a;
+    try {
+      throw flag ? a : new OtherException();
+    } catch (OtherException ex) {
+      this.savedOther = ex;
+    } catch (CellException ex) {
+      // Nothing to do.
+    }
+    this.saved.child[0] = n;
     modifyChild(b);
   }
 
@@ -419,6 +370,29 @@ public class AliasedLocalSeonlyEdgeCases {
         switch (tag(a)) {
           default -> this.right;
         };
+    modifyFirstElement(a);
+  }
+
+  @SideEffectFree
+  static Boolean choose(Cell[] a) {
+    return Boolean.TRUE;
+  }
+
+  // The condition chooses a result, but it is not stored, even though it is a boxed `Boolean`.
+  @SideEffectsOnly("this")
+  void freshArrayInBoxedCondition(Cell n) {
+    Cell[] a = {new Cell()};
+    this.left = choose(a) ? this.right : null;
+    this.rows[0][0] = n;
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void freshArrayInResultOfConditional(Cell n, boolean flag) {
+    Cell[] a = {new Cell()};
+    this.left = flag ? a : null;
+    this.rows[0][0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(a);
   }
 

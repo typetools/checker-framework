@@ -3,8 +3,10 @@
 // that is an inner class of a collection inherits `@SideEffectsOnly("this")` from
 // `Iterator.remove()`, and it modifies the collection.
 
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.NoSuchElementException;
+import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 public class EnclosingInstanceSeonly {
@@ -52,6 +54,47 @@ public class EnclosingInstanceSeonly {
       elements[size] = null;
       modificationCount++;
     }
+
+    @SideEffectFree
+    Itor() {}
+
+    // `removeLast` may modify the enclosing instance, which existed before the call, even though
+    // its receiver is the object under construction.
+    @SideEffectsOnly("this")
+    Itor(int i) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      removeLast();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.removeLast();
+    }
+
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    Itor(String s) {
+      removeLast();
+      this.removeLast();
+    }
+  }
+
+  // A member interface is static, so its `this` has no enclosing instance.
+  interface Bumper {
+    @SideEffectsOnly("this")
+    void bump();
+  }
+
+  class Bumping implements Bumper {
+    // Inherits `@SideEffectsOnly("this")`, which covers the enclosing instance of a `Bumping`.
+    @Override
+    public void bump() {
+      modificationCount++;
+    }
+
+    // `bump` may modify the enclosing instance, even though the interface that declares its
+    // annotation has no enclosing instance.
+    @SideEffectsOnly("this")
+    Bumping() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bump();
+    }
   }
 
   class Child {
@@ -91,6 +134,443 @@ public class EnclosingInstanceSeonly {
       count++;
       // :: error: (purity.incorrect.sideeffectsonly)
       size++;
+    }
+  }
+
+  // A method might be annotated with an enclosing instance.  At a call to it, the annotation
+  // denotes
+  // the enclosing instance of the call's receiver, rather than the receiver.
+  class Nested {
+    int count;
+
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    void shrink() {
+      size--;
+    }
+
+    @SideEffectsOnly("EnclosingInstanceSeonly.this.size")
+    void shrinkSize() {
+      size--;
+    }
+
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    void callWithSameAnnotation() {
+      shrink();
+      this.shrink();
+      shrinkSize();
+    }
+
+    @SideEffectsOnly("EnclosingInstanceSeonly.this.size")
+    void callWithSameFieldAnnotation() {
+      shrinkSize();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      shrink();
+    }
+
+    @SideEffectsOnly("this")
+    void callPermittingThis() {
+      shrink();
+      shrinkSize();
+    }
+
+    @SideEffectsOnly("this.count")
+    void callPermittingOwnField() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      shrink();
+    }
+
+    // The enclosing instance of another object is reached through that object.
+    @SideEffectsOnly("#1")
+    void callOnPermittedParameter(Nested other) {
+      other.shrink();
+      other.shrinkSize();
+    }
+
+    // `other` might have a different enclosing instance than `this` does.
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    void callOnParameter(Nested other) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      other.shrink();
+    }
+
+    // The enclosing instance of a new object is not itself new.
+    @SideEffectsOnly("#1")
+    void callOnNewObject(int[] a) {
+      Nested fresh = new Nested();
+      // :: error: (purity.unknown.sideeffectsonly)
+      fresh.shrink();
+    }
+
+    @SideEffectFree
+    Nested() {}
+
+    // A constructor does not implicitly permit modification of the enclosing instance.
+    @SideEffectsOnly("this")
+    Nested(int i) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      shrink();
+    }
+
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    Nested(String s) {
+      shrink();
+      size--;
+    }
+
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    Nested(String s, int i) {
+      this(s);
+    }
+
+    @SideEffectsOnly("this")
+    Nested(int i, String s) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this(s);
+    }
+
+    // A callee that may modify its argument may modify the argument's enclosing instance, which
+    // existed before the call even if the argument is the object under construction.
+    @SideEffectsOnly("this")
+    Nested(long l) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      shrinkArgument(this);
+    }
+
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    Nested(double d) {
+      shrinkArgument(this);
+    }
+
+    class Innermost {
+      @SideEffectsOnly("EnclosingInstanceSeonly.this")
+      void shrink2() {
+        shrink();
+      }
+
+      // `Nested` is an immediately enclosing class, so `shrink` is called on `Nested.this`.
+      @SideEffectsOnly("Nested.this.count")
+      void shrink3() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        shrink();
+      }
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void shrinkArgument(Nested n) {
+    n.shrink();
+  }
+
+  // An index that is not a JavaExpression does not make the array element a new object.
+  @SideEffectsOnly("#1")
+  void callOnArrayElement(Nested[] a, long i) {
+    a[(int) i].shrink();
+  }
+
+  @SideEffectsOnly("this")
+  void callOnArrayElementNotPermitted(Nested[] a, long i) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[(int) i].shrink();
+  }
+
+  // The unqualified `new Nested("")` passes `this` as the enclosing instance.
+  @SideEffectsOnly("this")
+  void createPermitted() {
+    new Nested("");
+  }
+
+  @SideEffectsOnly("#1")
+  void createNotPermitted(int[] a) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    new Nested("");
+  }
+
+  @SideEffectsOnly("#1")
+  void createQualified(EnclosingInstanceSeonly other) {
+    other.new Nested("");
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.new Nested("");
+  }
+
+  // A subclass of `Nested` might have a different enclosing instance than its `Nested` part does.
+  class SubNested extends Nested {
+    @SideEffectsOnly("this")
+    void callInherited() {
+      shrink();
+      super.shrink();
+    }
+
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    void callInheritedPermittingEnclosing() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      shrink();
+    }
+
+    @SideEffectFree
+    SubNested() {}
+
+    // An unqualified `super(...)` passes `EnclosingInstanceSeonly.this` as the enclosing instance
+    // of the `Nested` part of the new object.
+    @SideEffectsOnly("this")
+    SubNested(int i) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      super("");
+    }
+
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    SubNested(String s) {
+      super(s);
+    }
+  }
+
+  class Shrinker {
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    Shrinker() {
+      size--;
+    }
+  }
+
+  // The superclass constructor invocation that the compiler inserts passes
+  // `EnclosingInstanceSeonly.this` as the enclosing instance of the `Shrinker` part.
+  class SubShrinker extends Shrinker {
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    SubShrinker() {}
+
+    @SideEffectsOnly("this")
+    // :: error: (purity.incorrect.sideeffectsonly)
+    SubShrinker(int i) {}
+  }
+
+  // A qualified superclass constructor invocation passes its qualifier as the enclosing instance of
+  // the `Nested` part of the new object.
+  static class QualifiedSuper extends Nested {
+    @SideEffectsOnly("#1")
+    QualifiedSuper(EnclosingInstanceSeonly owner) {
+      owner.super("");
+    }
+
+    @SideEffectsOnly("#1")
+    QualifiedSuper(EnclosingInstanceSeonly owner, EnclosingInstanceSeonly other) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      other.super("");
+    }
+  }
+
+  // A local class that is declared in an instance method has an enclosing instance, which existed
+  // before a call to the local class's constructor.
+  void declareLocalClass() {
+    class Local {
+      @SideEffectsOnly("this")
+      void grow() {
+        EnclosingInstanceSeonly.this.size++;
+      }
+
+      @SideEffectsOnly("this")
+      Local() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        grow();
+        // :: error: (purity.incorrect.sideeffectsonly)
+        this.grow();
+      }
+    }
+  }
+
+  // The method that runs is that of the object under construction, so the enclosing instance of
+  // that object's class is checked, even though the callee inherits its annotation from `Bumper`,
+  // which has no enclosing instance.
+  class InterfaceBumper implements Bumper {
+    @Override
+    public void bump() {
+      size++;
+    }
+
+    @SideEffectsOnly("this")
+    InterfaceBumper() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bump();
+    }
+
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    InterfaceBumper(int i) {
+      bump();
+    }
+  }
+
+  class Parent {
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    void edit() {
+      size++;
+    }
+  }
+
+  // `this` is not `EnclosingInstanceSeonly.this`, so an override that permits only `this` permits
+  // something that the overridden method does not.
+  class ChildPermittingThis extends Parent {
+    int own;
+
+    @Override
+    @SideEffectsOnly("this")
+    // :: error: (purity.sideeffectsonly.overriding)
+    void edit() {
+      own++;
+    }
+  }
+
+  class ChildPermittingEnclosing extends Parent {
+    @Override
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    void edit() {
+      size++;
+    }
+  }
+
+  // A local class that is declared in a static method has no enclosing instance.
+  static void declareLocalClassInStaticMethod() {
+    class StaticLocal {
+      int count;
+
+      @SideEffectsOnly("this")
+      void grow() {
+        count++;
+      }
+
+      @SideEffectsOnly("this")
+      StaticLocal() {
+        grow();
+        this.grow();
+      }
+    }
+  }
+
+  // The implicit call to `iterator()` may modify the enclosing instance, as an explicit call may.
+  class Bag implements Iterable<Object> {
+    @Override
+    @SideEffectsOnly("this")
+    public Iterator<Object> iterator() {
+      EnclosingInstanceSeonly.this.size++;
+      return Collections.<Object>emptyList().iterator();
+    }
+
+    @SideEffectsOnly("this")
+    Bag() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      for (Object o : this) {}
+    }
+
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    Bag(int i) {
+      for (Object o : this) {}
+    }
+  }
+
+  // The implicit call to `iterator()` on a new object may modify the object's enclosing instance,
+  // which existed before the call.
+  @SideEffectsOnly("#1")
+  void loopOverNewBag(int[] a) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : new Bag()) {}
+  }
+
+  @SideEffectsOnly("this")
+  void loopOverNewBagPermitted() {
+    for (Object o : new Bag()) {}
+  }
+
+  class Grower {
+    @SideEffectFree
+    Grower() {}
+
+    @SideEffectsOnly("this")
+    void grow() {
+      size++;
+    }
+  }
+
+  // A call on a new object may modify the object's enclosing instance, which existed before the
+  // call.
+  @SideEffectsOnly("#1")
+  void callOnNewInner(int[] a) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    new Grower().grow();
+    Grower g = new Grower();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    g.grow();
+  }
+
+  @SideEffectsOnly("this")
+  void callOnNewInnerPermitted() {
+    new Grower().grow();
+    Grower g = new Grower();
+    g.grow();
+  }
+
+  static class Box {
+    int n;
+
+    @SideEffectFree
+    Box() {}
+
+    class InBox {
+      @SideEffectsOnly("Box.this")
+      InBox() {
+        n++;
+      }
+    }
+  }
+
+  // The enclosing instance that `new Box()` creates is new too, so no caller can observe a
+  // modification of it.
+  @SideEffectsOnly("#1")
+  static void createWithNewEnclosingInstance(int[] a) {
+    (new Box()).new InBox();
+  }
+
+  @SideEffectsOnly("#1")
+  static void createWithExistingEnclosingInstance(int[] a, Box box) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    box.new InBox();
+  }
+
+  static class Counter {
+    int n;
+
+    @SideEffectsOnly("this")
+    void bump() {
+      n++;
+    }
+  }
+
+  // An unqualified field that an enclosing class inherits is a field of that class's instance,
+  // even within a local class.
+  static class CountingOuter extends Counter {
+    int other;
+
+    void declareLocalClass() {
+      class LocalWriter {
+        @SideEffectsOnly("CountingOuter.this.n")
+        void write() {
+          n++;
+        }
+
+        @SideEffectsOnly("CountingOuter.this.other")
+        void writeNotPermitted() {
+          // :: error: (purity.incorrect.sideeffectsonly)
+          n++;
+        }
+
+        // The receiver of an unqualified call to a method that an enclosing class inherits is
+        // that class's instance.
+        @SideEffectsOnly("CountingOuter.this")
+        void callInherited() {
+          bump();
+        }
+
+        @SideEffectsOnly("CountingOuter.this.other")
+        void callInheritedNotPermitted() {
+          // :: error: (purity.incorrect.sideeffectsonly)
+          bump();
+        }
+      }
     }
   }
 }

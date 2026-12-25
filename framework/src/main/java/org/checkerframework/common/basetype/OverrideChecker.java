@@ -32,11 +32,11 @@ import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.type.AnnotatedTypeFormatter;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
-import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.DefaultAnnotatedTypeFormatter;
+import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.Contract;
 import org.checkerframework.framework.util.Contract.ConditionalPostcondition;
 import org.checkerframework.framework.util.Contract.Postcondition;
@@ -392,18 +392,19 @@ public class OverrideChecker {
       // `@SideEffectsOnly` annotation permits.
       return;
     }
-    List<JavaExpression> parsedPermitted = parseSideEffectsOnly(overriddenExpressionStrings);
+    // This method canonicalizes both methods' expressions as at a call site, so that, for example,
+    // `this.box()` in the overridden method's annotation equals `this.box()` in the overriding
+    // method's annotation, even if the overriding method's class overrides `box()`.  `this` is an
+    // instance of the overriding method's class.
+    TypeMirror thisType = overriderType.getUnderlyingType();
+    List<JavaExpression> parsedPermitted =
+        parseSideEffectsOnly(overriddenExpressionStrings, thisType);
     if (parsedPermitted == null) {
       // An expression of the overridden method's annotation cannot be parsed, so what that
       // method permits is unknown.  The parse error is reported at its declaration and at every
       // call of it.
       return;
     }
-    // This method canonicalizes both methods' expressions as at a call site, so that, for example,
-    // `this.box()` in the overridden method's annotation equals `this.box()` in the overriding
-    // method's annotation, even if the overriding method's class overrides `box()`.  `this` is an
-    // instance of the overriding method's class.
-    TypeMirror thisType = overriderType.getUnderlyingType();
     Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives = new HashMap<>();
     List<JavaExpression> permitted =
         CollectionsP.mapList(
@@ -428,7 +429,11 @@ public class OverrideChecker {
         try {
           // An expression is parsed in the scope of the method that declares it, which is not
           // necessarily the scope of the overriding method.
-          expr = StringToJavaExpression.atMethodDecl(exprString, declaringMethod, visitor.checker);
+          expr =
+              DisallowedSideEffects.inheritedExpression(
+                  StringToJavaExpression.atMethodDecl(exprString, declaringMethod, visitor.checker),
+                  declaringMethod.getEnclosingElement().asType(),
+                  thisType);
         } catch (JavaExpressionParseException ex) {
           // The parse error is reported at the declaration that writes the expression.
           continue;
@@ -436,7 +441,7 @@ public class OverrideChecker {
         expr =
             DisallowedSideEffects.canonicalize(
                 expr, thisType, visitor.atypeFactory, representatives);
-        if (!isPermittedSideEffect(expr, permitted)) {
+        if (!isPermittedSideEffect(expr, permitted, thisType)) {
           reportSideEffectsOnlyOverride(
               overriderExpressionStrings, overriddenExpressionStrings, exprString);
         }
@@ -448,13 +453,24 @@ public class OverrideChecker {
    * Returns true if side-effecting the given expression is permitted by the given
    * {@code @SideEffectsOnly} expressions: it is one of them, or is reached through one of them.
    *
+   * <p>Each {@code this} in {@code expr} must denote the same object as the corresponding one in
+   * the permitted expression. For example, if the overridden method permits only {@code
+   * Outer.this}, then an override that permits {@code this} side-effects more than is permitted,
+   * even though {@link JavaExpression#syntacticEquals} does not distinguish the two. A permitted
+   * {@code this} covers every enclosing instance, because a method (unlike a constructor) may
+   * modify an enclosing instance through {@code this}.
+   *
    * @param expr an expression that a method might side-effect
    * @param permitted the expressions that the method is permitted to side-effect
+   * @param thisType the type of {@code this} in the overriding method
    * @return true if side-effecting {@code expr} is permitted
    */
-  private boolean isPermittedSideEffect(JavaExpression expr, List<JavaExpression> permitted) {
+  private boolean isPermittedSideEffect(
+      JavaExpression expr, List<JavaExpression> permitted, TypeMirror thisType) {
     for (JavaExpression permittedExpression : permitted) {
-      if (expr.containsAsReceiver(visitor.atypeFactory, permittedExpression)) {
+      if (expr.containsAsReceiver(visitor.atypeFactory, permittedExpression)
+          && DisallowedSideEffects.containsAsReceiverSameInstances(
+              expr, permittedExpression, thisType, true)) {
         return true;
       }
     }
@@ -467,21 +483,27 @@ public class OverrideChecker {
    *
    * <p>Two expressions that are written in different methods' annotations are comparable to one
    * another, because {@link JavaExpression#syntacticEquals} compares a formal parameter by its
-   * index and a field by its element, neither of which depends on the scope.
+   * index and a field by its element, neither of which depends on the scope. The {@code this} of
+   * each declaring method is replaced by that of the overriding method; see {@link
+   * DisallowedSideEffects#inheritedExpression}.
    *
    * @param expressionStrings {@code @SideEffectsOnly} expressions, indexed by the method whose
    *     declaration contains them
+   * @param thisType the type of {@code this} in the overriding method
    * @return the parsed expressions, or null if any of them cannot be parsed
    */
   private @Nullable List<JavaExpression> parseSideEffectsOnly(
-      Map<ExecutableElement, List<String>> expressionStrings) {
+      Map<ExecutableElement, List<String>> expressionStrings, TypeMirror thisType) {
     List<JavaExpression> result = new ArrayList<>(expressionStrings.size());
     for (Map.Entry<ExecutableElement, List<String>> entry : expressionStrings.entrySet()) {
       ExecutableElement declaringMethod = entry.getKey();
       for (String exprString : entry.getValue()) {
         try {
           result.add(
-              StringToJavaExpression.atMethodDecl(exprString, declaringMethod, visitor.checker));
+              DisallowedSideEffects.inheritedExpression(
+                  StringToJavaExpression.atMethodDecl(exprString, declaringMethod, visitor.checker),
+                  declaringMethod.getEnclosingElement().asType(),
+                  thisType));
         } catch (JavaExpressionParseException ex) {
           return null;
         }
@@ -887,7 +909,8 @@ public class OverrideChecker {
       // fixed-arity mode (JLS 15.13.1, 15.12.2).  In fixed-arity mode, the varargs parameter
       // corresponds to a single parameter of array type.
       if (TreeUtils.isVarargsCall(overriderTree)) {
-        overriderParams = expandVarargsParameters(overriderParams, overriddenParams.size());
+        overriderParams =
+            AnnotatedTypes.expandVarargsParameters(overriderParams, overriddenParams.size());
       }
     }
 
@@ -903,40 +926,6 @@ public class OverrideChecker {
 
       checkParametersMsg(success, i, overriderParams, overriddenParams);
       result &= success;
-    }
-    return result;
-  }
-
-  /**
-   * Returns a new list that contains the elements of {@code params}, except that the last element
-   * (the varargs parameter) is replaced by its component type once for each of the {@code numArgs}
-   * arguments beyond the fixed ones. There might be no such argument. This method does not modify
-   * {@code params}.
-   *
-   * @param params the parameter types of a varargs method that is applied in variable-arity mode;
-   *     its last element is the varargs parameter
-   * @param numArgs the number of arguments to which the method is applied
-   * @return the parameter types that the {@code numArgs} arguments correspond to
-   * @throws BugInCF if the last element of {@code params} is not an array type, or {@code numArgs}
-   *     is less than the number of fixed parameters
-   */
-  private static List<AnnotatedTypeMirror> expandVarargsParameters(
-      List<AnnotatedTypeMirror> params, int numArgs) {
-    int numFixed = params.size() - 1;
-    // javac applies a method in variable-arity mode only if it has a varargs parameter and at least
-    // one argument for each fixed parameter (JLS 15.12.2.4).
-    if (numFixed < 0
-        || numArgs < numFixed
-        || !(params.get(numFixed) instanceof AnnotatedArrayType varargs)) {
-      throw new BugInCF(
-          "expandVarargsParameters: %d arguments cannot be passed in variable-arity mode to %s",
-          numArgs, params);
-    }
-    List<AnnotatedTypeMirror> result = new ArrayList<>(numArgs);
-    result.addAll(params.subList(0, numFixed));
-    AnnotatedTypeMirror component = varargs.getComponentType();
-    while (result.size() < numArgs) {
-      result.add(component);
     }
     return result;
   }

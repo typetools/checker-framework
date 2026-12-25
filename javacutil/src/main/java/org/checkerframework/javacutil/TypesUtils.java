@@ -112,8 +112,10 @@ public final class TypesUtils {
   // Creating a Class<?>
 
   /**
-   * Returns the {@link Class} for a given {@link TypeMirror}. Returns {@code Object.class} if it
-   * cannot determine anything more specific.
+   * Returns the {@link Class} for a given {@link TypeMirror}. For a type variable or intersection
+   * type, returns the class of its erasure. Returns {@code Object.class} if it cannot determine
+   * anything more specific. Does not initialize the returned class, so does not run its static
+   * initializer.
    *
    * @param typeMirror a TypeMirror
    * @return the class for {@code typeMirror}
@@ -144,16 +146,21 @@ public final class TypesUtils {
         Class<?> componentClass = getClassFromType(((ArrayType) typeMirror).getComponentType());
         return componentClass.arrayType();
 
+      case TYPEVAR:
+        return getClassFromType(((TypeVariable) typeMirror).getUpperBound());
+
+      case INTERSECTION:
+        return getClassFromType(((IntersectionType) typeMirror).getBounds().get(0));
+
       case DECLARED:
         // Class.forName requires a binary name, such as "java.util.Map$Entry", not a canonical
         // name, such as "java.util.Map.Entry".
         @BinaryName String typeString = binaryName(typeMirror);
-        if (typeString.equals("<nulltype>")) {
-          return void.class;
-        }
         try {
-          return Class.forName(typeString);
-        } catch (ClassNotFoundException | NoClassDefFoundError | UnsupportedClassVersionError e) {
+          // Do not initialize the class:  its static initializer could have side effects within
+          // the compiler, or could throw an exception.
+          return Class.forName(typeString, false, TypesUtils.class.getClassLoader());
+        } catch (ClassNotFoundException | LinkageError e) {
           return Object.class;
         }
 

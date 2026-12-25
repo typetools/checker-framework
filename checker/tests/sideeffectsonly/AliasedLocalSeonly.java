@@ -491,6 +491,30 @@ public class AliasedLocalSeonly {
   }
 
   @SideEffectsOnly("this")
+  void boxedPrimitiveInArrayInitializer() {
+    // The element is a boxed primitive, which cannot be modified.
+    Object boxed = 1;
+    Object[] a = {boxed};
+    clearFirst(a);
+  }
+
+  @SideEffectsOnly("this")
+  void boxedPrimitiveParameterInArrayInitializer(int p) {
+    // The element is a boxed primitive, which cannot be modified, though `p` is not fresh.
+    Object boxed = p;
+    Object[] a = {boxed};
+    clearFirst(a);
+  }
+
+  @SideEffectsOnly("this")
+  void boxedPrimitiveOrPreExistingObjectInArrayInitializer(boolean flag, Object p) {
+    Object o = flag ? (Object) 1 : p;
+    Object[] a = {o};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    clearFirst(a);
+  }
+
+  @SideEffectsOnly("this")
   void newObjectInArrayCreationArgument() {
     modifyFirstElement(new Cell[] {new Cell()});
   }
@@ -790,8 +814,9 @@ public class AliasedLocalSeonly {
     modifyFirstElement(b);
   }
 
-  // `choice` might hold either array, but the two calls receive different arrays, so neither array
-  // is received by two calls.
+  // `choice` might hold either array, but no assignment relates `a` and `b` to each other, so the
+  // calls receive different arrays.  As in `preExistingObjectStoredByCallee`, the aliasing that
+  // `install` might create is not considered.
   @SideEffectsOnly("this")
   void callsOnDistinctArraysJoinedByConditional(boolean flag, Cell n) {
     Cell[] a = {new Cell()};
@@ -906,6 +931,55 @@ public class AliasedLocalSeonly {
     }
     this.savedBox = new CapturingBox();
     this.savedBox.row[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  // As in `freshArrayCapturedByLocalClass`, but the local class is declared within the initializer
+  // of the local variable that holds the new object.
+  @SideEffectsOnly("this")
+  void localClassDeclaredInSwitchInitializer(int tag, Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    RowBase h =
+        switch (tag) {
+          default -> {
+            class SwitchBox extends RowBase {
+              @SideEffectsOnly("this")
+              SwitchBox() {
+                row = a;
+              }
+            }
+            yield new SwitchBox();
+          }
+        };
+    this.savedBox = h;
+    this.savedBox.row[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  static class RowWrapper {
+    Cell[] row;
+
+    @SideEffectsOnly("this")
+    RowWrapper(Cell[] row) {
+      this.row = row;
+    }
+  }
+
+  RowWrapper savedWrapper;
+
+  // `w` is the new `RowWrapper`, which holds the array that `a` holds, and it escapes.  No local
+  // variable holds the `RowWrapper` before it is read from `box`.
+  @SideEffectsOnly("this")
+  void projectedInlineHolderEscapes(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    RowWrapper[] box = {new RowWrapper(a)};
+    RowWrapper w = box[0];
+    this.savedWrapper = w;
+    this.savedWrapper.row[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
   }
@@ -1061,6 +1135,19 @@ public class AliasedLocalSeonly {
     Cell[] b = a;
     Cell[][] box = {a};
     Cell[] row = (flag ? box : box)[0];
+    // :: error: (purity.incorrect.sideeffectsonly)
+    row[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  // A `null` alternative supplies no array, so the read is from `box`'s object.
+  @SideEffectsOnly("this")
+  void readRowThroughConditionalWithNull(Cell n, boolean flag) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    Cell[][] box = {a};
+    Cell[] row = (flag ? box : null)[0];
     // :: error: (purity.incorrect.sideeffectsonly)
     row[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
@@ -1494,6 +1581,7 @@ public class AliasedLocalSeonly {
   }
 
   interface LocalFactory<T> {
+    @SideEffectFree
     T get();
   }
 
@@ -1502,7 +1590,7 @@ public class AliasedLocalSeonly {
   // The constructor reference creates objects that retain `a`, and the constructor reference
   // escapes.
   @SideEffectsOnly("this")
-  void constructorReferenceRetainsCaptures() {
+  void constructorReferenceRetainsCaptures(Cell n) {
     Cell[] a = {new Cell()};
     Cell[] b = a;
     class Local extends RowBase {
@@ -1511,8 +1599,12 @@ public class AliasedLocalSeonly {
         row = a;
       }
     }
+    // The constructor is not `@SideEffectFree`, but `LocalFactory.get` is.
+    // :: error: (purity.methodref)
     LocalFactory<Local> f = Local::new;
     this.savedFactory = f;
+    this.saved = ((Local) this.savedFactory.get()).row;
+    this.saved[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
   }
@@ -1603,6 +1695,26 @@ public class AliasedLocalSeonly {
     c.bump();
   }
 
+  static class TwoCellHolder {
+    Cell cell;
+
+    Cell other;
+  }
+
+  // `SuperFieldHolder.super.cell` is the field `cell` of `SuperFieldHolder.this`.
+  static class SuperFieldHolder extends TwoCellHolder {
+    class InHolder {
+      @SideEffectsOnly("SuperFieldHolder.this.cell")
+      void aliasOfQualifiedSuperField() {
+        Cell alias = SuperFieldHolder.super.cell;
+        alias.val++;
+        Cell otherAlias = SuperFieldHolder.super.other;
+        // :: error: (purity.incorrect.sideeffectsonly)
+        otherAlias.val++;
+      }
+    }
+  }
+
   class InnerWithAlias {
     int innerCounter;
 
@@ -1631,6 +1743,91 @@ public class AliasedLocalSeonly {
     void aliasOfThis() {
       InnerWithAlias alias = this;
       alias.innerCounter++;
+    }
+
+    @SideEffectsOnly("AliasedLocalSeonly.this")
+    void bumpEnclosing() {
+      counter++;
+    }
+
+    // The enclosing instance is reached through `this`.
+    @SideEffectsOnly("this")
+    void bumpThroughThis() {
+      AliasedLocalSeonly.this.counter++;
+    }
+
+    // A constructor's permission to modify `this` does not extend to the enclosing instance, which
+    // existed before the call, whether the receiver is written as `this` or as an alias of it.
+    @SideEffectsOnly("this")
+    InnerWithAlias(int i) {
+      InnerWithAlias alias = this;
+      alias.innerCounter++;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.bumpEnclosing();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      alias.bumpEnclosing();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.bumpThroughThis();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      alias.bumpThroughThis();
+    }
+
+    @SideEffectsOnly("AliasedLocalSeonly.this")
+    InnerWithAlias(String s) {
+      InnerWithAlias alias = this;
+      alias.bumpEnclosing();
+      alias.bumpThroughThis();
+    }
+
+    // `alias` might be the object under construction, whose enclosing instance is not reached
+    // through `p`.
+    @SideEffectsOnly("#1")
+    InnerWithAlias(InnerWithAlias p, boolean flag) {
+      InnerWithAlias alias = flag ? this : p;
+      // :: error: (purity.unknown.sideeffectsonly)
+      alias.bumpEnclosing();
+    }
+
+    @SideEffectsOnly("this.innerCounter")
+    void bumpOwnCounter() {
+      innerCounter++;
+    }
+
+    // Whichever object `alias` holds, `bumpOwnCounter` modifies a field of that object, which is
+    // permitted.  But `bumpThroughThis` might modify the enclosing instance of the object under
+    // construction.
+    @SideEffectsOnly("#1")
+    InnerWithAlias(InnerWithAlias p, int i) {
+      InnerWithAlias alias = i > 0 ? this : p;
+      alias.bumpOwnCounter();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      alias.bumpThroughThis();
+    }
+  }
+
+  class ClosesEnclosing implements AutoCloseable {
+    @Override
+    @SideEffectsOnly("this")
+    public void close() {
+      AliasedLocalSeonly.this.counter++;
+    }
+
+    // The implicit call to `close()` on an alias of the object under construction may modify the
+    // enclosing instance, as an explicit call may.
+    @SideEffectsOnly("this")
+    ClosesEnclosing() {
+      ClosesEnclosing alias = this;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      try (alias) {}
+      // :: error: (purity.incorrect.sideeffectsonly)
+      alias.close();
+    }
+
+    @SideEffectsOnly("AliasedLocalSeonly.this")
+    ClosesEnclosing(int i) {
+      ClosesEnclosing alias = this;
+      try (alias) {}
+      alias.close();
     }
   }
 }

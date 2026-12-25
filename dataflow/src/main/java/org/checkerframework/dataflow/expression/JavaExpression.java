@@ -18,6 +18,7 @@ import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
@@ -233,12 +234,15 @@ public abstract class JavaExpression {
    * the method is not deterministic. That is an assumption that the method returns a part of its
    * receiver, not a guarantee: no annotation distinguishes a side-effect-free method that returns a
    * part of its receiver from one that returns, say, one of its arguments or the value of a static
-   * field. Likewise, an access to a static field contains only itself, unless its stored receiver
-   * is a {@link ClassName}, in which case it also contains that {@link ClassName}. The stored
-   * receiver does not necessarily match how the source code is written: for {@code a.staticField},
-   * {@link #fromTree} stores the receiver {@code a}, so the result contains only itself, whereas
-   * {@link #fromNodeFieldAccess} stores the class that is the type of {@code a}, so the result
-   * contains that class.
+   * field.
+   *
+   * <p>An access to a static field contains every access to the same field, however each is
+   * qualified, and the {@link ClassName} of the class that declares the field. It does not contain
+   * its qualifier unless that is the declaring class: {@code a.staticField} does not contain {@code
+   * a}, and contains {@code C.staticField} and {@code C}, where {@code C} declares {@code
+   * staticField}. So whether two accesses match depends only on the field that they resolve to, not
+   * on the qualifier that is written or that {@link #fromTree} or {@link #fromNodeFieldAccess}
+   * stores.
    *
    * @param provider how to get annotations
    * @param receiver a JavaExpression that might be the receiver of this
@@ -460,28 +464,7 @@ public abstract class JavaExpression {
    */
   public final JavaExpression atMethodInvocation(
       MethodInvocationTree methodInvocationTree, UnaryOperator<JavaExpression> normalizer) {
-    return atMethodInvocation(
-        methodInvocationTree, normalizer.apply(getReceiver(methodInvocationTree)), normalizer);
-  }
-
-  /**
-   * Returns the viewpoint adaptation of this expression to {@code methodInvocationTree}, using the
-   * given receiver and applying {@code normalizer} to each argument of the invocation.
-   *
-   * <p>This is useful when the caller knows the receiver more precisely than {@link #getReceiver}
-   * does. For an invocation that has no explicit receiver, {@link #getReceiver} returns a {@link
-   * ThisReference} whose type is the class that declares the method, which is not necessarily the
-   * type of {@code this} at the invocation site.
-   *
-   * @param methodInvocationTree a method invocation
-   * @param receiverJe the receiver of {@code methodInvocationTree}
-   * @param normalizer a function to apply to each argument of {@code methodInvocationTree}
-   * @return the viewpoint adaptation of this expression to {@code methodInvocationTree}
-   */
-  public final JavaExpression atMethodInvocation(
-      MethodInvocationTree methodInvocationTree,
-      JavaExpression receiverJe,
-      UnaryOperator<JavaExpression> normalizer) {
+    JavaExpression receiverJe = normalizer.apply(getReceiver(methodInvocationTree));
     List<JavaExpression> argumentsJe =
         CollectionsP.mapList(
             normalizer,
@@ -1049,17 +1032,34 @@ public abstract class JavaExpression {
       ExecutableElement method,
       ExpressionTree invocation,
       List<? extends ExpressionTree> argTrees) {
+    return argumentTreesToJavaExpressions(method, invocation, argTrees, JavaExpression::fromTree);
+  }
+
+  /**
+   * Converts method or constructor arguments from Trees to JavaExpressions, accounting for varargs.
+   *
+   * @param method the method or constructor being invoked
+   * @param invocation the method or constructor invocation
+   * @param argTrees the arguments to the method or constructor
+   * @param converter converts one argument; for example, {@link #fromTree}
+   * @return the arguments, as JavaExpressions
+   */
+  public static List<JavaExpression> argumentTreesToJavaExpressions(
+      ExecutableElement method,
+      ExpressionTree invocation,
+      List<? extends ExpressionTree> argTrees,
+      Function<ExpressionTree, ? extends JavaExpression> converter) {
     // A call that passes an array to the varargs parameter is not a varargs call.
     if (method.isVarArgs() && TreeUtils.isVarargsCall(invocation)) {
       List<JavaExpression> result = new ArrayList<>(method.getParameters().size());
       for (int i = 0; i < method.getParameters().size() - 1; i++) {
-        result.add(fromTree(argTrees.get(i)));
+        result.add(converter.apply(argTrees.get(i)));
       }
 
       List<JavaExpression> varargArgs =
           new ArrayList<>(argTrees.size() - method.getParameters().size() + 1);
       for (int i = method.getParameters().size() - 1; i < argTrees.size(); i++) {
-        varargArgs.add(fromTree(argTrees.get(i)));
+        varargArgs.add(converter.apply(argTrees.get(i)));
       }
       Element varargsElement = method.getParameters().get(method.getParameters().size() - 1);
       TypeMirror tm = ElementUtils.getType(varargsElement);
@@ -1068,6 +1068,6 @@ public abstract class JavaExpression {
       return result;
     }
 
-    return CollectionsP.mapList(JavaExpression::fromTree, argTrees);
+    return CollectionsP.mapList(converter, argTrees);
   }
 }
