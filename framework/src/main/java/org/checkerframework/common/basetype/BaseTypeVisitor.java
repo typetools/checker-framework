@@ -5051,6 +5051,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @return a map from the index of a covariant type argument of {@code castLevel} to that type
    *     argument with the parts that the declaration fixes replaced by those of {@code exprLevel}
    */
+  @SuppressWarnings("interning:not.interned") // is the result the argument itself?
   private Map<Integer, AnnotatedTypeMirror> typeArgumentsWithDeclarationFixedPartsOf(
       AnnotatedDeclaredType exprLevel,
       AnnotatedDeclaredType castLevel,
@@ -5725,6 +5726,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @return {@code exprPart}, with each part that {@code genericPart} fixes replaced by the
    *     corresponding part of {@code castPart}
    */
+  @SuppressWarnings("interning:not.interned") // is the result the argument itself?
   private AnnotatedTypeMirror withDeclarationFixedParts(
       AnnotatedTypeMirror exprPart,
       AnnotatedTypeMirror castPart,
