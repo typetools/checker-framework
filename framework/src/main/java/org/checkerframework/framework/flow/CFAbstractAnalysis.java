@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
@@ -303,15 +304,14 @@ public abstract class CFAbstractAnalysis<
         // Report at the call site because the constructor's declaration might not be under
         // compilation.
         checker.reportOnce(
-            atypeFactory.getPath(newClassTree),
-            BaseTypeVisitor.sideEffectsOnlyParseError(ex, constructor, seOnlyExpr));
+            newClassTree, BaseTypeVisitor.sideEffectsOnlyParseError(ex, constructor, seOnlyExpr));
         return null;
       }
       // `Outer.this` is also represented as a `ThisReference`, but it is not under construction.
       if (atDeclaration instanceof ThisReference
-          && constructor
-              .getEnclosingElement()
-              .equals(TypesUtils.getTypeElement(atDeclaration.getType()))) {
+          && Objects.equals(
+              constructor.getEnclosingElement(),
+              TypesUtils.getTypeElement(atDeclaration.getType()))) {
         continue;
       }
       if (atDeclaration.containsOfClass(ThisReference.class)

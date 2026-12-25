@@ -137,7 +137,11 @@ public class InitializationStore<V extends CFAbstractValue<V>, S extends Initial
     }
   }
 
-  /** A copy constructor. */
+  /**
+   * Creates a copy of the given store.
+   *
+   * @param other a store to copy
+   */
   public InitializationStore(S other) {
     super(other);
     initializedFields = new HashSet<>(other.initializedFields);
