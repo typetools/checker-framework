@@ -265,9 +265,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
           (LessThanLengthOf) UBQualifier.createUBQualifier(arrayString, "-1");
       // Keep a fact that a method call in a later dimension might invalidate, such as
       // `@LTLengthOf("this.b")` for `i` in `a = new int[i][resetB()]`.  The store contains that
-      // fact
-      // for `i`.  If `combined` lacked the fact, then `combined` would be incomparable to the type
-      // in the store, and inserting `combined` would discard the new fact, `@LTEqLengthOf("a")`.
+      // fact for `i`.  If `combined` lacked the fact, then `combined` would be incomparable to the
+      // type in the store, and inserting `combined` would discard the new fact,
+      // `@LTEqLengthOf("a")`.
       UBQualifier previousQualifier =
           withoutFactsNaming(stalePrevious).apply(getUBQualifier(dim, in));
       UBQualifier combined = previousQualifier.combineFacts(newInfo);
