@@ -15,6 +15,16 @@ public class GenericCallReceiverBound {
 
   interface Marker {}
 
+  static class GenericException extends Exception {
+    <S> S generic(S s) {
+      return s;
+    }
+  }
+
+  static class ExceptionA extends GenericException {}
+
+  static class ExceptionB extends GenericException {}
+
   static <T> void consume(T t) {}
 
   // The upper bound of the receiver's type is itself a type variable.
@@ -25,5 +35,21 @@ public class GenericCallReceiverBound {
   // The receiver's type is an intersection type.
   static void intersection(HasGenericInterface h) {
     consume(((HasGenericInterface & Marker) h).generic("hello"));
+  }
+
+  static void throwsBoth(boolean b) throws ExceptionA, ExceptionB {
+    if (b) {
+      throw new ExceptionA();
+    }
+    throw new ExceptionB();
+  }
+
+  // The receiver's type is a union type.
+  static void union(boolean b) {
+    try {
+      throwsBoth(b);
+    } catch (ExceptionA | ExceptionB e) {
+      consume(e.generic("hello"));
+    }
   }
 }
