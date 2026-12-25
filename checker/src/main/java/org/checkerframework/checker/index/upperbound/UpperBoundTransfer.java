@@ -2580,10 +2580,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     // TODO: This cannot be done in strengthenAnnotationOfEqualTo, because that does not provide
     // transfer input.
     List<Node> caseNodes = n.getCaseOperands();
-    // The then store holds if the selector matches any one of the labels, so the refinement for
-    // one label does not hold for the case body if the case has several labels. For example, in
-    // `switch (a.length - j)`, the labels of `case 0, 1` give `j <= a.length` and `j < a.length`,
-    // but only the first holds if the selector is 0.
+    // For a case with several labels, as in `case 0, 1`, the then store holds if any label matches.
+    // Refining it by each label would combine the refinements as if every label matched.
     if (caseNodes.size() != 1) {
       return result;
     }
