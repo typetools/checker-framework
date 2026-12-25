@@ -11,6 +11,7 @@ import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
@@ -3506,13 +3507,16 @@ public abstract class CFAbstractTransfer<
      * write of an assignment, compound assignment, increment, or decrement, and the writes of a
      * method call, object creation, string conversion, record pattern, enhanced {@code for} loop
      * over an {@code Iterable}, or try-with-resources statement. Does not add the writes of the
-     * subtrees.
+     * subtrees. Does not add the write of a self-assignment such as {@code m = m}, which does not
+     * change the value of its target.
      *
      * @param tree a tree
      */
     void addOwnWrites(Tree tree) {
       if (tree instanceof AssignmentTree assignmentTree) {
-        add(assignmentTree.getVariable());
+        if (!assignsOwnValue(assignmentTree)) {
+          add(assignmentTree.getVariable());
+        }
       } else if (tree instanceof CompoundAssignmentTree compoundAssignmentTree) {
         add(compoundAssignmentTree.getVariable());
         if (tree.getKind() == Tree.Kind.PLUS_ASSIGNMENT) {
@@ -3546,6 +3550,29 @@ public abstract class CFAbstractTransfer<
           addResourceClose(resource);
         }
       }
+    }
+
+    /**
+     * Returns true if the given assignment is a self-assignment, such as {@code m = m}, that does
+     * not change the value of its target. This is the same test that {@link
+     * DependentTypesHelper#assignsVariableThat} uses (see {@link
+     * DependentTypesHelper#isSelfAssignment}).
+     *
+     * @param tree an assignment
+     * @return true if {@code tree} does not change the value of its target
+     */
+    private boolean assignsOwnValue(AssignmentTree tree) {
+      // A cast, which might change the value, is neither an identifier nor a member select.
+      ExpressionTree rhs = TreeUtils.withoutParens(tree.getExpression());
+      return (rhs instanceof IdentifierTree || rhs instanceof MemberSelectTree)
+          && analysis
+              .getTypeFactory()
+              .getDependentTypesHelper()
+              .isSelfAssignment(
+                  tree.getVariable(),
+                  rhs,
+                  JavaExpression.fromTree(tree.getVariable()),
+                  JavaExpression.fromTree(rhs));
     }
 
     /**

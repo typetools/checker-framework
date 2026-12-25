@@ -134,6 +134,7 @@ public class Reassignment {
     }
   }
 
+  @org.checkerframework.dataflow.qual.SideEffectFree
   int first(int x, Object o) {
     return x;
   }
