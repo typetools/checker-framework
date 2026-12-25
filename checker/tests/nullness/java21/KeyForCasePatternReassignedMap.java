@@ -22,7 +22,8 @@ public class KeyForCasePatternReassignedMap {
   // variable `key`, which the body declares, is in scope in the guard.
   void inGuard(Object o, Map<String, Object> other) {
     switch (o) {
-      case String s when (this.f = other).isEmpty():
+      case String s
+      when (this.f = other).isEmpty():
         @SuppressWarnings("keyfor") // the test does not verify the initial value
         @KeyFor("this.f") String k = s;
         if (!(o instanceof @KeyFor("this.f") String key)) {
