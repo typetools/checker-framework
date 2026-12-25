@@ -335,11 +335,11 @@ public class CFGConstruction {
             "enhancedForUnboxingRawIteratorIntersectionBound")) {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
-      if (!hasMethodAccess(cfg, "intValue")) {
+      if (!hasUnboxedNextAssignment(cfg, "x")) {
         throw new Error(
             "Expected the enhanced for loop in "
                 + methodName
-                + " to unbox each element by calling intValue()");
+                + " to assign to x the result of calling intValue() on the result of next()");
       }
     }
     // In enhancedForUnboxingWildcard and enhancedForUnboxingTypeVariableWildcard, the loop variable
@@ -459,9 +459,50 @@ public class CFGConstruction {
   }
 
   /**
+   * Returns true if {@code cfg} contains an assignment to the variable {@code varName} of a call to
+   * {@code intValue()} whose receiver is the result of a call to {@code next()}, or of a widening
+   * conversion of such a call.
+   *
+   * @param cfg a control flow graph
+   * @param varName the name of the assigned variable
+   * @return true if {@code cfg} contains the described assignment
+   */
+  private static boolean hasUnboxedNextAssignment(ControlFlowGraph cfg, String varName) {
+    for (Node node : cfg.getAllNodes()) {
+      if (node instanceof AssignmentNode assignment
+          && assignment.getTarget() instanceof LocalVariableNode target
+          && target.getName().equals(varName)) {
+        Node expression = assignment.getExpression();
+        if (expression instanceof WideningConversionNode widening) {
+          expression = widening.getOperand();
+        }
+        if (isIntValueOfNext(expression)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if {@code node} is a call to {@code intValue()} that returns an int and whose
+   * receiver is the result of a call to {@code next()}.
+   *
+   * @param node a node
+   * @return true if {@code node} is a call to {@code intValue()} on the result of {@code next()}
+   */
+  private static boolean isIntValueOfNext(Node node) {
+    return node instanceof MethodInvocationNode invocation
+        && invocation.getTarget().getMethod().getSimpleName().contentEquals("intValue")
+        && invocation.getType().getKind() == TypeKind.INT
+        && invocation.getTarget().getReceiver() instanceof MethodInvocationNode receiver
+        && receiver.getTarget().getMethod().getSimpleName().contentEquals("next");
+  }
+
+  /**
    * Returns true if {@code cfg} contains an assignment to the variable {@code varName} of a
-   * widening conversion to {@code widenedKind} of a call to {@code intValue()} whose receiver has
-   * the type {@code receiverType}.
+   * widening conversion to {@code widenedKind} of a call to {@code intValue()} whose receiver is
+   * the result of a call to {@code next()} and has the type {@code receiverType}.
    *
    * @param cfg a control flow graph
    * @param varName the name of the assigned variable
@@ -478,10 +519,13 @@ public class CFGConstruction {
           && target.getName().equals(varName)
           && assignment.getExpression() instanceof WideningConversionNode widening
           && widening.getType().getKind() == widenedKind
-          && widening.getOperand() instanceof MethodInvocationNode invocation
-          && invocation.getTarget().getMethod().getSimpleName().contentEquals("intValue")
-          && invocation.getType().getKind() == TypeKind.INT
-          && invocation.getTarget().getReceiver().getType().toString().equals(receiverType)) {
+          && isIntValueOfNext(widening.getOperand())
+          && ((MethodInvocationNode) widening.getOperand())
+              .getTarget()
+              .getReceiver()
+              .getType()
+              .toString()
+              .equals(receiverType)) {
         return true;
       }
     }
