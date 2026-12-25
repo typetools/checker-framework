@@ -318,8 +318,25 @@ public class Typing extends TypeConstraint {
       int index = 0;
       for (AbstractType b : Bs) {
         AbstractType a = As.next();
-        boolean covarArg = covariantArgIndexes.contains(index);
-        set.add(new Typing(this, b, a, Kind.CONTAINED, covarArg));
+        if (a.isUpperBoundedWildcard()
+            && b.getTypeKind() == TypeKind.WILDCARD
+            && !b.isUpperBoundedWildcard()) {
+          // b is `?` or `? super B'`, and a is `? extends A'`.  JLS 18.2.3 reduces the containment
+          // constraint to `Object <: A'` or `Object = A'`.  javac instead uses the declared bound
+          // of the type parameter in place of Object, so it accepts, for example,
+          // `NumberBox<? super Integer>` as a subtype of `NumberBox<? extends Number>`, given
+          // `class NumberBox<N extends Number>`.  Like capture conversion, use the glb of the
+          // declared bound and the wildcard's own upper bound, which can have annotations.
+          List<ProperType> declaredBounds = sAsSuper.getTypeParameterBounds();
+          assert declaredBounds != null : "@AssumeAssertion(nullness): sAsSuper is a declared type";
+          AbstractType bUpperBound =
+              context.inferenceTypeFactory.glb(
+                  declaredBounds.get(index), b.getWildcardUpperBound());
+          set.add(new Typing(this, bUpperBound, a.getWildcardUpperBound(), Kind.SUBTYPE));
+        } else {
+          boolean covarArg = covariantArgIndexes.contains(index);
+          set.add(new Typing(this, b, a, Kind.CONTAINED, covarArg));
+        }
         index++;
       }
       // If T is an inner class type, then its enclosing type is parameterized (directly or
@@ -492,8 +509,9 @@ public class Typing extends TypeConstraint {
   }
 
   /**
-   * Returns the result of reducing this constraint, assuming it is a containment constraint. See
-   * JLS 18.2.3.
+   * Returns the result of reducing this constraint, assuming it is a containment constraint. If
+   * {@code T} is a wildcard with an explicit upper bound, then {@code S} must not be a wildcard
+   * without one. See JLS 18.2.3.
    *
    * @return the result of reducing the constraint
    */
@@ -518,11 +536,9 @@ public class Typing extends TypeConstraint {
     } else if (T.isUpperBoundedWildcard()) {
       AbstractType bound = T.getWildcardUpperBound();
       if (S.getTypeKind() == TypeKind.WILDCARD) {
-        if (S.isUnboundWildcard() || S.isUpperBoundedWildcard()) {
-          return new Typing(this, S.getWildcardUpperBound(), bound, Kind.SUBTYPE);
-        } else {
-          return new Typing(this, S.getWildcardLowerBound(), bound, Kind.TYPE_EQUALITY);
-        }
+        // S has an explicit upper bound.  reduceSubtypeClass handles every other wildcard, because
+        // the upper bound of such a wildcard depends on the type that S is a type argument of.
+        return new Typing(this, S.getWildcardUpperBound(), bound, Kind.SUBTYPE);
       } else {
         return new Typing(this, S, bound, Kind.SUBTYPE);
       }
