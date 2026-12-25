@@ -1201,6 +1201,68 @@ public final class ElementUtils {
   }
 
   /**
+   * Returns the exception types that the implicit {@code close()} call of a try-with-resources
+   * statement may throw, for a resource of the given type, as javac's Flow computes them.
+   *
+   * <p>This is the result of {@link #getThrownTypesOfNoArgumentCall}, unless the resource's type is
+   * an intersection type, such as the type of {@code r} in {@code try (var r = (A & C) x)}. Then
+   * javac resolves {@code close()} separately on each component of the intersection type that is a
+   * subtype of {@link AutoCloseable}, and the call may throw every exception that any of those
+   * resolutions permits. For example, if the interface {@code A} extends {@link AutoCloseable} and
+   * declares {@code close() throws IOException}, and the interface {@code C} extends {@link
+   * AutoCloseable} and declares {@code close() throws FileNotFoundException}, then the result
+   * contains {@code IOException}, though {@link #getThrownTypesOfNoArgumentCall} returns the
+   * intersection of the two {@code throws} clauses, {@code FileNotFoundException}. The result omits
+   * a type that is a subtype of another type in the result. A type variable is not an intersection
+   * type, even if its bound is, so for a type variable the result is that of {@link
+   * #getThrownTypesOfNoArgumentCall}.
+   *
+   * <p>If the resource is a multi-catch parameter, as {@code e} in {@code catch (A | B e)}, then
+   * its type is a union type, and javac uses the least upper bound of the alternatives, which might
+   * be an intersection type.
+   *
+   * @param resourceType the type of a resource of a try-with-resources statement
+   * @param env the processing environment
+   * @return the exception types that the implicit {@code close()} call is declared to throw, or
+   *     null if {@link #resolveNoArgumentCall} finds no {@code close()} method for the resource
+   */
+  public static @Nullable List<TypeMirror> resolveTryWithResourcesCloseThrownTypes(
+      TypeMirror resourceType, ProcessingEnvironment env) {
+    Type type = (Type) resourceType;
+    if (type.getKind() == TypeKind.UNION) {
+      // Do not use TypesUtils.upperBoundForMemberLookup, which would also replace a type variable
+      // such as `K extends I & J` by its intersection bound.
+      type = ((Type.UnionClassType) type).getLub();
+    }
+    if (!type.isCompound()) {
+      return getThrownTypesOfNoArgumentCall(type, "close", env);
+    }
+    com.sun.tools.javac.code.Types javacTypes =
+        com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
+    TypeElement autoCloseable = env.getElementUtils().getTypeElement("java.lang.AutoCloseable");
+    assert autoCloseable != null : "@AssumeAssertion(nullness): AutoCloseable is in java.base";
+    List<Type> result = new ArrayList<>();
+    boolean anyCloseable = false;
+    // As in javac's Flow.visitTry, the components are the superclass and the interfaces.
+    for (Type component : javacTypes.interfaces(type).prepend(javacTypes.supertype(type))) {
+      if (javacTypes.asSuper(component, (Symbol) autoCloseable) != null) {
+        List<TypeMirror> thrownTypes = getThrownTypesOfNoArgumentCall(component, "close", env);
+        if (thrownTypes == null) {
+          continue;
+        }
+        anyCloseable = true;
+        for (TypeMirror thrown : thrownTypes) {
+          includeThrownType((Type) thrown, result, javacTypes);
+        }
+      }
+    }
+    if (!anyCloseable) {
+      return null;
+    }
+    return new ArrayList<>(result);
+  }
+
+  /**
    * Returns the exception types that both of two throws clauses permit, as javac's Check.intersect
    * does: each type in either list that is a subtype of some type in the other list, omitting a
    * type that is a subtype of another type in the result.
@@ -1297,7 +1359,7 @@ public final class ElementUtils {
     List<MethodSymbol> methods = new ArrayList<>(candidates.size());
     methods.add(merged);
     for (MethodSymbol method : candidates) {
-      if (method != merged) {
+      if (!method.equals(merged)) {
         methods.add(method);
       }
     }
@@ -1710,11 +1772,11 @@ public final class ElementUtils {
    */
   private static boolean isSubClass(
       Symbol sub, Symbol sup, com.sun.tools.javac.code.Types javacTypes) {
-    if (sub == sup) {
+    if (sub.equals(sup)) {
       return true;
     }
     for (Type supertype : javacTypes.closure(sub.type)) {
-      if (supertype.tsym == sup) {
+      if (supertype.tsym.equals(sup)) {
         return true;
       }
     }

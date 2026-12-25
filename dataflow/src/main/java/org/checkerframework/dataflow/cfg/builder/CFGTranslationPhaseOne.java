@@ -84,7 +84,6 @@ import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
-import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.ReferenceType;
 import javax.lang.model.type.TypeKind;
@@ -2929,14 +2928,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     MethodInvocationNode closeCallNode =
         new MethodInvocationNode(closeCall, closeAccessNode, Collections.emptyList(), resourcePath);
     closeCallNode.setInSource(false);
-    ExtendedNode closeExtendedNode =
-        extendWithInvocationNode(
-            closeCallNode, closeCallNode.getTarget().getMethod(), throwsClauseOfClose);
     // The close() call terminates execution if any close() declaration that it might invoke is
-    // annotated @TerminatesExecution.
-    if (implicitCallTerminatesExecution(closeCallNode, (ExpressionTree) receiverTree)) {
-      closeExtendedNode.setTerminatesExecution(true);
-    }
+    // annotated @TerminatesExecution.  For a resource whose type is an intersection type, javac
+    // requires handling every exception that the close() of any of its AutoCloseable components
+    // throws, not just those that every close() declaration permits; `throwsClauseOfClose` contains
+    // all of them.
+    extendWithImplicitMethodInvocationNode(
+        closeCallNode, (ExpressionTree) receiverTree, throwsClauseOfClose);
 
     if (resourceMayBeNull) {
       addLabelForNextNode(afterCloseLabel);
@@ -2946,8 +2944,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Returns the types in the {@code throws} clause of the {@code close} method of the resource that
    * {@code resourceDeclarationTree} declares or names, as {@link
-   * ElementUtils#getThrownTypesOfNoArgumentCall} computes them. The result can differ from the
-   * {@code throws} clause of the declaration of {@code close}. For example, if the resource has
+   * ElementUtils#resolveTryWithResourcesCloseThrownTypes} computes them. The result can differ from
+   * the {@code throws} clause of the declaration of {@code close}. For example, if the resource has
    * type {@code R<IOException>} and {@code R<E extends Exception>} declares {@code void close()
    * throws E}, the result is {@code [IOException]}, not {@code [E]}. If the type of the resource
    * inherits {@code void close() throws IOException} and {@code void close() throws SQLException}
@@ -2974,40 +2972,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    */
   private List<? extends TypeMirror> throwsClauseOfClose(Tree resourceDeclarationTree) {
     TypeMirror resourceType = TreeUtils.typeOf(resourceDeclarationTree);
-    if (resourceType.getKind() == TypeKind.UNION) {
-      // Do not use TypesUtils.upperBoundForMemberLookup, which would also replace a type variable
-      // such as `K extends I, J` by its intersection bound.
-      resourceType = ((Type.UnionClassType) resourceType).getLub();
-    }
-    if (resourceType.getKind() != TypeKind.INTERSECTION) {
-      List<TypeMirror> result =
-          ElementUtils.getThrownTypesOfNoArgumentCall(resourceType, "close", env);
-      if (result == null) {
-        throw new BugInCF(
-            "no close method for %s of type %s", resourceDeclarationTree, resourceType);
-      }
-      return result;
-    }
-    TypeMirror autoCloseable = types.erasure(getTypeMirror(AutoCloseable.class));
-    List<TypeMirror> result = new ArrayList<>();
-    boolean anyCloseable = false;
-    for (TypeMirror bound : ((IntersectionType) resourceType).getBounds()) {
-      if (!types.isSubtype(types.erasure(bound), autoCloseable)) {
-        continue;
-      }
-      List<TypeMirror> thrownTypes =
-          ElementUtils.getThrownTypesOfNoArgumentCall(bound, "close", env);
-      if (thrownTypes == null) {
-        continue;
-      }
-      anyCloseable = true;
-      for (TypeMirror thrownType : thrownTypes) {
-        if (result.stream().noneMatch(other -> types.isSameType(other, thrownType))) {
-          result.add(thrownType);
-        }
-      }
-    }
-    if (!anyCloseable) {
+    List<TypeMirror> result =
+        ElementUtils.resolveTryWithResourcesCloseThrownTypes(resourceType, env);
+    if (result == null) {
       throw new BugInCF("no close method for %s of type %s", resourceDeclarationTree, resourceType);
     }
     return result;
@@ -3725,6 +3692,23 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (thrownTypes == null) {
       thrownTypes = method.getThrownTypes();
     }
+    extendWithImplicitMethodInvocationNode(node, receiverTree, thrownTypes);
+  }
+
+  /**
+   * Extends the CFG with the given MethodInvocationNode, which is a no-argument call that the CFG
+   * inserts, as {@link #extendWithImplicitMethodInvocationNode(MethodInvocationNode,
+   * ExpressionTree)} does, but with the given exception types.
+   *
+   * @param node an invocation that the CFG inserts
+   * @param receiverTree the receiver of the invocation
+   * @param thrownTypes the exception types that the invocation is declared to throw
+   */
+  private void extendWithImplicitMethodInvocationNode(
+      MethodInvocationNode node,
+      ExpressionTree receiverTree,
+      List<? extends TypeMirror> thrownTypes) {
+    ExecutableElement method = node.getTarget().getMethod();
     ExtendedNode extendedNode = extendWithInvocationNode(node, method, thrownTypes);
     if (implicitCallTerminatesExecution(node, receiverTree)) {
       extendedNode.setTerminatesExecution(true);
