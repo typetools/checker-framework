@@ -1240,7 +1240,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     // denote a different element than the one whose field was assigned.  Likewise if an index
     // contains a method call, which might read the field.  removeConflicting has removed any value
     // for `fieldAccess`; do not store a new one.
-    if (indexInReceiverReadsField(fieldAccess, fieldAccess)) {
+    if (assignmentChangesIndexInReceiver(fieldAccess)) {
       return;
     }
     if (!fieldAccess.containsUnknown() && val != null) {
@@ -1255,80 +1255,36 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   }
 
   /**
-   * Returns true if an array index within the receiver of {@code fieldAccess} contains an access of
-   * the field that {@code written} accesses, as {@code boxes[holder.arr.length].arr} does if {@code
-   * written} is {@code boxes[holder.arr.length].arr}, or a method call (which might read the
-   * field), as {@code boxes[holder.index()].arr} does. Assigning {@code written} might change the
-   * value of such an index, and so which variable {@code fieldAccess} denotes. An access of an
-   * instance field through a receiver that cannot be an alias of the receiver of {@code written}
-   * (see {@link #canAliasConservatively}) does not count: if {@code boxes} is a {@code Left[]} and
-   * {@code holder} is a {@code Right}, where {@code Left} and {@code Right} are unrelated final
-   * classes that inherit the field {@code arr}, then assigning {@code boxes[holder.arr.length].arr}
-   * does not change {@code holder.arr}.
+   * Returns true if assigning {@code fieldAccess} might change the value of an array index within
+   * the receiver of {@code fieldAccess}, and so which variable {@code fieldAccess} denotes. For
+   * example, returns true for {@code boxes[holder.arr.length].arr} if {@code holder} might be an
+   * element of {@code boxes}, and for {@code boxes[holder.index()].arr}, because {@code index()}
+   * might read the field {@code arr}.
    *
    * <p>This does not examine other parts of the receiver. For example, in {@code n.next.next = v},
    * if {@code n.next} is {@code n}, then afterward {@code n.next.next} denotes a different field
    * than the one that was assigned. Not storing a value for such a common pattern would cause many
    * false positive warnings.
    *
-   * @param fieldAccess a field access
-   * @param written the target of a field assignment
-   * @return true if an array index within the receiver of {@code fieldAccess} accesses the field
-   *     that {@code written} accesses, or contains a method call
+   * @param fieldAccess the target of a field assignment
+   * @return true if assigning {@code fieldAccess} might change the value of an array index within
+   *     the receiver of {@code fieldAccess}
    */
-  private boolean indexInReceiverReadsField(FieldAccess fieldAccess, FieldAccess written) {
-    return indexReadsField(fieldAccess.getReceiver(), written);
-  }
-
-  /**
-   * Returns true if an array index within {@code expr} contains an access of the field that {@code
-   * written} accesses, where the field is static or the receiver might be an alias of the receiver
-   * of {@code written} (see {@link #canAliasConservatively}), or a method call (which might read
-   * the field). Assigning {@code written} might change the value of such an index. For example,
-   * {@code arr[idx()]} denotes a different element after the assignment if {@code idx()} reads the
-   * field.
-   *
-   * @param expr a Java expression
-   * @param written the target of a field assignment
-   * @return true if an array index within {@code expr} accesses the field that {@code written}
-   *     accesses, or contains a method call
-   */
-  private boolean indexReadsField(JavaExpression expr, FieldAccess written) {
-    VariableElement field = written.getField();
-    JavaExpression writtenReceiver = written.getReceiver();
+  private boolean assignmentChangesIndexInReceiver(FieldAccess fieldAccess) {
     boolean[] found = {false};
-    JavaExpressionScanner<Boolean> scanner =
-        new JavaExpressionScanner<Boolean>() {
+    JavaExpressionScanner<Void> scanner =
+        new JavaExpressionScanner<Void>() {
           @Override
-          protected Void visitArrayAccess(ArrayAccess arrayAccessExpr, Boolean inIndex) {
-            visit(arrayAccessExpr.getArray(), inIndex);
-            visit(arrayAccessExpr.getIndex(), true);
-            return null;
-          }
-
-          @Override
-          protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Boolean inIndex) {
-            if (inIndex
-                && fieldAccessExpr.getField().equals(field)
-                // Use the same aliasing judgment as `FieldAccess.containsModifiableAliasOf`.
-                && (fieldAccessExpr.isStatic()
-                    || canAliasConservatively(fieldAccessExpr.getReceiver(), writtenReceiver))) {
+          protected Void visitArrayAccess(ArrayAccess arrayAccessExpr, Void p) {
+            if (arrayAccessExpr
+                .getIndex()
+                .containsModifiableAliasOf(CFAbstractStore.this, fieldAccess)) {
               found[0] = true;
             }
-            return super.visitFieldAccess(fieldAccessExpr, inIndex);
-          }
-
-          @Override
-          protected Void visitMethodCall(MethodCall methodCallExpr, Boolean inIndex) {
-            // A method call might read the field, as `h.index()` does if it returns
-            // `value == null ? 0 : 1`.
-            if (inIndex) {
-              found[0] = true;
-            }
-            return super.visitMethodCall(methodCallExpr, inIndex);
+            return super.visitArrayAccess(arrayAccessExpr, p);
           }
         };
-    scanner.scan(expr, false);
+    scanner.scan(fieldAccess.getReceiver(), null);
     return found[0];
   }
 
@@ -1385,15 +1341,14 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *                 to at least {@code val} (or the old value, if that was less precise). However,
    *                 this is only necessary if the field <em>g</em> is not final.
    *   <li value="2">Remove any abstract values for field accesses <em>b.g</em> where the receiver
-   *                 <em>b</em> reads a location that {@code fieldAccess} might denote, or where an
-   *                 array index in <em>b</em> might read the field <em>f</em>, as {@code
-   *                 boxes[index()].g} does if {@code index()} reads <em>f</em>.
+   *                 <em>b</em> reads a location that {@code fieldAccess} might denote, as {@code
+   *                 boxes[index()].g} does if {@code index()} might read <em>f</em>.
    *   <li value="3">Remove any information about method calls, including about iterated collection
    *                 elements whose reference is a method call.
    *   <li value="4">Remove any abstract values for an array access <em>b[i]</em> where the array
    *                 <em>b</em> or the index <em>i</em> reads a location that {@code fieldAccess}
-   *                 might denote, or where an array index might read the field <em>f</em>, as
-   *                 {@code arr[idx()]} does if {@code idx()} reads <em>f</em>.
+   *                 might denote, as {@code arr[idx()]} does if {@code idx()} might read
+   *                 <em>f</em>.
    * </ol>
    *
    * @param fieldAccess the field access that is assigned
@@ -1407,10 +1362,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       FieldAccess otherFieldAccess = entry.getKey();
       V otherVal = entry.getValue();
       // case 2:
-      if (otherFieldAccess.getReceiver().containsModifiableAliasOf(this, fieldAccess)
-          // The assignment might change an index in the receiver, and so which variable
-          // `otherFieldAccess` denotes, as for `boxes[index()].value` if `index()` reads `value`.
-          || indexInReceiverReadsField(otherFieldAccess, fieldAccess)) {
+      if (otherFieldAccess.getReceiver().containsModifiableAliasOf(this, fieldAccess)) {
         fieldValuesIterator.remove(); // remove information completely
       }
       // case 1:  Because case 2 does not apply, `otherFieldAccess` contains a modifiable alias of
@@ -1432,10 +1384,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     while (arrayValuesIterator.hasNext()) {
       Map.Entry<ArrayAccess, V> entry = arrayValuesIterator.next();
       ArrayAccess otherArrayAccess = entry.getKey();
-      if (otherArrayAccess.containsModifiableAliasOf(this, fieldAccess)
-          // The assignment might change an index, and so which element `otherArrayAccess`
-          // denotes, as for `arr[idx()]` if `idx()` reads the assigned field.
-          || indexReadsField(otherArrayAccess, fieldAccess)) {
+      if (otherArrayAccess.containsModifiableAliasOf(this, fieldAccess)) {
         // remove information completely
         arrayValuesIterator.remove();
       }
@@ -1569,7 +1518,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <p>This method returns the result of {@link CFAbstractAnalysis#canAlias}, which judges by the
    * types of {@code a} and {@code b} and does not depend on the contents of the store. It is final
    * so that every client gets the same answer; a checker that changes the aliasing judgment
-   * overrides {@link CFAbstractAnalysis#canAlias}.
+   * overrides {@link CFAbstractAnalysis#canAlias} (and see {@link #canAliasConservatively}).
    */
   @Override
   public final boolean canAlias(JavaExpression a, JavaExpression b) {
@@ -1584,7 +1533,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * TypesUtils#classBoundsAreRelated} makes the answer conservative even if a checker overrides
    * {@link CFAbstractAnalysis#canAlias} with a method that is not. Consulting {@link
    * CFAbstractAnalysis#canAlias} makes the answer at least as conservative as that of a checker
-   * that overrides {@link CFAbstractAnalysis#canAlias}.
+   * that overrides {@link CFAbstractAnalysis#canAlias}. A checker that rules out aliasing for more
+   * expressions must also override this method, because this method determines which refinements an
+   * assignment discards.
    */
   @Override
   public boolean canAliasConservatively(JavaExpression a, JavaExpression b) {

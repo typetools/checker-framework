@@ -78,6 +78,45 @@ public class AssignmentChangesLocations {
     }
   }
 
+  // Assigning `counts[0]` does not change `s.length()`, because a string is immutable.
+  static void arrayIndexedByStringLength(@Nullable String[] a, int[] counts, String s) {
+    if (a[s.length() - 1] != null) {
+      counts[0] = 1;
+      a[s.length() - 1].toString();
+    }
+  }
+
+  static class Named {
+    int count;
+    String name = "";
+  }
+
+  // Assigning `n.count` does not change `s.length()`, because a string is immutable.
+  static void arrayIndexedByStringLengthFieldAssigned(@Nullable String[] a, Named n, String s) {
+    if (a[s.length() - 1] != null) {
+      n.count = 1;
+      a[s.length() - 1].toString();
+    }
+  }
+
+  // Assigning `n2.name` might change `n1.name`, and therefore `n1.name.length()`.
+  static void arrayIndexedByLengthOfReassignedField(@Nullable String[] a, Named n1, Named n2) {
+    if (a[n1.name.length()] != null) {
+      n2.name = "x";
+      // :: error: [dereference.of.nullable]
+      a[n1.name.length()].toString();
+    }
+  }
+
+  // Assigning `names[0]` might change `names[i]`, and therefore `names[i].length()`.
+  static void arrayIndexedByLengthOfReassignedElement(@Nullable Object[] a, String[] names, int i) {
+    if (a[names[i].length()] != null) {
+      names[0] = "x";
+      // :: error: [dereference.of.nullable]
+      a[names[i].length()].toString();
+    }
+  }
+
   // The values of `x` and `y` might be the same object, even though neither type is a subtype of
   // the other.
   static <T extends D, U extends D> void typeVariableReceivers(T x, U y) {
