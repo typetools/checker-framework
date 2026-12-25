@@ -2,6 +2,7 @@
 // `super` and `this` denote the same object.
 
 import java.util.HashMap;
+import java.util.Map;
 import org.checkerframework.checker.nullness.qual.KeyFor;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
@@ -120,5 +121,36 @@ class KeyForSuperReceiverThisGetNonNull extends HashMap<String, Object> {
   Object keyForOtherThisGet(KeyForSuperReceiverThisGetNonNull other, @KeyFor("#1") String key) {
     // :: error: (return)
     return this.get(key);
+  }
+}
+
+class KeyForSuperFieldBase {
+  Map<String, Object> map = new HashMap<>();
+}
+
+class KeyForSuperField extends KeyForSuperFieldBase {
+  Object keyForSuperFieldSuperGet(@KeyFor("super.map") String key) {
+    return super.map.get(key);
+  }
+
+  Object containsKeySuperFieldSuperGet(String key) {
+    if (super.map.containsKey(key)) {
+      return super.map.get(key);
+    }
+    return "";
+  }
+}
+
+// A field `map` that hides the superclass's `map` is a different map.
+class KeyForSuperFieldHidden extends KeyForSuperFieldBase {
+  Map<String, Object> map = new HashMap<>();
+
+  Object keyForSuperFieldThisGet(@KeyFor("super.map") String key) {
+    // :: error: (return)
+    return this.map.get(key);
+  }
+
+  Object keyForSuperFieldSuperGet(@KeyFor("super.map") String key) {
+    return super.map.get(key);
   }
 }

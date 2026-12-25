@@ -31,6 +31,7 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.source.SourceChecker;
@@ -357,7 +358,27 @@ public abstract class CFAbstractAnalysis<
                       && JavaExpression.isCallersOwnReceiver(
                           invocationTree, enclosingClassOf(methodInvocationNode), types),
                   atypeFactory);
-          if (atDeclaration != null && hasArrayIndexContainingSuper(parsed)) {
+          // If `superToThisForCallSite` over-approximated an expression such as `super.get()` by
+          // the receiver, then the expression also side-effects the call's result, which need
+          // not be part of the receiver:  a side-effect-free `get()` might return the value of a
+          // static field.  `CFAbstractStore.mayChangeValueThroughCallResult` accounts for that
+          // only for an expression that contains the call, so also record the call itself,
+          // rewritten as `this.get()`.  The store compares that conservatively; see below.
+          JavaExpression overApproximatedCall =
+              (atDeclaration instanceof ThisReference
+                      && JavaExpression.superToThis(parsed).containsOfClass(SuperReference.class))
+                  ? JavaExpression.superToThisIncludingOverridableCalls(parsed)
+                      .atMethodInvocation(methodInvocationNode)
+                  : null;
+          if (overApproximatedCall != null && !overApproximatedCall.containsUnknown()) {
+            seOnlyExpressions.add(overApproximatedCall);
+          }
+          // Test `atDeclaration` rather than `parsed`.  `superToThisForCallSite` has rewritten a
+          // `super` that is not the receiver of an overridable call, as in `boxes[super.index]`
+          // for a field `index`, to `this`; such an index is the caller's `this.index`.  The test
+          // precedes `superToThisIncludingOverridableCalls` below, which would rewrite the
+          // remaining `super`s too.
+          if (atDeclaration != null && hasArrayIndexContainingSuper(atDeclaration)) {
             // The store does not discard the refinement of an array element that might be the
             // same element as a side-effected one without being syntactically equal to it, such
             // as `this.boxes[0]` for `this.boxes[this.index()]`; see
@@ -430,7 +451,8 @@ public abstract class CFAbstractAnalysis<
 
   /**
    * Returns true if the index of some array access in {@code expr} contains {@code super}, as in
-   * {@code this.boxes[super.index()]}.
+   * {@code this.boxes[super.index()]}. After {@link JavaExpression#superToThis}, each remaining
+   * {@code super} is the receiver of a call of an overridable method.
    *
    * @param expr an expression
    * @return true if the index of some array access in {@code expr} contains {@code super}
@@ -606,7 +628,11 @@ public abstract class CFAbstractAnalysis<
    *
    * <p>{@link CFAbstractStore#canAlias} and {@link CFAbstractStore#canAliasConservatively} call
    * this method, and so does code that has no store. A checker that changes the aliasing judgment
-   * overrides this method, not {@link CFAbstractStore#canAlias}.
+   * overrides this method, not {@link CFAbstractStore#canAlias}. If the override returns false
+   * where this implementation returns true, then the checker must also override {@link
+   * CFAbstractStore#canAliasConservatively}, which otherwise can return true even though this
+   * method returns false. {@link CFAbstractStore#canAliasConservatively} determines which
+   * refinements an assignment to a field or array element discards.
    *
    * @param a an expression
    * @param b another expression

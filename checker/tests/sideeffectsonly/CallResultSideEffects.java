@@ -204,6 +204,32 @@ public class CallResultSideEffects {
     first(boxes).content = null;
   }
 
+  @Pure
+  static Box getShared() {
+    return SHARED;
+  }
+
+  // A static method with no argument that might reach its result can return a static field, as
+  // `getShared()` does, so its result is not reached through `this`.
+  @SideEffectsOnly("this")
+  void modifiesStaticCallResultWithoutArguments() {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    getShared().content = null;
+  }
+
+  @Pure
+  static Box getSharedByName(String name) {
+    return SHARED;
+  }
+
+  // A string argument reaches no mutable object, so it does not make the result reached through
+  // `this`.
+  @SideEffectsOnly("this")
+  void modifiesStaticCallResultOfString() {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    getSharedByName("a").content = null;
+  }
+
   // `first(boxes)` might return an element of `boxes`, which `this` does not reach.
   @SideEffectsOnly("this")
   void modifiesStaticCallResultOfArgument(List<Box> boxes) {
@@ -211,22 +237,9 @@ public class CallResultSideEffects {
     first(boxes).content = null;
   }
 
-  @Pure
-  static Box sharedBox() {
-    return SHARED;
-  }
-
-  // `sharedBox()` has no argument that might reach its result, which is pre-existing state that
-  // `this` does not reach.
-  @SideEffectsOnly("this")
-  void modifiesStaticCallResultWithoutArguments() {
-    // :: error: (purity.incorrect.sideeffectsonly)
-    sharedBox().content = null;
-  }
-
-  @SideEffectsOnly("CallResultSideEffects.sharedBox()")
+  @SideEffectsOnly("CallResultSideEffects.getShared()")
   void modifiesStaticCallResultListed() {
-    sharedBox().content = null;
+    getShared().content = null;
   }
 
   @Pure
