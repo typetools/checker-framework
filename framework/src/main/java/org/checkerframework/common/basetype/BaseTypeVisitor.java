@@ -4633,11 +4633,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * invariant type argument that is not a wildcard, compares every qualifier within {@code type}
    * with that of another type with the same Java type. That holds unless {@code type} contains a
    * wildcard or a captured type variable, which structural equality compares only by its erasure,
-   * or the type arguments of an enclosing type, which it does not compare. This method is
+   * or the type arguments of an enclosing type, which it does not compare. This method ignores the
+   * type arguments of {@code java.lang.Class}, whose qualifiers never matter. This method is
    * conservative: it returns false for an intersection or a union.
    *
    * @param type a type argument of the type of a cast, or a part of one
-   * @return true if structural equality compares every qualifier within {@code type}
+   * @return true if structural equality compares every qualifier within {@code type}, except those
+   *     within a type argument of {@code java.lang.Class}
    */
   private static boolean isComparedCompletelyByEquality(AnnotatedTypeMirror type) {
     switch (type.getKind()) {
@@ -4652,6 +4654,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
       case DECLARED -> {
         AnnotatedDeclaredType declaredType = (AnnotatedDeclaredType) type;
+        if (TypesUtils.isClass(declaredType.getUnderlyingType())) {
+          return true;
+        }
         for (AnnotatedDeclaredType enclosing = declaredType.getEnclosingType();
             enclosing != null;
             enclosing = enclosing.getEnclosingType()) {
@@ -6277,29 +6282,45 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * the enclosing type of a type that appears within a type argument, as {@code T} in the second
    * type argument of {@code interface W<T> extends V<@NonNull T, Outer<T>.Inner>}, because {@link
    * TypeHierarchy#isSubtype} does not compare the type arguments of such an enclosing type (see
-   * {@link #collectDeterminedTypeVariables}). The bounds of type variables are not searched.
+   * {@link #collectDeterminedTypeVariables}). Neither does an occurrence within a wildcard that
+   * {@link TypeHierarchy#isSubtype} compares by structural equality, which compares only the
+   * erasure of the wildcard's upper bound, unless the upper bound is the type parameter itself, as
+   * in {@code interface UpperBoundChild<T> extends Shared<List<? extends T>>}, and {@code typeArg}
+   * is its own erasure. The bounds of type variables are not searched.
    *
    * @param type an annotated type, such as a supertype of a generic class
    * @param typeParameter a type parameter of the generic class
+   * @param typeArg the type argument for {@code typeParameter} in the type of the cast
    * @return true if {@code type} contains an occurrence of {@code typeParameter} that preserves the
    *     qualifiers of its type argument
    */
   private boolean containsQualifierPreservingOccurrence(
-      AnnotatedTypeMirror type, AnnotatedTypeVariable typeParameter) {
+      AnnotatedTypeMirror type, AnnotatedTypeVariable typeParameter, AnnotatedTypeMirror typeArg) {
+    TypeMirror typeArgTM = typeArg.getUnderlyingType();
+    boolean typeArgIsErased =
+        typeArg.getKind() != TypeKind.WILDCARD
+            && types.isSameType(typeArgTM, types.erasure(typeArgTM));
     return containsQualifierPreservingOccurrence(
-        type, typeParameter, true, false, Collections.newSetFromMap(new IdentityHashMap<>()));
+        type,
+        typeParameter,
+        typeArgIsErased,
+        true,
+        false,
+        Collections.newSetFromMap(new IdentityHashMap<>()));
   }
 
   /**
    * Implements {@link #containsQualifierPreservingOccurrence(AnnotatedTypeMirror,
-   * AnnotatedTypeVariable)}. A type can be cyclic: for example, the type argument of the raw type
-   * {@code Raw}, where {@code class Raw<T extends Raw>}, is a wildcard whose bound is {@code Raw}
-   * again. So this method does not search a type that it has already searched or is searching. The
-   * result for such a type is false, because the search that visited the type first finds any
-   * occurrence within it.
+   * AnnotatedTypeVariable, AnnotatedTypeMirror)}. A type can be cyclic: for example, the type
+   * argument of the raw type {@code Raw}, where {@code class Raw<T extends Raw>}, is a wildcard
+   * whose bound is {@code Raw} again. So this method does not search a type that it has already
+   * searched or is searching. The result for such a type is false, because the search that visited
+   * the type first finds any occurrence within it.
    *
    * @param type an annotated type, such as a supertype of a generic class
    * @param typeParameter a type parameter of the generic class
+   * @param typeArgIsErased true if the type argument for {@code typeParameter} is its own erasure,
+   *     such as {@code String} but not {@code List<String>}
    * @param searchEnclosingType true if {@code type} is not within a type argument, so that the cast
    *     check compares the type arguments of its enclosing type
    * @param byStructuralEquality true if {@link TypeHierarchy#isSubtype} compares {@code type} by
@@ -6313,6 +6334,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   private boolean containsQualifierPreservingOccurrence(
       AnnotatedTypeMirror type,
       AnnotatedTypeVariable typeParameter,
+      boolean typeArgIsErased,
       boolean searchEnclosingType,
       boolean byStructuralEquality,
       Set<AnnotatedTypeMirror> visited) {
@@ -6334,7 +6356,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         if (searchEnclosingType
             && enclosingType != null
             && containsQualifierPreservingOccurrence(
-                enclosingType, typeParameter, true, byStructuralEquality, visited)) {
+                enclosingType,
+                typeParameter,
+                typeArgIsErased,
+                true,
+                byStructuralEquality,
+                visited)) {
           return true;
         }
         // Subtyping ignores the type arguments of java.lang.Class, so an occurrence within one
@@ -6356,7 +6383,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               byStructuralEquality
                   || (typeArg.getKind() != TypeKind.WILDCARD && !covariantIndexes.contains(i));
           if (containsQualifierPreservingOccurrence(
-              typeArg, typeParameter, false, typeArgByStructuralEquality, visited)) {
+              typeArg,
+              typeParameter,
+              typeArgIsErased,
+              false,
+              typeArgByStructuralEquality,
+              visited)) {
             return true;
           }
         }
@@ -6366,16 +6398,33 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         return containsQualifierPreservingOccurrence(
             ((AnnotatedArrayType) type).getComponentType(),
             typeParameter,
+            typeArgIsErased,
             false,
             byStructuralEquality || typeHierarchy.hasInvariantArrayComponents(),
             visited);
       }
       case WILDCARD -> {
         AnnotatedWildcardType wildcard = (AnnotatedWildcardType) type;
+        if (byStructuralEquality
+            && !(typeArgIsErased && wildcard.getExtendsBound().getKind() == TypeKind.TYPEVAR)) {
+          // Structural equality compares only the erasures of the upper bounds of two wildcards.
+          return false;
+        }
         return containsQualifierPreservingOccurrence(
-                wildcard.getExtendsBound(), typeParameter, false, byStructuralEquality, visited)
-            || containsQualifierPreservingOccurrence(
-                wildcard.getSuperBound(), typeParameter, false, byStructuralEquality, visited);
+                wildcard.getExtendsBound(),
+                typeParameter,
+                typeArgIsErased,
+                false,
+                byStructuralEquality,
+                visited)
+            || (!byStructuralEquality
+                && containsQualifierPreservingOccurrence(
+                    wildcard.getSuperBound(),
+                    typeParameter,
+                    typeArgIsErased,
+                    false,
+                    false,
+                    visited));
       }
       default -> {
         return false;
@@ -6551,8 +6600,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
       for (int i = 0; i < typeParameters.size(); i++) {
         AnnotatedTypeVariable typeParameter = (AnnotatedTypeVariable) typeParameters.get(i);
+        AnnotatedTypeMirror typeArg = typeArgs.get(i);
         if (annotatedGenericCastTypeAsExprBounds.stream()
-            .anyMatch(t -> containsQualifierPreservingOccurrence(t, typeParameter))) {
+            .anyMatch(t -> containsQualifierPreservingOccurrence(t, typeParameter, typeArg))) {
           // The type parameter appears, without an annotation that overwrites the qualifier of
           // its type argument, in some element of annotatedGenericCastTypeAsExprBounds.  So this
           // type argument is checked; isCastSafeIncludingElementTypes compared it with that bound.
@@ -6561,7 +6611,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         // The run-time check of a cast verifies only the class of the value, so in place of an
         // unchecked type argument, the value can have any type argument within the bounds of
         // its type parameter.  The type argument of castType must contain all of them.
-        AnnotatedTypeMirror typeArg = typeArgs.get(i);
         if (typeArg.getKind() != TypeKind.WILDCARD) {
           // Only a wildcard can contain every type within the bounds of a type parameter.
           return false;
