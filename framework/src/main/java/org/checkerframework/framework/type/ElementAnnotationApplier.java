@@ -239,7 +239,10 @@ public final class ElementAnnotationApplier {
     public Void visitTypeVariable(AnnotatedTypeVariable type, AnnotatedTypeFactory factory) {
       TypeParameterElement tpelt = (TypeParameterElement) type.getUnderlyingType().asElement();
 
-      if (type.getPrimaryAnnotations().isEmpty()
+      // Apply the annotations only once, because applying them replaces the upper bound of `type`,
+      // whose component types this scanner might have already annotated.
+      if (!visitedNodes.containsKey(type)
+          && type.getPrimaryAnnotations().isEmpty()
           && type.getUpperBound().getPrimaryAnnotations().isEmpty()
           && tpelt.getEnclosingElement().getKind() != ElementKind.TYPE_PARAMETER) {
         try {
