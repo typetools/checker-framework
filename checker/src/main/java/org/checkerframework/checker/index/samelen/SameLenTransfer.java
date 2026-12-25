@@ -244,9 +244,10 @@ public class SameLenTransfer extends CFTransfer {
    * expression that was evaluated after the reassignment, because the order of evaluation is not
    * known. An assignment target is not omitted merely because its own operand assigns it, as {@code
    * a} in {@code (a = saved) == b}, whose new value is the one that was compared; but it is omitted
-   * if its operand might change which element it denotes, as {@code k = 1} does in {@code (rows[k] =
-   * ((k = 1) == 1 ? saved : saved)) == saved} (see {@link #mightChangeAssignedTarget}). Expressions
-   * that cannot appear in a {@code @SameLen} annotation, such as array creations, are not checked.
+   * if its operand might change which element it denotes, as {@code k = 1} does in {@code (rows[k]
+   * = ((k = 1) == 1 ? saved : saved)) == saved} (see {@link #mightChangeAssignedTarget}).
+   * Expressions that cannot appear in a {@code @SameLen} annotation, such as array creations, are
+   * not checked.
    *
    * @param left the first argument to the equality operator, or its sequence
    * @param right the second argument to the equality operator, or its sequence
@@ -340,16 +341,17 @@ public class SameLenTransfer extends CFTransfer {
   /**
    * Returns true if evaluating the operands of an equality operator might change which variable or
    * element the assignment target {@code target} denotes. Java evaluates the receiver of a field
-   * access, or the array and index of an array access, before the assignment. For example, in {@code
-   * (rows[k] = ((k = 1) == 1 ? saved : saved)) == saved}, the assignment writes {@code rows[0]} if
-   * {@code k} is initially 0, but afterward {@code rows[k]} denotes {@code rows[1]}. Likewise, in
-   * {@code (rows[rows[0].length] = incoming) == saved}, the assignment itself might change the
-   * index. But {@code (cube[0][0] = incoming) == saved} does not change which element the target
-   * denotes. See {@link DependentTypesHelper#mightChangeSelector}. Returns false if {@code target}
-   * cannot appear in a {@code @SameLen} annotation.
+   * access, or the array and index of an array access, before the assignment. For example, in
+   * {@code (rows[k] = ((k = 1) == 1 ? saved : saved)) == saved}, the assignment writes {@code
+   * rows[0]} if {@code k} is initially 0, but afterward {@code rows[k]} denotes {@code rows[1]}.
+   * Likewise, in {@code (rows[rows[0].length] = incoming) == saved}, the assignment itself might
+   * change the index. But {@code (cube[0][0] = incoming) == saved} does not change which element
+   * the target denotes. See {@link DependentTypesHelper#mightChangeSelector}. Returns false if
+   * {@code target} cannot appear in a {@code @SameLen} annotation.
    *
    * @param target the Java expression for the target of an assignment
-   * @param side the argument to the equality operator, or its sequence, that contains the assignment
+   * @param side the argument to the equality operator, or its sequence, that contains the
+   *     assignment
    * @param otherOperand the other operand of the equality operator
    * @return true if evaluating the operands might change what {@code target} denotes
    */

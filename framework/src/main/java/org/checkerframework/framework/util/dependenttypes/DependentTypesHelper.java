@@ -2892,8 +2892,8 @@ public class DependentTypesHelper {
    * Returns true if evaluating {@code expression} might read the variable that {@code target}
    * denotes, so that assigning {@code target} might change the value of {@code expression}. Unlike
    * {@link #mightName(String, VariableElement, TreePath)}, this method uses the types of array
-   * accesses: an assignment of an array element does not affect an access of an array that cannot be
-   * the same array. For example, if {@code cube} is an {@code int[][][]}, then assigning {@code
+   * accesses: an assignment of an array element does not affect an access of an array that cannot
+   * be the same array. For example, if {@code cube} is an {@code int[][][]}, then assigning {@code
    * cube[0][0]} does not affect {@code cube[0]}, but if {@code rows} is an {@code int[][]}, then
    * assigning {@code rows[i]} might affect {@code rows[0].length}. Also unlike {@code mightName},
    * this method treats a method call, other than one of {@code String.length()}, as reading every
@@ -2982,11 +2982,11 @@ public class DependentTypesHelper {
   }
 
   /**
-   * Returns true if one array might have both an element of static type {@code type1} and an element
-   * of static type {@code type2}. For a primitive type, that is possible only if the two types are
-   * the same. For two reference types, it might be possible even if the types differ, because arrays
-   * are covariant: an {@code Object[]} might be an {@code int[][]}. This method is conservative: it
-   * returns true for any two class or interface types, even unrelated ones.
+   * Returns true if one array might have both an element of static type {@code type1} and an
+   * element of static type {@code type2}. For a primitive type, that is possible only if the two
+   * types are the same. For two reference types, it might be possible even if the types differ,
+   * because arrays are covariant: an {@code Object[]} might be an {@code int[][]}. This method is
+   * conservative: it returns true for any two class or interface types, even unrelated ones.
    *
    * @param type1 the static type of an array access
    * @param type2 the static type of an array access
@@ -3012,8 +3012,8 @@ public class DependentTypesHelper {
 
   /**
    * Returns the expressions that select which variable {@code target} denotes: the receiver of a
-   * field access, or the array and the index of an array access. Returns an empty list for any other
-   * expression, such as a local variable.
+   * field access, or the array and the index of an array access. Returns an empty list for any
+   * other expression, such as a local variable.
    *
    * @param target the Java expression for the left-hand side of an assignment
    * @return the expressions that select which variable {@code target} denotes
