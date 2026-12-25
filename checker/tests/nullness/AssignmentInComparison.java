@@ -261,9 +261,11 @@ public class AssignmentInComparison {
   }
 
   // Java calls `replaceHolder()` before it reads the static field `holder`, so the assignment
-  // stores into the `next` field of the new holder.
-  void targetQualifierOfStaticFieldReplacesHolder() {
-    replaceHolder().holder.next = new AssignmentInComparison();
+  // stores into the `next` field of the new holder.  The right-hand side is not an object creation,
+  // because Java calls a constructor after it reads `holder`, and the constructor might reassign
+  // `holder`.
+  void targetQualifierOfStaticFieldReplacesHolder(AssignmentInComparison value) {
+    replaceHolder().holder.next = value;
     holder.next.toString();
   }
 
