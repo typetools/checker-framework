@@ -2352,6 +2352,7 @@ public abstract class CFAbstractTransfer<
     // `factoryValue` handles a missing tree.  (JavaExpression.fromNode, which the store lookups and
     // updates below use, does not require a tree.)
     ExpressionTree unboxingTree = n.getTree();
+    ExpressionTree iterableExpression = n.getIterableExpression();
 
     S thenStore = in.getThenStore();
     S elseStore = in.getElseStore();
@@ -2360,7 +2361,7 @@ public abstract class CFAbstractTransfer<
     V factoryValue;
     if (unboxingTree != null) {
       factoryValue = getValueFromFactory(unboxingTree, n);
-    } else if (n.getIterableExpression() == null) {
+    } else if (iterableExpression == null) {
       // Without a tree, use the declared return type of the unboxing method, which is what the
       // type factory gives a call with a tree.  Then the call has a value even if neither store
       // has one, and the declared return type completes the adapted receiver value below.
@@ -2372,7 +2373,7 @@ public abstract class CFAbstractTransfer<
       // `getValueFromFactory` does for a call with a tree.
       factoryValue =
           analysis.createAbstractValue(
-              analysis.atypeFactory.getIterableElementType(n.getIterableExpression()));
+              analysis.atypeFactory.getIterableElementType(iterableExpression));
     }
     // look up the call's value in the stores (if possible)
     V thenStoreValue = thenStore.getValue(n);
