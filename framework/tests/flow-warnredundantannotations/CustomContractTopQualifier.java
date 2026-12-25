@@ -140,11 +140,16 @@ public class CustomContractTopQualifier {
 
   // Contract annotations with no expressions.
   // :: warning: [contracts.toptype]
-  @RequiresQualifier(expression = {}, qualifier = Unqualified.class)
+  @RequiresQualifier(
+      expression = {},
+      qualifier = Unqualified.class)
   void requiresQualifierNoExpressions() {}
 
   // :: warning: [contracts.toptype]
-  @EnsuresQualifierIf(expression = {}, result = true, qualifier = Unqualified.class)
+  @EnsuresQualifierIf(
+      expression = {},
+      result = true,
+      qualifier = Unqualified.class)
   boolean ensuresQualifierIfNoExpressions() {
     return true;
   }
@@ -156,7 +161,9 @@ public class CustomContractTopQualifier {
   @RequiresQualifier.List({
     @RequiresQualifier(expression = "f", qualifier = Odd.class),
     // :: warning: [contracts.toptype]
-    @RequiresQualifier(expression = {}, qualifier = Unqualified.class)
+    @RequiresQualifier(
+        expression = {},
+        qualifier = Unqualified.class)
   })
   void requiresListNoExpressions() {}
 }
