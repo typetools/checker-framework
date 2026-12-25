@@ -571,6 +571,29 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     return (Map<? extends @Nullable String, ? extends @Nullable String> x) -> result;
   }
 
+  // As above, but the lower bound is a non-null use of a type variable whose upper bound is
+  // nullable.  The ground type argument is non-null, like the lower bound.
+
+  <E extends @Nullable Map<@Nullable String, String>>
+      MapOp<? super @NonNull E> nonNullTypeVarLowerBoundQualifiers(
+          Map<? extends @Nullable String, ? extends @NonNull String> result) {
+    return (Map<? extends @Nullable String, ? extends @Nullable String> x) -> result;
+  }
+
+  <E extends @Nullable Map<@Nullable String, String>>
+      MapOp<? super @NonNull E> nonNullTypeVarLowerBoundQualifiersNull() {
+    // :: error: [return]
+    return (Map<? extends @Nullable String, ? extends @Nullable String> x) -> null;
+  }
+
+  // As above, but the upper bound of the type variable is itself a type variable.
+
+  <D extends Map<@Nullable String, String>, E extends D>
+      MapOp<? super E> typeVarBoundedByTypeVarLowerBoundQualifiers(
+          Map<? extends @Nullable String, ? extends @NonNull String> result) {
+    return (Map<? extends @Nullable String, ? extends @Nullable String> x) -> result;
+  }
+
   // An occurrence of the type variable has a primary qualifier in the initialization hierarchy but
   // not in the nullness hierarchy, so it still constrains the nullness qualifier of the ground type
   // argument, which is `String`.
