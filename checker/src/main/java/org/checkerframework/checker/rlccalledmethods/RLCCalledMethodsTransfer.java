@@ -133,7 +133,7 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
             n, rlTypeFactory, rlTypeFactory);
     AnnotationMirror defaultType = rlTypeFactory.top;
     for (JavaExpression adaptedTargetExpr : targetExprs) {
-      // A qualified `super`, as in `Outer.super` or `Iface.super`, denotes a `this` object, but it
+      // A class-qualified `super`, as in `Outer.super`, denotes a `this` object, but it
       // is represented as a field access.  Clear the store's information about `this` instead,
       // which the store also uses for `super`.  The store does not distinguish `this` from
       // `Outer.this`, so this clears at least the information about the reset object.

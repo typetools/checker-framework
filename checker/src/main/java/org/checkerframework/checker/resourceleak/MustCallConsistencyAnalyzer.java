@@ -1057,11 +1057,11 @@ public class MustCallConsistencyAnalyzer {
   private static JavaExpression superToThisOfEnclosingClass(
       JavaExpression expression, TreePath invocationPath) {
     TypeElement qualifier = qualifierOfQualifiedSuper(expression);
-    if (qualifier != null && !qualifier.getKind().isInterface()) {
+    if (qualifier != null) {
       // A class-qualified `Outer.super` denotes `Outer.this`.
       return new ThisReference(qualifier.asType());
     }
-    if (!(expression instanceof SuperReference) && qualifier == null) {
+    if (!(expression instanceof SuperReference)) {
       return expression;
     }
     // An unqualified `super`, or an interface-qualified `Iface.super`, denotes `this`.
@@ -1073,15 +1073,16 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * If {@code expression} is a qualified {@code super}, as in {@code Outer.super} or {@code
-   * Iface.super}, returns the class or interface that qualifies it. Otherwise, returns null. The
-   * CFG represents a qualified {@code super} as a field access whose field is named "super" and
-   * whose receiver is a class name, so {@link JavaExpression#fromNode} converts it to a {@link
-   * FieldAccess} rather than to a {@link SuperReference}.
+   * If {@code expression} is a class-qualified {@code super}, as in {@code Outer.super}, returns
+   * the class that qualifies it. Otherwise, returns null. The CFG represents a qualified {@code
+   * super} as a field access whose field is named "super" and whose receiver is a class name.
+   * {@link JavaExpression#fromNode} converts a class-qualified {@code super} to a {@link
+   * FieldAccess}, but it converts an interface-qualified {@code Iface.super} to a {@link
+   * SuperReference}, for which this method returns null.
    *
    * @param expression an expression
-   * @return the class or interface that qualifies {@code expression} if it is a qualified {@code
-   *     super}; otherwise null
+   * @return the class that qualifies {@code expression} if it is a class-qualified {@code super};
+   *     otherwise null
    */
   public static @Nullable TypeElement qualifierOfQualifiedSuper(JavaExpression expression) {
     if (expression instanceof FieldAccess fieldAccess

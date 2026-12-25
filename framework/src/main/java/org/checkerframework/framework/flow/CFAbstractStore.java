@@ -496,6 +496,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   private static boolean dereferencesStaticField(JavaExpression expr) {
     boolean[] found = {false};
     new JavaExpressionScanner<Void>() {
+      @SuppressWarnings("interning:not.interned") // is fieldAccess the expression being scanned?
       @Override
       protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
         if (fieldAccess != expr

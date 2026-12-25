@@ -33,7 +33,6 @@ public class KeyForInterfaceSuper {
       return I.super.map();
     }
 
-    @SuppressWarnings({"nullness", "keyfor"}) // not under test
     static @KeyFor("#1") String keyOf(Map<String, Object> m) {
       return m.keySet().iterator().next();
     }
