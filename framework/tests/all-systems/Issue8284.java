@@ -36,7 +36,8 @@ public class Issue8284 {
     void apply(@NonNull T t);
   }
 
-  static <X> X takeComparableConsumer(Consumer<? extends Comparable<X>> f, X x) {
+  static <X extends @NonNull Object> X takeComparableConsumer(
+      Consumer<? extends Comparable<X>> f, X x) {
     return x;
   }
 
