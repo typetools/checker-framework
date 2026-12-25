@@ -119,6 +119,25 @@ public class SuperCallNotThisCall {
     }
   }
 
+  static class EnclosingOverridden extends Super {
+    @EnsuresNonNull("super.get().content")
+    void initEnclosing() {
+      super.get().content = new Object();
+    }
+
+    // `InnerOverrider` is final and does not override `get()`, but `EnclosingOverridden.this` is
+    // the enclosing instance, not the receiver, so `EnclosingOverridden.this.get()` is not the
+    // overridden method's `super.get()`.
+    final class InnerOverrider extends EnclosingOverridden {
+      @Override
+      @EnsuresNonNull("EnclosingOverridden.this.get().content")
+      // :: error: (contracts.postcondition.override)
+      void initEnclosing() {
+        EnclosingOverridden.this.get().content = new Object();
+      }
+    }
+  }
+
   static class PrivateSuper {
     Box box = new Box();
 

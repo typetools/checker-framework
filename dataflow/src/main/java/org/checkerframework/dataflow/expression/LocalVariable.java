@@ -125,7 +125,11 @@ public class LocalVariable extends JavaExpression {
 
   @Override
   public boolean containsModifiableAliasOf(Store<?> store, JavaExpression other) {
-    // Only an assignment to this local variable changes its value.
+    // Only an assignment to this local variable changes its value.  A formal parameter can also be
+    // represented as a `FormalParameter`, which is not `equals` to a `LocalVariable`.
+    if (other instanceof FormalParameter formal) {
+      return sameElement(element, formal.getElement());
+    }
     return this.equals(other);
   }
 
