@@ -1,6 +1,5 @@
 package org.checkerframework.checker.nullness;
 
-import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MethodInvocationTree;
@@ -14,10 +13,8 @@ import java.lang.annotation.Annotation;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Deque;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
@@ -34,7 +31,6 @@ import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.IntersectionType;
-import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.UnionType;
@@ -53,7 +49,6 @@ import org.checkerframework.framework.flow.CFTransfer;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
-import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.treeannotator.ListTreeAnnotator;
@@ -163,7 +158,7 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   /**
    * Returns true if the given tree uses paths: some tree within it has a type that mentions a
    * {@code Path} or a {@code File}, or is a path shape qualifier, or overrides or refers to a
-   * declaration whose type contains a path shape qualifier.
+   * declaration that has a path shape contract.
    *
    * @param tree a tree
    * @return true if {@code tree} uses paths
@@ -176,23 +171,6 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       // True if a tree whose type mentions a path has been found.
       boolean found = false;
 
-      // The classes that enclose the tree being scanned, innermost first.
-      final Deque<TypeElement> enclosingClasses = new ArrayDeque<>();
-
-      @Override
-      public Void visitClass(ClassTree classTree, Void p) {
-        TypeElement classElt = TreeUtils.elementFromDeclaration(classTree);
-        if (classElt == null) {
-          return super.visitClass(classTree, p);
-        }
-        enclosingClasses.push(classElt);
-        try {
-          return super.visitClass(classTree, p);
-        } finally {
-          enclosingClasses.pop();
-        }
-      }
-
       @Override
       public Void scan(Tree t, Void p) {
         // Once a use of a path has been found, return immediately without descending.
@@ -200,8 +178,7 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
           return null;
         }
         TypeMirror type = TreeUtils.typeOf(t);
-        if ((type != null && mentionsPathOrFile(type, visited))
-            || usesPathShapeContract(t, enclosingClasses)) {
+        if ((type != null && mentionsPathOrFile(type, visited)) || usesPathShapeContract(t)) {
           found = true;
           return null;
         }
@@ -214,25 +191,22 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   }
 
   /**
-   * Returns true if the given tree is, overrides, or refers to, a declaration whose type contains a
-   * path shape qualifier, such as a method whose return type is {@code @HasName Object}. The
-   * qualifier may come from a default, such as one from {@code @DefaultQualifier}. A lambda or
-   * method reference refers to the method of its functional interface, and a method reference also
-   * refers to the method that it names. Such a tree must be checked even if it mentions no {@code
-   * Path} or {@code File} type and writes no path shape qualifier.
+   * Returns true if the given tree is, overrides, or refers to, a member with a path shape
+   * contract, such as a method whose return type is {@code @HasName Object}. A lambda or method
+   * reference refers to the method of its functional interface, and a method reference also refers
+   * to the method that it names. Such a tree must be checked even if it mentions no {@code Path} or
+   * {@code File} type and writes no path shape qualifier.
    *
-   * <p>A member's type is examined both as declared and as a member of the type of the receiver,
-   * because a qualifier may appear only in the latter. For example, given {@code class NamedBox
+   * <p>This method examines a member's type only as declared. A qualifier might appear only in the
+   * member's type as a member of the receiver's type. For example, given {@code class NamedBox
    * extends Box<@HasName Object>}, the declared type of {@code Box.put(T)} contains no qualifier,
-   * but its type as a member of {@code NamedBox} does.
+   * but its type as a member of {@code NamedBox} does. In that case, {@link #mentionsPathOrFile}
+   * returns true for the receiver's type.
    *
    * @param tree a tree
-   * @param enclosingClasses the classes that enclose {@code tree}, innermost first; used to
-   *     determine the type of an implicit receiver
-   * @return true if {@code tree} is, overrides, or refers to, a declaration with a path shape
-   *     contract
+   * @return true if {@code tree} is, overrides, or refers to, a member with a path shape contract
    */
-  private boolean usesPathShapeContract(Tree tree, Deque<TypeElement> enclosingClasses) {
+  private boolean usesPathShapeContract(Tree tree) {
     switch (tree.getKind()) {
       case METHOD -> {
         ExecutableElement method = TreeUtils.elementFromDeclaration((MethodTree) tree);
@@ -241,44 +215,31 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
           return true;
         }
         // The method's own contract, which may come from a default even if no qualifier is written.
-        if (memberHasPathShapeContract(null, method)) {
+        if (hasPathShapeContract(method)) {
           return true;
         }
-        for (Map.Entry<AnnotatedDeclaredType, ExecutableElement> entry :
-            AnnotatedTypes.overriddenMethods(elements, this, method).entrySet()) {
-          AnnotatedExecutableType overriddenType =
-              AnnotatedTypes.asMemberOf(types, this, entry.getKey(), entry.getValue());
-          if (containsPathShapeQualifier(overriddenType)) {
+        for (ExecutableElement overridden :
+            AnnotatedTypes.overriddenMethods(elements, this, method).values()) {
+          if (hasPathShapeContract(overridden)) {
             return true;
           }
         }
         return false;
       }
       case METHOD_INVOCATION -> {
-        MethodInvocationTree invocation = (MethodInvocationTree) tree;
-        ExecutableElement method = TreeUtils.elementFromUse(invocation);
-        return memberHasPathShapeContract(
-            receiverType(invocation, method, enclosingClasses), method);
+        return hasPathShapeContract(TreeUtils.elementFromUse((MethodInvocationTree) tree));
       }
       case NEW_CLASS -> {
-        // Viewing the constructor as a member of the constructed type substitutes the type
-        // arguments of the constructed type and of its enclosing types.
-        return memberHasPathShapeContract(
-            TreeUtils.typeOf(tree), TreeUtils.elementFromUse((NewClassTree) tree));
+        return hasPathShapeContract(TreeUtils.elementFromUse((NewClassTree) tree));
       }
       case LAMBDA_EXPRESSION -> {
         // The lambda body is checked against the functional interface method's contract.
-        return memberHasPathShapeContract(
-            TreeUtils.typeOf(tree), TreeUtils.findFunction(tree, processingEnv));
+        return hasPathShapeContract(TreeUtils.findFunction(tree, processingEnv));
       }
       case MEMBER_REFERENCE -> {
         // The referenced method is checked against the functional interface method's contract.
-        MemberReferenceTree memberRef = (MemberReferenceTree) tree;
-        return memberHasPathShapeContract(
-                TreeUtils.typeOf(tree), TreeUtils.findFunction(tree, processingEnv))
-            || memberHasPathShapeContract(
-                TreeUtils.typeOf(memberRef.getQualifierExpression()),
-                TreeUtils.elementFromUse(memberRef));
+        return hasPathShapeContract(TreeUtils.findFunction(tree, processingEnv))
+            || hasPathShapeContract(TreeUtils.elementFromUse((MemberReferenceTree) tree));
       }
       case IDENTIFIER, MEMBER_SELECT -> {
         ExpressionTree expr = (ExpressionTree) tree;
@@ -292,7 +253,7 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
         return elt != null
             && elt.getKind().isField()
             && !elt.getSimpleName().contentEquals("super")
-            && memberHasPathShapeContract(receiverType(expr, elt, enclosingClasses), elt);
+            && hasPathShapeContract(elt);
       }
       case VARIABLE -> {
         // A variable's declared type, which may come from a default even if no qualifier is
@@ -303,7 +264,7 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
           // The variable's type cannot be inspected, so conservatively check the class.
           return true;
         }
-        return memberHasPathShapeContract(null, variable);
+        return hasPathShapeContract(variable);
       }
       default -> {
         return false;
@@ -312,72 +273,19 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   }
 
   /**
-   * Returns the type of the receiver of the given use of a member. The receiver may be implicit.
+   * Returns true if the given member has a path shape contract: its declared type contains a path
+   * shape qualifier, or it is a method or constructor with a precondition or postcondition about a
+   * path shape qualifier, such as {@code @RequiresQualifier(expression = "this.p", qualifier =
+   * HasName.class)}.
    *
-   * @param tree a method invocation, or an identifier or member select that names a field
-   * @param member the member that {@code tree} uses
-   * @param enclosingClasses the classes that enclose {@code tree}, innermost first
-   * @return the type of the receiver of {@code tree}, or null if there is none (for example,
-   *     because {@code member} is static)
-   */
-  private @Nullable TypeMirror receiverType(
-      ExpressionTree tree, Element member, Deque<TypeElement> enclosingClasses) {
-    if (ElementUtils.isStatic(member)) {
-      return null;
-    }
-    if (tree instanceof MethodInvocationTree invocation
-        && TreeUtils.isSuperConstructorCall(invocation)) {
-      // A super() call is adapted as if `this` is the receiver, as in methodFromUse.  In
-      // `outer.super(...)`, `outer` is the enclosing instance rather than the receiver.
-      TypeElement enclosingClass = enclosingClasses.peek();
-      return enclosingClass == null ? null : enclosingClass.asType();
-    }
-    ExpressionTree receiver = TreeUtils.getReceiverTree(tree);
-    if (receiver != null) {
-      return TreeUtils.typeOf(receiver);
-    }
-    // The receiver is an implicit `this`: the innermost enclosing class that has the member.
-    TypeElement declaringClass = ElementUtils.enclosingTypeElement(member);
-    if (declaringClass == null) {
-      return null;
-    }
-    for (TypeElement enclosingClass : enclosingClasses) {
-      if (TypesUtils.isErasedSubtype(enclosingClass.asType(), declaringClass.asType(), types)) {
-        return enclosingClass.asType();
-      }
-    }
-    return null;
-  }
-
-  /**
-   * Returns true if the type of the given member contains a path shape qualifier, either as
-   * declared or as a member of the given receiver type.
-   *
-   * @param receiverType the type of the receiver through which {@code member} is used, or null
    * @param member a method, constructor, field, or variable
-   * @return true if the type of {@code member} contains a path shape qualifier
+   * @return true if {@code member} has a path shape contract
    */
-  private boolean memberHasPathShapeContract(@Nullable TypeMirror receiverType, Element member) {
+  private boolean hasPathShapeContract(Element member) {
     // Unlike fromElement, getAnnotatedType applies defaults, such as those from @DefaultQualifier.
-    if (containsPathShapeQualifier(getAnnotatedType(member))) {
-      return true;
-    }
-    if (receiverType == null || ElementUtils.isStatic(member)) {
-      return false;
-    }
-    TypeKind receiverKind = receiverType.getKind();
-    if (receiverKind != TypeKind.DECLARED
-        && receiverKind != TypeKind.TYPEVAR
-        && receiverKind != TypeKind.INTERSECTION) {
-      return false;
-    }
-    // The receiver needs qualifiers, including on wildcard bounds, because asMemberOf captures it,
-    // and capture conversion computes greatest lower bounds of qualifiers.
-    AnnotatedTypeMirror annotatedReceiverType =
-        AnnotatedTypeMirror.createType(receiverType, this, false);
-    addDefaultAnnotations(annotatedReceiverType);
-    return containsPathShapeQualifier(
-        AnnotatedTypes.asMemberOf(types, this, annotatedReceiverType, member));
+    return containsPathShapeQualifier(getAnnotatedType(member))
+        || (member instanceof ExecutableElement method
+            && !getContractsFromMethod().getContracts(method).isEmpty());
   }
 
   /**
@@ -443,7 +351,8 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * Returns true if the given type mentions a {@code Path} or a {@code File}: it is a subtype of
    * one of them, or a part of it (such as a type argument, an array component type, a bound, or a
    * parameter or return type) mentions one of them. Also returns true for a path shape qualifier,
-   * so that a class that writes one is checked.
+   * so that a class that writes one is checked, and for a class whose declaration contains a path
+   * shape qualifier in a type parameter bound or a supertype.
    *
    * @param type a type
    * @param visited types that have already been examined; is side-effected by this method
@@ -457,10 +366,9 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       case DECLARED -> {
         DeclaredType declaredType = (DeclaredType) type;
         TypeElement typeElt = (TypeElement) declaredType.asElement();
-        List<? extends TypeMirror> typeArgs = declaredType.getTypeArguments();
         return isPathOrFile(typeElt)
-            || mentionsAny(typeArgs, visited)
-            || (!typeArgs.isEmpty() && hasPathShapeBound(typeElt));
+            || mentionsAny(declaredType.getTypeArguments(), visited)
+            || hasPathShapeInDeclaration(typeElt);
       }
       case ARRAY -> {
         return mentionsPathOrFile(((ArrayType) type).getComponentType(), visited);
@@ -510,30 +418,55 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     return false;
   }
 
-  /** A cache for {@link #hasPathShapeBound}. */
-  private final Map<TypeElement, Boolean> hasPathShapeBoundCache = new HashMap<>();
+  /** A cache for {@link #hasPathShapeInDeclaration}. */
+  private final Map<TypeElement, Boolean> hasPathShapeInDeclarationCache = new HashMap<>();
 
   /**
-   * Returns true if a bound of a type parameter of the given class contains a path shape qualifier,
-   * as in {@code class RequiresNamed<T extends @HasName Object>}. A use of such a class must be
-   * checked, because its type arguments must be within the bounds.
+   * Returns true if the declaration of the given class, or of one of its supertypes, contains a
+   * path shape qualifier in either of these locations. A use of such a class must be checked.
+   *
+   * <ul>
+   *   <li>a type parameter bound, as in {@code class RequiresNamed<T extends @HasName Object>},
+   *       because the type arguments of a use of the class must be within the bounds
+   *   <li>a supertype, as in {@code class NamedBox extends Box<@HasName Object>}, because the
+   *       qualifier appears in the types of inherited members, and {@code NamedBox} is not a
+   *       subtype of {@code Box<Object>}
+   * </ul>
    *
    * @param clazz a class
-   * @return true if a bound of a type parameter of {@code clazz} contains a path shape qualifier
+   * @return true if the declaration of {@code clazz} or of one of its supertypes contains a path
+   *     shape qualifier in a type parameter bound or a supertype
    */
-  private boolean hasPathShapeBound(TypeElement clazz) {
-    Boolean result = hasPathShapeBoundCache.get(clazz);
+  private boolean hasPathShapeInDeclaration(TypeElement clazz) {
+    Boolean result = hasPathShapeInDeclarationCache.get(clazz);
     if (result == null) {
-      result = false;
-      for (TypeParameterElement typeParam : clazz.getTypeParameters()) {
-        if (containsPathShapeQualifier(getAnnotatedType(typeParam))) {
-          result = true;
-          break;
-        }
-      }
-      hasPathShapeBoundCache.put(clazz, result);
+      result = computeHasPathShapeInDeclaration(clazz);
+      hasPathShapeInDeclarationCache.put(clazz, result);
     }
     return result;
+  }
+
+  /**
+   * Computes the result of {@link #hasPathShapeInDeclaration}, without looking up {@code clazz} in
+   * the cache.
+   *
+   * @param clazz a class
+   * @return true if the declaration of {@code clazz} or of one of its supertypes contains a path
+   *     shape qualifier in a type parameter bound or a supertype
+   */
+  private boolean computeHasPathShapeInDeclaration(TypeElement clazz) {
+    for (TypeParameterElement typeParam : clazz.getTypeParameters()) {
+      if (containsPathShapeQualifier(getAnnotatedType(typeParam))) {
+        return true;
+      }
+    }
+    for (AnnotatedDeclaredType supertype : getAnnotatedType(clazz).directSupertypes()) {
+      if (containsPathShapeQualifier(supertype)
+          || hasPathShapeInDeclaration((TypeElement) supertype.getUnderlyingType().asElement())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

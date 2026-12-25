@@ -291,4 +291,57 @@ public class Classes {
   public String typeParams4() {
     return "class Test<T1, T2 extends Comparable<T2>> {}";
   }
+
+  @TADescriptions({
+    @TADescription(
+        annotation = "org/checkerframework/checker/nullness/qual/NonNull",
+        type = CLASS_TYPE_PARAMETER,
+        paramIndex = 0),
+    @TADescription(
+        annotation = "org/checkerframework/checker/initialization/qual/Initialized",
+        type = CLASS_TYPE_PARAMETER,
+        paramIndex = 0),
+    @TADescription(
+        annotation = "org/checkerframework/checker/nullness/qual/UnknownKeyFor",
+        type = CLASS_TYPE_PARAMETER,
+        paramIndex = 0),
+    @TADescription(
+        annotation = "org/checkerframework/checker/nullness/qual/PathShapeBottom",
+        type = CLASS_TYPE_PARAMETER,
+        paramIndex = 0),
+    @TADescription(
+        annotation = "org/checkerframework/checker/nullness/qual/Nullable",
+        type = CLASS_TYPE_PARAMETER_BOUND,
+        paramIndex = 0,
+        boundIndex = 0),
+    @TADescription(
+        annotation = "org/checkerframework/checker/initialization/qual/Initialized",
+        type = CLASS_TYPE_PARAMETER_BOUND,
+        paramIndex = 0,
+        boundIndex = 0),
+    @TADescription(
+        annotation = "org/checkerframework/checker/nullness/qual/UnknownKeyFor",
+        type = CLASS_TYPE_PARAMETER_BOUND,
+        paramIndex = 0,
+        boundIndex = 0),
+    @TADescription(
+        annotation = "org/checkerframework/checker/nullness/qual/UnknownPathShape",
+        type = CLASS_TYPE_PARAMETER_BOUND,
+        paramIndex = 0,
+        boundIndex = 0),
+    // Annotations on the implicit constructor, which the test ignores.
+    // @TADescription(
+    //     annotation = "org/checkerframework/checker/nullness/qual/NonNull",
+    //     type = METHOD_RETURN),
+    // @TADescription(
+    //     annotation = "org/checkerframework/checker/initialization/qual/UnderInitialization",
+    //     type = METHOD_RETURN),
+    // @TADescription(
+    //     annotation = "org/checkerframework/checker/nullness/qual/UnknownKeyFor",
+    //     type = METHOD_RETURN),
+  })
+  @TestClass("Outer$Inner")
+  public String typeParamsNested() {
+    return "class Outer { static class Inner<T1> {} }";
+  }
 }

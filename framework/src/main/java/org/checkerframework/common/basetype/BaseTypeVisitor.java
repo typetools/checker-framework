@@ -43,6 +43,7 @@ import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.SourcePositions;
 import com.sun.source.util.TreePath;
+import com.sun.source.util.TreePathScanner;
 import com.sun.source.util.TreeScanner;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
 import com.sun.tools.javac.code.Type;
@@ -587,9 +588,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   @Override
   public final Void visitClass(ClassTree tree, Void p) {
-    if (checker.shouldSkipDefs(tree) || checker.shouldSkipFiles(tree) || shouldSkipClass(tree)) {
-      // Not "return super.visitClass(tree, p);" because that would recursively call
-      // visitors on subtrees; we want to skip the class entirely.
+    // To skip a class, do not "return super.visitClass(tree, p);" because that would recursively
+    // call visitors on subtrees.
+    if (checker.shouldSkipDefs(tree) || checker.shouldSkipFiles(tree)) {
+      return null;
+    }
+    if (shouldSkipClass(tree)) {
+      postProcessSkippedClass(tree);
       return null;
     }
 
@@ -620,10 +625,38 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns true if the checker should skip the given class entirely, including its nested classes:
-   * it should neither type-check the class nor perform dataflow analysis on it. Then, the type
-   * factory still computes the types of trees in the class (for example, when another checker
-   * queries them), but the types are not refined by dataflow analysis.
+   * Calls {@link AnnotatedTypeFactory#postProcessClassTree} on the given class and on each class
+   * within it. This stores the types of their members in their class files, so that a client that
+   * is compiled against the class files does not treat them as unchecked code.
+   *
+   * @param tree a class for which {@link #shouldSkipClass} returns true
+   */
+  private void postProcessSkippedClass(ClassTree tree) {
+    TreePath preTreePath = atypeFactory.getVisitorTreePath();
+    try {
+      new TreePathScanner<Void, Void>() {
+        @Override
+        public Void visitClass(ClassTree classTree, Void p) {
+          if (checker.shouldSkipDefs(classTree)) {
+            return null;
+          }
+          super.visitClass(classTree, p);
+          atypeFactory.setVisitorTreePath(getCurrentPath());
+          atypeFactory.postProcessClassTree(classTree);
+          return null;
+        }
+      }.scan(TreePath.getPath(root, tree), null);
+    } finally {
+      atypeFactory.setVisitorTreePath(preTreePath);
+    }
+  }
+
+  /**
+   * Returns true if the checker should skip the given class, including its nested classes: it
+   * should neither type-check the class nor perform dataflow analysis on it. Then, the type factory
+   * still computes the types of trees in the class (for example, when another checker queries
+   * them), but the types are not refined by dataflow analysis. The types of the class's members are
+   * still stored in its class file.
    *
    * <p>This implementation returns false. A checker can override it, for example to skip a class in
    * which the checker can never issue a warning nor refine a type.

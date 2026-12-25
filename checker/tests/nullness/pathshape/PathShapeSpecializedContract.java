@@ -50,6 +50,27 @@ class PathShapeSpecializedContractLambda {
   PathShapeSpecializedContract.NamedMaker m = () -> new Object();
 }
 
+// The qualifier is written only in a cast of the receiver.
+class PathShapeSpecializedContractCastReceiver {
+  @SuppressWarnings("unchecked")
+  void m(Object box) {
+    // :: error: (argument)
+    ((PathShapeSpecializedContract.Box<@HasName Object>) box).put(new Object());
+  }
+}
+
+// The qualifier is written only in a type argument of a supertype of the variable's type.
+class PathShapeSpecializedContractSupertype {
+  void m(PathShapeSpecializedContract.NamedBox box, SubNamedBox subBox) {
+    // :: error: (assignment)
+    PathShapeSpecializedContract.Box<Object> b1 = box;
+    // :: error: (assignment)
+    PathShapeSpecializedContract.Box<Object> b2 = subBox;
+  }
+
+  static class SubNamedBox extends PathShapeSpecializedContract.NamedBox {}
+}
+
 class PathShapeSpecializedContractBound {
   // :: error: (type.argument)
   PathShapeSpecializedContract.@Nullable RequiresNamed<Object> field;
