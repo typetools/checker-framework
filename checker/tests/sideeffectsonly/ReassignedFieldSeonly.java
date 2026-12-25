@@ -97,6 +97,29 @@ public class ReassignedFieldSeonly {
     a[i].value++;
   }
 
+  @SideEffectsOnly("#1")
+  static void assignVariableElementThenWriteThroughElement(Node[] nodes, int k) {
+    nodes[k] = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    nodes[0].value++;
+  }
+
+  // Stores to other elements of an array that a field holds do not change an element.
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignOtherElementsThenWriteThroughFieldElement(Node p, Node[] other) {
+    p.children[1] = SHARED;
+    other[2] = SHARED;
+    p.children[0].value++;
+  }
+
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignSameElementThenWriteThroughFieldElement(Node p, Node[] other) {
+    p.children[1] = SHARED;
+    other[0] = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.children[0].value++;
+  }
+
   @SideEffectsOnly("#1.next")
   static void reassignNewThenCall(Node p) {
     p.next = new Node();
@@ -1714,6 +1737,15 @@ public class ReassignedFieldSeonly {
     nodes[k].value++;
   }
 
+  // An assignment expression whose right-hand side is `null` always evaluates to `null`.
+  @SideEffectsOnly("#1")
+  static void assignNullAssignmentThenWriteThroughField(Node p) {
+    Node nil;
+    Node copy = (nil = null);
+    p.next = copy;
+    p.next.next.value++;
+  }
+
   // Assigning to an element of an array does not change which array a variable denotes.
   @SideEffectsOnly("#1")
   static void assignElementOfFreshArray(Node p, boolean b) {
@@ -1801,6 +1833,48 @@ public class ReassignedFieldSeonly {
       this.next = InnerLink.this;
       this.next.value = 1;
     }
+
+    // The object under construction is not an argument of the constructor.
+    @SideEffectsOnly("#1")
+    InnerLink(InnerLink p) {
+      this.next = p;
+      p.next.value++;
+    }
+
+    @SideEffectsOnly("#1")
+    InnerLink(InnerLink p, int unused) {
+      this.next = p;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.next.value++;
+    }
+  }
+
+  // The enclosing instance might be an argument of the constructor, even if the class of the object
+  // under construction is a subclass of the class of the enclosing instance.
+  static class EnclosingLink {
+    int value;
+    EnclosingLink next;
+
+    @SideEffectFree
+    EnclosingLink() {}
+
+    class InnerSubLink extends EnclosingLink {
+      @SideEffectsOnly({"#1", "EnclosingLink.this"})
+      InnerSubLink(EnclosingLink p, EnclosingLink q) {
+        EnclosingLink.this.next = q;
+        // :: error: (purity.incorrect.sideeffectsonly)
+        p.next.value++;
+      }
+
+      // The superclass constructor is passed the object under construction, but that object is
+      // still
+      // not an argument of this constructor.
+      @SideEffectsOnly("#1")
+      InnerSubLink(EnclosingLink p) {
+        this.next = p;
+        p.next.value++;
+      }
+    }
   }
 
   // An enclosing instance existed before the call.
@@ -1884,6 +1958,40 @@ public class ReassignedFieldSeonly {
   static class SelectorHolder {
     Selector selector;
     Node[] items;
+  }
+
+  static final class ArraySlotted {
+    Node marker;
+    Node[] items;
+    final int[] slots = new int[1];
+
+    @Pure
+    int slot() {
+      return slots[0];
+    }
+  }
+
+  // A store to another field does not change an element of an array that a getter returns.
+  @SideEffectsOnly({"#1.marker", "#1.items[#1.slot()]"})
+  static void assignMarkerThenAssignArraySlot(ArraySlotted h) {
+    h.marker = null;
+    h.items[h.slot()] = null;
+  }
+
+  // A store to that element does.
+  @SideEffectsOnly({"#1.slots", "#1.items[#1.slot()]"})
+  static void assignArraySlotThenAssignItem(ArraySlotted h) {
+    h.slots[0] = 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.items[h.slot()] = null;
+  }
+
+  // A store to an element of an array that might be the same one does too.
+  @SideEffectsOnly({"#1.marker", "#2", "#1.items[#1.slot()]"})
+  static void assignAliasedSlotThenAssignItem(ArraySlotted h, int[] other) {
+    other[0] = 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.items[h.slot()] = null;
   }
 
   // A method that always returns the same literal does so whatever its receiver is.

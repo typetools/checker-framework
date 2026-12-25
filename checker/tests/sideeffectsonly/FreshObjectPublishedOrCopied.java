@@ -119,8 +119,6 @@ public class FreshObjectPublishedOrCopied {
 
   @SideEffectsOnly("this")
   void copyMap(Map<String, Cell> m, Cell p) {
-    // The annotated JDK does not annotate this constructor.
-    // :: error: (purity.unknown.sideeffectsonly)
     Map<String, Cell> copy = new HashMap<>(m);
     copy.put("x", p);
   }

@@ -1214,6 +1214,21 @@ public class AliasedLocalSeonly {
     modifyFirstElement(b);
   }
 
+  // The value of the assignment expression is the array that `box` holds, so the read is from
+  // `box`'s object.
+  @SideEffectsOnly("this")
+  void readRowThroughAssignment(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    Cell[][] box = {a};
+    Cell[][] x;
+    Cell[] row = (x = box)[0];
+    // :: error: (purity.incorrect.sideeffectsonly)
+    row[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
   // A `null` alternative supplies no array, so the read is from `box`'s object.
   @SideEffectsOnly("this")
   void readRowThroughConditionalWithNull(Cell n, boolean flag) {

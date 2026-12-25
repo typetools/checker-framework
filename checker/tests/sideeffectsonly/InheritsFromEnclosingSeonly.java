@@ -252,6 +252,33 @@ public class InheritsFromEnclosingSeonly {
       getCell().val++;
     }
 
+    // In an annotation too, an unqualified call to an inherited method is a call on `this`.
+    @SideEffectsOnly("getCell()")
+    void inheritedUnqualifiedCall() {
+      bumpCell(getCell());
+      bumpCell(this.getCell());
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpCell(InheritsFromEnclosingSeonly.this.getCell());
+    }
+
+    // Each store is in a separate method, for the same reason as in
+    // `inheritedCallInAssignmentTarget`.
+    @SideEffectsOnly("getCell()")
+    void inheritedUnqualifiedCallInAssignmentTarget() {
+      getCell().val++;
+    }
+
+    @SideEffectsOnly("getCell()")
+    void inheritedCallOnThisInAssignmentTarget() {
+      this.getCell().val++;
+    }
+
+    @SideEffectsOnly("getCell()")
+    void enclosingCallInAssignmentTarget() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      InheritsFromEnclosingSeonly.this.getCell().val++;
+    }
+
     @SideEffectsOnly("this.pick(this)")
     void inheritedCallWithArguments() {
       bumpCell(pick(this));
@@ -274,6 +301,37 @@ public class InheritsFromEnclosingSeonly {
     @SideEffectsOnly("this.at(this.counter + 1)")
     void inheritedFieldAsOperandPermittingThis() {
       this.at(counter + 1).val++;
+    }
+  }
+
+  // An unqualified call to a method of the enclosing class, which this class does not inherit, is a
+  // call on the enclosing instance, in an annotation as in a method body.
+  class NotInheriting {
+    int own;
+
+    @SideEffectsOnly("getCell()")
+    void bumpEnclosingCell() {
+      bumpCell(getCell());
+      bumpCell(InheritsFromEnclosingSeonly.this.getCell());
+    }
+
+    // Each store is in a separate method, because a store might change the result of another call
+    // to
+    // `getCell()`.
+    @SideEffectsOnly("getCell()")
+    void enclosingUnqualifiedCallInAssignmentTarget() {
+      getCell().val++;
+    }
+
+    @SideEffectsOnly("getCell()")
+    void enclosingQualifiedCallInAssignmentTarget() {
+      InheritsFromEnclosingSeonly.this.getCell().val++;
+    }
+
+    @SideEffectsOnly("getCell()")
+    void bumpOwn() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      own++;
     }
   }
 
