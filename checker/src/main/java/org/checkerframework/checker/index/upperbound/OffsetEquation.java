@@ -16,6 +16,7 @@ import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.framework.util.dependenttypes.DependentTypesError;
+import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationProvider;
 import org.checkerframework.javacutil.TreeUtils;
 
@@ -387,9 +388,12 @@ public class OffsetEquation {
   /**
    * Creates an offset equation from the expressionEquation. The expressionEquation can be several
    * Java expressions added or subtracted from each other. The expressionEquation can also start
-   * with + or -. A + or - within parentheses, brackets, braces, or a string or character literal,
-   * as in {@code offsets[i - 1]}, does not separate terms. If the expressionEquation is the empty
-   * string, then the offset equation returned is zero.
+   * with + or -. If the expressionEquation is the empty string, then the offset equation returned
+   * is zero.
+   *
+   * <p>A + or - that is within parentheses, brackets, braces, or a literal is part of a term. For
+   * example, the terms of {@code "s.length() - (b + 1)"} are {@code "s.length()"} and {@code "(b +
+   * 1)"}. Likewise, a unary + or - is part of a term, as in {@code "x * -y"}.
    *
    * @param expressionEquation a Java expression made up of sums and differences
    * @return an offset equation created from expressionEquation
@@ -406,30 +410,19 @@ public class OffsetEquation {
       equation.error = expressionEquation;
       return equation;
     }
-    if (indexOfEither(expressionEquation, '-', '+', 0) == -1) {
-      equation.addTerm('+', expressionEquation);
-      return equation;
-    }
 
+    String code = DependentTypesHelper.withoutLiteralContents(expressionEquation);
     int index = 0;
-    while (index < expressionEquation.length()) {
-      char operator = expressionEquation.charAt(index);
+    while (index < code.length()) {
+      char operator = code.charAt(index);
       if (operator == '-' || operator == '+') {
         index++;
       } else {
         operator = '+';
       }
 
-      int endIndex = indexOfEither(expressionEquation, '-', '+', index);
-      String subexpression;
-      if (endIndex == -1) {
-        endIndex = expressionEquation.length();
-        subexpression = expressionEquation.substring(index);
-      } else {
-        subexpression = expressionEquation.substring(index, endIndex);
-      }
-
-      equation.addTerm(operator, subexpression);
+      int endIndex = endOfTerm(code, index);
+      equation.addTerm(operator, expressionEquation.substring(index, endIndex));
       index = endIndex;
     }
     return equation;
@@ -449,45 +442,39 @@ public class OffsetEquation {
   }
 
   /**
-   * Returns the first index of a or b in string, at or after index, or -1 if neither char occurs in
-   * string at or after index. Ignores occurrences within parentheses, brackets, or braces that
-   * start at or after index, so that an expression such as {@code offsets[i - 1]}, {@code f(x +
-   * 1)}, or {@code new int[] {-1}.length} is not split. Also ignores occurrences within string and
-   * character literals, and does not count parentheses, brackets, or braces within them, as in
-   * {@code s.indexOf('(') + n}.
+   * Returns the index of the end of the term that starts at {@code start}: the index of the first
+   * binary + or - that is not within parentheses, brackets, or braces, or the length of {@code
+   * code} if there is no such operator.
    *
-   * @param string the string to search in
-   * @param a a character to search for
-   * @param b another character to search for
-   * @param index the index at which to start the search
-   * @return the first index of a or b in string at or after index and outside parentheses,
-   *     brackets, braces, and literals, or -1 if neither char occurs there
+   * @param code a Java expression, without the contents of its literals (see {@link
+   *     DependentTypesHelper#withoutLiteralContents})
+   * @param start the index in {@code code} at which a term starts
+   * @return the index in {@code code} just after the end of the term
    */
-  private static int indexOfEither(String string, char a, char b, int index) {
+  private static int endOfTerm(String code, int start) {
+    // The number of unclosed parentheses, brackets, and braces.
     int depth = 0;
-    // The quote character of the string or character literal that contains the current character,
-    // or 0 if the current character is not in a literal.
-    char quote = 0;
-    for (int i = index; i < string.length(); i++) {
-      char c = string.charAt(i);
-      if (quote != 0) {
-        if (c == '\\') {
-          // Skip the escaped character.
-          i++;
-        } else if (c == quote) {
-          quote = 0;
-        }
-      } else if (c == '"' || c == '\'') {
-        quote = c;
-      } else if (c == '(' || c == '[' || c == '{') {
-        depth++;
-      } else if ((c == ')' || c == ']' || c == '}') && depth > 0) {
-        depth--;
-      } else if (depth == 0 && (c == a || c == b)) {
-        return i;
+    // True if the most recent non-whitespace character ends an operand.  If so, a + or - that
+    // follows it is a binary operator rather than a unary operator.
+    boolean afterOperand = false;
+    for (int i = start; i < code.length(); i++) {
+      char c = code.charAt(i);
+      if (Character.isWhitespace(c)) {
+        continue;
       }
+      switch (c) {
+        case '(', '[', '{' -> depth++;
+        case ')', ']', '}' -> depth--;
+        case '+', '-' -> {
+          if (depth == 0 && afterOperand) {
+            return i;
+          }
+        }
+        default -> {}
+      }
+      afterOperand = Character.isJavaIdentifierPart(c) || ")]}\"'".indexOf(c) != -1;
     }
-    return -1;
+    return code.length();
   }
 
   /**
