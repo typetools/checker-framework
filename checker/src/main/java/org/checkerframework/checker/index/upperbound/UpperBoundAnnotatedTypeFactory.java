@@ -177,6 +177,14 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
   public final ExecutableElement ltLengthOfOffsetElement =
       TreeUtils.getMethod(LTLengthOf.class, "offset", 0, processingEnv);
 
+  /** The LTEqLengthOf.value element/field. */
+  public final ExecutableElement ltEqLengthOfValueElement =
+      TreeUtils.getMethod(LTEqLengthOf.class, "value", 0, processingEnv);
+
+  /** The LTOMLengthOf.value element/field. */
+  public final ExecutableElement ltOMLengthOfValueElement =
+      TreeUtils.getMethod(LTOMLengthOf.class, "value", 0, processingEnv);
+
   /** Predicates about what method an invocation is calling. */
   private final IndexMethodIdentifier imf;
 

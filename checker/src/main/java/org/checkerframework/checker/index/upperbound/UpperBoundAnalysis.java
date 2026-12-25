@@ -78,15 +78,14 @@ public class UpperBoundAnalysis extends CFAnalysis {
    * @return true if {@code anno} should be converted to canonical form
    */
   private boolean needsCanonicalization(AnnotationMirror anno) {
-    UpperBoundChecker ubChecker = (UpperBoundChecker) checker;
     if (upperBoundAtypeFactory.areSameByClass(anno, LTEqLengthOf.class)) {
       return AnnotationUtils.getElementValueArray(
-                  anno, ubChecker.ltEqLengthOfValueElement, String.class)
+                  anno, upperBoundAtypeFactory.ltEqLengthOfValueElement, String.class)
               .size()
           != 1;
     } else if (upperBoundAtypeFactory.areSameByClass(anno, LTOMLengthOf.class)) {
       return AnnotationUtils.getElementValueArray(
-                  anno, ubChecker.ltOMLengthOfValueElement, String.class)
+                  anno, upperBoundAtypeFactory.ltOMLengthOfValueElement, String.class)
               .size()
           != 1;
     } else if (!upperBoundAtypeFactory.areSameByClass(anno, LTLengthOf.class)) {
@@ -94,10 +93,14 @@ public class UpperBoundAnalysis extends CFAnalysis {
     }
 
     List<String> sequences =
-        AnnotationUtils.getElementValueArray(anno, ubChecker.ltLengthOfValueElement, String.class);
+        AnnotationUtils.getElementValueArray(
+            anno, upperBoundAtypeFactory.ltLengthOfValueElement, String.class);
     List<String> offsets =
         AnnotationUtils.getElementValueArray(
-            anno, ubChecker.ltLengthOfOffsetElement, String.class, Collections.emptyList());
+            anno,
+            upperBoundAtypeFactory.ltLengthOfOffsetElement,
+            String.class,
+            Collections.emptyList());
     if (offsets.isEmpty()) {
       return sequences.size() != 1;
     }
