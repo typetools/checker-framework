@@ -931,9 +931,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * an interface gives no such guarantee: the method that runs might be inherited from a superclass
    * that does not implement the interface, and no override check relates the two methods.
    * Otherwise, this method checks each declaration that has a side-effect contract, so that no
-   * contract hides an effect that another contract reveals. If none of them has a contract, then
-   * the call might modify arbitrary state. In every case, an expression in any declaration's
-   * contract that cannot be parsed is reported.
+   * contract hides an effect that another contract reveals. If none of them has a contract, or if a
+   * declaration in a class has none, then the call might modify arbitrary state: an interface's
+   * contract does not constrain a method that is inherited from a class. In every case, an
+   * expression in any declaration's contract that cannot be parsed is reported.
    *
    * @param node the tree to report an error at
    * @param declarations the declarations that the implicit call might invoke, as returned by {@link
@@ -957,15 +958,27 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     boolean checkedAny = false;
+    // A declaration in a class that has no side-effect contract, or null if there is none.
+    @Nullable ExecutableElement uncontractedClassDeclaration = null;
     for (ExecutableElement declaration : declarations) {
       if (hasSideEffectContract(declaration)) {
         checkImplicitCall(node, declaration, receiver);
         checkedAny = true;
+      } else {
+        TypeElement declaringType = ElementUtils.enclosingTypeElement(declaration);
+        if (declaringType != null && !declaringType.getKind().isInterface()) {
+          uncontractedClassDeclaration = declaration;
+        }
       }
     }
     if (!checkedAny) {
       // This reports that the call might modify arbitrary state.
       checkImplicitCall(node, declarations.get(0), receiver);
+    } else if (uncontractedClassDeclaration != null) {
+      // The method that runs might be inherited from a class that does not implement the
+      // interfaces whose contracts were checked, so it might modify arbitrary state.  This reports
+      // that.
+      checkImplicitCall(node, uncontractedClassDeclaration, receiver);
     }
   }
 

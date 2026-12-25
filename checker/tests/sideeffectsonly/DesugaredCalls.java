@@ -580,8 +580,39 @@ public class DesugaredCalls {
     try (c) {}
   }
 
-  // The only contract names the getter, so the error comes from the getter's result itself, not
-  // from a sibling contract that names `DesugaredCalls.log`.
+  // The method that runs might be `WorkCloseBase.close()`, which an implementation of
+  // `QuietCloseable` can inherit without overriding it.  So the `@SideEffectFree` contract of
+  // `QuietCloseable.close()` does not constrain it, and the call might modify arbitrary state.
+  abstract static class UnannotatedCloseBase implements AutoCloseable {
+    @Override
+    public abstract void close();
+  }
+
+  interface QuietCloseable {
+    @SideEffectFree
+    void close();
+  }
+
+  static class WorkCloseBase extends UnannotatedCloseBase {
+    @Override
+    public void close() {
+      log.add("closed");
+    }
+  }
+
+  static class InheritsWorkClose extends WorkCloseBase implements QuietCloseable {}
+
+  @SideEffectsOnly("this")
+  <T extends UnannotatedCloseBase & QuietCloseable> void tryWithResourcesOnClassAndInterfaceClose(
+      T c) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    try (c) {}
+  }
+
+  // The only contract names the getter, so the `purity.incorrect.sideeffectsonly` error comes from
+  // the getter's result itself, not from a sibling contract that names `DesugaredCalls.log`.  The
+  // `purity.unknown.sideeffectsonly` error is because `UnannotatedCloseableBase.close()` has no
+  // contract, as in `tryWithResourcesOnClassAndInterfaceClose`.
   abstract static class UnannotatedCloseableBase implements AutoCloseable {
     @Override
     public abstract void close();
@@ -598,7 +629,7 @@ public class DesugaredCalls {
 
   @SideEffectsOnly("this")
   void tryWithResourcesOnMergedUnannotatedGetterCloseable(MergedUnannotatedGetterCloseable c) {
-    // :: error: (purity.incorrect.sideeffectsonly)
+    // :: error: (purity.incorrect.sideeffectsonly) :: error: (purity.unknown.sideeffectsonly)
     try (c) {}
   }
 
