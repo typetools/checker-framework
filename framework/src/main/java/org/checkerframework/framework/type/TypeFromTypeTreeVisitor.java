@@ -460,9 +460,8 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
    * type tree that is computed while this count increases can lack qualifiers that are written in
    * the tree, so {@link AnnotatedTypeFactory#fromTypeTree} does not cache it. For example, for
    * {@code class Sub<S> extends Super<S> implements Supplier<Sub<@Nullable String>.Inner>}, the
-   * enclosing type of {@code Sub<@Nullable String>.Inner} lacks {@code @Nullable} if it is
-   * computed while the supertypes of {@code Sub} are being computed for another use of {@code
-   * Sub}.
+   * enclosing type of {@code Sub<@Nullable String>.Inner} lacks {@code @Nullable} if it is computed
+   * while the supertypes of {@code Sub} are being computed for another use of {@code Sub}.
    */
   private int truncatedEnclosingTypeCount = 0;
 

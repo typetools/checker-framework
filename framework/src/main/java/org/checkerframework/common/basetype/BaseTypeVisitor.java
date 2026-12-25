@@ -32,6 +32,7 @@ import com.sun.source.tree.ModifiersTree;
 import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
+import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.ReturnTree;
 import com.sun.source.tree.SwitchExpressionTree;
 import com.sun.source.tree.SwitchTree;
@@ -5968,10 +5969,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @return true if the tree is a valid type
    */
   public boolean validateTypeOf(Tree tree) {
-    if (tree.getKind() == Tree.Kind.PARENTHESIZED) {
-      ExpressionTree withoutParens = TreeUtils.withoutParens((ExpressionTree) tree);
-      if (withoutParens.getKind() == Tree.Kind.TYPE_CAST
-          || withoutParens.getKind() == Tree.Kind.NEW_ARRAY) {
+    if (tree instanceof ParenthesizedTree parenthesizedTree) {
+      ExpressionTree withoutParens = TreeUtils.withoutParens(parenthesizedTree);
+      if (withoutParens instanceof TypeCastTree || withoutParens instanceof NewArrayTree) {
         // Validate the expression itself, as the visitor method for it does, so that the result
         // for it is reused and its errors are reported only once.  For example,
         // commonAssignmentCheck validates the initializer `((@Tainted @Untainted String) o)`.

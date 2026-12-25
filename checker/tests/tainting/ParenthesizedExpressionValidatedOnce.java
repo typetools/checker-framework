@@ -1,7 +1,7 @@
 // An error in the type that a parenthesized cast or array creation writes is reported once, even
 // though both the assignment that contains it and the visitor method for the expression validate
-// the type.  The opening parenthesis is on its own line, so that a second report, at the
-// parenthesized expression, would be on a line that expects no error.
+// the type.  The opening parenthesis is on an earlier line than the cast or array creation, so
+// that a second report, at the parenthesized expression, would be on a line that expects no error.
 
 import org.checkerframework.checker.tainting.qual.Tainted;
 import org.checkerframework.checker.tainting.qual.Untainted;
@@ -9,15 +9,13 @@ import org.checkerframework.checker.tainting.qual.Untainted;
 public class ParenthesizedExpressionValidatedOnce {
 
   void cast(Object o) {
-    Object x =
-        (
+    Object x = (
         // :: error: (conflicting.annos)
         (@Tainted @Untainted String) o);
   }
 
   void newArray() {
-    Object x =
-        (
+    Object x = (
         // :: error: (conflicting.annos)
         new @Tainted @Untainted String[0]);
   }
