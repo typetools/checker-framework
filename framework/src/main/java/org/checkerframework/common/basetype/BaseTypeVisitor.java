@@ -3883,14 +3883,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * @param declTree the declaration of {@code varElt}
    * @param varElt a variable of a method that encloses the class
-   * @param target the Java expression for the assigned field
+   * @param targetExpr the Java expression for the assigned field
    * @param targetVariable the assigned field
    * @param reassignmentTree the assignment, compound assignment, increment, or decrement
    */
   private void checkEnclosingVariable(
       VariableTree declTree,
       VariableElement varElt,
-      JavaExpression target,
+      JavaExpression targetExpr,
       VariableElement targetVariable,
       ExpressionTree reassignmentTree) {
     AnnotatedTypeMirror declaredType = atypeFactory.getAnnotatedType(varElt);
@@ -3902,7 +3902,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           reassignmentTree,
           "reassignment.invalidates.type",
           varElt.getSimpleName(),
-          target,
+          targetExpr,
           declaredType,
           "unknown");
     }
