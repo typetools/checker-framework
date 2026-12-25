@@ -180,7 +180,7 @@ public class UpperBoundComparisonChangesSequence {
           default -> this.a.length - reset();
         })
         > (j = i)) {
-      // :: error: (array.access.unsafe.high)
+      // :: error: (array.access.unsafe.high.range)
       int x = this.a[j];
     }
   }
@@ -217,7 +217,7 @@ public class UpperBoundComparisonChangesSequence {
           }
         })
         > (j = i)) {
-      // :: error: (array.access.unsafe.high)
+      // :: error: (array.access.unsafe.high.range)
       int x = this.a[j];
     }
   }
@@ -254,7 +254,7 @@ public class UpperBoundComparisonChangesSequence {
   void polyCallArgumentChanged(@NonNegative int i) {
     int j;
     if (id(this.a.length, resetAndReturnObject()) > (j = i)) {
-      // :: error: (array.access.unsafe.high)
+      // :: error: (array.access.unsafe.high.range)
       int x = this.a[j];
     }
   }
