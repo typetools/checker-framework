@@ -513,7 +513,8 @@ public class DesugaredCalls {
 
   // A contract that cannot be parsed does not displace the contract of the method that it
   // overrides, which the method that runs obeys too.  That contract permits modifying only
-  // `DesugaredCalls.log`, which the enclosing method's annotation permits.
+  // `DesugaredCalls.log`.  The unparseable contract is reported at the loop whether or not the
+  // enclosing method's annotation permits modifying `DesugaredCalls.log`.
   abstract static class LoggingParentIterator implements Iterator<Object> {
     @Override
     @SideEffectsOnly("DesugaredCalls.log")
@@ -530,6 +531,13 @@ public class DesugaredCalls {
 
   @SideEffectsOnly("DesugaredCalls.log")
   void enhancedForOverUnparseableChild(Source<UnparseableChildIterator> r) {
+    // :: error: (purity.unparseable.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverUnparseableChildNotPermitted(Source<UnparseableChildIterator> r) {
+    // :: error: (purity.unparseable.sideeffectsonly) :: error: (purity.incorrect.sideeffectsonly)
     for (Object o : r) {}
   }
 
@@ -565,8 +573,7 @@ public class DesugaredCalls {
 
   // The same, where the common side effect is reached through a call.  The contracts are
   // intersected before the side effects that the enclosing method permits are removed, so the
-  // intersection retains `DesugaredCalls.State.shared().items`, though the result of
-  // `DesugaredCalls.State.shared()` is not itself a location that the loop could modify.
+  // intersection retains `DesugaredCalls.State.shared().items`.
   static class State {
     static final State SHARED = new State();
 
@@ -635,10 +642,10 @@ public class DesugaredCalls {
     for (Object o : r) {}
   }
 
-  // A contract that cannot be used causes no error if another contract shows that the call has no
-  // visible side effect.  `BackedNext.next()`'s contract cannot be adapted to the iterator, but the
-  // method that runs also obeys `SideEffectFreeObjectNext.next()`'s contract, which permits no side
-  // effect at all.
+  // A contract that can be parsed but cannot be used causes no error if another contract shows that
+  // the call has no visible side effect.  `BackedNext.next()`'s contract cannot be adapted to the
+  // iterator, but the method that runs also obeys `SideEffectFreeObjectNext.next()`'s contract,
+  // which permits no side effect at all.
   interface SideEffectFreeObjectNext extends Iterator<Object> {
     @Override
     @SideEffectFree
@@ -674,6 +681,12 @@ public class DesugaredCalls {
   @SideEffectsOnly("DesugaredCalls.log")
   void tryWithResourcesCallsClosePermitted() {
     try (Resource r = new Resource()) {}
+  }
+
+  // A try-with-resources statement does not call `close()` on a null resource.
+  @SideEffectsOnly("this")
+  void tryWithNullResource() {
+    try (Resource r = null) {}
   }
 
   static class SelfClosingResource implements AutoCloseable {
@@ -788,6 +801,39 @@ public class DesugaredCalls {
   @SideEffectsOnly("this")
   void tryWithResourcesOnMergedGetterCloseable(MergedGetterCloseable c) {
     // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
+  }
+
+  // The only contract names the getter, so the error comes from the getter's result itself, not
+  // from a sibling contract that names `DesugaredCalls.log`.
+  abstract static class UnannotatedCloseableBase implements AutoCloseable {
+    @Override
+    public abstract void close();
+  }
+
+  interface GetterCloseable extends AutoCloseable {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.getLog()")
+    void close();
+  }
+
+  abstract static class MergedUnannotatedGetterCloseable extends UnannotatedCloseableBase
+      implements GetterCloseable {}
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnMergedUnannotatedGetterCloseable(MergedUnannotatedGetterCloseable c) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
+  }
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnGetterCloseable(GetterCloseable c) throws Exception {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
+  }
+
+  @SideEffectsOnly("DesugaredCalls.getLog()")
+  void tryWithResourcesOnGetterCloseablePermitted(GetterCloseable c) throws Exception {
     try (c) {}
   }
 
