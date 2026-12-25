@@ -1,8 +1,11 @@
 // When the type of a resource inherits several `close()` methods, none of which overrides
 // another, the implicit `close()` call may throw only the checked exceptions that every one of
 // them permits, after the throws clause of a generic `close()` is erased.  The implicit
-// `close()` call terminates execution if any one of them is annotated @TerminatesExecution.
+// `close()` call terminates execution if any one of them is annotated @TerminatesExecution.  A
+// resource whose type is an intersection type is an exception:  as javac does, the implicit
+// `close()` call may throw what the `close()` of any component of the intersection type permits.
 
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.TerminatesExecution;
@@ -108,6 +111,25 @@ public class TryWithResourcesMergedThrows {
   void typeParameterThrowsIOException(ThrowsTypeParameter<IOException> t) {
     @Nullable Object o = null;
     try (ThrowsTypeParameter<IOException> r = t) {
+    } catch (IOException e) {
+      // :: error: [dereference.of.nullable]
+      o.toString();
+    }
+  }
+
+  interface ThrowsFileNotFoundException extends AutoCloseable {
+    @Override
+    void close() throws FileNotFoundException;
+  }
+
+  // The type of `r` is the intersection type `ThrowsIOException & ThrowsFileNotFoundException`.
+  // For such a resource, javac resolves close() on each component and requires handling the
+  // exceptions of each, so close() may throw IOException, though FileNotFoundException is the only
+  // checked exception that both close() declarations permit.
+  void intersectionTypeResource(Object x) {
+    @Nullable Object o = null;
+    try (var r = (ThrowsIOException & ThrowsFileNotFoundException) x) {
+    } catch (FileNotFoundException e) {
     } catch (IOException e) {
       // :: error: [dereference.of.nullable]
       o.toString();
