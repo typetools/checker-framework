@@ -24,6 +24,7 @@ import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
@@ -303,11 +304,17 @@ public class SameLenTransfer extends CFTransfer {
   /**
    * Adds to {@code exprs} each deterministic expression that has the value of the given operand of
    * an equality comparison when the comparison completes (see {@link #nodesWithValueOf}) and that
-   * still denotes the sequence that was compared, and adds to {@code annos} the annotation of each
-   * expression that has that value and of the operand itself, without the names that might change
-   * before the comparison completes (see {@link #annoWhenComparisonCompletes}) and without the
-   * expressions that might name a variable that an operand reassigns (see {@link
+   * still denotes the sequence that was compared, and adds to {@code annos} the annotation of the
+   * operand itself and of each of its sides (see {@link #sidesOf}), without the names that might
+   * change before the comparison completes (see {@link #annoWhenComparisonCompletes}) and without
+   * the expressions that might name a variable that an operand reassigns (see {@link
    * #withoutExpressionsAssignedIn}). See {@link #refineEq}.
+   *
+   * <p>The annotation of a side describes the sequence that was compared even if the side's
+   * expression no longer denotes that sequence. For example, after {@code a = new int[c.length]},
+   * in {@code a.length == (b = pick(a = replacement)).length}, the left {@code a} is not a current
+   * expression, because the right operand reassigns it, but its annotation {@code @SameLen("c")}
+   * still shows that {@code b} has the same length as {@code c} if the comparison is true.
    *
    * <p>The annotation of the operand is used even if a later write changes the value of the
    * operand, so that {@link #nodesWithValueOf} omits it. For example, in {@code this.a.length == (c
@@ -329,8 +336,7 @@ public class SameLenTransfer extends CFTransfer {
       Node otherOperand,
       List<JavaExpression> exprs,
       List<AnnotationMirror> annos) {
-    List<Node> nodes = nodesWithValueOf(operand);
-    for (Node internal : nodes) {
+    for (Node internal : nodesWithValueOf(operand)) {
       JavaExpression expr = JavaExpression.fromNode(internal);
       boolean stale =
           internal.isLValue()
@@ -344,16 +350,49 @@ public class SameLenTransfer extends CFTransfer {
       if (expr.isDeterministic(atypeFactory) && !stale) {
         exprs.add(expr);
       }
-      annos.add(
-          withoutExpressionsAssignedIn(
-              annoWhenComparisonCompletes(internal), ownOperand, otherOperand));
     }
-    if (!nodes.contains(withoutValuePreservingWidening(operand))) {
-      AnnotationMirror anno = annoWhenComparisonCompletes(operand);
+    List<Node> parts = sidesOf(operand);
+    if (operand instanceof AssignmentNode) {
+      // The sides of an assignment do not include the assignment itself.
+      parts.add(operand);
+    }
+    for (Node part : parts) {
+      AnnotationMirror anno = annoWhenComparisonCompletes(part);
       if (anno != null) {
         annos.add(withoutExpressionsAssignedIn(anno, ownOperand, otherOperand));
       }
     }
+  }
+
+  /**
+   * Returns the sides of the given node: the targets of the assignments and the value-preserving
+   * casts (see {@link #isValuePreservingCast}) in the chain of assignments and casts that starts
+   * with it, and the operand of the last one; or just the node itself if it is neither an
+   * assignment nor such a cast. For example, the sides of {@code a = (b = c)} are {@code a}, {@code
+   * b}, and {@code c}, and the sides of {@code (String) (s = t)} are the cast, {@code s}, and
+   * {@code t}. Each side evaluates to the value of {@code node}, though a side's expression might
+   * denote a different value by the time an enclosing comparison completes (see {@link
+   * #nodesWithValueOf}).
+   *
+   * @param node a node, possibly an assignment or a cast
+   * @return the sides of {@code node}
+   */
+  private static List<Node> sidesOf(Node node) {
+    List<Node> result = new ArrayList<>(2);
+    Node current = node;
+    while (true) {
+      if (current instanceof AssignmentNode assignment) {
+        result.add(assignment.getTarget());
+        current = assignment.getExpression();
+      } else if (current instanceof TypeCastNode cast && isValuePreservingCast(cast)) {
+        result.add(cast);
+        current = cast.getOperand();
+      } else {
+        break;
+      }
+    }
+    result.add(current);
+    return result;
   }
 
   /**

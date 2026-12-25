@@ -1,3 +1,4 @@
+import org.checkerframework.checker.signedness.qual.Unsigned;
 import org.checkerframework.common.value.qual.ArrayLenRange;
 import org.checkerframework.common.value.qual.DoubleVal;
 import org.checkerframework.common.value.qual.IntRange;
@@ -371,6 +372,68 @@ public class WidenedComparisonOperand {
       @IntVal(1) float one = x;
       // :: error: (assignment)
       @IntVal(42) float wrong = x;
+    }
+  }
+
+  // An annotation can write a negative value as the unsigned number with the same bits:  as a
+  // `byte`, 200 is another way to write -56.  Refinement must retain the way that the annotation
+  // writes the value.
+
+  void unsignedByteNotEqual(@Unsigned @IntVal(200) byte b) {
+    if (b != 5) {
+      @IntVal(200) byte same = b;
+      // :: error: (assignment)
+      @IntVal(42) byte wrong = b;
+    }
+  }
+
+  void unsignedByteRightOperand(@Unsigned @IntVal(200) byte b) {
+    if (5 != b) {
+      @IntVal(200) byte same = b;
+      // :: error: (assignment)
+      @IntVal(42) byte wrong = b;
+    }
+  }
+
+  void unsignedByteEqualsSignedValue(@Unsigned @IntVal(200) byte b) {
+    if (b == -56) {
+      // The run-time value of `b` is -56, so this branch is reachable.
+      // :: error: (assignment)
+      @IntVal(42) byte wrong = b;
+    }
+  }
+
+  void unsignedByteTwoValues(@Unsigned @IntVal({5, 200}) byte b) {
+    if (b != 5) {
+      @IntVal(200) byte refined = b;
+      // :: error: (assignment)
+      @IntVal(42) byte wrong = b;
+    } else {
+      @IntVal(5) byte refined = b;
+    }
+  }
+
+  void unsignedShortNotEqual(@Unsigned @IntVal(40000) short s) {
+    if (s != 5) {
+      @IntVal(40000) short same = s;
+      // :: error: (assignment)
+      @IntVal(42) short wrong = s;
+    }
+  }
+
+  void unsignedIntNotEqualInt(@Unsigned @IntVal(4000000000L) int i) {
+    if (i != 5) {
+      @IntVal(4000000000L) int same = i;
+      // :: error: (assignment)
+      @IntVal(42) int wrong = i;
+    }
+  }
+
+  void unsignedIntNotEqualLong(@Unsigned @IntVal(4000000000L) int i) {
+    if (i != 5L) {
+      @IntVal(4000000000L) int same = i;
+      // :: error: (assignment)
+      @IntVal(42) int wrong = i;
     }
   }
 }

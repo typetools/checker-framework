@@ -151,6 +151,27 @@ public class ComparisonCallEffects {
     }
   }
 
+  static class Holder {
+    @Nullable Object item;
+  }
+
+  static Holder holder = new Holder();
+
+  // The qualifier of a static field is evaluated before any field in the chain is read.
+  void fieldOfStaticFieldWithImpureQualifier() {
+    if (qualify().holder.item != null) {
+      ComparisonCallEffects.holder.item.toString();
+    }
+  }
+
+  void assignedFieldOfStaticFieldWithImpureQualifier() {
+    Object y;
+    if ((y = qualify().holder.item) != null) {
+      ComparisonCallEffects.holder.item.toString();
+      y.toString();
+    }
+  }
+
   @Pure
   static @Nullable Object staticGet() {
     return staticItem;
@@ -245,6 +266,100 @@ public class ComparisonCallEffects {
   void fieldOfCallResult(CursorSource s) {
     if (s.cursor().value != null) {
       s.cursor().value.toString();
+    }
+  }
+
+  static Cursor sharedCursor = new Cursor();
+
+  // Might increment `ComparisonCallEffects.count`.
+  @Deterministic
+  @SideEffectsOnly("ComparisonCallEffects.count")
+  static Cursor shared() {
+    return sharedCursor;
+  }
+
+  static final class Token {
+    int count;
+  }
+
+  static class OpenToken {
+    int count;
+  }
+
+  static final class LabelHolder {
+    @Nullable String label;
+  }
+
+  @SideEffectsOnly("#1")
+  static Object touch(Token token, Object witness) {
+    token.count++;
+    return witness;
+  }
+
+  @SideEffectsOnly("#1")
+  static Object touchOpen(OpenToken token, Object witness) {
+    token.count++;
+    return witness;
+  }
+
+  // `touch` modifies only `token`, which refers to no other object, so it cannot change `h.label`.
+  void effectOnClosedObject(LabelHolder h, Token token, Object witness) {
+    if (h.label == touch(token, witness)) {
+      h.label.toString();
+    }
+  }
+
+  // An object of a subclass of `OpenToken` might refer to `h`.
+  void effectOnOpenObject(LabelHolder h, OpenToken token, Object witness) {
+    if (h.label == touchOpen(token, witness)) {
+      // :: error: [dereference.of.nullable]
+      h.label.toString();
+    }
+  }
+
+  // As for `fieldOfCallResult`, but the call is to a static method.
+  void fieldOfStaticCallResult() {
+    if (ComparisonCallEffects.shared().value != null) {
+      ComparisonCallEffects.shared().value.toString();
+    }
+  }
+
+  // Likewise when the field access is the right-hand side of an assignment.
+  void assignedFieldOfCallResult(CursorSource s) {
+    Object saved;
+    if ((saved = s.cursor().value) != null) {
+      s.cursor().value.toString();
+      saved.toString();
+    }
+  }
+
+  interface ArraySource {
+    // Increments `ComparisonCallEffects.count`.
+    @Deterministic
+    @SideEffectsOnly("ComparisonCallEffects.count")
+    @Nullable Object[] array();
+  }
+
+  // The writes of a call that is the array of an array access precede the read of the element.
+  void elementOfCallResult(ArraySource s) {
+    if (s.array()[0] != null) {
+      s.array()[0].toString();
+    }
+  }
+
+  void assignedElementOfCallResult(ArraySource s) {
+    Object saved;
+    if ((saved = s.array()[0]) != null) {
+      s.array()[0].toString();
+      saved.toString();
+    }
+  }
+
+  // The right operand changes the index after the left operand reads the element.
+  void elementOfCallResultChangedIndex(ArraySource s, int i) {
+    if (s.array()[i] == nonNull(i = 0)) {
+      // :: error: [dereference.of.nullable]
+      s.array()[i].toString();
     }
   }
 

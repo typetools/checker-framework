@@ -471,11 +471,26 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     return superPair;
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>An integral value that is converted to {@code float} keeps its {@code IntVal} or {@code
+   * IntRange} annotation, even if the conversion rounds it (see {@link #roundToFloat(
+   * AnnotationMirror, TypeMirror)}). {@code ValueTransfer.mightWidenInexactly} accounts for that
+   * when such a {@code float} is compared, but not after the {@code float} is widened to a {@code
+   * double} that is stored, as in {@code double d = (float) i;}: the range of {@code d} might not
+   * contain its value, and {@code d} has type {@code double}, so nothing indicates the earlier
+   * rounding. So this method rounds the annotation of a {@code float} that is widened to {@code
+   * double}.
+   */
   @Override
   public AnnotationMirrorSet getWidenedAnnotations(
       AnnotationMirrorSet annos, TypeKind typeKind, TypeKind widenedTypeKind) {
-    return AnnotationMirrorSet.singleton(
-        convertSpecialIntRangeToStandardIntRange(annos.first(), typeKind));
+    AnnotationMirror anno = convertSpecialIntRangeToStandardIntRange(annos.first(), typeKind);
+    if (typeKind == TypeKind.FLOAT) {
+      anno = roundToFloat(anno, types.getPrimitiveType(TypeKind.FLOAT));
+    }
+    return AnnotationMirrorSet.singleton(anno);
   }
 
   /**

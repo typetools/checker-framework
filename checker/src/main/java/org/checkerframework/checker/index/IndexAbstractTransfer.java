@@ -1,7 +1,11 @@
 package org.checkerframework.checker.index;
 
 import com.sun.source.tree.Tree;
+import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.value.ValueAnnotatedTypeFactory;
@@ -13,6 +17,7 @@ import org.checkerframework.dataflow.cfg.node.GreaterThanNode;
 import org.checkerframework.dataflow.cfg.node.GreaterThanOrEqualNode;
 import org.checkerframework.dataflow.cfg.node.LessThanNode;
 import org.checkerframework.dataflow.cfg.node.LessThanOrEqualNode;
+import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
@@ -22,6 +27,7 @@ import org.checkerframework.framework.flow.CFAnalysis;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFTransfer;
 import org.checkerframework.framework.flow.CFValue;
+import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TypeKindUtils;
 import org.checkerframework.javacutil.TypesUtils;
 
@@ -160,12 +166,13 @@ public abstract class IndexAbstractTransfer extends CFTransfer {
    * Returns true if the value of {@code operand}, an operand of a numerical comparison, might have
    * been rounded to a {@code float} before the comparison converts it to the type of the
    * comparison: that is, if {@code operand} has type {@code float} or {@code Float}, or if it is an
-   * assignment, conversion, or cast and the value that it assigns or converts might have been
-   * rounded to a {@code float}. For example, the value of {@code d = (f = n)} for a {@code double}
-   * {@code d} and a {@code float} {@code f} might have been rounded to a {@code float}, but the
-   * value of {@code d = i} for an {@code int} {@code i} was not. The conversion that the comparison
-   * itself performs, such as that of {@code a.length} in {@code f < a.length}, does not count: it
-   * converts both operands in the same monotonic way.
+   * assignment, conversion, cast, or boxing or unboxing of a {@code double} and the value that it
+   * assigns, converts, boxes, or unboxes might have been rounded to a {@code float}. For example,
+   * the value of {@code d = (f = n)} for a {@code double} {@code d} and a {@code float} {@code f}
+   * might have been rounded to a {@code float}, but the value of {@code d = i} for an {@code int}
+   * {@code i} was not. The conversion that the comparison itself performs, such as that of {@code
+   * a.length} in {@code f < a.length}, does not count: it converts both operands in the same
+   * monotonic way.
    *
    * @param operand an operand of a numerical comparison
    * @return true if the value of {@code operand} might have been rounded to a {@code float} before
@@ -188,10 +195,80 @@ public abstract class IndexAbstractTransfer extends CFTransfer {
         node = narrowing.getOperand();
       } else if (node instanceof TypeCastNode cast) {
         node = cast.getOperand();
+      } else if (node instanceof MethodInvocationNode invocation
+          && isDoubleBoxingOrUnboxing(invocation)) {
+        node = boxedOrUnboxedValue(invocation);
       } else {
         return false;
       }
     }
+  }
+
+  /**
+   * Returns true if the given method invocation is a call to {@code Float.floatValue()} or {@code
+   * Float.valueOf(float)}, which unbox or box a {@code float} without changing it.
+   *
+   * @param invocation a method invocation
+   * @return true if {@code invocation} unboxes or boxes a {@code float}
+   */
+  protected static boolean isFloatBoxingOrUnboxing(MethodInvocationNode invocation) {
+    return isBoxingOrUnboxing(invocation, "java.lang.Float", "floatValue", TypeKind.FLOAT);
+  }
+
+  /**
+   * Returns true if the given method invocation is a call to {@code Double.doubleValue()} or {@code
+   * Double.valueOf(double)}, which unbox or box a {@code double} without changing it.
+   *
+   * @param invocation a method invocation
+   * @return true if {@code invocation} unboxes or boxes a {@code double}
+   */
+  protected static boolean isDoubleBoxingOrUnboxing(MethodInvocationNode invocation) {
+    return isBoxingOrUnboxing(invocation, "java.lang.Double", "doubleValue", TypeKind.DOUBLE);
+  }
+
+  /**
+   * Returns true if the given method invocation is a call to the unboxing method of the given boxed
+   * class, such as {@code Float.floatValue()}, or to its {@code valueOf} method that boxes the
+   * given primitive type, such as {@code Float.valueOf(float)}.
+   *
+   * @param invocation a method invocation
+   * @param boxedClass the fully-qualified name of a boxed class, such as {@code "java.lang.Float"}
+   * @param unboxingMethod the name of the unboxing method of {@code boxedClass}, such as {@code
+   *     "floatValue"}
+   * @param primitive the primitive type that {@code boxedClass} boxes, such as {@code FLOAT}
+   * @return true if {@code invocation} unboxes or boxes a value of type {@code primitive}
+   */
+  private static boolean isBoxingOrUnboxing(
+      MethodInvocationNode invocation,
+      String boxedClass,
+      String unboxingMethod,
+      TypeKind primitive) {
+    ExecutableElement method = invocation.getTarget().getMethod();
+    TypeElement enclosingType = ElementUtils.enclosingTypeElement(method);
+    if (enclosingType == null || !enclosingType.getQualifiedName().contentEquals(boxedClass)) {
+      return false;
+    }
+    List<? extends VariableElement> parameters = method.getParameters();
+    if (method.getSimpleName().contentEquals(unboxingMethod)) {
+      return parameters.isEmpty();
+    } else if (method.getSimpleName().contentEquals("valueOf")) {
+      return parameters.size() == 1 && parameters.get(0).asType().getKind() == primitive;
+    } else {
+      return false;
+    }
+  }
+
+  /**
+   * Returns the value that the given boxing or unboxing call boxes or unboxes: its argument for a
+   * call to {@code valueOf}, or its receiver for a call to an unboxing method.
+   *
+   * @param invocation a call that {@link #isFloatBoxingOrUnboxing} or {@link
+   *     #isDoubleBoxingOrUnboxing} returns true for
+   * @return the value that {@code invocation} boxes or unboxes
+   */
+  protected static Node boxedOrUnboxedValue(MethodInvocationNode invocation) {
+    List<Node> arguments = invocation.getArguments();
+    return arguments.isEmpty() ? invocation.getTarget().getReceiver() : arguments.get(0);
   }
 
   /**

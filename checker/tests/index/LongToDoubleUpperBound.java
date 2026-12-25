@@ -1,4 +1,5 @@
 import org.checkerframework.checker.index.qual.LTLengthOf;
+import org.checkerframework.checker.index.qual.PolyUpperBound;
 
 // Converting a `long` to `double` might round it, but not in a way that invalidates a bound whose
 // offset is an integer:  a `long` that is less than an array length is less than 2^31, so it
@@ -21,5 +22,36 @@ public class LongToDoubleUpperBound {
     double d = n;
     // :: error: (assignment)
     @LTLengthOf(value = "a", offset = "k") double copy = d;
+  }
+
+  static @PolyUpperBound long keep(@PolyUpperBound long x, int[] ignored) {
+    return x;
+  }
+
+  // The type of the call is the type of `n`, which is about the array that `a` referred to before
+  // the second argument reassigns `a`.
+  void polymorphicResultOfReassignedSequence(int[] a, @LTLengthOf("#1") long n) {
+    double d = keep(n, a = new int[0]);
+    // :: error: (assignment)
+    @LTLengthOf("a") double copy = d;
+  }
+
+  // The right-hand side might change `p`, so after the assignment `p.value` might be a field of a
+  // different object, which the assignment did not write.
+  static class Holder {
+    double value;
+  }
+
+  void relocatedTarget(int[] a, @LTLengthOf("#1") long n, Holder p, Holder q) {
+    p.value = ((p = q) == q ? n : n);
+    // :: error: (assignment)
+    @LTLengthOf("a") double copy = p.value;
+  }
+
+  // Boxing does not change the rounded value.
+  void boxedExpressionOffset(int[] a, long k, @LTLengthOf(value = "#1", offset = "#2") long n) {
+    Double boxed = (double) n;
+    // :: error: (assignment)
+    @LTLengthOf(value = "a", offset = "k") Double copy = boxed;
   }
 }

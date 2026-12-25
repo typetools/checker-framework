@@ -56,8 +56,21 @@ public class LowerBoundComparisonChangesOperand {
     }
   }
 
-  // Rounding to `float` is monotonic and does not change 0 or -1, so the comparison implies the
-  // integral bound for `i`, though not for `f`.
+  // Converting to `double` does not change the value of an `int`, so the comparison implies the
+  // integral bound for `i`, though not for `d`.
+  void gtDoubleAssignment(int i, int j) {
+    double d;
+    if ((d = i) > 0) {
+      @Positive int p = i;
+    }
+    if ((d = j) > -1) {
+      @NonNegative int n = j;
+    }
+  }
+
+  // Converting to `float` might round the value, so `i` might not have the value of `f = i`.  But
+  // rounding is monotonic and does not change 0 or -1, so the comparison implies the integral bound
+  // for `i`, though not for `f`.
   void gtFloatAssignment(int i, int j) {
     float f;
     if ((f = i) > 0) {

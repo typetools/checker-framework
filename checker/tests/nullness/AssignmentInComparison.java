@@ -252,6 +252,20 @@ public class AssignmentInComparison {
     this.elements[ZERO].toString();
   }
 
+  static AssignmentInComparison holder = new AssignmentInComparison();
+
+  AssignmentInComparison replaceHolder() {
+    holder = new AssignmentInComparison();
+    return this;
+  }
+
+  // Java calls `replaceHolder()` before it reads the static field `holder`, so the assignment
+  // stores into the `next` field of the new holder.
+  void targetQualifierOfStaticFieldReplacesHolder() {
+    replaceHolder().holder.next = new AssignmentInComparison();
+    holder.next.toString();
+  }
+
   static class Cell {
     @Nullable Cell next;
 
@@ -303,6 +317,27 @@ public class AssignmentInComparison {
   static void ownWriteKeepsPlainTarget(AssignmentInComparison p, AssignmentInComparison v) {
     p.next = v;
     p.next.toString();
+  }
+
+  // If `matrix[0]` is `matrix`, then the assignment stores `row` into `matrix[0]`, after which
+  // `matrix[0][0]` denotes `row[0]`.
+  static void ownWriteRelocatesArrayElement(@Nullable Object[][] matrix, @Nullable Object[] row) {
+    matrix[0][0] = row;
+    // :: error: [dereference.of.nullable]
+    matrix[0][0].toString();
+  }
+
+  // As above, but the type of `value` does not reveal whether it is an array.
+  static void ownWriteOfObjectRelocatesArrayElement(@Nullable Object[][] matrix, Object value) {
+    matrix[0][0] = value;
+    // :: error: [dereference.of.nullable]
+    matrix[0][0].toString();
+  }
+
+  // An `Object[][]` cannot hold a `String`, so the assignment does not change `matrix[0]`.
+  static void ownWriteOfStringKeepsArrayElement(@Nullable Object[][] matrix, String value) {
+    matrix[0][0] = value;
+    matrix[0][0].toString();
   }
 
   // A method call cannot reassign a local receiver.
