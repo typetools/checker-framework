@@ -1635,10 +1635,10 @@ public abstract class CFAbstractTransfer<
    * <p>An assignment target within an operand, such as {@code a} in {@code (a = b) == c}, has as
    * its new value the value that was compared. For it, this method returns true only if an operand
    * might reassign a variable that determines which variable or element it denotes, such as {@code
-   * k} in {@code (rows[k] = f(k = 1)) == saved}, or if the other operand might reassign it. It
-   * does so even if the checker has no dependent annotations: in the example, the comparison
-   * describes the element {@code rows[0]}, but the expression {@code rows[k]} denotes {@code
-   * rows[1]} afterward.
+   * k} in {@code (rows[k] = f(k = 1)) == saved}, or if the other operand might reassign it. It does
+   * so even if the checker has no dependent annotations: in the example, the comparison describes
+   * the element {@code rows[0]}, but the expression {@code rows[k]} denotes {@code rows[1]}
+   * afterward.
    *
    * @param part a part of {@code firstNode} or {@code secondNode} (see {@link #splitAssignments})
    * @param partExpr the Java expression for {@code part}
@@ -2347,8 +2347,8 @@ public abstract class CFAbstractTransfer<
    * object creation. The analysis does not model the side effects of a constructor (see {@link
    * #visitObjectCreation}), so a constructor that is not side-effect-free might change the value
    * that any enclosing switch tests, such as by calling {@code clear()} on an argument that aliases
-   * it. Therefore, this method unrefines the stable parts and the switch temporary variable of every
-   * switch whose case label or guard contains {@code n}.
+   * it. Therefore, this method unrefines the stable parts and the switch temporary variable of
+   * every switch whose case label or guard contains {@code n}.
    *
    * @param n an object creation
    * @param store the store after {@code n}, which this method side-effects

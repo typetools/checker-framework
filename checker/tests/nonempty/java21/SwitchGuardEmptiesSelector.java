@@ -776,9 +776,9 @@ public class SwitchGuardEmptiesSelector {
     switch (fresh()) {
       case List<String> outer
           when (switch (outer) {
-                case List<String> inner when clearOnly(inner) -> true;
-                case List<String> ignored -> false;
-              }) -> {}
+            case List<String> inner when clearOnly(inner) -> true;
+            case List<String> ignored -> false;
+          }) -> {}
       // :: error: (argument)
       case List<String> last -> requireNonEmpty(last);
     }
