@@ -1119,15 +1119,15 @@ public final class TypesUtils {
    * type too, because a wildcard does not reliably record that type parameter (see {@link
    * #wildcardToTypeParam(WildcardType)}). A wildcard that has no extends bound can alias any type.
    *
-   * <p>This method compares a union type by the erased bounds of its alternatives' least upper
-   * bound, not alternative by alternative, because an expression of a union type can evaluate to an
-   * object of no alternative. For example, if {@code E1}, {@code E2}, and {@code E3} are subclasses
-   * of {@code Base}, and javac infers the type of {@code a} as {@code (E1 | E2)[]} from a
-   * multi-catch exception parameter, then the run-time class of {@code a} can be {@code Base[]},
-   * and storing an {@code E3} into it through an expression of type {@code Base[]} makes {@code
-   * a[0]}, whose type is {@code E1 | E2}, evaluate to an {@code E3}. So this method returns true
-   * for {@code E1 | E2} and {@code E3}, but false for {@code IOException | SQLException} and {@code
-   * String}.
+   * <p>This method compares a union type by its erasure, which is the erasure of its alternatives'
+   * least upper bound, not alternative by alternative, because an expression of a union type can
+   * evaluate to an object that has the type of no alternative. For example, if {@code E1}, {@code
+   * E2}, and {@code E3} are subclasses of {@code Base}, and javac infers the type of {@code a} as
+   * {@code (E1 | E2)[]} from a multi-catch exception parameter, then the run-time class of {@code
+   * a} can be {@code Base[]}, and storing an {@code E3} into it through an expression of type
+   * {@code Base[]} makes {@code a[0]}, whose type is {@code E1 | E2}, evaluate to an {@code E3}. So
+   * this method returns true for {@code E1 | E2} and {@code E3}, but false for {@code IOException |
+   * SQLException} and {@code String}.
    *
    * @param a the type of an expression
    * @param b the type of another expression
@@ -1200,8 +1200,7 @@ public final class TypesUtils {
    * {@link #canAlias}, it returns true for {@code Integer[]} and {@code Runnable[]}, and it returns
    * false for {@code T[]} and {@code Thread[]}, if {@code T extends Number & Runnable}, because no
    * class is a subclass of both {@code Number} and {@code Thread}. Also like {@link #canAlias}, it
-   * compares a union type by the erased bounds of its alternatives' least upper bound, not
-   * alternative by alternative.
+   * compares a union type by its erasure, not alternative by alternative.
    *
    * @param a the type of an expression
    * @param b the type of another expression
@@ -1305,12 +1304,11 @@ public final class TypesUtils {
   }
 
   /**
-   * Returns the erased bounds of the given type. The erased bound of a type variable is its
-   * erasure; of an intersection type, those of each of its bounds; of a union type, those of the
-   * least upper bound of its alternatives; of an array type, the result of {@link
-   * #arrayClassBound}; and of any other type, its erasure. For example, the erased bounds of {@code
-   * Number & Comparable<T>} are {@code Number} and {@code Comparable}, and those of {@code
-   * (IOException | SQLException)[]} are {@code Exception[]}.
+   * Returns the erased bounds of the given type. The erased bounds of an intersection type are
+   * those of each of its bounds; of an array type, the result of {@link #arrayClassBound}; and of
+   * any other type, including a type variable or a union type, its erasure. For example, the erased
+   * bounds of {@code Number & Comparable<T>} are {@code Number} and {@code Comparable}, and those
+   * of {@code (IOException | SQLException)[]} are {@code Exception[]}.
    *
    * <p>{@link #canAlias} and {@link #classBoundsAreRelated} use the erased bounds to judge whether
    * two expressions might evaluate to the same object.
@@ -1342,14 +1340,14 @@ public final class TypesUtils {
         return result;
       }
       case UNION -> {
-        // A value of a union type need not have the erased bounds of any alternative:  an element
-        // of an array whose component type javac inferred from a multi-catch exception parameter
-        // can be an object of a sibling class of the alternatives (see `canAlias()`).  Use the
-        // erased bounds of the alternatives' least upper bound, which every value of the union
-        // type has.
-        if (type instanceof Type.UnionClassType unionType) {
-          return erasedBounds(unionType.getLub(), javacTypes);
-        }
+        // A value of a union type need not have the type of any alternative, nor every bound of
+        // the alternatives' least upper bound, but it has the erasure of the union type.  For
+        // example, javac might infer `(E1 | E2)[]` as the type of a generic array creation, which
+        // creates an array whose run-time class is the erasure of that type.  An object that has
+        // that erasure but not the type of any alternative, such as an object of a sibling class of
+        // the alternatives, can be stored into the array through an expression whose type is the
+        // erasure (see `canAlias()`).  The erasure of a union type is the erasure of the
+        // alternatives' least upper bound, which is its class bound if it has one.
         return List.of(javacTypes.erasure(type));
       }
       case ARRAY -> {

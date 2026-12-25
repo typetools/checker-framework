@@ -403,7 +403,8 @@ contrast, an operand whose type is an intersection type, such as the type of
 a cast expression \code{(Number \& Runnable) o}, is checked only if the
 erasure of every bound can be cast to the given class.  An operand whose
 type is a union type, such as the type of a multi-catch exception parameter,
-is tested by the least upper bound of its alternatives.)  The test is conservative:  it
+is tested by its erasure, which is the erasure of the least upper bound of
+its alternatives.)  The test is conservative:  it
 ignores type arguments, so it checks an operand of type
 \code{Comparable<Integer>} even though no \code{String} is a
 \code{Comparable<Integer>}.

@@ -82,8 +82,7 @@ already computed.
 `canAlias(a, b)` returns true unless the types of `a` and `b` show that no
 object has both of them.  Roughly, it returns true if a cast between the
 erasures of the types is legal, but it also checks every bound of an
-intersection type, it checks a union type by the least upper bound of its
-alternatives, and it treats arrays specially; see the Javadoc of
+intersection type, and it treats arrays specially; see the Javadoc of
 `TypesUtils.canAlias()`.  For example, it returns false for
 `Number & Runnable` and `Integer`, because `Integer` is final and does not
 implement `Runnable`, but if
@@ -99,8 +98,12 @@ interfaces.
 New method `Store.canAliasConservatively()` returns a conservative aliasing
 judgment, even when `Store.canAlias()` does not.  Its default implementation
 calls `Store.canAlias()`, so a store whose `canAlias()` is not conservative
-must override it.  `CFAbstractStore` overrides it to call the new method
-`TypesUtils.classBoundsAreRelated()`.
+must override it.  `CFAbstractStore` overrides it to return true if either
+`CFAbstractAnalysis.canAlias()` or the new method
+`TypesUtils.classBoundsAreRelated()` does.  It determines which refinements an
+assignment to a field or array element discards.  Therefore, a checker that
+overrides `CFAbstractAnalysis.canAlias()` to return false in more cases must
+also override `CFAbstractStore.canAliasConservatively()`.
 
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or

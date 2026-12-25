@@ -1,10 +1,11 @@
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 // A multi-catch exception parameter can be the same object as an expression whose type is related
-// to one of the alternatives.  The checker judges aliasing of a union type by the alternatives'
-// least upper bound, because an expression of a union type, such as an element of an array whose
-// component type javac inferred from a multi-catch exception parameter, can evaluate to an object
-// of a sibling class of the alternatives (see UnionTypeArrayElementAliasing.java).
+// to one of the alternatives.  The checker judges aliasing of a union type by its erasure, which is
+// the erasure of the alternatives' least upper bound, because an expression of a union type, such
+// as an element of an array whose component type javac inferred from a multi-catch exception
+// parameter, can evaluate to an object of a sibling class of the alternatives (see
+// UnionTypeArrayElementAliasing.java).
 public class FieldAliasingUnionReceiver {
 
   static class Base extends Exception {
