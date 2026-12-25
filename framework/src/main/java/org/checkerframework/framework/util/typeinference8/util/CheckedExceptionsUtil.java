@@ -10,7 +10,6 @@ import com.sun.source.tree.TryTree;
 import com.sun.source.util.TreeScanner;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Iterator;
 import java.util.List;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
@@ -33,9 +32,10 @@ public final class CheckedExceptionsUtil {
    * lambda body can throw; for a method reference, they are the checked exceptions in the throws
    * clause of the compile-time declaration.
    *
-   * <p>For an exception thrown by a method invocation, {@code javaType} is the exception type as
-   * declared by the invoked method, whereas {@code annotatedType} is the exception type of the
-   * invocation, in which the method's type variables have been substituted.
+   * <p>For an exception thrown by a method or constructor invocation, both types are the exception
+   * type of the invocation, in which type arguments have been substituted for type variables. For
+   * example, if a method is declared as {@code <X extends Exception> void m(Class<X> c) throws X},
+   * then the exception type of {@code m(IOException.class)} is {@code IOException}, not {@code X}.
    *
    * @param javaType the exception type
    * @param annotatedType the exception type, with annotations
@@ -188,7 +188,7 @@ public final class CheckedExceptionsUtil {
         result = new ArrayList<>();
       }
       AnnotatedExecutableType method = context.typeFactory.methodFromUse(node).executableType();
-      addCheckedExceptions(TreeUtils.elementFromUse(node).getThrownTypes(), method, result);
+      addCheckedExceptions(method, result);
       return result;
     }
 
@@ -200,27 +200,23 @@ public final class CheckedExceptionsUtil {
       }
       AnnotatedExecutableType constructor =
           context.typeFactory.constructorFromUse(node).executableType();
-      addCheckedExceptions(TreeUtils.elementFromUse(node).getThrownTypes(), constructor, result);
+      addCheckedExceptions(constructor, result);
       return result;
     }
 
     /**
-     * Adds to {@code result} each of {@code declaredThrownTypes} that is a checked exception,
-     * paired with the corresponding thrown type of {@code invokedType}.
+     * Adds to {@code result} each thrown type of {@code invokedType} that is a checked exception.
      *
-     * @param declaredThrownTypes the thrown types as declared by the invoked method or constructor
-     * @param invokedType the type of the invoked method or constructor
+     * @param invokedType the type of an invoked method or constructor, in which type arguments have
+     *     been substituted for type variables
      * @param result the list to add to; side-effected by this method
      */
     private void addCheckedExceptions(
-        List<? extends TypeMirror> declaredThrownTypes,
-        AnnotatedExecutableType invokedType,
-        List<ThrownCheckedException> result) {
-      Iterator<AnnotatedTypeMirror> annotatedThrownTypes = invokedType.getThrownTypes().iterator();
-      for (TypeMirror declaredThrownType : declaredThrownTypes) {
-        AnnotatedTypeMirror annotatedThrownType = annotatedThrownTypes.next();
-        if (isCheckedException(declaredThrownType, context)) {
-          result.add(new ThrownCheckedException(declaredThrownType, annotatedThrownType));
+        AnnotatedExecutableType invokedType, List<ThrownCheckedException> result) {
+      for (AnnotatedTypeMirror thrownType : invokedType.getThrownTypes()) {
+        TypeMirror thrownJavaType = thrownType.getUnderlyingType();
+        if (isCheckedException(thrownJavaType, context)) {
+          result.add(new ThrownCheckedException(thrownJavaType, thrownType));
         }
       }
     }
