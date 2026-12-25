@@ -1,6 +1,8 @@
 import org.checkerframework.checker.index.qual.IndexFor;
 import org.checkerframework.checker.index.qual.LTLengthOf;
+import org.checkerframework.checker.index.qual.LessThan;
 import org.checkerframework.checker.index.qual.NonNegative;
+import org.checkerframework.common.value.qual.DoubleVal;
 
 // A cast to char preserves an upper bound only if the operand is non-negative.  For example, -1 is
 // less than the length of every array, but (char) -1 is 65535.
@@ -58,5 +60,25 @@ public class CharCastUpperBound {
 
   int fromChar(@LTLengthOf("#2") char c, int[] a) {
     return a[(char) c];
+  }
+
+  void nonNegativeDouble(int limit, @DoubleVal({1.5, 100.5}) double d) {
+    if (d < limit) {
+      @LessThan("limit") char c = (char) d;
+    }
+  }
+
+  void possiblyNegativeDouble(int limit, @DoubleVal({-1.0, 1.5}) double d) {
+    if (d < limit) {
+      // :: error: [assignment]
+      @LessThan("limit") char c = (char) d;
+    }
+  }
+
+  void unknownDouble(int limit, double d) {
+    if (d < limit) {
+      // :: error: [assignment]
+      @LessThan("limit") char c = (char) d;
+    }
   }
 }
