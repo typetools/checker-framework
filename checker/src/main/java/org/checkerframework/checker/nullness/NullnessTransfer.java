@@ -589,7 +589,8 @@ public class NullnessTransfer
         isKeyFor = assumeKeyFor;
       }
       if (isKeyFor) {
-        AnnotatedTypeMirror receiverType = nullnessTypeFactory.getReceiverType(tree);
+        @SuppressWarnings("nullness:assignment") // Map.get has a receiver
+        @NonNull AnnotatedTypeMirror receiverType = nullnessTypeFactory.getReceiverType(tree);
         if (!isValueTypeNullable(receiverType)) {
           makeNonNull(result, n);
           refineToNonNull(result);
