@@ -33,4 +33,60 @@ public class LambdaResourceCloseThrows {
                 })
             .get();
   }
+
+  static class OtherException extends Exception {}
+
+  static class Resource<E extends Exception> implements AutoCloseable {
+    @Override
+    public void close() throws E {}
+  }
+
+  // The resource is an expression rather than a variable declaration.
+  static void closeOfVariableThrows(Closeable c) {
+    IOException e =
+        wrap(
+                () -> {
+                  try (c) {
+                    return "";
+                  }
+                })
+            .get();
+  }
+
+  // The type of the resource determines which exception `close()` throws.
+  static void closeThrowsTypeArgument(Resource<IOException> r) {
+    IOException e =
+        wrap(
+                () -> {
+                  try (r) {
+                    return "";
+                  }
+                })
+            .get();
+  }
+
+  static <R extends Resource<IOException>> void closeOfTypeVariableThrows(R r) {
+    IOException e =
+        wrap(
+                () -> {
+                  try (r) {
+                    return "";
+                  }
+                })
+            .get();
+  }
+
+  // The `catch` clause catches the exception that `close()` throws.
+  static void closeExceptionIsCaught(Resource<IOException> r) {
+    OtherException e =
+        wrap(
+                () -> {
+                  try (r) {
+                    throw new OtherException();
+                  } catch (IOException ex) {
+                    return "";
+                  }
+                })
+            .get();
+  }
 }

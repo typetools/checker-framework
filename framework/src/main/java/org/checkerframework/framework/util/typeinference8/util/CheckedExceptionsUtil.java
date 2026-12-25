@@ -6,12 +6,14 @@ import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ThrowTree;
+import com.sun.source.tree.Tree;
 import com.sun.source.tree.TryTree;
 import com.sun.source.util.TreeScanner;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.UnionType;
@@ -19,6 +21,9 @@ import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.util.AnnotatedTypes;
+import org.checkerframework.javacutil.BugInCF;
+import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
 
 /** Util for checked exception constraints. */
@@ -33,9 +38,9 @@ public final class CheckedExceptionsUtil {
    * lambda body can throw; for a method reference, they are the checked exceptions in the throws
    * clause of the compile-time declaration.
    *
-   * <p>For an exception thrown by a method invocation, {@code javaType} is the exception type as
-   * declared by the invoked method, whereas {@code annotatedType} is the exception type of the
-   * invocation, in which the method's type variables have been substituted.
+   * <p>For an exception thrown by an explicit method invocation, {@code javaType} is the exception
+   * type as declared by the invoked method, whereas {@code annotatedType} is the exception type of
+   * the invocation, in which the method's type variables have been substituted.
    *
    * @param javaType the exception type
    * @param annotatedType the exception type, with annotations
@@ -127,9 +132,12 @@ public final class CheckedExceptionsUtil {
       if (results == null) {
         results = new ArrayList<>();
       }
-      // The catch clauses catch exceptions thrown by the resource expressions, so collect those
-      // before removing the caught exceptions.
+      // The catch clauses catch exceptions thrown by the resource expressions and by the implicit
+      // calls to `close()`, so collect those before removing the caught exceptions.
       results.addAll(nullToEmptyList(scan(node.getResources(), aVoid)));
+      for (Tree resource : node.getResources()) {
+        addCheckedExceptionsOfClose(resource, results);
+      }
 
       if (!results.isEmpty()) {
         for (CatchTree catchTree : node.getCatches()) {
@@ -142,6 +150,35 @@ public final class CheckedExceptionsUtil {
       results.addAll(nullToEmptyList(scan(node.getFinallyBlock(), aVoid)));
 
       return results;
+    }
+
+    /**
+     * Adds to {@code result} each checked exception that the implicit call to {@code close()} on
+     * {@code resource} can throw.
+     *
+     * @param resource a resource of a try-with-resources statement: a variable declaration or an
+     *     expression
+     * @param result the list to add to; side-effected by this method
+     */
+    private void addCheckedExceptionsOfClose(Tree resource, List<ThrownCheckedException> result) {
+      TypeMirror resourceType = TreeUtils.typeOf(resource);
+      ExecutableElement closeMethod =
+          ElementUtils.resolveNoArgumentCall(resourceType, "close", context.env);
+      if (closeMethod == null) {
+        throw new BugInCF("no close method for %s of type %s", resource, resourceType);
+      }
+      AnnotatedExecutableType closeType =
+          AnnotatedTypes.asMemberOf(
+              context.modelTypes,
+              context.typeFactory,
+              context.typeFactory.getAnnotatedType(resource),
+              closeMethod);
+      for (AnnotatedTypeMirror thrownType : closeType.getThrownTypes()) {
+        TypeMirror thrownJavaType = thrownType.getUnderlyingType();
+        if (isCheckedException(thrownJavaType, context)) {
+          result.add(new ThrownCheckedException(thrownJavaType, thrownType));
+        }
+      }
     }
 
     /**
