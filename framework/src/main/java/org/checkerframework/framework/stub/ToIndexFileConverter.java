@@ -50,7 +50,6 @@ import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Target;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -2965,8 +2964,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param supertype a supertype in an {@code extends} or {@code implements} clause
    * @return a {@link TypeDeclaration} if the stub file declares the supertype, a {@link Class} if
    *     it is on the classpath, {@link UndeterminedMemberType#INSTANCE} if the type that the name
-   *     denotes cannot be determined because a class that its resolution reaches cannot be read or
-   *     loaded, or null if it is not found
+   *     denotes cannot be determined because a class that its resolution reaches cannot be read, or
+   *     null if it is not found
    */
   private @Nullable Object resolveSupertype(ClassOrInterfaceType supertype) {
     @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameWithScope
@@ -2988,14 +2987,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return UndeterminedMemberType.INSTANCE;
     }
     if (binaryName == null) {
-      // A class that is on the classpath but cannot be loaded, such as because a class that it
-      // depends on is missing, is not absent:  it might declare or inherit the member type that a
-      // search seeks.  Name resolution treats such a class as absent, so check whether the name
-      // might denote one.
-      return declaration == null
-              && mightNameUnloadableClass(typeName, supertype.findCompilationUnit().orElse(null))
-          ? UndeterminedMemberType.INSTANCE
-          : null;
+      return null;
     }
     TypeDeclaration<?> stubDecl = stubDeclarationOfBinaryName(supertype, binaryName);
     // A stub declaration of the class that the name denotes takes precedence over the class.  A
@@ -3017,78 +3009,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       return stubDecl;
     }
-    Class<?> result = loadClass(binaryName);
-    if (result == null && isUnloadable(binaryName)) {
-      return UndeterminedMemberType.INSTANCE;
-    }
-    return result;
-  }
-
-  /**
-   * Returns true if {@code name}, written in {@code cu}, might denote a class that is on the
-   * classpath but that {@link #loadClass} does not load, such as because a class that it depends on
-   * is missing. This method checks every interpretation of {@code name}: as a fully qualified name,
-   * as a name in the package of {@code cu}, and as a name that an import of {@code cu} makes
-   * available. It may return true for an interpretation that Java would not choose, which makes the
-   * caller treat a type as undetermined rather than as absent.
-   *
-   * @param name a type name as written in Java source, not necessarily fully qualified
-   * @param cu the stub file's compilation unit in which {@code name} is written, or null for a
-   *     detached node
-   * @return true if {@code name} might denote a class on the classpath that cannot be loaded
-   */
-  @SuppressWarnings("signature") // string concatenation of fully qualified names
-  private boolean mightNameUnloadableClass(
-      @FullyQualifiedName String name, @Nullable CompilationUnit cu) {
-    ImportContext context = importContext(cu);
-    List<String> candidates = new ArrayList<>();
-    candidates.add(name);
-    for (String declName : context.singleTypeImports()) {
-      String qualifiedName = mergeImport(declName, name);
-      if (qualifiedName != null) {
-        candidates.add(qualifiedName);
-      }
-    }
-    if (context.pkgName() != null) {
-      candidates.add(context.pkgName() + "." + name);
-    }
-    for (String prefix : context.onDemandImports()) {
-      candidates.add(prefix + "." + name);
-    }
-    candidates.add("java.lang." + name);
-    for (String candidate : candidates) {
-      // As in `loadClassBinaryName`, each `.` might separate a member type from its enclosing type.
-      StringBuilder binaryName = new StringBuilder(candidate);
-      int dot = binaryName.length();
-      while (dot >= 0) {
-        if (isUnloadable(binaryName.toString())) {
-          return true;
-        }
-        dot = binaryName.lastIndexOf(".", dot - 1);
-        if (dot >= 0) {
-          binaryName.setCharAt(dot, '$');
-        }
-      }
-    }
-    return false;
-  }
-
-  /**
-   * Returns true if the classpath has a class file for the given binary name, but {@link
-   * #loadClass} does not load it, such as because a class that it depends on is missing.
-   *
-   * @param binaryName a binary name
-   * @return true if the class named {@code binaryName} is on the classpath but cannot be loaded
-   */
-  @SuppressWarnings("signature") // a binary name is a class name for Class.forName
-  private static boolean isUnloadable(@BinaryName String binaryName) {
-    String resourceName = binaryName.replace('.', '/') + ".class";
-    ClassLoader loader = ToIndexFileConverter.class.getClassLoader();
-    URL classFile =
-        loader == null
-            ? ClassLoader.getSystemResource(resourceName)
-            : loader.getResource(resourceName);
-    return classFile != null && loadClass(binaryName) == null;
+    return loadClass(binaryName);
   }
 
   /**
