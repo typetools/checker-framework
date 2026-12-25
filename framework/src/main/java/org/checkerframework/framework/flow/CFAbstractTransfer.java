@@ -1964,8 +1964,9 @@ public abstract class CFAbstractTransfer<
   public TransferResult<V, S> visitLambdaResultExpression(
       LambdaResultExpressionNode n, TransferInput<V, S> in) {
     // The result is evaluated just before this node, so the input already describes it.  The
-    // result's value was already passed to finishValue() when the result was visited, so do not
-    // pass it to finishValue() again.
+    // result's value was already passed to finishValue() when the result was visited (or, for a
+    // result that is converted to the lambda's return type, when the conversion was visited), so
+    // do not pass it to finishValue() again.
     V value = in.getValueOfSubNode(n.getResult());
     if (in.containsTwoStores()) {
       return new ConditionalTransferResult<>(value, in.getThenStore(), in.getElseStore());
@@ -3094,8 +3095,27 @@ public abstract class CFAbstractTransfer<
     // Combine annotations from the operand with the wide type
     V operandValue = p.getValueOfSubNode(n.getOperand());
     V widenedValue = getWidenedValue(n.getType(), operandValue);
-    result.setResultValue(widenedValue);
+    result.setResultValue(finishValueWithStoresOf(widenedValue, result));
     return result;
+  }
+
+  /**
+   * Returns {@code value}, as modified by {@link #finishValue(CFAbstractValue,CFAbstractStore)} or
+   * {@link #finishValue(CFAbstractValue,CFAbstractStore,CFAbstractStore)}, given the store or
+   * stores of {@code result}. Use this method when {@code value} will replace the value in {@code
+   * result}, because a later node, such as a lambda result, might use the replacement without
+   * calling {@code finishValue} on it.
+   *
+   * @param value a value to possibly modify
+   * @param result the transfer result whose store or stores to pass to {@code finishValue}
+   * @return the possibly-modified value
+   */
+  private @Nullable V finishValueWithStoresOf(@Nullable V value, TransferResult<V, S> result) {
+    if (result.containsTwoStores()) {
+      return finishValue(value, result.getThenStore(), result.getElseStore());
+    } else {
+      return finishValue(value, result.getRegularStore());
+    }
   }
 
   /**
@@ -3345,7 +3365,7 @@ public abstract class CFAbstractTransfer<
     // Combine annotations from the operand with the narrow type
     V operandValue = p.getValueOfSubNode(n.getOperand());
     V narrowedValue = getNarrowedValue(n.getType(), operandValue);
-    result.setResultValue(narrowedValue);
+    result.setResultValue(finishValueWithStoresOf(narrowedValue, result));
     return result;
   }
 

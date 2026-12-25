@@ -75,7 +75,9 @@ else-store.
 
 `CFAbstractTransfer.visitLambdaResultExpression()` no longer calls the transfer
 function of the lambda's result node; it uses the value that the result node
-already computed.
+already computed.  `CFAbstractTransfer.visitWideningConversion()` and
+`CFAbstractTransfer.visitNarrowingConversion()` now pass their result value to
+`finishValue()`.
 
 New method `BaseTypeVisitor.canReturn()` returns false if a return statement
 certainly does not return a given boolean value, even if the value is boxed.
