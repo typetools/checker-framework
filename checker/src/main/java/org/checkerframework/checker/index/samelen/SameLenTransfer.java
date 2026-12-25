@@ -403,6 +403,7 @@ public class SameLenTransfer extends CFTransfer {
   AnnotationMirror getAnno(Node n) {
     AnnotationMirror anno;
     if (n.isLValue()) {
+      assert n.getTree() != null : "@AssumeAssertion(nullness): an lvalue has a tree";
       anno = atypeFactory.getAnnotatedType(n.getTree()).getPrimaryAnnotationInHierarchy(UNKNOWN);
     } else {
       CFValue cfValue = analysis.getValue(n);
