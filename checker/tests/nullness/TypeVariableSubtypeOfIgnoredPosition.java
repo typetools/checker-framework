@@ -404,6 +404,40 @@ public class TypeVariableSubtypeOfIgnoredPosition {
     takeIHolder2Super(nullableU, h);
   }
 
+  static <B extends @Nullable Object> void takePairIHolder2Extends(
+      Box<B> b, IHolder2<? extends Pair<B, @Nullable String>, @NonNull String> h) {}
+
+  static <B extends @Nullable Object> void takePairIHolder2Super(
+      Box<B> b, IHolder2<? super Pair<B, @Nullable String>, @NonNull String> h) {}
+
+  // The inference variable B is nested within the bound of a wildcard.  The first argument makes B
+  // @Nullable U, and only the second component, NullablePairIHolder2<U>, is consistent with that.
+  static <
+          U extends @Nullable Object,
+          H extends NonNullUNullableStringPairIHolder2<U> & NullablePairIHolder2<U>>
+      void testIntersectionNestedInWildcard(Box<@Nullable U> nullableU, H h) {
+    takePairIHolder2Extends(nullableU, h);
+    takePairIHolder2Super(nullableU, h);
+  }
+
+  interface SubPair<P1 extends @Nullable Object, P2 extends @Nullable Object>
+      extends Pair<P1, P2> {}
+
+  interface NonNullUSubPairIHolder2<U extends @Nullable Object>
+      extends IHolder2<SubPair<@NonNull U, @Nullable String>, @NonNull String> {}
+
+  interface NullableUSubPairIHolder2<U extends @Nullable Object>
+      extends IHolder2<SubPair<@Nullable U, @Nullable String>, @NonNull String> {}
+
+  // As above, but the type argument of each component is a subtype of the wildcard's bound that is
+  // of a different class.
+  static <
+          U extends @Nullable Object,
+          H extends NonNullUSubPairIHolder2<U> & NullableUSubPairIHolder2<U>>
+      void testIntersectionSubclassNestedInWildcard(Box<@Nullable U> nullableU, H h) {
+    takePairIHolder2Extends(nullableU, h);
+  }
+
   interface NullablePairIHolder2Copy<U extends @Nullable Object>
       extends IHolder2<Pair<@Nullable U, @Nullable String>, @NonNull String> {}
 
