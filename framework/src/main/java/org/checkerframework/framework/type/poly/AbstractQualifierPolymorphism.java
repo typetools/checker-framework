@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -285,7 +286,7 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
     }
     List<AnnotatedTypeMirror> parameters = memberReference.getParameterTypes();
     List<AnnotatedTypeMirror> args = functionalInterface.getParameterTypes();
-    AnnotatedTypeMirror receiver = memberReference.getReceiverType();
+    AnnotatedDeclaredType receiver = memberReference.getReceiverType();
     MemberReferenceKind kind = MemberReferenceKind.getMemberReferenceKind(tree);
     // The numbers of parameters do not tell whether a reference is unbound, because a reference
     // that javac applies in variable-arity mode can pass any number of arguments to the varargs
@@ -299,7 +300,7 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
       parameters = prepend(receiver, parameters);
     } else if (receiver != null) {
       // The receiver is not a parameter of the functional interface method.
-      AnnotatedTypeMirror receiverArg = memberReferenceReceiverArgument(tree, kind);
+      AnnotatedTypeMirror receiverArg = memberReferenceReceiverArgument(tree, kind, receiver);
       if (receiverArg != null) {
         parameters = prepend(receiver, parameters);
         args = prepend(receiverArg, args);
@@ -343,22 +344,26 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
 
   /**
    * Returns the type of the receiver that {@code tree} passes to the method or constructor that it
-   * refers to: the expression before "::" of a bound reference, or the {@code this} that a {@code
-   * super::} reference passes. Returns null for any other kind of reference. The receiver of an
-   * unbound reference is the first argument of the functional interface method. Like {@link
-   * #resolve(NewClassTree, AnnotatedExecutableType)}, this class does not resolve the polymorphic
-   * qualifiers of the enclosing instance of an inner class constructor.
+   * refers to: the expression before "::" of a bound reference, the {@code this} that a {@code
+   * super::} reference passes, or the enclosing instance that a reference to an inner class
+   * constructor passes. Returns null for any other kind of reference. The receiver of an unbound
+   * reference is the first argument of the functional interface method.
    *
    * @param tree a member reference
    * @param kind the kind of {@code tree}
+   * @param receiver the declared receiver type of the method or constructor that {@code tree}
+   *     refers to
    * @return the type of the receiver that {@code tree} passes, or null if {@code tree} is not a
-   *     bound or {@code super::} reference
+   *     bound reference, a {@code super::} reference, or a reference to an inner class constructor
    */
   private @Nullable AnnotatedTypeMirror memberReferenceReceiverArgument(
-      MemberReferenceTree tree, MemberReferenceKind kind) {
+      MemberReferenceTree tree, MemberReferenceKind kind, AnnotatedDeclaredType receiver) {
     return switch (kind) {
       case BOUND -> atypeFactory.getAnnotatedType(tree.getQualifierExpression());
       case SUPER -> atypeFactory.getSuperMemberReferenceReceiverType(tree);
+      case IMPLICIT_INNER ->
+          atypeFactory.getEnclosingSubType(
+              (TypeElement) receiver.getUnderlyingType().asElement(), tree);
       default -> null;
     };
   }
