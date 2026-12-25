@@ -59,6 +59,19 @@ public class MethodCall extends JavaExpression {
   }
 
   /**
+   * Returns true if this is a call of {@code String.length()}.
+   *
+   * @return true if this is a call of {@code String.length()}
+   */
+  public boolean isStringLength() {
+    // String is final, so a method `length()` of a String receiver is String.length().
+    return method.getSimpleName().contentEquals("length")
+        && method.getParameters().isEmpty()
+        && !ElementUtils.isStatic(method)
+        && TypesUtils.isString(receiver.getType());
+  }
+
+  /**
    * Returns the method call receiver (for inspection only - do not modify).
    *
    * @return the method call receiver (for inspection only - do not modify)
@@ -328,7 +341,9 @@ public class MethodCall extends JavaExpression {
   public boolean containsModifiableAliasOf(Store<?> store, JavaExpression other) {
     // The method might read any field or array element, not only those reachable from its receiver
     // and arguments.  The only local variables that it reads are its receiver and arguments.
-    if (!(other instanceof LocalVariable)) {
+    // `String.length()` reads no assignable location other than those that its receiver reads,
+    // because a string is immutable.
+    if (!(other instanceof LocalVariable) && !isStringLength()) {
       return true;
     }
     return receiver.containsModifiableAliasOf(store, other)
