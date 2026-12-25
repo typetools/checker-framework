@@ -38,6 +38,7 @@ public class LambdaResourceCloseThrows {
 
   static class Resource<E extends Exception> implements AutoCloseable {
     @Override
+    @SuppressWarnings("lock:override.receiver") // True positive.
     public void close() throws E {}
   }
 
