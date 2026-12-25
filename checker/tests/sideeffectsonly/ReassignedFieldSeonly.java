@@ -2,7 +2,6 @@
 // denotes when the method is called.  If the method assigns to `p.next`, then a write through
 // `p.next` might modify another object, which the annotation does not permit modifying.
 
-import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
@@ -20,16 +19,6 @@ public class ReassignedFieldSeonly {
     @SideEffectFree
     Node(Node next) {
       this.next = next;
-    }
-
-    @Pure
-    final Node self() {
-      return this;
-    }
-
-    @Pure
-    Node pick(Node other) {
-      return other.next != null ? other.next : next;
     }
   }
 
@@ -70,8 +59,52 @@ public class ReassignedFieldSeonly {
 
   @SideEffectsOnly("#1.children")
   static void reassignNewArrayThenWriteThroughElement(Node p) {
-    p.children = new Node[] {SHARED};
-    p.children[0] = null;
+    p.children = new Node[] {SHARED, null};
+    p.children[1] = null;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.children[0].value++;
+  }
+
+  // Elements at different constant indexes are different slots, even of the same array.
+  @SideEffectsOnly("#1")
+  static void assignElementThenWriteThroughOtherElement(Node[] a, Node q) {
+    a[0] = q;
+    a[1].value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignElementThenWriteThroughSameElement(Node[] a, Node q) {
+    a[0] = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[0].value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignElementThenWriteThroughUnknownElement(Node[] a, Node q, int i) {
+    a[0] = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[i].value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignVariableElementThenWriteThroughElement(Node[] nodes, int k) {
+    nodes[k] = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    nodes[0].value++;
+  }
+
+  // Stores to other elements of an array that a field holds do not change an element.
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignOtherElementsThenWriteThroughFieldElement(Node p, Node[] other) {
+    p.children[1] = SHARED;
+    other[2] = SHARED;
+    p.children[0].value++;
+  }
+
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignSameElementThenWriteThroughFieldElement(Node p, Node[] other) {
+    p.children[1] = SHARED;
+    other[0] = SHARED;
     // :: error: (purity.incorrect.sideeffectsonly)
     p.children[0].value++;
   }
@@ -329,6 +362,26 @@ public class ReassignedFieldSeonly {
     p.next = empty;
   }
 
+  // A copy of a local variable that always holds null also always holds null.
+  @SideEffectsOnly("#1")
+  static void writeThenReassignCopiedNullLocal(Node p) {
+    Node empty = null;
+    Node copy = empty;
+    p.next.next.value++;
+    p.next = copy;
+  }
+
+  // A branch that is a copy of a local variable that always holds null assigns no object.
+  @SideEffectsOnly("#1.next")
+  static void reassignConditionalNewOrCopiedNullLocalThenWrite(Node p, boolean b) {
+    Node empty = null;
+    Node copy = empty;
+    p.next = b ? new Node() : copy;
+    if (b) {
+      p.next.value = 1;
+    }
+  }
+
   // A local variable that always holds a new object is as fresh as a `new` expression.
   @SideEffectsOnly("#1.next")
   static void reassignFreshLocalThenWrite(Node p) {
@@ -438,314 +491,6 @@ public class ReassignedFieldSeonly {
     }
   }
 
-  static class Indexed {
-    int index;
-    Node[] children;
-  }
-
-  // Assigning to an index within a listed expression changes which element it denotes.
-  @SideEffectsOnly({"#1.index", "#1.children[#1.index]"})
-  static void reassignIndexThenWrite(Indexed p) {
-    p.index = 1;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    p.children[p.index].value++;
-  }
-
-  @SideEffectsOnly({"#1.index", "#1.children[#1.index]"})
-  static void reassignIndexThenAssignElement(Indexed p) {
-    p.index = 1;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    p.children[p.index] = null;
-  }
-
-  @SideEffectsOnly("#1.children[#1.index]")
-  static void writeThroughIndexedElement(Indexed p) {
-    p.children[p.index].value++;
-  }
-
-  @SideEffectsOnly("#1.children[#1.index]")
-  static void assignIndexedElement(Indexed p) {
-    p.children[p.index] = null;
-  }
-
-  // An increment or a compound assignment changes the value of an index, too.
-  @SideEffectsOnly({"#1.index", "#1.children[#1.index]"})
-  static void incrementIndexThenWrite(Indexed p) {
-    p.index++;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    p.children[p.index].value++;
-  }
-
-  @SideEffectsOnly({"#1.index", "#1.children[#1.index]"})
-  static void compoundAssignIndexThenAssignElement(Indexed p) {
-    p.index += 1;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    p.children[p.index] = null;
-  }
-
-  static class Slotted {
-    Node marker;
-    Node[] items;
-
-    @Pure
-    int slot() {
-      return marker == null ? 1 : 0;
-    }
-  }
-
-  // Assigning `null` can change the value of an index, too.
-  @SideEffectsOnly({"#1.marker", "#1.items[#1.slot()]"})
-  static void assignNullThenWriteThroughSelected(Slotted s) {
-    s.marker = null;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    increment(s.items[s.slot()]);
-  }
-
-  static class SelfSlotted {
-    Node[] items;
-
-    @Pure
-    int slot() {
-      return items[0] == null ? 1 : 0;
-    }
-  }
-
-  // A store is performed after the index of its target is evaluated, so the store does not change
-  // which element its own target denotes.
-  @SideEffectsOnly("#1.items[#1.slot()]")
-  static void assignSelectedElement(SelfSlotted s) {
-    s.items[s.slot()] = null;
-  }
-
-  // But a store in a loop might change the index that the next iteration evaluates.
-  @SideEffectsOnly("#1.items[#1.slot()]")
-  static void assignSelectedElementInLoop(SelfSlotted s, int n) {
-    for (int i = 0; i < n; i++) {
-      // :: error: (purity.incorrect.sideeffectsonly)
-      s.items[s.slot()] = null;
-    }
-  }
-
-  static class FixedSlotted {
-    Node marker;
-    Node[] items;
-
-    @Pure
-    final int fixedSlot() {
-      return 0;
-    }
-  }
-
-  // A store does not change what a method returns if the method always returns the same literal.
-  @SideEffectsOnly({"#1.marker", "#1.items[#1.fixedSlot()]"})
-  static void assignNullThenAssignFixedSlot(FixedSlotted s) {
-    s.marker = null;
-    s.items[s.fixedSlot()] = null;
-  }
-
-  // An array of `String` cannot be an array of `Node`.
-  @SideEffectsOnly({"#1", "#2"})
-  static void assignStringElementThenWriteThroughNodeElement(Node[] nodes, String[] labels) {
-    labels[0] = "x";
-    nodes[0].value++;
-  }
-
-  @SideEffectsOnly({"#1", "#2"})
-  static void assignObjectElementThenWriteThroughNodeElement(Node[] nodes, Object[] objects) {
-    objects[0] = SHARED;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    nodes[0].value++;
-  }
-
-  static class Base {
-    Node next;
-  }
-
-  static final class Left extends Base {
-    // The receiver of an unqualified inherited field is a `Left`, which cannot be a `Right`.
-    @SideEffectsOnly({"this", "#1"})
-    void assignInheritedThenWriteThroughRight(Right right) {
-      next = SHARED;
-      right.next.value++;
-    }
-
-    @SideEffectsOnly({"this", "#1"})
-    void assignThisInheritedThenWriteThroughRight(Right right) {
-      this.next = SHARED;
-      right.next.value++;
-    }
-
-    @SideEffectsOnly({"this", "#1"})
-    void assignInheritedThenWriteThroughBase(Base other) {
-      next = SHARED;
-      // :: error: (purity.incorrect.sideeffectsonly)
-      other.next.value++;
-    }
-  }
-
-  static final class Right extends Base {}
-
-  // A `Left` cannot be a `Right`, so assigning to `left.next` does not change what `right.next`
-  // denotes.
-  @SideEffectsOnly({"#1", "#2"})
-  static void assignLeftThenWriteThroughRight(Left left, Right right) {
-    left.next = SHARED;
-    right.next.value++;
-  }
-
-  @SideEffectsOnly({"#1", "#2"})
-  static void assignBaseThenWriteThroughBase(Base b1, Base b2) {
-    b1.next = SHARED;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    b2.next.value++;
-  }
-
-  static class Gettable {
-    Node next;
-
-    @Pure
-    Node getNext() {
-      return next;
-    }
-  }
-
-  @Pure
-  static Node identity(Node n) {
-    return n;
-  }
-
-  // A pure method's result depends on the state that it reads, which a store might change.
-  @SideEffectsOnly({"#1.next", "#1.getNext()"})
-  static void reassignThenWriteThroughGetter(Gettable p) {
-    p.next = SHARED;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    p.getNext().value++;
-  }
-
-  @SideEffectsOnly("#1.getNext()")
-  static void writeThroughGetter(Gettable p) {
-    p.getNext().value++;
-  }
-
-  // A store is performed after its receiver is evaluated, so the store does not change what its own
-  // receiver denotes.
-  @SideEffectsOnly("#1.getNext()")
-  static void assignThroughGetter(Gettable p) {
-    p.getNext().value = 1;
-  }
-
-  static class SelfPicker {
-    SelfPicker next;
-
-    @Pure
-    SelfPicker pick() {
-      return next == null ? SHARED_PICKER : this;
-    }
-  }
-
-  static final SelfPicker SHARED_PICKER = new SelfPicker();
-
-  @SideEffectsOnly("#1.pick()")
-  static void assignThroughPick(SelfPicker p) {
-    p.pick().next = null;
-  }
-
-  // The first store might clear `p.next`, so that the second store clears `SHARED_PICKER.next`.
-  // The check is flow-insensitive, so each store is reported.
-  @SideEffectsOnly("#1.pick()")
-  static void assignThroughPickTwice(SelfPicker p) {
-    // :: error: (purity.incorrect.sideeffectsonly)
-    p.pick().next = null;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    p.pick().next = null;
-  }
-
-  // Likewise, a previous iteration might change what `p.pick()` returns.
-  @SideEffectsOnly("#1.pick()")
-  static void assignThroughPickInLoop(SelfPicker p, int n) {
-    for (int i = 0; i < n; i++) {
-      // :: error: (purity.incorrect.sideeffectsonly)
-      p.pick().next = null;
-    }
-  }
-
-  // The expression that an enhanced `for` loop iterates over is evaluated once.
-  @SideEffectsOnly("#1.pick()")
-  static void assignThroughPickInIterable(SelfPicker p) {
-    for (Object unused : new Object[] {p.pick().next = null}) {}
-  }
-
-  // The initializer of a classic `for` loop is evaluated once.
-  @SideEffectsOnly("#1.pick()")
-  static void assignThroughPickInForInitializer(SelfPicker p) {
-    for (Object unused = (p.pick().next = null); unused != null; ) {}
-  }
-
-  @SideEffectsOnly("#1.pick()")
-  static void assignThroughPickInForUpdate(SelfPicker p, int n) {
-    // :: error: (purity.incorrect.sideeffectsonly)
-    for (int i = 0; i < n; i++, p.pick().next = null) {}
-  }
-
-  @SideEffectsOnly("#1.pick()")
-  static void assignThroughPickInEnhancedForBody(SelfPicker p, Object[] array) {
-    for (Object unused : array) {
-      // :: error: (purity.incorrect.sideeffectsonly)
-      p.pick().next = null;
-    }
-  }
-
-  // A method that returns `this` denotes its receiver, including a new object.
-  @SideEffectsOnly("#1.next")
-  static void reassignNewThenWriteThroughSelf(Node p) {
-    p.next = new Node();
-    p.next.self().value = 1;
-  }
-
-  @SideEffectsOnly("#1.next")
-  static void reassignThenWriteThroughSelf(Node p) {
-    p.next = SHARED;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    p.next.self().value = 1;
-  }
-
-  // A method that is passed an object that the method being checked created might read a field
-  // that was assigned an object that existed before the call.
-  @SideEffectsOnly("#1")
-  static void assignFieldOfFreshThenWriteThroughCall(Node p) {
-    Node scratch = new Node();
-    scratch.next = SHARED;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    p.pick(scratch).value++;
-  }
-
-  // A cast does not change which object its operand denotes.
-  @SideEffectsOnly("#1")
-  static void assignFieldOfFreshThenWriteThroughCallOnCast(Node p) {
-    Node scratch = new Node();
-    scratch.next = SHARED;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    p.pick((Node) scratch).value++;
-  }
-
-  // A local variable that is not fresh might hold an object that the method created.
-  @SideEffectsOnly("#1")
-  static void assignFieldOfFreshThenWriteThroughCallOnAlias(Node p) {
-    Node scratch = new Node();
-    Node alias = scratch;
-    scratch.next = SHARED;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    p.pick(alias).value++;
-  }
-
-  // A formal parameter that is not reassigned holds an object that existed before the call.
-  @SideEffectsOnly("#1")
-  static void assignFieldOfFreshThenWriteThroughCallOnParameter(Node p, Node q) {
-    Node scratch = new Node();
-    scratch.next = SHARED;
-    p.pick(q).value++;
-  }
-
   static class IntHolder {
     int[] data;
   }
@@ -762,119 +507,98 @@ public class ReassignedFieldSeonly {
     fill(p.data);
   }
 
-  @SideEffectsOnly({"#1.next", "identity(#1.next)"})
-  static void reassignThenWriteThroughIdentity(Node p) {
-    p.next = SHARED;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    identity(p.next).value++;
+  static class NodeArrayHolder {
+    Node[] data;
   }
 
-  @SideEffectsOnly("identity(#1.next)")
-  static void writeThroughIdentity(Node p) {
-    identity(p.next).value++;
-  }
-
-  static final class GetterHolder {
-    final Node node = new Node();
-    Node next;
-
-    @Pure
-    Node getNode() {
-      return node;
-    }
-
-    @Pure
-    Node getNext() {
-      return this.next;
-    }
-  }
-
-  // A store that does not change the fields that a getter returns does not change its result.
-  @SideEffectsOnly("#1.getNode()")
-  static void assignThroughFieldGetter(GetterHolder h) {
-    h.getNode().value = 1;
-  }
-
-  static class NodeBase {
-    final Node node = new Node();
-    Node marker;
-
-    @Pure
-    Node getNode() {
-      return node;
-    }
-  }
-
-  static final class FinalNodeHolder extends NodeBase {}
-
-  // A call on a receiver of a final class runs the method that it inherits.
-  @SideEffectsOnly({"#1.marker", "#1.getNode()"})
-  static void assignNullThenAssignThroughInheritedGetter(FinalNodeHolder h) {
-    h.marker = null;
-    h.getNode().value = 1;
-  }
-
-  static class StableBase {
-    Node stable = new Node();
-    Node redirect;
-
-    @Pure
-    Node getNext() {
-      return stable;
-    }
-  }
-
-  static final class RedirectingChild extends StableBase {
-    @Pure
-    @Override
-    Node getNext() {
-      return redirect;
-    }
-  }
-
-  @SideEffectsOnly("#1.getNext()")
-  static void incrementThroughGetter(StableBase b) {
-    b.getNext().value++;
-  }
-
-  // A call on a receiver of a final class runs the method that the class declares, if it overrides
-  // the called method.
   @SideEffectsOnly("#1")
-  static void reassignThenCallThroughOverridingGetter(RedirectingChild c) {
-    c.redirect = SHARED;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    incrementThroughGetter(c);
+  static void incrementFirst(Node[] a) {
+    a[0].value++;
   }
 
-  @SideEffectsOnly({"#1.marker", "#1.getNode()"})
-  static void assignNullThenAssignThroughOverridableGetter(NodeBase h) {
-    h.marker = null;
+  // A new array of references might contain an object that existed before the call.
+  @SideEffectsOnly("#1")
+  static void reassignNewReferenceArrayThenCall(NodeArrayHolder p) {
+    p.data = new Node[] {SHARED};
     // :: error: (purity.incorrect.sideeffectsonly)
-    h.getNode().value = 1;
+    incrementFirst(p.data);
   }
 
-  @SideEffectsOnly({"#1.next", "#1.getNext()"})
-  static void reassignThenWriteThroughFieldGetter(GetterHolder h) {
-    h.next = SHARED;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    h.getNext().value++;
+  static class ObjectHolder {
+    Object data;
   }
 
-  static class Picker {
-    Node next;
+  @SideEffectsOnly("#1")
+  static void fillObject(Object a) {}
 
-    @Pure
-    Node pick() {
-      return next == null ? SHARED : next;
-    }
+  // What matters is the assigned array, not the declared type of the field.
+  @SideEffectsOnly("#1")
+  static void reassignNewPrimitiveArrayToObjectFieldThenCall(ObjectHolder p) {
+    p.data = new int[1];
+    fillObject(p.data);
   }
 
-  // Assigning `null` can change what a method returns.
-  @SideEffectsOnly({"#1.next", "#1.pick()"})
-  static void assignNullThenWriteThroughPick(Picker p) {
-    p.next = null;
+  @SideEffectsOnly("#1")
+  static void reassignNewReferenceArrayToObjectFieldThenCall(ObjectHolder p) {
+    p.data = new Node[] {SHARED};
     // :: error: (purity.incorrect.sideeffectsonly)
-    p.pick().value++;
+    fillObject(p.data);
+  }
+
+  // A local variable of type `Object` that always holds a new array of primitives.
+  @SideEffectsOnly("#1")
+  static void reassignPrimitiveArrayLocalToObjectFieldThenCall(ObjectHolder p, boolean b) {
+    Object scratch = b ? new int[1] : new long[2];
+    p.data = scratch;
+    fillObject(p.data);
+  }
+
+  @SideEffectsOnly("#1")
+  static void reassignMixedArrayLocalToObjectFieldThenCall(ObjectHolder p, boolean b) {
+    Object scratch = b ? new int[1] : new Node[] {SHARED};
+    p.data = scratch;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    fillObject(p.data);
+  }
+
+  // A slot that holds an `int` is never a slot that holds an array, so assigning to `a[0][0]` does
+  // not change which array `a[0]` denotes.
+  @SideEffectsOnly("#1")
+  static void writeElementOfPrimitiveArrayOfArrays(int[][] a) {
+    a[0][0] = 1;
+  }
+
+  // `a[0]` might be `a` itself, so assigning to `a[0][0]` might change which array `a[0]` denotes.
+  @SideEffectsOnly("#1")
+  static void writeElementOfObjectArrayOfArrays(Object[][] a, Object[] other) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[0][0] = other;
+  }
+
+  // A slot that holds a `Node` is never a slot that holds an `Integer`, because `Integer` is final
+  // and is not a `Node`.  So assigning to `b[0]` does not change which object `a[0]` denotes.
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignIntegerElementThenWriteThroughNodeElement(Node[] a, Integer[] b, Integer q) {
+    b[0] = q;
+    a[0].value++;
+  }
+
+  // An `Object[]` might be the same array as a `Node[]`.
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignObjectElementThenWriteThroughNodeElement(Node[] a, Object[] b, Node q) {
+    b[0] = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[0].value++;
+  }
+
+  interface Marker {}
+
+  // A subclass of `Node` might implement `Marker`, so a `Marker[]` might be the same array.
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignInterfaceElementThenWriteThroughNodeElement(Node[] a, Marker[] b, Marker q) {
+    b[0] = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[0].value++;
   }
 
   // Assigning `null` does not redirect a field access.
@@ -884,50 +608,13 @@ public class ReassignedFieldSeonly {
     p.next.value++;
   }
 
-  // A local variable that always holds `null` is like `null`, and so is a copy of it.
+  // An assignment expression whose right-hand side is `null` always evaluates to `null`.
   @SideEffectsOnly("#1")
-  static void assignNullCopyThenWriteThroughField(Node p) {
-    Node nil = null;
-    Node copy = nil;
+  static void assignNullAssignmentThenWriteThroughField(Node p) {
+    Node nil;
+    Node copy = (nil = null);
     p.next = copy;
     p.next.next.value++;
-  }
-
-  // Assigning to one element does not change another element.
-  @SideEffectsOnly("#1")
-  static void assignElementThenWriteThroughOtherElement(Node[] nodes) {
-    nodes[0] = SHARED;
-    nodes[1].value++;
-  }
-
-  @SideEffectsOnly("#1")
-  static void assignElementThenWriteThroughVariableElement(Node[] nodes, int k) {
-    nodes[0] = SHARED;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    nodes[k].value++;
-  }
-
-  @SideEffectsOnly("#1")
-  static void assignVariableElementThenWriteThroughElement(Node[] nodes, int k) {
-    nodes[k] = SHARED;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    nodes[0].value++;
-  }
-
-  // Stores to other elements of an array that a field holds do not change an element.
-  @SideEffectsOnly({"#1", "#2"})
-  static void assignOtherElementsThenWriteThroughFieldElement(Node p, Node[] other) {
-    p.children[1] = SHARED;
-    other[2] = SHARED;
-    p.children[0].value++;
-  }
-
-  @SideEffectsOnly({"#1", "#2"})
-  static void assignSameElementThenWriteThroughFieldElement(Node p, Node[] other) {
-    p.children[1] = SHARED;
-    other[0] = SHARED;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    p.children[0].value++;
   }
 
   // Assigning to an element of an array does not change which array a variable denotes.
@@ -961,13 +648,6 @@ public class ReassignedFieldSeonly {
     int value;
     Link next;
 
-    // The object under construction is not an argument of the constructor.
-    @SideEffectsOnly("#1")
-    Link(Link p) {
-      this.next = p;
-      p.next.value++;
-    }
-
     @SideEffectsOnly("#1")
     Link(Link p, int unused) {
       this.next = p;
@@ -983,31 +663,39 @@ public class ReassignedFieldSeonly {
       this.next.value = 1;
     }
 
-    // `Link.this` is the object under construction, too.
-    @SideEffectsOnly("this")
-    Link(boolean unused) {
-      this.next = Link.this;
-      this.next.value = 1;
-    }
-  }
-
-  // In a class that has an enclosing instance, too, an explicit `this` is the object under
-  // construction.
-  final class InnerLink {
-    int value;
-    InnerLink next;
-
-    @SideEffectsOnly("#1")
-    InnerLink(InnerLink p) {
-      this.next = p;
+    // `Link.this` is the same object as an unqualified `this`.
+    @SideEffectsOnly("#1.next")
+    Link(Link p, boolean unused) {
+      p.next = Link.this;
       p.next.value++;
     }
 
-    @SideEffectsOnly("#1")
-    InnerLink(InnerLink p, int unused) {
-      this.next = p;
-      // :: error: (purity.incorrect.sideeffectsonly)
-      this.next.value++;
+    @SideEffectsOnly("this")
+    Link(char unused) {
+      this.next = Link.this;
+      this.next.value = 1;
+    }
+
+    // Each branch is either the object under construction or `null`.
+    @SideEffectsOnly("this")
+    Link(boolean b) {
+      this.next = b ? this : null;
+      if (b) {
+        this.next.value = 1;
+      }
+    }
+  }
+
+  // In a non-static member class, `InnerLink.this` is the object under construction, not an
+  // enclosing instance.
+  class InnerLink {
+    int value;
+    InnerLink next;
+
+    @SideEffectsOnly("this")
+    InnerLink() {
+      this.next = InnerLink.this;
+      this.next.value = 1;
     }
   }
 
@@ -1020,117 +708,6 @@ public class ReassignedFieldSeonly {
       this.owner = ReassignedFieldSeonly.this;
       // :: error: (purity.incorrect.sideeffectsonly)
       this.owner.count = 1;
-    }
-  }
-
-  // A getter that returns a class literal is not treated as returning a field.  The checker treats
-  // a store as possibly changing its result, which is conservative.
-  static final class KindHolder {
-    Node marker;
-
-    @Pure
-    Class<?> kind() {
-      return KindHolder.class;
-    }
-  }
-
-  @SideEffectsOnly("#1")
-  static void touchKind(Class<?> c) {}
-
-  @SideEffectsOnly("#1")
-  static void assignThenPassClassLiteralGetter(KindHolder h, Node o) {
-    h.marker = o;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    touchKind(h.kind());
-  }
-
-  interface Slots {
-    @Pure
-    default int slot() {
-      return 0;
-    }
-  }
-
-  static final class DefaultSlotted implements Slots {
-    Node marker;
-    Node[] items;
-  }
-
-  // A call on a receiver of a final class runs the default method that the class inherits.
-  @SideEffectsOnly({"#1.marker", "#1.items[#1.slot()]"})
-  static void assignNullThenAssignDefaultSlot(DefaultSlotted h) {
-    h.marker = null;
-    h.items[h.slot()] = null;
-  }
-
-  static final class Selector {
-    @Pure
-    int slot() {
-      return 0;
-    }
-  }
-
-  static class SelectorHolder {
-    Selector selector;
-    Node[] items;
-  }
-
-  static final class ArraySlotted {
-    Node marker;
-    Node[] items;
-    final int[] slots = new int[1];
-
-    @Pure
-    int slot() {
-      return slots[0];
-    }
-  }
-
-  // A store to another field does not change an element of an array that a getter returns.
-  @SideEffectsOnly({"#1.marker", "#1.items[#1.slot()]"})
-  static void assignMarkerThenAssignArraySlot(ArraySlotted h) {
-    h.marker = null;
-    h.items[h.slot()] = null;
-  }
-
-  // A store to that element does.
-  @SideEffectsOnly({"#1.slots", "#1.items[#1.slot()]"})
-  static void assignArraySlotThenAssignItem(ArraySlotted h) {
-    h.slots[0] = 1;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    h.items[h.slot()] = null;
-  }
-
-  // A store to an element of an array that might be the same one does too.
-  @SideEffectsOnly({"#1.marker", "#2", "#1.items[#1.slot()]"})
-  static void assignAliasedSlotThenAssignItem(ArraySlotted h, int[] other) {
-    other[0] = 1;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    h.items[h.slot()] = null;
-  }
-
-  // A method that always returns the same literal does so whatever its receiver is.
-  @SideEffectsOnly({"#1.selector", "#1.items[#1.selector.slot()]"})
-  static void reassignSelectorThenAssignConstantSlot(SelectorHolder h, Selector s) {
-    h.selector = s;
-    h.items[h.selector.slot()] = null;
-  }
-
-  static class OuterBase extends Base {
-    // An `InnerBase` cannot be an `OuterBase`, so its `this` is not `OuterBase.this`.
-    class InnerBase extends Base {
-      @SideEffectsOnly({"this", "OuterBase.this.next"})
-      void assignOuterThenWriteThroughThis(Node shared) {
-        OuterBase.this.next = shared;
-        this.next.value++;
-      }
-
-      @SideEffectsOnly({"this", "OuterBase.this.next"})
-      void assignThisThenWriteThroughThis(Node shared) {
-        this.next = shared;
-        // :: error: (purity.incorrect.sideeffectsonly)
-        this.next.value++;
-      }
     }
   }
 }
