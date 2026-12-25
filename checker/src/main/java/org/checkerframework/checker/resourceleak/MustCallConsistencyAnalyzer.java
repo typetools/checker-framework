@@ -47,6 +47,7 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.Types;
 import org.checkerframework.checker.calledmethods.qual.CalledMethods;
 import org.checkerframework.checker.mustcall.CreatesMustCallForToJavaExpression;
 import org.checkerframework.checker.mustcall.MustCallAnnotatedTypeFactory;
@@ -80,6 +81,7 @@ import org.checkerframework.dataflow.cfg.node.ObjectCreationNode;
 import org.checkerframework.dataflow.cfg.node.ReturnNode;
 import org.checkerframework.dataflow.cfg.node.SuperNode;
 import org.checkerframework.dataflow.cfg.node.ThisNode;
+import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
@@ -1789,10 +1791,14 @@ public class MustCallConsistencyAnalyzer {
         // The class of the object whose field is assigned.  If the receiver is a (possibly
         // qualified) `this` or `super`, then it is the class whose `this` the receiver denotes,
         // which can be a subclass of the class that declares the field, as for `super.field`.
-        // The subclass can declare additional owning fields.
+        // The subclass can declare additional owning fields.  A cast of the receiver to a subclass
+        // of that class, as in `((Sub) this).field`, shows that the object is an instance of the
+        // subclass, which can declare additional owning fields.
         TypeElement enclosingType;
         if (receiverThisClass != null) {
-          enclosingType = receiverThisClass;
+          enclosingType =
+              mostSpecificClassOfThis(
+                  ((FieldAccessNode) lhs).getReceiver(), receiverThisClass, lhsElement);
         } else {
           Element enclosingElem = lhsElement.getEnclosingElement();
           enclosingType =
@@ -1846,6 +1852,43 @@ public class MustCallConsistencyAnalyzer {
     } else if (lhs instanceof LocalVariableNode lhsVar) {
       updateObligationsForPseudoAssignment(obligations, assignmentNode, lhsVar, rhs);
     }
+  }
+
+  /**
+   * Returns the most specific class that the object a field-access receiver denotes is known to be
+   * an instance of. The receiver denotes an object of class {@code thisClass}; each cast in the
+   * receiver, as in {@code ((Sub) this)}, and the class that declares the accessed field might show
+   * that the object is an instance of a subclass of {@code thisClass}.
+   *
+   * @param receiver the receiver of a field access, which denotes the {@code this} of {@code
+   *     thisClass}, possibly through casts
+   * @param thisClass the class whose {@code this} {@code receiver} denotes
+   * @param field the accessed field
+   * @return the most specific of {@code thisClass}, the classes that the casts in {@code receiver}
+   *     convert to, and the class that declares {@code field}, among those that are subtypes of
+   *     {@code thisClass}
+   */
+  private TypeElement mostSpecificClassOfThis(Node receiver, TypeElement thisClass, Element field) {
+    Types types = cmAtf.getProcessingEnv().getTypeUtils();
+    List<TypeElement> candidates = new ArrayList<>();
+    while (receiver instanceof TypeCastNode cast) {
+      TypeElement castClass = TypesUtils.getTypeElement(cast.getType());
+      if (castClass != null) {
+        candidates.add(castClass);
+      }
+      receiver = cast.getOperand();
+    }
+    TypeElement fieldClass = ElementUtils.enclosingTypeElement(field);
+    if (fieldClass != null) {
+      candidates.add(fieldClass);
+    }
+    TypeElement result = thisClass;
+    for (TypeElement candidate : candidates) {
+      if (types.isSubtype(types.erasure(candidate.asType()), types.erasure(result.asType()))) {
+        result = candidate;
+      }
+    }
+    return result;
   }
 
   /**
@@ -2198,8 +2241,8 @@ public class MustCallConsistencyAnalyzer {
     // 1) an assignment to a field of a newly-declared local variable whose scope does not
     // extend beyond the method's body (and which therefore could not be targeted by an
     // annotation on the method declaration), or 2) the rhs is a null literal (so there's
-    // nothing to reset).
-    if (!(receiver instanceof LocalVariableNode receiverLvn
+    // nothing to reset).  A cast does not change which object the receiver denotes.
+    if (!(NodeUtils.removeCasts(receiver) instanceof LocalVariableNode receiverLvn
             && varTrackedInObligations(obligations, receiverLvn))
         && !(node.getExpression() instanceof NullLiteralNode)) {
       checkEnclosingMethodIsCreatesMustCallFor(node, enclosingMethodTree, currentPath);
@@ -2257,7 +2300,7 @@ public class MustCallConsistencyAnalyzer {
     // Get the Must Call type for the field. If there's info about this field in the store, use
     // that. Otherwise, use the declared type of the field
     CFStore mcStore = mcTypeFactory.getStoreBefore(lhs);
-    CFValue mcValue = mcStore.getValue(lhsExpr);
+    CFValue mcValue = mcStore == null ? null : mcStore.getValue(lhsExpr);
     AnnotationMirror mcAnno = null;
     if (mcValue != null) {
       mcAnno = AnnotationUtils.getAnnotationByClass(mcValue.getAnnotations(), MustCall.class);
@@ -2284,9 +2327,14 @@ public class MustCallConsistencyAnalyzer {
 
     // Get the store before the RHS rather than the assignment node, because the CFG always has
     // the RHS first. If the RHS has side-effects, then the assignment node's store will have
-    // had its inferred types erased.
+    // had its inferred types erased.  But if the RHS invokes a @CreatesMustCallFor method that
+    // resets the field, as in `this.f = this.f.resetAndReturn()`, then the methods called on the
+    // field before the RHS do not satisfy the obligation that the reset creates.
     AccumulationStore cmStoreBefore = cmAtf.getStoreBefore(rhs);
-    AccumulationValue cmValue = cmStoreBefore == null ? null : cmStoreBefore.getValue(lhsExpr);
+    AccumulationValue cmValue =
+        cmStoreBefore == null || resetsExpression(rhs, lhsExpr)
+            ? null
+            : cmStoreBefore.getValue(lhsExpr);
     AnnotationMirror cmAnno = null;
     if (cmValue != null) { // When store contains the lhs
       Set<String> accumulatedValues = cmValue.getAccumulatedValues();
@@ -2317,6 +2365,33 @@ public class MustCallConsistencyAnalyzer {
             " Non-final owning field might be overwritten");
       }
     }
+  }
+
+  /**
+   * Returns true if evaluating {@code expression} invokes a {@code @CreatesMustCallFor} method
+   * whose target, viewpoint-adapted to the invocation, is {@code target}. Such an invocation clears
+   * the Called Methods store's information about {@code target}.
+   *
+   * @param expression an expression
+   * @param target an expression that {@code expression} might reset
+   * @return true if evaluating {@code expression} invokes a {@code @CreatesMustCallFor} method
+   *     whose target is {@code target}
+   */
+  private boolean resetsExpression(Node expression, JavaExpression target) {
+    List<Node> nodes = new ArrayList<>(expression.getTransitiveOperands());
+    nodes.add(expression);
+    for (Node n : nodes) {
+      if (n instanceof MethodInvocationNode invocation) {
+        for (JavaExpression resetTarget :
+            CreatesMustCallForToJavaExpression.getCreatesMustCallForExpressionsAtInvocation(
+                invocation, cmAtf, cmAtf)) {
+          if (resetTarget.equals(target)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
   }
 
   /**
