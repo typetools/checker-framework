@@ -455,6 +455,27 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
   private final Set<FactoryAndClass> inheritedEnclosingTypeInProgress = new HashSet<>();
 
   /**
+   * The number of times that {@link #inheritedEnclosingType} has returned null because computing
+   * its result requires the type of a class that this visitor is already computing. The type of a
+   * type tree that is computed while this count increases can lack qualifiers that are written in
+   * the tree, so {@link AnnotatedTypeFactory#fromTypeTree} does not cache it. For example, for
+   * {@code class Sub<S> extends Super<S> implements Supplier<Sub<@Nullable String>.Inner>}, the
+   * enclosing type of {@code Sub<@Nullable String>.Inner} lacks {@code @Nullable} if it is computed
+   * while the supertypes of {@code Sub} are being computed for another use of {@code Sub}.
+   */
+  private int truncatedEnclosingTypeCount = 0;
+
+  /**
+   * Returns the number of times that {@link #inheritedEnclosingType} has returned null because
+   * computing its result requires the type of a class that this visitor is already computing.
+   *
+   * @return the number of times that {@link #inheritedEnclosingType} has returned null
+   */
+  /*package-private*/ int getTruncatedEnclosingTypeCount() {
+    return truncatedEnclosingTypeCount;
+  }
+
+  /**
    * Returns {@code prefixType} as an instance of {@code enclosingType}, a supertype of it, such as
    * {@code Super<@Nullable String>} for {@code Sub<@Nullable String>} where {@code class Sub<S>
    * extends Super<S>}. A type argument of the result that comes from a type argument of {@code
@@ -489,12 +510,14 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
     if (f.declarationFromElement(prefixElement) instanceof ClassTree classTree) {
       for (TypeParameterTree typeParameterTree : classTree.getTypeParameters()) {
         if (visitedTypeParameter.containsKey(typeParameterTree)) {
+          truncatedEnclosingTypeCount++;
           return null;
         }
       }
     }
     FactoryAndClass inProgress = new FactoryAndClass(f, prefixElement);
     if (!inheritedEnclosingTypeInProgress.add(inProgress)) {
+      truncatedEnclosingTypeCount++;
       return null;
     }
     try {

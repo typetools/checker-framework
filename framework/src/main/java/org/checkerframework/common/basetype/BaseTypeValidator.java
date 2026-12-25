@@ -856,7 +856,11 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
         AnnotatedTypeTree tr = (AnnotatedTypeTree) tree;
         ExpressionTree undtr = tr.getUnderlyingType();
         if (undtr instanceof ParameterizedTypeTree ptt) {
-          typeargtree = ptt;
+          // As for PARAMETERIZED_TYPE, `tree` might write some other type, such as the bound
+          // `@Untainted Inner<Integer>` when `type` is its implicit enclosing type `Outer<T, U>`.
+          if (writesType(ptt, type)) {
+            typeargtree = ptt;
+          }
         } else if (undtr instanceof IdentifierTree) {
           // @Something D -> Nothing to do
         } else {

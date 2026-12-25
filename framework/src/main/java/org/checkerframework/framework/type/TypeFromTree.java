@@ -91,6 +91,19 @@ class TypeFromTree {
   }
 
   /**
+   * Returns the number of times that the visitor for {@link #fromTypeTree} has omitted the
+   * qualifiers written in the prefix of an inherited member type, because computing them requires
+   * the type of a class that it is already computing. A type that is computed while this count
+   * increases must not be cached. See {@link
+   * TypeFromTypeTreeVisitor#getTruncatedEnclosingTypeCount}.
+   *
+   * @return the number of times that the visitor for {@link #fromTypeTree} has omitted qualifiers
+   */
+  /*package-private*/ static int getTruncatedEnclosingTypeCount() {
+    return typeTreeVisitor.getTruncatedEnclosingTypeCount();
+  }
+
+  /**
    * Returns an AnnotatedDeclaredType representing the input ClassTree.
    *
    * @param typeFactory type factory
