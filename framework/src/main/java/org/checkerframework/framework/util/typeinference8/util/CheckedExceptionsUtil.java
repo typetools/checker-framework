@@ -2,16 +2,22 @@ package org.checkerframework.framework.util.typeinference8.util;
 
 import com.sun.source.tree.CatchTree;
 import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ThrowTree;
 import com.sun.source.tree.TryTree;
+import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreeScanner;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
+import javax.lang.model.element.Element;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.UnionType;
@@ -19,7 +25,10 @@ import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.util.AnnotatedTypes;
+import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypesUtils;
 
 /** Util for checked exception constraints. */
 public final class CheckedExceptionsUtil {
@@ -69,6 +78,17 @@ public final class CheckedExceptionsUtil {
 
     /** The context. */
     private final Java8InferenceContext context;
+
+    /**
+     * A map from an effectively final exception parameter {@code e} to the checked exceptions that
+     * the statement {@code throw e;} can throw. By JLS 11.2.2, they are the exceptions that reach
+     * the catch clause from the {@code try} block, not every exception of the declared type of
+     * {@code e}.
+     *
+     * <p>If an exception parameter is not a key in this map, then {@code throw e;} can throw any
+     * exception of the declared type of {@code e}.
+     */
+    private final Map<Element, List<ThrownCheckedException>> rethrownExceptions = new HashMap<>();
 
     /**
      * Creates the visitor.
@@ -131,17 +151,78 @@ public final class CheckedExceptionsUtil {
       // before removing the caught exceptions.
       results.addAll(nullToEmptyList(scan(node.getResources(), aVoid)));
 
-      if (!results.isEmpty()) {
-        for (CatchTree catchTree : node.getCatches()) {
-          // Remove any type that would be caught.
-          removeAssignable(TreeUtils.typeOf(catchTree.getParameter()), results);
+      for (CatchTree catchTree : node.getCatches()) {
+        VariableTree parameter = catchTree.getParameter();
+        TypeMirror caughtType = TreeUtils.typeOf(parameter);
+        VariableElement parameterElement = TreeUtils.elementFromDeclaration(parameter);
+        if (parameterElement != null && ElementUtils.isEffectivelyFinal(parameterElement)) {
+          List<ThrownCheckedException> reachingExceptions = new ArrayList<>(results);
+          if (!node.getResources().isEmpty()) {
+            // `results` lacks the exceptions that the implicit call to `close()` on a resource can
+            // throw.  Conservatively assume that the call can throw any Exception.
+            TypeMirror exceptionType =
+                TypesUtils.typeFromClass(
+                    Exception.class, context.modelTypes, context.env.getElementUtils());
+            AnnotatedTypeMirror annotatedExceptionType =
+                AnnotatedTypeMirror.createType(exceptionType, context.typeFactory, false);
+            context.typeFactory.addDefaultAnnotations(annotatedExceptionType);
+            reachingExceptions.add(
+                new ThrownCheckedException(exceptionType, annotatedExceptionType));
+          }
+          List<ThrownCheckedException> rethrown = new ArrayList<>();
+          addCaughtExceptions(caughtType, reachingExceptions, rethrown);
+          rethrownExceptions.put(parameterElement, rethrown);
         }
+        // Remove any type that would be caught.
+        removeAssignable(caughtType, results);
       }
       // The catch clauses do not catch exceptions thrown by the catch blocks or the finally block.
       results.addAll(nullToEmptyList(scan(node.getCatches(), aVoid)));
       results.addAll(nullToEmptyList(scan(node.getFinallyBlock(), aVoid)));
 
       return results;
+    }
+
+    /**
+     * Adds to {@code result} each checked exception that a catch clause can catch. If a thrown
+     * exception type is a supertype of the caught type, then the exception that is caught has the
+     * caught type, with the annotations of the thrown exception type.
+     *
+     * @param caughtType the declared type of the exception parameter of a catch clause
+     * @param thrownExceptions the exceptions that reach the catch clause
+     * @param result the list to add to; side-effected by this method
+     */
+    private void addCaughtExceptions(
+        TypeMirror caughtType,
+        List<ThrownCheckedException> thrownExceptions,
+        List<ThrownCheckedException> result) {
+      if (caughtType.getKind() == TypeKind.UNION) {
+        for (TypeMirror altern : ((UnionType) caughtType).getAlternatives()) {
+          addCaughtExceptions(altern, thrownExceptions, result);
+        }
+        return;
+      }
+      Types types = context.env.getTypeUtils();
+      for (ThrownCheckedException thrown : thrownExceptions) {
+        // Use the type in which the type variables of the invoked method were substituted.
+        TypeMirror thrownType = thrown.annotatedType().getUnderlyingType();
+        if (types.isAssignable(thrownType, caughtType)) {
+          if (isCheckedException(thrownType, context)) {
+            result.add(thrown);
+          }
+        } else if (types.isAssignable(caughtType, TypesUtils.upperBound(thrownType))) {
+          // A thrown type variable can be instantiated by any subtype of its upper bound, so the
+          // catch clause can catch a thrown exception whose type is a type variable.
+          if (isCheckedException(caughtType, context)) {
+            AnnotatedTypeMirror annotatedCaughtType =
+                AnnotatedTypeMirror.createType(caughtType, context.typeFactory, false);
+            annotatedCaughtType.addAnnotations(
+                AnnotatedTypes.findEffectiveAnnotations(
+                    context.typeFactory.getQualifierHierarchy(), thrown.annotatedType()));
+            result.add(new ThrownCheckedException(caughtType, annotatedCaughtType));
+          }
+        }
+      }
     }
 
     /**
@@ -171,6 +252,15 @@ public final class CheckedExceptionsUtil {
       if (result == null) {
         result = new ArrayList<>();
       }
+      if (TreeUtils.withoutParens(node.getExpression()) instanceof IdentifierTree identifier) {
+        List<ThrownCheckedException> rethrown =
+            rethrownExceptions.get(TreeUtils.elementFromUse(identifier));
+        if (rethrown != null) {
+          result.addAll(rethrown);
+          return result;
+        }
+      }
+
       TypeMirror type = TreeUtils.typeOf(node.getExpression());
       if (isCheckedException(type, context)) {
         result.add(
