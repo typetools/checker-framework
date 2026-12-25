@@ -3046,9 +3046,9 @@ public abstract class CFAbstractTransfer<
    * Returns null if no variable, field, or array element is written in that time. This is like
    * {@link #mayChangeBeforeComparisonCompletes}, but for a node in the right-hand side of an
    * assignment rather than in an operand of a comparison (see {@link
-   * #nodesWithValueOfWhenAssignmentCompletes}). For example, in {@code a = new
-   * int[(@LTLengthOf("a") int) i]}, the bound in the type of the dimension is about the array that
-   * {@code a} referred to before the assignment, and the test holds for {@code a}.
+   * #nodesWithValueOfWhenAssignmentCompletes}). For example, in {@code d = keep(n, a = new
+   * int[0])}, the type of {@code n} might mention the array that {@code a} referred to before the
+   * call, and the test for {@code n} holds for {@code a}.
    *
    * @param node a node in the right-hand side of {@code assignment}
    * @param assignment an assignment
