@@ -903,14 +903,16 @@ public class ProperType extends AbstractType {
     // AnnotatedTypeMirror#equals does not compare enclosing types, so compare them separately.
     // Otherwise, a set of bounds would reject a bound that differs from a stored one only in the
     // annotations of an enclosing type, as in `Outer<@NonNull String>.Inner` and `Outer<@Nullable
-    // String>.Inner`, and that bound would produce no constraints.  The enclosing types are
-    // compared only if the rest is equal, because the comparison uses the type hierarchy.  The
-    // comparison includes the bounds of wildcards within the enclosing types, which the type
-    // hierarchy compares only partly when -AinvariantArrays is given.
+    // String>.Inner`, and that bound would produce no constraints.  The comparison of the enclosing
+    // types compares the bounds of each wildcard within them too, because the type hierarchy does
+    // not distinguish `Outer<List<? super @NonNull String>>` from `Outer<List<? super @Nullable
+    // String>>`.  The enclosing types are compared only if the rest is equal, because the
+    // comparison uses the type hierarchy.
     //
     // The remaining fields are not compared: originVariables is determined by origin, and
     // upToDateVersion and partCache only record work already done.
-    return type.equals(that.type) && context.enclosingTypesAreMutualSubtypes(type, that.type);
+    return type.equals(that.type)
+        && context.enclosingTypesAndWildcardBoundsAreMutualSubtypes(type, that.type);
   }
 
   @Override

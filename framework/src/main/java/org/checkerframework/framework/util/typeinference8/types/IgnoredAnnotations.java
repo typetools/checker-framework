@@ -502,7 +502,9 @@ final class IgnoredAnnotations {
    * {@code type}. Positions correspond as in {@link #replaceIgnoredForLubOrGlb}, which gives each
    * such ignored position of {@code type} the annotations of that position of {@code other} in
    * those hierarchies, except that if {@code other} is a type variable, then the positions of its
-   * upper bound are used.
+   * upper bound are used. If both types and {@code resultType} are arrays, then the positions
+   * within their component types are aligned as {@link #replaceIgnoredInArraysForLubOrGlb} aligns
+   * them (see {@link #arrayIgnoredPositionsCorrespondToIgnored}).
    *
    * <p>This method is not commutative: it tests only the ignored positions of {@code type}, and
    * only {@code other} is replaced by its upper bound. For example, if {@code type} has an ignored
@@ -529,40 +531,6 @@ final class IgnoredAnnotations {
       TypeMirror resultType,
       QualifierHierarchy qh,
       Types types) {
-    return ignoredPositionsCorrespondToIgnored(type, other, resultType, false, qh, types);
-  }
-
-  /**
-   * Returns true if no ignored position of {@code type} corresponds to a position of {@code other}
-   * at which the annotations of some hierarchy are not ignored, but are ignored at the position of
-   * {@code type}; see {@link #ignoredPositionsCorrespondToIgnored(AbstractType, AbstractType,
-   * TypeMirror, QualifierHierarchy, Types)}. If {@code skipRoot} is true, then the primary
-   * annotations of {@code type} are not tested; the caller tests them.
-   *
-   * <p>If both types and {@code resultType} are arrays, then the positions within their component
-   * types are aligned as {@link #replaceIgnoredInArraysForLubOrGlb} aligns them: the component
-   * types are viewed as the component type of {@code resultType}, recursively. The primary
-   * annotations of the arrays and of their component types are tested using the ignored positions
-   * of the arrays, as {@link #replaceIgnoredInArraysForLubOrGlb} replaces them.
-   *
-   * @param type a type
-   * @param other a type
-   * @param resultType the Java type of the least upper bound or greatest lower bound of {@code
-   *     type} and {@code other}
-   * @param skipRoot true if the primary annotations of {@code type} are not to be tested
-   * @param qh the qualifier hierarchy
-   * @param types the type utilities
-   * @return true if every ignored position of {@code type} that corresponds to a position of {@code
-   *     other}, other than the root if {@code skipRoot} is true, corresponds to an ignored position
-   *     of {@code other} whose annotations are ignored in at least the same hierarchies
-   */
-  private static boolean ignoredPositionsCorrespondToIgnored(
-      AbstractType type,
-      AbstractType other,
-      TypeMirror resultType,
-      boolean skipRoot,
-      QualifierHierarchy qh,
-      Types types) {
     AbstractType upToDate = upToDate(type);
     if (upToDate.getOrigin() == null) {
       return true;
@@ -570,42 +538,11 @@ final class IgnoredAnnotations {
     // The least upper bound or greatest lower bound of a type variable is computed from its upper
     // bound, so compare the positions of that bound.
     AbstractType otherBound = upperBoundIfTypeVariable(upToDate(other));
-    // The upper bound of a type variable is never an array type, so `upToDate` is not a type
-    // variable.
     if (upToDate.getTypeKind() == TypeKind.ARRAY
         && otherBound.getTypeKind() == TypeKind.ARRAY
         && resultType.getKind() == TypeKind.ARRAY) {
-      AbstractType component = upToDate.getComponentType();
-      AbstractType otherComponent = otherBound.getComponentType();
-      if (component != null
-          && otherComponent != null
-          && component.isProper()
-          && otherComponent.isProper()) {
-        AnnotatedArrayType arrayATM = (AnnotatedArrayType) upToDate.getAnnotatedType();
-        AnnotatedArrayType otherArrayATM = (AnnotatedArrayType) otherBound.getAnnotatedType();
-        Map<AnnotatedTypeMirror, AnnotationMirrorSet> arrayIgnored =
-            ignoredPositions(upToDate, arrayATM, qh);
-        Map<AnnotatedTypeMirror, AnnotationMirrorSet> otherArrayIgnored =
-            ignoredPositions(otherBound, otherArrayATM, qh);
-        if (!skipRoot
-            && !ignoredHierarchies(otherArrayIgnored, otherArrayATM)
-                .containsAll(ignoredHierarchies(arrayIgnored, arrayATM))) {
-          return false;
-        }
-        if (!ignoredHierarchies(otherArrayIgnored, otherArrayATM.getComponentType())
-            .containsAll(ignoredHierarchies(arrayIgnored, arrayATM.getComponentType()))) {
-          return false;
-        }
-        // The primary annotations of the component types have been tested above, using the
-        // ignored positions of the arrays (see #replaceIgnoredInArraysForLubOrGlb).
-        return ignoredPositionsCorrespondToIgnored(
-            withoutIgnoreAnnotations(component),
-            withoutIgnoreAnnotations(otherComponent),
-            ((ArrayType) resultType).getComponentType(),
-            true,
-            qh,
-            types);
-      }
+      return arrayIgnoredPositionsCorrespondToIgnored(
+          upToDate, otherBound, ((ArrayType) resultType).getComponentType(), qh, types);
     }
     AbstractType typeAsSuper = asSuper(upToDate, resultType, types);
     AbstractType otherAsSuper = asSuper(otherBound, resultType, types);
@@ -633,9 +570,76 @@ final class IgnoredAnnotations {
         atm,
         otherATM,
         (position, otherPosition) ->
-            (skipRoot && position == atm)
-                || ignoredHierarchies(otherIgnored, otherPosition)
-                    .containsAll(ignoredHierarchies(ignored, position)));
+            ignoredHierarchies(otherIgnored, otherPosition)
+                .containsAll(ignoredHierarchies(ignored, position)));
+  }
+
+  /**
+   * Returns {@link #ignoredPositionsCorrespondToIgnored} for the arrays {@code array} and {@code
+   * otherArray}, with the positions within their component types aligned as {@link
+   * #replaceIgnoredInArraysForLubOrGlb} aligns them: the component types are compared, viewed as
+   * {@code resultComponentType}, by {@link #ignoredPositionsCorrespondToIgnored}, recursively, and
+   * the primary annotations of the arrays and of their component types are compared directly.
+   *
+   * <p>If a component type is not a proper type, then the positions cannot be aligned. In that
+   * case, the arrays' positions are compared directly if the arrays have the same erasure, and
+   * otherwise this method returns false if {@code array} has any ignored position, because some
+   * ignored position of {@code array} might correspond to a position of {@code otherArray} whose
+   * annotations are not ignored.
+   *
+   * @param array an array type that has an origin (see {@link ProperType#getOrigin})
+   * @param otherArray an array type
+   * @param resultComponentType the component type of the least upper bound or greatest lower bound
+   *     of {@code array} and {@code otherArray}
+   * @param qh the qualifier hierarchy
+   * @param types the type utilities
+   * @return true if every ignored position of {@code array} that corresponds to a position of
+   *     {@code otherArray} corresponds to an ignored position of {@code otherArray} whose
+   *     annotations are ignored in at least the same hierarchies
+   */
+  private static boolean arrayIgnoredPositionsCorrespondToIgnored(
+      AbstractType array,
+      AbstractType otherArray,
+      TypeMirror resultComponentType,
+      QualifierHierarchy qh,
+      Types types) {
+    AnnotatedArrayType atm = (AnnotatedArrayType) array.getAnnotatedType();
+    Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored = ignoredPositions(array, atm, qh);
+    if (ignored.isEmpty()) {
+      return true;
+    }
+    AnnotatedArrayType otherATM = (AnnotatedArrayType) otherArray.getAnnotatedType();
+    Map<AnnotatedTypeMirror, AnnotationMirrorSet> otherIgnored =
+        ignoredPositions(otherArray, otherATM, qh);
+    AbstractType component = array.getComponentType();
+    AbstractType otherComponent = otherArray.getComponentType();
+    if (component == null
+        || otherComponent == null
+        || !component.isProper()
+        || !otherComponent.isProper()) {
+      // The component types cannot be aligned.
+      if (!types.isSameType(
+          types.erasure(array.getJavaType()), types.erasure(otherArray.getJavaType()))) {
+        return false;
+      }
+      return allCorrespondingPositionsMatch(
+          atm,
+          otherATM,
+          (position, otherPosition) ->
+              ignoredHierarchies(otherIgnored, otherPosition)
+                  .containsAll(ignoredHierarchies(ignored, position)));
+    }
+    if (!ignoredHierarchies(otherIgnored, otherATM).containsAll(ignoredHierarchies(ignored, atm))
+        || !ignoredHierarchies(otherIgnored, otherATM.getComponentType())
+            .containsAll(ignoredHierarchies(ignored, atm.getComponentType()))) {
+      return false;
+    }
+    return ignoredPositionsCorrespondToIgnored(
+        withoutIgnoreAnnotations(component),
+        withoutIgnoreAnnotations(otherComponent),
+        resultComponentType,
+        qh,
+        types);
   }
 
   /**

@@ -228,7 +228,8 @@ public class UseOfVariable extends AbstractType {
    * ignores annotations, then the bound added is a copy of {@code bound} that ignores its primary
    * annotations; a lower bound's primary annotations are bottom and an upper bound's are top. If
    * this use has a primary annotation, then an {@code EQUAL} bound that is not a type variable is
-   * added as both an upper and a lower bound instead.
+   * added as both an upper and a lower bound instead; otherwise, such a bound's primary annotations
+   * are bottom.
    *
    * @param parent the constraint whose reduction created this bound
    * @param kind the kind of bound
@@ -243,13 +244,19 @@ public class UseOfVariable extends AbstractType {
       // Java types only, so the bound ignores its primary annotations.  As in the next case, a
       // lower or upper bound gets bottom or top primary annotations, so that it does not narrow the
       // variable's instantiation.  An EQUAL bound gives only the variable's Java type; see
-      // AbstractType#ignoreAnnotations.
+      // AbstractType#ignoreAnnotations.  Its root annotations are nonetheless used: the bound can
+      // become the variable's instantiation, and Resolution#resolveIgnoredAnnotations lubs it as
+      // a lower bound (see VariableBounds#findProperLowerAndIgnoringEqualBounds).  So it gets
+      // bottom root annotations too, as a lower bound does, unless it is a type variable, whose
+      // annotations are not a single qualifier; the next case keeps such a bound unchanged too.
       AbstractType boundCopy = copyIgnoringPrimaryAnnotations(bound);
       QualifierHierarchy qh = context.typeFactory.getQualifierHierarchy();
-      if (kind == BoundKind.LOWER) {
-        boundCopy.getAnnotatedType().replaceAnnotations(qh.getBottomAnnotations());
+      AnnotatedTypeMirror boundCopyATM = boundCopy.getAnnotatedType();
+      if (kind == BoundKind.LOWER
+          || (kind == BoundKind.EQUAL && boundCopyATM.getKind() != TypeKind.TYPEVAR)) {
+        boundCopyATM.replaceAnnotations(qh.getBottomAnnotations());
       } else if (kind == BoundKind.UPPER) {
-        boundCopy.getAnnotatedType().replaceAnnotations(qh.getTopAnnotations());
+        boundCopyATM.replaceAnnotations(qh.getTopAnnotations());
       }
       variable.getBounds().addBound(parent, kind, boundCopy);
     } else {
