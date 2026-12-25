@@ -1254,8 +1254,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * <p>A call whose receiver is {@code super} does not dispatch virtually, so the result retains
    * the method of such a call. The result also retains a method if the method that represents it is
    * not equally side-effect-free: {@link JavaExpression#isDefinitelyReachedThrough} treats the
-   * result of a call to a side-effect-free method as reached through its receiver, and the
-   * rewriting must not change that.
+   * result of a call to a side-effect-free method as definitely reached through its receiver, and
+   * the rewriting must not change that.
    *
    * @param expr an expression
    * @param thisType the type of the object that {@code this} denotes in {@code expr}. It can be a
@@ -1396,7 +1396,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the method that represents {@code method} in a call whose receiver is an instance of
-   * {@code receiverClass}.
+   * {@code receiverClass}. On every such receiver, a call of {@code method} and a call of its
+   * representative run the same implementation, and so do calls of two methods that have the same
+   * representative.
    *
    * <p>The representative is the method that implements {@code method} in {@code receiverClass}:
    * one that {@code receiverClass} declares or inherits and that overrides {@code method}, or
