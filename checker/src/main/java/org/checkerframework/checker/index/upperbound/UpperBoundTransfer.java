@@ -35,6 +35,7 @@ import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
 import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
 import org.checkerframework.dataflow.cfg.node.AssignmentNode;
+import org.checkerframework.dataflow.cfg.node.BinaryOperationNode;
 import org.checkerframework.dataflow.cfg.node.CaseNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.FloatLiteralNode;
@@ -275,6 +276,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // `this.f` before `incrementF()` changes it.
       arrayDimensionAssignment = node;
       try {
+        if (arrayExpr instanceof ArrayAccess) {
+          removeStaleFacts(result.getRegularStore(), dim, namesTargetElement);
+        }
         insertUnlessStale(result.getRegularStore(), dim, combined, staleNew);
         propagateToOperands(newInfo, dim, in, result.getRegularStore(), stalePrevious, staleNew);
       } finally {
@@ -703,6 +707,35 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       return expression -> false;
     }
     return expression -> expression.indexOf('[') >= 0 || expression.indexOf('(') >= 0;
+  }
+
+  /**
+   * Removes from {@code store} each fact about {@code node}, or about an operand of {@code node} if
+   * it is a binary operation, that has an expression for which {@code stale} is true. An assignment
+   * to a variable or a field removes from the store the facts that name it, but an assignment to an
+   * array element does not. Inserting a new fact into the store does not remove an old one, because
+   * the store retains the more specific of the two qualifiers.
+   *
+   * @param store a store, which this method side-effects
+   * @param node the first dimension of an array creation, or an operand within it
+   * @param stale true of each expression whose facts to remove
+   */
+  private void removeStaleFacts(CFStore store, Node node, Predicate<String> stale) {
+    for (Node internal : nodesWithValueWhenRefined(node)) {
+      JavaExpression expr = JavaExpression.fromNode(internal);
+      CFValue value = CFAbstractStore.canInsertJavaExpression(expr) ? store.getValue(expr) : null;
+      if (value != null) {
+        UBQualifier qualifier = getUBQualifier(atypeFactory.getQualifierHierarchy(), value);
+        UBQualifier currentQualifier = withoutFactsNaming(stale).apply(qualifier);
+        if (!currentQualifier.equals(qualifier)) {
+          store.replaceValue(expr, atypeFactory.convertUBQualifierToAnnotation(currentQualifier));
+        }
+      }
+    }
+    if (node instanceof BinaryOperationNode binary) {
+      removeStaleFacts(store, binary.getLeftOperand(), stale);
+      removeStaleFacts(store, binary.getRightOperand(), stale);
+    }
   }
 
   /**
@@ -1213,9 +1246,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * its value, because an assignment to a {@code float} location discards a bound that rounding
    * might invalidate (see {@link #processCommonAssignment}). For example, this method returns false
    * for a {@code float} parameter {@code limit} whose declared type is {@code @LTLengthOf("a")},
-   * but returns true for {@code (double) (f = n)}. Nor does the bound of an exact conversion to
-   * {@code float} (see {@link #isExactConversionToFloat}) describe a value from before rounding, as
-   * for {@code (float) s} for a {@code short} {@code s}.
+   * but returns true for {@code (double) (f = n)}.
    *
    * <p>Also returns true if {@code operand} is a conditional expression whose type is not {@code
    * float}, possibly converted or cast, an arm of which might have been rounded to a {@code float}
@@ -1233,7 +1264,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (!mightBeRoundedToFloat(operand)) {
       return boundOfValueMightPrecedeRounding(node);
     }
-    return !isUnroundedFloat(node) && !isExactConversionToFloat(node);
+    return !isUnroundedFloat(node);
   }
 
   /**

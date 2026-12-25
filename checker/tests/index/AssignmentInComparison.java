@@ -238,20 +238,24 @@ public class AssignmentInComparison {
 
   // The fact about `i` names the old value of `z`, which the right operand reassigns.  The
   // comparison must not restore that fact for the new value of `z`.
-  void smallerFactNamesVariableAssignedInLarger(
-      int[] a, @LTLengthOf(value = "#1", offset = "#3") int i, int z, int r) {
-    if (i < (z = r)) {
-      // :: error: [assignment]
-      @LTLengthOf(value = "a", offset = "z") int x = i;
+  void smallerFactNamesVariableAssignedInLarger(int[] a, int i, int z, int r) {
+    if (i + z < a.length) {
+      @LTLengthOf(value = "a", offset = "z") int before = i;
+      if (i < (z = r)) {
+        // :: error: [assignment]
+        @LTLengthOf(value = "a", offset = "z") int after = i;
+      }
     }
   }
 
   // As above, for a non-strict comparison.
-  void rightFactNamesVariableAssignedInLeft(
-      int[] a, @LTLengthOf(value = "#1", offset = "#3") int i, int z, int r) {
-    if (i <= (z = r)) {
-      // :: error: [assignment]
-      @LTLengthOf(value = "a", offset = "z") int x = i;
+  void rightFactNamesVariableAssignedInLeft(int[] a, int i, int z, int r) {
+    if (i + z < a.length) {
+      @LTLengthOf(value = "a", offset = "z") int before = i;
+      if (i <= (z = r)) {
+        // :: error: [assignment]
+        @LTLengthOf(value = "a", offset = "z") int after = i;
+      }
     }
   }
 
