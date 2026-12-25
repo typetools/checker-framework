@@ -1269,6 +1269,54 @@ public class Issue3028 {
     PreservesNestedQualifier<@NonNull String> p = (PreservesNestedQualifier<@NonNull String>) s;
   }
 
+  interface UpperBoundChild<T> extends Shared<List<? extends T>> {}
+
+  // The subtype check compares the type argument of Shared by structural equality, which compares
+  // the erasures of the upper bounds of wildcards, so it compares the qualifier of T.
+  void downcastThroughWildcardUpperBound(
+      Shared<List<? extends @NonNull String>> s, Shared<List<? extends @Nullable String>> s2) {
+    UpperBoundChild<@NonNull String> u = (UpperBoundChild<@NonNull String>) s;
+    // :: warning: [cast.unsafe]
+    UpperBoundChild<@NonNull String> u2 = (UpperBoundChild<@NonNull String>) s2;
+  }
+
+  // The erasure of the wildcard's upper bound omits the type argument of the inner List.
+  void unsafeDowncastThroughErasedWildcardUpperBound(
+      Shared<List<? extends List<@Nullable String>>> s) {
+    UpperBoundChild<List<@NonNull String>> u =
+        // :: warning: [cast.unsafe]
+        (UpperBoundChild<List<@NonNull String>>) s;
+  }
+
+  interface ClassUpperBoundChild<T> extends Shared<List<? extends Class<T>>> {}
+
+  // The erasure of the wildcard's upper bound omits T.
+  void unsafeDowncastThroughClassInWildcardUpperBound(
+      Shared<List<? extends Class<@Nullable String>>> s) {
+    ClassUpperBoundChild<@NonNull String> c =
+        // :: warning: [cast.unsafe]
+        (ClassUpperBoundChild<@NonNull String>) s;
+  }
+
+  interface EnclosingUpperBoundChild<T> extends Shared<List<? extends Outer<T>.Inner>> {}
+
+  // The cast check compares the type arguments of the enclosing types within wildcard bounds.
+  void downcastThroughEnclosingTypeInWildcardUpperBound(
+      Shared<List<? extends Outer<@NonNull String>.Inner>> s,
+      Shared<List<? extends Outer<@Nullable String>.Inner>> s2) {
+    EnclosingUpperBoundChild<@NonNull String> e = (EnclosingUpperBoundChild<@NonNull String>) s;
+    // :: warning: [cast.unsafe]
+    EnclosingUpperBoundChild<@NonNull String> e2 = (EnclosingUpperBoundChild<@NonNull String>) s2;
+  }
+
+  interface LowerBoundChild<T> extends Shared<List<? super T>> {}
+
+  // Structural equality does not compare the lower bounds of wildcards.
+  void unsafeDowncastThroughWildcardLowerBound(Shared<List<? super @Nullable String>> s) {
+    // :: warning: [cast.unsafe]
+    LowerBoundChild<@NonNull String> l = (LowerBoundChild<@NonNull String>) s;
+  }
+
   interface SharedPair<A, B> {}
 
   interface OverwritesAndPreservesQualifier<T> extends SharedPair<@Nullable T, T> {}

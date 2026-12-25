@@ -71,6 +71,22 @@ public class CovariantCast {
     Both<? super @Tainted String> b = (Both<? super @Tainted String>) v;
   }
 
+  // The second, invariant, type argument of View2 determines T.  The qualifiers of the type
+  // arguments of Class never matter, so the wildcard within Class does not prevent that.
+  void determinedClassWithWildcard(
+      View2<@Tainted Class<? super @Tainted String>, @Tainted Class<? super @Tainted String>> v) {
+    Both<@Tainted Class<? super @Tainted String>> b =
+        (Both<@Tainted Class<? super @Tainted String>>) v;
+  }
+
+  // The qualifier of Class itself matters.
+  void unsafeDeterminedClassWithWildcard(
+      View2<@Tainted Class<? super @Tainted String>, @Tainted Class<? super @Tainted String>> v) {
+    Both<@Untainted Class<? super @Tainted String>> b =
+        // :: warning: [cast.unsafe]
+        (Both<@Untainted Class<? super @Tainted String>>) v;
+  }
+
   @Target(ElementType.TYPE_USE)
   @interface Marker {}
 
