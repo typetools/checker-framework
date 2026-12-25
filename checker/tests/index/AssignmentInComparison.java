@@ -251,6 +251,27 @@ public class AssignmentInComparison {
     }
   }
 
+  // The right operand reassigns `z`, the offset of `limit`, after the left operand reads `limit`.
+  static void greaterOperandOffsetReassigned(
+      int[] a, @LTLengthOf(value = "#1", offset = "#3") int limit, int z, int r) {
+    int j;
+    if (limit > (j = (z = r))) {
+      // `z` is `r`, not the offset of `limit`.
+      // :: error: [assignment]
+      @LTLengthOf(value = "a", offset = "z") int k = j;
+    }
+  }
+
+  static void greaterOrEqualOperandOffsetReassigned(
+      int[] a, @LTLengthOf(value = "#1", offset = "#3") int limit, int z, int r) {
+    int j;
+    if (limit >= (j = (z = r))) {
+      // `z` is `r`, not the offset of `limit`.
+      // :: error: [assignment]
+      @LTLengthOf(value = "a", offset = "z") int k = j;
+    }
+  }
+
   @SideEffectFree
   static int choose() {
     return (int) System.nanoTime();
@@ -575,5 +596,40 @@ public class AssignmentInComparison {
     int[][] a = new int[this.f][incrementF()];
     // :: error: [assignment]
     @LTEqLengthOf("a") int x = this.f;
+  }
+
+  // The fact about `i` names the old value of `z`, which the right operand reassigns.  The
+  // comparison must not restore that fact for the new value of `z`.
+  void smallerFactNamesVariableAssignedInLarger(int[] a, int i, int z, int r) {
+    if (i + z < a.length) {
+      @LTLengthOf(value = "a", offset = "z") int before = i;
+      if (i < (z = r)) {
+        // :: error: [assignment]
+        @LTLengthOf(value = "a", offset = "z") int after = i;
+      }
+    }
+  }
+
+  // As above, for a non-strict comparison.
+  void rightFactNamesVariableAssignedInLeft(int[] a, int i, int z, int r) {
+    if (i + z < a.length) {
+      @LTLengthOf(value = "a", offset = "z") int before = i;
+      if (i <= (z = r)) {
+        // :: error: [assignment]
+        @LTLengthOf(value = "a", offset = "z") int after = i;
+      }
+    }
+  }
+
+  // The subtrahend reassigns the minuend `i`, so the bound of the new value of `i` says nothing
+  // about the subtrahend.  If `a.length` is 10, `i` is initially 20, and `y` is 15, then the
+  // comparison is true, but `x` is 15.
+  void subtrahendReassignsMinuend(int[] a, @LTEqLengthOf("#1") int limit, int y) {
+    int i = 20;
+    int x;
+    if (i - (x = (i = limit) + y) > 0) {
+      // :: error: [assignment]
+      @LTLengthOf("a") int z = x;
+    }
   }
 }
