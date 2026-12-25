@@ -2708,7 +2708,7 @@ public class DependentTypesHelper {
         // `field`, and a later block might declare a `String h`.
         JavaExpression receiver = methodCallExpr.getReceiver();
         LocalVariable rootLocal = rootLocalVariable(receiver);
-        if (!isStringLength(methodCallExpr)
+        if (!methodCallExpr.isStringLength()
             || (mightHideEnclosingFields && isRootedAtThisOrSuper(receiver))
             || (rootLocal != null && mightDenoteAnotherLocal(rootLocal, path))) {
           found = true;
@@ -2862,21 +2862,6 @@ public class DependentTypesHelper {
       parent = p.getParentPath();
     }
     return result;
-  }
-
-  /**
-   * Returns true if {@code methodCall} is a call of {@code String.length()}.
-   *
-   * @param methodCall a method call
-   * @return true if {@code methodCall} is a call of {@code String.length()}
-   */
-  private static boolean isStringLength(MethodCall methodCall) {
-    ExecutableElement method = methodCall.getElement();
-    // String is final, so a method `length()` of a String receiver is String.length().
-    return method.getSimpleName().contentEquals("length")
-        && method.getParameters().isEmpty()
-        && !ElementUtils.isStatic(method)
-        && TypesUtils.isString(methodCall.getReceiver().getType());
   }
 
   /**
