@@ -327,17 +327,16 @@ public class InferenceFactory {
    * variable declaration, a return statement in a method, or an array creation for which this
    * method returns non-null, because the types of other contexts can depend on type argument
    * inference. It also returns null if the Java type that the context requires is not the Java type
-   * of {@code newArrayTree}, or if {@code newArrayTree} has dimension expressions rather than
-   * initializers, as in {@code new String[id(5)]}.
+   * of {@code newArrayTree}.
    *
-   * @param newArrayTree an array creation
+   * @param newArrayTree an array creation that has initializers rather than dimension expressions
    * @return the component type of {@code newArrayTree}, or null if the context of {@code
    *     newArrayTree} does not determine it
    */
   private @Nullable AnnotatedTypeMirror arrayComponentTypeFromContext(NewArrayTree newArrayTree) {
     GenericAnnotatedTypeFactory<?, ?, ?, ?> factory =
         (GenericAnnotatedTypeFactory<?, ?, ?, ?>) context.typeFactory;
-    if (newArrayTree.getInitializers() == null || hasExplicitAnnotation(newArrayTree)) {
+    if (hasExplicitAnnotation(newArrayTree)) {
       return null;
     }
     TreePath arrayPath = factory.getPath(newArrayTree);

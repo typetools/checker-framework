@@ -11,4 +11,22 @@ public class InferenceInArrayDimension {
   static void dimension() {
     Object array = new String[id(5)];
   }
+
+  static void multipleDimensions() {
+    Object array = new String[id(5)][id(6)];
+  }
+
+  static void nestedCall() {
+    Object array = new String[id(id(5))];
+  }
+
+  static void conditional(boolean b) {
+    Object array = new String[(b ? id(5) : 6)];
+  }
+
+  // The component type of the outer array creation is the target type of each initializer, but not
+  // of the dimension expression within the initializer.
+  static void dimensionWithinInitializer() {
+    Object array = new String[][] {new String[id(5)]};
+  }
 }

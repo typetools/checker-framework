@@ -11,6 +11,7 @@ import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.SwitchExpressionTree;
@@ -352,8 +353,18 @@ public final class TreePathUtil {
 
     Tree parent = parentPath.getLeaf();
     switch (parent.getKind()) {
-      case ASSIGNMENT, LAMBDA_EXPRESSION, METHOD_INVOCATION, NEW_ARRAY, RETURN -> {
+      case ASSIGNMENT, LAMBDA_EXPRESSION, METHOD_INVOCATION, RETURN -> {
         // See below for CompoundAssignmentTree.
+        return parent;
+      }
+      case NEW_ARRAY -> {
+        if (((NewArrayTree) parent).getInitializers() == null) {
+          // The leaf is a dimension expression, as in `new String[id(5)]`.  A dimension expression
+          // undergoes unary numeric promotion (JLS 15.10.1); it is not in an assignment context or
+          // an invocation context, so it is not a poly expression.
+          return null;
+        }
+        // The leaf is an element of an array initializer.
         return parent;
       }
       case NEW_CLASS -> {
