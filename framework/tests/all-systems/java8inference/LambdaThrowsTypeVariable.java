@@ -11,6 +11,10 @@ public class LambdaThrowsTypeVariable {
     void run() throws E;
   }
 
+  interface ThrowingSupplier<T, E extends Exception> {
+    T get() throws E;
+  }
+
   static class ThrowingConstructor {
     <X extends Exception> ThrowingConstructor(Class<X> c) throws X {}
   }
@@ -19,12 +23,34 @@ public class LambdaThrowsTypeVariable {
 
   static <E extends SQLException> void callSql(Thrower<E> thrower) {}
 
+  static <T, E extends IOException> void callSupplier(ThrowingSupplier<T, E> supplier) {}
+
   static <X extends Exception> void mightThrow(Class<X> c) throws X {}
+
+  static <X extends Exception> String mightThrowString(Class<X> c) throws X {
+    return "";
+  }
 
   // The type argument of `mightThrow` is an unchecked exception, so the lambda implies no lower
   // bound on `E`.
   static void uncheckedTypeArgument() {
     call(() -> mightThrow(RuntimeException.class));
+  }
+
+  // The type argument is a checked exception that is within the bound of `E`, but the bound of the
+  // type variable `X` is not.
+  static void checkedTypeArgument() {
+    call(() -> mightThrow(FileNotFoundException.class));
+  }
+
+  static void returnedUncheckedTypeArgument() {
+    callSupplier(() -> mightThrowString(RuntimeException.class));
+  }
+
+  static void returnedCheckedTypeArgument() {
+    callSupplier(() -> {
+      return mightThrowString(FileNotFoundException.class);
+    });
   }
 
   static void uncheckedConstructorTypeArgument() {

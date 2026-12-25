@@ -10,15 +10,20 @@ import com.sun.source.tree.TryTree;
 import com.sun.source.util.TreeScanner;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
+import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.UnionType;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypesUtils;
 
 /** Util for checked exception constraints. */
 public final class CheckedExceptionsUtil {
@@ -188,7 +193,8 @@ public final class CheckedExceptionsUtil {
         result = new ArrayList<>();
       }
       AnnotatedExecutableType method = context.typeFactory.methodFromUse(node).executableType();
-      addCheckedExceptions(method, result);
+      addCheckedExceptions(
+          TreeUtils.elementFromUse(node), TreeUtils.typeFromUse(node), method, result);
       return result;
     }
 
@@ -200,24 +206,44 @@ public final class CheckedExceptionsUtil {
       }
       AnnotatedExecutableType constructor =
           context.typeFactory.constructorFromUse(node).executableType();
-      addCheckedExceptions(constructor, result);
+      addCheckedExceptions(
+          TreeUtils.elementFromUse(node), TreeUtils.typeFromUse(node), constructor, result);
       return result;
     }
 
     /**
-     * Adds to {@code result} each thrown type of {@code invokedType} that is a checked exception.
+     * Adds to {@code result} each checked exception that an invocation can throw.
      *
-     * @param invokedType the type of an invoked method or constructor, in which type arguments have
-     *     been substituted for type variables
+     * @param element the invoked method or constructor
+     * @param javaInvokedType the type of {@code element} at the invocation, according to javac
+     * @param annotatedInvokedType the type of {@code element} at the invocation, with annotations
      * @param result the list to add to; side-effected by this method
      */
     private void addCheckedExceptions(
-        AnnotatedExecutableType invokedType, List<ThrownCheckedException> result) {
-      for (AnnotatedTypeMirror thrownType : invokedType.getThrownTypes()) {
-        TypeMirror thrownJavaType = thrownType.getUnderlyingType();
-        if (isCheckedException(thrownJavaType, context)) {
-          result.add(new ThrownCheckedException(thrownJavaType, thrownType));
+        ExecutableElement element,
+        ExecutableType javaInvokedType,
+        AnnotatedExecutableType annotatedInvokedType,
+        List<ThrownCheckedException> result) {
+      Iterator<? extends TypeMirror> declaredTypes = element.getThrownTypes().iterator();
+      Iterator<AnnotatedTypeMirror> annotatedTypes =
+          annotatedInvokedType.getThrownTypes().iterator();
+      for (TypeMirror javaType : javaInvokedType.getThrownTypes()) {
+        TypeMirror declaredType = declaredTypes.next();
+        AnnotatedTypeMirror annotatedType = annotatedTypes.next();
+        if (!isCheckedException(javaType, context)) {
+          continue;
         }
+        if (declaredType instanceof TypeVariable declaredTypeVar
+            && annotatedType.getUnderlyingType() instanceof TypeVariable typeVar
+            && TypesUtils.areSame(declaredTypeVar, typeVar)) {
+          // The type factory did not substitute a type argument for the type variable.  This
+          // happens if inference of the type arguments of the invocation is already running:  to
+          // find the target type of a lambda's result expression, that inference infers the type
+          // arguments of the call that the lambda is an argument of.
+          annotatedType = AnnotatedTypeMirror.createType(javaType, context.typeFactory, false);
+          context.typeFactory.addDefaultAnnotations(annotatedType);
+        }
+        result.add(new ThrownCheckedException(javaType, annotatedType));
       }
     }
   }
