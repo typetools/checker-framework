@@ -12,6 +12,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
@@ -19,8 +20,10 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.util.AnnotatedTypeProjection;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -142,13 +145,12 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * Returns the type of the binding variable declared by a {@code var} pattern. If {@code
    * bindingVariable} is not in the current compilation unit, the result is the Java type of {@code
    * bindingVariable}, without annotations. Otherwise, let P be the upward projection of the type of
-   * the record component that the pattern is matched against (JLS 14.30.1). The result is:
-   *
-   * <ul>
-   *   <li>P, if P has the same erasure as the Java type of {@code bindingVariable};
-   *   <li>otherwise, the Java type of {@code bindingVariable} with the qualifiers of P, as computed
-   *       by {@link AnnotatedTypes#asSuper}.
-   * </ul>
+   * the record component that the pattern is matched against (JLS 14.30.1). The result is the Java
+   * type of {@code bindingVariable} with the qualifiers of P, as computed by {@link
+   * #copyQualifiers}. If {@code copyQualifiers} does not handle the two types, the result is P if P
+   * has the same erasure as the Java type of {@code bindingVariable} and P is not a type variable
+   * or both types are type variables; otherwise, the result is the supertype of P that {@link
+   * AnnotatedTypes#asSuper} computes.
    *
    * @param bindingVariable a binding variable declared by a {@code var} pattern
    * @param f the annotated type factory
@@ -165,33 +167,160 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
     }
     AnnotatedTypeMirror projectedType = AnnotatedTypeProjection.upward(f, recordComponentType);
     TypeMirror javacType = TreeUtils.typeOf(bindingVariable);
-    // javac does not always project the type of a `var` pattern, so compare only erasures.
-    // TODO: When the Java type has the same erasure but different type arguments, keep the Java
-    // type's type arguments and give them the qualifiers of the projected type.  For `record
-    // Box<T>(T t) implements Supplier<T>`, if Box<? extends List<? extends CharSequence>>(var x) is
-    // matched against a Supplier<List<@Nullable String>>, the Java type of x is List<? extends
-    // CharSequence>, but x gets the type List<@Nullable String>, so assigning an
-    // ArrayList<StringBuilder> to x is a false positive.  (`AnnotatedTypes.asSuper` cannot do
-    // this: for types with the same erasure, `asSuper(type, superType)` returns `type` unchanged.)
-    if (TypesUtils.isErasedSameType(projectedType.getUnderlyingType(), javacType, f.types)) {
-      return projectedType;
-    }
     // The qualified type that `RecordPatternTypeInference` infers for the record pattern can be
     // more specific than the record pattern's Java type, such as Box<String> for Box<? extends
     // CharSequence>(var x).  A `var` pattern matches every value of the record component, so its
     // binding variable takes the qualifiers of the type arguments of the component's type.
-    if (!isErasedSubtypeOfEachBound(projectedType.getUnderlyingType(), javacType, f.types)) {
+    boolean sameErasure =
+        TypesUtils.isErasedSameType(projectedType.getUnderlyingType(), javacType, f.types);
+    if (!sameErasure
+        && !isErasedSubtypeOfEachBound(projectedType.getUnderlyingType(), javacType, f.types)) {
       throw new BugInCF(
           "The type %s of `var` binding variable %s is not a subtype of its Java type %s",
           projectedType, TreeUtils.toStringTruncated(bindingVariable, 65), javacType);
     }
-    return AnnotatedTypes.asSuper(f, projectedType, f.type(bindingVariable));
+    // Even when the erasures are the same, the types can differ.  For `record Box<T>(T t)
+    // implements Supplier<T>`, if Box<? extends List<? extends CharSequence>>(var x) is matched
+    // against a Supplier<List<@Nullable String>>, the Java type of x is List<? extends
+    // CharSequence> and P is List<@Nullable String>.  x gets the type
+    // List<? extends @Nullable CharSequence>, so a client can assign an ArrayList<StringBuilder> to
+    // x.  (`AnnotatedTypes.asSuper` cannot compute this type: its result has the type arguments of
+    // P.)
+    AnnotatedTypeMirror result = f.type(bindingVariable);
+    if (copyQualifiers(projectedType, result, f)) {
+      return result;
+    }
+    // javac does not always project the type of a `var` pattern: its type can mention a captured
+    // type variable, which `copyQualifiers` does not handle.  A type variable is not a substitute
+    // for a declared type or an array type, even if the erasures are the same.
+    return sameErasure
+            && (projectedType.getKind() != TypeKind.TYPEVAR
+                || javacType.getKind() == TypeKind.TYPEVAR)
+        ? projectedType
+        : AnnotatedTypes.asSuper(f, projectedType, f.type(bindingVariable));
+  }
+
+  /**
+   * Replaces the qualifiers of {@code javacType} by those of {@code projected}, without changing
+   * the Java type of {@code javacType}. The Java type of {@code projected} must be a subtype of
+   * that of {@code javacType}. If {@code projected} is a type variable or has a different erasure
+   * than {@code javacType}, this method copies the qualifiers of the supertype of {@code projected}
+   * that has the erasure of {@code javacType}.
+   *
+   * <p>This method returns false, after possibly side-effecting {@code javacType}, if {@code
+   * javacType} has a part that this method does not handle: a wildcard with a lower bound, a
+   * captured type variable, or any other part that differs from the corresponding part of {@code
+   * projected} and is not a declared type, an array type, or a wildcard.
+   *
+   * @param projected a type whose qualifiers to copy
+   * @param javacType the type into which to copy the qualifiers; side-effected by this method
+   * @param f the annotated type factory
+   * @return true if this method copied the qualifiers, false if it does not handle the two types
+   */
+  private static boolean copyQualifiers(
+      AnnotatedTypeMirror projected, AnnotatedTypeMirror javacType, AnnotatedTypeFactory f) {
+    if (f.types.isSameType(projected.getUnderlyingType(), javacType.getUnderlyingType())) {
+      f.replaceAnnotations(projected, javacType);
+      return true;
+    }
+    if (javacType.getKind() != TypeKind.DECLARED && javacType.getKind() != TypeKind.ARRAY) {
+      return false;
+    }
+    // Array types are covariant, so the component types can have different erasures, as for V[]
+    // and Runnable[], where V is declared as `V extends Number & Runnable`.  Recurse into the
+    // component types rather than calling `AnnotatedTypes.asSuper` on the array types.
+    if (projected.getKind() == TypeKind.ARRAY && javacType.getKind() == TypeKind.ARRAY) {
+      if (!copyQualifiers(
+          ((AnnotatedArrayType) projected).getComponentType(),
+          ((AnnotatedArrayType) javacType).getComponentType(),
+          f)) {
+        return false;
+      }
+      javacType.replaceAnnotations(projected.getPrimaryAnnotations());
+      return true;
+    }
+    // `projected` can be a type variable whose erasure is that of `javacType`:  for example, V and
+    // List<? extends Number>, where V is declared as `V extends List<Integer>`.
+    if (projected.getKind() != javacType.getKind()
+        || !TypesUtils.isErasedSameType(
+            projected.getUnderlyingType(), javacType.getUnderlyingType(), f.types)) {
+      if (!isErasedSubtypeOfEachBound(
+          projected.getUnderlyingType(), javacType.getUnderlyingType(), f.types)) {
+        return false;
+      }
+      projected = AnnotatedTypes.asSuper(f, projected, javacType);
+    }
+    if (projected.getKind() == TypeKind.DECLARED && javacType.getKind() == TypeKind.DECLARED) {
+      AnnotatedDeclaredType projectedDeclared = (AnnotatedDeclaredType) projected;
+      AnnotatedDeclaredType javacDeclared = (AnnotatedDeclaredType) javacType;
+      List<AnnotatedTypeMirror> projectedArgs = projectedDeclared.getTypeArguments();
+      List<AnnotatedTypeMirror> javacArgs = javacDeclared.getTypeArguments();
+      if (projectedArgs.size() != javacArgs.size()) {
+        return false;
+      }
+      AnnotatedDeclaredType projectedEnclosing = projectedDeclared.getEnclosingType();
+      AnnotatedDeclaredType javacEnclosing = javacDeclared.getEnclosingType();
+      if (projectedEnclosing == null || javacEnclosing == null) {
+        if ((projectedEnclosing == null) != (javacEnclosing == null)) {
+          return false;
+        }
+      } else if (!copyQualifiers(projectedEnclosing, javacEnclosing, f)) {
+        return false;
+      }
+      for (int i = 0; i < projectedArgs.size(); i++) {
+        if (!copyQualifiersToTypeArgument(projectedArgs.get(i), javacArgs.get(i), f)) {
+          return false;
+        }
+      }
+      javacType.replaceAnnotations(projected.getPrimaryAnnotations());
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Replaces the qualifiers of {@code javacTypeArg} by those of {@code projectedTypeArg}, without
+   * changing the Java type of {@code javacTypeArg}. Like {@link #copyQualifiers}, but {@code
+   * javacTypeArg} is a type argument, which can be a wildcard that contains {@code
+   * projectedTypeArg}. The upper bound of such a wildcard gets the qualifiers of the upper bound of
+   * {@code projectedTypeArg}, and its lower bound gets the bottom qualifiers.
+   *
+   * @param projectedTypeArg a type argument whose qualifiers to copy
+   * @param javacTypeArg the type argument into which to copy the qualifiers; side-effected by this
+   *     method
+   * @param f the annotated type factory
+   * @return true if this method copied the qualifiers, false if it does not handle the two types
+   */
+  private static boolean copyQualifiersToTypeArgument(
+      AnnotatedTypeMirror projectedTypeArg,
+      AnnotatedTypeMirror javacTypeArg,
+      AnnotatedTypeFactory f) {
+    if (javacTypeArg.getKind() != TypeKind.WILDCARD) {
+      return copyQualifiers(projectedTypeArg, javacTypeArg, f);
+    }
+    AnnotatedWildcardType javacWildcard = (AnnotatedWildcardType) javacTypeArg;
+    if (javacWildcard.getUnderlyingType().getSuperBound() != null) {
+      return false;
+    }
+    AnnotatedTypeMirror projectedUpper =
+        projectedTypeArg.getKind() == TypeKind.WILDCARD
+            ? ((AnnotatedWildcardType) projectedTypeArg).getExtendsBound()
+            : projectedTypeArg;
+    AnnotatedTypeMirror javacUpper = javacWildcard.getExtendsBound();
+    if (!copyQualifiers(projectedUpper, javacUpper, f)) {
+      return false;
+    }
+    javacWildcard
+        .getSuperBound()
+        .replaceAnnotations(f.getQualifierHierarchy().getBottomAnnotations());
+    return true;
   }
 
   /**
    * Returns true if, for each bound B of {@code supertype}, some bound of {@code subtype} has an
    * erasure that is a subtype of the erasure of B. The bounds of a type are as computed by {@link
-   * #bounds}.
+   * #bounds}. If both types are arrays of reference types, this method compares their component
+   * types instead, because the erasure of a component type can lose the bound that relates them.
    *
    * @param subtype a type
    * @param supertype a type
@@ -201,6 +330,16 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    */
   private static boolean isErasedSubtypeOfEachBound(
       TypeMirror subtype, TypeMirror supertype, Types types) {
+    // Arrays of reference types are covariant.  For V[] and Runnable[], where V is declared as
+    // `V extends Number & Runnable`, the erasure of V[] is Number[], which is not a subtype of
+    // Runnable[].
+    if (subtype.getKind() == TypeKind.ARRAY && supertype.getKind() == TypeKind.ARRAY) {
+      TypeMirror subComponent = ((ArrayType) subtype).getComponentType();
+      TypeMirror superComponent = ((ArrayType) supertype).getComponentType();
+      if (!subComponent.getKind().isPrimitive() && !superComponent.getKind().isPrimitive()) {
+        return isErasedSubtypeOfEachBound(subComponent, superComponent, types);
+      }
+    }
     // The erasure of an intersection type is the erasure of its leftmost bound (JLS 4.6), so
     // `TypesUtils.isErasedSubtype` depends on the order of the bounds and ignores all but the
     // first.
