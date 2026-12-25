@@ -309,9 +309,15 @@ public class Java8InferenceContext {
 
   /**
    * Returns true if {@link #areMutualSubtypes} holds for {@code type1} and {@code type2}, and also
-   * for each pair of corresponding enclosing types within them. The type hierarchy does not compare
-   * enclosing types, so {@link #areMutualSubtypes} alone does not notice that {@code Outer<@NonNull
-   * String>.Inner} and {@code Outer<@Nullable String>.Inner} differ.
+   * for each pair of corresponding enclosing types within them, ignoring the primary annotations of
+   * the enclosing types. The type hierarchy does not compare enclosing types, so {@link
+   * #areMutualSubtypes} alone does not notice that {@code Outer<@NonNull String>.Inner} and {@code
+   * Outer<@Nullable String>.Inner} differ.
+   *
+   * <p>This method ignores the primary annotation of an enclosing type because that annotation can
+   * come from the flow-sensitive type of a receiver. For example, within a constructor, the
+   * enclosing type of {@code new Inner()} is {@code @UnderInitialization Outer}, but the enclosing
+   * type of a declared type {@code Inner} is {@code @Initialized Outer}.
    *
    * <p>The bounds of each pair of corresponding wildcards within them, including {@code type1} and
    * {@code type2} themselves, must be mutual subtypes too. The type hierarchy compares two
@@ -330,7 +336,8 @@ public class Java8InferenceContext {
    * @param type1 an annotated type
    * @param type2 an annotated type
    * @return true if {@code type1} and {@code type2} are mutual subtypes and so are their
-   *     corresponding enclosing types and the bounds of their corresponding wildcards
+   *     corresponding enclosing types, ignoring the primary annotations of the enclosing types, and
+   *     the bounds of their corresponding wildcards
    */
   public boolean areMutualSubtypesIncludingEnclosingTypes(
       AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
@@ -340,14 +347,16 @@ public class Java8InferenceContext {
 
   /**
    * Returns true if each pair of corresponding enclosing types within {@code type1} and {@code
-   * type2} are mutual subtypes, as are the bounds of each pair of corresponding wildcards. Unlike
-   * {@link #areMutualSubtypesIncludingEnclosingTypes}, this does not compare {@code type1} and
-   * {@code type2} themselves, unless they are wildcards.
+   * type2} are mutual subtypes, ignoring the primary annotations of the enclosing types, as are the
+   * bounds of each pair of corresponding wildcards. Unlike {@link
+   * #areMutualSubtypesIncludingEnclosingTypes}, this does not compare {@code type1} and {@code
+   * type2} themselves, unless they are wildcards.
    *
    * @param type1 an annotated type
    * @param type2 an annotated type
-   * @return true if each pair of corresponding enclosing types are mutual subtypes, as are the
-   *     bounds of each pair of corresponding wildcards
+   * @return true if each pair of corresponding enclosing types are mutual subtypes, ignoring the
+   *     primary annotations of the enclosing types, as are the bounds of each pair of corresponding
+   *     wildcards
    */
   public boolean enclosingTypesAndWildcardBoundsAreMutualSubtypes(
       AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
@@ -356,16 +365,18 @@ public class Java8InferenceContext {
 
   /**
    * Returns true if each pair of corresponding enclosing types within {@code type1} and {@code
-   * type2} are mutual subtypes, as are the upper bounds and the lower bounds of each pair of
-   * corresponding wildcards. Positions correspond only where the two types have the same structure;
-   * elsewhere, nothing is compared. In particular, nothing within two declared types of different
-   * classes is compared, because their type arguments need not correspond by index, as for {@code
-   * Swap<X, Y> extends Pair<Y, X>}. Nothing within the type arguments of {@code java.lang.Class} is
-   * compared either, because the type hierarchy ignores their qualifiers. The positions visited are
-   * type arguments, array component types, wildcard bounds, and intersection bounds. A bound of one
-   * intersection type corresponds to the bound of the other that has the same erasure, wherever it
-   * appears in the list of bounds. The bounds of type variables, including captured type variables,
-   * are not visited.
+   * type2} are mutual subtypes, ignoring the primary annotations of the enclosing types, as are the
+   * upper bounds and the lower bounds of each pair of corresponding wildcards. If the type
+   * hierarchy ignores the type arguments of raw types, then so does this method. Positions
+   * correspond only where the two types have the same structure; elsewhere, nothing is compared. In
+   * particular, nothing within two declared types of different classes is compared, because their
+   * type arguments need not correspond by index, as for {@code Swap<X, Y> extends Pair<Y, X>}.
+   * Nothing within the type arguments of {@code java.lang.Class} is compared either, because the
+   * type hierarchy ignores their qualifiers. The positions visited are type arguments, array
+   * component types, wildcard bounds, and intersection bounds. A bound of one intersection type
+   * corresponds to the bound of the other that has the same erasure, wherever it appears in the
+   * list of bounds. The bounds of type variables, including captured type variables, are not
+   * visited.
    *
    * @param type1 an annotated type
    * @param type2 an annotated type
@@ -377,8 +388,9 @@ public class Java8InferenceContext {
    *     parameters of a raw type do not cause exponential work; this is sound because any {@code
    *     false} result ends the whole comparison. A wildcard of {@code type1} is still compared
    *     against each distinct wildcard of {@code type2}.
-   * @return true if each pair of corresponding enclosing types are mutual subtypes, as are the
-   *     bounds of each pair of corresponding wildcards
+   * @return true if each pair of corresponding enclosing types are mutual subtypes, ignoring the
+   *     primary annotations of the enclosing types, as are the bounds of each pair of corresponding
+   *     wildcards
    */
   private boolean enclosingTypesAndWildcardBoundsAreMutualSubtypes(
       AnnotatedTypeMirror type1,
@@ -398,7 +410,7 @@ public class Java8InferenceContext {
         AnnotatedDeclaredType enclosing2 = dt2.getEnclosingType();
         if (enclosing1 != null
             && enclosing2 != null
-            && !(areMutualSubtypes(enclosing1, enclosing2)
+            && !(areMutualSubtypesIgnoringPrimaryAnnotations(enclosing1, enclosing2)
                 && enclosingTypesAndWildcardBoundsAreMutualSubtypes(
                     enclosing1, enclosing2, visitedWildcards))) {
           return false;
@@ -428,6 +440,14 @@ public class Java8InferenceContext {
             visitedWildcards);
       }
       case WILDCARD -> {
+        AnnotatedWildcardType wt1 = (AnnotatedWildcardType) type1;
+        AnnotatedWildcardType wt2 = (AnnotatedWildcardType) type2;
+        if (typeFactory.ignoreRawTypeArguments
+            && (wt1.isTypeArgOfRawType() || wt2.isTypeArgOfRawType())) {
+          // The type hierarchy ignores the type arguments of raw types, as in
+          // StructuralEqualityComparer#visitWildcard_Wildcard.
+          return true;
+        }
         Set<AnnotatedTypeMirror> visitedWith =
             visitedWildcards.computeIfAbsent(
                 type1, k -> Collections.newSetFromMap(new IdentityHashMap<>()));
@@ -436,8 +456,6 @@ public class Java8InferenceContext {
           // found to be mutual subtypes: any `false` ends the whole comparison.
           return true;
         }
-        AnnotatedWildcardType wt1 = (AnnotatedWildcardType) type1;
-        AnnotatedWildcardType wt2 = (AnnotatedWildcardType) type2;
         // The type hierarchy compares two wildcards by their extends bounds only, and when it
         // compares them for equality, as within a type argument that is not a wildcard, only by the
         // erasures of their captured extends bounds.
@@ -473,6 +491,22 @@ public class Java8InferenceContext {
         return true;
       }
     }
+  }
+
+  /**
+   * Returns true if {@link #areMutualSubtypes} would hold for {@code type1} and {@code type2} if
+   * they had the same primary annotations.
+   *
+   * @param type1 a declared type
+   * @param type2 a declared type
+   * @return true if {@code type1} and {@code type2} are mutual subtypes, ignoring their primary
+   *     annotations
+   */
+  private boolean areMutualSubtypesIgnoringPrimaryAnnotations(
+      AnnotatedDeclaredType type1, AnnotatedDeclaredType type2) {
+    AnnotatedDeclaredType type2WithPrimaries1 = type2.shallowCopy();
+    type2WithPrimaries1.replaceAnnotations(type1.getPrimaryAnnotations());
+    return areMutualSubtypes(type1, type2WithPrimaries1);
   }
 
   /**
