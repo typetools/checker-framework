@@ -25,6 +25,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
@@ -1220,7 +1221,8 @@ public class NullnessTransfer
     new JavaExpressionScanner<Void>() {
       @Override
       protected Void visitThisReference(ThisReference thisExpr, Void unused) {
-        if (thisClass == null || !thisClass.equals(TypesUtils.getTypeElement(thisExpr.getType()))) {
+        if (thisClass == null
+            || !Objects.equals(thisClass, TypesUtils.getTypeElement(thisExpr.getType()))) {
           result[0] = true;
         }
         return super.visitThisReference(thisExpr, unused);

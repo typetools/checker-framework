@@ -950,7 +950,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     boolean checkedAny = false;
     // A declaration in a class that has no side-effect contract, or null if there is none.
-    @Nullable ExecutableElement uncontractedClassDeclaration = null;
+    ExecutableElement uncontractedClassDeclaration = null;
     for (ExecutableElement declaration : declarations) {
       if (hasSideEffectContract(declaration)) {
         checkImplicitCall(node, declaration, receiver);
