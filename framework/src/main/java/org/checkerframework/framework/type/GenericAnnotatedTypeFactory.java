@@ -282,14 +282,23 @@ public abstract class GenericAnnotatedTypeFactory<
   // Set in postInit only
   protected FlowAnalysis analysis;
 
+  /** The transfer function that {@link #analysis} uses. */
   // Set in postInit only
   protected TransferFunction transfer;
 
-  // Maintain for every class the store that is used when we analyze initialization code
-  protected Store initializationStore;
+  /**
+   * The store that the analysis of the next instance initializer of the current class starts with,
+   * where an initializer is a field initializer or an initializer block. If this is null, the
+   * analysis starts with the class's captured store, if any.
+   */
+  protected @Nullable Store initializationStore;
 
-  // Maintain for every class the store that is used when we analyze static initialization code
-  protected Store initializationStaticStore;
+  /**
+   * The store that the analysis of the next static initializer of the current class starts with,
+   * where an initializer is a field initializer or an initializer block. If this is null, the
+   * analysis starts with the class's captured store, if any.
+   */
+  protected @Nullable Store initializationStaticStore;
 
   /**
    * Caches for {@link AnalysisResult#runAnalysisFor(Node, Analysis.BeforeOrAfter, TransferInput,
