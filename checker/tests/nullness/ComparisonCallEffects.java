@@ -271,9 +271,15 @@ public class ComparisonCallEffects {
 
   static Cursor sharedCursor = new Cursor();
 
-  // Might increment `ComparisonCallEffects.count`.
+  static class Counter {
+    static int count;
+  }
+
+  // Might increment `Counter.count`.  `Counter` is a different class than `ComparisonCallEffects`,
+  // because a store conservatively assumes that a write to a static field of a class might change
+  // the value of a call to a static method of the same class.
   @Deterministic
-  @SideEffectsOnly("ComparisonCallEffects.count")
+  @SideEffectsOnly("Counter.count")
   static Cursor shared() {
     return sharedCursor;
   }
