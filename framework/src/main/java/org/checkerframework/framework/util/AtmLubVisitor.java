@@ -302,6 +302,25 @@ class AtmLubVisitor extends AbstractAtmComboVisitor<Void, AnnotatedTypeMirror> {
         : typeArg;
   }
 
+  /**
+   * Side-effects {@code lubLowerBound} and {@code lubUpperBound}, which are the bounds of a
+   * wildcard or captured type variable that is a type argument of a least upper bound, to have the
+   * qualifiers of the bounds of the least upper bound of two type arguments.
+   *
+   * <p>The qualifiers of {@code lubUpperBound} are those of the least upper bound of {@code
+   * type1UpperBound} and {@code type2UpperBound}. In each hierarchy in which both {@code
+   * type1LowerBound} and {@code type2LowerBound} have a primary annotation, the primary annotation
+   * of {@code lubLowerBound} is the greatest lower bound of those two annotations. Every other
+   * qualifier of {@code lubLowerBound} is that of the least upper bound of {@code type1LowerBound}
+   * and {@code type2LowerBound}.
+   *
+   * @param type1LowerBound the lower bound of the first type argument
+   * @param type1UpperBound the upper bound of the first type argument
+   * @param type2LowerBound the lower bound of the second type argument
+   * @param type2UpperBound the upper bound of the second type argument
+   * @param lubLowerBound the lower bound to side-effect
+   * @param lubUpperBound the upper bound to side-effect
+   */
   private void lubWildcard(
       AnnotatedTypeMirror type1LowerBound,
       AnnotatedTypeMirror type1UpperBound,
