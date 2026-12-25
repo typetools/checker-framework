@@ -368,6 +368,12 @@ public class DesugaredCalls {
     try (Resource r = new Resource()) {}
   }
 
+  // A try-with-resources statement does not call `close()` on a null resource.
+  @SideEffectsOnly("this")
+  void tryWithNullResource() {
+    try (Resource r = null) {}
+  }
+
   static class SelfClosingResource implements AutoCloseable {
     boolean closed;
 
@@ -460,6 +466,39 @@ public class DesugaredCalls {
   @SideEffectsOnly("this")
   void tryWithResourcesOnMergedGetterCloseable(MergedGetterCloseable c) {
     // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
+  }
+
+  // The only contract names the getter, so the error comes from the getter's result itself, not
+  // from a sibling contract that names `DesugaredCalls.log`.
+  abstract static class UnannotatedCloseableBase implements AutoCloseable {
+    @Override
+    public abstract void close();
+  }
+
+  interface GetterCloseable extends AutoCloseable {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.getLog()")
+    void close();
+  }
+
+  abstract static class MergedUnannotatedGetterCloseable extends UnannotatedCloseableBase
+      implements GetterCloseable {}
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnMergedUnannotatedGetterCloseable(MergedUnannotatedGetterCloseable c) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
+  }
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnGetterCloseable(GetterCloseable c) throws Exception {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
+  }
+
+  @SideEffectsOnly("DesugaredCalls.getLog()")
+  void tryWithResourcesOnGetterCloseablePermitted(GetterCloseable c) throws Exception {
     try (c) {}
   }
 
