@@ -97,6 +97,29 @@ public class ReassignedFieldSeonly {
     a[i].value++;
   }
 
+  @SideEffectsOnly("#1")
+  static void assignVariableElementThenWriteThroughElement(Node[] nodes, int k) {
+    nodes[k] = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    nodes[0].value++;
+  }
+
+  // Stores to other elements of an array that a field holds do not change an element.
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignOtherElementsThenWriteThroughFieldElement(Node p, Node[] other) {
+    p.children[1] = SHARED;
+    other[2] = SHARED;
+    p.children[0].value++;
+  }
+
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignSameElementThenWriteThroughFieldElement(Node p, Node[] other) {
+    p.children[1] = SHARED;
+    other[0] = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.children[0].value++;
+  }
+
   @SideEffectsOnly("#1.next")
   static void reassignNewThenCall(Node p) {
     p.next = new Node();
@@ -1052,6 +1075,15 @@ public class ReassignedFieldSeonly {
   static void assignNullThenWriteThroughField(Node p) {
     p.next = null;
     p.next.value++;
+  }
+
+  // An assignment expression whose right-hand side is `null` always evaluates to `null`.
+  @SideEffectsOnly("#1")
+  static void assignNullAssignmentThenWriteThroughField(Node p) {
+    Node nil;
+    Node copy = (nil = null);
+    p.next = copy;
+    p.next.next.value++;
   }
 
   // Assigning to an element of an array does not change which array a variable denotes.
