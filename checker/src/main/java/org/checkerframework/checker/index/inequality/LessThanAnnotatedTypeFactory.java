@@ -34,6 +34,8 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.framework.type.ElementQualifierHierarchy;
 import org.checkerframework.framework.type.QualifierHierarchy;
+import org.checkerframework.framework.type.treeannotator.ListTreeAnnotator;
+import org.checkerframework.framework.type.treeannotator.TreeAnnotator;
 import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -89,6 +91,19 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
   @Override
   protected QualifierHierarchy createQualifierHierarchy() {
     return new LessThanQualifierHierarchy(this.getSupportedTypeQualifiers(), elements);
+  }
+
+  @Override
+  protected TreeAnnotator createTreeAnnotator() {
+    return new ListTreeAnnotator(
+        new CharCastTreeAnnotator(this, LESS_THAN_UNKNOWN) {
+          @Override
+          protected boolean isNonNegative(ExpressionTree tree) {
+            Long minValue = ValueCheckerUtils.getMinValue(tree, getValueAnnotatedTypeFactory());
+            return minValue != null && minValue >= 0;
+          }
+        },
+        super.createTreeAnnotator());
   }
 
   /** LessThanQualifierHierarchy. */
