@@ -34,6 +34,10 @@ public class RecordPatternAccessorPrecondition {
   void established(Object o, R r) {
     if (state != null) {
       r.value();
+    }
+    // Test `state` again, because `value()` is not pure, so invoking it discards the refinement of
+    // `state`.
+    if (state != null) {
       if (o instanceof R(var v)) {
         v.toString();
       }
