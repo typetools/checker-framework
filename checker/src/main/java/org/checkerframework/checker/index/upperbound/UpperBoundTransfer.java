@@ -247,8 +247,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // `namesTargetElement` removes the facts that might name the element, such as the fact
       // `@LTLengthOf("rows[0]")` for `k`, which describes the old row.
       Predicate<String> namesTargetElement = mightNameAssignedElement(arrayExpr);
-      Predicate<String> stalePrevious =
-          namesTarget.or(namesTargetElement).or(namesAssignedInDims);
+      Predicate<String> stalePrevious = namesTarget.or(namesTargetElement).or(namesAssignedInDims);
       String arrayString = arrayExpr.toString();
       LessThanLengthOf newInfo =
           (LessThanLengthOf) UBQualifier.createUBQualifier(arrayString, "-1");
@@ -267,8 +266,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // assignment, as `sizes[box.n + (box = other).width]` reads `box.n`, but a Java expression
       // omits the qualifier `(box = other)` of the static field `Box.width`.
       // `insertUnlessStale` checks for variables that `dim` itself assigns.
-      Predicate<String> staleNew =
-          namesTarget.or(namesTargetElement).or(namesAssignedInLaterDims);
+      Predicate<String> staleNew = namesTarget.or(namesTargetElement).or(namesAssignedInLaterDims);
 
       // The refinements of `dim` and of its operands hold when `node` completes.  Code that is
       // evaluated later, as `i = 0` in `sink(a = new int[i + 1], a[i], i = 0)`, does not matter.
@@ -480,13 +478,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * not polymorphic, other than {@code Math.min}: the type of such a call is the declared type of
    * the value that the method returns, as for a {@code float} parameter. It is also the case for a
    * conditional expression, or a call to {@code Math.min}, each of whose arms or arguments is such
-   * a {@code float} or an exact conversion to {@code float} (see {@link #isExactConversionToFloat}),
-   * as for {@code Math.min(limit, 10f)} for a {@code float} {@code limit}. The Upper Bound Checker
-   * gives a call to {@code Math.min} a type that it computes from the types of the arguments. It is
-   * not the case for other {@code float} expressions, such as {@code b ? n : 0f} for an {@code int}
-   * {@code n}, which rounds {@code n} but might have its type, {@code Math.min(b ? n : f, 0f)},
-   * which might have the type of that conditional expression, or a call to a method whose return
-   * type is {@code @PolyUpperBound}, which might have the type of an argument that the call rounds.
+   * a {@code float} or an exact conversion to {@code float} (see {@link
+   * #isExactConversionToFloat}), as for {@code Math.min(limit, 10f)} for a {@code float} {@code
+   * limit}. The Upper Bound Checker gives a call to {@code Math.min} a type that it computes from
+   * the types of the arguments. It is not the case for other {@code float} expressions, such as
+   * {@code b ? n : 0f} for an {@code int} {@code n}, which rounds {@code n} but might have its
+   * type, {@code Math.min(b ? n : f, 0f)}, which might have the type of that conditional
+   * expression, or a call to a method whose return type is {@code @PolyUpperBound}, which might
+   * have the type of an argument that the call rounds.
    *
    * @param rhs the right-hand side of an assignment to a {@code float} or {@code Float}
    * @return true if the value of {@code rhs} is a {@code float} whose type does not come from an
@@ -692,14 +691,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Returns a predicate that is true of each Java expression that might name the array element
-   * that {@code targetExpr} denotes, or a predicate that is always false if {@code targetExpr} is
-   * not an array access. An array element has no {@link VariableElement}, so {@link
-   * #mightNameAssignedVariable} does not handle it. An expression names the element {@code
-   * rows[0]} if it contains an array access whose array might alias {@code rows}, such as {@code
-   * rows[0]}, {@code rows[i]}, or {@code alias[0]}, or a method call that might return the element.
-   * This method is conservative: it returns a predicate that is true of each expression that
-   * contains an array access or a method call (or a parenthesis, as in a cast).
+   * Returns a predicate that is true of each Java expression that might name the array element that
+   * {@code targetExpr} denotes, or a predicate that is always false if {@code targetExpr} is not an
+   * array access. An array element has no {@link VariableElement}, so {@link
+   * #mightNameAssignedVariable} does not handle it. An expression names the element {@code rows[0]}
+   * if it contains an array access whose array might alias {@code rows}, such as {@code rows[0]},
+   * {@code rows[i]}, or {@code alias[0]}, or a method call that might return the element. This
+   * method is conservative: it returns a predicate that is true of each expression that contains an
+   * array access or a method call (or a parenthesis, as in a cast).
    *
    * @param targetExpr the Java expression for the left-hand side of an assignment
    * @return a predicate that is true of each Java expression that might name the array element that
@@ -840,9 +839,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       Predicate<String> stalePrevious,
       Predicate<String> staleNew) {
     if (atypeFactory.hasLowerBoundTypeByClass(other, Positive.class)) {
-      Long minValue =
-          ValueCheckerUtils.getMinValue(
-              other.getTree(), atypeFactory.getValueAnnotatedTypeFactory());
+      Long minValue = getMinValue(other, atypeFactory.getValueAnnotatedTypeFactory());
       // Not a LessThanLengthOf if adding 1 overflows every offset; then it is UNKNOWN.
       UBQualifier typeOfNode =
           (minValue != null && minValue > 1)
@@ -1502,12 +1499,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * Returns true if the value of {@code operand}, an operand of a comparison, is the result of a
    * primitive conversion or cast that might round the value, possibly through assignments, exact
    * widening conversions (see {@link #isExactWidening}), casts that widen exactly (see {@link
-   * #isExactConversion}), and identity casts (see {@link #isIdentityCast}), as for {@code
-   * (double) l} or {@code d = l} where {@code d} is a {@code double} and {@code l} is a {@code
-   * long}. Returns false for an exact widening of a value that is not itself converted, as for a
-   * {@code float} variable {@code f} in {@code limit == f}, where {@code limit} is a {@code
-   * double}, for {@code (double) n}, where {@code n} is an {@code int}, or for {@code (double) d},
-   * where {@code d} is a {@code double}.
+   * #isExactConversion}), and identity casts (see {@link #isIdentityCast}), as for {@code (double)
+   * l} or {@code d = l} where {@code d} is a {@code double} and {@code l} is a {@code long}.
+   * Returns false for an exact widening of a value that is not itself converted, as for a {@code
+   * float} variable {@code f} in {@code limit == f}, where {@code limit} is a {@code double}, for
+   * {@code (double) n}, where {@code n} is an {@code int}, or for {@code (double) d}, where {@code
+   * d} is a {@code double}.
    *
    * @param operand an operand of a comparison
    * @return true if the value of {@code operand} is the result of a conversion or cast that might
@@ -1575,8 +1572,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *
    * @param operand the value that is converted
    * @param to the kind of the type to which {@code operand} is converted
-   * @return true if converting {@code operand} to {@code to} widens it exactly, and the bound of the
-   *     operand holds for its value
+   * @return true if converting {@code operand} to {@code to} widens it exactly, and the bound of
+   *     the operand holds for its value
    */
   private boolean isExactConversion(Node operand, TypeKind to) {
     TypeKind from = operand.getType().getKind();
@@ -2132,9 +2129,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * expression for the conversion cannot represent the assignment, but the sides of the assignment,
    * {@code f} and {@code x}, have the value of the conversion (see {@link #nodesWithValueOf}).
    *
-   * <p>The caller must check separately whether the bound of an operand might describe a value
-   * from before rounding, as for a {@code float} that was converted from an {@code int}: this
-   * method does not.
+   * <p>The caller must check separately whether the bound of an operand might describe a value from
+   * before rounding, as for a {@code float} that was converted from an {@code int}: this method
+   * does not.
    *
    * @param node a node in an operand of a comparison
    * @return the assignment that {@code node} converts exactly, or {@code node}
@@ -2173,13 +2170,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * comparison have the type of the conversion, so nothing converts the rounded value again; and
    * {@code larger} is an integral value that the comparison converts to that type. Then the
    * comparison rounds both integral values to the same type, and rounding to a type is monotonic:
-   * if the integral value of {@code larger} were at most the other, then its rounded value would
-   * be at most the other's rounded value. For example, {@code (f = i) < a.length} implies {@code i
-   * < a.length}. It is not the case if {@code larger} is a floating-point value: if {@code larger}
-   * is 16777216.5 and {@code i} is 16777217, then {@code larger > (f = i)}, because {@code f} is
-   * 16777216.0f. Nor is it the case if the comparison converts the rounded value to {@code
-   * double}, as in {@code (double) (f = i) < a.length}: that conversion does not round {@code
-   * a.length} in the same way.
+   * if the integral value of {@code larger} were at most the other, then its rounded value would be
+   * at most the other's rounded value. For example, {@code (f = i) < a.length} implies {@code i <
+   * a.length}. It is not the case if {@code larger} is a floating-point value: if {@code larger} is
+   * 16777216.5 and {@code i} is 16777217, then {@code larger > (f = i)}, because {@code f} is
+   * 16777216.0f. Nor is it the case if the comparison converts the rounded value to {@code double},
+   * as in {@code (double) (f = i) < a.length}: that conversion does not round {@code a.length} in
+   * the same way.
    *
    * @param larger the greater operand of a strict comparison
    * @param smaller the lesser operand of the comparison
