@@ -11,6 +11,7 @@
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import org.checkerframework.checker.nullness.qual.KeyFor;
 
 @SuppressWarnings({"case.pattern.unsafe", "instanceof.pattern.unsafe"}) // not under test
@@ -19,11 +20,12 @@ public class KeyForCasePatternReassignedMap {
   Map<String, Object> f = new HashMap<>();
 
   // The guard is evaluated before the body, so neither the local variable `k` nor the pattern
-  // variable `key`, which the body declares, is in scope in the guard.
+  // variable `key`, which the body declares, is in scope in the guard.  The guard assigns the field
+  // within a lambda expression, because javac forbids a guard to assign the field directly.
   void inGuard(Object o, Map<String, Object> other) {
     switch (o) {
       case String s
-      when (this.f = other).isEmpty():
+      when test(() -> (this.f = other).isEmpty()):
         @SuppressWarnings("keyfor") // the test does not verify the initial value
         @KeyFor("this.f") String k = s;
         if (!(o instanceof @KeyFor("this.f") String key)) {
@@ -33,6 +35,10 @@ public class KeyForCasePatternReassignedMap {
       default:
         break;
     }
+  }
+
+  boolean test(BooleanSupplier condition) {
+    return condition.getAsBoolean();
   }
 
   // The pattern variable `key` is in scope in the body of its case, but not in another case.
