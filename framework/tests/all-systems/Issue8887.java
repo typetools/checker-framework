@@ -1,5 +1,6 @@
 // Test case for https://github.com/typetools/checker-framework/issues/8887
 
+import java.util.Iterator;
 import java.util.List;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -9,7 +10,23 @@ class Issue8887 {
     throw new Error();
   }
 
+  static <F, T> Iterator<T> transform(Iterator<F> from, Function<F, T> f) {
+    throw new Error();
+  }
+
+  static <C> C minimum(Iterator<String> it, Function<String, C> objective) {
+    throw new Error();
+  }
+
+  static class Box<F, T> {
+    Box(List<F> from, Function<F, T> f) {}
+  }
+
   static <C> void g(List<String> list) {}
+
+  static <C> void gIterator(Iterator<String> it) {}
+
+  static <C> void gBox(Box<Function<String, String>, String> box) {}
 
   static <C> void gSupplier(Supplier<List<String>> s) {}
 
@@ -21,6 +38,22 @@ class Issue8887 {
 
   void argument(List<Function<String, String>> rules) {
     g(transform(rules, rule -> rule.apply("")));
+  }
+
+  void parenthesizedArgument(List<Function<String, String>> rules) {
+    g((transform(rules, rule -> rule.apply(""))));
+  }
+
+  void iteratorArgument(List<Function<String, String>> rules) {
+    gIterator(transform(rules.iterator(), rule -> rule.apply("")));
+  }
+
+  void newClassArgument(List<Function<String, String>> rules) {
+    gBox(new Box<>(rules, rule -> rule.apply("")));
+  }
+
+  Object minimizeBy(Function<String, Integer> objective, List<Function<String, String>> rules) {
+    return minimum(transform(rules.iterator(), rule -> rule.apply("")), objective);
   }
 
   void conditionalArgument(boolean b, List<Function<String, String>> rules) {
