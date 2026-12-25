@@ -229,10 +229,13 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       f.replaceAnnotations(projected, javacType);
       return true;
     }
+    if (javacType.getKind() != TypeKind.DECLARED && javacType.getKind() != TypeKind.ARRAY) {
+      return false;
+    }
+    // Array types are covariant, so the component types can have different erasures, as for V[]
+    // and Runnable[], where V is declared as `V extends Number & Runnable`.  Recurse into the
+    // component types rather than calling `AnnotatedTypes.asSuper` on the array types.
     if (projected.getKind() == TypeKind.ARRAY && javacType.getKind() == TypeKind.ARRAY) {
-      // Copy the qualifiers of the components before comparing erasures:  the erasure of V[] is the
-      // erasure of the leftmost bound of V, but V[] is also a subtype of the arrays of V's other
-      // bounds.
       if (!copyQualifiers(
           ((AnnotatedArrayType) projected).getComponentType(),
           ((AnnotatedArrayType) javacType).getComponentType(),
@@ -241,9 +244,6 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       }
       javacType.replaceAnnotations(projected.getPrimaryAnnotations());
       return true;
-    }
-    if (javacType.getKind() != TypeKind.DECLARED && javacType.getKind() != TypeKind.ARRAY) {
-      return false;
     }
     // `projected` can be a type variable whose erasure is that of `javacType`:  for example, V and
     // List<? extends Number>, where V is declared as `V extends List<Integer>`.
@@ -370,8 +370,8 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
   /**
    * Returns true if, for each bound B of {@code supertype}, some bound of {@code subtype} has an
    * erasure that is a subtype of the erasure of B. The bounds of a type are as computed by {@link
-   * #bounds}. If both types are arrays of references, returns the result for their components
-   * instead, so that V[] is a subtype of each array of a bound of V.
+   * #bounds}. If both types are arrays of reference types, this method compares their component
+   * types instead, because the erasure of a component type can lose the bound that relates them.
    *
    * @param subtype a type
    * @param supertype a type
@@ -381,6 +381,9 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    */
   private static boolean isErasedSubtypeOfEachBound(
       TypeMirror subtype, TypeMirror supertype, Types types) {
+    // Arrays of reference types are covariant.  For V[] and Runnable[], where V is declared as
+    // `V extends Number & Runnable`, the erasure of V[] is Number[], which is not a subtype of
+    // Runnable[].
     if (subtype.getKind() == TypeKind.ARRAY && supertype.getKind() == TypeKind.ARRAY) {
       TypeMirror subComponent = ((ArrayType) subtype).getComponentType();
       TypeMirror superComponent = ((ArrayType) supertype).getComponentType();
