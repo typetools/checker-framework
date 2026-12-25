@@ -332,8 +332,9 @@ public abstract class AbstractType {
    *
    * <p>This is a heuristic: it takes into account only the bounds that the inference variables have
    * when the constraint is reduced, not bounds that later constraints add. To make those bounds
-   * available, a subtyping constraint for which {@link #hasDifferingIntersectionViews} is true is
-   * reduced after the other constraints in its constraint set.
+   * available, inference defers a subtyping constraint for which {@link
+   * #hasDifferingIntersectionViews} is true, and reduces it as late as possible; see {@link
+   * org.checkerframework.framework.util.typeinference8.constraint.ReductionResult.Deferred}.
    *
    * @param superType a parameterized declared type, which need not be a proper type
    * @return the supertype of this type that is the class of {@code superType}, viewed through a

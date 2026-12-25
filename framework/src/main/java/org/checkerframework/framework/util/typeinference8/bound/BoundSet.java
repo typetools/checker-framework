@@ -6,6 +6,8 @@ import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import org.checkerframework.framework.util.typeinference8.constraint.Constraint;
+import org.checkerframework.framework.util.typeinference8.constraint.ConstraintSet;
 import org.checkerframework.framework.util.typeinference8.constraint.ReductionResult;
 import org.checkerframework.framework.util.typeinference8.types.CaptureVariable;
 import org.checkerframework.framework.util.typeinference8.types.Dependencies;
@@ -32,6 +34,12 @@ public class BoundSet implements ReductionResult {
 
   /** All capture bounds. */
   private final LinkedHashSet<CaptureBound> captures;
+
+  /**
+   * The constraints whose reduction has been deferred (see {@link ReductionResult.Deferred}).
+   * {@link #reduceDeferred} reduces them.
+   */
+  private final ConstraintSet deferred;
 
   /** The context. */
   private final Java8InferenceContext context;
@@ -63,6 +71,7 @@ public class BoundSet implements ReductionResult {
     assert context != null;
     this.variables = new LinkedHashSet<>();
     this.captures = new LinkedHashSet<>();
+    this.deferred = new ConstraintSet();
     this.context = context;
     this.containsFalse = false;
     this.pendingUncheckedConversion = false;
@@ -78,6 +87,8 @@ public class BoundSet implements ReductionResult {
     this.containsFalse = toCopy.containsFalse;
     this.captures = new LinkedHashSet<>(toCopy.captures);
     this.variables = new LinkedHashSet<>(toCopy.variables);
+    this.deferred = new ConstraintSet();
+    this.deferred.addAll(toCopy.deferred);
     this.pendingUncheckedConversion = toCopy.pendingUncheckedConversion;
     this.annoInferenceFailed = toCopy.annoInferenceFailed;
     this.errorMsg = toCopy.errorMsg;
@@ -118,9 +129,10 @@ public class BoundSet implements ReductionResult {
   }
 
   /**
-   * Merges {@code newSet} into this bound set.
+   * Merges {@code newSet} into this bound set. Moves the deferred constraints of {@code newSet} to
+   * this bound set, so that each one is reduced only once.
    *
-   * @param newSet bound set to merge
+   * @param newSet bound set to merge; this method removes its deferred constraints
    * @return true if the merge changed this bound set
    */
   public boolean merge(BoundSet newSet) {
@@ -129,6 +141,10 @@ public class BoundSet implements ReductionResult {
     containsFalse |= newSet.containsFalse;
     pendingUncheckedConversion |= newSet.pendingUncheckedConversion;
     annoInferenceFailed |= newSet.annoInferenceFailed;
+    while (!newSet.deferred.isEmpty()) {
+      deferred.add(newSet.deferred.pop());
+      changed = true;
+    }
     if (this.errorMsg.isEmpty()) {
       this.errorMsg = newSet.errorMsg;
     } else if (!newSet.errorMsg.isEmpty()) {
@@ -424,6 +440,35 @@ public class BoundSet implements ReductionResult {
    */
   public void reachFixedPoint() {
     incorporateToFixedPoint(new BoundSet(context));
+  }
+
+  /**
+   * Adds {@code constraint} to the constraints that {@link #reduceDeferred} reduces.
+   *
+   * @param constraint a constraint whose reduction is deferred
+   */
+  public void addDeferred(Constraint constraint) {
+    deferred.add(constraint);
+  }
+
+  /**
+   * Reduces each deferred constraint, and incorporates the result into this bound set.
+   *
+   * <p>Until this method is called, this bound set lacks the bounds that the deferred constraints
+   * imply, including those on the Java types of the inference variables. So a client must call this
+   * method before it makes any decision that depends on all the bounds, such as before it resolves
+   * a variable. A client should otherwise call this method as late as possible, because the bounds
+   * from other constraints affect the result of reducing a deferred constraint.
+   *
+   * <p>Incorporates the result of reducing each constraint before reducing the next one, because
+   * those bounds affect the next one too.
+   */
+  public void reduceDeferred() {
+    while (!containsFalse && !deferred.isEmpty()) {
+      deferred.applyInstantiations();
+      ConstraintSet next = new ConstraintSet(deferred.pop());
+      incorporateToFixedPoint(next.reduce(context));
+    }
   }
 
   /**

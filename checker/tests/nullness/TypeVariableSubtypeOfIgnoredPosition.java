@@ -339,6 +339,41 @@ public class TypeVariableSubtypeOfIgnoredPosition {
     iHolder2Array(nonNullU, nble, hs);
   }
 
+  static <B extends @Nullable Object> Box<B> boxOf(IHolder2<B, @Nullable String> h) {
+    throw new Error();
+  }
+
+  static <B extends @Nullable Object> void takeBoxes(Box<B> b1, Box<B> b2) {}
+
+  interface Supplier<T extends @Nullable Object> {
+    T get(String s);
+  }
+
+  static <B extends @Nullable Object> void takeSupplier(
+      IHolder2<B, @Nullable String> h, Supplier<B> f) {}
+
+  // Only a constraint that inference reduces after the constraint H <: IHolder2<B, @Nullable
+  // String> requires that B be @Nullable U:  in the call of `takeBoxes`, the constraint on the
+  // result of `boxOf`, and in the call of `takeSupplier`, the constraint on the body of the
+  // implicitly typed lambda.  Both components of the upper bound of H agree with the type argument
+  // @Nullable String, but only the second component, NullableIHolder2<U>, makes B @Nullable U.
+  static <U extends @Nullable Object, H extends NonNullNullableIHolder2<U> & NullableIHolder2<U>>
+      void testIntersectionLaterConstraint(Box<@Nullable U> nullableU, @Nullable U nble, H h) {
+    takeBoxes(nullableU, boxOf(h));
+    takeSupplier(h, s -> nble);
+  }
+
+  // As above, but only the first component, NullableNonNullIHolder2<U>, makes B @Nullable U, and
+  // only the second component agrees with the type argument @Nullable String.
+  static <
+          U extends @Nullable Object,
+          H extends NullableNonNullIHolder2<U> & NonNullNullableIHolder2<U>>
+      void testIntersectionLaterConstraintInconsistent(
+          Box<@Nullable U> nullableU, @Nullable U nble, H h) {
+    takeBoxes(nullableU, boxOf(h));
+    takeSupplier(h, s -> nble);
+  }
+
   static <B extends @Nullable Object> void takeIHolder2Extends(
       Box<B> b, IHolder2<? extends B, @Nullable String> h) {}
 
@@ -421,5 +456,75 @@ public class TypeVariableSubtypeOfIgnoredPosition {
           K extends NullablePairIHolder2<U> & NullablePairIHolder2Copy<U>>
       void testTwoIntersectionsSameNestedViews(H h, K k) {
     takeTwoPairIHolder2s(h, k);
+  }
+
+  static <B extends @Nullable Object, S extends IHolder2<B, @Nullable String>, R extends Holder<B>>
+      void iHolder2AndHolder(S s, R r) {}
+
+  // The formal parameter types are inference variables, so the constraint H <: IHolder2<B,
+  // @Nullable String> arises when inference incorporates the bounds of S, and the constraint that
+  // makes B @Nullable U arises when inference incorporates the bounds of R.  Both components of the
+  // upper bound of H agree with the type argument @Nullable String, but only the second component,
+  // NullableIHolder2<U>, makes B @Nullable U.
+  static <U extends @Nullable Object, H extends NonNullNullableIHolder2<U> & NullableIHolder2<U>>
+      void testIntersectionBoundedFormals(H h, Holder<@Nullable U> nullableHolder) {
+    iHolder2AndHolder(h, nullableHolder);
+  }
+
+  // As above, but only the first component, NullableNonNullIHolder2<U>, makes B @Nullable U, and
+  // only the second component agrees with the type argument @Nullable String.
+  static <
+          U extends @Nullable Object,
+          H extends NullableNonNullIHolder2<U> & NonNullNullableIHolder2<U>>
+      void testIntersectionBoundedFormalsInconsistent(H h, Holder<@Nullable U> nullableHolder) {
+    iHolder2AndHolder(h, nullableHolder);
+  }
+
+  static <B extends @Nullable Object> Box<B> idBox(Box<B> b) {
+    return b;
+  }
+
+  // As testIntersectionLaterConstraint, but the call of `boxOf` is nested more deeply.
+  static <U extends @Nullable Object, H extends NonNullNullableIHolder2<U> & NullableIHolder2<U>>
+      void testIntersectionLaterConstraintNested(Box<@Nullable U> nullableU, boolean b, H h) {
+    takeBoxes(nullableU, idBox(idBox(boxOf(h))));
+    takeBoxes(idBox(boxOf(h)), nullableU);
+    takeBoxes(nullableU, b ? boxOf(h) : boxOf(h));
+  }
+
+  interface Function<P extends @Nullable Object, R extends @Nullable Object> {
+    R apply(P p);
+  }
+
+  static <B extends @Nullable Object, R extends @Nullable Object> R applyTo(
+      IHolder2<B, @Nullable String> h, Function<B, R> f) {
+    throw new Error();
+  }
+
+  // The type of the lambda's parameter is B, whose only bound comes from the constraint H <:
+  // IHolder2<B, @Nullable String>.  So inference must reduce that constraint before it resolves B,
+  // which it does before it examines the body of the lambda.
+  static <U extends Number, H extends NonNullNullableIHolder2<U> & NullableIHolder2<U>>
+      void testIntersectionLambdaParameter(H h) {
+    int i = applyTo(h, x -> x.intValue());
+    String s = applyTo(h, String::valueOf);
+  }
+
+  // Every component of the upper bound of H makes B @Nullable U, so no choice of a component makes
+  // these calls legal.
+  static <U extends @Nullable Object, H extends NullableIHolder2<U> & NullableNonNullIHolder2<U>>
+      void testIntersectionLaterConstraintError(
+          Box<@NonNull U> nonNullU, Holder<@NonNull U> nonNullHolder, H h) {
+    // :: error: [argument]
+    takeBoxes(nonNullU, boxOf(h));
+    // :: error: [type.arguments.not.inferred]
+    iHolder2AndHolder(h, nonNullHolder);
+  }
+
+  // Every component of the upper bound of H makes B @NonNull U.
+  static <U extends @Nullable Object, H extends NonNullNullableIHolder2<U> & NonNullIHolder2<U>>
+      void testIntersectionLambdaError(@Nullable U nble, H h) {
+    // :: error: [type.arguments.not.inferred]
+    takeSupplier(h, s -> nble);
   }
 }

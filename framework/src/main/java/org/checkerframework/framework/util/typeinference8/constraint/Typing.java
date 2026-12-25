@@ -59,8 +59,8 @@ public class Typing extends TypeConstraint {
   private final boolean qualifiersMustMatch;
 
   /**
-   * True if reducing this constraint has been deferred until after the other constraints in its
-   * constraint set (see {@link ReductionResult.Deferred}), so that it must not be deferred again.
+   * True if reducing this constraint has been deferred (see {@link ReductionResult.Deferred}), so
+   * that it must not be deferred again.
    */
   private boolean deferred = false;
 
@@ -311,9 +311,10 @@ public class Typing extends TypeConstraint {
       // bound, which javac uses.
       // Which bound is chosen depends on the bounds that the inference variables have now, so if
       // the bounds give views that differ at a type argument of T that contains an inference
-      // variable, then defer the choice until the other constraints in this constraint set, such
-      // as those of later arguments of a method invocation, have been reduced and have added their
-      // bounds.  If the views differ only at proper type arguments of T, then the choice does not
+      // variable, then defer the choice until the other constraints, such as those of later
+      // arguments of a method invocation or of an enclosing method invocation, have been reduced
+      // and have added their bounds.  If the views differ only at proper type arguments of T, then
+      // the choice does not
       // depend on the bounds and adds the same bounds either way, so the constraint is not
       // deferred, and a deferred constraint can use the bounds that it adds.
       if (!deferred && !T.isRaw() && capturedS.hasDifferingIntersectionViews(T)) {

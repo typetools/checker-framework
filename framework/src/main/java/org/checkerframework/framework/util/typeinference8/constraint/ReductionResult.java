@@ -10,12 +10,14 @@ import org.checkerframework.framework.util.typeinference8.bound.BoundSet;
 public interface ReductionResult {
 
   /**
-   * A reduction result that says that a constraint should be reduced again after the other
-   * constraints in its constraint set, because reducing them can add bounds that its reduction
-   * depends on. A constraint that gives this result must not give it again when it is reduced
-   * again, so that reduction terminates.
+   * A reduction result that says that a constraint should be reduced again as late as possible,
+   * because reducing other constraints can add bounds that its reduction depends on. Those
+   * constraints include ones that are not in the same constraint set, such as the constraint on the
+   * return type of a method invocation. {@link BoundSet#reduceDeferred} reduces the constraint
+   * again. A constraint that gives this result must not give it again when it is reduced again, so
+   * that reduction terminates.
    *
-   * @param constraint the constraint to reduce after the other constraints in its constraint set
+   * @param constraint the constraint to reduce later
    */
   record Deferred(Constraint constraint) implements ReductionResult {}
 

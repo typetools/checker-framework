@@ -500,8 +500,7 @@ public class ConstraintSet implements ReductionResult {
     } else if (result == UNCHECKED_CONVERSION) {
       boundSet.setPendingUncheckedConversion(true);
     } else if (result instanceof ReductionResult.Deferred deferred) {
-      // Add the constraint to the end of this set, so that it is reduced after the others.
-      this.add(deferred.constraint());
+      boundSet.addDeferred(deferred.constraint());
     } else {
       throw new RuntimeException("Not found " + result);
     }
