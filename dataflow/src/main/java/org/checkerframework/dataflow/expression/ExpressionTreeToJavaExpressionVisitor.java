@@ -993,9 +993,7 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
       return outer == null ? null : getIdentifierAsInnerClassName(outer.getType(), name);
     } else if (typeTree instanceof ArrayTypeTree arrayTypeTree) {
       ClassName elementType = typeTreeToClassName(arrayTypeTree.getType());
-      return elementType == null
-          ? null
-          : new ClassName(types.getArrayType(elementType.getType()));
+      return elementType == null ? null : new ClassName(types.getArrayType(elementType.getType()));
     } else {
       // A primitive type, or a kind of type that this visitor does not handle.
       JavaExpression result = typeTree.accept(this, null);
