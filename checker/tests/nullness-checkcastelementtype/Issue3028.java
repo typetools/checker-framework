@@ -1356,8 +1356,7 @@ public class Issue3028 {
 
   // The component type of `box.get()` is a captured type variable whose upper bound is the
   // intersection `T & Runnable`, one of whose bounds is a type variable.  javac reports an
-  // unchecked
-  // cast.
+  // unchecked cast.
   @SuppressWarnings("unchecked")
   <T extends @NonNull List<@NonNull String>> void upcastArrayOfCapturedIntersection(
       RunnableItems<? extends T> box) {
