@@ -158,7 +158,40 @@ public class NullnessTransfer
     }
   }
 
-  /** Refine the given result to @NonNull. */
+  /**
+   * If {@code node} is non-null in {@code storeBeforeInvocation}, sets {@code node} to non-null in
+   * each exceptional store of {@code result}.
+   *
+   * @param result the transfer result of a method invocation
+   * @param node the receiver or an argument of the method invocation
+   * @param storeBeforeInvocation the store after the receiver and all the arguments have been
+   *     evaluated, but before the method is invoked. It accounts for an argument that assigns to
+   *     {@code node}, as in {@code m(x, x = null)}.
+   */
+  private void preserveNonNullInExceptionalStores(
+      TransferResult<NullnessValue, NullnessStore> result,
+      Node node,
+      NullnessStore storeBeforeInvocation) {
+    Map<TypeMirror, NullnessStore> exceptionalStores = result.getExceptionalStores();
+    JavaExpression expr = JavaExpression.fromNode(node);
+    if (exceptionalStores == null || !CFAbstractStore.canInsertJavaExpression(expr)) {
+      return;
+    }
+    NullnessValue valueBeforeInvocation = storeBeforeInvocation.getValue(expr);
+    if (valueBeforeInvocation == null
+        || !AnnotationUtils.containsSame(valueBeforeInvocation.getAnnotations(), NONNULL)) {
+      return;
+    }
+    for (NullnessStore exceptionalStore : exceptionalStores.values()) {
+      makeNonNull(exceptionalStore, node);
+    }
+  }
+
+  /**
+   * Refine the given result to @NonNull.
+   *
+   * @param result the transfer result whose result value to refine
+   */
   protected void refineToNonNull(TransferResult<NullnessValue, NullnessStore> result) {
     NullnessValue oldResultValue = result.getResultValue();
     NullnessValue refinedResultValue =
@@ -417,7 +450,8 @@ public class NullnessTransfer
    *
    * <p>When the invocationPreservesArgumentNullness flag is turned on, the receiver and arguments
    * that are passed to non-null parameters in a method call or constructor invocation are unsoundly
-   * assumed to be non-null after the invocation.
+   * assumed to be non-null after the invocation. If the invocation throws an exception, this
+   * assumption applies only to a receiver or argument that was non-null before the invocation.
    *
    * <p>When the flag is turned off, the analysis is sound: it checks that the method is
    * SideEffectFree or the receiver is unassignable. Only if either one of the two is true is the
@@ -436,6 +470,9 @@ public class NullnessTransfer
   @Override
   public TransferResult<NullnessValue, NullnessStore> visitMethodInvocation(
       MethodInvocationNode n, TransferInput<NullnessValue, NullnessStore> in) {
+    // The call to `super.visitMethodInvocation()` side-effects the input store.
+    NullnessStore storeBeforeInvocation =
+        nonNullAssumptionAfterInvocation ? in.getRegularStore().copy() : null;
     TransferResult<NullnessValue, NullnessStore> result = super.visitMethodInvocation(n, in);
 
     MethodInvocationTree tree = n.getTree();
@@ -450,6 +487,9 @@ public class NullnessTransfer
             || !JavaExpression.fromNode(receiver).isAssignableByOtherCode())) {
       // Make receiver non-null.
       makeNonNull(result, receiver);
+      if (storeBeforeInvocation != null) {
+        preserveNonNullInExceptionalStores(result, receiver, storeBeforeInvocation);
+      }
     }
 
     // For all formal parameters with a non-null annotation, make the actual argument non-null.
@@ -465,6 +505,9 @@ public class NullnessTransfer
               || isMethodSideEffectFree
               || !JavaExpression.fromTree(methodArgs.get(i)).isAssignableByOtherCode())) {
         makeNonNull(result, n.getArgument(i));
+        if (storeBeforeInvocation != null) {
+          preserveNonNullInExceptionalStores(result, n.getArgument(i), storeBeforeInvocation);
+        }
       }
     }
 

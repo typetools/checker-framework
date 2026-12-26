@@ -11,6 +11,10 @@ public class InvocationPreservesArgumentNullness {
 
   void take(Object o) {}
 
+  void take2(@Nullable Object o1, @Nullable Object o2) {}
+
+  void takeNonNull(Object o1, @Nullable Object o2) {}
+
   void receiverRemainsNonNull() {
     // :: error: (dereference.of.nullable)
     f.sideEffect();
@@ -21,5 +25,72 @@ public class InvocationPreservesArgumentNullness {
     // :: error: (argument)
     take(f);
     f.toString();
+  }
+
+  // A receiver or argument that is non-null before the invocation is also non-null if the
+  // invocation throws an exception.
+
+  void receiverRemainsNonNullInCatch() {
+    if (f != null) {
+      try {
+        f.sideEffect();
+      } catch (RuntimeException e) {
+        f.toString();
+      }
+    }
+  }
+
+  void argumentRemainsNonNullInCatch() {
+    if (f != null) {
+      try {
+        take(f);
+      } catch (RuntimeException e) {
+        f.toString();
+      }
+    }
+  }
+
+  void argumentRemainsNonNullInFinally() {
+    if (f != null) {
+      try {
+        take(f);
+      } finally {
+        f.toString();
+      }
+    }
+  }
+
+  // The option is about side effects of the invoked method, not about assignments in arguments.
+
+  void receiverReassignedByArgument(InvocationPreservesArgumentNullness x) {
+    @Nullable InvocationPreservesArgumentNullness local = x;
+    try {
+      local.take2(this, local = null);
+    } catch (RuntimeException e) {
+      // :: error: (dereference.of.nullable)
+      local.toString();
+    }
+  }
+
+  void argumentReassignedByLaterArgument(Object x) {
+    @Nullable Object local = x;
+    try {
+      takeNonNull(local, local = null);
+    } catch (RuntimeException e) {
+      // :: error: (dereference.of.nullable)
+      local.toString();
+    }
+  }
+
+  // The option does not affect an expression that is neither the receiver nor an argument.
+  void otherFieldInCatch() {
+    if (f != null) {
+      try {
+        sideEffect();
+      } catch (RuntimeException e) {
+        // :: error: (dereference.of.nullable)
+        f.toString();
+      }
+    }
   }
 }
