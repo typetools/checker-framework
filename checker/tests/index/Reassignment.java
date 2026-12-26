@@ -865,8 +865,8 @@ public class Reassignment {
   // The method `size()` might read `out[0]`, so no bound whose offset calls it is established.
   void dimensionOffsetCallsMethod(int @MinLen(1) [][] out, @IntRange(from = 0, to = 100) int n) {
     out[0] = new int[n + size()];
-    // :: error: [assignment]
     @LTLengthOf(value = "out[0]", offset = "size() - 1")
+    // :: error: [assignment]
     int k = n;
   }
 
@@ -874,8 +874,8 @@ public class Reassignment {
   void dimensionSubtractionOffsetCallsMethod(
       int @MinLen(1) [][] out, @IntRange(from = 100, to = 200) int n) {
     out[0] = new int[n - size()];
-    // :: error: [assignment]
     @LTLengthOf(value = "out[0]", offset = "-size() - 1")
+    // :: error: [assignment]
     int k = n;
   }
 
