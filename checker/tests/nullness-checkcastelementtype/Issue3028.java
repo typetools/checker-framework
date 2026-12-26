@@ -910,6 +910,24 @@ public class Issue3028 {
     UpperBoundChild<@NonNull String> u2 = (UpperBoundChild<@NonNull String>) s2;
   }
 
+  interface ArrayUpperBoundChild<T> extends Shared<List<? extends T[]>> {}
+
+  // The erasure of an array type retains the qualifiers of its components.
+  void downcastThroughArrayWildcardUpperBound(
+      Shared<List<? extends @NonNull String[]>> s, Shared<List<? extends @Nullable String[]>> s2) {
+    ArrayUpperBoundChild<@NonNull String> a = (ArrayUpperBoundChild<@NonNull String>) s;
+    // :: warning: [cast.unsafe]
+    ArrayUpperBoundChild<@NonNull String> a2 = (ArrayUpperBoundChild<@NonNull String>) s2;
+  }
+
+  // The erasure of the wildcard's upper bound omits the type argument of the inner List.
+  void unsafeDowncastThroughErasedArrayWildcardUpperBound(
+      Shared<List<? extends List<@Nullable String>[]>> s) {
+    ArrayUpperBoundChild<List<@NonNull String>> a =
+        // :: warning: [cast.unsafe]
+        (ArrayUpperBoundChild<List<@NonNull String>>) s;
+  }
+
   // The erasure of the wildcard's upper bound omits the type argument of the inner List.
   void unsafeDowncastThroughErasedWildcardUpperBound(
       Shared<List<? extends List<@Nullable String>>> s) {

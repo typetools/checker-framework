@@ -240,9 +240,16 @@ public class CovariantCast {
     UntaintedNestedSuperOnly<@Untainted String> n = (UntaintedNestedSuperOnly<@Untainted String>) v;
   }
 
-  // As for lowerBoundDeterminedNestedLowerBound.  @Tainted S has no proper supertype, so T is
-  // @Tainted S.
-  <S> void typeVariableDeterminedNestedLowerBound(View<List<? super @Tainted S>> v) {
+  // As for lowerBoundDeterminedNestedLowerBound.  String is final and has no type arguments, so
+  // @Tainted S has no proper supertype, so T is @Tainted S.
+  <S extends String> void typeVariableDeterminedNestedLowerBound(View<List<? super @Tainted S>> v) {
+    NestedSuperOnly<@Tainted S> n = (NestedSuperOnly<@Tainted S>) v;
+  }
+
+  // S can be `Box<@Untainted String>`, and the value of `v` can be a
+  // `NestedSuperOnly<@Tainted Box<@Tainted String>>`.
+  <S> void unsafeTypeVariableWithTypeArguments(View<List<? super @Tainted S>> v) {
+    // :: warning: [cast.unsafe]
     NestedSuperOnly<@Tainted S> n = (NestedSuperOnly<@Tainted S>) v;
   }
 
@@ -312,6 +319,20 @@ public class CovariantCast {
     ViewB<X> b = (ViewB<X>) v;
   }
 
+  // S can be `CovCell<@Untainted String>`, and the value of `v` can be a
+  // `NestedSuperOnly<@Tainted CovCell<@Tainted String>>`.
+  <S extends CovCell<@Untainted String>> void unsafeTypeVariableWithWiderTypeArgument(
+      View<List<? super @Tainted S>> v) {
+    // :: warning: [cast.unsafe]
+    NestedSuperOnly<@Tainted S> n = (NestedSuperOnly<@Tainted S>) v;
+  }
+
+  // Cell is final and its type argument is invariant, so @Tainted S has no proper supertype.
+  <S extends Cell<@Untainted String>> void typeVariableWithInvariantTypeArgument(
+      View<List<? super @Tainted S>> v) {
+    NestedSuperOnly<@Tainted S> n = (NestedSuperOnly<@Tainted S>) v;
+  }
+
   @Covariant({0, 1})
   static final class Pair<A, B> {}
 
@@ -377,6 +398,18 @@ public class CovariantCast {
     ReadOnly<@Tainted String> r = (ReadOnly<@Tainted String>) v;
   }
 
+  // As for covariantTargetNestedLowerBound.
+  <S extends String> void covariantTargetTypeVariable(View<CovList<? super @Tainted S>> v) {
+    ReadOnly<@Tainted S> r = (ReadOnly<@Tainted S>) v;
+  }
+
+  // S can be `Box<@Untainted String>`, and the value of `v` can be a
+  // `ReadOnly<@Tainted Box<@Tainted String>>`.
+  <S> void unsafeCovariantTargetTypeVariable(View<CovList<? super @Tainted S>> v) {
+    // :: warning: [cast.unsafe]
+    ReadOnly<@Tainted S> r = (ReadOnly<@Tainted S>) v;
+  }
+
   // The value of `v` can be a `ReadOnly<@Tainted String>`.
   void unsafeCovariantTargetNestedLowerBound(View<CovList<? super @Tainted String>> v) {
     // :: warning: [cast.unsafe]
@@ -393,5 +426,16 @@ public class CovariantCast {
   // compares the type argument of Class, so it determines T.
   void invariantClassTypeArgument(Shared<Class<@Untainted String>> s) {
     ClassChild<@Untainted String> c = (ClassChild<@Untainted String>) s;
+  }
+
+  interface ClassLowerBoundChild<T> extends Shared<List<? super Class<T>>> {
+    void set(T value);
+  }
+
+  // Structural equality does not compare the lower bound of a wildcard, so the value of `s` can be
+  // a `ClassLowerBoundChild<@Untainted String>`.
+  void unsafeClassInWildcardLowerBound(Shared<List<? super Class<@Tainted String>>> s) {
+    // :: warning: [cast.unsafe]
+    ClassLowerBoundChild<@Tainted String> c = (ClassLowerBoundChild<@Tainted String>) s;
   }
 }

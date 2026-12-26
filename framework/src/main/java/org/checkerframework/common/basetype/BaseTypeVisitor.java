@@ -5479,8 +5479,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * varies. This method is conservative: it returns false for a type that has a wildcard type
    * argument, for a raw type, and for a use of a type variable that has no primary qualifier. A use
    * of a type variable whose primary qualifiers are the top qualifiers, such as {@code @Tainted S},
-   * has no proper supertype. A covariant type argument must itself have no proper supertype. As
-   * {@link TypeHierarchy#isSubtype} does, this method ignores the type arguments of {@code
+   * has no proper supertype if no instantiation of the type variable has a type argument that can
+   * be widened (see {@link #hasInstantiationsWithNoWiderTypeArguments}), as for {@code S extends
+   * String}. A covariant type argument must itself have no proper supertype. As {@link
+   * TypeHierarchy#isSubtype} does, this method ignores the type arguments of {@code
    * java.lang.Class}. For example, {@code @Tainted String} has no proper supertype in the Tainting
    * Checker, but {@code @Untainted String} does.
    *
@@ -5517,30 +5519,18 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         }
       }
       case DECLARED -> {
-        AnnotatedDeclaredType declaredType = (AnnotatedDeclaredType) type;
-        if (!TypesUtils.isClass(declaredType.getUnderlyingType())) {
-          for (AnnotatedDeclaredType level = declaredType;
-              level != null;
-              level = level.getEnclosingType()) {
-            if (level.isUnderlyingTypeRaw()) {
-              return false;
-            }
-            List<AnnotatedTypeMirror> typeArgs = level.getTypeArguments();
-            List<Integer> covariantIndexes = typeHierarchy.getCovariantArgIndexes(level);
-            for (int i = 0; i < typeArgs.size(); i++) {
-              AnnotatedTypeMirror typeArg = typeArgs.get(i);
-              if (typeArg.getKind() == TypeKind.WILDCARD
-                  || (covariantIndexes.contains(i) && !hasNoProperSupertype(typeArg))) {
-                return false;
-              }
-            }
-          }
+        if (!typeArgumentsHaveNoProperSupertype((AnnotatedDeclaredType) type)) {
+          return false;
         }
       }
       case TYPEVAR -> {
-        // Every annotated use of the same type variable is a subtype of the use whose primary
-        // qualifiers are the top qualifiers.  The loop below checks the primary qualifiers; it
-        // returns false if there are none.
+        // The type variable can be instantiated by a type whose type arguments can be widened, as
+        // for `S` instantiated by `Box<@Untainted String>`: if Box is covariant, then `@Tainted
+        // Box<@Untainted String>` has the proper supertype `@Tainted Box<@Tainted String>`.
+        // The loop below checks the primary qualifiers; it returns false if there are none.
+        if (!hasInstantiationsWithNoWiderTypeArguments((AnnotatedTypeVariable) type)) {
+          return false;
+        }
       }
       default -> {
         if (!type.getKind().isPrimitive()) {
@@ -5564,6 +5554,60 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
     }
     return true;
+  }
+
+  /**
+   * Returns true if no type argument within {@code type}, including a type argument of an enclosing
+   * type, can be replaced to yield a proper supertype of {@code type}, as defined by {@link
+   * #hasNoProperSupertype}. The primary qualifiers of {@code type} are not examined.
+   *
+   * @param type a declared type
+   * @return true if no type argument within {@code type} can be replaced to yield a proper
+   *     supertype of {@code type}
+   */
+  private boolean typeArgumentsHaveNoProperSupertype(AnnotatedDeclaredType type) {
+    if (TypesUtils.isClass(type.getUnderlyingType())) {
+      // TypeHierarchy#isSubtype ignores the type arguments of Class.
+      return true;
+    }
+    for (AnnotatedDeclaredType level = type; level != null; level = level.getEnclosingType()) {
+      if (level.isUnderlyingTypeRaw()) {
+        return false;
+      }
+      List<AnnotatedTypeMirror> typeArgs = level.getTypeArguments();
+      List<Integer> covariantIndexes = typeHierarchy.getCovariantArgIndexes(level);
+      for (int i = 0; i < typeArgs.size(); i++) {
+        AnnotatedTypeMirror typeArg = typeArgs.get(i);
+        if (typeArg.getKind() == TypeKind.WILDCARD
+            || (covariantIndexes.contains(i) && !hasNoProperSupertype(typeArg))) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns true if no type that can instantiate the type variable {@code typeVar} has a type
+   * argument that can be replaced to yield a proper supertype. That holds if every instantiation
+   * has the type arguments of an upper bound of {@code typeVar} (see {@link
+   * #hasInstantiationsWithFixedTypeArguments}), and those type arguments have no proper supertype.
+   * For example, it holds for an upper bound {@code String}. It does not hold for an upper bound
+   * {@code Object}, nor for {@code CovCell<@Untainted String>}, where {@code final class
+   * CovCell<T>} is declared {@link org.checkerframework.framework.qual.Covariant}.
+   *
+   * @param typeVar a type variable
+   * @return true if no type that can instantiate {@code typeVar} has a type argument that can be
+   *     replaced to yield a proper supertype
+   */
+  private boolean hasInstantiationsWithNoWiderTypeArguments(AnnotatedTypeVariable typeVar) {
+    // The first test returns false for a type variable that is reached again within its own bound,
+    // as for `X extends Node<X>`, so the second test terminates.
+    if (!hasInstantiationsWithFixedTypeArguments(typeVar, new ProperSubtypeSearch())) {
+      return false;
+    }
+    AnnotatedDeclaredType finalBound = finalUpperBound(typeVar);
+    return finalBound != null && typeArgumentsHaveNoProperSupertype(finalBound);
   }
 
   /**
@@ -6153,31 +6197,45 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       return false;
     }
     try {
-      AnnotatedTypeMirror upperBound = typeVar.getUpperBound();
-      // Java forbids cyclic type variable bounds, so this loop terminates.
-      while (upperBound.getKind() == TypeKind.TYPEVAR) {
-        upperBound = ((AnnotatedTypeVariable) upperBound).getUpperBound();
-      }
-      List<? extends AnnotatedTypeMirror> bounds =
-          upperBound.getKind() == TypeKind.INTERSECTION
-              ? ((AnnotatedIntersectionType) upperBound).getBounds()
-              : Collections.singletonList(upperBound);
-      for (AnnotatedTypeMirror bound : bounds) {
-        if (bound.getKind() != TypeKind.DECLARED) {
-          continue;
-        }
-        AnnotatedDeclaredType declaredBound = (AnnotatedDeclaredType) bound;
-        Element boundElement = declaredBound.getUnderlyingType().asElement();
-        if (boundElement.getModifiers().contains(Modifier.FINAL)
-            && typeArgumentsHaveNoProperSubtype(declaredBound, search)) {
-          search.withFixedTypeArguments.add(typeVarElement);
-          return true;
-        }
+      AnnotatedDeclaredType finalBound = finalUpperBound(typeVar);
+      if (finalBound != null && typeArgumentsHaveNoProperSubtype(finalBound, search)) {
+        search.withFixedTypeArguments.add(typeVarElement);
+        return true;
       }
       return false;
     } finally {
       search.inProgress.remove(typeVarElement);
     }
+  }
+
+  /**
+   * Returns the upper bound of {@code typeVar} that is a final class, or null if there is none. If
+   * the upper bound is another type variable, this method uses the upper bound of that one. If the
+   * upper bound is an intersection, at most one of its bounds is a class.
+   *
+   * @param typeVar a type variable
+   * @return the upper bound of {@code typeVar} that is a final class, or null if there is none
+   */
+  private static @Nullable AnnotatedDeclaredType finalUpperBound(AnnotatedTypeVariable typeVar) {
+    AnnotatedTypeMirror upperBound = typeVar.getUpperBound();
+    // Java forbids cyclic type variable bounds, so this loop terminates.
+    while (upperBound.getKind() == TypeKind.TYPEVAR) {
+      upperBound = ((AnnotatedTypeVariable) upperBound).getUpperBound();
+    }
+    List<? extends AnnotatedTypeMirror> bounds =
+        upperBound.getKind() == TypeKind.INTERSECTION
+            ? ((AnnotatedIntersectionType) upperBound).getBounds()
+            : Collections.singletonList(upperBound);
+    for (AnnotatedTypeMirror bound : bounds) {
+      if (bound.getKind() == TypeKind.DECLARED) {
+        AnnotatedDeclaredType declaredBound = (AnnotatedDeclaredType) bound;
+        Element boundElement = declaredBound.getUnderlyingType().asElement();
+        if (boundElement.getModifiers().contains(Modifier.FINAL)) {
+          return declaredBound;
+        }
+      }
+    }
+    return null;
   }
 
   /**
@@ -6284,9 +6342,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * TypeHierarchy#isSubtype} does not compare the type arguments of such an enclosing type (see
    * {@link #collectDeterminedTypeVariables}). Neither does an occurrence within a wildcard that
    * {@link TypeHierarchy#isSubtype} compares by structural equality, which compares only the
-   * erasure of the wildcard's upper bound, unless the upper bound is the type parameter itself, as
-   * in {@code interface UpperBoundChild<T> extends Shared<List<? extends T>>}, and {@code typeArg}
-   * is its own erasure. The bounds of type variables are not searched.
+   * erasure of the wildcard's upper bound, unless the upper bound is the type parameter itself or
+   * an array of it, as in {@code interface UpperBoundChild<T> extends Shared<List<? extends T>>} or
+   * {@code interface ArrayUpperBoundChild<T> extends Shared<List<? extends T[]>>}, and {@code
+   * typeArg} is its own erasure. The bounds of type variables are not searched.
    *
    * @param type an annotated type, such as a supertype of a generic class
    * @param typeParameter a type parameter of the generic class
@@ -6406,7 +6465,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       case WILDCARD -> {
         AnnotatedWildcardType wildcard = (AnnotatedWildcardType) type;
         if (byStructuralEquality
-            && !(typeArgIsErased && wildcard.getExtendsBound().getKind() == TypeKind.TYPEVAR)) {
+            && !(typeArgIsErased
+                && AnnotatedTypes.innermostComponentType(wildcard.getExtendsBound()).getKind()
+                    == TypeKind.TYPEVAR)) {
           // Structural equality compares only the erasures of the upper bounds of two wildcards.
           return false;
         }
