@@ -40,7 +40,7 @@ public class InferInvariantArrayComponent {
     @Nullable Object[] a1 = arrOf(s);
     // T = @NonNull String.
     @NonNull Object[] a2 = arrOf(s);
-    // :: error: (assignment) :: error: (type.arguments.not.inferred)
+    // :: error: (assignment)
     @NonNull Object[] a3 = arrOf(ns);
     between(listArrOf(s), nullableArrs);
     between(listArrOf(s), nonNullArrs);
@@ -64,7 +64,7 @@ public class InferInvariantArrayComponent {
   static void multidimensional(@NonNull String s, @Nullable String ns) {
     @Nullable String[][] a1 = arr2Of(s);
     @NonNull String[][] a2 = arr2Of(s);
-    // :: error: (assignment) :: error: (type.arguments.not.inferred)
+    // :: error: (assignment)
     @NonNull String[][] a3 = arr2Of(ns);
   }
 
