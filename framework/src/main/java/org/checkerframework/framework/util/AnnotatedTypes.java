@@ -1158,6 +1158,8 @@ public final class AnnotatedTypes {
    *     its last element is the varargs parameter
    * @param numArgs the number of arguments to which the method is applied
    * @return the parameter types that the {@code numArgs} arguments correspond to
+   * @throws BugInCF if the last element of {@code params} is not an array type, or {@code numArgs}
+   *     is less than the number of fixed parameters
    */
   public static List<AnnotatedTypeMirror> expandVarargsParameters(
       List<AnnotatedTypeMirror> params, int numArgs) {

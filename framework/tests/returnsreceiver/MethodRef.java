@@ -19,8 +19,5 @@ public class MethodRef {
     void run(@This Fun this);
   }
 
-  // The error here is a false positive, due to
-  // https://github.com/typetools/checker-framework/issues/2931
-  // :: error: [methodref.receiver.bound]
   Fun f = this::doNothing;
 }

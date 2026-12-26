@@ -21,7 +21,6 @@ import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
-import javax.lang.model.util.Types;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseTypeVisitor.FoundRequired;
@@ -130,9 +129,6 @@ public class OverrideChecker {
   /** The visitor that uses this to check overrides and method references. */
   protected final BaseTypeVisitor<?> visitor;
 
-  /** The type utilities. */
-  private final Types types;
-
   /**
    * The declaration of an overriding method. Or, it could be a method reference that is being
    * passed to a method.
@@ -202,7 +198,6 @@ public class OverrideChecker {
       AnnotatedTypeMirror overriddenReturnType) {
 
     this.visitor = visitor;
-    this.types = visitor.getTypeFactory().getProcessingEnv().getTypeUtils();
     this.overriderTree = overriderTree;
     this.overrider = overrider;
     this.overriderType = overriderType;
@@ -638,19 +633,14 @@ public class OverrideChecker {
     }
 
     // The rest act like method invocations
-    AnnotatedTypeMirror receiverDecl;
+    AnnotatedDeclaredType receiverDecl;
     AnnotatedTypeMirror receiverArg;
     switch (methodRefKind) {
       case UNBOUND:
         throw new BugInCF("Case UNBOUND should already be handled.");
       case SUPER:
         receiverDecl = overrider.getReceiverType();
-        receiverArg = visitor.atypeFactory.getAnnotatedType(memberTree.getQualifierExpression());
-
-        AnnotatedTypeMirror selfType = visitor.atypeFactory.getSelfType(memberTree);
-        assert selfType != null
-            : "@AssumeAssertion(nullness): a method reference that uses super is within a class";
-        receiverArg.replaceAnnotations(selfType.getPrimaryAnnotations());
+        receiverArg = visitor.atypeFactory.getSuperMemberReferenceReceiverType(memberTree);
         break;
       case BOUND:
         receiverDecl = overrider.getReceiverType();
@@ -667,17 +657,11 @@ public class OverrideChecker {
         // that encloses the inner class can be found. So either "this" is that
         // enclosing type or "this" has an enclosing type that is that type.
         receiverDecl = overrider.getReceiverType();
-        receiverArg = visitor.atypeFactory.getSelfType(memberTree);
-        assert receiverDecl != null && receiverArg != null
-            : "@AssumeAssertion(nullness): an inner class constructor has a receiver, and its"
-                + " method reference is within a class";
-        while (!TypesUtils.isErasedSubtype(
-            receiverArg.getUnderlyingType(), receiverDecl.getUnderlyingType(), types)) {
-          receiverArg = ((AnnotatedDeclaredType) receiverArg).getEnclosingType();
-          assert receiverArg != null
-              : "@AssumeAssertion(nullness): JLS 15.13.1 requires an enclosing type to exist";
-        }
-
+        assert receiverDecl != null
+            : "@AssumeAssertion(nullness): an inner class constructor has a receiver";
+        receiverArg =
+            visitor.atypeFactory.getEnclosingSubType(
+                (TypeElement) receiverDecl.getUnderlyingType().asElement(), memberTree);
         break;
       case TOPLEVEL:
       case STATIC:
