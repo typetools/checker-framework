@@ -294,7 +294,16 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * Returns true if the method call {@code methodInvocationNode} might change the abstract value of
    * {@code expr}, ignoring whether {@link GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}
    * is set. If that field is set, then {@link #updateForMethodCall} discards the refinement of
-   * {@code expr} exactly when this method returns true.
+   * {@code expr} only if this method returns true.
+   *
+   * <p>This method returns true in one situation in which {@link #updateForMethodCall} keeps the
+   * refinement: {@code expr} contains a method call, and the method that {@code
+   * methodInvocationNode} calls is annotated as {@code @SideEffectsOnly} with an expression that
+   * contains a static field. For example, if {@code getList()} returns the static field {@code
+   * list}, then a call to a {@code @SideEffectsOnly("list")} method can change the value that {@code
+   * getList()} returned. No annotation declares which static fields a method reads, so this method
+   * conservatively assumes that the method call within {@code expr} might read the field. (See
+   * {@link #callMayChangeValue}, which does not.)
    *
    * @param methodInvocationNode a method call
    * @param expr an expression
@@ -310,8 +319,35 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         analysis.atypeFactory.hasDoesNotUnrefineReceiver(method)
             ? JavaExpression.fromNode(methodInvocationNode.getTarget().getReceiver())
             : null;
-    return isSideEffected(
-        expr, unrefinableReceiverJe, analysis.getSideEffectsOnlyExpressions(methodInvocationNode));
+    List<JavaExpression> seOnlyExpressions =
+        analysis.getSideEffectsOnlyExpressions(methodInvocationNode);
+    if (isSideEffected(expr, unrefinableReceiverJe, seOnlyExpressions)) {
+      return true;
+    }
+    return seOnlyExpressions != null
+        && !expr.equals(unrefinableReceiverJe)
+        && expr.containsOfClass(MethodCall.class)
+        && seOnlyExpressions.stream().anyMatch(seOnly -> containsStaticField(seOnly));
+  }
+
+  /**
+   * Returns true if {@code expr} is, or contains as a subexpression, an access of a static field.
+   *
+   * @param expr an expression
+   * @return true if {@code expr} contains an access of a static field
+   */
+  private static boolean containsStaticField(JavaExpression expr) {
+    boolean[] found = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+        if (fieldAccess.isStatic()) {
+          found[0] = true;
+        }
+        return super.visitFieldAccess(fieldAccess, unused);
+      }
+    }.scan(expr, null);
+    return found[0];
   }
 
   /**
