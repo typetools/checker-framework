@@ -317,7 +317,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       Node rhs,
       CFStore store,
       @Nullable CFValue rhsValue) {
-    @Nullable CFValue value = rhsValue;
+    CFValue value = rhsValue;
     if (value != null && mayRoundAssignedValue(lhs, rhs)) {
       UBQualifier qualifier =
           getUBQualifier(analysis.getTypeFactory().getQualifierHierarchy(), value);
