@@ -51,6 +51,7 @@ import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -89,6 +90,7 @@ import org.checkerframework.checker.signature.qual.CanonicalName;
 import org.checkerframework.checker.signature.qual.FullyQualifiedName;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
+import org.checkerframework.common.basetype.DisallowedSideEffects;
 import org.checkerframework.common.reflection.DefaultReflectionResolver;
 import org.checkerframework.common.reflection.MethodValAnnotatedTypeFactory;
 import org.checkerframework.common.reflection.MethodValChecker;
@@ -100,6 +102,8 @@ import org.checkerframework.common.wholeprograminference.WholeProgramInferenceJa
 import org.checkerframework.common.wholeprograminference.WholeProgramInferenceJavaParserStorage.InferredDeclared;
 import org.checkerframework.common.wholeprograminference.WholeProgramInferenceScenesStorage;
 import org.checkerframework.dataflow.analysis.Analysis;
+import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.framework.qual.AnnotatedFor;
@@ -124,6 +128,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersec
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedNullType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedPrimitiveType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedUnionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.visitor.AnnotatedTypeCombiner;
 import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
@@ -131,6 +136,7 @@ import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.AnnotatedTypes.TypeArguments;
 import org.checkerframework.framework.util.CheckerMain;
 import org.checkerframework.framework.util.FieldInvariants;
+import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.framework.util.TreePathCacher;
 import org.checkerframework.framework.util.TypeInformationPresenter;
 import org.checkerframework.framework.util.typeinference8.DefaultTypeArgumentInference;
@@ -153,6 +159,7 @@ import org.checkerframework.javacutil.TypesUtils;
 import org.checkerframework.javacutil.UserError;
 import org.checkerframework.javacutil.trees.DetachedVarSymbol;
 import org.plumelib.util.CollectionsP;
+import org.plumelib.util.IPair;
 import org.plumelib.util.ImmutableTypes;
 import org.plumelib.util.MapsP;
 import org.plumelib.util.StringsP;
@@ -3002,6 +3009,16 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * expression.iterator().next()}. If {@code expression} is an array, it is the component type of
    * the array.
    *
+   * <p>If {@code expression} is a multi-catch parameter, whose type is a union type, the result is
+   * the least upper bound of the element types of the alternatives. That is a supertype of each of
+   * them if they differ only in their primary qualifiers, as for elements of type {@code @NonNull
+   * String} and {@code @Nullable String}. However, it is only an approximation if they differ in an
+   * invariant type argument: for elements of type {@code List<@NonNull String>} and {@code
+   * List<@Nullable String>}, the result might be {@code List<@Nullable String>}, which is not a
+   * supertype of {@code List<@NonNull String>}. A caller that checks assignment compatibility, as
+   * for the variable of an enhanced {@code for} loop, should also check the element type of each
+   * alternative, which {@link #getIterableElementTypeOfAlternative} returns.
+   *
    * @param expression an expression whose type is an array or implements {@link Iterable}
    * @return the type of {@code expression.iterator().next()}, or if {@code expression} is an array,
    *     the component type of the array
@@ -3011,12 +3028,30 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
+   * Returns the element type of {@code alternative}, one of the alternatives of the union type of
+   * {@code expression}, which is a multi-catch parameter. This is the element type that checking an
+   * enhanced for loop over {@code expression} uses when {@code expression} has type {@code
+   * alternative}: the type argument of {@code alternative} as a subtype of {@link Iterable}. It
+   * might be a supertype of the return type of {@code next()}, if {@code alternative} overrides
+   * {@code iterator()} to return an iterator with a more specific element type.
+   *
+   * @param expression a multi-catch parameter whose type implements {@link Iterable}
+   * @param alternative one of the alternatives of the union type of {@code expression}
+   * @return the element type that checking an enhanced for loop over {@code expression} uses when
+   *     {@code expression} has type {@code alternative}
+   */
+  public AnnotatedTypeMirror getIterableElementTypeOfAlternative(
+      ExpressionTree expression, AnnotatedTypeMirror alternative) {
+    return getIterableElementType(expression, alternative);
+  }
+
+  /**
    * Returns the element type of {@code iterableType}. This is usually the type of {@code
    * expression.iterator().next()}. If {@code expression} is an array, it is the component type of
    * the array.
    *
    * @param expression an expression whose type is an array or implements {@link Iterable}
-   * @param iterableType the type of the expression
+   * @param iterableType the type of the expression, or one of the alternatives of its union type
    * @return the type of {@code expression.iterator().next()}, or if {@code expression} is an array,
    *     the component type of the array
    */
@@ -3047,6 +3082,30 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         }
         throw new BugInCF(
             "AnnotatedTypeFactory.getIterableElementType: no bound is iterable: " + iterableType);
+      }
+      case UNION -> {
+        // A multi-catch parameter, such as `e` in `catch (A | B e)`, has a union type, whose
+        // members are those of the least upper bound of the alternatives (JLS 14.20).  Each
+        // alternative is a subtype of that least upper bound, and therefore of Iterable.  The
+        // element type must be a supertype of the element type of every alternative, because the
+        // value might be an instance of any of them.  AnnotatedTypes.asSuper would use only the
+        // first alternative.  The least upper bound is not a supertype of every alternative's
+        // element type if they differ in an invariant type argument, so
+        // BaseTypeVisitor.visitEnhancedForLoop also checks each alternative's element type.
+        AnnotatedTypeMirror result = null;
+        for (AnnotatedTypeMirror alternative :
+            ((AnnotatedUnionType) iterableType).getAlternatives()) {
+          AnnotatedTypeMirror elementType = getIterableElementType(expression, alternative);
+          result =
+              (result == null)
+                  ? elementType
+                  : AnnotatedTypes.leastUpperBound(this, result, elementType);
+        }
+        if (result == null) {
+          throw new BugInCF(
+              "AnnotatedTypeFactory.getIterableElementType: no alternatives: " + iterableType);
+        }
+        return result;
       }
       case DECLARED -> {
         AnnotatedDeclaredType dt =
@@ -5004,27 +5063,22 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
     // `@SideEffectsOnly` is not inherited as an annotation, because its `value` element is
     // significant, unlike that of the other inherited declaration annotations.  A method that
-    // overrides methods in two supertypes inherits the union of what they permit it to
-    // side-effect, rather than the "first one wins" rule of `addOrMerge`;
-    // `OverrideChecker` reports any override that thereby side-effects more than a
-    // supertype permits.  Furthermore, each expression must be remembered along with the method
-    // that declares it, because the expression is parsed in that method's scope.  A
+    // overrides methods in two supertypes must obey both of their contracts, so it inherits what
+    // both permit it to side-effect, rather than the "first one wins" rule of `addOrMerge`; see
+    // `intersectSideEffectsOnly`.  Furthermore, each expression must be remembered along with the
+    // method that declares it, because the expression is parsed in that method's scope.  A
     // `@SideEffectsOnly` written on `elt` itself is authoritative, so in that case nothing is
     // inherited.
     boolean inheritSideEffectsOnly = !containsSameByClass(results, SideEffectsOnly.class);
-    // The union of the supertypes' `@SideEffectsOnly` expressions, or null if no supertype has a
-    // `@SideEffectsOnly` annotation.  A `LinkedHashMap` for determinism.
-    Map<ExecutableElement, List<String>> inheritedSideEffectsOnly = null;
+    // The `@SideEffectsOnly` expressions of each overridden method that has any.
+    List<Map<ExecutableElement, List<String>>> superSideEffectsOnlys = new ArrayList<>(1);
 
     for (ExecutableElement superElt : overriddenMethods.values()) {
       if (inheritSideEffectsOnly) {
         Map<ExecutableElement, List<String>> superSideEffectsOnly =
             getSideEffectsOnlyExpressionMap(superElt);
         if (superSideEffectsOnly != null) {
-          if (inheritedSideEffectsOnly == null) {
-            inheritedSideEffectsOnly = new LinkedHashMap<>();
-          }
-          inheritedSideEffectsOnly.putAll(superSideEffectsOnly);
+          superSideEffectsOnlys.add(superSideEffectsOnly);
         }
       }
 
@@ -5051,9 +5105,118 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       }
     }
 
-    if (inheritedSideEffectsOnly != null) {
-      inheritedSideEffectsOnlyExpressions.put(elt, inheritedSideEffectsOnly);
+    if (!superSideEffectsOnlys.isEmpty()) {
+      inheritedSideEffectsOnlyExpressions.put(
+          elt, intersectSideEffectsOnly(elt, superSideEffectsOnlys));
     }
+  }
+
+  /**
+   * Returns the {@code @SideEffectsOnly} expressions that every one of {@code contracts} permits a
+   * method to side-effect: each expression of a contract that is an expression of every other
+   * contract or is reached through one. A method that overrides the methods whose contracts these
+   * are must obey all of them, so it can side-effect only what the result permits.
+   *
+   * <p>For example, the intersection of {@code @SideEffectsOnly("this.log")} and
+   * {@code @SideEffectsOnly("this.log.items")} is {@code @SideEffectsOnly("this.log.items")}, and
+   * the intersection of {@code @SideEffectsOnly("C.log")} and {@code @SideEffectsOnly("this")} is
+   * {@code @SideEffectsOnly({})}, which permits no side effect.
+   *
+   * <p>If an expression of any contract cannot be parsed, then the result is the union of the
+   * contracts, so that each user of the result reports the parse error.
+   *
+   * @param overrider the method that overrides the methods whose contracts these are
+   * @param contracts the {@code @SideEffectsOnly} expressions of each of several methods, each
+   *     indexed by the method whose declaration contains them; not empty
+   * @return the {@code @SideEffectsOnly} expressions that every contract permits, indexed by the
+   *     method whose declaration contains them
+   */
+  private Map<ExecutableElement, List<String>> intersectSideEffectsOnly(
+      ExecutableElement overrider, List<Map<ExecutableElement, List<String>>> contracts) {
+    if (contracts.size() == 1) {
+      return contracts.get(0);
+    }
+    // The expressions of each contract, parsed in the scope of the method that declares each one,
+    // in the order of the contract's map.  Two expressions that are written in different methods'
+    // annotations are comparable to one another, because `JavaExpression.syntacticEquals`
+    // compares a formal parameter by its index and a field by its element, neither of which
+    // depends on the scope.  The expressions are canonicalized as at a call site, where `this` is
+    // an instance of the overriding method's class.
+    TypeMirror thisType = overrider.getEnclosingElement().asType();
+    Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives = new HashMap<>();
+    List<List<JavaExpression>> parsedContracts = new ArrayList<>(contracts.size());
+    for (Map<ExecutableElement, List<String>> contract : contracts) {
+      List<JavaExpression> parsed = new ArrayList<>(contract.size());
+      for (Map.Entry<ExecutableElement, List<String>> entry : contract.entrySet()) {
+        for (String exprString : entry.getValue()) {
+          try {
+            parsed.add(
+                DisallowedSideEffects.canonicalize(
+                    JavaExpression.superToThisExceptCallReceivers(
+                        StringToJavaExpression.atMethodDecl(exprString, entry.getKey(), checker)),
+                    thisType,
+                    this,
+                    representatives));
+          } catch (JavaExpressionParseException ex) {
+            Map<ExecutableElement, List<String>> union = new LinkedHashMap<>();
+            for (Map<ExecutableElement, List<String>> c : contracts) {
+              union.putAll(c);
+            }
+            return union;
+          }
+        }
+      }
+      parsedContracts.add(parsed);
+    }
+
+    // A `LinkedHashMap` for determinism.
+    Map<ExecutableElement, List<String>> result = new LinkedHashMap<>();
+    for (int i = 0; i < contracts.size(); i++) {
+      Iterator<JavaExpression> parsedIterator = parsedContracts.get(i).iterator();
+      for (Map.Entry<ExecutableElement, List<String>> entry : contracts.get(i).entrySet()) {
+        for (String exprString : entry.getValue()) {
+          JavaExpression expr = parsedIterator.next();
+          if (isReachedThroughEveryOther(expr, parsedContracts, i)) {
+            List<String> resultStrings =
+                result.computeIfAbsent(entry.getKey(), k -> new ArrayList<>(1));
+            if (!resultStrings.contains(exprString)) {
+              resultStrings.add(exprString);
+            }
+          }
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if {@code expr} is an expression of each element of {@code parsedContracts} other
+   * than the one at index {@code index}, or is reached through one.
+   *
+   * @param expr an expression of the contract at index {@code index} of {@code parsedContracts}
+   * @param parsedContracts the parsed expressions of each of several {@code @SideEffectsOnly}
+   *     contracts
+   * @param index the index of the contract that contains {@code expr}
+   * @return true if every other contract permits side-effecting {@code expr}
+   */
+  private boolean isReachedThroughEveryOther(
+      JavaExpression expr, List<List<JavaExpression>> parsedContracts, int index) {
+    for (int j = 0; j < parsedContracts.size(); j++) {
+      if (j == index) {
+        continue;
+      }
+      boolean reached = false;
+      for (JavaExpression other : parsedContracts.get(j)) {
+        if (expr.containsAsReceiver(this, other)) {
+          reached = true;
+          break;
+        }
+      }
+      if (!reached) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**

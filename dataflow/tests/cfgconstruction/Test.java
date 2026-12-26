@@ -200,6 +200,39 @@ public class Test {
     for (N x : list) {}
   }
 
+  @SuppressWarnings("rawtypes")
+  abstract static class RawIntegerIterable<E extends Integer> implements Iterable<E> {
+    @Override
+    public abstract Iterator iterator();
+  }
+
+  // iterator() returns a raw Iterator, so the loop's iterator has type Iterator<X>, where the
+  // iterable's type is a subtype of Iterable<X> (JLS 14.14.2).  X is the capture of the wildcard,
+  // whose upper bound is the bound of E, Integer, so the loop unboxes each element.
+  public void enhancedForUnboxingRawIterator(RawIntegerIterable<?> iterable) {
+    for (int x : iterable) {}
+  }
+
+  // The same, but the iterable's type is a type variable, whose bound is not captured.
+  public <T extends RawIntegerIterable<?>> void enhancedForUnboxingRawIteratorTypeVariable(
+      T iterable) {
+    for (int x : iterable) {}
+  }
+
+  @SuppressWarnings("rawtypes")
+  abstract static class RawIntegerSerializableIterable<E extends Integer & java.io.Serializable>
+      implements Iterable<E> {
+    @Override
+    public abstract Iterator iterator();
+  }
+
+  // The same as enhancedForUnboxingRawIterator, but the upper bound of the capture of the wildcard
+  // is the intersection type `Integer & Serializable`, not the wildcard's bound Number.
+  public void enhancedForUnboxingRawIteratorIntersectionBound(
+      RawIntegerSerializableIterable<? extends Number> iterable) {
+    for (int x : iterable) {}
+  }
+
   abstract static class NumberIterable<E extends Number> implements Iterable<E> {}
 
   // The element type is a wildcard with a lower bound.  Integer is not an upper bound of the
@@ -212,6 +245,44 @@ public class Test {
   // parameter E, which is Number.
   public void enhancedForUnboundedWildcard(NumberIterable<?> iterable) {
     for (Object o : iterable) {}
+  }
+
+  static class IteratorBase {}
+
+  interface BaseFirstIterable<I extends IteratorBase & Iterator<String>> extends Iterable<String> {
+    @Override
+    I iterator();
+  }
+
+  // The receiver is raw, so the return type of iterator() is the erasure of I, which is
+  // IteratorBase, not an Iterator.  The loop's iterator has the raw type Iterator, so next()
+  // returns Object.
+  @SuppressWarnings("rawtypes")
+  public void enhancedForErasedIteratorNotIterator(BaseFirstIterable iterable) {
+    for (Object o : iterable) {}
+  }
+
+  @SuppressWarnings({"rawtypes", "serial"})
+  abstract static class RawBaseFirstIterableException extends Exception
+      implements BaseFirstIterable {}
+
+  @SuppressWarnings("serial")
+  abstract static class RawBaseFirstIterableExceptionA extends RawBaseFirstIterableException {}
+
+  @SuppressWarnings("serial")
+  abstract static class RawBaseFirstIterableExceptionB extends RawBaseFirstIterableException {}
+
+  void mightThrowRawBaseFirstIterables()
+      throws RawBaseFirstIterableExceptionA, RawBaseFirstIterableExceptionB {}
+
+  // The same, for a multi-catch parameter, whose members are those of the least upper bound of its
+  // alternatives, which implements the raw type BaseFirstIterable.
+  public void enhancedForErasedIteratorNotIteratorMultiCatch() {
+    try {
+      mightThrowRawBaseFirstIterables();
+    } catch (RawBaseFirstIterableExceptionA | RawBaseFirstIterableExceptionB e) {
+      for (Object o : e) {}
+    }
   }
 
   // The body of the loop is empty, so the loop is 1 empty block whose successor is itself.
