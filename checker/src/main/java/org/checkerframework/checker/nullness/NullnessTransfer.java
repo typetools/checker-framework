@@ -219,7 +219,11 @@ public class NullnessTransfer
     }
   }
 
-  /** Refine the given result to @NonNull. */
+  /**
+   * Refines the result value of {@code result} to {@code @NonNull}.
+   *
+   * @param result the transfer result to update
+   */
   protected void refineToNonNull(TransferResult<NullnessValue, NullnessStore> result) {
     NullnessValue oldResultValue = result.getResultValue();
     NullnessValue refinedResultValue =
