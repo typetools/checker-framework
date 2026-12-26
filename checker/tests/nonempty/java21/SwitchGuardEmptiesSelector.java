@@ -282,6 +282,25 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  @SideEffectsOnly("SwitchGuardEmptiesSelector.staticList")
+  static boolean clearStaticList() {
+    staticList.clear();
+    return false;
+  }
+
+  // The selector expression is a call to a static method that returns a static field.  The guard
+  // empties the list that the field refers to, which is the list that the call returned.
+  void sideEffectsOnlyStaticFieldMethodCallSelectorLastCase() {
+    if (getStaticList().isEmpty()) {
+      return;
+    }
+    switch (getStaticList()) {
+      case List<String> first when clearStaticList() -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
   static @NonEmpty List<String> fresh() {
     List<String> result = new ArrayList<>();
     result.add("");
@@ -619,6 +638,39 @@ public class SwitchGuardEmptiesSelector {
         requireNonEmpty(xs);
         requireNonEmpty(last);
       }
+    }
+  }
+
+  static List<String> possiblyEmpty() {
+    return new ArrayList<>();
+  }
+
+  // The selector expression is a method call, so the guard's postcondition about the binding
+  // variable `first` refines no part of the selector expression.  It refines the switch temporary
+  // variable, which refines the binding variable of the later case.
+  void sideEffectsOnlyPostconditionMethodCallSelectorLastCase() {
+    switch (possiblyEmpty()) {
+      case List<String> first when ensureOnly(first) -> {}
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  // `ensureOnly(first)` refines the list, and then `clearOnly(first)` empties it.
+  void sideEffectsOnlyPostconditionThenClearMethodCallSelectorLastCase() {
+    switch (possiblyEmpty()) {
+      case List<String> first when ensureOnly(first) || clearOnly(first) -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  // The same, but the two calls are in the guards of different cases.
+  void ensureThenClearInLaterCaseMethodCallSelectorLastCase() {
+    switch (possiblyEmpty()) {
+      case List<String> first when ensureOnly(first) -> {}
+      case List<String> second when clearOnly(second) -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
     }
   }
 

@@ -132,6 +132,7 @@ import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypeKindUtils;
 import org.checkerframework.javacutil.TypesUtils;
 
 /**
@@ -2322,8 +2323,9 @@ public abstract class CFAbstractTransfer<
    * @param store the store after {@code n}, or the store for an exceptional successor of {@code n};
    *     this method side-effects it
    * @return lists of aliases that this method unrefined, which are stable and include the binding
-   *     variables of type patterns: for each group of switches whose parts overlap, the list of
-   *     their parts
+   *     variables of type patterns and the switch temporary variables (except those for a selector
+   *     expression that the CFG might unbox): for each group of switches whose parts overlap, the
+   *     list of their aliases
    */
   private List<List<JavaExpression>> unrefineSwitchSelectorAliases(
       MethodInvocationNode n, S store) {
@@ -2459,6 +2461,16 @@ public abstract class CFAbstractTransfer<
       // matches unknown.
       for (JavaExpression switchTemp : getSwitchTemporaryVariables(group.caseTree())) {
         store.clearValue(switchTemp);
+        // Unlike a method call in the selector expression, the temporary variable still denotes the
+        // tested value, so it gets the fresh refinements that the postconditions of `n` give its
+        // aliases.  For example, in `switch (fresh())`, a postcondition about the binding variable
+        // `first` refines the temporary variable, which refines the next case's binding variable.
+        // But if the CFG might unbox the selector expression, then leave the temporary variable
+        // cleared:  a value for it would let getTestedReferenceValue use the value that the
+        // original reference had before the call, which might be stale.
+        if (TypeKindUtils.primitiveOrBoxedToTypeKind(switchTemp.getType()) == null) {
+          stableParts.add(switchTemp);
+        }
       }
     }
     return result;
@@ -2637,7 +2649,8 @@ public abstract class CFAbstractTransfer<
    *
    * @param clearedParts lists of aliases, which {@link #unrefineSwitchSelectorAliases} unrefined:
    *     for each group of switches whose parts overlap, the stable parts of their selector
-   *     expressions and their binding variables; the lists are disjoint
+   *     expressions, their binding variables, and their switch temporary variables; the lists are
+   *     disjoint
    * @param store the store after the call and its postconditions, which this method side-effects
    */
   private void shareFreshRefinementsAmongAliases(List<List<JavaExpression>> clearedParts, S store) {
@@ -3498,12 +3511,13 @@ public abstract class CFAbstractTransfer<
       // There is no current value of the selector expression to reconcile with, as for a binary
       // operation, a method call, or a field that a guard might have reassigned.  A side effect
       // cannot change the qualifiers of a value unless side effects unrefine aliases.  Even if it
-      // can, the store still holds a value for the switch temporary variable only if no side
-      // effect might have changed the qualifiers of the saved value:  a call that might change it
-      // unrefines the temporary variable, either in CFAbstractStore.updateForMethodCall or, if the
-      // call names a selector part or a binding variable, in unrefineSwitchSelectorAliases.  For
-      // example, in `switch (fresh())`, a guard `clearOnly(other)` keeps the qualifiers of the
-      // value that `fresh()` returned.
+      // can, a value that the store still holds for the switch temporary variable is not stale:  a
+      // call that might change the qualifiers of the saved value unrefines the temporary variable,
+      // either in CFAbstractStore.updateForMethodCall or, if the call names a selector part or a
+      // binding variable, in unrefineSwitchSelectorAliases.  Afterward, the temporary variable has
+      // a value only if a postcondition of the call refines an alias of it (see
+      // shareFreshRefinementsAmongAliases).  For example, in `switch (fresh())`, a guard
+      // `clearOnly(other)` keeps the qualifiers of the value that `fresh()` returned.
       if (!analysis.atypeFactory.sideEffectsUnrefineAliases
           || store.getValue(JavaExpression.fromNode(n.getSwitchOperand().getTarget())) != null) {
         return switchValue;
