@@ -1209,12 +1209,17 @@ public final class Range {
    * </code>
    * </pre>
    *
+   * If this range and {@code right} contain the same single integer, the result is {@link
+   * #NOTHING}.
+   *
    * @param right the specified {@code Range} to compare with
    * @return the refined {@code Range}
    */
   public Range refineNotEqualTo(Range right) {
     if (right.isConstant()) {
-      if (this.to == right.to) {
+      if (this.isConstant() && this.from == right.from) {
+        return NOTHING;
+      } else if (this.to == right.to) {
         return create(this.from, this.to - 1);
       } else if (this.from == right.from) {
         return create(this.from + 1, this.to);
