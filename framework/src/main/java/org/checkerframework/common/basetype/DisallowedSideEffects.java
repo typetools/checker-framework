@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
@@ -729,7 +730,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       // A `new` expression has no `JavaExpression` representation, but the object it creates is
       // one that no caller can refer to, which is what a null receiver denotes.
-      @Nullable TypeMirror callerClass = callerClass();
+      TypeMirror callerClass = callerClass();
       boolean receiverIsCallersOwn =
           JavaExpression.isCallersOwnThisOrSuper(iterableExpr, callerClass, checker.getTypeUtils());
       JavaExpression receiver;
@@ -1363,7 +1364,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         new JavaExpressionConverter() {
           @Override
           protected JavaExpression visitThisReference(ThisReference thisExpr, Void unused) {
-            if (declaringClass.equals(TypesUtils.getTypeElement(thisExpr.getType()))) {
+            if (Objects.equals(declaringClass, TypesUtils.getTypeElement(thisExpr.getType()))) {
               return new ThisReference(thisType);
             }
             return thisExpr;
