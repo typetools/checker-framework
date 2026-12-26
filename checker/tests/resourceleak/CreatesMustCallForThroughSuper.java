@@ -238,6 +238,12 @@ class CreatesMustCallForThroughSuper {
       resetter = () -> this.reset();
     }
 
+    @CreatesMustCallFor("this")
+    void deferImplicitThisReset() {
+      // :: error: [reset.not.owning]
+      resetter = () -> reset();
+    }
+
     void superResetWithoutCreatesMustCallFor() {
       // :: error: [reset.not.owning]
       super.reset();
