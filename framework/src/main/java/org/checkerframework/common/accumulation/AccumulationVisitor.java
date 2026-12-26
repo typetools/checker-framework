@@ -1,7 +1,7 @@
 package org.checkerframework.common.accumulation;
 
 import com.sun.source.tree.AnnotationTree;
-import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import org.checkerframework.common.basetype.BaseTypeChecker;
@@ -44,7 +44,9 @@ public class AccumulationVisitor extends BaseTypeVisitor<AccumulationAnnotatedTy
    * <p>In addition, the contract is satisfied if the values that the store retains for {@code
    * expr}, in {@link AccumulationValue#getAccumulatedValues()}, establish {@code
    * necessaryAnnotation}. Such values are retained, for example, for an expression whose type is an
-   * unannotated type variable, which has no accumulator annotation.
+   * unannotated type variable, which has no accumulator annotation. For such an expression, the
+   * annotation on the upper bound of the type variable also helps to establish {@code
+   * necessaryAnnotation}.
    */
   @Override
   protected boolean checkContract(
@@ -62,11 +64,17 @@ public class AccumulationVisitor extends BaseTypeVisitor<AccumulationAnnotatedTy
       return false;
     }
     Set<String> accumulatedValues = value.getAccumulatedValues();
-    if (accumulatedValues == null) {
+    // If the value has an annotation, then the type of the expression is not merely the type
+    // variable, so the annotation on the type variable's upper bound is irrelevant.
+    AnnotationMirror upperBoundAnno =
+        value.getAnnotations().isEmpty() ? atypeFactory.declaredUpperBoundAnnotation(value) : null;
+    if (accumulatedValues == null && upperBoundAnno == null) {
       return false;
     }
     AnnotationMirror accumulated =
-        atypeFactory.createAccumulatorAnnotation(new ArrayList<>(accumulatedValues));
+        atypeFactory.accumulateInto(
+            upperBoundAnno == null ? atypeFactory.top : upperBoundAnno,
+            accumulatedValues == null ? Collections.emptySet() : accumulatedValues);
     return super.checkContract(expr, necessaryAnnotation, accumulated, store);
   }
 }

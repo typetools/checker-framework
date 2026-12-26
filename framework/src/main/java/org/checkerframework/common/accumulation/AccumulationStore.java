@@ -1,7 +1,15 @@
 package org.checkerframework.common.accumulation;
 
+import java.util.List;
+import javax.lang.model.element.AnnotationMirror;
+import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.expression.FieldAccess;
+import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.framework.flow.CFAbstractAnalysis;
 import org.checkerframework.framework.flow.CFAbstractStore;
+import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
+import org.checkerframework.framework.type.QualifierHierarchy;
+import org.checkerframework.javacutil.AnnotationUtils;
 
 /** This class is boilerplate, to enable the logic in AccumulationValue. */
 public class AccumulationStore extends CFAbstractStore<AccumulationValue, AccumulationStore> {
@@ -26,5 +34,134 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
    */
   protected AccumulationStore(CFAbstractStore<AccumulationValue, AccumulationStore> other) {
     super(other);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>If {@code newAnno} is an accumulator annotation and the store's value for {@code expr} is a
+   * predicate, then this implementation replaces the predicate by the result of {@link
+   * AccumulationAnnotatedTypeFactory#accumulateIntoPredicate}, rather than by the glb of the
+   * predicate and {@code newAnno}. The reason is that the predicate might describe the value before
+   * the accumulation, such as before a call to a method whose postcondition accumulates values. For
+   * example, if the predicate is {@code "a || !b"} and {@code newAnno} accumulates {@code b}, then
+   * the glb would be equivalent to {@code "a && b"}, which is unjustified.
+   *
+   * <p>Likewise, if the store has no value for {@code expr} and the declared type of {@code expr}
+   * (such as the declared type of a field) is a predicate, then this implementation accumulates
+   * {@code newAnno}'s values into what that predicate says about values having been accumulated.
+   */
+  @Override
+  protected void insertOrRefine(
+      JavaExpression expr, AnnotationMirror newAnno, boolean permitNondeterministic) {
+    AccumulationAnnotatedTypeFactory atypeFactory =
+        (AccumulationAnnotatedTypeFactory) analysis.getTypeFactory();
+    if (atypeFactory.isAccumulatorAnnotation(newAnno)
+        && canInsertJavaExpression(expr)
+        && (permitNondeterministic || expr.isDeterministic(atypeFactory))) {
+      AccumulationValue oldValue = getValue(expr);
+      if (oldValue != null) {
+        for (AnnotationMirror oldAnno : oldValue.getAnnotations()) {
+          if (atypeFactory.isPredicate(oldAnno)) {
+            replaceWithAccumulation(expr, oldValue, oldAnno, newAnno, permitNondeterministic);
+            return;
+          }
+        }
+      } else {
+        // The store has no entry for expr, so the type factory uses the declared type of expr, such
+        // as the declared type of a field.  If it is a predicate, then inserting newAnno would
+        // replace it by an accumulator that might not satisfy it and that says that no other value
+        // has been accumulated.  The store might have no entry because a method invocation removed
+        // it, after values had been accumulated into expr, so the declared type might not describe
+        // expr.  Therefore, use only what the declared type says about values having been
+        // accumulated.
+        AnnotationMirror declaredAnno = atypeFactory.declaredAnnotation(expr);
+        if (declaredAnno != null && atypeFactory.isPredicate(declaredAnno)) {
+          replaceWithAccumulation(
+              expr,
+              null,
+              atypeFactory.forgetNegativeFacts(declaredAnno),
+              newAnno,
+              permitNondeterministic);
+          return;
+        }
+      }
+    }
+    super.insertOrRefine(expr, newAnno, permitNondeterministic);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>If the default implementation removes the field from the store, then subsequent reads of the
+   * field use its declared type. That is wrong if the store's value for the field contradicts a
+   * declared predicate, as after {@code h.f.a()} where the declared type of {@code h.f} is {@code
+   * "c && !a"}: the declared negative facts no longer hold for the object that {@code h.f} denoted,
+   * and the method call need not have assigned {@code h.f}. In that case, this implementation
+   * returns what the declared predicate says about values having been accumulated, such as {@code
+   * "c"}. That holds both for the object that {@code h.f} denoted and for any new value, which must
+   * satisfy the declared type.
+   */
+  @Override
+  protected @Nullable AccumulationValue newFieldValueAfterMethodCall(
+      FieldAccess fieldAccess,
+      GenericAnnotatedTypeFactory<AccumulationValue, AccumulationStore, ?, ?> atypeFactory,
+      AccumulationValue value) {
+    AccumulationValue result = super.newFieldValueAfterMethodCall(fieldAccess, atypeFactory, value);
+    if (result != null) {
+      return result;
+    }
+    AccumulationAnnotatedTypeFactory accumulationAtf =
+        (AccumulationAnnotatedTypeFactory) atypeFactory;
+    AnnotationMirror declaredAnno = accumulationAtf.declaredAnnotation(fieldAccess);
+    if (declaredAnno == null || !accumulationAtf.isPredicate(declaredAnno)) {
+      return null;
+    }
+    AnnotationMirror positiveAnno = accumulationAtf.forgetNegativeFacts(declaredAnno);
+    if (AnnotationUtils.areSame(positiveAnno, declaredAnno)) {
+      // The declared predicate has no negative facts, so it holds after the call.
+      return null;
+    }
+    QualifierHierarchy qualHierarchy = accumulationAtf.getQualifierHierarchy();
+    AnnotationMirror oldAnno =
+        qualHierarchy.findAnnotationInHierarchy(value.getAnnotations(), accumulationAtf.top);
+    if (oldAnno != null
+        && value.getAccumulatedValues() == null
+        && qualHierarchy.isSubtypeQualifiersOnly(oldAnno, declaredAnno)) {
+      // The store's value satisfies the declared type, so the declared type holds after the call,
+      // unless the call accumulates values through an alias (see the manual).
+      return null;
+    }
+    return analysis.createSingleAnnotationValue(positiveAnno, value.getUnderlyingType());
+  }
+
+  /**
+   * Replaces the value of {@code expr} by the result of accumulating the values in {@code
+   * accumulatorAnno} into {@code predicateAnno}. The new value retains the set of accumulated
+   * values of {@code oldValue}, if any (see {@link AccumulationValue#getAccumulatedValues()}),
+   * which can contain values that a predicate cannot express.
+   *
+   * @param expr an expression
+   * @param oldValue the store's value for {@code expr} before the accumulation, or null
+   * @param predicateAnno a predicate that describes {@code expr} before the accumulation
+   * @param accumulatorAnno an accumulator annotation whose values are accumulated
+   * @param permitNondeterministic whether nondeterministic expressions may be inserted
+   */
+  private void replaceWithAccumulation(
+      JavaExpression expr,
+      @Nullable AccumulationValue oldValue,
+      AnnotationMirror predicateAnno,
+      AnnotationMirror accumulatorAnno,
+      boolean permitNondeterministic) {
+    AccumulationAnnotatedTypeFactory atypeFactory =
+        (AccumulationAnnotatedTypeFactory) analysis.getTypeFactory();
+    List<String> accumulated = atypeFactory.getAccumulatedValues(accumulatorAnno);
+    AnnotationMirror resultAnno = atypeFactory.accumulateIntoPredicate(predicateAnno, accumulated);
+    AccumulationValue resultValue =
+        analysis
+            .createSingleAnnotationValue(resultAnno, expr.getType())
+            .retainingAccumulatedValuesOf(oldValue, accumulated);
+    clearValue(expr);
+    insertValue(expr, resultValue, permitNondeterministic);
   }
 }
