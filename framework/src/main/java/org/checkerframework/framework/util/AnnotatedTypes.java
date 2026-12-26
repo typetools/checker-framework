@@ -1094,6 +1094,31 @@ public final class AnnotatedTypes {
   }
 
   /**
+   * Returns the parameter types of {@code methodType}, the declared type of a method or
+   * constructor, that correspond to the arguments that the CFG passes in a call to it.
+   *
+   * <p>Usually, the result is the parameter types of {@code methodType}, because the CFG passes the
+   * trailing arguments of a call in variable-arity mode as a single array. For a signature
+   * polymorphic method (JLS 15.12.3), such as {@code MethodHandle.invokeExact}, each argument
+   * corresponds to its own parameter, and the result consists of {@code numArgs} distinct copies of
+   * the component type of the declared varargs parameter.
+   *
+   * @param methodType the declared type of a method or constructor
+   * @param numArgs the number of arguments that the CFG passes in a call to the method or
+   *     constructor
+   * @return the parameter types of {@code methodType} that correspond to the arguments that the CFG
+   *     passes in a call to it
+   */
+  public static List<AnnotatedTypeMirror> parameterTypesForCfgArguments(
+      AnnotatedExecutableType methodType, int numArgs) {
+    List<AnnotatedTypeMirror> paramTypes = methodType.getParameterTypes();
+    if (ElementUtils.isSignaturePolymorphic(methodType.getElement())) {
+      return expandVarargsParameters(paramTypes, numArgs);
+    }
+    return paramTypes;
+  }
+
+  /**
    * Returns the method parameters for the invoked method (or constructor), with the same number of
    * arguments as passed to the invocation tree.
    *
@@ -1154,8 +1179,9 @@ public final class AnnotatedTypes {
    * numArgs} arguments beyond the fixed ones. There might be no such argument. This method does not
    * modify {@code params}.
    *
-   * @param params the parameter types of a varargs method that is applied in variable-arity mode;
-   *     its last element is the varargs parameter
+   * @param params the declared parameter types of a varargs method that is applied in
+   *     variable-arity mode or that is signature polymorphic; its last element is the varargs
+   *     parameter
    * @param numArgs the number of arguments to which the method is applied
    * @return the parameter types that the {@code numArgs} arguments correspond to
    */

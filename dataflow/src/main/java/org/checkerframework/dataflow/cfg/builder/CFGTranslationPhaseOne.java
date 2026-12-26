@@ -1365,67 +1365,53 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     AssertMethodTuple assertMethodTuple = getAssertMethodTuple(method);
 
     int numActuals = actualExprs.size();
-    if (method.isVarArgs()) {
-      // Create a new array argument if the actuals outnumber the formals, or if the last
-      // actual is not assignable to the last formal.
+    if (TreeUtils.isVarargsCall(tree)) {
+      // The call is in variable-arity mode:  apply method invocation conversion to the first
+      // lastArgIndex arguments, and use the remaining ones to initialize a new array.
       int lastArgIndex = numFormals - 1;
       TypeMirror lastParamType = formals.get(lastArgIndex);
-      if (numActuals == numFormals
-          && types.isAssignable(TreeUtils.typeOf(actualExprs.get(numActuals - 1)), lastParamType)) {
-        // Normal call with no array creation, apply method
-        // invocation conversion to all arguments.
-        for (int i = 0; i < numActuals; i++) {
-          Node actualVal = scan(actualExprs.get(i), null);
-          if (i == assertMethodTuple.booleanParam) {
-            treatMethodAsAssert((MethodInvocationTree) tree, assertMethodTuple, actualVal);
-          }
-          if (actualVal == null) {
-            throw new BugInCF(
-                "CFGBuilder: scan returned null for %s [%s]",
-                actualExprs.get(i), actualExprs.get(i).getClass());
-          }
-          convertedNodes.add(methodInvocationConvert(actualVal, formals.get(i)));
+      assert lastParamType instanceof ArrayType : "variable argument formal must be an array";
+      for (int i = 0; i < lastArgIndex; i++) {
+        Node actualVal = scan(actualExprs.get(i), null);
+        if (i == assertMethodTuple.booleanParam) {
+          treatMethodAsAssert((MethodInvocationTree) tree, assertMethodTuple, actualVal);
         }
-      } else {
-        assert lastParamType instanceof ArrayType : "variable argument formal must be an array";
-        // Apply method invocation conversion to lastArgIndex arguments and use the
-        // remaining ones to initialize an array.
-        for (int i = 0; i < lastArgIndex; i++) {
-          Node actualVal = scan(actualExprs.get(i), null);
-          if (i == assertMethodTuple.booleanParam) {
-            treatMethodAsAssert((MethodInvocationTree) tree, assertMethodTuple, actualVal);
-          }
-          convertedNodes.add(methodInvocationConvert(actualVal, formals.get(i)));
-        }
-
-        TypeMirror elemType = ((ArrayType) lastParamType).getComponentType();
-
-        List<ExpressionTree> inits = new ArrayList<>(numActuals - lastArgIndex);
-        List<Node> initializers = new ArrayList<>(numActuals - lastArgIndex);
-        for (int i = lastArgIndex; i < numActuals; i++) {
-          inits.add(actualExprs.get(i));
-          Node actualVal = scan(actualExprs.get(i), null);
-          initializers.add(assignConvert(actualVal, elemType));
-        }
-
-        NewArrayTree wrappedVarargs = treeBuilder.buildNewArray(elemType, inits);
-        handleArtificialTree(wrappedVarargs);
-
-        Node lastArgument =
-            new ArrayCreationNode(
-                wrappedVarargs,
-                lastParamType,
-                /* dimensions= */ Collections.emptyList(),
-                initializers);
-        extendWithNode(lastArgument);
-
-        convertedNodes.add(lastArgument);
+        convertedNodes.add(methodInvocationConvert(actualVal, formals.get(i)));
       }
+
+      TypeMirror elemType = ((ArrayType) lastParamType).getComponentType();
+
+      List<ExpressionTree> inits = new ArrayList<>(numActuals - lastArgIndex);
+      List<Node> initializers = new ArrayList<>(numActuals - lastArgIndex);
+      for (int i = lastArgIndex; i < numActuals; i++) {
+        inits.add(actualExprs.get(i));
+        Node actualVal = scan(actualExprs.get(i), null);
+        initializers.add(assignConvert(actualVal, elemType));
+      }
+
+      NewArrayTree wrappedVarargs = treeBuilder.buildNewArray(elemType, inits);
+      handleArtificialTree(wrappedVarargs);
+
+      Node lastArgument =
+          new ArrayCreationNode(
+              wrappedVarargs,
+              lastParamType,
+              /* dimensions= */ Collections.emptyList(),
+              initializers);
+      extendWithNode(lastArgument);
+
+      convertedNodes.add(lastArgument);
     } else {
+      // Apply method invocation conversion to each argument.
       for (int i = 0; i < numActuals; i++) {
         Node actualVal = scan(actualExprs.get(i), null);
         if (i == assertMethodTuple.booleanParam) {
           treatMethodAsAssert((MethodInvocationTree) tree, assertMethodTuple, actualVal);
+        }
+        if (actualVal == null) {
+          throw new BugInCF(
+              "CFGBuilder: scan returned null for %s [%s]",
+              actualExprs.get(i), actualExprs.get(i).getClass());
         }
         convertedNodes.add(methodInvocationConvert(actualVal, formals.get(i)));
       }

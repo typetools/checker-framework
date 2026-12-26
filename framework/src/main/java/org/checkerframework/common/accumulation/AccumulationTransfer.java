@@ -352,7 +352,7 @@ public class AccumulationTransfer
    * @param laterTrees the arguments of the invocation that are evaluated after {@code capturedTree}
    * @return true if evaluating {@code laterTrees} might change the value of {@code capturedTree}
    */
-  private boolean capturedValueMightChange(
+  protected boolean capturedValueMightChange(
       ExpressionTree capturedTree, List<? extends ExpressionTree> laterTrees) {
     if (laterTrees.isEmpty()) {
       return false;
