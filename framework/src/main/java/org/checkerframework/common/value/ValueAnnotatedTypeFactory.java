@@ -951,12 +951,39 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
         throw new UnsupportedOperationException(
             "ValueAnnotatedTypeFactory: can't convert int to boolean");
       } else {
-        return createIntRangeAnnotation(NumberUtils.castRange(castType, range));
+        return createIntRangeAnnotation(convertRange(range, exprType, castType));
       }
     } else {
       List<?> values =
           ValueCheckerUtils.getValuesCastedToType(exprAnno, castType, isUnsigned, this);
       return createResultingAnnotation(castType, values);
+    }
+  }
+
+  /**
+   * Returns the range of the values that casting each value in {@code range} from {@code exprType}
+   * to {@code castType} produces. A cast to {@code float} or {@code double} rounds a value that the
+   * type cannot represent. For example, if {@code range} is [16777217, 16777300], then a cast from
+   * {@code int} to {@code float} produces [16777216, 16777300], but a cast from {@code float} to
+   * {@code float} or {@code double} produces {@code range}, because that cast changes no value.
+   *
+   * @param range the range of a value that a cast converts
+   * @param exprType the type of the value that the cast converts
+   * @param castType the numeric type that the cast converts the value to
+   * @return the range of the values that casting each value in {@code range} from {@code exprType}
+   *     to {@code castType} produces
+   */
+  private static Range convertRange(Range range, TypeMirror exprType, TypeMirror castType) {
+    TypeKind exprKind = TypeKindUtils.primitiveOrBoxedToTypeKind(exprType);
+    TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
+    if (castKind == TypeKind.FLOAT && exprKind != TypeKind.FLOAT) {
+      return range.floatRange();
+    } else if (castKind == TypeKind.DOUBLE
+        && exprKind != TypeKind.FLOAT
+        && exprKind != TypeKind.DOUBLE) {
+      return range.doubleRange();
+    } else {
+      return NumberUtils.castRange(castType, range);
     }
   }
 
