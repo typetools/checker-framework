@@ -127,9 +127,10 @@ public class LambdaBodyConstraint extends TypeConstraint {
   @Override
   public ReductionResult reduce(Java8InferenceContext context) {
     ConstraintSet constraintSet = new ConstraintSet();
+    AbstractType returnType = getT().getFunctionTypeReturnType();
     for (ExpressionTree returnedExpression : TreeUtils.getReturnedExpressions(lambda)) {
       constraintSet.addAll(
-          context.inference.createAdditionalArgConstraintsNoLambda(returnedExpression));
+          context.inference.createAdditionalArgConstraintsNoLambda(returnedExpression, returnType));
     }
     return constraintSet;
   }
