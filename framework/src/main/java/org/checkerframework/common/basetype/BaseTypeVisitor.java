@@ -2787,8 +2787,25 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     AnnotatedTypeMirror var = atypeFactory.getAnnotatedTypeLhs(tree.getVariable());
     AnnotatedTypeMirror iteratedType = atypeFactory.getIterableElementType(tree.getExpression());
     boolean valid = validateTypeOf(tree.getVariable());
-    if (valid) {
-      commonAssignmentCheck(var, iteratedType, tree.getExpression(), "enhancedfor");
+    if (valid && commonAssignmentCheck(var, iteratedType, tree.getExpression(), "enhancedfor")) {
+      // The element type of a loop over a multi-catch parameter is the least upper bound of the
+      // element types of the alternatives.  That least upper bound is not a supertype of each of
+      // them if they differ in an invariant type argument:  the least upper bound of
+      // `List<@NonNull String>` and `List<@Nullable String>` is `List<@Nullable String>`.  So, also
+      // check the element type of each alternative.  When the least upper bound is a supertype of
+      // each of them, these checks succeed.
+      AnnotatedTypeMirror iterableType = atypeFactory.getAnnotatedType(tree.getExpression());
+      if (iterableType.getKind() == TypeKind.UNION) {
+        for (AnnotatedTypeMirror alternative :
+            ((AnnotatedUnionType) iterableType).getAlternatives()) {
+          AnnotatedTypeMirror alternativeElementType =
+              atypeFactory.getIterableElementTypeOfAlternative(tree.getExpression(), alternative);
+          if (!commonAssignmentCheck(
+              var, alternativeElementType, tree.getExpression(), "enhancedfor")) {
+            break;
+          }
+        }
+      }
     }
     Void result = super.visitEnhancedForLoop(tree, p);
 
