@@ -124,6 +124,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersec
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedNullType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedPrimitiveType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedUnionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.visitor.AnnotatedTypeCombiner;
 import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
@@ -3002,6 +3003,16 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * expression.iterator().next()}. If {@code expression} is an array, it is the component type of
    * the array.
    *
+   * <p>If {@code expression} is a multi-catch parameter, whose type is a union type, the result is
+   * the least upper bound of the element types of the alternatives. That is a supertype of each of
+   * them if they differ only in their primary qualifiers, as for elements of type {@code @NonNull
+   * String} and {@code @Nullable String}. However, it is only an approximation if they differ in an
+   * invariant type argument: for elements of type {@code List<@NonNull String>} and {@code
+   * List<@Nullable String>}, the result might be {@code List<@Nullable String>}, which is not a
+   * supertype of {@code List<@NonNull String>}. A caller that checks assignment compatibility, as
+   * for the variable of an enhanced {@code for} loop, should also check the element type of each
+   * alternative, which {@link #getIterableElementTypeOfAlternative} returns.
+   *
    * @param expression an expression whose type is an array or implements {@link Iterable}
    * @return the type of {@code expression.iterator().next()}, or if {@code expression} is an array,
    *     the component type of the array
@@ -3011,12 +3022,30 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
+   * Returns the element type of {@code alternative}, one of the alternatives of the union type of
+   * {@code expression}, which is a multi-catch parameter. This is the element type that checking an
+   * enhanced for loop over {@code expression} uses when {@code expression} has type {@code
+   * alternative}: the type argument of {@code alternative} as a subtype of {@link Iterable}. It
+   * might be a supertype of the return type of {@code next()}, if {@code alternative} overrides
+   * {@code iterator()} to return an iterator with a more specific element type.
+   *
+   * @param expression a multi-catch parameter whose type implements {@link Iterable}
+   * @param alternative one of the alternatives of the union type of {@code expression}
+   * @return the element type that checking an enhanced for loop over {@code expression} uses when
+   *     {@code expression} has type {@code alternative}
+   */
+  public AnnotatedTypeMirror getIterableElementTypeOfAlternative(
+      ExpressionTree expression, AnnotatedTypeMirror alternative) {
+    return getIterableElementType(expression, alternative);
+  }
+
+  /**
    * Returns the element type of {@code iterableType}. This is usually the type of {@code
    * expression.iterator().next()}. If {@code expression} is an array, it is the component type of
    * the array.
    *
    * @param expression an expression whose type is an array or implements {@link Iterable}
-   * @param iterableType the type of the expression
+   * @param iterableType the type of the expression, or one of the alternatives of its union type
    * @return the type of {@code expression.iterator().next()}, or if {@code expression} is an array,
    *     the component type of the array
    */
@@ -3039,14 +3068,40 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         // implements Iterable.  The DECLARED case's call to AnnotatedTypes.asSuper would not
         // handle an intersection whose Iterable bound is a type variable, such as the capture
         // `U & Marker` of `? extends U`, because AsSuperVisitor ignores such a bound.
+        // Do not erase the bound:  if `U extends Other & Iterable<String>`, then the erasure of
+        // `U` is `Other`, which is not a subtype of Iterable, but `U` itself is.
+        TypeMirror rawIterable = types.erasure(iterableDeclType.getUnderlyingType());
         for (AnnotatedTypeMirror bound : ((AnnotatedIntersectionType) iterableType).getBounds()) {
-          if (TypesUtils.isErasedSubtype(
-              bound.getUnderlyingType(), iterableDeclType.getUnderlyingType(), types)) {
+          if (types.isSubtype(bound.getUnderlyingType(), rawIterable)) {
             return getIterableElementType(expression, bound);
           }
         }
         throw new BugInCF(
             "AnnotatedTypeFactory.getIterableElementType: no bound is iterable: " + iterableType);
+      }
+      case UNION -> {
+        // A multi-catch parameter, such as `e` in `catch (A | B e)`, has a union type, whose
+        // members are those of the least upper bound of the alternatives (JLS 14.20).  Each
+        // alternative is a subtype of that least upper bound, and therefore of Iterable.  The
+        // element type must be a supertype of the element type of every alternative, because the
+        // value might be an instance of any of them.  AnnotatedTypes.asSuper would use only the
+        // first alternative.  The least upper bound is not a supertype of every alternative's
+        // element type if they differ in an invariant type argument, so
+        // BaseTypeVisitor.visitEnhancedForLoop also checks each alternative's element type.
+        AnnotatedTypeMirror result = null;
+        for (AnnotatedTypeMirror alternative :
+            ((AnnotatedUnionType) iterableType).getAlternatives()) {
+          AnnotatedTypeMirror elementType = getIterableElementType(expression, alternative);
+          result =
+              (result == null)
+                  ? elementType
+                  : AnnotatedTypes.leastUpperBound(this, result, elementType);
+        }
+        if (result == null) {
+          throw new BugInCF(
+              "AnnotatedTypeFactory.getIterableElementType: no alternatives: " + iterableType);
+        }
+        return result;
       }
       case DECLARED -> {
         AnnotatedDeclaredType dt =
