@@ -622,6 +622,39 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  static List<String> possiblyEmpty() {
+    return new ArrayList<>();
+  }
+
+  // The selector expression is a method call, so the guard's postcondition about the binding
+  // variable `first` refines no part of the selector expression.  It refines the switch temporary
+  // variable, which refines the binding variable of the later case.
+  void sideEffectsOnlyPostconditionMethodCallSelectorLastCase() {
+    switch (possiblyEmpty()) {
+      case List<String> first when ensureOnly(first) -> {}
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  // `ensureOnly(first)` refines the list, and then `clearOnly(first)` empties it.
+  void sideEffectsOnlyPostconditionThenClearMethodCallSelectorLastCase() {
+    switch (possiblyEmpty()) {
+      case List<String> first when ensureOnly(first) || clearOnly(first) -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  // The same, but the two calls are in the guards of different cases.
+  void ensureThenClearInLaterCaseMethodCallSelectorLastCase() {
+    switch (possiblyEmpty()) {
+      case List<String> first when ensureOnly(first) -> {}
+      case List<String> second when clearOnly(second) -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
   // `ensureOnly(xs)` refines the list, and then `clearOnly(xs)` empties it.
   void sideEffectsOnlyPostconditionThenClearUnrefinedLastCase(List<String> xs) {
     List<String> saved;
