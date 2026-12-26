@@ -142,10 +142,20 @@ public class TypesUtilsCanAliasTest {
     assertCanAlias(false, intType, type("java.lang.Integer"));
     assertCanAlias(false, intType, type("java.lang.Byte"));
     assertCanAlias(false, intType, type("java.lang.Object"));
-    // An array of a primitive type is an object.
-    TypeMirror intArray = types.getArrayType(intType);
-    assertCanAlias(true, intArray, intArray);
+  }
+
+  /**
+   * An array of primitives can alias {@code Object} and the interfaces that every array implements,
+   * but not an array of references.
+   */
+  @Test
+  public void arrayOfPrimitives() {
+    TypeMirror intArray = types.getArrayType(types.getPrimitiveType(TypeKind.INT));
     assertCanAlias(true, intArray, type("java.lang.Object"));
+    assertCanAlias(true, intArray, type("java.io.Serializable"));
+    assertCanAlias(true, intArray, intArray);
+    assertCanAlias(false, intArray, types.getArrayType(type("java.lang.Object")));
+    assertCanAlias(false, intArray, types.getArrayType(types.getPrimitiveType(TypeKind.LONG)));
   }
 
   /**
