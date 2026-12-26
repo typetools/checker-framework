@@ -89,6 +89,11 @@ public class MalformedSideEffectsOnly {
     h.lists[i + 1].add("x");
   }
 
+  // An array index of type long is not an int.
+  @SideEffectsOnly("#1.lists[#2 + 1L]")
+  // :: error: (flowexpr.parse.error.sideeffectsonly)
+  void longIndex(Holder h, int i) {}
+
   @SideEffectsOnly("#1.getPureAt(-#2)")
   void deterministicOperationArgument(Holder h, int i) {
     h.getPureAt(-i).add("x");
@@ -103,6 +108,16 @@ public class MalformedSideEffectsOnly {
   @SideEffectsOnly("#1.getPureFor(#2 + \"x\")")
   // :: error: (purity.impure.sideeffectsonly)
   void stringConcatenationArgument(Holder h, String s) {}
+
+  // Passing a primitive to a parameter of reference type boxes it, which can create a new object
+  // at each evaluation.
+  @SideEffectsOnly("#1.getPureForObject(#2 + 1)")
+  // :: error: (purity.impure.sideeffectsonly)
+  void boxedOperationArgument(Holder h, double d) {}
+
+  @SideEffectsOnly("#1.getPureForObject(#2)")
+  // :: error: (purity.impure.sideeffectsonly)
+  void boxedArgument(Holder h, int i) {}
 
   // An operation denotes no location that a method could modify, so it cannot be the whole
   // expression.
@@ -129,6 +144,11 @@ public class MalformedSideEffectsOnly {
 
     @Pure
     java.util.List<String> getPureFor(String s) {
+      throw new Error("not called");
+    }
+
+    @Pure
+    java.util.List<String> getPureForObject(Object o) {
       throw new Error("not called");
     }
 

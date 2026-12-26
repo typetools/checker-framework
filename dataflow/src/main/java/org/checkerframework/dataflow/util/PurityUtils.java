@@ -2,8 +2,11 @@ package org.checkerframework.dataflow.util;
 
 import com.sun.source.tree.MethodTree;
 import java.util.EnumSet;
+import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.dataflow.expression.ArrayAccess;
@@ -257,8 +260,18 @@ public final class PurityUtils {
       if (!isPureSubexpression(provider, methodCall.getReceiver())) {
         return false;
       }
-      for (JavaExpression argument : methodCall.getArguments()) {
+      ExecutableElement method = methodCall.getElement();
+      List<? extends VariableElement> parameters = method.getParameters();
+      List<JavaExpression> arguments = methodCall.getArguments();
+      for (int i = 0; i < arguments.size(); i++) {
+        JavaExpression argument = arguments.get(i);
         if (!isPureSubexpression(provider, argument)) {
+          return false;
+        }
+        // Boxing a primitive argument, as when passing `i + 1` to a parameter of type Object,
+        // can create a new object at each evaluation.
+        if (argument.getType().getKind().isPrimitive()
+            && !parameterType(method, parameters, i).getKind().isPrimitive()) {
           return false;
         }
       }
@@ -277,5 +290,28 @@ public final class PurityUtils {
     } else {
       return false;
     }
+  }
+
+  /**
+   * Returns the type of the parameter of {@code method} that receives argument {@code i}. For a
+   * varargs method, an argument at or after the last parameter is given the varargs component type,
+   * because only a primitive argument is of interest and a primitive cannot be the array.
+   *
+   * @param method a method
+   * @param parameters the parameters of {@code method}
+   * @param i the index of an argument
+   * @return the type of the parameter that receives argument {@code i}
+   */
+  private static TypeMirror parameterType(
+      ExecutableElement method, List<? extends VariableElement> parameters, int i) {
+    int last = parameters.size() - 1;
+    if (method.isVarArgs() && i >= last) {
+      TypeMirror varargsType = parameters.get(last).asType();
+      if (varargsType instanceof ArrayType arrayType) {
+        return arrayType.getComponentType();
+      }
+      return varargsType;
+    }
+    return parameters.get(i).asType();
   }
 }
