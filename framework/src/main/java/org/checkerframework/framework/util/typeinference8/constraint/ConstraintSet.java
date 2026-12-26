@@ -499,6 +499,8 @@ public class ConstraintSet implements ReductionResult {
       throw new FalseBoundException(constraint, result);
     } else if (result == UNCHECKED_CONVERSION) {
       boundSet.setPendingUncheckedConversion(true);
+    } else if (result instanceof ReductionResult.Deferred deferred) {
+      boundSet.addDeferred(deferred.constraint());
     } else {
       throw new RuntimeException("Not found " + result);
     }

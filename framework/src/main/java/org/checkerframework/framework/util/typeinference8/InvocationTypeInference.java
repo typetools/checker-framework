@@ -589,6 +589,8 @@ public class InvocationTypeInference {
       return b2;
     } else if (r.isUseOfVariable()) {
       Variable alpha = ((UseOfVariable) r).getVariable();
+      // The choice of constraint depends on the bounds of alpha.
+      b2.reduceDeferred();
       // Should a type compatibility constraint be added?  The JLS gives three independent
       // alternatives, any one of which suffices.
       boolean compatibility;
@@ -937,6 +939,11 @@ public class InvocationTypeInference {
       ConstraintSet subset = ConstraintSet.getClosedSubset(c, b3.getDependencies(newVariables));
       Set<Variable> alphas = subset.getAllInputVariables();
       if (!alphas.isEmpty()) {
+        // The variables to resolve first depend on the bounds of the variables.  The choice of
+        // `subset` does not depend on the bounds that the deferred constraints imply:  the subtype
+        // in each deferred constraint is a proper type, so reducing the constraint does not make
+        // one variable depend on another.
+        b3.reduceDeferred();
         // First resolve only the variables with proper bounds.
         for (Variable alpha : new ArrayList<>(alphas)) {
           if (alpha.getBounds().onlyProperBounds()) {
