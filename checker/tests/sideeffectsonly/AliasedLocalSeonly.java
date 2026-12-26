@@ -1818,6 +1818,59 @@ public class AliasedLocalSeonly {
       // :: error: (purity.incorrect.sideeffectsonly)
       alias.bumpThroughThis();
     }
+
+    // A callee that may modify its argument may modify the argument's enclosing instance, whether
+    // the argument is written as `this` or as an alias of it.
+    @SideEffectsOnly("this")
+    InnerWithAlias(long l) {
+      InnerWithAlias alias = this;
+      InnerWithAlias alias2 = alias;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpArgument(this);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpArgument(alias);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpArgument(alias2);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      new ArgumentBumper(alias);
+    }
+
+    @SideEffectsOnly("AliasedLocalSeonly.this")
+    InnerWithAlias(double d) {
+      InnerWithAlias alias = this;
+      bumpArgument(alias);
+      new ArgumentBumper(alias);
+    }
+
+    // `alias` might be the object under construction, whose enclosing instance is not reached
+    // through `p`.
+    @SideEffectsOnly("#1")
+    InnerWithAlias(InnerWithAlias p, long l) {
+      InnerWithAlias alias = l > 0 ? this : p;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpArgument(alias);
+      InnerWithAlias aliasOfP = p;
+      bumpArgument(aliasOfP);
+    }
+
+    // Whichever object `alias` holds, the annotation permits modifying its enclosing instance.
+    @SideEffectsOnly({"#1", "AliasedLocalSeonly.this"})
+    InnerWithAlias(InnerWithAlias p, double d) {
+      InnerWithAlias alias = d > 0 ? this : p;
+      bumpArgument(alias);
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void bumpArgument(InnerWithAlias i) {
+    i.bumpThroughThis();
+  }
+
+  static class ArgumentBumper {
+    @SideEffectsOnly("#1")
+    ArgumentBumper(InnerWithAlias i) {
+      i.bumpThroughThis();
+    }
   }
 
   class ClosesEnclosing implements AutoCloseable {
