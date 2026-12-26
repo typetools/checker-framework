@@ -6,6 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
+import org.checkerframework.checker.modifiability.qual.Growable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.util.typeinference8.constraint.Constraint.Kind;
 import org.checkerframework.framework.util.typeinference8.constraint.ConstraintSet;
@@ -32,7 +33,7 @@ public class QualifierVar extends AbstractQualifier {
   protected final AnnotationMirror polyQualifier;
 
   /** A mapping from a {@link BoundKind} to a set of abstract qualifiers. */
-  public final EnumMap<BoundKind, Set<AbstractQualifier>> qualifierBounds =
+  public final EnumMap<BoundKind, @Growable Set<AbstractQualifier>> qualifierBounds =
       new EnumMap<>(BoundKind.class);
 
   /** The instantiation of this variable, or null if it has none. This is set during inference. */
@@ -62,7 +63,7 @@ public class QualifierVar extends AbstractQualifier {
    * @param kind a kind of bound
    * @return the qualifier bounds of kind {@code kind} on this variable
    */
-  public Set<AbstractQualifier> getQualifierBoundsOfKind(BoundKind kind) {
+  public @Growable Set<AbstractQualifier> getQualifierBoundsOfKind(BoundKind kind) {
     return VariableBounds.getOfKind(qualifierBounds, kind);
   }
 

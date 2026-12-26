@@ -22,6 +22,10 @@ import java.util.jar.JarInputStream;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.FullyQualifiedName;
 import org.checkerframework.javacutil.BugInCF;
@@ -76,7 +80,7 @@ public class CheckerMain {
    * (containing elements separated by File.pathSeparator). To produce the final classpath,
    * concatenate them all (separated by File.pathSeparator).
    */
-  private final List<String> cpOpts;
+  private final @Growable @IteratorPolyMod List<String> cpOpts;
 
   /** Processor path options. */
   private final List<String> ppOpts;
@@ -102,9 +106,13 @@ public class CheckerMain {
   /**
    * Constructs all the relevant file locations and Java version given the path to this jar and a
    * set of directories in which to search for jars.
+   *
+   * @param checkerJar the path to this jar
+   * @param args the command-line arguments; this constructor removes the ones that it processes and
+   *     replaces shorthand processor names
    */
   @SuppressWarnings("this-escape")
-  public CheckerMain(File checkerJar, List<String> args) {
+  public CheckerMain(File checkerJar, @Growable @Shrinkable @IteratorPolyMod List<String> args) {
 
     this.checkerJar = checkerJar;
     File searchPath = checkerJar.getParentFile();
@@ -174,7 +182,8 @@ public class CheckerMain {
    * @return the string that follows argumentName if argumentName is in args, or null if
    *     argumentName is not present in args
    */
-  protected static @Nullable String extractArg(String argumentName, List<String> args) {
+  protected static @Nullable String extractArg(
+      String argumentName, @Shrinkable @IteratorPolyMod List<String> args) {
     int i = args.indexOf(argumentName);
     if (i == -1) {
       return null;
@@ -196,7 +205,8 @@ public class CheckerMain {
    * @return the string that follows argumentName wrapped as a File if argumentName is in args, or
    *     alternative if argumentName is not present in args
    */
-  protected static File extractFileArg(String argumentName, File alternative, List<String> args) {
+  protected static File extractFileArg(
+      String argumentName, File alternative, @Shrinkable @IteratorPolyMod List<String> args) {
     String filePath = extractArg(argumentName, args);
     if (filePath == null) {
       return alternative;
@@ -216,10 +226,10 @@ public class CheckerMain {
    * @return all {@code -J} arguments (without the {@code -J} prefix) or an empty list if there were
    *     none
    */
-  protected static List<String> extractJvmOpts(List<String> args) {
+  protected static List<String> extractJvmOpts(@Shrinkable @IteratorPolyMod List<String> args) {
     List<String> jvmArgs = new ArrayList<>();
 
-    Iterator<String> argsIterator = args.iterator();
+    @Shrinkable Iterator<String> argsIterator = args.iterator();
     while (argsIterator.hasNext()) {
       String arg = argsIterator.next();
       Matcher matcher = JVM_OPTS_REGEX.matcher(arg);
@@ -242,7 +252,8 @@ public class CheckerMain {
    * @param args a list of arguments to extract from; is side-effected by this
    * @return collection of classpaths to concatenate to use when calling javac.jar
    */
-  protected static List<String> extractCpOpts(List<String> args) {
+  protected static @Modifiable @IteratorPolyMod List<String> extractCpOpts(
+      @Shrinkable @IteratorPolyMod List<String> args) {
     List<String> actualArgs = new ArrayList<>();
 
     String lastCpArg = null;
@@ -281,7 +292,7 @@ public class CheckerMain {
    * @param args a list of arguments to extract from
    * @return the arguments that should be put on the processorpath when calling javac.jar
    */
-  protected static @Nullable String extractPpOpts(List<String> args) {
+  protected static @Nullable String extractPpOpts(@Shrinkable @IteratorPolyMod List<String> args) {
     String path = null;
 
     for (int i = 0; i < args.size(); i++) {
@@ -300,7 +311,7 @@ public class CheckerMain {
    *
    * @return a list of arguments to pass to javac
    */
-  public List<String> getExecArguments() {
+  public @Modifiable @IteratorPolyMod List<String> getExecArguments() {
     List<String> args = new ArrayList<>(jvmOpts.size() + cpOpts.size() + toolOpts.size() + 7);
 
     // TODO: do we need java.exe on Windows?
@@ -610,7 +621,8 @@ public class CheckerMain {
    *
    * @param args command-line arguments; modified by this method
    */
-  protected void replaceShorthandProcessor(List<String> args) {
+  protected void replaceShorthandProcessor(
+      @Growable @Shrinkable @IteratorPolyMod List<String> args) {
     for (int i = 0; i < args.size(); i++) {
       int nextIndex = i + 1;
       if (args.size() > nextIndex) {

@@ -12,6 +12,11 @@ import java.util.List;
 import java.util.Set;
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.SeqGrowable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.util.typeinference8.bound.BoundSet;
 import org.checkerframework.framework.util.typeinference8.constraint.Constraint.Kind;
@@ -68,7 +73,7 @@ public class ConstraintSet implements ReductionResult {
    * kept in the order created, which should be lexically left to right. This is so the {@link
    * #getClosedSubset(ConstraintSet, Dependencies)} is computed correctly.
    */
-  private final Deque<Constraint> queue;
+  private final @SeqGrowable @Shrinkable @IteratorPolyMod Deque<Constraint> queue;
 
   /**
    * The same constraints as {@link #queue}, for constant-time membership tests. {@link
@@ -82,7 +87,7 @@ public class ConstraintSet implements ReductionResult {
    * might be added to this set a second time, which costs an extra reduction but does not change
    * the result of reduction.
    */
-  private final Set<Constraint> members;
+  private final @Growable @Shrinkable @IteratorPolyMod Set<Constraint> members;
 
   /** True if inference failed because the qualifiers were not in the correct relationship. */
   private boolean annotationFailure = false;
@@ -94,6 +99,7 @@ public class ConstraintSet implements ReductionResult {
    * @param annotationFailure true if inference failed because the qualifiers were not in the
    *     correct relationship
    */
+  @SuppressWarnings("modifiability:assignment") // the immutable sets never modify queue or members
   private ConstraintSet(boolean annotationFailure) {
     this.queue = new UnmodifiableEmptyDeque();
     this.members = Collections.emptySet();
@@ -377,7 +383,7 @@ public class ConstraintSet implements ReductionResult {
    *
    * @return all input variables for all constraints in this set
    */
-  public Set<Variable> getAllInputVariables() {
+  public @Modifiable @IteratorPolyMod Set<Variable> getAllInputVariables() {
     Set<Variable> vars = new LinkedHashSet<>();
     for (Constraint constraint : queue) {
       if (constraint instanceof TypeConstraint tc) {
@@ -612,6 +618,7 @@ public class ConstraintSet implements ReductionResult {
    * methods that remove an element need no override: on an empty deque, each of them either throws
    * an exception or does nothing.
    */
+  @SuppressWarnings("modifiability:override.receiver") // the mutators throw, as Deque permits
   private static final class UnmodifiableEmptyDeque extends ArrayDeque<Constraint> {
 
     /** Unique identifier for serialization. */

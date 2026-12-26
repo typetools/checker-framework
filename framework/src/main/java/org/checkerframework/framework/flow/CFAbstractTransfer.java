@@ -34,6 +34,10 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.WildcardType;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.PolyNull;
 import org.checkerframework.common.aliasing.AliasingAnnotatedTypeFactory;
@@ -665,7 +669,7 @@ public abstract class CFAbstractTransfer<
    */
   private void removeFactsNamingVariablesAssignedInScope(
       S store, List<Tree> useScopes, @Nullable ClassTree captureClass) {
-    Iterator<Map.Entry<LocalVariable, V>> localIterator =
+    @Shrinkable Iterator<Map.@Replaceable Entry<LocalVariable, V>> localIterator =
         store.localVariableValues.entrySet().iterator();
     while (localIterator.hasNext()) {
       Map.Entry<LocalVariable, V> entry = localIterator.next();
@@ -693,7 +697,7 @@ public abstract class CFAbstractTransfer<
    * are the same only if they are the same object. It holds only trees of {@link
    * #variablesAssignedInCacheRoot}.
    */
-  private final IdentityHashMap<Tree, List<AssignedVariable>> variablesAssignedInCache =
+  private final @Modifiable IdentityHashMap<Tree, List<AssignedVariable>> variablesAssignedInCache =
       new IdentityHashMap<>();
 
   /**
@@ -1923,7 +1927,8 @@ public abstract class CFAbstractTransfer<
    * @return true if {@code left} and {@code right} perform the same conversions at corresponding
    *     positions
    */
-  private boolean sameConversions(Node left, Node right, Map<Node, Node> compared) {
+  private boolean sameConversions(
+      Node left, Node right, @Growable @Replaceable Map<Node, Node> compared) {
     Node previous = compared.get(left);
     if (previous != null) {
       @SuppressWarnings("interning:not.interned") // `compared` maps to nodes by identity
@@ -1996,7 +2001,7 @@ public abstract class CFAbstractTransfer<
    * @param visited the nodes that have already been visited; is side-effected by this method
    * @return true if {@code node} or one of its operands is a conversion
    */
-  private static boolean containsConversion(Node node, Set<Node> visited) {
+  private static boolean containsConversion(Node node, @Growable Set<Node> visited) {
     if (!visited.add(node)) {
       return false;
     }

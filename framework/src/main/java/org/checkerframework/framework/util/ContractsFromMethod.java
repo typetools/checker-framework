@@ -11,6 +11,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
 import javax.lang.model.util.ElementFilter;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.qual.ConditionalPostconditionAnnotation;
 import org.checkerframework.framework.qual.EnsuresQualifier;
@@ -88,7 +89,8 @@ public class ContractsFromMethod {
    * @param executableElement the method whose contracts to return
    * @return the postcondition contracts on {@code executableElement}
    */
-  public Set<Contract.Postcondition> getPostconditions(ExecutableElement executableElement) {
+  public @Modifiable Set<Contract.Postcondition> getPostconditions(
+      ExecutableElement executableElement) {
     return getContractsOfKind(
         executableElement, Contract.Kind.POSTCONDITION, Contract.Postcondition.class);
   }
@@ -119,7 +121,7 @@ public class ContractsFromMethod {
    * @param clazz the class to determine the return type
    * @return the contracts on {@code executableElement}
    */
-  private <T extends Contract> Set<T> getContractsOfKind(
+  private <T extends Contract> @Modifiable Set<T> getContractsOfKind(
       ExecutableElement executableElement, Contract.Kind kind, Class<T> clazz) {
     Set<T> result = new LinkedHashSet<>();
     // Check for a single framework-defined contract annotation.

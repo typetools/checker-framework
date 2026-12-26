@@ -6,6 +6,7 @@ import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.type.TypeKind;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
@@ -38,7 +39,7 @@ public class PropagationTypeAnnotator extends TypeAnnotator {
   private boolean pause = false;
 
   /** The parents. */
-  private final ArrayDeque<AnnotatedDeclaredType> parents = new ArrayDeque<>();
+  private final @Modifiable ArrayDeque<AnnotatedDeclaredType> parents = new ArrayDeque<>();
 
   /**
    * Creates a new PropagationTypeAnnotator.

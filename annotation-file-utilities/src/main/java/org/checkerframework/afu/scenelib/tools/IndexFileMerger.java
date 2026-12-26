@@ -263,6 +263,7 @@ public final class IndexFileMerger {
       }
 
       // add AnnotatedFor to each annotated class
+      @SuppressWarnings("modifiability:argument") // fromClass() changes adefs only for annotations
       AnnotationFieldType stringArray =
           AnnotationFieldType.fromClass(
               new String[0].getClass(), Collections.<String, AnnotationDef>emptyMap());

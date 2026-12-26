@@ -34,6 +34,10 @@ import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import javax.tools.JavaFileObject;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.BinaryName;
@@ -487,7 +491,8 @@ public final class ElementUtils {
    * @return the elements of the fields whose simple names are {@code names} and are declared in
    *     {@code type}
    */
-  public static Set<VariableElement> findFieldsInType(TypeElement type, Collection<String> names) {
+  public static @Modifiable Set<VariableElement> findFieldsInType(
+      TypeElement type, Collection<String> names) {
     Set<VariableElement> results = ArraySet.newArraySetOrHashSet(names.size());
     for (VariableElement field : ElementFilter.fieldsIn(type.getEnclosedElements())) {
       if (names.contains(field.getSimpleName().toString())) {
@@ -513,7 +518,7 @@ public final class ElementUtils {
    *     whose simple names were in {@code names} when the method was called
    */
   public static Set<VariableElement> findFieldsInTypeOrSuperType(
-      TypeMirror type, Collection<String> names) {
+      TypeMirror type, @Shrinkable @IteratorPolyMod Collection<String> names) {
     int origCardinality = names.size();
     Set<VariableElement> elements = ArraySet.newArraySetOrHashSet(origCardinality);
     findFieldsInTypeOrSuperType(type, names, elements);
@@ -530,9 +535,16 @@ public final class ElementUtils {
   /**
    * Side-effects both {@code foundFields} (which starts empty) and {@code notFound}, conceptually
    * moving elements from {@code notFound} to {@code foundFields}.
+   *
+   * @param type where to search for the fields
+   * @param notFound the names of the fields that have not yet been found; this method removes from
+   *     it
+   * @param foundFields the fields that have been found; this method adds to it
    */
   private static void findFieldsInTypeOrSuperType(
-      TypeMirror type, Collection<String> notFound, Set<VariableElement> foundFields) {
+      TypeMirror type,
+      @Shrinkable @IteratorPolyMod Collection<String> notFound,
+      @Growable Set<VariableElement> foundFields) {
     if (TypesUtils.isObject(type)) {
       return;
     }

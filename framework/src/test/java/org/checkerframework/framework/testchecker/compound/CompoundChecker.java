@@ -2,6 +2,7 @@ package org.checkerframework.framework.testchecker.compound;
 
 import java.util.LinkedHashSet;
 import java.util.Set;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.common.aliasing.AliasingChecker;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
@@ -14,7 +15,7 @@ import org.checkerframework.framework.source.SourceChecker;
  */
 public class CompoundChecker extends BaseTypeChecker {
   @Override
-  protected Set<Class<? extends SourceChecker>> getImmediateSubcheckerClasses() {
+  protected @Modifiable Set<Class<? extends SourceChecker>> getImmediateSubcheckerClasses() {
     LinkedHashSet<Class<? extends SourceChecker>> subcheckers =
         new LinkedHashSet<>(super.getImmediateSubcheckerClasses());
     subcheckers.add(AliasingChecker.class);

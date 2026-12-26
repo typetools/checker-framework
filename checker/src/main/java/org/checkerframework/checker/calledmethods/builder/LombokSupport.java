@@ -14,6 +14,7 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import org.checkerframework.checker.calledmethods.CalledMethodsAnnotatedTypeFactory;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -92,7 +93,7 @@ public class LombokSupport implements BuilderFrameworkSupport {
    * available and that method returns null). See the code in {@link
    * #getLombokRequiredProperties(Element)} that handles fields.
    */
-  private final Map<Element, Name> defaultedElements = new HashMap<>(4);
+  private final @Modifiable Map<Element, Name> defaultedElements = new HashMap<>(4);
 
   @Override
   public boolean isBuilderBuildMethod(ExecutableElement candidateBuildElement) {

@@ -49,6 +49,7 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.Elements;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.FullyQualifiedName;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -2905,11 +2906,11 @@ public class DependentTypesHelper {
    * Maps a local variable's name to a regular expression for {@link #textMightName}. See {@link
    * #namePattern}.
    */
-  private final Map<String, Pattern> localVariableNamePatterns = new HashMap<>();
+  private final @Modifiable Map<String, Pattern> localVariableNamePatterns = new HashMap<>();
 
   /**
    * Maps a field's name to a regular expression that matches text that might name it. See {@link
    * #namePattern}.
    */
-  private final Map<String, Pattern> fieldNamePatterns = new HashMap<>();
+  private final @Modifiable Map<String, Pattern> fieldNamePatterns = new HashMap<>();
 }

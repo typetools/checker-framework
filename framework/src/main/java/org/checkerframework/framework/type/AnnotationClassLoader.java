@@ -30,6 +30,10 @@ import javax.lang.model.element.PackageElement;
 import javax.lang.model.element.TypeElement;
 import javax.tools.Diagnostic;
 import org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethods;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.mustcall.qual.InheritableMustCall;
 import org.checkerframework.checker.mustcall.qual.Owning;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -123,7 +127,8 @@ public class AnnotationClassLoader implements Closeable {
    * #isSupportedAnnotationClass(Class)} to determine whether an annotation is supported or not.
    * Call {@link #getBundledAnnotationClasses()} to obtain a reference to the set of classes.
    */
-  private final Set<Class<? extends Annotation>> supportedBundledAnnotationClasses;
+  private final @Growable @Shrinkable @IteratorPolyMod Set<Class<? extends Annotation>>
+      supportedBundledAnnotationClasses;
 
   /**
    * Constructor for loading annotations defined for a checker.
@@ -509,7 +514,7 @@ public class AnnotationClassLoader implements Closeable {
   @SuppressWarnings("this-escape")
   private void loadBundledAnnotationClasses() {
     // retrieve the fully qualified class names of the annotations
-    Set<@BinaryName String> annotationNames;
+    @Growable Set<@BinaryName String> annotationNames;
     // see whether the resource URL has a protocol of jar or file
     if (resourceURL != null && resourceURL.getProtocol().contentEquals("jar")) {
       // if the checker class file is contained within a jar, then the resource URL for the
@@ -582,7 +587,8 @@ public class AnnotationClassLoader implements Closeable {
    * @see AnnotatedTypeFactory#createSupportedTypeQualifiers()
    * @return a mutable set of the loaded bundled annotation classes
    */
-  public final Set<Class<? extends Annotation>> getBundledAnnotationClasses() {
+  public final @Growable @Shrinkable @IteratorPolyMod Set<Class<? extends Annotation>>
+      getBundledAnnotationClasses() {
     return supportedBundledAnnotationClasses;
   }
 
@@ -593,7 +599,7 @@ public class AnnotationClassLoader implements Closeable {
    * @return a set of fully qualified class names of the annotations
    */
   @SuppressWarnings("JdkObsolete")
-  private Set<@BinaryName String> getBundledAnnotationNamesFromJar(JarFile jar) {
+  private @Modifiable Set<@BinaryName String> getBundledAnnotationNamesFromJar(JarFile jar) {
     Set<@BinaryName String> annos = new LinkedHashSet<>();
 
     // get an enumeration iterator for all the content entries in the jar file
@@ -664,7 +670,7 @@ public class AnnotationClassLoader implements Closeable {
    *     or its sub-directories
    */
   @SuppressWarnings("signature") // TODO: reduce use of string manipulation
-  private Set<@BinaryName String> getAnnotationNamesFromDirectory(
+  private @Modifiable Set<@BinaryName String> getAnnotationNamesFromDirectory(
       @Nullable @DotSeparatedIdentifiers String packageName,
       File rootDirectory,
       File currentDirectory) {

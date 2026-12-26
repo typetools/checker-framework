@@ -15,6 +15,8 @@ import java.util.List;
 import java.util.Map;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.util.Elements;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.FullyQualifiedName;
 import org.checkerframework.framework.stub.AnnotationFileParser;
@@ -35,7 +37,7 @@ public class TypeAnnotationMover extends VoidVisitorAdapter<Void> {
    * Annotations imported by the file, stored as a mapping from names to the TypeElements for the
    * annotations. Contains entries for the simple and fully qualified names of each annotation.
    */
-  private final Map<String, TypeElement> allAnnotations;
+  private final @Growable @Replaceable Map<String, TypeElement> allAnnotations;
 
   /** Element utilities. */
   private final Elements elements;

@@ -19,6 +19,9 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.EnsuresNonNullIf;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store;
@@ -75,16 +78,17 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   protected final CFAbstractAnalysis<V, S, ?> analysis;
 
   /** Information collected about local variables (including method parameters). */
-  protected final Map<LocalVariable, V> localVariableValues;
+  protected final @Growable @Shrinkable @Replaceable Map<LocalVariable, V> localVariableValues;
 
   /** Information collected about iterated collection elements. */
-  protected final Map<IteratedCollectionElement, V> iteratedCollectionElements;
+  protected final @Growable @Shrinkable @Replaceable Map<IteratedCollectionElement, V>
+      iteratedCollectionElements;
 
   /** Information collected about the current object. */
   protected @Nullable V thisValue;
 
   /** Information collected about fields, using the internal representation {@link FieldAccess}. */
-  protected Map<FieldAccess, V> fieldValues;
+  protected @Growable @Shrinkable @Replaceable Map<FieldAccess, V> fieldValues;
 
   /**
    * Returns information about fields. Clients should not side-effect the returned value, which is
@@ -100,19 +104,19 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * Information collected about array elements, using the internal representation {@link
    * ArrayAccess}.
    */
-  protected final Map<ArrayAccess, V> arrayValues;
+  protected final @Growable @Shrinkable @Replaceable Map<ArrayAccess, V> arrayValues;
 
   /**
    * Information collected about the expressions to which method calls evaluate, using the internal
    * representation {@link MethodCall}.
    */
-  protected final Map<MethodCall, V> methodCallExpressions;
+  protected final @Growable @Shrinkable @Replaceable Map<MethodCall, V> methodCallExpressions;
 
   /**
    * Information collected about <i>classname</i>.class values, using the internal representation
    * {@link ClassName}.
    */
-  protected final Map<ClassName, V> classValues;
+  protected final @Growable @Shrinkable @Replaceable Map<ClassName, V> classValues;
 
   /**
    * True if the analysis should use sequential Java semantics (i.e., assume that only one thread is
@@ -893,7 +897,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *     value}
    */
   private <K extends Object> void mergeIntoMap(
-      Map<K, V> map, K key, @Nullable V value, BinaryOperator<@Nullable V> merger) {
+      @Growable @Replaceable Map<K, V> map,
+      K key,
+      @Nullable V value,
+      BinaryOperator<@Nullable V> merger) {
     @Nullable V newValue = merger.apply(map.get(key), value);
     if (newValue != null) {
       map.put(key, newValue);
@@ -1211,8 +1218,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * @param map a map in this store
    * @param newValue returns the new value for an old value, or null to remove the entry
    */
-  private <K> void replaceValues(Map<K, V> map, Function<V, @Nullable V> newValue) {
-    for (Iterator<Map.Entry<K, V>> it = map.entrySet().iterator(); it.hasNext(); ) {
+  private <K> void replaceValues(
+      @Shrinkable @Replaceable Map<K, V> map, Function<V, @Nullable V> newValue) {
+    for (@Shrinkable Iterator<Map.@Replaceable Entry<K, V>> it = map.entrySet().iterator();
+        it.hasNext(); ) {
       Map.Entry<K, V> entry = it.next();
       V replaced = newValue.apply(entry.getValue());
       if (replaced == null) {
@@ -1397,7 +1406,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *     the abstract value is not known)
    */
   protected void removeConflicting(FieldAccess fieldAccess, @Nullable V val) {
-    Iterator<Map.Entry<FieldAccess, V>> fieldValuesIterator = fieldValues.entrySet().iterator();
+    @Shrinkable Iterator<Map.@Replaceable Entry<FieldAccess, V>> fieldValuesIterator =
+        fieldValues.entrySet().iterator();
     while (fieldValuesIterator.hasNext()) {
       Map.Entry<FieldAccess, V> entry = fieldValuesIterator.next();
       FieldAccess otherFieldAccess = entry.getKey();
@@ -1425,7 +1435,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       }
     }
 
-    Iterator<Map.Entry<ArrayAccess, V>> arrayValuesIterator = arrayValues.entrySet().iterator();
+    @Shrinkable Iterator<Map.Entry<ArrayAccess, V>> arrayValuesIterator = arrayValues.entrySet().iterator();
     while (arrayValuesIterator.hasNext()) {
       Map.Entry<ArrayAccess, V> entry = arrayValuesIterator.next();
       ArrayAccess otherArrayAccess = entry.getKey();
@@ -1474,7 +1484,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *     the abstract value is not known)
    */
   protected void removeConflicting(ArrayAccess arrayAccess, @Nullable V val) {
-    Iterator<Map.Entry<ArrayAccess, V>> arrayValuesIterator = arrayValues.entrySet().iterator();
+    @Shrinkable Iterator<Map.Entry<ArrayAccess, V>> arrayValuesIterator = arrayValues.entrySet().iterator();
     while (arrayValuesIterator.hasNext()) {
       Map.Entry<ArrayAccess, V> entry = arrayValuesIterator.next();
       ArrayAccess otherArrayAccess = entry.getKey();
@@ -1489,7 +1499,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     }
 
     // case 2:
-    Iterator<Map.Entry<FieldAccess, V>> fieldValuesIterator = fieldValues.entrySet().iterator();
+    @Shrinkable Iterator<Map.@Replaceable Entry<FieldAccess, V>> fieldValuesIterator =
+        fieldValues.entrySet().iterator();
     while (fieldValuesIterator.hasNext()) {
       Map.Entry<FieldAccess, V> entry = fieldValuesIterator.next();
       FieldAccess otherFieldAccess = entry.getKey();
@@ -1523,7 +1534,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * @param var the local variable that is assigned
    */
   protected void removeConflicting(LocalVariable var) {
-    Iterator<Map.Entry<FieldAccess, V>> fieldValuesIterator = fieldValues.entrySet().iterator();
+    @Shrinkable Iterator<Map.@Replaceable Entry<FieldAccess, V>> fieldValuesIterator =
+        fieldValues.entrySet().iterator();
     while (fieldValuesIterator.hasNext()) {
       Map.Entry<FieldAccess, V> entry = fieldValuesIterator.next();
       FieldAccess otherFieldAccess = entry.getKey();
@@ -1533,7 +1545,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       }
     }
 
-    Iterator<Map.Entry<ArrayAccess, V>> arrayValuesIterator = arrayValues.entrySet().iterator();
+    @Shrinkable Iterator<Map.Entry<ArrayAccess, V>> arrayValuesIterator = arrayValues.entrySet().iterator();
     while (arrayValuesIterator.hasNext()) {
       Map.Entry<ArrayAccess, V> entry = arrayValuesIterator.next();
       ArrayAccess otherArrayAccess = entry.getKey();
@@ -1543,7 +1555,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       }
     }
 
-    Iterator<Map.Entry<MethodCall, V>> methodCallExpressionsIterator =
+    @Shrinkable Iterator<Map.Entry<MethodCall, V>> methodCallExpressionsIterator =
         methodCallExpressions.entrySet().iterator();
     while (methodCallExpressionsIterator.hasNext()) {
       Map.Entry<MethodCall, V> entry = methodCallExpressionsIterator.next();
@@ -1674,7 +1686,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * @param shouldWiden true if the values should be widened rather than joined
    */
   private <K extends Object> void upperBoundOfMaps(
-      Map<K, V> thisMap, Map<K, V> otherMap, Map<K, V> result, boolean shouldWiden) {
+      Map<K, V> thisMap,
+      Map<K, V> otherMap,
+      @Growable @Replaceable Map<K, V> result,
+      boolean shouldWiden) {
     for (Map.Entry<K, V> e : otherMap.entrySet()) {
       K key = e.getKey();
       V thisVal = thisMap.get(key);

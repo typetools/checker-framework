@@ -5,6 +5,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 /**
@@ -26,7 +27,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 public class SimpleOptionMap {
 
   /** A Map from optionName to arg, where arg is null if the option doesn't require any args. */
-  private final Map<String, @Nullable String> options = new LinkedHashMap<>();
+  private final @Modifiable Map<String, @Nullable String> options = new LinkedHashMap<>();
 
   /** Creates a SimpleOptionMap. */
   public SimpleOptionMap() {}

@@ -10,6 +10,8 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.type.TypeKind;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersectionType;
@@ -184,8 +186,9 @@ abstract class TypeParamElementAnnotationApplier extends IndexedElementAnnotatio
   private void addAnnotationToMap(
       AnnotatedTypeMirror type,
       TypeCompound anno,
-      Map<AnnotatedTypeMirror, List<TypeCompound>> typeToAnnos) {
-    List<TypeCompound> annoList = typeToAnnos.computeIfAbsent(type, __ -> new ArrayList<>());
+      @Growable Map<AnnotatedTypeMirror, List<TypeCompound>> typeToAnnos) {
+    @SuppressWarnings("modifiability:assignment") // every value is a new ArrayList
+    @Growable @IteratorPolyMod List<TypeCompound> annoList = typeToAnnos.computeIfAbsent(type, __ -> new ArrayList<>());
     annoList.add(anno);
   }
 

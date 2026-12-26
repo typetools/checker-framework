@@ -88,6 +88,10 @@ import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import javax.tools.Diagnostic;
 import org.checkerframework.checker.formatter.qual.FormatMethod;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.CanonicalName;
@@ -219,16 +223,17 @@ public final class AnnotationFileParser {
    *
    * @see #getImportedAnnotations
    */
-  private final Map<String, TypeElement> allAnnotations = new HashMap<>();
+  private final @Modifiable Map<String, TypeElement> allAnnotations = new HashMap<>();
 
   /**
    * A list of the fully-qualified names of enum constants and static fields with constant values
    * that have been imported.
    */
-  private final List<@FullyQualifiedName String> importedConstants = new ArrayList<>();
+  private final @Modifiable @IteratorPolyMod List<@FullyQualifiedName String> importedConstants =
+      new ArrayList<>();
 
   /** A map of imported fully-qualified type names to type elements. */
-  private final Map<String, TypeElement> importedTypes = new HashMap<>();
+  private final @Modifiable Map<String, TypeElement> importedTypes = new HashMap<>();
 
   /** The annotation {@code @FromStubFile}. */
   private final AnnotationMirror fromStubFileAnno;
@@ -237,7 +242,8 @@ public final class AnnotationFileParser {
    * List of AnnotatedTypeMirrors for class or method type parameters that are in scope of the
    * elements currently parsed.
    */
-  private final List<AnnotatedTypeVariable> typeParameters = new ArrayList<>();
+  private final @Modifiable @IteratorPolyMod List<AnnotatedTypeVariable> typeParameters =
+      new ArrayList<>();
 
   /**
    * The annotations on the declared package of the compilation unit being processed. Contains null
@@ -280,7 +286,7 @@ public final class AnnotationFileParser {
      * <p>This is a fine-grained mapping that contains all sorts of elements; contrast with {@link
      * #fakeOverrides}.
      */
-    public final Map<Element, AnnotatedTypeMirror> atypes = new HashMap<>();
+    public final @Modifiable Map<Element, AnnotatedTypeMirror> atypes = new HashMap<>();
 
     /**
      * Map from a name (actually declaration element string) to the set of declaration annotations
@@ -290,17 +296,18 @@ public final class AnnotationFileParser {
      * than in the real files. So, map keys are the verbose element name, as returned by
      * ElementUtils.getQualifiedName.
      */
-    public final Map<String, AnnotationMirrorSet> declAnnos = new HashMap<>(4);
+    public final @Modifiable Map<String, AnnotationMirrorSet> declAnnos = new HashMap<>(4);
 
     /**
      * Map from a method element to all the fake overrides of it. Given a key {@code ee}, the fake
      * overrides are always in subtypes of {@code ee.getEnclosingElement()}, which is the same as
      * {@code ee.getReceiverType()}.
      */
-    public final Map<ExecutableElement, List<FakeOverride>> fakeOverrides = new HashMap<>(4);
+    public final @Modifiable Map<ExecutableElement, List<FakeOverride>> fakeOverrides =
+        new HashMap<>(4);
 
     /** Maps fully qualified record name to information in the stub file. */
-    public final Map<String, RecordStub> records = new HashMap<>();
+    public final @Modifiable Map<String, RecordStub> records = new HashMap<>();
 
     @Override
     public String toString() {
@@ -1102,7 +1109,7 @@ public final class AnnotationFileParser {
 
     if (typeDecl instanceof RecordDeclaration recordDecl) {
       NodeList<Parameter> recordMembers = recordDecl.getParameters();
-      Map<String, RecordComponentStub> byName =
+      @Growable @Replaceable Map<String, RecordComponentStub> byName =
           ArrayMap.newArrayMapOrLinkedHashMap(recordMembers.size());
       for (Parameter recordMember : recordMembers) {
         RecordComponentStub stub =
@@ -1115,7 +1122,7 @@ public final class AnnotationFileParser {
       // nested record's name with "$" separators.  AnnotationFileElementTypes looks the record up
       // by the element's name.
       @SuppressWarnings("nullness:dereference.of.nullable") // non-null while process() is running
-      Map<String, RecordStub> records = annotationFileAnnos.records;
+      @Growable @Replaceable Map<String, RecordStub> records = annotationFileAnnos.records;
       records.put(ElementUtils.getQualifiedName(typeElt), new RecordStub(byName));
     }
 
@@ -2031,8 +2038,8 @@ public final class AnnotationFileParser {
    * @param astNode where to report errors
    */
   private void putNewElement(
-      Map<Element, BodyDeclaration<?>> elementsToDecl,
-      Map<Element, List<BodyDeclaration<?>>> fakeOverrideDecls,
+      @Growable @Replaceable Map<Element, BodyDeclaration<?>> elementsToDecl,
+      @Growable Map<Element, List<BodyDeclaration<?>>> fakeOverrideDecls,
       TypeElement typeElt,
       BodyDeclaration<?> member,
       String typeDeclName,
@@ -2047,7 +2054,8 @@ public final class AnnotationFileParser {
           // Didn't find the element and it isn't a fake override.  Issue a warning.
           findElement(typeElt, method, /* noWarn= */ false);
         } else {
-          List<BodyDeclaration<?>> l =
+          @SuppressWarnings("modifiability:assignment") // every value is a new ArrayList
+          @Growable @IteratorPolyMod List<BodyDeclaration<?>> l =
               fakeOverrideDecls.computeIfAbsent(overriddenMethod, __ -> new ArrayList<>(1));
           l.add(member);
         }
@@ -2360,8 +2368,11 @@ public final class AnnotationFileParser {
     NodeList<AnnotationExpr> annotations = decl.getAnnotations();
     annotate(methodType.getReturnType(), ((MethodDeclaration) decl).getType(), annotations, decl);
 
-    @SuppressWarnings("nullness:dereference.of.nullable") // non-null while process() is running
-    List<FakeOverride> l =
+    @SuppressWarnings({
+      "nullness:dereference.of.nullable", // non-null while process() is running
+      "modifiability:assignment" // every value is a new ArrayList
+    })
+    @Growable @IteratorPolyMod List<FakeOverride> l =
         annotationFileAnnos.fakeOverrides.computeIfAbsent(element, __ -> new ArrayList<>(1));
     l.add(new FakeOverride(fakeLocation.asType(), methodType));
   }
@@ -2665,7 +2676,7 @@ public final class AnnotationFileParser {
    * @return the AnnotationMirror for the annotation, or null if it cannot be built
    */
   private @Nullable AnnotationMirror getAnnotation(
-      AnnotationExpr annotation, Map<String, TypeElement> allAnnotations) {
+      AnnotationExpr annotation, @Growable @Replaceable Map<String, TypeElement> allAnnotations) {
 
     @SuppressWarnings("signature") // https://tinyurl.com/cfissue/3094
     @FullyQualifiedName String annoNameFq = annotation.getNameAsString();
@@ -3081,7 +3092,8 @@ public final class AnnotationFileParser {
    * Mapping of a name access expression that has already been encountered to the resolved variable
    * element.
    */
-  private final Map<NameExpr, VariableElement> findVariableElementNameCache = new HashMap<>();
+  private final @Modifiable Map<NameExpr, VariableElement> findVariableElementNameCache =
+      new HashMap<>();
 
   /**
    * Returns the element for the given variable.
@@ -3135,7 +3147,7 @@ public final class AnnotationFileParser {
    * Mapping of a field access expression that has already been encountered to the resolved variable
    * element.
    */
-  private final Map<FieldAccessExpr, VariableElement> findVariableElementFieldCache =
+  private final @Modifiable Map<FieldAccessExpr, VariableElement> findVariableElementFieldCache =
       new HashMap<>();
 
   /**
@@ -3191,7 +3203,7 @@ public final class AnnotationFileParser {
    * @param key a key
    * @param value the value to associate with the key, if the key isn't already in the map
    */
-  public static <K, V> void putIfAbsent(Map<K, V> m, K key, V value) {
+  public static <K, V> void putIfAbsent(@Growable @Replaceable Map<K, V> m, K key, V value) {
     if (key == null) {
       throw new BugInCF("AnnotationFileParser: key is null for value " + value);
     }
@@ -3238,7 +3250,9 @@ public final class AnnotationFileParser {
    * @param newType the new type for the key
    */
   private void putMerge(
-      Map<Element, AnnotatedTypeMirror> m, Element key, AnnotatedTypeMirror newType) {
+      @Growable @Replaceable Map<Element, AnnotatedTypeMirror> m,
+      Element key,
+      AnnotatedTypeMirror newType) {
     if (key == null) {
       throw new BugInCF("AnnotationFileParser: key is null");
     }
@@ -3266,7 +3280,7 @@ public final class AnnotationFileParser {
    * @param <K> the key type for the maps
    * @param <V> the value type for the maps
    */
-  public static <K, V> void putAllNew(Map<K, V> m, Map<K, V> m2) {
+  public static <K, V> void putAllNew(@Growable @Replaceable Map<K, V> m, Map<K, V> m2) {
     for (Map.Entry<K, V> e2 : m2.entrySet()) {
       putIfAbsent(m, e2.getKey(), e2.getValue());
     }
@@ -3277,7 +3291,7 @@ public final class AnnotationFileParser {
   //
 
   /** The warnings that have been issued so far. */
-  private static final Set<String> warnings = new HashSet<>();
+  private static final @Modifiable Set<String> warnings = new HashSet<>();
 
   /**
    * Issues the given warning about missing elements, only if it has not been previously issued and

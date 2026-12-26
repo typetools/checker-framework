@@ -6,6 +6,7 @@ import com.sun.source.tree.VariableTree;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.NavigableSet;
+import org.checkerframework.checker.modifiability.qual.Growable;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 
 /**
@@ -21,7 +22,7 @@ public abstract class InitializationChecker extends BaseTypeChecker {
   protected InitializationChecker() {}
 
   @Override
-  public NavigableSet<String> getSuppressWarningsPrefixes() {
+  public @Growable NavigableSet<String> getSuppressWarningsPrefixes() {
     NavigableSet<String> result = super.getSuppressWarningsPrefixes();
     // "fbc" is for backward compatibility only.
     // Notes:

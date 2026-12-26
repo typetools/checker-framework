@@ -10,6 +10,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.RequiresNonNull;
 import org.checkerframework.checker.signature.qual.BinaryName;
@@ -176,13 +180,13 @@ public class TestConfigurationBuilder {
   }
 
   /** The list of files that contain Java diagnostics to compare against. */
-  private List<File> diagnosticFiles;
+  private @Growable @IteratorPolyMod List<File> diagnosticFiles;
 
   /** The set of Java files to test against. */
-  private List<File> testSourceFiles;
+  private @Growable @IteratorPolyMod List<File> testSourceFiles;
 
   /** The set of Checker Framework processors to test with. */
-  private final Set<@BinaryName String> processors;
+  private final @Growable @Shrinkable Set<@BinaryName String> processors;
 
   /** The set of options to the Javac command line used to run the test. */
   private final SimpleOptionMap options;
@@ -539,7 +543,7 @@ public class TestConfigurationBuilder {
    * @param iterable an iterable
    * @return a list that first has the items from parameter list then the items from iterable
    */
-  private static <T> List<T> catListAndIterable(
+  private static <T> @Modifiable @IteratorPolyMod List<T> catListAndIterable(
       List<? extends T> list, Iterable<? extends T> iterable) {
     List<T> newList = new ArrayList<>(list);
 

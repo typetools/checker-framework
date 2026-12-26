@@ -15,6 +15,10 @@ import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.interning.qual.FindDistinct;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.EnsuresNonNull;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -66,16 +70,17 @@ public abstract class AbstractAnalysis<
    * The transfer inputs of every basic block; assumed to be 'no information' if not present. The
    * inputs are before blocks in forward analysis, and are after blocks in backward analysis.
    */
-  protected final IdentityHashMap<Block, TransferInput<V, S>> inputs = new IdentityHashMap<>();
+  protected final @Modifiable IdentityHashMap<Block, TransferInput<V, S>> inputs =
+      new IdentityHashMap<>();
 
   /** The worklist used for the fix-point iteration. */
   protected final Worklist worklist;
 
   /** Abstract values of nodes. */
-  protected final IdentityHashMap<Node, V> nodeValues = new IdentityHashMap<>();
+  protected final @Modifiable IdentityHashMap<Node, V> nodeValues = new IdentityHashMap<>();
 
   /** Map from (effectively final) local variable elements to their abstract value. */
-  protected final HashMap<VariableElement, V> finalLocalValues = new HashMap<>();
+  protected final @Modifiable HashMap<VariableElement, V> finalLocalValues = new HashMap<>();
 
   /**
    * Map from (effectively final) local variable elements to the abstract value that each assignment
@@ -84,7 +89,8 @@ public abstract class AbstractAnalysis<
    * statement. {@link #finalLocalValues} maps the variable to the least upper bound of these
    * values, or does not contain the variable if any of the values is null.
    */
-  protected final HashMap<VariableElement, IdentityHashMap<AssignmentNode, @Nullable V>>
+  protected final @Modifiable HashMap<
+          VariableElement, @Growable @Replaceable IdentityHashMap<AssignmentNode, @Nullable V>>
       finalLocalAssignmentValues = new HashMap<>();
 
   /**
@@ -266,8 +272,10 @@ public abstract class AbstractAnalysis<
    */
   public @Nullable S getStoreBefore(
       Tree tree,
-      @Nullable Map<TransferInput<V, S>, IdentityHashMap<Node, TransferResult<V, S>>>
-          analysisCaches) {
+      @Nullable @Growable Map<
+                  TransferInput<V, S>,
+                  @Growable @Replaceable IdentityHashMap<Node, TransferResult<V, S>>>
+              analysisCaches) {
     if (!isRunning()) {
       throw new BugInCF(
           "AbstractAnalysis::getStoreBefore() should only be called when the analysis is running.");
@@ -300,8 +308,10 @@ public abstract class AbstractAnalysis<
    */
   public @Nullable S getStoreBefore(
       Node node,
-      @Nullable Map<TransferInput<V, S>, IdentityHashMap<Node, TransferResult<V, S>>>
-          analysisCaches) {
+      @Nullable @Growable Map<
+                  TransferInput<V, S>,
+                  @Growable @Replaceable IdentityHashMap<Node, TransferResult<V, S>>>
+              analysisCaches) {
     if (!isRunning()) {
       throw new BugInCF(
           "AbstractAnalysis::getStoreBefore() should only be called when the analysis is running.");
@@ -333,8 +343,10 @@ public abstract class AbstractAnalysis<
    */
   public @Nullable S getStoreAfter(
       Tree tree,
-      @Nullable Map<TransferInput<V, S>, IdentityHashMap<Node, TransferResult<V, S>>>
-          analysisCaches) {
+      @Nullable @Growable Map<
+                  TransferInput<V, S>,
+                  @Growable @Replaceable IdentityHashMap<Node, TransferResult<V, S>>>
+              analysisCaches) {
     if (!isRunning()) {
       throw new BugInCF(
           "AbstractAnalysis::getStoreAfter() should only be called when the analysis is running.");
@@ -367,8 +379,10 @@ public abstract class AbstractAnalysis<
    */
   public @Nullable S getStoreAfter(
       Node node,
-      @Nullable Map<TransferInput<V, S>, IdentityHashMap<Node, TransferResult<V, S>>>
-          analysisCaches) {
+      @Nullable @Growable Map<
+                  TransferInput<V, S>,
+                  @Growable @Replaceable IdentityHashMap<Node, TransferResult<V, S>>>
+              analysisCaches) {
     if (!isRunning()) {
       throw new BugInCF(
           "AbstractAnalysis::getStoreAfter() should only be called when the analysis is running.");
@@ -655,7 +669,8 @@ public abstract class AbstractAnalysis<
   protected static class Worklist {
 
     /** Map all blocks in the CFG to their depth-first order. */
-    protected final IdentityHashMap<Block, Integer> depthFirstOrder = new IdentityHashMap<>();
+    protected final @Modifiable IdentityHashMap<Block, Integer> depthFirstOrder =
+        new IdentityHashMap<>();
 
     /**
      * A comparator to allow the priority queue to order blocks by their depth-first order, used by
@@ -688,10 +703,10 @@ public abstract class AbstractAnalysis<
     }
 
     /** The backing priority queue. */
-    protected final PriorityQueue<Block> queue;
+    protected final @Growable @Shrinkable PriorityQueue<Block> queue;
 
     /** Contains the same elements as {@link #queue}, for faster lookup. */
-    protected final Set<Block> queueSet;
+    protected final @Growable @Shrinkable Set<Block> queueSet;
 
     /**
      * Creates a Worklist.

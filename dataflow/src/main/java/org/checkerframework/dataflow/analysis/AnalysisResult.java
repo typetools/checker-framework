@@ -12,6 +12,8 @@ import java.util.StringJoiner;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.lang.model.element.VariableElement;
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -46,7 +48,7 @@ public class AnalysisResult<V extends AbstractValue<V>, S extends Store<S>> impl
    * <p>Some of those Nodes might not be keys in {@link #nodeValues}. One reason is that the Node is
    * unreachable in the control flow graph, so dataflow never gave it a value.
    */
-  protected IdentityHashMap<Tree, Set<Node>> treeLookup;
+  protected IdentityHashMap<Tree, @Growable Set<Node>> treeLookup;
 
   /**
    * Map from postfix increment or decrement trees that are AST {@link UnaryTree}s to the synthetic
@@ -55,13 +57,13 @@ public class AnalysisResult<V extends AbstractValue<V>, S extends Store<S>> impl
   protected IdentityHashMap<UnaryTree, BinaryTree> postfixLookup;
 
   /** Map from (effectively final) local variable elements to their abstract value. */
-  protected final Map<VariableElement, V> finalLocalValues;
+  protected final @Growable @Replaceable Map<VariableElement, V> finalLocalValues;
 
   /**
    * The transfer inputs of every basic block; assumed to be 'no information' if not present. The
    * inputs are before blocks in forward analysis, and are after blocks in backward analysis.
    */
-  protected final IdentityHashMap<Block, TransferInput<V, S>> inputs;
+  protected final @Growable @Replaceable IdentityHashMap<Block, TransferInput<V, S>> inputs;
 
   /**
    * Caches of the analysis results. It maps from the TransferInput for a Block to a map. The inner
@@ -69,7 +71,8 @@ public class AnalysisResult<V extends AbstractValue<V>, S extends Store<S>> impl
    *
    * @see #runAnalysisFor(Node, Analysis.BeforeOrAfter, TransferInput, IdentityHashMap, Map)
    */
-  protected final Map<TransferInput<V, S>, IdentityHashMap<Node, TransferResult<V, S>>>
+  protected final @Growable Map<
+          TransferInput<V, S>, @Growable @Replaceable IdentityHashMap<Node, TransferResult<V, S>>>
       analysisCaches;
 
   /** The unique ID for the next-created object. */
@@ -95,11 +98,14 @@ public class AnalysisResult<V extends AbstractValue<V>, S extends Store<S>> impl
    */
   protected AnalysisResult(
       IdentityHashMap<Node, V> nodeValues,
-      IdentityHashMap<Block, TransferInput<V, S>> inputs,
-      IdentityHashMap<Tree, Set<Node>> treeLookup,
+      @Growable @Replaceable IdentityHashMap<Block, TransferInput<V, S>> inputs,
+      IdentityHashMap<Tree, @Growable Set<Node>> treeLookup,
       IdentityHashMap<UnaryTree, BinaryTree> postfixLookup,
-      Map<VariableElement, V> finalLocalValues,
-      Map<TransferInput<V, S>, IdentityHashMap<Node, TransferResult<V, S>>> analysisCaches) {
+      @Growable @Replaceable Map<VariableElement, V> finalLocalValues,
+      @Growable Map<
+                  TransferInput<V, S>,
+                  @Growable @Replaceable IdentityHashMap<Node, TransferResult<V, S>>>
+              analysisCaches) {
     this.nodeValues = UnmodifiableIdentityHashMap.wrap(nodeValues);
     this.treeLookup = UnmodifiableIdentityHashMap.wrap(treeLookup);
     this.postfixLookup = UnmodifiableIdentityHashMap.wrap(postfixLookup);
@@ -120,10 +126,10 @@ public class AnalysisResult<V extends AbstractValue<V>, S extends Store<S>> impl
    */
   public AnalysisResult(
       IdentityHashMap<Node, V> nodeValues,
-      IdentityHashMap<Block, TransferInput<V, S>> inputs,
-      IdentityHashMap<Tree, Set<Node>> treeLookup,
+      @Growable @Replaceable IdentityHashMap<Block, TransferInput<V, S>> inputs,
+      IdentityHashMap<Tree, @Growable Set<Node>> treeLookup,
       IdentityHashMap<UnaryTree, BinaryTree> postfixLookup,
-      Map<VariableElement, V> finalLocalValues) {
+      @Growable @Replaceable Map<VariableElement, V> finalLocalValues) {
     this(nodeValues, inputs, treeLookup, postfixLookup, finalLocalValues, new IdentityHashMap<>());
   }
 
@@ -133,7 +139,10 @@ public class AnalysisResult<V extends AbstractValue<V>, S extends Store<S>> impl
    * @param analysisCaches {@link #analysisCaches}
    */
   public AnalysisResult(
-      Map<TransferInput<V, S>, IdentityHashMap<Node, TransferResult<V, S>>> analysisCaches) {
+      @Growable Map<
+                  TransferInput<V, S>,
+                  @Growable @Replaceable IdentityHashMap<Node, TransferResult<V, S>>>
+              analysisCaches) {
     this(
         new IdentityHashMap<>(),
         new IdentityHashMap<>(),
@@ -148,6 +157,10 @@ public class AnalysisResult<V extends AbstractValue<V>, S extends Store<S>> impl
    *
    * @param other an analysis result to combine with this
    */
+  @SuppressWarnings({
+    "modifiability:argument", // copyMapsIfNeeded() made the maps modifiable
+    "modifiability:method.invocation" // copyMapsIfNeeded() made the maps modifiable
+  })
   public void combine(AnalysisResult<V, S> other) {
     copyMapsIfNeeded();
     nodeValues.putAll(other.nodeValues);
@@ -177,9 +190,9 @@ public class AnalysisResult<V extends AbstractValue<V>, S extends Store<S>> impl
    * @param otherTreeLookup another treeLookup that will be merged into {@code treeLookup}
    */
   private static void mergeTreeLookup(
-      IdentityHashMap<Tree, Set<Node>> treeLookup,
-      IdentityHashMap<Tree, Set<Node>> otherTreeLookup) {
-    for (Map.Entry<Tree, Set<Node>> entry : otherTreeLookup.entrySet()) {
+      @Growable @Replaceable IdentityHashMap<Tree, @Growable Set<Node>> treeLookup,
+      IdentityHashMap<Tree, @Growable Set<Node>> otherTreeLookup) {
+    for (Map.Entry<Tree, @Growable Set<Node>> entry : otherTreeLookup.entrySet()) {
       Set<Node> hit = treeLookup.get(entry.getKey());
       if (hit == null) {
         treeLookup.put(entry.getKey(), entry.getValue());
@@ -468,8 +481,10 @@ public class AnalysisResult<V extends AbstractValue<V>, S extends Store<S>> impl
       Analysis.BeforeOrAfter preOrPost,
       TransferInput<V, S> transferInput,
       IdentityHashMap<Node, V> nodeValues,
-      @Nullable Map<TransferInput<V, S>, IdentityHashMap<Node, TransferResult<V, S>>>
-          analysisCaches) {
+      @Nullable @Growable Map<
+                  TransferInput<V, S>,
+                  @Growable @Replaceable IdentityHashMap<Node, TransferResult<V, S>>>
+              analysisCaches) {
     if (transferInput.analysis == null) {
       throw new BugInCF("Analysis in transferInput cannot be null.");
     }
@@ -544,13 +559,13 @@ public class AnalysisResult<V extends AbstractValue<V>, S extends Store<S>> impl
    * @param treeLookup a map to format
    * @return a printed representation of the given map
    */
-  public static String treeLookupToString(Map<Tree, Set<Node>> treeLookup) {
+  public static String treeLookupToString(Map<Tree, @Growable Set<Node>> treeLookup) {
     if (treeLookup.isEmpty()) {
       return "{}";
     }
     StringJoiner result = new StringJoiner(String.format("%n    "));
     result.add("{");
-    for (Map.Entry<Tree, Set<Node>> entry : treeLookup.entrySet()) {
+    for (Map.Entry<Tree, @Growable Set<Node>> entry : treeLookup.entrySet()) {
       Tree key = entry.getKey();
       result.add(
           TreeUtils.toStringTruncated(key, 65)

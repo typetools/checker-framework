@@ -11,6 +11,7 @@ import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.BinaryName;
 import org.checkerframework.common.accumulation.AccumulationAnalysis;
@@ -129,7 +130,8 @@ public class InitializedFieldsAnnotatedTypeFactory extends AccumulationAnnotated
     }
 
     @Override
-    public Set<Contract.Postcondition> getPostconditions(ExecutableElement executableElement) {
+    public @Modifiable Set<Contract.Postcondition> getPostconditions(
+        ExecutableElement executableElement) {
       Set<Contract.Postcondition> result = super.getPostconditions(executableElement);
 
       // Only process methods defined in source code being type-checked.

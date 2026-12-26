@@ -3,6 +3,9 @@ package org.checkerframework.framework.type;
 import java.util.HashMap;
 import java.util.Map;
 import javax.lang.model.element.AnnotationMirror;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 
 /**
@@ -40,7 +43,7 @@ public class SubtypeVisitHistory {
    * The keys are pairs of types; the value is the set of qualifier hierarchy roots for which the
    * key is in a subtype relationship.
    */
-  private final Map<TypePair, AnnotationMirrorSet> visited;
+  private final @Growable @Shrinkable @Replaceable Map<TypePair, AnnotationMirrorSet> visited;
 
   /** Creates a new SubtypeVisitHistory. */
   public SubtypeVisitHistory() {

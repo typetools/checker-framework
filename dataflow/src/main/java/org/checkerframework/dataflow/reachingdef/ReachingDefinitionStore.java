@@ -3,6 +3,9 @@ package org.checkerframework.dataflow.reachingdef;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.StringJoiner;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -17,7 +20,7 @@ import org.checkerframework.javacutil.BugInCF;
 public class ReachingDefinitionStore implements Store<ReachingDefinitionStore> {
 
   /** The set of reaching definitions in this store. */
-  private final Set<ReachingDefinitionNode> reachingDefSet;
+  private final @Growable @Shrinkable @IteratorPolyMod Set<ReachingDefinitionNode> reachingDefSet;
 
   /** Creates a new ReachingDefinitionStore. */
   public ReachingDefinitionStore() {
@@ -30,7 +33,8 @@ public class ReachingDefinitionStore implements Store<ReachingDefinitionStore> {
    * @param reachingDefSet a set of reaching definition nodes. The parameter is captured and the
    *     caller should not retain an alias.
    */
-  public ReachingDefinitionStore(Set<ReachingDefinitionNode> reachingDefSet) {
+  public ReachingDefinitionStore(
+      @Growable @Shrinkable @IteratorPolyMod Set<ReachingDefinitionNode> reachingDefSet) {
     this.reachingDefSet = reachingDefSet;
   }
 

@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.util.typeinference8.types.Variable;
 import org.checkerframework.javacutil.TypesUtils;
@@ -66,7 +67,7 @@ public class Theta {
   }
 
   /** The mapping, from type variable to inference variable. */
-  private final Map<Key, Variable> map = new LinkedHashMap<>();
+  private final @Modifiable Map<Key, Variable> map = new LinkedHashMap<>();
 
   /**
    * The value that {@link #getTypeVariables} returns, or null if it has not been computed since the

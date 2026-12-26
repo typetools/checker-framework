@@ -23,6 +23,7 @@ import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
@@ -43,7 +44,8 @@ import org.plumelib.util.MapsP;
 public class DefaultTypeArgumentInference implements TypeArgumentInference {
 
   /** Stack of all inference problems currently being solved. */
-  private final ArrayDeque<InvocationTypeInference> java8InferenceStack = new ArrayDeque<>();
+  private final @Modifiable ArrayDeque<InvocationTypeInference> java8InferenceStack =
+      new ArrayDeque<>();
 
   /**
    * A cache from an inference problem to the result of solving it. Its keys hold trees of the
@@ -54,7 +56,7 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
    * of its key. The type factory clears this cache whenever it records a changed type for such a
    * parameter; see {@link AnnotatedTypeFactory#recordLambdaParameterType}.
    */
-  private final Map<CacheKey, InferenceResult> inferenceCache;
+  private final @Modifiable Map<CacheKey, InferenceResult> inferenceCache;
 
   /**
    * A key in {@link #inferenceCache}: an inference problem.
