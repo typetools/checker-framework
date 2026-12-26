@@ -146,6 +146,25 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  @SideEffectsOnly("SwitchGuardEmptiesSelector.staticList")
+  static boolean clearStaticList() {
+    staticList.clear();
+    return false;
+  }
+
+  // The selector expression is a call to a static method that returns a static field.  The guard
+  // empties the list that the field refers to, which is the list that the call returned.
+  void sideEffectsOnlyStaticFieldMethodCallSelectorLastCase() {
+    if (getStaticList().isEmpty()) {
+      return;
+    }
+    switch (getStaticList()) {
+      case List<String> first when clearStaticList() -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
   static @NonEmpty List<String> fresh() {
     List<String> result = new ArrayList<>();
     result.add("");

@@ -39,6 +39,10 @@ import org.checkerframework.javacutil.TypesUtils;
  *   <li>a try-with-resources statement, which calls {@code close()}.
  * </ul>
  *
+ * <p>This class ignores class initialization, which an expression such as a read of a static field
+ * can trigger and which can have side effects. A store ignores it too: for example, a read of a
+ * static field does not undo flow-sensitive refinement.
+ *
  * <p>Evaluating a lambda expression or a class declaration does not run its body, so the body has
  * no side effect.
  *
