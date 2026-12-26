@@ -135,7 +135,8 @@ public class OffsetEquation {
     String adds = String.join(" + ", sortedAdds);
     String minus = String.join(" - ", sortedSubs);
     if (sortedSubs.size() == 1 && sortedAdds.isEmpty()) {
-      minus = "-" + minus;
+      // The space prevents "-" and a term such as "-y" from forming the token "--".
+      minus = (minus.startsWith("-") ? "- " : "-") + minus;
     } else if (!sortedSubs.isEmpty()) {
       minus = " - " + minus;
     }

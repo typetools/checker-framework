@@ -61,4 +61,16 @@ public class OffsetEquationTest {
     assertParsed("x * -1 - 2", "x * -1 - 2");
     assertParsed("x + 1", "x - -1");
   }
+
+  /**
+   * Tests that the string representation of an equation separates a subtraction operator from a
+   * term that starts with a unary minus. The string {@code "--y"} would be a prefix decrement.
+   */
+  @Test
+  public void subtractedNegation() {
+    assertParsed("- -y", "x - -y - x");
+    assertParsed("- -y", "- -y");
+    assertParsed("x - -y", "x - -y");
+    assertParsed("- -y - 1", "- -y - 1");
+  }
 }
