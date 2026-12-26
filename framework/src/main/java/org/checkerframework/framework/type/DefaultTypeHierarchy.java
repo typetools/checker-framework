@@ -645,10 +645,51 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
 
     boolean result =
         visitTypeArgs(
-            subtype, supertype, subtype.isUnderlyingTypeRaw(), supertype.isUnderlyingTypeRaw());
+                subtype, supertype, subtype.isUnderlyingTypeRaw(), supertype.isUnderlyingTypeRaw())
+            && visitEnclosingTypeArgs(subtype, supertype);
     isSubtypeVisitHistory.put(subtype, supertype, currentTop, result);
 
     return result;
+  }
+
+  /**
+   * Returns true if the type arguments of each enclosing type of {@code supertype} contain the type
+   * arguments of the corresponding enclosing type of {@code subtype}, and false otherwise. For
+   * example, this method returns false for {@code Outer<@Nullable String>.Inner} and {@code
+   * Outer<@NonNull String>.Inner}.
+   *
+   * <p>This method compares enclosing types only if {@code subtype} and {@code supertype} are the
+   * same class, so that their enclosing types correspond level by level. If the classes differ,
+   * this method returns true. A comparison of {@code subtype}'s enclosing types with those of a
+   * supertype class would require viewing those enclosing types as the enclosing types of the
+   * supertype class.
+   *
+   * @param subtype a possible subtype
+   * @param supertype a possible supertype
+   * @return true if the type arguments of each enclosing type of {@code supertype} contain the type
+   *     arguments of the corresponding enclosing type of {@code subtype}
+   */
+  protected boolean visitEnclosingTypeArgs(
+      AnnotatedDeclaredType subtype, AnnotatedDeclaredType supertype) {
+    Types types = subtype.atypeFactory.types;
+    if (!types.isSameType(
+        types.erasure(subtype.getUnderlyingType()), types.erasure(supertype.getUnderlyingType()))) {
+      return true;
+    }
+    AnnotatedDeclaredType subtypeEnclosing = subtype.getEnclosingType();
+    AnnotatedDeclaredType supertypeEnclosing = supertype.getEnclosingType();
+    while (subtypeEnclosing != null && supertypeEnclosing != null) {
+      if (!visitTypeArgs(
+          subtypeEnclosing,
+          supertypeEnclosing,
+          subtypeEnclosing.isUnderlyingTypeRaw(),
+          supertypeEnclosing.isUnderlyingTypeRaw())) {
+        return false;
+      }
+      subtypeEnclosing = subtypeEnclosing.getEnclosingType();
+      supertypeEnclosing = supertypeEnclosing.getEnclosingType();
+    }
+    return true;
   }
 
   /**

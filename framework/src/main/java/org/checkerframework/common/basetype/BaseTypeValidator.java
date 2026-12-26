@@ -8,6 +8,7 @@ import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.IntersectionTypeTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.Tree;
@@ -25,6 +26,7 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
+import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
@@ -356,8 +358,19 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
       typeArgTree = parameterizedTypeTreeWithin(type, tree);
     }
 
+    scanOtherDeclaredPrefix(type, tree);
+
     if (typeArgTree == null) {
-      return super.visitDeclared(type, tree);
+      ExpressionTree prefixTree = enclosingTypeTree(type, tree);
+      if (prefixTree == null) {
+        return super.visitDeclared(type, tree);
+      }
+      // Do not call super, which would scan the enclosing type with `tree` rather than with
+      // `prefixTree`.
+      visitedNodes.put(type, null);
+      scanEnclosingType(type, prefixTree);
+      scanAndReduce(type.getTypeArguments(), tree, null);
+      return null;
     } // else
 
     // We put this here because we don't want to put it in visitedNodes before calling
@@ -372,9 +385,22 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
     // Validate the enclosing type, such as `@Tainted Outer<String>` in
     // `@Tainted Outer<String>.Inner<Integer>`.  The scan of the type arguments below does not
     // reach the enclosing type.
-    AnnotatedDeclaredType enclosingType = type.getEnclosingType();
-    if (enclosingType != null) {
-      scan(enclosingType, enclosingTypeTree(enclosingType, typeArgTree));
+    if (tree instanceof NewClassTree && otherDeclaredPrefixTree(type, tree) != null) {
+      // In a class instance creation such as `new Outer<String>.Inner<Integer>()`, the enclosing
+      // type is the type of the implicit receiver, not the type that the prefix writes.
+      // `scanOtherDeclaredPrefix` already scanned the prefix.  Do not report its errors again.
+    } else {
+      ExpressionTree prefixTree = enclosingTypeTree(type, typeArgTree);
+      if (prefixTree != null) {
+        scanEnclosingType(type, prefixTree);
+      } else {
+        // No tree writes the enclosing type, because it is implicit, as in `Inner<Integer>`, or
+        // because the prefix is some other type, as when `Inner` is inherited.
+        AnnotatedDeclaredType enclosingType = type.getEnclosingType();
+        if (enclosingType != null) {
+          scan(enclosingType, typeArgTree);
+        }
+      }
     }
 
     /*
@@ -413,6 +439,208 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
   }
 
   /**
+   * Returns the tree that writes the enclosing type of {@code type}, such as {@code Outer<@Nullable
+   * String>} in {@code Outer<@Nullable String>.Inner}. A tree <em>writes</em> a type if the tree is
+   * the source code that denotes the type, so the tree contains the annotations that the programmer
+   * wrote on the type.
+   *
+   * <p>Returns null if {@code type} has no enclosing type; if {@code tree} does not contain a
+   * member select that writes {@code type}, as for {@code Inner}, whose enclosing type is implicit;
+   * if the prefix (the part before the last dot) is not the enclosing type (see {@link
+   * #prefixIsEnclosingType}), as for {@code java.util} in {@code java.util.List}; if the member
+   * select is a field access rather than a type, as is {@code new Outer().value}; or if {@code
+   * tree} is a class instance creation, as is {@code new Outer<String>.Inner()} (see {@link
+   * #otherDeclaredPrefixTree}).
+   *
+   * @param type a declared type
+   * @param tree the tree of {@code type}, such as a variable declaration, a type cast, or a type
+   *     tree; can also be a tree whose element type (possibly within an array) is {@code type}
+   * @return the tree that writes the enclosing type of {@code type}, or null if there is none; a
+   *     non-null result always denotes a declared type, never a package
+   */
+  private @Nullable ExpressionTree enclosingTypeTree(AnnotatedDeclaredType type, Tree tree) {
+    AnnotatedDeclaredType enclosingType = type.getEnclosingType();
+    if (enclosingType == null || tree instanceof NewClassTree) {
+      return null;
+    }
+    MemberSelectTree memberSelectTree = memberSelectWriting(type, tree);
+    if (memberSelectTree == null) {
+      return null;
+    }
+    ExpressionTree prefixTree = memberSelectTree.getExpression();
+    if (!prefixIsEnclosingType(prefixTree, enclosingType)) {
+      return null;
+    }
+    return prefixTree;
+  }
+
+  /**
+   * Returns true if {@code prefixTree} denotes {@code enclosingType}, ignoring type arguments and
+   * annotations. The result is false if the member class is inherited, as in {@code
+   * Sub<String>.Inner} where {@code Inner} is a member of {@code Super}, a superclass of {@code
+   * Sub}. See also {@link TreeUtils#prefixIsEnclosingTypeOrSubtype}.
+   *
+   * @param prefixTree the prefix of a member select, such as {@code Outer<String>} in {@code
+   *     Outer<String>.Inner}
+   * @param enclosingType the enclosing type of the member class that the member select denotes,
+   *     such as {@code Outer<T>}
+   * @return true if {@code prefixTree} denotes a declared type whose erasure is the erasure of
+   *     {@code enclosingType}
+   */
+  private boolean prefixIsEnclosingType(
+      ExpressionTree prefixTree, AnnotatedDeclaredType enclosingType) {
+    TypeMirror prefixType = TreeUtils.typeOf(prefixTree);
+    return prefixType != null
+        && prefixType.getKind() == TypeKind.DECLARED
+        && TypesUtils.isErasedSameType(
+            prefixType, enclosingType.getUnderlyingType(), atypeFactory.types);
+  }
+
+  /**
+   * Returns the prefix of the member select within {@code tree} that writes {@code type}, if the
+   * prefix is a declared type other than the enclosing type of {@code type}. For example, if {@code
+   * Inner} is a member of {@code Super} and {@code Sub} extends {@code Super}, then for {@code
+   * Sub<@Nullable String>.Inner} this method returns {@code Sub<@Nullable String>}. The enclosing
+   * type of {@code Inner} is the supertype of {@code Sub<@Nullable String>} that is an instance of
+   * {@code Super}, so {@link #enclosingTypeTree} returns null.
+   *
+   * <p>If {@code tree} is a class instance creation without an enclosing expression, as is {@code
+   * new Outer<@Nullable String>.Inner()}, this method returns the prefix even if it names the class
+   * of the enclosing type, because the enclosing type of the instantiated type is the type of the
+   * implicit receiver, such as {@code this}, not the type that the prefix writes.
+   *
+   * @param type a declared type
+   * @param tree the tree of {@code type}, as for {@link #enclosingTypeTree}
+   * @return the prefix that writes a declared type other than the enclosing type of {@code type},
+   *     or null if there is none
+   */
+  private @Nullable ExpressionTree otherDeclaredPrefixTree(AnnotatedDeclaredType type, Tree tree) {
+    MemberSelectTree memberSelectTree = memberSelectWriting(type, tree);
+    if (memberSelectTree == null) {
+      return null;
+    }
+    ExpressionTree prefixTree = memberSelectTree.getExpression();
+    TypeMirror prefixType = TreeUtils.typeOf(prefixTree);
+    if (prefixType == null || prefixType.getKind() != TypeKind.DECLARED) {
+      // The prefix is a package, as is `java.util` in `java.util.List`.
+      return null;
+    }
+    if (!hasWrittenTypeArgumentsOrAnnotations(prefixTree)) {
+      // The prefix has no type arguments or qualifiers to validate, as `Map` in `Map.Entry` does
+      // not.
+      return null;
+    }
+    AnnotatedDeclaredType enclosingType = type.getEnclosingType();
+    if (!(tree instanceof NewClassTree)
+        && enclosingType != null
+        && prefixIsEnclosingType(prefixTree, enclosingType)) {
+      return null;
+    }
+    return prefixTree;
+  }
+
+  /**
+   * Returns true if {@code typeTree}, which writes a declared type, contains a type argument or a
+   * type annotation, either of the type itself or of a prefix of it. For example, the result is
+   * true for {@code Outer<String>.Inner} and {@code Outer.@Nullable Middle}, and false for {@code
+   * java.util.Map}.
+   *
+   * @param typeTree a tree that writes a declared type
+   * @return true if {@code typeTree} contains a type argument or a type annotation
+   */
+  private static boolean hasWrittenTypeArgumentsOrAnnotations(ExpressionTree typeTree) {
+    Tree t = typeTree;
+    while (true) {
+      if (t instanceof ParameterizedTypeTree) {
+        return true;
+      } else if (t instanceof AnnotatedTypeTree annotatedTypeTree) {
+        if (!annotatedTypeTree.getAnnotations().isEmpty()) {
+          return true;
+        }
+        t = annotatedTypeTree.getUnderlyingType();
+      } else if (t instanceof MemberSelectTree memberSelectTree) {
+        t = memberSelectTree.getExpression();
+      } else {
+        return false;
+      }
+    }
+  }
+
+  /**
+   * Returns the member select within {@code tree} that writes {@code type}, such as {@code
+   * Outer<@Nullable String>.Inner}, or null if there is none.
+   *
+   * @param type a declared type
+   * @param tree the tree of {@code type}, as for {@link #enclosingTypeTree}
+   * @return the member select within {@code tree} that writes {@code type}, or null if there is
+   *     none
+   */
+  private @Nullable MemberSelectTree memberSelectWriting(AnnotatedDeclaredType type, Tree tree) {
+    Tree typeTree = declaredTypeTreeWithin(tree);
+    if (typeTree instanceof ParameterizedTypeTree parameterizedTypeTree) {
+      typeTree = parameterizedTypeTree.getType();
+      if (typeTree instanceof AnnotatedTypeTree annotatedTypeTree) {
+        typeTree = annotatedTypeTree.getUnderlyingType();
+      }
+    }
+    if (!(typeTree instanceof MemberSelectTree memberSelectTree)
+        // The member select is a field access, such as `new Outer().value`, whose prefix is not a
+        // type.
+        || !(TreeUtils.elementFromUse(memberSelectTree) instanceof TypeElement)
+        // The member select writes some other type, as when `type` is a type argument and `tree`
+        // writes the type that contains it.
+        || !TypesUtils.isErasedSameType(
+            TreeUtils.typeOf(memberSelectTree), writtenType(type, tree), atypeFactory.types)) {
+      return null;
+    }
+    return memberSelectTree;
+  }
+
+  /**
+   * Returns the Java type that {@code tree} writes for {@code type}. That is {@code type} itself,
+   * except for a class instance creation with a class body, as {@code new Outer<String>.Inner()
+   * {}}: its type is an anonymous class, but it writes the type of its identifier, {@code
+   * Outer<String>.Inner}.
+   *
+   * @param type a declared type
+   * @param tree the tree of {@code type}, as for {@link #enclosingTypeTree}
+   * @return the Java type that {@code tree} writes for {@code type}
+   */
+  private static TypeMirror writtenType(AnnotatedDeclaredType type, Tree tree) {
+    if (tree instanceof NewClassTree newClassTree && newClassTree.getClassBody() != null) {
+      return TreeUtils.typeOf(newClassTree.getIdentifier());
+    }
+    return type.getUnderlyingType();
+  }
+
+  /**
+   * Issues an error for each defect in the type written by the prefix of the member select within
+   * {@code tree} that writes {@code type}, if that prefix is a declared type other than the
+   * enclosing type of {@code type}; see {@link #otherDeclaredPrefixTree}. The prefix is validated
+   * as a separate written type, because it is not part of {@code type}.
+   *
+   * @param type a declared type
+   * @param tree the tree of {@code type}, as for {@link #enclosingTypeTree}
+   */
+  private void scanOtherDeclaredPrefix(AnnotatedDeclaredType type, Tree tree) {
+    ExpressionTree prefixTree = otherDeclaredPrefixTree(type, tree);
+    if (prefixTree == null) {
+      return;
+    }
+    AnnotatedTypeMirror prefixType = atypeFactory.getAnnotatedTypeFromTypeTree(prefixTree);
+    // The structural check in `isValid` did not see the prefix, which is not part of `type`.
+    List<DiagMessage> diagMessages = isValidStructurally(qualHierarchy, prefixType);
+    if (!diagMessages.isEmpty()) {
+      for (DiagMessage d : diagMessages) {
+        checker.report(prefixTree, d);
+      }
+      isValid = false;
+      return;
+    }
+    scan(prefixType, prefixTree);
+  }
+
+  /**
    * Returns the parameterized type tree within {@code tree} that writes {@code type}, or null if
    * there is none. {@link #extractParameterizedTypeTree} finds the parameterized type tree in most
    * trees; this method also finds it within an array type, such as {@code List<String>} in {@code
@@ -432,38 +660,6 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
       return parameterizedTypeTree;
     }
     return null;
-  }
-
-  /**
-   * Returns the tree within {@code typeTree} that writes {@code enclosingType}, or {@code typeTree}
-   * if there is none. For example, for {@code @Tainted Outer<String>.Inner<Integer>}, this method
-   * returns {@code @Tainted Outer<String>}; for {@code Inner<Integer>}, whose enclosing type is
-   * implicit, it returns {@code Inner<Integer>}.
-   *
-   * @param enclosingType the enclosing type of the type that {@code typeTree} writes
-   * @param typeTree a parameterized type tree
-   * @return the tree within {@code typeTree} that writes {@code enclosingType}, or {@code typeTree}
-   *     if there is none
-   */
-  private Tree enclosingTypeTree(
-      AnnotatedDeclaredType enclosingType, ParameterizedTypeTree typeTree) {
-    Tree clazz = typeTree.getType();
-    if (clazz instanceof AnnotatedTypeTree annotatedTypeTree) {
-      clazz = annotatedTypeTree.getUnderlyingType();
-    }
-    if (clazz instanceof MemberSelectTree memberSelectTree) {
-      ExpressionTree prefixTree = memberSelectTree.getExpression();
-      TypeMirror prefixType = TreeUtils.typeOf(prefixTree);
-      // The prefix might be a package, or a subclass of the enclosing type that inherits the
-      // member type.
-      if (prefixType != null
-          && prefixType.getKind() == TypeKind.DECLARED
-          && TypesUtils.isErasedSameType(
-              prefixType, enclosingType.getUnderlyingType(), atypeFactory.types)) {
-        return prefixTree;
-      }
-    }
-    return typeTree;
   }
 
   /**
@@ -488,9 +684,12 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    * Returns the parameterized type tree or member select tree that {@code tree} contains as its
    * declared type, or null if there is none. This method looks through a variable declaration to
    * its type, a method declaration to its return type, a type cast to its type, an annotated type
-   * to its underlying type, and an array type to its component type. For example, for the variable
-   * declaration {@code List<String> @Nullable [] a}, this method returns {@code List<String>}; for
-   * the type cast {@code (Outer<String>.Inner) o}, it returns {@code Outer<String>.Inner}.
+   * to its underlying type, an array type to its component type, an unqualified class instance
+   * creation to the type that it instantiates, and an array creation to its element type. For
+   * example, for the variable declaration {@code List<String> @Nullable [] a}, this method returns
+   * {@code List<String>}; for the type cast {@code (Outer<String>.Inner) o} and for {@code new
+   * Outer<String>.Inner()}, it returns {@code Outer<String>.Inner}; and for the array creation
+   * {@code new Outer<?>.Inner[0]}, it returns {@code Outer<?>.Inner}.
    *
    * @param tree a tree
    * @return the parameterized type tree or member select tree within {@code tree}, or null if there
@@ -511,11 +710,36 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
         typeTree = annotatedTypeTree.getUnderlyingType();
       } else if (typeTree instanceof ArrayTypeTree arrayTypeTree) {
         typeTree = arrayTypeTree.getType();
+      } else if (typeTree instanceof NewClassTree newClassTree
+          // In `outer.new Inner()`, the receiver `outer` is an expression, not a written type.
+          && newClassTree.getEnclosingExpression() == null) {
+        typeTree = newClassTree.getIdentifier();
+      } else if (typeTree instanceof NewArrayTree newArrayTree) {
+        // The element type is null for an array initializer that does not write a type, as is
+        // `{a, b}` in `Object[] arr = {a, b};`.
+        typeTree = newArrayTree.getType();
       } else {
-        // `typeTree` is null, as for the return type of a constructor, or some other tree.
+        // `typeTree` is null, as for the return type of a constructor or for an array initializer
+        // that does not write a type, or `typeTree` is some other tree.
         return null;
       }
     }
+  }
+
+  /**
+   * Issues an error, at {@code prefixTree} or one of its subtrees, for each defect in the enclosing
+   * type of {@code type}. For example, if the type parameter of {@code Outer} has the upper bound
+   * {@code @NonNull Object}, then for {@code Outer<@Nullable String>.Inner} this method issues a
+   * "type.argument" error at {@code @Nullable String}.
+   *
+   * @param type a declared type
+   * @param prefixTree the tree that writes the enclosing type of {@code type}, as returned by
+   *     {@link #enclosingTypeTree}
+   */
+  private void scanEnclosingType(AnnotatedDeclaredType type, ExpressionTree prefixTree) {
+    @SuppressWarnings("nullness:assignment") // non-null because enclosingTypeTree returned non-null
+    @NonNull AnnotatedDeclaredType enclosingType = type.getEnclosingType();
+    scan(enclosingType, prefixTree);
   }
 
   /**
