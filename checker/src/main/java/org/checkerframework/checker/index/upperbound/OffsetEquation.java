@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.value.ValueAnnotatedTypeFactory;
@@ -15,6 +16,7 @@ import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.framework.util.dependenttypes.DependentTypesError;
+import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationProvider;
 import org.checkerframework.javacutil.TreeUtils;
 
@@ -148,6 +150,26 @@ public class OffsetEquation {
       }
     }
     return terms;
+  }
+
+  /**
+   * Returns true if the given predicate is true for any added or subtracted term of this.
+   *
+   * @param p a predicate on Java expression strings
+   * @return true if {@code p} is true for any term of this
+   */
+  public boolean anyTermMatches(Predicate<String> p) {
+    for (String term : addedTerms) {
+      if (p.test(term)) {
+        return true;
+      }
+    }
+    for (String term : subtractedTerms) {
+      if (p.test(term)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -369,6 +391,10 @@ public class OffsetEquation {
    * with + or -. If the expressionEquation is the empty string, then the offset equation returned
    * is zero.
    *
+   * <p>A + or - that is within parentheses, brackets, braces, or a literal is part of a term. For
+   * example, the terms of {@code "s.length() - (b + 1)"} are {@code "s.length()"} and {@code "(b +
+   * 1)"}. Likewise, a unary + or - is part of a term, as in {@code "x * -y"}.
+   *
    * @param expressionEquation a Java expression made up of sums and differences
    * @return an offset equation created from expressionEquation
    */
@@ -384,30 +410,19 @@ public class OffsetEquation {
       equation.error = expressionEquation;
       return equation;
     }
-    if (indexOfEither(expressionEquation, '-', '+', 0) == -1) {
-      equation.addTerm('+', expressionEquation);
-      return equation;
-    }
 
+    String code = DependentTypesHelper.withoutLiteralContents(expressionEquation);
     int index = 0;
-    while (index < expressionEquation.length()) {
-      char operator = expressionEquation.charAt(index);
+    while (index < code.length()) {
+      char operator = code.charAt(index);
       if (operator == '-' || operator == '+') {
         index++;
       } else {
         operator = '+';
       }
 
-      int endIndex = indexOfEither(expressionEquation, '-', '+', index);
-      String subexpression;
-      if (endIndex == -1) {
-        endIndex = expressionEquation.length();
-        subexpression = expressionEquation.substring(index);
-      } else {
-        subexpression = expressionEquation.substring(index, endIndex);
-      }
-
-      equation.addTerm(operator, subexpression);
+      int endIndex = endOfTerm(code, index);
+      equation.addTerm(operator, expressionEquation.substring(index, endIndex));
       index = endIndex;
     }
     return equation;
@@ -427,32 +442,48 @@ public class OffsetEquation {
   }
 
   /**
-   * Returns the first index of a or b in string, at or after index, or -1 if neither char occurs in
-   * string at or after index.
+   * Returns the index of the end of the term that starts at {@code start}: the index of the first
+   * binary + or - that is not within parentheses, brackets, or braces, or the length of {@code
+   * code} if there is no such operator.
    *
-   * @param string the string to search in
-   * @param a a character to search for
-   * @param b another character to search for
-   * @param index the index at which to start the search
-   * @return the first index of a or b in string at or after index, or -1 if neither char occurs
+   * @param code a Java expression, without the contents of its literals (see {@link
+   *     DependentTypesHelper#withoutLiteralContents})
+   * @param start the index in {@code code} at which a term starts
+   * @return the index in {@code code} just after the end of the term
    */
-  private static int indexOfEither(String string, char a, char b, int index) {
-    int aIndex = string.indexOf(a, index);
-    int bIndex = string.indexOf(b, index);
-    if (aIndex == -1) {
-      return bIndex;
-    } else if (bIndex == -1) {
-      return aIndex;
-    } else {
-      return Math.min(aIndex, bIndex);
+  private static int endOfTerm(String code, int start) {
+    // The number of unclosed parentheses, brackets, and braces.
+    int depth = 0;
+    // True if the most recent non-whitespace character ends an operand.  If so, a + or - that
+    // follows it is a binary operator rather than a unary operator.
+    boolean afterOperand = false;
+    for (int i = start; i < code.length(); i++) {
+      char c = code.charAt(i);
+      if (Character.isWhitespace(c)) {
+        continue;
+      }
+      switch (c) {
+        case '(', '[', '{' -> depth++;
+        case ')', ']', '}' -> depth--;
+        case '+', '-' -> {
+          if (depth == 0 && afterOperand) {
+            return i;
+          }
+        }
+        default -> {}
+      }
+      afterOperand = Character.isJavaIdentifierPart(c) || ")]}\"'".indexOf(c) != -1;
     }
+    return code.length();
   }
 
   /**
    * If node is an int value known at compile time, then the returned equation is just the int value
    * or, if op is '-', the returned equation is the negation of the int value.
    *
-   * <p>Otherwise, null is returned.
+   * <p>Otherwise, null is returned. In particular, null is returned if the resulting value is at
+   * most {@code Integer.MIN_VALUE} or greater than {@code Integer.MAX_VALUE}, as for the {@code
+   * long} constant {@code 4294967296L}, which narrowing to an int would turn into 0.
    *
    * @param node the Node from which to create an offset equation
    * @param factory a ValueAnnotatedTypeFactory
@@ -467,6 +498,11 @@ public class OffsetEquation {
       if (i != null) {
         if (op == '-') {
           i = -i;
+        }
+        // Integer.MIN_VALUE is excluded, as elsewhere in the Upper Bound Checker, because it has no
+        // int negation.
+        if (i <= Integer.MIN_VALUE || i > Integer.MAX_VALUE) {
+          return null;
         }
         OffsetEquation eq = new OffsetEquation();
         eq.addInt(i.intValue());
