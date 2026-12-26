@@ -109,7 +109,9 @@ public class AssignmentChangesLocations {
   }
 
   // Assigning `names[0]` might change `names[i]`, and therefore `names[i].length()`.
-  static void arrayIndexedByLengthOfReassignedElement(@Nullable Object[] a, String[] names, int i) {
+  // `a` and `names` cannot be the same array, so the assignment does not change an element of `a`.
+  static void arrayIndexedByLengthOfReassignedElement(
+      @Nullable Integer[] a, String[] names, int i) {
     if (a[names[i].length()] != null) {
       names[0] = "x";
       // :: error: [dereference.of.nullable]
