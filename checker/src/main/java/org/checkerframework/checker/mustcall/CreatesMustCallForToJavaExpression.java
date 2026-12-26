@@ -9,14 +9,22 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
 import org.checkerframework.checker.mustcall.qual.CreatesMustCallFor;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.cfg.node.ClassNameNode;
+import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
+import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.Unknown;
+import org.checkerframework.dataflow.expression.ViewpointAdaptJavaExpression;
+import org.checkerframework.dataflow.util.NodeUtils;
+import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.TreeUtils;
+import org.plumelib.util.CollectionsP;
 
 /**
  * Utility methods to convert targets of {@code @CreatesMustCallFor} annotations to {@link
@@ -57,12 +65,61 @@ public final class CreatesMustCallForToJavaExpression {
               n.getTarget().getMethod().getSimpleName(),
               atypeFactory,
               supplier,
-              s -> StringToJavaExpression.atMethodInvocation(s, n, atypeFactory.getChecker()));
+              s -> atMethodInvocation(s, n, atypeFactory.getChecker()));
       if (expr != null && !results.contains(expr)) {
         results.add(expr);
       }
     }
     return results;
+  }
+
+  /**
+   * Parses a string as if it were written at the declaration of the invoked method and then
+   * viewpoint-adapts the result to the invocation.
+   *
+   * <p>{@link JavaExpression#fromNode} converts a cast to {@link Unknown}, and a store contains no
+   * expression that contains {@code Unknown}. A cast does not change which object an expression
+   * denotes, so if the target is a field of a cast receiver or argument, this method ignores the
+   * cast. For example, the target "this.f" of {@code ((Sub) this).reset()} is {@code this.f}. If the
+   * target is itself a cast receiver or argument, the result is {@code Unknown}.
+   *
+   * @param expression a Java expression to parse
+   * @param n a method invocation
+   * @param checker the checker to use for parsing
+   * @return a JavaExpression for {@code expression}
+   * @throws JavaExpressionParseException if {@code expression} cannot be parsed
+   */
+  private static JavaExpression atMethodInvocation(
+      String expression, MethodInvocationNode n, SourceChecker checker)
+      throws JavaExpressionParseException {
+    JavaExpression result = StringToJavaExpression.atMethodInvocation(expression, n, checker);
+    if (result instanceof Unknown || !result.containsUnknown()) {
+      return result;
+    }
+    JavaExpression target =
+        StringToJavaExpression.atMethodDecl(expression, n.getTarget().getMethod(), checker);
+    JavaExpression receiver = fromNodeWithoutCasts(n.getTarget().getReceiver());
+    List<JavaExpression> arguments =
+        CollectionsP.mapList(
+            CreatesMustCallForToJavaExpression::fromNodeWithoutCasts, n.getArguments());
+    return ViewpointAdaptJavaExpression.viewpointAdapt(target, receiver, arguments);
+  }
+
+  /**
+   * Converts a node to a JavaExpression, ignoring casts of the node and of the receivers of field
+   * accesses within it.
+   *
+   * @param node a node
+   * @return the JavaExpression for {@code node}
+   */
+  private static JavaExpression fromNodeWithoutCasts(Node node) {
+    node = NodeUtils.removeCasts(node);
+    if (node instanceof FieldAccessNode fan
+        && !fan.isStatic()
+        && !(fan.getReceiver() instanceof ClassNameNode)) {
+      return new FieldAccess(fromNodeWithoutCasts(fan.getReceiver()), fan);
+    }
+    return JavaExpression.fromNode(node);
   }
 
   /**
