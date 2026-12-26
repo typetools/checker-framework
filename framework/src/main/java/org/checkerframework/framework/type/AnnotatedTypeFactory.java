@@ -3455,19 +3455,25 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * qualifier on the declared return type or in the store that this method preserves can still win,
    * if it is more specific than the qualifier that this method gives the value being boxed.
    *
-   * <p>This method may omit a qualifier hierarchy from its result. In each hierarchy that it omits,
-   * dataflow gives an adapted value the qualifier, if any, of the call's unadapted value (the more
-   * specific of the declared return type and the store's value), and then limits it and compares
-   * the adapted values as described below. So, omitting a hierarchy does not necessarily omit a
-   * qualifier in that hierarchy from the result of the boxing conversion.
+   * <p>This method is permitted to omit a qualifier hierarchy from its result. In each hierarchy
+   * that it omits for the declared return type or for the store's value, dataflow gives that
+   * adapted value the qualifier, if any, of the call's unadapted value (the more specific of the
+   * declared return type and the store's value). In each hierarchy that it omits for the value
+   * being boxed, dataflow gives the adapted value being boxed the qualifier of the result of the
+   * first comparison above (the more specific of the adapted declared return type and the adapted
+   * store value) if that result exists, and otherwise the qualifier of the call's unadapted value.
+   * For example, if this method maps the declared return type's {@code @A} to {@code @B} but omits
+   * that hierarchy for the value being boxed, and the store has no value for the call, then the
+   * adapted value being boxed gets {@code @B}, not {@code @A}. Dataflow limits each adapted value
+   * and compares the adapted values as described below. So, omitting a hierarchy does not
+   * necessarily omit a qualifier in that hierarchy from the result of the boxing conversion.
    *
    * <p>Dataflow limits each adapted value to the qualifier upper bound of the boxed primitive type
    * before comparing them (see {@link QualifierUpperBounds#limitToBound}), so the result might
    * differ from what this method returns.
    *
-   * <p>At the boxing of an enhanced for loop's element, as in {@code for (Integer x : anIntArray)},
-   * dataflow adapts the element instead of the declared return type, and uses the declared return
-   * type only in a hierarchy that this method omits and for which the store has no value.
+   * <p>The boxing of an enhanced for loop's element, as in {@code for (Integer x : anIntArray)}, is
+   * no exception: the value being boxed is the element.
    *
    * <p>An override must accept annotations that are valid on the boxed primitive of {@code
    * primitiveKind}, not just annotations that are valid on {@code primitiveKind}.
@@ -3587,24 +3593,26 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * qualifier on the declared return type or in the store that this method preserves can still win,
    * if it is more specific than the qualifier that this method gives the receiver.
    *
-   * <p>This method may omit a qualifier hierarchy from its result. In each hierarchy that it omits,
-   * dataflow gives an adapted value the qualifier, if any, of the call's unadapted value (the more
-   * specific of the declared return type and the store's value), and then limits it and compares
-   * the adapted values as described below. So, omitting a hierarchy does not necessarily omit a
-   * qualifier in that hierarchy from the result of the unboxing conversion.
+   * <p>This method is permitted to omit a qualifier hierarchy from its result. In each hierarchy
+   * that it omits for the declared return type or for the store's value, dataflow gives that
+   * adapted value the qualifier, if any, of the call's unadapted value (the more specific of the
+   * declared return type and the store's value). In each hierarchy that it omits for the receiver,
+   * dataflow gives the adapted receiver the qualifier of the result of the first comparison above
+   * (the more specific of the adapted declared return type and the adapted store value) if that
+   * result exists, and otherwise the qualifier of the call's unadapted value. For example, if this
+   * method maps the declared return type's {@code @A} to {@code @B} but omits that hierarchy for
+   * the receiver, and the store has no value for the call, then the adapted receiver gets
+   * {@code @B}, not {@code @A}. Dataflow limits each adapted value and compares the adapted values
+   * as described below. So, omitting a hierarchy does not necessarily omit a qualifier in that
+   * hierarchy from the result of the unboxing conversion.
    *
    * <p>Dataflow limits each adapted value to the qualifier upper bound of the primitive type before
    * comparing them (see {@link QualifierUpperBounds#limitToBound}), so the result might differ from
    * what this method returns. For example, the Lock Checker unboxes a {@code @GuardedBy("lock")}
    * value to a {@code @GuardedBy({}) int}, even if this method returns {@code @GuardedBy("lock")}.
    *
-   * <p>At the unboxing of an enhanced for loop's element, as in {@code for (int x :
-   * anIntegerArray)}, dataflow instead adapts the annotations of the element, and it does not adapt
-   * the declared return type of the unboxing method or compare it by specificity with the adapted
-   * element. Dataflow uses the declared return type only as a fallback: in a hierarchy in which
-   * this method returns no qualifier and neither the element nor the store has a qualifier (as when
-   * the element's type is a type variable), the result has the qualifier of the declared return
-   * type.
+   * <p>The unboxing of an enhanced for loop's element, as in {@code for (int x : anIntegerArray)},
+   * is no exception: the receiver being unboxed is the element.
    *
    * <p>By contrast, {@link #getUnboxedType} does not compare qualifiers within a hierarchy: in each
    * hierarchy for which this method returns an annotation for the receiver, {@link #getUnboxedType}
@@ -3656,7 +3664,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * kind of {@code widenedType}.
    *
    * <p>Subclasses should override {@link #getWidenedAnnotations}, {@link #getNarrowedAnnotations},
-   * and {@link #getUnboxedType} rather than this method.
+   * and {@link #getUnboxedAnnotations} rather than this method.
    *
    * @param exprType type to possibly widen or narrow
    * @param widenedType type to possibly widen or narrow to; its annotations are ignored
@@ -3699,7 +3707,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * method unboxes the type if needed.
    *
    * <p>Subclasses should override {@link #getWidenedAnnotations}, {@link #getNarrowedAnnotations},
-   * and {@link #getUnboxedType} rather than this method.
+   * and {@link #getUnboxedAnnotations} rather than this method.
    *
    * @param exprAnnos annotations to possibly widen or narrow
    * @param exprTypeMirror type to possibly widen or narrow
