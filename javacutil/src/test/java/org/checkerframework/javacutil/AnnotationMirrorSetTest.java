@@ -53,6 +53,14 @@ public class AnnotationMirrorSetTest {
     Assert.assertTrue(set.isEmpty());
   }
 
+  /** {@code removeAll} works when its argument is the receiver. */
+  @Test
+  public void removeAllSelf() {
+    AnnotationMirrorSet set = new AnnotationMirrorSet(Arrays.asList(deprecated, override));
+    Assert.assertTrue(set.removeAll(set));
+    Assert.assertTrue(set.isEmpty());
+  }
+
   /** {@code retainAll} returns true if and only if it removes an element. */
   @Test
   public void retainAllResult() {

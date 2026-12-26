@@ -227,7 +227,8 @@ public class AnnotationMirrorSet
   @SideEffectsOnly("this")
   public boolean removeAll(Collection<? extends @MustCallUnknown @Nullable Object> c) {
     boolean changed = false;
-    for (Object a : c) {
+    // Iterate over a copy, to avoid ConcurrentModificationException if `c` is this set.
+    for (Object a : c.toArray()) {
       changed |= remove(a);
     }
     return changed;
