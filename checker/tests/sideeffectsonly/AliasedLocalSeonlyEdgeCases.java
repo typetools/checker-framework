@@ -408,4 +408,119 @@ public class AliasedLocalSeonlyEdgeCases {
     this.left = new Cell[size(a)];
     modifyFirstElement(a);
   }
+
+  int total;
+
+  @SideEffectsOnly("#1")
+  static void bumpFirst(Bumper[] a) {
+    a[0].bump();
+  }
+
+  @SideEffectsOnly("#1")
+  static void bumpAll(Bumper... a) {
+    a[0].bump();
+  }
+
+  class Bumper {
+    @SideEffectsOnly("this")
+    void bump() {
+      total++;
+    }
+
+    // A callee that may modify an array may modify the enclosing instance of an element of the
+    // array.  A constructor's permission to modify `this` does not extend to that instance, which
+    // existed before the call.
+    @SideEffectsOnly("this")
+    Bumper(int i) {
+      Bumper alias = this;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpFirst(new Bumper[] {this});
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpFirst(new Bumper[] {alias});
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpFirst((Bumper[]) new Bumper[] {this});
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpAll(this);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpAll(alias);
+      Bumper[] a = {this};
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpFirst(a);
+    }
+
+    @SideEffectsOnly("AliasedLocalSeonlyEdgeCases.this")
+    Bumper(String s) {
+      Bumper alias = this;
+      bumpFirst(new Bumper[] {this});
+      bumpFirst(new Bumper[] {alias});
+      bumpAll(this);
+      bumpAll(alias);
+      Bumper[] a = {this};
+      bumpFirst(a);
+    }
+  }
+
+  // An object of a static class has no enclosing instance.
+  static class StaticElement {
+    int count;
+
+    @SideEffectsOnly("#1")
+    static void bumpFirst(StaticElement[] a) {
+      a[0].count++;
+    }
+
+    @SideEffectsOnly("this")
+    StaticElement() {
+      bumpFirst(new StaticElement[] {this});
+      StaticElement[] a = {this};
+      bumpFirst(a);
+    }
+  }
+
+  static class CellOwner {
+    Cell child;
+
+    @SideEffectsOnly("this")
+    CellOwner(Cell child) {
+      this.child = child;
+    }
+
+    class Toucher {
+      @SideEffectFree
+      Toucher() {}
+
+      @SideEffectsOnly("CellOwner.this")
+      Toucher(int i) {
+        child.val++;
+      }
+
+      @SideEffectsOnly("CellOwner.this")
+      void touch() {
+        child.val++;
+      }
+    }
+  }
+
+  Cell cell;
+
+  // The new enclosing instance might hold `n`, which existed before the call.
+  @SideEffectsOnly("this")
+  void newEnclosingInstanceHoldsPreExistingObject(Cell n) {
+    CellOwner.Toucher t = (new CellOwner(n)).new Toucher();
+    CellOwner.Toucher alias = t;
+    // :: error: (purity.unknown.sideeffectsonly)
+    alias.touch();
+    // :: error: (purity.unknown.sideeffectsonly)
+    (new CellOwner(n)).new Toucher(0);
+  }
+
+  @SideEffectsOnly("this")
+  void newEnclosingInstanceHoldsNewOrPermittedObject() {
+    CellOwner.Toucher t = (new CellOwner(new Cell())).new Toucher();
+    CellOwner.Toucher alias = t;
+    alias.touch();
+    (new CellOwner(new Cell())).new Toucher(0);
+    CellOwner.Toucher t2 = (new CellOwner(this.cell)).new Toucher();
+    t2.touch();
+  }
 }

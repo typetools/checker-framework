@@ -377,6 +377,48 @@ public class LocalClassSeonly {
     c.increment();
   }
 
+  // An object of a static member class of a local class retains nothing that the local class
+  // captures, because it has no enclosing instance.
+  @SideEffectsOnly("#1")
+  void staticMemberOfCapturingLocalClass(Cell permitted, Cell other) {
+    class Wrapper {
+      Cell c = other;
+
+      @SideEffectFree
+      Wrapper() {}
+
+      static class Nested {
+        int count;
+
+        @SideEffectFree
+        Nested() {}
+
+        @SideEffectsOnly("this")
+        void increment() {
+          count++;
+        }
+      }
+
+      class Child {
+        int count;
+
+        @SideEffectFree
+        Child() {}
+
+        @SideEffectsOnly("this")
+        void increment() {
+          count++;
+        }
+      }
+    }
+    Wrapper.Nested n = new Wrapper.Nested();
+    n.increment();
+    Wrapper w = new Wrapper();
+    Wrapper.Child c = w.new Child();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    c.increment();
+  }
+
   interface Identified {
     @Pure
     default int id() {
