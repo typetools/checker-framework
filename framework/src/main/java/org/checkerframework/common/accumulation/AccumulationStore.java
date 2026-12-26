@@ -103,7 +103,7 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
    * satisfy the declared type.
    */
   @Override
-  protected AccumulationValue newFieldValueAfterMethodCall(
+  protected @Nullable AccumulationValue newFieldValueAfterMethodCall(
       FieldAccess fieldAccess,
       GenericAnnotatedTypeFactory<AccumulationValue, AccumulationStore, ?, ?> atypeFactory,
       AccumulationValue value) {
