@@ -4,6 +4,7 @@ import com.sun.source.tree.CompilationUnitTree;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import javax.annotation.processing.ProcessingEnvironment;
@@ -20,6 +21,7 @@ import org.checkerframework.dataflow.analysis.ForwardAnalysisImpl;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
+import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.FieldAccess;
@@ -486,11 +488,63 @@ public abstract class CFAbstractAnalysis<
   protected TransferResult<V, S> callTransferFunction(Node node, TransferInput<V, S> input) {
     TransferResult<V, S> result;
     try {
-      result = super.callTransferFunction(node, input);
+      assert transferFunction != null : "@AssumeAssertion(nullness): invariant";
+      // A node of a switch guard might change the result of a method call in the switch selector
+      // expression, which the store does not reflect.
+      TransferInput<V, S> clearedInput =
+          transferFunction.clearStaleSelectorValuesBefore(node, input);
+      @SuppressWarnings("interning:not.interned") // checking whether a new input was created
+      boolean cleared = clearedInput != input;
+      // The store for an exceptional successor that the transfer function supplies no store for.
+      // It is computed before the transfer function runs, because the transfer function may
+      // side-effect the stores of its input.
+      S clearedExceptionalStore = null;
+      ExceptionBlock exceptionBlock = null;
+      if (cleared
+          && node.getBlock() instanceof ExceptionBlock block
+          && !block.getExceptionalSuccessors().isEmpty()) {
+        exceptionBlock = block;
+        clearedExceptionalStore = clearedInput.copy().getRegularStore();
+        // A method call that might change one alias of the switch selector expression makes the
+        // refinements of the other aliases stale, even if it throws an exception.
+        transferFunction.unrefineSwitchSelectorAliasesForException(node, clearedExceptionalStore);
+      }
+      result = super.callTransferFunction(node, clearedInput);
+      if (exceptionBlock != null && clearedExceptionalStore != null) {
+        result = withExceptionalStores(result, exceptionBlock, clearedExceptionalStore);
+      }
     } catch (Throwable t) {
       throw new BugInCF(node.getTree(), t);
     }
     return result;
+  }
+
+  /**
+   * Returns {@code result}, with {@code defaultStore} as the store for each exceptional successor
+   * of {@code block} for which {@code result} has no store.
+   *
+   * <p>{@link ForwardAnalysisImpl} propagates the store before a node to an exceptional successor
+   * for which the transfer result has no store. When {@link #callTransferFunction} clears stale
+   * values of the switch selector expression before a node of a guard, that store is the store
+   * before the clearing, which still contains the stale values. If the node throws an exception,
+   * its side effect might already have occurred, so the exceptional successor must receive the
+   * cleared store instead. The cleared store does not contain the facts that the node establishes
+   * when it completes normally, such as a postcondition of a method that it calls.
+   *
+   * @param result the result of the transfer function for the node of {@code block}
+   * @param block the exception block whose node the transfer function analyzed
+   * @param defaultStore the store before the node, with the stale selector values cleared
+   * @return {@code result}, with a store for each exceptional successor of {@code block}
+   */
+  private TransferResult<V, S> withExceptionalStores(
+      TransferResult<V, S> result, ExceptionBlock block, S defaultStore) {
+    Map<TypeMirror, S> exceptionalStores = new LinkedHashMap<>();
+    for (TypeMirror cause : block.getExceptionalSuccessors().keySet()) {
+      S exceptionalStore = result.getExceptionalStore(cause);
+      exceptionalStores.put(
+          cause, exceptionalStore != null ? exceptionalStore : defaultStore.copy());
+    }
+    return result.withExceptionalStores(exceptionalStores);
   }
 
   /**

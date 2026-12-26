@@ -291,6 +291,30 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   }
 
   /**
+   * Returns true if the method call {@code methodInvocationNode} might change the abstract value of
+   * {@code expr}, ignoring whether {@link GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}
+   * is set. If that field is set, then {@link #updateForMethodCall} discards the refinement of
+   * {@code expr} exactly when this method returns true.
+   *
+   * @param methodInvocationNode a method call
+   * @param expr an expression
+   * @return true if the method call might change the abstract value of {@code expr}
+   */
+  public boolean isSideEffectedByMethodCall(
+      MethodInvocationNode methodInvocationNode, JavaExpression expr) {
+    ExecutableElement method = methodInvocationNode.getTarget().getMethod();
+    if (analysis.atypeFactory.isSideEffectFree(method)) {
+      return false;
+    }
+    JavaExpression unrefinableReceiverJe =
+        analysis.atypeFactory.hasDoesNotUnrefineReceiver(method)
+            ? JavaExpression.fromNode(methodInvocationNode.getTarget().getReceiver())
+            : null;
+    return isSideEffected(
+        expr, unrefinableReceiverJe, analysis.getSideEffectsOnlyExpressions(methodInvocationNode));
+  }
+
+  /**
    * Returns true if a method call might change the abstract value of the given expression, so its
    * refinement should be discarded.
    *
