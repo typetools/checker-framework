@@ -27,9 +27,12 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseTypeVisitor.FoundRequired;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.JavaExpressionScanner;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.util.PurityKind;
 import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.source.DiagMessage;
+import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeFormatter;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
@@ -392,18 +395,39 @@ public class OverrideChecker {
       // `@SideEffectsOnly` annotation permits.
       return;
     }
-    List<JavaExpression> parsedPermitted = parseSideEffectsOnly(overriddenExpressionStrings);
+    // `this` is an instance of the overriding method's class.
+    TypeMirror thisType = overriderType.getUnderlyingType();
+    List<JavaExpression> parsedPermitted =
+        parseSideEffectsOnly(overriddenExpressionStrings, thisType);
     if (parsedPermitted == null) {
       // An expression of the overridden method's annotation cannot be parsed, so what that
       // method permits is unknown.  The parse error is reported at its declaration and at every
       // call of it.
       return;
     }
+    Map<ExecutableElement, List<String>> overriderExpressionStrings =
+        visitor.atypeFactory.getSideEffectsOnlyExpressionMap(overriderElement);
+    // The overriding and overridden methods have the same receiver, so `super.f` in one method's
+    // annotation is the same location as `this.f` in the other's.  Rewriting `super` to `this`
+    // makes them comparable.  But a `ThisReference` does not record whether it is the method's own
+    // receiver or an enclosing instance such as `Outer.this`, and the rewriting would make
+    // `super.f` equal to `Outer.this.f`.  So, if an annotation names an enclosing instance, do not
+    // rewrite.
+    boolean rewriteSuper =
+        !namesEnclosingInstance(overriddenExpressionStrings)
+            && (overriderExpressionStrings == null
+                || !namesEnclosingInstance(overriderExpressionStrings));
+    // In a final class, `super.m()` and `this.m()` are the same call if the class does not
+    // override `m`.
+    TypeElement overriderClass = ElementUtils.enclosingTypeElement(overriderElement);
+    if (rewriteSuper) {
+      parsedPermitted =
+          CollectionsP.mapList(
+              e -> normalizeSuper(e, overriderClass, visitor.atypeFactory), parsedPermitted);
+    }
     // This method canonicalizes both methods' expressions as at a call site, so that, for example,
     // `this.box()` in the overridden method's annotation equals `this.box()` in the overriding
-    // method's annotation, even if the overriding method's class overrides `box()`.  `this` is an
-    // instance of the overriding method's class.
-    TypeMirror thisType = overriderType.getUnderlyingType();
+    // method's annotation, even if the overriding method's class overrides `box()`.
     Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives = new HashMap<>();
     List<JavaExpression> permitted =
         CollectionsP.mapList(
@@ -411,8 +435,6 @@ public class OverrideChecker {
                 DisallowedSideEffects.canonicalize(
                     e, thisType, visitor.atypeFactory, representatives),
             parsedPermitted);
-    Map<ExecutableElement, List<String>> overriderExpressionStrings =
-        visitor.atypeFactory.getSideEffectsOnlyExpressionMap(overriderElement);
     if (overriderExpressionStrings == null) {
       // The overriding method promises nothing, so it may side-effect more than is permitted.
       reportSideEffectsOnlyOverride(null, overriddenExpressionStrings, null);
@@ -433,6 +455,11 @@ public class OverrideChecker {
           // The parse error is reported at the declaration that writes the expression.
           continue;
         }
+        expr = thisAsInstanceOf(expr, declaringMethod, thisType);
+        if (rewriteSuper) {
+          // It is normalized as the permitted expressions are.
+          expr = normalizeSuper(expr, overriderClass, visitor.atypeFactory);
+        }
         expr =
             DisallowedSideEffects.canonicalize(
                 expr, thisType, visitor.atypeFactory, representatives);
@@ -445,20 +472,36 @@ public class OverrideChecker {
   }
 
   /**
-   * Returns true if side-effecting the given expression is permitted by the given
-   * {@code @SideEffectsOnly} expressions: it is one of them, or is reached through one of them.
+   * Returns true if side-effecting {@code expr} is permitted by the {@code @SideEffectsOnly}
+   * expressions {@code permitted}: {@code expr} is {@linkplain
+   * JavaExpression#isDefinitelyReachedThrough definitely reached through} them.
    *
    * @param expr an expression that a method might side-effect
    * @param permitted the expressions that the method is permitted to side-effect
    * @return true if side-effecting {@code expr} is permitted
    */
   private boolean isPermittedSideEffect(JavaExpression expr, List<JavaExpression> permitted) {
-    for (JavaExpression permittedExpression : permitted) {
-      if (expr.containsAsReceiver(visitor.atypeFactory, permittedExpression)) {
-        return true;
-      }
+    return expr.isDefinitelyReachedThrough(visitor.atypeFactory, permitted);
+  }
+
+  /**
+   * Returns {@code expr}, with each {@link org.checkerframework.dataflow.expression.ThisReference}
+   * that denotes {@code this} given type {@code thisType}. See {@link
+   * DisallowedSideEffects#thisAsInstanceOf}.
+   *
+   * @param expr an expression written in the annotation of {@code declaringMethod}
+   * @param declaringMethod the method whose {@code @SideEffectsOnly} annotation contains {@code
+   *     expr}
+   * @param thisType the type of the object that {@code this} denotes
+   * @return {@code expr}, with each reference to {@code this} given type {@code thisType}
+   */
+  private static JavaExpression thisAsInstanceOf(
+      JavaExpression expr, ExecutableElement declaringMethod, TypeMirror thisType) {
+    TypeElement declaringClass = ElementUtils.enclosingTypeElement(declaringMethod);
+    if (declaringClass == null) {
+      return expr;
     }
-    return false;
+    return DisallowedSideEffects.thisAsInstanceOf(expr, declaringClass, thisType);
   }
 
   /**
@@ -469,25 +512,95 @@ public class OverrideChecker {
    * another, because {@link JavaExpression#syntacticEquals} compares a formal parameter by its
    * index and a field by its element, neither of which depends on the scope.
    *
+   * <p>Each {@link org.checkerframework.dataflow.expression.ThisReference} in the result that
+   * denotes {@code this} has type {@code thisType}; see {@link #thisAsInstanceOf}.
+   *
    * @param expressionStrings {@code @SideEffectsOnly} expressions, indexed by the method whose
    *     declaration contains them
+   * @param thisType the type of the object that {@code this} denotes
    * @return the parsed expressions, or null if any of them cannot be parsed
    */
   private @Nullable List<JavaExpression> parseSideEffectsOnly(
-      Map<ExecutableElement, List<String>> expressionStrings) {
+      Map<ExecutableElement, List<String>> expressionStrings, TypeMirror thisType) {
     List<JavaExpression> result = new ArrayList<>(expressionStrings.size());
     for (Map.Entry<ExecutableElement, List<String>> entry : expressionStrings.entrySet()) {
       ExecutableElement declaringMethod = entry.getKey();
       for (String exprString : entry.getValue()) {
         try {
           result.add(
-              StringToJavaExpression.atMethodDecl(exprString, declaringMethod, visitor.checker));
+              thisAsInstanceOf(
+                  StringToJavaExpression.atMethodDecl(exprString, declaringMethod, visitor.checker),
+                  declaringMethod,
+                  thisType));
         } catch (JavaExpressionParseException ex) {
           return null;
         }
       }
     }
     return result;
+  }
+
+  /**
+   * Returns {@code expr} with {@code super} replaced by {@code this}, as {@link
+   * JavaExpression#superToThis} does, and with {@code super.m()} also replaced by {@code this.m()}
+   * if {@code thisClass} is final and does not override {@code m}.
+   *
+   * @param expr an expression from a {@code @SideEffectsOnly} annotation
+   * @param thisClass the class of {@code this}, or null if it is unknown
+   * @param atypeFactory the type factory
+   * @return {@code expr} with uses of {@code super} replaced as described above
+   */
+  private static JavaExpression normalizeSuper(
+      JavaExpression expr, @Nullable TypeElement thisClass, AnnotatedTypeFactory atypeFactory) {
+    JavaExpression result = JavaExpression.superToThis(expr);
+    if (thisClass != null) {
+      result = DisallowedSideEffects.superCallsToThisInFinalClass(result, thisClass, atypeFactory);
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if one of the given {@code @SideEffectsOnly} expressions contains a {@link
+   * ThisReference} that might denote an enclosing instance, such as {@code Outer.this}, rather than
+   * the receiver of the method whose annotation contains the expression. An expression that cannot
+   * be parsed is ignored.
+   *
+   * @param expressionStrings {@code @SideEffectsOnly} expressions, indexed by the method whose
+   *     declaration contains them
+   * @return true if one of the expressions might name an enclosing instance
+   */
+  private boolean namesEnclosingInstance(Map<ExecutableElement, List<String>> expressionStrings) {
+    for (Map.Entry<ExecutableElement, List<String>> entry : expressionStrings.entrySet()) {
+      ExecutableElement declaringMethod = entry.getKey();
+      TypeElement declaringClass = ElementUtils.enclosingTypeElement(declaringMethod);
+      if (declaringClass == null) {
+        continue;
+      }
+      TypeMirror declaringClassType = declaringClass.asType();
+      for (String exprString : entry.getValue()) {
+        JavaExpression expr;
+        try {
+          expr = StringToJavaExpression.atMethodDecl(exprString, declaringMethod, visitor.checker);
+        } catch (JavaExpressionParseException ex) {
+          continue;
+        }
+        boolean[] found = {false};
+        new JavaExpressionScanner<Void>() {
+          @Override
+          protected Void visitThisReference(ThisReference thisExpr, Void unused) {
+            if (DisallowedSideEffects.isPossiblyEnclosingInstance(
+                thisExpr.getType(), declaringClassType)) {
+              found[0] = true;
+            }
+            return null;
+          }
+        }.scan(expr, null);
+        if (found[0]) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /**
@@ -1196,6 +1309,15 @@ public class OverrideChecker {
         // report errors here
         visitor.checker.report(methodTree, new DiagMessage(e));
         continue;
+      }
+      // In a final class, `super.m()` and `this.m()` are the same call if the class does not
+      // override `m`.  The contracts are compared by `JavaExpression.equals`, which does not know
+      // that the class is final.
+      TypeElement overriderClass = ElementUtils.enclosingTypeElement(overrider.getElement());
+      if (overriderClass != null) {
+        exprJe =
+            DisallowedSideEffects.superCallsToThisInFinalClass(
+                exprJe, overriderClass, visitor.atypeFactory);
       }
       @SuppressWarnings("nullness:argument") // the lambda stringToJavaExpr never returns null
       LocalizedContract contract = new LocalizedContract(exprJe, annotation);
