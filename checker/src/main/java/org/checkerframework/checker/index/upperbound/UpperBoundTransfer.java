@@ -458,14 +458,18 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       Predicate<String> stalePrevious,
       Predicate<String> staleNew) {
     if (atypeFactory.hasLowerBoundTypeByClass(other, Positive.class)) {
+      Tree otherTree = other.getTree();
       Long minValue =
-          ValueCheckerUtils.getMinValue(
-              other.getTree(), atypeFactory.getValueAnnotatedTypeFactory());
-      if (minValue != null && minValue > 1) {
-        typeOfMultiplication = (LessThanLengthOf) typeOfMultiplication.plusOffset(1);
-      }
+          otherTree == null
+              ? null
+              : ValueCheckerUtils.getMinValue(
+                  otherTree, atypeFactory.getValueAnnotatedTypeFactory());
+      UBQualifier typeOfNode =
+          (minValue != null && minValue > 1)
+              ? typeOfMultiplication.plusOffset(1)
+              : typeOfMultiplication;
       UBQualifier qual = withoutFactsNaming(stalePrevious).apply(getUBQualifier(node, in));
-      UBQualifier newQual = qual.combineFacts(typeOfMultiplication);
+      UBQualifier newQual = qual.combineFacts(typeOfNode);
       insertOperandValue(node, other, otherIsEvaluatedLater, newQual, store, staleNew);
     }
   }
