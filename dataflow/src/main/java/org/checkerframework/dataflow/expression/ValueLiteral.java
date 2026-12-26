@@ -101,6 +101,16 @@ public class ValueLiteral extends JavaExpression {
     return value;
   }
 
+  /**
+   * Returns true if this is the literal {@code null} cast to a reference type, such as {@code (Box)
+   * null}: its value is {@code null} and its type is not the null type.
+   *
+   * @return true if this is the literal {@code null} cast to a reference type
+   */
+  public boolean isCastNull() {
+    return value == null && type.getKind() != TypeKind.NULL;
+  }
+
   @SuppressWarnings("unchecked") // generic cast
   @Override
   public <T extends JavaExpression> @Nullable T containedOfClass(Class<T> clazz) {
@@ -155,7 +165,9 @@ public class ValueLiteral extends JavaExpression {
   @Override
   public String toString() {
     if (value == null) {
-      return "null";
+      // A null literal whose type is not the null type comes from a cast, such as `(Box) null`.
+      // Printing the cast keeps an argument from being ambiguous among overloads.
+      return isCastNull() ? "(" + type + ") null" : "null";
     } else if (TypesUtils.isString(type)) {
       return "\"" + StringsP.escapeJava((String) value) + "\"";
     } else if (type.getKind() == TypeKind.LONG) {
