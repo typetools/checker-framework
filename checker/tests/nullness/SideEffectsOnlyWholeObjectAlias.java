@@ -1,0 +1,200 @@
+import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.qual.SideEffectFree;
+import org.checkerframework.dataflow.qual.SideEffectsOnly;
+
+// A call that side-effects an object might write any field or element of an object that might be
+// the same object.
+public class SideEffectsOnlyWholeObjectAlias {
+
+  static class Box {
+    @Nullable Object item;
+
+    @SideEffectFree
+    Box() {}
+  }
+
+  static class Other {
+    @Nullable Object item;
+  }
+
+  @SideEffectsOnly("#1")
+  static void clear(Box b) {
+    b.item = null;
+  }
+
+  @SideEffectsOnly("#1")
+  static void clearOther(Other o) {
+    o.item = null;
+  }
+
+  @SideEffectsOnly("#1")
+  static void clearElement(@Nullable Object[] array) {
+    array[0] = null;
+  }
+
+  // `a` might be `b`.
+  void fieldOfAlias(Box a, Box b) {
+    if (a.item != null) {
+      clear(b);
+      // :: error: (dereference.of.nullable)
+      a.item.toString();
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void clearNullable(@Nullable Box b) {
+    if (b != null) {
+      b.item = null;
+    }
+  }
+
+  // A call that side-effects only null modifies no object.
+  void fieldUnchangedByNullArgument(Box a) {
+    if (a.item != null) {
+      clearNullable(null);
+      a.item.toString();
+    }
+  }
+
+  // A nullable argument might be `a`.
+  void fieldOfNullableAlias(Box a, @Nullable Box b) {
+    if (a.item != null) {
+      clearNullable(b);
+      // :: error: (dereference.of.nullable)
+      a.item.toString();
+    }
+  }
+
+  static class Holder {
+    Box box = new Box();
+  }
+
+  // `holder.box` might be `a`.  The annotation lists the object that the call passes, not the field
+  // `holder.box` that holds it.
+  void fieldOfAliasPassedAsField(Box a, Holder holder) {
+    if (a.item != null) {
+      clear(holder.box);
+      // :: error: (dereference.of.nullable)
+      a.item.toString();
+    }
+  }
+
+  // `boxes[0]` might be `a`.
+  void fieldOfAliasPassedAsElement(Box a, Box[] boxes) {
+    if (a.item != null) {
+      clear(boxes[0]);
+      // :: error: (dereference.of.nullable)
+      a.item.toString();
+    }
+  }
+
+  Box box = new Box();
+
+  @SideEffectsOnly("this.box")
+  void reassignBox() {
+    box = new Box();
+  }
+
+  @SideEffectsOnly("this.box")
+  void clearBoxItem() {
+    box.item = null;
+  }
+
+  // A call that side-effects the field `this.box` might reassign it, but it might also modify the
+  // object that it holds, which `a` might be.
+  void fieldOfObjectInReassignedField(Box a) {
+    if (a.item != null) {
+      reassignBox();
+      // :: error: (dereference.of.nullable)
+      a.item.toString();
+    }
+    if (a.item != null) {
+      clearBoxItem();
+      // :: error: (dereference.of.nullable)
+      a.item.toString();
+    }
+  }
+
+  // No object is both a Box and an Other.
+  void fieldOfUnrelatedObjectInReassignedField(Other o) {
+    if (o.item != null) {
+      clearBoxItem();
+      o.item.toString();
+    }
+  }
+
+  // No object is both a Box and an Other.
+  void fieldOfUnrelated(Box a, Other o) {
+    if (a.item != null) {
+      clearOther(o);
+      a.item.toString();
+    }
+  }
+
+  // `a` might be `b`.
+  void elementOfAlias(@Nullable Object[] a, @Nullable Object[] b) {
+    if (a[0] != null) {
+      clearElement(b);
+      // :: error: (dereference.of.nullable)
+      a[0].toString();
+    }
+  }
+
+  // A fresh array is not `a`.
+  void elementOfFreshArray(@Nullable Object[] a) {
+    if (a[0] != null) {
+      clearElement(new Object[1]);
+      a[0].toString();
+    }
+  }
+
+  // The call might side-effect `b`, which the fresh array holds and which might be `a`.
+  void elementOfArrayInFreshArray(@Nullable Object[] a, @Nullable Object[] b) {
+    if (a[0] != null) {
+      clearElement(new @Nullable Object[][] {b});
+      // :: error: (dereference.of.nullable)
+      a[0].toString();
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void clearElementOfRow(@Nullable Object[][] rows) {
+    rows[0][0] = null;
+  }
+
+  // The fresh array holds `a`, so the call might change `a[0]`.
+  void elementOfInitializerOfFreshArray(@Nullable Object[] a) {
+    if (a[0] != null) {
+      clearElementOfRow(new @Nullable Object[][] {a});
+      // :: error: (dereference.of.nullable)
+      a[0].toString();
+    }
+  }
+
+  static class Outer {
+    final Box inner = new Box();
+  }
+
+  @SideEffectsOnly("#1")
+  static void clearInner(Outer o) {
+    o.inner.item = null;
+  }
+
+  // `a` might be `b`.  A final field cannot be reassigned, but the object that it refers to can be
+  // modified.
+  void fieldThroughFinalFieldOfAlias(Outer a, Outer b) {
+    if (b.inner.item != null) {
+      clearInner(a);
+      // :: error: (dereference.of.nullable)
+      b.inner.item.toString();
+    }
+  }
+
+  // No object is both an Outer and an Other.
+  void fieldThroughFinalFieldOfUnrelated(Outer a, Other o) {
+    if (a.inner.item != null) {
+      clearOther(o);
+      a.inner.item.toString();
+    }
+  }
+}
