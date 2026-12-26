@@ -224,6 +224,7 @@ public class Typing extends TypeConstraint {
    */
   private ReductionResult reduceSubtyping(Java8InferenceContext context) {
     if (S.isProper() && T.isProper()) {
+      addQualifierBoundsOfIgnoredComponents(context);
       ReductionResult isSubtype = ((ProperType) S).isSubType((ProperType) T);
       if (isSubtype == ConstraintSet.TRUE) {
         return ConstraintSet.TRUE;
@@ -371,6 +372,93 @@ public class Typing extends TypeConstraint {
       return;
     }
     set.add(new Typing(this, lhsEnclosing, rhsEnclosing, kind, false, qualifiersMustMatch));
+  }
+
+  /**
+   * If array subtyping is invariant (see {@link TypeHierarchy#hasInvariantArrayComponents}) and
+   * {@code S} and {@code T} are proper array types, adds the qualifier bounds that {@link
+   * #reduceSubtypeArray} adds to a use of a variable as a component type:
+   *
+   * <ul>
+   *   <li>If the origin of {@code S} (see {@link ProperType#getOrigin}) is an array type whose
+   *       component type is a use of a variable, then this method adds the qualifiers of the
+   *       component type of {@code T} as a qualifier lower bound of that variable.
+   *   <li>If the origin of {@code T} is an array type whose component type is a use of a variable,
+   *       then this method adds the qualifiers of the component type of {@code S} as a qualifier
+   *       upper bound of that variable.
+   * </ul>
+   *
+   * <p>This method does the same for corresponding component types of the component types, at each
+   * level of nesting, as {@link #reduceSubtypeArray} does when it recurs on a component subtype
+   * constraint.
+   *
+   * <p>This method adds no bound from a component type that ignores annotations. It adds no
+   * qualifier in a hierarchy in which the use of the variable has a primary annotation (see {@link
+   * UseOfVariable#addQualifierBoundInUnannotatedHierarchies}).
+   *
+   * <p>An instantiation that ignores annotations, such as the one that the use {@code Box<@NonNull
+   * B>} gives a variable B, can make an array type such as {@code B[]} proper before this
+   * constraint is reduced, so {@link #reduceSubtypeArray} never sees the use of B. The annotations
+   * of the proper component type are not B's, so without these bounds B would get no qualifier
+   * bound from the array, although the type hierarchy compares the component types for equality.
+   *
+   * @param context the context
+   */
+  private void addQualifierBoundsOfIgnoredComponents(Java8InferenceContext context) {
+    if (!context.typeFactory.getTypeHierarchy().hasInvariantArrayComponents()) {
+      return;
+    }
+    addQualifierBoundsOfIgnoredComponents(S, T);
+  }
+
+  /**
+   * If {@code sub} and {@code sup} are proper array types, adds the qualifier bounds described in
+   * {@link #addQualifierBoundsOfIgnoredComponents(Java8InferenceContext)} for {@code sub} and
+   * {@code sup}, and then, if their component types are array types, for those component types,
+   * recursively. The type hierarchy compares the component types of two arrays for equality, so it
+   * compares their nested component types for equality too, and a use of a variable such as the
+   * {@code B} in {@code B[][]} is the component type of an origin only at the innermost level.
+   *
+   * <p>This method does not descend into a component type whose annotations are ignored.
+   *
+   * @param sub the subtype; a proper type
+   * @param sup the supertype; a proper type
+   */
+  private static void addQualifierBoundsOfIgnoredComponents(AbstractType sub, AbstractType sup) {
+    if (sub.getTypeKind() != TypeKind.ARRAY || sup.getTypeKind() != TypeKind.ARRAY) {
+      return;
+    }
+    AbstractType sComponentType = sub.getComponentType();
+    AbstractType tComponentType = sup.getComponentType();
+    if (sComponentType == null || tComponentType == null) {
+      return;
+    }
+    AbstractType sOrigin = sub.getOrigin();
+    AbstractType sOriginComponent = sOrigin == null ? null : sOrigin.getComponentType();
+    if (sOriginComponent != null
+        && sOriginComponent.isUseOfVariable()
+        && !tComponentType.ignoreAnnotations) {
+      ((UseOfVariable) sOriginComponent)
+          .addQualifierBoundInUnannotatedHierarchies(
+              BoundKind.LOWER,
+              AbstractQualifier.removeUnsolvedPolymorphic(tComponentType.getQualifiers()));
+    }
+    AbstractType tOrigin = sup.getOrigin();
+    AbstractType tOriginComponent = tOrigin == null ? null : tOrigin.getComponentType();
+    if (tOriginComponent != null
+        && tOriginComponent.isUseOfVariable()
+        && !sComponentType.ignoreAnnotations) {
+      ((UseOfVariable) tOriginComponent)
+          .addQualifierBoundInUnannotatedHierarchies(
+              BoundKind.UPPER,
+              AbstractQualifier.removeUnsolvedPolymorphic(sComponentType.getQualifiers()));
+    }
+    if (!sComponentType.ignoreAnnotations
+        && !tComponentType.ignoreAnnotations
+        && sComponentType.isProper()
+        && tComponentType.isProper()) {
+      addQualifierBoundsOfIgnoredComponents(sComponentType, tComponentType);
+    }
   }
 
   /**
