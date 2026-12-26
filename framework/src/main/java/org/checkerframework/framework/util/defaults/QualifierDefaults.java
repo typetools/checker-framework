@@ -11,14 +11,17 @@ import com.sun.source.tree.Tree;
 import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
+import java.lang.reflect.Method;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
@@ -28,6 +31,7 @@ import javax.lang.model.element.Name;
 import javax.lang.model.element.PackageElement;
 import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.type.TypeKind;
+import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.interning.qual.FindDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -122,30 +126,18 @@ public class QualifierDefaults {
    * Memoizes {@link #defaultsAt}: a mapping from an Element to all the defaults that apply to that
    * Element, including the defaults contributed by the Element's enclosing scopes.
    *
-   * <p>This is an LRU cache, because most Elements map to {@link ScopeDefaults#EMPTY} and an
-   * unbounded map would retain an entry for every scope in the compilation.
+   * <p>This is an LRU cache, because most Elements map to {@link #noScopeDefaults} and an unbounded
+   * map would retain an entry for every scope in the compilation.
    */
   private final Map<Element, ScopeDefaults> defaultsAtCache = MapsP.createLruCache(CACHE_SIZE);
 
   /**
-   * Memoizes {@link #precedenceList} for the scopes that have defaults of their own. A scope
-   * without such defaults needs no entry, because its precedence list is one of the two shared
-   * precedence lists {@link #checkedCodePrecedenceList} and {@link
-   * #uncheckedThenCheckedPrecedenceList}. Like {@link #defaultsAtCache}, this is an LRU cache.
+   * The result of {@link #defaultsAt} for a scope to which no registered default and no
+   * {@code @DefaultQualifier} applies. All such scopes share this object, and therefore share the
+   * precedence lists that it memoizes.
    */
-  private final Map<Element, PrecedenceList> precedenceListCache = MapsP.createLruCache(CACHE_SIZE);
-
-  /**
-   * The precedence list for a scope that has no element defaults and to which conservative defaults
-   * do not apply. Computed on demand by {@link #getCheckedCodePrecedenceList}.
-   */
-  private @Nullable PrecedenceList checkedCodePrecedenceList = null;
-
-  /**
-   * The precedence list for a scope that has no element defaults and to which conservative defaults
-   * apply. Computed on demand by {@link #getUncheckedThenCheckedPrecedenceList}.
-   */
-  private @Nullable PrecedenceList uncheckedThenCheckedPrecedenceList = null;
+  private ScopeDefaults noScopeDefaults =
+      new ScopeDefaults(Collections.emptyList(), Collections.emptyList());
 
   /** A mapping of Element &rarr; true if that element is AnnotatedFor this type system. */
   private final IdentityHashMap<Element, Boolean> elementAnnotatedFors = new IdentityHashMap<>();
@@ -310,7 +302,7 @@ public class QualifierDefaults {
    */
   public void addCheckedCodeDefault(
       AnnotationMirror absoluteDefaultAnno, TypeUseLocation location) {
-    clearDefaultsCaches();
+    clearDefaultsAtCache();
     checkDuplicates(checkedCodeDefaults, absoluteDefaultAnno, location);
     checkedCodeDefaults.add(new Default(absoluteDefaultAnno, location));
   }
@@ -323,7 +315,7 @@ public class QualifierDefaults {
    */
   public void addUncheckedCodeDefault(
       AnnotationMirror uncheckedDefaultAnno, TypeUseLocation location) {
-    clearDefaultsCaches();
+    clearDefaultsAtCache();
     checkDuplicates(uncheckedCodeDefaults, uncheckedDefaultAnno, location);
     checkIsValidUncheckedCodeLocation(uncheckedDefaultAnno, location);
 
@@ -383,33 +375,20 @@ public class QualifierDefaults {
       elementDeclaredDefaults.put(elem, prevset);
     }
     if (prevset.add(new Default(anno, location))) {
-      clearDefaultsCaches();
+      clearDefaultsAtCache();
     }
   }
 
   /**
-   * Discards every memoized answer that a newly-added default could invalidate. The standard
-   * defaults methods {@code addClimbStandardDefaults}, {@code addUncheckedStandardDefaults}, and
-   * the plural {@code add*CodeDefaults} all funnel through {@link #addCheckedCodeDefault} or {@link
-   * #addUncheckedCodeDefault}, so those two methods plus {@link #addElementDefault} are the only
-   * callers this method needs.
-   */
-  private void clearDefaultsCaches() {
-    defaultsAtCache.clear();
-    precedenceListCache.clear();
-    checkedCodePrecedenceList = null;
-    uncheckedThenCheckedPrecedenceList = null;
-  }
-
-  /**
-   * Discards the memoized results of {@link #defaultsAt}, and of {@link #precedenceList}, which
-   * depends on them. Call this when the {@code DefaultQualifier} annotations that {@link
-   * AnnotatedTypeFactory#getDeclAnnotation} returns may have changed, such as when the type factory
-   * starts processing a new compilation unit whose ajava file supplies different annotations.
+   * Discards the memoized results of {@link #defaultsAt}, including the precedence lists that they
+   * hold. Each method that adds a default must call this method. Also call this method when the
+   * {@code DefaultQualifier} annotations that {@link AnnotatedTypeFactory#getDeclAnnotation}
+   * returns might have changed, such as when the type factory starts processing a new compilation
+   * unit whose ajava file supplies different annotations.
    */
   public void clearDefaultsAtCache() {
     defaultsAtCache.clear();
-    precedenceListCache.clear();
+    noScopeDefaults = new ScopeDefaults(Collections.emptyList(), Collections.emptyList());
   }
 
   /**
@@ -715,7 +694,7 @@ public class QualifierDefaults {
    */
   private ScopeDefaults defaultsAt(@Nullable Element elt) {
     if (elt == null) {
-      return ScopeDefaults.EMPTY;
+      return noScopeDefaults;
     }
 
     ScopeDefaults cached = defaultsAtCache.get(elt);
@@ -769,7 +748,7 @@ public class QualifierDefaults {
         nearestFirst.addAll(elementDefaults);
       }
       addAllAbsent(nearestFirst, qualifierDefaults);
-      addAllAbsent(nearestFirst, parentDefaults.nearestFirst());
+      addAllAbsent(nearestFirst, parentDefaults.nearestFirst);
       result = new ScopeDefaults(nearestFirst, applicationOrder(nearestFirst));
     }
 
@@ -836,7 +815,7 @@ public class QualifierDefaults {
    * {@link TypeUseLocation#ALL} default. So the method's return type gets the {@link
    * TypeUseLocation#OTHERWISE} default.
    *
-   * @param nearestFirst defaults, in the order described by {@link ScopeDefaults#nearestFirst()}
+   * @param nearestFirst defaults, in the order described by {@link ScopeDefaults#nearestFirst}
    * @return the defaults in the order in which to apply them
    */
   private List<Default> applicationOrder(List<Default> nearestFirst) {
@@ -920,7 +899,15 @@ public class QualifierDefaults {
   }
 
   /**
-   * Applies default annotations to a type, in the order given by {@link #precedenceList}.
+   * Applies default annotations to a type.
+   *
+   * <p>The defaults are applied in this order: first the defaults that {@link #addElementDefault}
+   * registered for the scope or for one of its enclosing scopes, together with the
+   * {@code @DefaultQualifier} annotations on the scope and on its enclosing scopes; then the
+   * conservative defaults if conservative defaults apply to the scope; and last the checked code
+   * defaults. A default that is applied earlier takes precedence over one that is applied later.
+   *
+   * <p>{@link #applicationOrder} gives the order within the first group.
    *
    * <p>For a discussion on the rules for application of source code and conservative defaults,
    * please see the linked manual sections.
@@ -933,101 +920,49 @@ public class QualifierDefaults {
    * @checker_framework.manual #annotating-libraries Annotating libraries
    */
   private void applyDefaultsElement(@Nullable Element annotationScope, AnnotatedTypeMirror type) {
-    PrecedenceList defaults = precedenceList(annotationScope);
+    PrecedenceList defaults =
+        precedenceList(defaultsAt(annotationScope), applyConservativeDefaults(annotationScope));
     DefaultApplierElement applier =
         createDefaultApplierElement(atypeFactory, annotationScope, type, applyToTypeVar);
-    for (Default def : defaults.defaults) {
+    // An applier that customizes how a default is applied is given every default, because the
+    // assumptions that justify removing a default might not hold for it.
+    Default[] toApply =
+        applierIsCustomized(applier.getClass()) ? defaults.allDefaults : defaults.defaults;
+    for (Default def : toApply) {
       applier.applyDefault(def);
     }
   }
 
   /**
-   * Returns every default that applies to the given scope, in the order in which the defaults are
-   * to be applied: first the defaults that {@link #addElementDefault} registered for the scope or
-   * for one of its enclosing scopes, together with the {@code @DefaultQualifier} annotations on the
-   * scope and on its enclosing scopes; then the conservative defaults if conservative defaults
-   * apply to the scope; and last the checked code defaults. A default that is applied earlier takes
-   * precedence over one that is applied later.
+   * Returns the precedence list for a scope, memoizing it in {@code scopeDefaults}.
    *
-   * <p>{@link #applicationOrder} gives the order within the first group.
-   *
-   * <p>The result is memoized, and callers must not modify the result.
-   *
-   * @param annotationScope the element representing the nearest enclosing default annotation scope
-   *     for the type, or null
-   * @return the defaults that apply to {@code annotationScope}, in the order to apply them
+   * @param scopeDefaults the result of {@link #defaultsAt} for a scope
+   * @param conservative true if conservative defaults apply to the scope
+   * @return the defaults in {@code scopeDefaults}, then the conservative defaults if {@code
+   *     conservative} is true, then the checked code defaults
    */
-  protected PrecedenceList precedenceList(@Nullable Element annotationScope) {
-    if (annotationScope == null) {
-      return getCheckedCodePrecedenceList();
+  private PrecedenceList precedenceList(ScopeDefaults scopeDefaults, boolean conservative) {
+    PrecedenceList memoized =
+        conservative
+            ? scopeDefaults.conservativePrecedenceList
+            : scopeDefaults.checkedCodePrecedenceList;
+    if (memoized != null) {
+      return memoized;
     }
 
-    PrecedenceList cached = precedenceListCache.get(annotationScope);
-    if (cached != null) {
-      return cached;
-    }
-
-    ScopeDefaults scopeDefaults = defaultsAt(annotationScope);
-    boolean conservative = applyConservativeDefaults(annotationScope);
-
-    if (scopeDefaults.isEmpty()) {
-      // The common case.  Return a shared precedence list, so that the overwhelming majority of
-      // scopes need no per-scope storage at all.
-      return conservative
-          ? getUncheckedThenCheckedPrecedenceList()
-          : getCheckedCodePrecedenceList();
-    }
-
-    List<Default> list = new ArrayList<>(scopeDefaults.inApplicationOrder());
+    List<Default> allDefaults = new ArrayList<>(scopeDefaults.inApplicationOrder);
     if (conservative) {
-      list.addAll(uncheckedCodeDefaults);
+      allDefaults.addAll(uncheckedCodeDefaults);
     }
-    list.addAll(checkedCodeDefaults);
-    PrecedenceList result = makePrecedenceList(list);
+    allDefaults.addAll(checkedCodeDefaults);
+    PrecedenceList result = new PrecedenceList(allDefaults, minimizeDefaults(allDefaults));
 
-    if (atypeFactory.shouldCache && !atypeFactory.isParsingAnnotationFiles()) {
-      precedenceListCache.put(annotationScope, result);
+    if (conservative) {
+      scopeDefaults.conservativePrecedenceList = result;
+    } else {
+      scopeDefaults.checkedCodePrecedenceList = result;
     }
     return result;
-  }
-
-  /**
-   * Returns the precedence list for a scope that has no element defaults and to which conservative
-   * defaults do not apply.
-   *
-   * @return the precedence list consisting of just the checked code defaults
-   */
-  private PrecedenceList getCheckedCodePrecedenceList() {
-    if (checkedCodePrecedenceList == null) {
-      checkedCodePrecedenceList = makePrecedenceList(new ArrayList<>(checkedCodeDefaults));
-    }
-    return checkedCodePrecedenceList;
-  }
-
-  /**
-   * Returns the precedence list for a scope that has no element defaults and to which conservative
-   * defaults apply.
-   *
-   * @return the precedence list consisting of the unchecked code defaults then the checked code
-   *     defaults
-   */
-  private PrecedenceList getUncheckedThenCheckedPrecedenceList() {
-    if (uncheckedThenCheckedPrecedenceList == null) {
-      List<Default> list = new ArrayList<>(uncheckedCodeDefaults);
-      list.addAll(checkedCodeDefaults);
-      uncheckedThenCheckedPrecedenceList = makePrecedenceList(list);
-    }
-    return uncheckedThenCheckedPrecedenceList;
-  }
-
-  /**
-   * Creates a {@link PrecedenceList} for the defaults that apply to a scope.
-   *
-   * @param defaults every default that applies to the scope, in the order in which to apply them
-   * @return a precedence list for {@code defaults}
-   */
-  private PrecedenceList makePrecedenceList(List<Default> defaults) {
-    return new PrecedenceList(defaults);
   }
 
   /**
@@ -1035,30 +970,49 @@ public class QualifierDefaults {
    * defaults: those that {@link QualifierDefaults#addElementDefault} registered and those written
    * as {@code @DefaultQualifier}.
    *
-   * <p>Each component is a list rather than a {@link DefaultSet}, because a {@link DefaultSet} is
-   * sorted by location and then by annotation name, but precedence is decided by the scope that a
-   * default comes from and by whether the default is registered. Callers must not modify either
-   * list.
+   * <p>{@link #nearestFirst} and {@link #inApplicationOrder} are lists rather than {@link
+   * DefaultSet}s, because a {@link DefaultSet} is sorted by location and then by annotation name,
+   * but the scope that a default comes from, and whether the default is registered, decide its
+   * precedence. A client must not modify either list.
    *
-   * @param nearestFirst all the defaults, nearest scope first; within one scope, the registered
-   *     defaults precede the {@code @DefaultQualifier} defaults. This is needed to compute the
-   *     defaults of a nested scope.
-   * @param inApplicationOrder all the defaults, in the order in which to apply them; see {@link
-   *     QualifierDefaults#applicationOrder}
+   * <p>A nested scope that has no default of its own shares the {@code ScopeDefaults} of its
+   * enclosing scope, and therefore shares its memoized precedence lists.
    */
-  private record ScopeDefaults(List<Default> nearestFirst, List<Default> inApplicationOrder) {
-
-    /** No defaults at all. */
-    public static final ScopeDefaults EMPTY =
-        new ScopeDefaults(Collections.emptyList(), Collections.emptyList());
+  private static final class ScopeDefaults {
 
     /**
-     * Returns true if there are no defaults.
-     *
-     * @return true if there are no defaults
+     * All the defaults, nearest scope first; within one scope, the registered defaults precede the
+     * {@code @DefaultQualifier} defaults. This is needed to compute the defaults of a nested scope.
      */
-    public boolean isEmpty() {
-      return nearestFirst.isEmpty();
+    final List<Default> nearestFirst;
+
+    /**
+     * All the defaults, in the order in which to apply them; see {@link
+     * QualifierDefaults#applicationOrder}.
+     */
+    final List<Default> inApplicationOrder;
+
+    /**
+     * The precedence list for a scope to which conservative defaults do not apply, or null if
+     * {@link QualifierDefaults#precedenceList} has not yet computed it.
+     */
+    @Nullable PrecedenceList checkedCodePrecedenceList = null;
+
+    /**
+     * The precedence list for a scope to which conservative defaults apply, or null if {@link
+     * QualifierDefaults#precedenceList} has not yet computed it.
+     */
+    @Nullable PrecedenceList conservativePrecedenceList = null;
+
+    /**
+     * Creates a ScopeDefaults.
+     *
+     * @param nearestFirst the defaults, nearest scope first
+     * @param inApplicationOrder the same defaults, in the order in which to apply them
+     */
+    ScopeDefaults(List<Default> nearestFirst, List<Default> inApplicationOrder) {
+      this.nearestFirst = nearestFirst;
+      this.inApplicationOrder = inApplicationOrder;
     }
   }
 
@@ -1068,17 +1022,164 @@ public class QualifierDefaults {
    */
   protected static class PrecedenceList {
 
-    /** The defaults, in the order in which to apply them. Callers must not modify this array. */
+    /**
+     * The defaults, in the order in which to apply them, without the ones that {@link
+     * QualifierDefaults#minimizeDefaults} removed. Callers must not modify this array.
+     */
     public final Default[] defaults;
+
+    /**
+     * Every default that applies to the scope, in the order in which to apply them. This differs
+     * from {@link #defaults} only if {@link QualifierDefaults#minimizeDefaults} removed something.
+     * It is used for an applier that customizes how a default is applied, for which the assumptions
+     * that justify removing a default do not hold. Callers must not modify this array.
+     */
+    public final Default[] allDefaults;
 
     /**
      * Creates a PrecedenceList.
      *
-     * @param defaults every default that applies to the scope, in the order in which to apply them
+     * @param allDefaults every default that applies to the scope, in the order in which to apply
+     *     them
+     * @param defaults {@code allDefaults} without the entries that {@link
+     *     QualifierDefaults#minimizeDefaults} removed; its elements must appear in {@code
+     *     allDefaults}, in the same order
      */
-    public PrecedenceList(List<Default> defaults) {
+    public PrecedenceList(List<Default> allDefaults, List<Default> defaults) {
       this.defaults = defaults.toArray(new Default[0]);
+      // minimizeDefaults only removes entries, so equal sizes mean equal contents.
+      this.allDefaults =
+          allDefaults.size() == defaults.size()
+              ? this.defaults
+              : allDefaults.toArray(new Default[0]);
     }
+  }
+
+  /**
+   * Removes from a precedence list every {@link Default} that a preceding {@link Default} makes
+   * redundant, namely one whose location and qualifier hierarchy both already appeared.
+   *
+   * <p>Dropping such a {@link Default} does not change the result. Two {@link Default}s with the
+   * same location reach {@link DefaultApplierElement#addAnnotation} at exactly the same nodes,
+   * because which nodes a scan annotates depends on the location, the scope, and the structure of
+   * the type, but never on the qualifier. {@code addAnnotation} fills a hierarchy only when that
+   * hierarchy is empty, and the two {@link Default}s are in the same hierarchy, so the later one is
+   * a no-op. Keeping the earlier one preserves which qualifier wins.
+   *
+   * <p>A {@link Default} whose qualifier is not a qualifier of this type system is never redundant,
+   * because applying it does nothing at all.
+   *
+   * <p>This method removes nothing if the type system's canonicalization depends on the type being
+   * annotated, because then which hierarchy a {@link Default} lands in is not known here. An
+   * applier that overrides {@link DefaultApplierElement#addAnnotation} does not use this method's
+   * result; see {@link #applyDefaultsElement}.
+   *
+   * @param defaults a precedence list
+   * @return the precedence list, without the redundant entries
+   */
+  protected List<Default> minimizeDefaults(List<Default> defaults) {
+    if (canonicalAnnotationIsTypeDependent()) {
+      // Two defaults that are in the same hierarchy here might be in different hierarchies at
+      // some node of the type, where each of them would be applied, so neither is redundant.
+      return defaults;
+    }
+    QualifierHierarchy qualHierarchy = atypeFactory.getQualifierHierarchy();
+    EnumMap<TypeUseLocation, AnnotationMirrorSet> seen = new EnumMap<>(TypeUseLocation.class);
+    List<Default> result = new ArrayList<>(defaults.size());
+    for (Default def : defaults) {
+      AnnotationMirror anno = atypeFactory.canonicalAnnotation(def.anno);
+      if (!atypeFactory.isSupportedQualifier(anno)) {
+        // The qualifier is in no hierarchy of this type system, so it has no top and applying
+        // it is a no-op.  Retain it rather than crashing in getTopAnnotation.
+        result.add(def);
+        continue;
+      }
+      AnnotationMirror top = qualHierarchy.getTopAnnotation(anno);
+      AnnotationMirrorSet tops =
+          seen.computeIfAbsent(def.location, __ -> new AnnotationMirrorSet());
+      if (tops.add(top)) {
+        result.add(def);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * For each class of applier that has been used, whether it overrides {@link
+   * DefaultApplierElement#applyDefault} or {@link DefaultApplierElement#addAnnotation}.
+   */
+  private static final Map<Class<?>, Boolean> applierIsCustomizedCache = new ConcurrentHashMap<>();
+
+  /**
+   * Returns true if the given class overrides {@link DefaultApplierElement#applyDefault} or {@link
+   * DefaultApplierElement#addAnnotation}, either of which might apply a default other than in the
+   * way that {@link #minimizeDefaults} assumes. Such an applier is given every default.
+   *
+   * @param applierClass {@link DefaultApplierElement} or a subclass of it
+   * @return true if {@code applierClass} overrides {@code applyDefault} or {@code addAnnotation}
+   */
+  private static boolean applierIsCustomized(Class<?> applierClass) {
+    return applierIsCustomizedCache.computeIfAbsent(
+        applierClass,
+        c ->
+            isOverridden(c, DefaultApplierElement.class, "applyDefault", Default.class)
+                || isOverridden(
+                    c,
+                    DefaultApplierElement.class,
+                    "addAnnotation",
+                    AnnotatedTypeMirror.class,
+                    AnnotationMirror.class));
+  }
+
+  /**
+   * For each type factory class that has been used, whether it overrides {@link
+   * AnnotatedTypeFactory#canonicalAnnotation(AnnotationMirror, TypeMirror)}.
+   */
+  private static final Map<Class<?>, Boolean> canonicalAnnotationIsTypeDependentCache =
+      new ConcurrentHashMap<>();
+
+  /**
+   * Returns true if this type system canonicalizes an annotation differently depending on the type
+   * that the annotation is applied to; that is, if the type factory overrides {@link
+   * AnnotatedTypeFactory#canonicalAnnotation(AnnotationMirror, TypeMirror)}. If it does, then the
+   * qualifier hierarchy that a {@link Default} lands in cannot be determined from the {@link
+   * Default} alone.
+   *
+   * @return true if canonicalization depends on the type being annotated
+   */
+  private boolean canonicalAnnotationIsTypeDependent() {
+    return canonicalAnnotationIsTypeDependentCache.computeIfAbsent(
+        atypeFactory.getClass(),
+        c ->
+            isOverridden(
+                c,
+                AnnotatedTypeFactory.class,
+                "canonicalAnnotation",
+                AnnotationMirror.class,
+                TypeMirror.class));
+  }
+
+  /**
+   * Returns true if the given method is overridden; that is, if some class that is {@code subclass}
+   * or a proper subclass of {@code baseClass} declares the method.
+   *
+   * @param subclass {@code baseClass} or a subclass of it
+   * @param baseClass the class that declares the method being overridden
+   * @param methodName the name of the method
+   * @param parameterTypes the erased parameter types of the method
+   * @return true if {@code subclass} overrides the method
+   */
+  private static boolean isOverridden(
+      Class<?> subclass, Class<?> baseClass, String methodName, Class<?>... parameterTypes) {
+    for (Class<?> c = subclass; c != null && c != baseClass; c = c.getSuperclass()) {
+      try {
+        Method unused = c.getDeclaredMethod(methodName, parameterTypes);
+        return true;
+      } catch (NoSuchMethodException e) {
+        // Class c does not declare the method; look in the superclass of c.
+      }
+    }
+    return false;
   }
 
   /**
