@@ -204,12 +204,13 @@ public class AccumulationValue extends CFAbstractValue<AccumulationValue> {
 
     // mostSpecific is null if the two types are not comparable.  This is normally
     // because one of this or other is a type variable with no annotations, but the
-    // other annotations are non-empty.  In this case, add the accumulatedValues to the
-    // value with no annotations and return it as most specific.
+    // other annotations are non-empty.  In this case, add the values that the annotated value has
+    // accumulated, in its set or in its annotation, to the value with no annotations and return it
+    // as most specific.
     if (other.getAnnotations().isEmpty()) {
-      return other.withAccumulatedValues(this.accumulatedValues, null);
+      return other.withAccumulatedValues(this.allAccumulatedValues(), null);
     } else if (this.getAnnotations().isEmpty()) {
-      return this.withAccumulatedValues(other.accumulatedValues, null);
+      return this.withAccumulatedValues(other.allAccumulatedValues(), null);
     }
     return null;
   }

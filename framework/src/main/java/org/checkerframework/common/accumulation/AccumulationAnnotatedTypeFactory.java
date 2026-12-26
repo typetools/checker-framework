@@ -36,6 +36,8 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
+import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -56,9 +58,12 @@ import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
+import org.checkerframework.framework.type.DefaultTypeHierarchy;
 import org.checkerframework.framework.type.ElementQualifierHierarchy;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
+import org.checkerframework.framework.type.TypeHierarchy;
 import org.checkerframework.framework.type.treeannotator.ListTreeAnnotator;
 import org.checkerframework.framework.type.treeannotator.TreeAnnotator;
 import org.checkerframework.framework.util.AnnotatedTypes;
@@ -892,12 +897,11 @@ public abstract class AccumulationAnnotatedTypeFactory
    * Therefore, if either the declared or the inferred annotation is a predicate, this
    * implementation uses the inferred annotation even if it is not a subtype of the declared one.
    *
-   * <p>Likewise, if {@code type} is a type variable or wildcard with no primary annotation whose
-   * upper bound is a predicate, and dataflow has inferred that values have been accumulated, then
-   * this implementation gives {@code type} the primary annotation that results from accumulating
-   * those values into the upper bound. For example, after {@code b} is accumulated into a value
-   * whose type is a type variable with upper bound {@code "a && !b"}, its type is {@code "b &&
-   * (a)"}, which does not satisfy {@code "!b"}.
+   * <p>Dataflow records values accumulated into an expression whose type is a type variable in
+   * {@link AccumulationValue#getAccumulatedValues()} rather than in an annotation. This
+   * implementation accumulates those values into the primary annotation of {@code type}. If {@code
+   * type} is a type variable with no primary annotation, this implementation instead accumulates
+   * them into the upper bound of {@code type}; see {@link #accumulateIntoUpperBound}.
    */
   @Override
   protected void applyInferredAnnotations(AnnotatedTypeMirror type, AccumulationValue inferred) {
@@ -905,28 +909,144 @@ public abstract class AccumulationAnnotatedTypeFactory
     AnnotationMirror inferredAnno =
         qualHierarchy.findAnnotationInHierarchy(inferred.getAnnotations(), top);
     AnnotationMirror primary = type.getPrimaryAnnotationInHierarchy(top);
-    if (primary != null) {
-      if (inferredAnno != null && (isPredicate(inferredAnno) || isPredicate(primary))) {
-        type.replaceAnnotation(inferredAnno);
-      }
-    } else if ((type.getKind() == TypeKind.TYPEVAR || type.getKind() == TypeKind.WILDCARD)
-        && (inferredAnno == null || isAccumulatorAnnotation(inferredAnno))) {
-      // The inferred value of a type variable can record accumulated values even if it has no
-      // annotation.
-      Set<String> accumulated = new LinkedHashSet<>();
-      if (inferredAnno != null) {
-        accumulated.addAll(getAccumulatedValues(inferredAnno));
-      }
-      Set<String> inferredAccumulated = inferred.getAccumulatedValues();
-      if (inferredAccumulated != null) {
-        accumulated.addAll(inferredAccumulated);
-      }
-      AnnotationMirror upperBound =
-          AnnotatedTypes.findEffectiveAnnotationInHierarchy(qualHierarchy, type, top, true);
-      if (!accumulated.isEmpty() && upperBound != null && isPredicate(upperBound)) {
-        type.replaceAnnotation(accumulateIntoPredicate(upperBound, accumulated));
-      }
+    if (primary != null
+        && inferredAnno != null
+        && (isPredicate(inferredAnno) || isPredicate(primary))) {
+      type.replaceAnnotation(inferredAnno);
+      return;
     }
+    if (inferredAnno != null && !isAccumulatorAnnotation(inferredAnno)) {
+      return;
+    }
+
+    Set<String> accumulated = new LinkedHashSet<>();
+    if (inferredAnno != null) {
+      accumulated.addAll(getAccumulatedValues(inferredAnno));
+    }
+    Set<String> inferredAccumulated = inferred.getAccumulatedValues();
+    if (inferredAccumulated != null) {
+      accumulated.addAll(inferredAccumulated);
+    }
+    if (accumulated.isEmpty()) {
+      return;
+    }
+    if (primary != null) {
+      type.replaceAnnotation(accumulateInto(primary, accumulated));
+    } else if (type instanceof AnnotatedTypeVariable typeVariable) {
+      accumulateIntoUpperBound(typeVariable, accumulated);
+    }
+  }
+
+  /**
+   * Accumulates {@code values} into the upper bound of {@code type}, which has no primary
+   * annotation. For example, if the declaration of {@code T} is {@code T
+   * extends @CalledMethods("a") Foo}, then accumulating {@code b} into a use of {@code T} changes
+   * the annotation on the upper bound of that use to {@code @CalledMethods({"a", "b"})}.
+   *
+   * <p>The result represents a value that has type {@code T} and into which {@code values} have
+   * been accumulated. By contrast, a primary annotation overrides the annotation of the type
+   * argument that instantiates {@code T}, so {@code @CalledMethods({"a", "b"}) T} is not a subtype
+   * of {@code T}.
+   *
+   * @param type a use of a type variable, with no primary annotation; is side-effected by this
+   *     method
+   * @param values the values to accumulate
+   */
+  private void accumulateIntoUpperBound(AnnotatedTypeVariable type, Set<String> values) {
+    // The upper bound can refer to the type variable, as in `T extends Comparable<T>`.  Obtain the
+    // upper bound from a copy, so that such references are not affected by the side effect.
+    AnnotatedTypeMirror upperBound = type.deepCopy().getUpperBound();
+    if (upperBound instanceof AnnotatedTypeVariable upperBoundVariable
+        && upperBoundVariable.getPrimaryAnnotationInHierarchy(top) == null) {
+      accumulateIntoUpperBound(upperBoundVariable, values);
+    } else {
+      AnnotationMirror upperBoundAnno = upperBound.getAnnotationInHierarchy(top);
+      if (upperBoundAnno == null) {
+        return;
+      }
+      if (upperBound.getKind() == TypeKind.DECLARED) {
+        // The copy shares its type arguments with the original.
+        upperBound = upperBound.shallowCopy();
+      }
+      upperBound.replaceAnnotation(accumulateInto(upperBoundAnno, values));
+    }
+    type.setUpperBound(upperBound);
+  }
+
+  /**
+   * Returns the annotation on the declared upper bound of the type variable that is the underlying
+   * type of {@code value}.
+   *
+   * @param value a value
+   * @return the annotation on the declared upper bound of the type variable that is the underlying
+   *     type of {@code value}; or null if the underlying type is not a type variable or is a
+   *     captured type variable, which has no declaration
+   */
+  /*package-private*/ @Nullable AnnotationMirror declaredUpperBoundAnnotation(
+      AccumulationValue value) {
+    TypeMirror type = value.getUnderlyingType();
+    if (!(type instanceof TypeVariable typeVariable) || TypesUtils.isCapturedTypeVariable(type)) {
+      return null;
+    }
+    return getAnnotatedType(typeVariable.asElement()).getAnnotationInHierarchy(top);
+  }
+
+  /**
+   * Returns the annotation that results from accumulating {@code values} into a value that {@code
+   * anno} describes.
+   *
+   * @param anno an accumulator, predicate, or bottom annotation
+   * @param values the values to accumulate
+   * @return the annotation that results from accumulating {@code values} into {@code anno}
+   */
+  /*package-private*/ AnnotationMirror accumulateInto(AnnotationMirror anno, Set<String> values) {
+    if (isPredicate(anno)) {
+      return accumulateIntoPredicate(anno, values);
+    } else if (isAccumulatorAnnotation(anno)) {
+      Set<String> allValues = new LinkedHashSet<>(getAccumulatedValues(anno));
+      allValues.addAll(values);
+      return createAccumulatorAnnotation(new ArrayList<>(allValues));
+    } else {
+      return anno;
+    }
+  }
+
+  /**
+   * Returns a type hierarchy that compares two uses of one type variable, neither of which has a
+   * primary annotation, by comparing the annotations on their upper bounds. Those annotations can
+   * differ because of {@link #accumulateIntoUpperBound}.
+   *
+   * @return the type hierarchy
+   */
+  @Override
+  protected TypeHierarchy createTypeHierarchy() {
+    return new DefaultTypeHierarchy(
+        checker,
+        getQualifierHierarchy(),
+        ignoreRawTypeArguments,
+        checker.hasOption("invariantArrays")) {
+      @Override
+      public Boolean visitTypevar_Typevar(
+          AnnotatedTypeVariable subtype, AnnotatedTypeVariable supertype, Void p) {
+        if (super.visitTypevar_Typevar(subtype, supertype, p)) {
+          return true;
+        }
+        if (subtype.getPrimaryAnnotationInHierarchy(top) != null
+            || supertype.getPrimaryAnnotationInHierarchy(top) != null
+            || !AnnotatedTypes.haveSameDeclaration(types, subtype, supertype)) {
+          return false;
+        }
+        AnnotationMirror subtypeAnno = subtype.getAnnotationInHierarchy(top);
+        AnnotationMirror supertypeAnno = supertype.getAnnotationInHierarchy(top);
+        return subtypeAnno != null
+            && supertypeAnno != null
+            && qualHierarchy.isSubtypeShallow(
+                subtypeAnno,
+                subtype.getUnderlyingType(),
+                supertypeAnno,
+                supertype.getUnderlyingType());
+      }
+    };
   }
 
   /**
