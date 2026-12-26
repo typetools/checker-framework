@@ -9,6 +9,7 @@ import org.checkerframework.checker.initialization.qual.Initialized;
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.framework.qual.Covariant;
 
 public class Issue3028 {
   void cast(Object o) {
@@ -262,6 +263,232 @@ public class Issue3028 {
     Outer<? extends @NonNull Object>.Inner inner2 = (Outer<? extends @NonNull Object>.Inner) o;
   }
 
+  void enclosingTypeArgumentUpcast(
+      Outer<@Nullable String>.Inner nullableInner, Outer<@NonNull String>.Inner nonNullInner) {
+    Outer<@NonNull String>.Inner inner = (Outer<@NonNull String>.Inner) nonNullInner;
+    // :: warning: [cast.unsafe]
+    Outer<@NonNull String>.Inner inner2 = (Outer<@NonNull String>.Inner) nullableInner;
+  }
+
+  void enclosingTypeArgumentWildcardUpcast(
+      List<Outer<@Nullable String>.Inner> nullableInners,
+      List<Outer<@NonNull String>.Inner> nonNullInners,
+      List<ArrayList<Outer<@Nullable String>.Inner>> nullableInnerLists) {
+    List<? extends Outer<@NonNull String>.Inner> l =
+        (List<? extends Outer<@NonNull String>.Inner>) nonNullInners;
+    List<?> l2 = (List<?>) nullableInners;
+    List<? extends Outer<@NonNull String>.Inner> l3 =
+        // :: warning: [cast.unsafe]
+        (List<? extends Outer<@NonNull String>.Inner>) nullableInners;
+    List<? super Outer<@NonNull String>.Inner> l4 =
+        // :: warning: [cast.unsafe]
+        (List<? super Outer<@NonNull String>.Inner>) nullableInners;
+    List<? extends Collection<Outer<@NonNull String>.Inner>> l5 =
+        // :: warning: [cast.unsafe]
+        (List<? extends Collection<Outer<@NonNull String>.Inner>>) nullableInnerLists;
+  }
+
+  void enclosingTypeArgumentWildcardContainment(
+      List<Outer<String>.Inner> inners,
+      List<Outer<@Nullable String>.Inner> nullableInners,
+      List<? extends Outer<String>.Inner> wildcardInners) {
+    // Outer<?> contains Outer<String>, so this is a safe widening.
+    List<? extends Outer<?>.Inner> l = (List<? extends Outer<?>.Inner>) inners;
+    List<? extends Outer<?>.Inner> l2 = (List<? extends Outer<?>.Inner>) nullableInners;
+    List<? extends Outer<?>.Inner> l3 = (List<? extends Outer<?>.Inner>) wildcardInners;
+  }
+
+  <T extends Outer<@Nullable String>.Inner, U extends Outer<@NonNull String>.Inner>
+      void enclosingTypeArgumentTypeVariableUpcast(List<T> nullableInners, List<U> nonNullInners) {
+    List<? extends Outer<@NonNull String>.Inner> l =
+        (List<? extends Outer<@NonNull String>.Inner>) nonNullInners;
+    List<? extends Outer<@NonNull String>.Inner> l2 =
+        // :: warning: [cast.unsafe]
+        (List<? extends Outer<@NonNull String>.Inner>) nullableInners;
+  }
+
+  // The qualifiers of the type arguments of Class never matter.
+  void enclosingTypeArgumentWithinClass(
+      Class<Outer<@Nullable String>.Inner> c, List<Class<Outer<@Nullable String>.Inner>> l) {
+    Object o = (Class<Outer<@NonNull String>.Inner>) c;
+    Object o2 = (List<Class<Outer<@NonNull String>.Inner>>) l;
+  }
+
+  @Covariant(0)
+  static class CovariantOuter<X> {
+    class Inner {}
+  }
+
+  @Covariant(0)
+  static class CovariantHierarchyOuter<X> {
+    class Parent {}
+
+    class Child extends Parent {}
+  }
+
+  static class InvariantHierarchyOuter<X> {
+    class Parent {}
+
+    class Child extends Parent {}
+  }
+
+  // CovariantHierarchyOuter is covariant, so a value of type
+  // `CovariantHierarchyOuter<@NonNull String>.Parent` that is a Child is a
+  // `CovariantHierarchyOuter<@Nullable String>.Child`.
+  void covariantEnclosingTypeArgumentDowncast(
+      CovariantHierarchyOuter<@NonNull String>.Parent nonNullParent,
+      CovariantHierarchyOuter<@Nullable String>.Parent nullableParent,
+      InvariantHierarchyOuter<@NonNull String>.Parent invariantParent) {
+    Object o = (CovariantHierarchyOuter<@Nullable String>.Child) nonNullParent;
+    // :: warning: [cast.unsafe]
+    Object o2 = (CovariantHierarchyOuter<@NonNull String>.Child) nullableParent;
+    // :: warning: [cast.unsafe]
+    Object o3 = (InvariantHierarchyOuter<@Nullable String>.Child) invariantParent;
+  }
+
+  void covariantEnclosingTypeArgumentUpcast(
+      View<CovariantOuter<@NonNull String>.Inner> nonNullView,
+      View<CovariantOuter<@Nullable String>.Inner> nullableView) {
+    Object o = (View<CovariantOuter<@Nullable String>.Inner>) nonNullView;
+    // :: warning: [cast.unsafe]
+    Object o2 = (View<CovariantOuter<@NonNull String>.Inner>) nullableView;
+  }
+
+  // View is covariant, so `View<CovariantOuter<@NonNull String>.Inner>` is a subtype of
+  // `View<CovariantOuter<@Nullable String>.Inner>` and therefore of a View whose type argument is
+  // a wildcard with any lower bound.  The lower bound is not compared with the type argument.
+  void covariantEnclosingTypeArgumentUpcastToSuperWildcard(
+      View<CovariantOuter<@NonNull String>.Inner> nonNullView) {
+    Object o = (View<? super CovariantOuter<@Nullable String>.Inner>) nonNullView;
+  }
+
+  // ReadView and CovariantOuter are covariant, so a value of type
+  // `View<CovariantOuter<@NonNull String>.Inner>` that is a ReadView is a
+  // `ReadView<CovariantOuter<@Nullable String>.Inner>`.
+  void covariantEnclosingTypeArgumentDowncastToCovariantClass(
+      View<CovariantOuter<@NonNull String>.Inner> nonNullView,
+      View<CovariantOuter<@Nullable String>.Inner> nullableView) {
+    Object o = (ReadView<CovariantOuter<@Nullable String>.Inner>) nonNullView;
+    // :: warning: [cast.unsafe]
+    Object o2 = (ReadView<CovariantOuter<@NonNull String>.Inner>) nullableView;
+    // ViewB is not covariant, and it permits passing a `CovariantOuter<@Nullable String>.Inner` to
+    // `set`.
+    // :: warning: [cast.unsafe]
+    Object o3 = (ViewB<CovariantOuter<@Nullable String>.Inner>) nonNullView;
+  }
+
+  // Outer is not covariant, so a `ReadView<Outer<@NonNull String>.Inner>` is not a
+  // `ReadView<Outer<@Nullable String>.Inner>`.
+  void enclosingTypeArgumentDowncastToCovariantClass(View<Outer<@NonNull String>.Inner> v) {
+    // :: warning: [cast.unsafe]
+    Object o = (ReadView<Outer<@Nullable String>.Inner>) v;
+  }
+
+  @Covariant(0)
+  interface EnclosingReadView<T> extends View<CovariantOuter<T>.Inner> {}
+
+  interface EnclosingViewB<T> extends View<CovariantOuter<T>.Inner> {
+    void set(T value);
+  }
+
+  // A value of type `View<CovariantOuter<@NonNull String>.Inner>` that is an EnclosingReadView is
+  // an `EnclosingReadView<X>` for some subtype X of `@NonNull String`, which is an
+  // `EnclosingReadView<@Nullable String>` because EnclosingReadView is covariant.
+  void enclosingTypeArgumentDowncastToCovariantClassTypeParameter(
+      View<CovariantOuter<@NonNull String>.Inner> nonNullView,
+      View<CovariantOuter<@Nullable String>.Inner> nullableView) {
+    Object o = (EnclosingReadView<@Nullable String>) nonNullView;
+    // :: warning: [cast.unsafe]
+    Object o2 = (EnclosingReadView<@NonNull String>) nullableView;
+    // EnclosingViewB is not covariant, and it permits passing null to `set`.
+    // :: warning: [cast.unsafe]
+    Object o3 = (EnclosingViewB<@Nullable String>) nonNullView;
+  }
+
+  // The type argument of `nonNullSupers` is captured.  The result of the second cast would permit
+  // adding an `Outer<@Nullable String>.Inner` to a list of `Outer<@NonNull String>.Inner`.
+  void enclosingTypeArgumentSuperWildcardCast(
+      List<? super Outer<@NonNull String>.Inner> nonNullSupers) {
+    Object o = (List<? super Outer<@NonNull String>.Inner>) nonNullSupers;
+    // :: warning: [cast.unsafe]
+    Object o2 = (List<? super Outer<@Nullable String>.Inner>) nonNullSupers;
+  }
+
+  // The type argument of List is invariant, so the bounds of a wildcard within it must be the same,
+  // including the type arguments of their enclosing types.  Otherwise, a
+  // `CovariantOuter<@Nullable String>.Inner` could be stored through the result of the cast.
+  void covariantEnclosingTypeArgumentWithinInvariantWildcard(
+      List<List<? extends CovariantOuter<@NonNull String>.Inner>> nonNullLists) {
+    Object o = (List<List<? extends CovariantOuter<@NonNull String>.Inner>>) nonNullLists;
+    // :: warning: [cast.unsafe]
+    Object o2 = (List<List<? extends CovariantOuter<@Nullable String>.Inner>>) nonNullLists;
+    Object o3 =
+        (List<? extends List<? extends CovariantOuter<@Nullable String>.Inner>>) nonNullLists;
+  }
+
+  <
+          T extends Outer<@Nullable String>.Inner & Runnable,
+          U extends Outer<@NonNull String>.Inner & Runnable>
+      void enclosingTypeArgumentIntersectionUpcast(List<T> nullableInners, List<U> nonNullInners) {
+    List<? extends Outer<@NonNull String>.Inner> l =
+        (List<? extends Outer<@NonNull String>.Inner>) nonNullInners;
+    List<? extends Outer<@NonNull String>.Inner> l2 =
+        // :: warning: [cast.unsafe]
+        (List<? extends Outer<@NonNull String>.Inner>) nullableInners;
+  }
+
+  <T extends Collection<@Nullable String>> void typeVariableArrayDowncast(T[] a) {
+    // :: warning: [cast.unsafe]
+    ArrayList<@NonNull String>[] l = (ArrayList<@NonNull String>[]) a;
+    ArrayList<@Nullable String>[] l2 = (ArrayList<@Nullable String>[]) a;
+  }
+
+  // javac reports an unchecked cast, though the cast from the first bound of T is checked.
+  @SuppressWarnings("unchecked")
+  <T extends Collection<@Nullable String> & Serializable>
+      void intersectionTypeVariableArrayDowncast(T[] a) {
+    // :: warning: [cast.unsafe]
+    ArrayList<@NonNull String>[] l = (ArrayList<@NonNull String>[]) a;
+    ArrayList<@Nullable String>[] l2 = (ArrayList<@Nullable String>[]) a;
+  }
+
+  // The second bound of T, rather than its erasure Serializable, checks the type argument of
+  // ArrayList.  javac reports an unchecked cast.
+  @SuppressWarnings("unchecked")
+  <T extends Serializable & Collection<@Nullable String>>
+      void intersectionSecondBoundTypeVariableArrayDowncast(T[] a) {
+    // :: warning: [cast.unsafe]
+    ArrayList<@NonNull String>[] l = (ArrayList<@NonNull String>[]) a;
+    ArrayList<@Nullable String>[] l2 = (ArrayList<@Nullable String>[]) a;
+  }
+
+  // The erasure Runnable[] of T[] is unrelated to ArrayList[], so the second bound of T must be
+  // compared with the cast type.  javac reports an unchecked cast.
+  @SuppressWarnings("unchecked")
+  <T extends Runnable & Collection<@Nullable String>>
+      void intersectionUnrelatedErasureTypeVariableArrayDowncast(T[] a) {
+    // :: warning: [cast.unsafe]
+    ArrayList<@NonNull String>[] l = (ArrayList<@NonNull String>[]) a;
+    ArrayList<@Nullable String>[] l2 = (ArrayList<@Nullable String>[]) a;
+  }
+
+  // The elements of the array may be null, although the bounds of T are non-null.
+  @SuppressWarnings("unchecked")
+  <T extends Runnable & @NonNull Collection<@NonNull String>>
+      void intersectionUnrelatedErasureNullableTypeVariableArrayDowncast(@Nullable T[] a) {
+    // :: warning: [cast.unsafe]
+    @NonNull ArrayList<@NonNull String>[] l = (@NonNull ArrayList<@NonNull String>[]) a;
+    @Nullable ArrayList<@NonNull String>[] l2 = (@Nullable ArrayList<@NonNull String>[]) a;
+  }
+
+  // An upcast.  The second bound of T, a generic interface, must be compared with the cast type.
+  <T extends Serializable & Collection<@Nullable String>>
+      void intersectionSecondBoundTypeVariableArrayUpcast(T[] a) {
+    // :: warning: [cast.unsafe]
+    Collection<@NonNull String>[] c = (Collection<@NonNull String>[]) a;
+    Collection<@Nullable String>[] c2 = (Collection<@Nullable String>[]) a;
+  }
+
   // javac 17 treats a cast to `? extends Object` from a non-Object type as unchecked.
   @SuppressWarnings("unchecked")
   void arrayDowncastFromNonArray(Object o) {
@@ -415,6 +642,592 @@ public class Issue3028 {
     Object o2 = (List<@NonNull String> & Runnable) l;
   }
 
+  @Covariant(0)
+  interface View<T> {}
+
+  interface ViewA<T> extends View<T> {}
+
+  interface ViewB<T> extends View<T> {
+    void set(T value);
+  }
+
+  void unsafeCovariantDowncast(View<@NonNull String> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<@Nullable String> b = (ViewB<@Nullable String>) v;
+  }
+
+  // In each hierarchy, the qualifier on the type argument of `v` is a subtype of the declared lower
+  // bound of the type parameter of ViewB, so every ViewB that is a View<@NonNull String> is a
+  // ViewB<@NonNull String>.  For example, in the KeyFor Checker, the declared lower bound is
+  // @UnknownKeyFor, so ViewB<@KeyFor("m") String> is not a valid type.
+  void safeCovariantDowncastToSameTypeArgument(View<@NonNull String> v) {
+    ViewB<@NonNull String> b = (ViewB<@NonNull String>) v;
+  }
+
+  // TypeHierarchy#isSubtype ignores the type arguments of Class, so @NonNull Class<? extends
+  // @Nullable String> has no proper subtype, as @NonNull String has none.
+  void safeCovariantDowncastToClassTypeArgument(
+      View<@NonNull Class<? extends @Nullable String>> v) {
+    ViewB<@NonNull Class<? extends @Nullable String>> b =
+        (ViewB<@NonNull Class<? extends @Nullable String>>) v;
+  }
+
+  void safeCovariantDowncastToWildcard(View<@NonNull String> v) {
+    ViewB<? extends @NonNull String> b = (ViewB<? extends @NonNull String>) v;
+  }
+
+  // The value of `v` can be a `ViewB<@NonNull String>`, so it is not necessarily a
+  // `ViewB<@Nullable String>`:  the cast would permit passing null to `set`.
+  void unsafeCovariantDowncastToSameTypeArgument(View<@Nullable String> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<@Nullable String> b = (ViewB<@Nullable String>) v;
+    ViewB<? extends @Nullable String> b2 = (ViewB<? extends @Nullable String>) v;
+    ViewB<?> b3 = (ViewB<?>) v;
+  }
+
+  // The primary annotation of a wildcard is its lower bound, so the value of `v`, which can be a
+  // `ViewB<@NonNull String>`, is not necessarily a `ViewB<@Nullable ? extends @Nullable String>`.
+  void unsafeCovariantDowncastToNullableLowerBound(View<@Nullable String> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<@Nullable ? extends @Nullable String> b = (ViewB<@Nullable ? extends @Nullable String>) v;
+  }
+
+  void covariantUpcast(ViewA<@NonNull String> a) {
+    View<@Nullable String> v = (View<@Nullable String>) a;
+  }
+
+  interface FixedView extends View<@Nullable String> {}
+
+  // The declaration of FixedView fixes the type argument of View, so every FixedView is a
+  // View<@Nullable String>.
+  void covariantDowncastToFixedTypeArgument(View<@Nullable String> v) {
+    FixedView f = (FixedView) v;
+  }
+
+  interface FixedWildcardView extends View<@Nullable List<?>> {}
+
+  // The declaration of FixedWildcardView fixes the type argument of View, including the wildcard,
+  // so every FixedWildcardView is a View<@Nullable List<?>>.
+  void covariantDowncastToFixedWildcardTypeArgument(View<@Nullable List<?>> v) {
+    FixedWildcardView f = (FixedWildcardView) v;
+  }
+
+  interface WildcardBoundView<T> extends View<@Nullable List<? extends T>> {}
+
+  // The value of `v` can be a `WildcardBoundView<@NonNull String>`, because View is covariant and
+  // List<? extends @NonNull String> is a subtype of List<? extends @Nullable String>.
+  void unsafeCovariantDowncastToWildcardBoundTypeArgument(
+      View<@Nullable List<? extends @Nullable String>> v) {
+    // :: warning: [cast.unsafe]
+    WildcardBoundView<@Nullable String> w = (WildcardBoundView<@Nullable String>) v;
+  }
+
+  interface NestedView<T> extends View<@Nullable List<T>> {}
+
+  // The declaration of NestedView fixes the qualifier of List, and the invariant type argument of
+  // List determines T, so every NestedView that is a View<@Nullable List<@Nullable String>> is a
+  // NestedView<@Nullable String>.
+  void covariantDowncastToNestedTypeArgument(View<@Nullable List<@Nullable String>> v) {
+    NestedView<@Nullable String> n = (NestedView<@Nullable String>) v;
+  }
+
+  interface NestedCovariantView<T> extends View<@Nullable View<T>> {}
+
+  // The value of `v` can be a `NestedCovariantView<@NonNull String>`, because View is covariant.
+  void unsafeCovariantDowncastToNestedTypeArgument(View<@Nullable View<@Nullable String>> v) {
+    // :: warning: [cast.unsafe]
+    NestedCovariantView<@Nullable String> n = (NestedCovariantView<@Nullable String>) v;
+  }
+
+  @Covariant(0)
+  interface ReadView<T> extends View<T> {}
+
+  // The value of `v` can be a `ReadView<@NonNull String>`, which is a `ReadView<@Nullable String>`
+  // because ReadView is covariant.
+  void covariantDowncastToCovariantClass(View<@Nullable String> v) {
+    ReadView<@Nullable String> r = (ReadView<@Nullable String>) v;
+  }
+
+  // The value of `v` is a `ReadView<X>` for some subtype X of `@NonNull String`, which is a
+  // `ReadView<@Nullable String>` because ReadView is covariant.
+  void covariantDowncastToCovariantClassSupertypeArgument(View<@NonNull String> v) {
+    ReadView<@Nullable String> r = (ReadView<@Nullable String>) v;
+  }
+
+  void unsafeCovariantDowncastToCovariantClass(View<@Nullable String> v) {
+    // :: warning: [cast.unsafe]
+    ReadView<@NonNull String> r = (ReadView<@NonNull String>) v;
+  }
+
+  // The value of `v` is a `ReadView<X>` for some subtype X of `@Nullable String`, which is a
+  // `ReadView<@Nullable String>` because ReadView is covariant, and so a `ReadView<? super
+  // @Nullable String>`.  ViewB is not covariant, so a `ViewB<@NonNull String>` is not a `ViewB<?
+  // super @Nullable String>`.
+  void covariantDowncastToCovariantClassLowerBoundedWildcard(
+      View<@Nullable String> v, View<@NonNull String> nonNullView) {
+    ReadView<? super @Nullable String> r = (ReadView<? super @Nullable String>) v;
+    ReadView<? super @Nullable String> r2 = (ReadView<? super @Nullable String>) nonNullView;
+    // :: warning: [cast.unsafe]
+    ViewB<? super @Nullable String> b = (ViewB<? super @Nullable String>) v;
+  }
+
+  @Covariant(0)
+  interface NestedReadView<T> extends View<@Nullable View<T>> {}
+
+  // The value of `v` is a `NestedReadView<X>` for some subtype X of `@NonNull String`, because View
+  // is covariant.  It is a `NestedReadView<@Nullable String>`, because NestedReadView is covariant.
+  void covariantDowncastToNestedCovariantClass(View<@Nullable View<@NonNull String>> v) {
+    NestedReadView<@Nullable String> n = (NestedReadView<@Nullable String>) v;
+  }
+
+  @Covariant(0)
+  interface WildcardBoundReadView<T> extends View<@Nullable List<? extends T>> {}
+
+  // The value of `v` is a `WildcardBoundReadView<X>` for some subtype X of `@NonNull String`.  It
+  // is a `WildcardBoundReadView<@Nullable String>`, because WildcardBoundReadView is covariant.
+  void covariantDowncastToWildcardBoundCovariantClass(
+      View<@Nullable List<? extends @NonNull String>> v) {
+    WildcardBoundReadView<@Nullable String> w = (WildcardBoundReadView<@Nullable String>) v;
+  }
+
+  @Covariant(0)
+  interface View2<A, B> {}
+
+  interface Both<T> extends View2<T, T> {}
+
+  // The invariant second type argument of View2 determines T, so every Both that is a
+  // View2<@Nullable String, @Nullable String> is a Both<@Nullable String>.
+  void covariantDowncastDeterminedByInvariantArgument(View2<@Nullable String, @Nullable String> v) {
+    Both<@Nullable String> b = (Both<@Nullable String>) v;
+  }
+
+  interface First<T> extends View2<T, String> {}
+
+  // T occurs only at a covariant position, so the value of `v` can be a `First<@NonNull String>`.
+  void unsafeCovariantDowncastNotDetermined(View2<@Nullable String, String> v) {
+    // :: warning: [cast.unsafe]
+    First<@Nullable String> f = (First<@Nullable String>) v;
+  }
+
+  interface BothEnclosing<T> extends View2<CovariantOuter<T>.Inner, T> {}
+
+  // The invariant second type argument of View2 determines T, so every BothEnclosing that is a
+  // `View2<CovariantOuter<@Nullable String>.Inner, @NonNull String>` is a
+  // `BothEnclosing<@NonNull String>`.
+  void covariantEnclosingDowncastDeterminedByInvariantArgument(
+      View2<CovariantOuter<@Nullable String>.Inner, @NonNull String> v) {
+    BothEnclosing<@NonNull String> b = (BothEnclosing<@NonNull String>) v;
+  }
+
+  interface FirstEnclosing<T> extends View2<CovariantOuter<T>.Inner, String> {}
+
+  // T occurs only at a covariant position, so the value of `v` can be a
+  // `FirstEnclosing<@Nullable String>`.
+  void unsafeCovariantEnclosingDowncastNotDetermined(
+      View2<CovariantOuter<@Nullable String>.Inner, String> v) {
+    // :: warning: [cast.unsafe]
+    FirstEnclosing<@NonNull String> f = (FirstEnclosing<@NonNull String>) v;
+  }
+
+  interface ListEnclosing<T> extends View<List<Outer<T>.Inner>> {}
+
+  // The type argument of List determines T, but TypeHierarchy#isSubtype does not compare the type
+  // argument of the enclosing type Outer<T>, so only the comparison of the enclosing type arguments
+  // shows that the value of `v` is a `ListEnclosing<@Nullable String>`.
+  void unsafeEnclosingDowncastDeterminedWithinCovariantArgument(
+      View<List<Outer<@Nullable String>.Inner>> v) {
+    // :: warning: [cast.unsafe]
+    ListEnclosing<@NonNull String> l = (ListEnclosing<@NonNull String>) v;
+  }
+
+  @Covariant({0, 1})
+  static class CovariantOuter2<A, B> {
+    class Inner {}
+  }
+
+  interface FixedFirstEnclosing<T> extends View<CovariantOuter2<@NonNull String, T>.Inner> {}
+
+  // The declaration fixes the first type argument of CovariantOuter2, so a value of type
+  // `View<CovariantOuter2<@Nullable String, @NonNull String>.Inner>` that is a FixedFirstEnclosing
+  // is a `FixedFirstEnclosing<@NonNull String>`.  The second type argument of CovariantOuter2 still
+  // constrains T.
+  void covariantEnclosingDowncastFixedByDeclaration(
+      View<CovariantOuter2<@Nullable String, @NonNull String>.Inner> v,
+      View<CovariantOuter2<@NonNull String, @Nullable String>.Inner> v2) {
+    Object o = (FixedFirstEnclosing<@NonNull String>) v;
+    // :: warning: [cast.unsafe]
+    Object o2 = (FixedFirstEnclosing<@NonNull String>) v2;
+  }
+
+  // The invariant second type argument of View2 determines T, so every Both that is a
+  // View2<@Nullable String, @NonNull String> is a Both<@NonNull String>, even though the covariant
+  // first type argument is wider.
+  void covariantDowncastDeterminedByNarrowerInvariantArgument(
+      View2<@Nullable String, @NonNull String> v, View2<@Nullable String, @NonNull String>[] a) {
+    Both<@NonNull String> b = (Both<@NonNull String>) v;
+    Both<@NonNull String>[] ba = (Both<@NonNull String>[]) a;
+  }
+
+  // The invariant second type argument of View2 determines T to be @Nullable String.
+  void unsafeCovariantDowncastDeterminedByInvariantArgument(
+      View2<@Nullable String, @Nullable String> v) {
+    // :: warning: [cast.unsafe]
+    Both<@NonNull String> b = (Both<@NonNull String>) v;
+  }
+
+  // T occurs only at a covariant position, so the value of `v` can be a `First<@Nullable String>`.
+  void unsafeCovariantDowncastNotDeterminedToNarrowerArgument(View2<@Nullable String, String> v) {
+    // :: warning: [cast.unsafe]
+    First<@NonNull String> f = (First<@NonNull String>) v;
+  }
+
+  interface MidNullable<E> extends View2<E, @Nullable E> {}
+
+  interface IndirectNullable<T> extends MidNullable<T> {}
+
+  // The second type argument of View2 is @Nullable whatever T is, even through the indirect
+  // supertype MidNullable, so it does not determine T.  The value of `v` can be an
+  // `IndirectNullable<@Nullable String>`.
+  void unsafeCovariantDowncastThroughIndirectSupertype(
+      View2<@Nullable String, @Nullable String> v) {
+    // :: warning: [cast.unsafe]
+    IndirectNullable<@NonNull String> i = (IndirectNullable<@NonNull String>) v;
+  }
+
+  interface EnclosingOnly<T> extends View2<T, Outer<T>.Inner> {}
+
+  // The subtype check does not compare the type argument of an enclosing type, so Outer<T>.Inner
+  // does not determine T.  The value of `v` can be an `EnclosingOnly<@Nullable String>`.
+  void unsafeCovariantDowncastDeterminedOnlyByEnclosingType(
+      View2<@Nullable String, Outer<@Nullable String>.Inner> v) {
+    // :: warning: [cast.unsafe]
+    EnclosingOnly<@NonNull String> e = (EnclosingOnly<@NonNull String>) v;
+  }
+
+  interface FixedFirstEnclosingOnly<T> extends View2<@NonNull T, Outer<T>.Inner> {
+    T get();
+  }
+
+  // The declaration fixes the qualifier of the first type argument of View2, so only the type
+  // argument of the enclosing type Outer<T> checks T.  It shows that the value of `v` is a
+  // `FixedFirstEnclosingOnly<@Nullable String>`.
+  void unsafeFixedQualifierDowncastDeterminedOnlyByEnclosingType(
+      View2<@Nullable String, Outer<@Nullable String>.Inner> v) {
+    // :: warning: [cast.unsafe]
+    FixedFirstEnclosingOnly<@NonNull String> f = (FixedFirstEnclosingOnly<@NonNull String>) v;
+  }
+
+  interface EnclosingOnlyInvariant<T> extends View2<String, Outer<T>.Inner> {
+    T get();
+  }
+
+  // TypeHierarchy#isSubtype does not compare the type argument of the enclosing type Outer<T>, but
+  // the cast check does, so it checks T.
+  void downcastCheckedOnlyByNestedEnclosingType(
+      View2<String, Outer<@NonNull String>.Inner> v,
+      View2<String, Outer<@Nullable String>.Inner> v2) {
+    EnclosingOnlyInvariant<@NonNull String> e = (EnclosingOnlyInvariant<@NonNull String>) v;
+    EnclosingOnlyInvariant<@NonNull String> e2 =
+        // :: warning: [cast.unsafe]
+        (EnclosingOnlyInvariant<@NonNull String>) v2;
+  }
+
+  interface FixedFirstInvariantSecond<T> extends View2<@NonNull T, T> {
+    T get();
+  }
+
+  // The declaration fixes the qualifier of the first type argument of View2, and the invariant
+  // second type argument determines T.
+  void fixedQualifierDowncastDeterminedByInvariantArgument(
+      View2<@Nullable String, @NonNull String> v) {
+    FixedFirstInvariantSecond<@NonNull String> f = (FixedFirstInvariantSecond<@NonNull String>) v;
+  }
+
+  interface ExactView<T> {}
+
+  interface ViewAndExact<T> extends View<T>, ExactView<T> {}
+
+  // The invariant bound ExactView<@Nullable String> of X determines T, so every ViewAndExact that
+  // is
+  // an X is a ViewAndExact<@Nullable String>.  javac treats a cast from an intersection whose first
+  // bound is generic as unchecked.
+  @SuppressWarnings("unchecked")
+  <X extends View<@Nullable String> & ExactView<@Nullable String>>
+      void covariantDowncastDeterminedByOtherBound(X x) {
+    ViewAndExact<@Nullable String> v = (ViewAndExact<@Nullable String>) x;
+  }
+
+  // Without the bound ExactView, the value of `v` can be a `ViewAndExact<@NonNull String>`.
+  void unsafeCovariantDowncastNotDeterminedByOtherBound(View<@Nullable String> v) {
+    // :: warning: [cast.unsafe]
+    ViewAndExact<@Nullable String> e = (ViewAndExact<@Nullable String>) v;
+  }
+
+  // Runnable[] is unrelated to ViewAndExact[], so the cast compares each bound of X separately.
+  // The invariant bound ExactView<@Nullable String> of X determines T in the comparison of the
+  // bound View<@Nullable String>, too.
+  @SuppressWarnings("unchecked")
+  <X extends Runnable & View<@Nullable String> & ExactView<@Nullable String>>
+      void covariantArrayDowncastDeterminedByOtherBound(X[] x) {
+    ViewAndExact<@Nullable String>[] v = (ViewAndExact<@Nullable String>[]) x;
+  }
+
+  // Without the bound ExactView, an element of `x` can be a `ViewAndExact<@NonNull String>`.
+  @SuppressWarnings("unchecked")
+  <X extends Runnable & View<@Nullable String>>
+      void unsafeCovariantArrayDowncastNotDeterminedByOtherBound(X[] x) {
+    // :: warning: [cast.unsafe]
+    ViewAndExact<@Nullable String>[] v = (ViewAndExact<@Nullable String>[]) x;
+  }
+
+  @Covariant({0, 1})
+  interface CovariantView2<A, B> {}
+
+  interface FixedFirstQualifier<E> extends CovariantView2<@Nullable E, E> {}
+
+  // The declaration fixes the qualifier of the first type argument of CovariantView2 to @Nullable,
+  // whatever E is, and the second type argument forces E to be @NonNull String.
+  void covariantDowncastDeclarationFixedQualifier(
+      CovariantView2<@Nullable String, @NonNull String> v) {
+    FixedFirstQualifier<@NonNull String> f = (FixedFirstQualifier<@NonNull String>) v;
+  }
+
+  // The value of `v` can be a `FixedFirstQualifier<@NonNull String>`.
+  void unsafeCovariantDowncastDeclarationFixedQualifier(
+      CovariantView2<@Nullable String, @Nullable String> v) {
+    // :: warning: [cast.unsafe]
+    FixedFirstQualifier<@Nullable String> f = (FixedFirstQualifier<@Nullable String>) v;
+  }
+
+  interface FixedFirstNonNullQualifier<E> extends CovariantView2<@NonNull E, E> {}
+
+  // The declaration fixes the qualifier of the first type argument of CovariantView2 to @NonNull,
+  // whatever E is, so the wider first type argument of `v` does not matter.  The second type
+  // argument forces E to be @NonNull String.
+  void covariantDowncastDeclarationFixedNarrowerQualifier(
+      CovariantView2<@Nullable String, @NonNull String> v) {
+    FixedFirstNonNullQualifier<@NonNull String> f = (FixedFirstNonNullQualifier<@NonNull String>) v;
+  }
+
+  // The value of `v` can be a `FixedFirstNonNullQualifier<@Nullable String>`.
+  void unsafeCovariantDowncastDeclarationFixedNarrowerQualifier(
+      CovariantView2<@Nullable String, @Nullable String> v) {
+    // :: warning: [cast.unsafe]
+    FixedFirstNonNullQualifier<@NonNull String> f = (FixedFirstNonNullQualifier<@NonNull String>) v;
+  }
+
+  interface IndirectFixedFirstQualifier<T> extends FixedFirstQualifier<T> {}
+
+  // As for covariantDowncastDeclarationFixedQualifier, through the indirect supertype
+  // FixedFirstQualifier.
+  void covariantDowncastIndirectDeclarationFixedQualifier(
+      CovariantView2<@Nullable String, @NonNull String> v) {
+    IndirectFixedFirstQualifier<@NonNull String> f =
+        (IndirectFixedFirstQualifier<@NonNull String>) v;
+  }
+
+  // The value of `v` can be an `IndirectFixedFirstQualifier<@Nullable String>`.
+  void unsafeCovariantDowncastIndirectDeclarationFixedQualifier(
+      CovariantView2<@Nullable String, @Nullable String> v) {
+    IndirectFixedFirstQualifier<@NonNull String> f =
+        // :: warning: [cast.unsafe]
+        (IndirectFixedFirstQualifier<@NonNull String>) v;
+  }
+
+  interface ClassLowerBoundView<T> extends View<CovariantView2<Class<? super T>, T>> {}
+
+  // The qualifiers of the type arguments of Class never matter, so the lower bound `? super T`
+  // need not be determined.  The second type argument of CovariantView2 is still compared.
+  void covariantDowncastClassTypeArgument(
+      View<CovariantView2<Class<? super @NonNull String>, @NonNull String>> v) {
+    Object c = (ClassLowerBoundView<@NonNull String>) v;
+  }
+
+  // The value of `v` can be a `ClassLowerBoundView<@Nullable String>`.
+  void unsafeCovariantDowncastClassTypeArgument(
+      View<CovariantView2<Class<? super @NonNull String>, @Nullable String>> v) {
+    // :: warning: [cast.unsafe]
+    Object c = (ClassLowerBoundView<@NonNull String>) v;
+  }
+
+  interface FixedNonNullView extends View<@NonNull String> {}
+
+  // The declaration of FixedNonNullView fixes the type argument of View, and a
+  // View<@NonNull String> is a View<@Nullable String>, so `v` can be a FixedNonNullView.
+  void covariantDowncastToNarrowerFixedTypeArgument(View<@Nullable String> v) {
+    FixedNonNullView f = (FixedNonNullView) v;
+  }
+
+  interface FixedNestedFirstView<T> extends View<View2<@NonNull String, T>> {}
+
+  // The declaration of FixedNestedFirstView fixes the first type argument of View2, so the wider
+  // first type argument within `v` does not matter.  The second type argument of View2 is
+  // invariant, so it forces T to be @NonNull String.
+  void covariantDowncastDeclarationFixedNestedTypeArgument(
+      View<View2<@Nullable String, @NonNull String>> v) {
+    Object f = (FixedNestedFirstView<@NonNull String>) v;
+  }
+
+  // The value of `v` is a FixedNestedFirstView<@Nullable String>.
+  void unsafeCovariantDowncastDeclarationFixedNestedTypeArgument(
+      View<View2<@Nullable String, @Nullable String>> v) {
+    // :: warning: [cast.unsafe]
+    Object f = (FixedNestedFirstView<@NonNull String>) v;
+  }
+
+  interface FixedNestedQualifierView<T> extends View<View2<@NonNull T, T>> {}
+
+  // The declaration of FixedNestedQualifierView fixes the qualifier of the first type argument of
+  // View2, so the wider first type argument within `v` does not matter.  The second type argument
+  // of View2 is invariant, so it forces T to be @NonNull String.
+  void covariantDowncastDeclarationFixedNestedQualifier(
+      View<View2<@Nullable String, @NonNull String>> v) {
+    Object f = (FixedNestedQualifierView<@NonNull String>) v;
+  }
+
+  // The value of `v` is a FixedNestedQualifierView<@Nullable String>.
+  void unsafeCovariantDowncastDeclarationFixedNestedQualifier(
+      View<View2<@Nullable String, @Nullable String>> v) {
+    // :: warning: [cast.unsafe]
+    Object f = (FixedNestedQualifierView<@NonNull String>) v;
+  }
+
+  @Covariant(0)
+  static class CovariantOuterOfInvariant<X> {
+    class Member<Y> {}
+  }
+
+  static class MemberChild<T> extends CovariantOuterOfInvariant<T>.Member<T> {
+    MemberChild(CovariantOuterOfInvariant<T> outer) {
+      outer.super();
+    }
+  }
+
+  // The invariant type argument of Member forces T to be @NonNull String, so the value's enclosing
+  // type argument is @NonNull String too, although that of `m` is @Nullable String.
+  void covariantEnclosingTypeArgumentDeterminedByInvariantMember(
+      CovariantOuterOfInvariant<@Nullable String>.Member<@NonNull String> m) {
+    Object c = (MemberChild<@NonNull String>) m;
+  }
+
+  // The invariant type argument of Member forces T to be @Nullable String.
+  void unsafeCovariantEnclosingTypeArgumentDeterminedByInvariantMember(
+      CovariantOuterOfInvariant<@Nullable String>.Member<@Nullable String> m) {
+    // :: warning: [cast.unsafe]
+    Object c = (MemberChild<@NonNull String>) m;
+  }
+
+  static class PartlyDeterminedMemberChild<T, U>
+      extends CovariantOuterOfInvariant<CovariantView2<T, U>>.Member<T> {
+    PartlyDeterminedMemberChild(CovariantOuterOfInvariant<CovariantView2<T, U>> outer) {
+      outer.super();
+    }
+  }
+
+  // The invariant type argument of Member forces T to be @NonNull String, so the first type
+  // argument of CovariantView2 within the value's enclosing type is @NonNull String too.  U is not
+  // determined, so the second type argument of CovariantView2 is compared.
+  void covariantEnclosingTypeArgumentPartlyDeterminedByInvariantMember(
+      CovariantOuterOfInvariant<CovariantView2<@Nullable String, @NonNull String>>.Member<
+              @NonNull String>
+          m) {
+    Object c = (PartlyDeterminedMemberChild<@NonNull String, @NonNull String>) m;
+  }
+
+  // The value of `m` can be a PartlyDeterminedMemberChild<@NonNull String, @Nullable String>.
+  void unsafeCovariantEnclosingTypeArgumentPartlyDeterminedByInvariantMember(
+      CovariantOuterOfInvariant<CovariantView2<@Nullable String, @Nullable String>>.Member<
+              @NonNull String>
+          m) {
+    // :: warning: [cast.unsafe]
+    Object c = (PartlyDeterminedMemberChild<@NonNull String, @NonNull String>) m;
+  }
+
+  static class FixedEnclosingMemberChild<T, U>
+      extends CovariantOuterOfInvariant<CovariantView2<@NonNull String, U>>.Member<T> {
+    FixedEnclosingMemberChild(CovariantOuterOfInvariant<CovariantView2<@NonNull String, U>> outer) {
+      outer.super();
+    }
+  }
+
+  // The declaration of FixedEnclosingMemberChild fixes the first type argument of CovariantView2
+  // within the enclosing type, so the wider first type argument within `m` does not matter.
+  void covariantEnclosingTypeArgumentDeclarationFixedPart(
+      CovariantOuterOfInvariant<CovariantView2<@Nullable String, @NonNull String>>.Member<
+              @NonNull String>
+          m) {
+    Object c = (FixedEnclosingMemberChild<@NonNull String, @NonNull String>) m;
+  }
+
+  // The value of `m` can be a FixedEnclosingMemberChild<@NonNull String, @Nullable String>.
+  void unsafeCovariantEnclosingTypeArgumentDeclarationFixedPart(
+      CovariantOuterOfInvariant<CovariantView2<@Nullable String, @Nullable String>>.Member<
+              @NonNull String>
+          m) {
+    // :: warning: [cast.unsafe]
+    Object c = (FixedEnclosingMemberChild<@NonNull String, @NonNull String>) m;
+  }
+
+  @Covariant(0)
+  interface Box<E> {}
+
+  @Covariant(0)
+  static final class FinalBox<E> {}
+
+  // The bound of X contains X, so the check whether X has a proper subtype must terminate.  It
+  // conservatively treats X as having a proper subtype, so the cast is reported.
+  <X extends FinalBox<X>> void selfBoundedFinalCovariantTypeVariable(View<X> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<X> b = (ViewB<X>) v;
+  }
+
+  @Covariant(0)
+  interface BoxReadView<T> extends View<Box<? extends T>> {}
+
+  // The value of `v` is a `BoxReadView<X>` for some subtype X of `@Nullable String`, which is a
+  // `BoxReadView<@Nullable String>` because BoxReadView is covariant.
+  void covariantDowncastToNestedWildcardCovariantClass(View<Box<? extends @Nullable String>> v) {
+    BoxReadView<@Nullable String> r = (BoxReadView<@Nullable String>) v;
+  }
+
+  interface BoxView<T> extends View<Box<? extends T>> {}
+
+  // The value of `v` can be a `BoxView<@NonNull String>`.
+  void unsafeCovariantDowncastToNestedWildcard(View<Box<? extends @Nullable String>> v) {
+    // :: warning: [cast.unsafe]
+    BoxView<@Nullable String> b = (BoxView<@Nullable String>) v;
+  }
+
+  // A negative index in @Covariant refers to no type parameter.
+  @Covariant(-1)
+  interface NegativeCovariantView<T> extends View<T> {}
+
+  void castToNegativeCovariantIndex(View<@Nullable String> v) {
+    // :: warning: [cast.unsafe]
+    NegativeCovariantView<@Nullable String> n = (NegativeCovariantView<@Nullable String>) v;
+    NegativeCovariantView<? extends @Nullable String> n2 =
+        (NegativeCovariantView<? extends @Nullable String>) v;
+  }
+
+  void unsafeCovariantArrayDowncast(View<@NonNull String>[] v) {
+    // :: warning: [cast.unsafe]
+    ViewB<@Nullable String>[] b = (ViewB<@Nullable String>[]) v;
+  }
+
+  // See safeCovariantDowncastToSameTypeArgument.
+  void safeCovariantArrayDowncastToSameTypeArgument(View<@NonNull String>[] v) {
+    ViewB<@NonNull String>[] b = (ViewB<@NonNull String>[]) v;
+  }
+
+  void safeCovariantArrayDowncastToWildcard(View<@NonNull String>[] v) {
+    ViewB<? extends @NonNull String>[] b = (ViewB<? extends @NonNull String>[]) v;
+  }
+
+  void unsafeEnclosingTypeArgumentArrayUpcast(Outer<@Nullable String>.Inner[] inner) {
+    // :: warning: [cast.unsafe]
+    Outer<@NonNull String>.Inner[] inner2 = (Outer<@NonNull String>.Inner[]) inner;
+  }
+
   // javac 17 treats a cast to `? extends Object` from a non-Object type as unchecked.
   @SuppressWarnings("unchecked")
   void wildcardMultidimensionalArrayDowncast(Object[] o) {
@@ -456,6 +1269,54 @@ public class Issue3028 {
     PreservesNestedQualifier<@NonNull String> p = (PreservesNestedQualifier<@NonNull String>) s;
   }
 
+  interface UpperBoundChild<T> extends Shared<List<? extends T>> {}
+
+  // The subtype check compares the type argument of Shared by structural equality, which compares
+  // the erasures of the upper bounds of wildcards, so it compares the qualifier of T.
+  void downcastThroughWildcardUpperBound(
+      Shared<List<? extends @NonNull String>> s, Shared<List<? extends @Nullable String>> s2) {
+    UpperBoundChild<@NonNull String> u = (UpperBoundChild<@NonNull String>) s;
+    // :: warning: [cast.unsafe]
+    UpperBoundChild<@NonNull String> u2 = (UpperBoundChild<@NonNull String>) s2;
+  }
+
+  // The erasure of the wildcard's upper bound omits the type argument of the inner List.
+  void unsafeDowncastThroughErasedWildcardUpperBound(
+      Shared<List<? extends List<@Nullable String>>> s) {
+    UpperBoundChild<List<@NonNull String>> u =
+        // :: warning: [cast.unsafe]
+        (UpperBoundChild<List<@NonNull String>>) s;
+  }
+
+  interface ClassUpperBoundChild<T> extends Shared<List<? extends Class<T>>> {}
+
+  // The erasure of the wildcard's upper bound omits T.
+  void unsafeDowncastThroughClassInWildcardUpperBound(
+      Shared<List<? extends Class<@Nullable String>>> s) {
+    ClassUpperBoundChild<@NonNull String> c =
+        // :: warning: [cast.unsafe]
+        (ClassUpperBoundChild<@NonNull String>) s;
+  }
+
+  interface EnclosingUpperBoundChild<T> extends Shared<List<? extends Outer<T>.Inner>> {}
+
+  // The cast check compares the type arguments of the enclosing types within wildcard bounds.
+  void downcastThroughEnclosingTypeInWildcardUpperBound(
+      Shared<List<? extends Outer<@NonNull String>.Inner>> s,
+      Shared<List<? extends Outer<@Nullable String>.Inner>> s2) {
+    EnclosingUpperBoundChild<@NonNull String> e = (EnclosingUpperBoundChild<@NonNull String>) s;
+    // :: warning: [cast.unsafe]
+    EnclosingUpperBoundChild<@NonNull String> e2 = (EnclosingUpperBoundChild<@NonNull String>) s2;
+  }
+
+  interface LowerBoundChild<T> extends Shared<List<? super T>> {}
+
+  // Structural equality does not compare the lower bounds of wildcards.
+  void unsafeDowncastThroughWildcardLowerBound(Shared<List<? super @Nullable String>> s) {
+    // :: warning: [cast.unsafe]
+    LowerBoundChild<@NonNull String> l = (LowerBoundChild<@NonNull String>) s;
+  }
+
   interface SharedPair<A, B> {}
 
   interface OverwritesAndPreservesQualifier<T> extends SharedPair<@Nullable T, T> {}
@@ -480,6 +1341,46 @@ public class Issue3028 {
   void downcastThroughEnclosingType(Outer<@NonNull String>.Inner inner) {
     // The enclosing type Outer<T> of Outer<T>.Inner determines the qualifier of T.
     EnclosingTypeChild<@NonNull String> c = (EnclosingTypeChild<@NonNull String>) inner;
+  }
+
+  static class InvariantOuterOfCovariant<X> {
+    @Covariant(0)
+    class CovariantInner<Y> {}
+  }
+
+  static class BothLevels<T> extends InvariantOuterOfCovariant<T>.CovariantInner<T> {
+    BothLevels(InvariantOuterOfCovariant<T> outer) {
+      outer.super();
+    }
+  }
+
+  // The invariant type argument of the enclosing type determines T, so every BothLevels that is an
+  // `InvariantOuterOfCovariant<@Nullable String>.CovariantInner<@Nullable String>` is a
+  // `BothLevels<@Nullable String>`, even though the covariant type argument of CovariantInner is
+  // only an upper bound.
+  void covariantDowncastDeterminedByEnclosingTypeArgument(
+      InvariantOuterOfCovariant<@Nullable String>.CovariantInner<@Nullable String> inner) {
+    BothLevels<@Nullable String> b = (BothLevels<@Nullable String>) inner;
+  }
+
+  @Covariant(0)
+  static class CovariantOuterOfCovariant<X> {
+    @Covariant(0)
+    class CovariantInner<Y> {}
+  }
+
+  static class BothCovariantLevels<T> extends CovariantOuterOfCovariant<T>.CovariantInner<T> {
+    BothCovariantLevels(CovariantOuterOfCovariant<T> outer) {
+      outer.super();
+    }
+  }
+
+  // The type argument of the enclosing type is covariant too, so nothing determines T, and the
+  // value of `inner` can be a `BothCovariantLevels<@NonNull String>`.
+  void covariantDowncastNotDeterminedByCovariantEnclosingTypeArgument(
+      CovariantOuterOfCovariant<@Nullable String>.CovariantInner<@Nullable String> inner) {
+    // :: warning: [cast.unsafe]
+    BothCovariantLevels<@Nullable String> b = (BothCovariantLevels<@Nullable String>) inner;
   }
 
   @SuppressWarnings("unchecked")
@@ -509,5 +1410,42 @@ public class Issue3028 {
     Object l = (List<? extends @NonNull Object>) r;
     Object l2 = (List<?>) r;
     Object l3 = (List<? extends @NonNull Object>) s;
+  }
+
+  static class RunnableItems<E extends @NonNull Runnable> {
+    E[] get() {
+      throw new AssertionError();
+    }
+  }
+
+  // The component type of `box.get()` is a captured type variable whose upper bound is the
+  // intersection `T & Runnable`, one of whose bounds is a type variable.  javac reports an
+  // unchecked cast.
+  @SuppressWarnings("unchecked")
+  <T extends @NonNull List<@NonNull String>> void upcastArrayOfCapturedIntersection(
+      RunnableItems<? extends T> box) {
+    Object a = (@NonNull List<@NonNull String>[]) box.get();
+  }
+
+  // The invariant type argument of View2 determines T, because the cast check compares the type
+  // argument of Outer within it.
+  void typeArgumentWithEnclosingTypeDetermined(
+      View2<Outer<@NonNull String>.Inner, Outer<@NonNull String>.Inner> v) {
+    Object b = (Both<Outer<@NonNull String>.Inner>) v;
+  }
+
+  void unsafeTypeArgumentWithEnclosingType(
+      View2<Outer<@NonNull String>.Inner, Outer<@Nullable String>.Inner> v) {
+    // :: warning: [cast.unsafe]
+    Object b = (Both<Outer<@NonNull String>.Inner>) v;
+  }
+
+  interface SharedClassOfInner<T> extends Shared<Class<Outer<T>.Inner>> {}
+
+  // The cast check does not compare the type argument of Outer within a type argument of Class, so
+  // nothing determines T.
+  void unsafeEnclosingTypeWithinClass(Shared<Class<Outer<@Nullable String>.Inner>> s) {
+    // :: warning: [cast.unsafe]
+    Object c = (SharedClassOfInner<@NonNull String>) s;
   }
 }

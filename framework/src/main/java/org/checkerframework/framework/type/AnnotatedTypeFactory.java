@@ -2116,9 +2116,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       return fromTypeTreeCache.get(tree).deepCopy();
     }
 
+    int truncatedBefore = TypeFromTree.getTruncatedEnclosingTypeCount();
     AnnotatedTypeMirror result = TypeFromTree.fromTypeTree(this, tree);
 
-    if (shouldCache) {
+    // Do not cache a type that lacks qualifiers written in `tree`, because computing them required
+    // the type of a class that was still being computed.  A later call computes them.
+    if (shouldCache && TypeFromTree.getTruncatedEnclosingTypeCount() == truncatedBefore) {
       fromTypeTreeCache.put(tree, result.deepCopy());
     }
     return result;
