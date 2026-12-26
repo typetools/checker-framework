@@ -15,6 +15,8 @@ import org.checkerframework.checker.nullness.qual.KeyFor;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.treeannotator.TreeAnnotator;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.TreeUtils;
@@ -123,7 +125,17 @@ public class KeyForPropagationTreeAnnotator extends TreeAnnotator {
       AnnotatedDeclaredType keySetReturnType = (AnnotatedDeclaredType) type;
 
       AnnotatedTypeMirror receiverType = atypeFactory.getReceiverType(tree);
-      if (receiverType != null) {
+      // The receiver can be a type variable or a wildcard, such as `map` in
+      // `<M extends Map<K, V>> void m(M map) { map.keySet(); }`.  Use its upper bound.
+      while (receiverType != null
+          && (receiverType.getKind() == TypeKind.TYPEVAR
+              || receiverType.getKind() == TypeKind.WILDCARD)) {
+        receiverType =
+            receiverType.getKind() == TypeKind.TYPEVAR
+                ? ((AnnotatedTypeVariable) receiverType).getUpperBound()
+                : ((AnnotatedWildcardType) receiverType).getExtendsBound();
+      }
+      if (receiverType != null && receiverType.getKind() == TypeKind.DECLARED) {
         AnnotatedDeclaredType receiverDeclaredType = (AnnotatedDeclaredType) receiverType;
         mergeKeyForFromMapReceiverIntoKeySetReturn(
             receiverDeclaredType, keySetReturnType, (KeyForAnnotatedTypeFactory) atypeFactory);
