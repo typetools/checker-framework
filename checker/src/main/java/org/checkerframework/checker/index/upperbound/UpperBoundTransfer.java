@@ -34,6 +34,7 @@ import org.checkerframework.checker.index.qual.SubstringIndexFor;
 import org.checkerframework.checker.index.upperbound.UBQualifier.LessThanLengthOf;
 import org.checkerframework.checker.index.upperbound.UBQualifier.UpperBoundUnknownQualifier;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.checker.nullness.qual.PolyNull;
 import org.checkerframework.common.value.ValueAnnotatedTypeFactory;
 import org.checkerframework.common.value.ValueCheckerUtils;
 import org.checkerframework.common.value.qual.StaticallyExecutable;
@@ -1923,7 +1924,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @return {@code value}, without the upper bounds that might not hold when the comparison
    *     completes, or null if {@code value} is null
    */
-  private @Nullable CFValue valueWhenComparisonCompletes(@Nullable CFValue value, Node operand) {
+  private @PolyNull CFValue valueWhenComparisonCompletes(@PolyNull CFValue value, Node operand) {
     if (value == null) {
       return null;
     }
@@ -2539,8 +2540,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     }
     QualifierHierarchy hierarchy = analysis.getTypeFactory().getQualifierHierarchy();
     UBQualifier qualifier = getUBQualifier(hierarchy, analysis.getValue(n));
-    if (qualifier.isUnknown()) {
-      return getUBQualifier(hierarchy, getValueFromFactory(n.getTree(), n));
+    Tree tree = n.getTree();
+    if (qualifier.isUnknown() && tree != null) {
+      return getUBQualifier(hierarchy, getValueFromFactory(tree, n));
     }
     return qualifier;
   }

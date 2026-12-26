@@ -1559,6 +1559,7 @@ public class ValueTransfer extends CFTransfer {
       // type.
       AnnotationMirror newAnno =
           qualHierarchy.greatestLowerBoundShallow(anno, je.getType(), currentAnno, je.getType());
+      assert newAnno != null : "@AssumeAssertion(nullness): both are in the Value hierarchy";
       store.insertValue(je, newAnno);
 
       // Dispatch on `internal`, not `node`:  if `node` is an assignment such as `n = a.length`,
