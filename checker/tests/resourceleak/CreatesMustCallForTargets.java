@@ -82,4 +82,33 @@ class CreatesMustCallForTargets {
     // :: error: [creates.mustcall.for.invalid.target]
     void badCreatesOnField() {}
   }
+
+  @CreatesMustCallFor("#1")
+  // :: error: [creates.mustcall.for.invalid.target]
+  static void testPrimitiveCreates(int i) {}
+
+  @CreatesMustCallFor("#1")
+  // :: error: [creates.mustcall.for.invalid.target]
+  static void testArrayCreates(FileInputStream[] streams) {}
+
+  @CreatesMustCallFor("#1")
+  // :: error: [creates.mustcall.for.invalid.target]
+  static <T extends String> void testTypeVariableWithoutObligation(T value) {}
+
+  @CreatesMustCallFor("#1")
+  // :: error: [creates.mustcall.for.invalid.target]
+  static <T extends @MustCall({}) Object> void testTypeVariableWithEmptyBound(T value) {}
+
+  @CreatesMustCallFor("#1")
+  static <T extends @MustCall("close") Object> void testTypeVariableWithObligation(T value) {}
+
+  @CreatesMustCallFor("#1")
+  static <T extends Closeable> void testTypeVariableWithCloseableBound(T value) {}
+
+  @CreatesMustCallFor("#1")
+  static <T extends Closeable & Comparable<T>> void testTypeVariableWithIntersectionBound(
+      T value) {}
+
+  @CreatesMustCallFor("#1")
+  static <R extends Closeable, T extends R> void testTypeVariableWithTypeVariableBound(T value) {}
 }
