@@ -54,16 +54,23 @@ cast.
 These methods of `CFAbstractTransfer` no longer call `visitNode()`:
 `visitConditionalAnd()`, `visitConditionalNot()`, `visitConditionalOr()`,
 `visitMarker()`, `visitReturn()`, `visitTernaryExpression()`,
-`visitTypeCast()`; for boolean operands, `visitBitwiseAnd()`,
-`visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`, and
-`visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
+`visitTypeCast()`; for the target of an unboxing call, when the input has a
+then-store and an else-store, `visitMethodAccess()`; for boolean operands,
+`visitBitwiseAnd()`, `visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`,
+and `visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
 `visitNode()` when neither operand has type `boolean`, as when each is a boxed
 `Boolean` or a type variable bounded by `Boolean`, which Java compares by
 reference); and, for a boolean literal that is the right operand of `==`, `!=`,
-`&`, `|`, or `^` (possibly within parentheses, `!` operators, and casts), when
-the input has a then-store and an else-store, `visitValueLiteral()`.  A subclass
-that overrides `visitNode()` must also override these methods to keep its
-behavior for them.
+`&`, `|`, or `^` (possibly within parentheses, `!` operators, casts, and
+explicit calls to `booleanValue()`), when the input has a then-store and an
+else-store, `visitValueLiteral()`.  A subclass that overrides `visitNode()` must
+also override these methods to keep its behavior for them.
+
+For an unboxing call such as `b.booleanValue()`, the input to
+`CFAbstractTransfer.visitMethodInvocation()` can have a then-store and an
+else-store.  In that case, `TransferInput.getRegularStore()` returns a new,
+merged store, so an override that modifies the input's store must modify both
+the then-store and the else-store.
 
 `CFAbstractTransfer.visitLambdaResultExpression()` no longer calls the transfer
 function of the lambda's result node; it uses the value that the result node
@@ -104,23 +111,19 @@ adapts to top, and `@B` only if the store's value adapts to `@B`.  If the
 adaptation method returns no qualifier for the store's value, then the result
 is the more specific of `@B` and the store's unadapted qualifier:  for example,
 `@B` if the store's value is top, and `@A` if the store's value is `@A` and
-`@A` is more specific than `@B`.  For a
-conversion other than of an enhanced for loop's element, the type factory's
-value is the declared return type of the conversion method, such as
-`Integer.valueOf()`.  For the conversion of an enhanced for loop's element, the
-type factory's value is the element before conversion; in the first stage,
-boxing then falls back to the store's value, or if
-the store has none, to the declared return type of the boxing method, and
-unboxing falls back as for other conversions, except that in a hierarchy in
-which neither value has a qualifier (as for an element whose type is a type
-variable) and the adaptation method returns none, it falls back to the
-declared return type of the unboxing method, such as `Integer.intValue()`.
-For an element whose type is a type variable, such as `T` for `T extends @Odd
-Integer`, dataflow passes the qualifier of the bound, such as `@Odd`, to the
-adaptation method, which might preserve it.  Because dataflow analysis limits
-each qualifier, after the fallback, before comparing them, the result might
-differ from the qualifier that the adaptation method returns, and from the
-result of limiting the qualifier that the comparison of the unlimited
+`@A` is more specific than `@B`.  With the
+default type factory, the type factory's value is the declared return type of
+the conversion method, such as `Integer.valueOf()`, including for the
+conversion of an enhanced for loop's element.  A type factory can refine the
+type that it computes for that call, so its value can differ.  For a converted
+value whose type is a type variable, such as `T` for `T extends @Odd Integer`,
+in a hierarchy in which the converted value has no qualifier, dataflow passes
+the qualifier of the bound, such as `@Odd`, to the adaptation method, which
+might preserve it.  In a hierarchy in which the converted value has a
+qualifier, dataflow passes that qualifier instead.  Because dataflow analysis
+limits each qualifier, after the fallback, before comparing them, the result
+might differ from the qualifier that the adaptation method returns, and from
+the result of limiting the qualifier that the comparison of the unlimited
 qualifiers would choose.
 
 When a local variable or a field is assigned,
