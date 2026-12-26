@@ -601,37 +601,126 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     //   `Iterator<T> i = expr.iterator(); while (i.hasNext()) { T x = i.next(); ... }`
     // so it calls `iterator()` on `expr`, then `hasNext()` and `next()` on the iterator.
     if (iterableType.getKind() != TypeKind.ARRAY) {
-      ExecutableElement iteratorMethod =
-          ElementUtils.resolveNoArgumentCall(
+      List<ExecutableElement> iteratorMethods =
+          ElementUtils.resolveNoArgumentCallDeclarations(
               iterableType, "iterator", checker.getProcessingEnvironment());
-      if (iteratorMethod == null) {
+      if (iteratorMethods.isEmpty()) {
         checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", "iterator");
         return super.visitEnhancedForLoop(node, aVoid);
       }
+      // The method that javac's resolution chooses, which determines the type of the iterator.
+      ExecutableElement iteratorMethod = iteratorMethods.get(0);
       // A `new` expression has no `JavaExpression` representation, but the object it creates is
       // one that no caller can refer to, which is what a null receiver denotes.
       checkImplicitCall(
           node,
-          iteratorMethod,
+          iteratorMethods,
           isNewObjectTree(iterableExpr) ? null : expressionFromTree(iterableExpr));
       // The receiver of `hasNext()` and `next()` is the iterator.  Only the compiler-generated
       // variable `i` refers to the iterator, and `iterator()` is assumed to return a new object, so
       // no caller can observe a modification of the iterator itself, such as advancing it.  A null
       // receiver denotes such an object.  Anything else that `hasNext()` or `next()` modifies is
       // still checked.
-      TypeMirror iteratorType = iteratorMethod.getReturnType();
+      // javac's translation (JLS 14.14.2), like the CFG, calls `Iterator.hasNext()` and
+      // `Iterator.next()`.  This check instead uses the methods of the type that `iterator()`
+      // returns, which dispatch reaches at run time, because their specifications can reveal more
+      // side effects.  For example, `@SideEffectsOnly("this.backing")` on an override of `next()`
+      // reveals a modification of `this.backing`, which might be an object that existed before the
+      // loop.  `Iterator.next()`'s `@SideEffectsOnly("this")` hides that modification, because no
+      // caller can observe a modification of the new iterator.
+      // For a raw receiver, the member's return type is erased (JLS 4.8), which would lose the
+      // bounds of a class type parameter such as `I` in `class C<I extends Iterator<String> &
+      // Special>`, whose `iterator()` returns `I`.  The object that `iterator()` returns is still
+      // an `I`, so use the declared return type, whose bounds reveal the methods that dispatch
+      // reaches.
+      TypeMirror iteratorType =
+          TypesUtils.isRawCall(iterableType, iteratorMethod, checker.getProcessingEnvironment())
+              ? iteratorMethod.getReturnType()
+              : TypesUtils.substituteMethodReturnType(
+                  iteratorMethod, iterableType, checker.getProcessingEnvironment());
       for (String iteratorMethodName : new String[] {"hasNext", "next"}) {
-        ExecutableElement iteratorElem =
-            ElementUtils.resolveNoArgumentCall(
+        // If the iterator's type inherits several abstract declarations of the method, such as
+        // `Iterator<Object>.next()` and an unrelated interface's `String next()`, then the method
+        // that runs overrides each of them, so the check uses the contract of each of them.
+        List<ExecutableElement> iteratorElems =
+            ElementUtils.resolveNoArgumentCallDeclarations(
                 iteratorType, iteratorMethodName, checker.getProcessingEnvironment());
-        if (iteratorElem == null) {
+        if (!anyHasSideEffectContract(iteratorElems)) {
+          // The methods that resolution found might have no side-effect contract even though a
+          // method that they override does.  For example, the iterator's type might override
+          // `next()` without a side-effect annotation.  The method that runs overrides the method
+          // of the declared return type of `iterator()`, and `Iterator`'s method, so it obeys
+          // their contracts.  Prefer the declared return type's method, whose contract may be more
+          // specific than `Iterator`'s, which is the contract of the call that javac's translation
+          // makes.
+          List<ExecutableElement> declaredElems =
+              ElementUtils.resolveNoArgumentCallDeclarations(
+                  iteratorMethod.getReturnType(),
+                  iteratorMethodName,
+                  checker.getProcessingEnvironment());
+          if (anyHasSideEffectContract(declaredElems)) {
+            iteratorElems = declaredElems;
+          } else {
+            ExecutableElement interfaceElem = iteratorInterfaceMethod(iteratorMethodName);
+            iteratorElems =
+                interfaceElem == null
+                    ? Collections.emptyList()
+                    : Collections.singletonList(interfaceElem);
+          }
+        }
+        if (iteratorElems.isEmpty()) {
           checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", iteratorMethodName);
         } else {
-          checkImplicitCall(node, iteratorElem, null);
+          checkImplicitCall(node, iteratorElems, null);
         }
       }
     }
     return super.visitEnhancedForLoop(node, aVoid);
+  }
+
+  /**
+   * Returns true if the given method has a side-effect contract: it is assumed or annotated to
+   * modify nothing, or a {@link SideEffectsOnly} annotation applies to it.
+   *
+   * @param elt a method
+   * @return true if the given method has a side-effect contract
+   */
+  protected boolean hasSideEffectContract(ExecutableElement elt) {
+    return modifiesNothing(elt)
+        || checker.getTypeFactory().getSideEffectsOnlyExpressionMap(elt) != null;
+  }
+
+  /**
+   * Returns true if any of the given methods has a side-effect contract, as determined by {@link
+   * #hasSideEffectContract}.
+   *
+   * @param elts methods
+   * @return true if any of the given methods has a side-effect contract
+   */
+  protected boolean anyHasSideEffectContract(List<ExecutableElement> elts) {
+    for (ExecutableElement elt : elts) {
+      if (hasSideEffectContract(elt)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the no-argument method of {@code java.util.Iterator} with the given name, or null if
+   * there is no such method.
+   *
+   * @param methodName the name of a method of {@code java.util.Iterator}
+   * @return the method of {@code java.util.Iterator} with the given name, or null
+   */
+  protected @Nullable ExecutableElement iteratorInterfaceMethod(String methodName) {
+    TypeElement iteratorElt =
+        checker.getProcessingEnvironment().getElementUtils().getTypeElement("java.util.Iterator");
+    if (iteratorElt == null) {
+      return null;
+    }
+    return ElementUtils.resolveNoArgumentCall(
+        iteratorElt.asType(), methodName, checker.getProcessingEnvironment());
   }
 
   @Override
@@ -641,23 +730,163 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return super.visitTry(node, aVoid);
     }
     for (Tree resource : node.getResources()) {
-      // Each resource's `close()` method is called when the block exits.
+      // Each resource's `close()` method is called when the block exits, unless the resource is
+      // null (JLS 14.20.3.1).  Its initializer is checked by `super.visitTry`.
+      if (TreeUtils.isDefinitelyNullResource(resource)) {
+        continue;
+      }
       JavaExpression resourceExpr;
       if (resource instanceof VariableTree variableTree) {
         resourceExpr = JavaExpression.fromVariableTree(variableTree);
       } else {
         resourceExpr = expressionFromTree((ExpressionTree) resource);
       }
-      ExecutableElement closeMethod =
-          ElementUtils.resolveNoArgumentCall(
+      List<ExecutableElement> closeMethods =
+          ElementUtils.resolveNoArgumentCallDeclarations(
               TreeUtils.typeOf(resource), "close", checker.getProcessingEnvironment());
-      if (closeMethod == null) {
+      if (closeMethods.isEmpty()) {
         checker.reportErrorOnce(resource, "purity.unknown.sideeffectsonly", "close");
       } else {
-        checkImplicitCall(resource, closeMethod, resourceExpr);
+        checkImplicitCall(resource, closeMethods, resourceExpr);
       }
     }
     return super.visitTry(node, aVoid);
+  }
+
+  /**
+   * Checks a call that the compiler introduces when it desugars the source code, where the invoked
+   * method might be any of several declarations, and records any side effect of it that is beyond
+   * what the {@link SideEffectsOnly} annotation of the method being checked permits.
+   *
+   * <p>The method that runs overrides each of the declarations, so it obeys the contract of each of
+   * them. If any of them modifies nothing, then neither does the call. If the {@link
+   * SideEffectsOnly} annotation of the method being checked covers everything that the contract of
+   * any of them permits (see {@link #isCoveredImplicitCall}), then the call's side effects are
+   * permitted. Otherwise, each declaration that has a side-effect contract is checked, so that no
+   * contract hides an effect that another contract reveals. If none of them has a contract, then
+   * the call might modify arbitrary state. In every case, an expression in any declaration's
+   * contract that cannot be parsed is reported.
+   *
+   * @param node the tree to report an error at
+   * @param declarations the declarations that the implicit call might invoke, as returned by {@link
+   *     ElementUtils#resolveNoArgumentCallDeclarations}; non-empty
+   * @param receiver the receiver of the call, or null if the receiver is an object that no caller
+   *     can refer to: one that the desugaring created, or one that a {@code new} expression in the
+   *     code being checked created
+   */
+  protected void checkImplicitCall(
+      Tree node, List<ExecutableElement> declarations, @Nullable JavaExpression receiver) {
+    // Report a malformed contract even if another declaration's contract permits the call's side
+    // effects.  The malformed contract might come from a declaration that is not being compiled,
+    // whose annotation is checked nowhere else.
+    reportUnparseableSideEffectsOnly(node, declarations);
+    for (ExecutableElement declaration : declarations) {
+      if (modifiesNothing(declaration) || isCoveredImplicitCall(declaration, receiver)) {
+        return;
+      }
+    }
+    boolean checkedAny = false;
+    for (ExecutableElement declaration : declarations) {
+      if (hasSideEffectContract(declaration)) {
+        checkImplicitCall(node, declaration, receiver);
+        checkedAny = true;
+      }
+    }
+    if (!checkedAny) {
+      // This reports that the call might modify arbitrary state.
+      checkImplicitCall(node, declarations.get(0), receiver);
+    }
+  }
+
+  /**
+   * Reports {@code purity.unparseable.sideeffectsonly} at {@code node} for each expression in the
+   * {@link SideEffectsOnly} contract of any of the given declarations that cannot be parsed. This
+   * reports the same error that {@link #checkImplicitCall(Tree, ExecutableElement, JavaExpression)}
+   * reports for such an expression, and {@code reportErrorOnce} reports it only once.
+   *
+   * @param node the tree to report an error at
+   * @param declarations the declarations that an implicit call might invoke
+   */
+  protected void reportUnparseableSideEffectsOnly(Tree node, List<ExecutableElement> declarations) {
+    for (ExecutableElement declaration : declarations) {
+      if (modifiesNothing(declaration)) {
+        // checkImplicitCall(Tree, ExecutableElement, JavaExpression) does not parse the contract.
+        continue;
+      }
+      Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
+          checker.getTypeFactory().getSideEffectsOnlyExpressionMap(declaration);
+      if (seOnlyExpressionStrings == null) {
+        continue;
+      }
+      for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
+        ExecutableElement declaringMethod = entry.getKey();
+        for (String exprString : entry.getValue()) {
+          try {
+            StringToJavaExpression.atMethodDecl(exprString, declaringMethod, checker);
+          } catch (JavaExpressionParseException ex) {
+            checker.reportErrorOnce(
+                node,
+                "purity.unparseable.sideeffectsonly",
+                exprString,
+                ElementUtils.getSimpleDescription(declaration));
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Returns true if the {@link SideEffectsOnly} annotation of the method being checked covers every
+   * expression that the contract of the given declaration permits an implicit call on the given
+   * receiver to modify. Then the call's side effects are permitted, because the method that runs
+   * obeys that contract. Reports no error.
+   *
+   * <p>An expression counts as covered only if it is listed in the annotation of the method being
+   * checked or reached through one of the listed expressions, or if it cannot be modified at all.
+   * An expression that is dismissed because it denotes an object that no caller can refer to, such
+   * as the receiver {@code this} of a call whose receiver is null or a freshly allocated object,
+   * does not count: another declaration's contract might reveal that the call modifies an object
+   * reached through that object, which might have existed before the call.
+   *
+   * @param declaration a declaration that the implicit call might invoke
+   * @param receiver the receiver of the call, or null if the receiver is an object that no caller
+   *     can refer to
+   * @return true if the annotation of the method being checked covers everything that {@code
+   *     declaration}'s contract permits the call to modify
+   */
+  protected boolean isCoveredImplicitCall(
+      ExecutableElement declaration, @Nullable JavaExpression receiver) {
+    Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
+        checker.getTypeFactory().getSideEffectsOnlyExpressionMap(declaration);
+    if (seOnlyExpressionStrings == null) {
+      return false;
+    }
+    for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
+      ExecutableElement declaringMethod = entry.getKey();
+      for (String exprString : entry.getValue()) {
+        JavaExpression atDeclaration;
+        try {
+          atDeclaration = StringToJavaExpression.atMethodDecl(exprString, declaringMethod, checker);
+        } catch (JavaExpressionParseException ex) {
+          return false;
+        }
+        // As in `normalizeCalleeSideEffectsOnlyExpression`, but without reporting an error.
+        atDeclaration = JavaExpression.superToThisExceptCallReceivers(atDeclaration);
+        if (atDeclaration.containsOfClass(SuperReference.class)) {
+          return false;
+        }
+        if (receiver == null && atDeclaration.containsOfClass(ThisReference.class)) {
+          // The expression is, or is reached through, an object that no caller can refer to.
+          return false;
+        }
+        JavaExpression atCallSite =
+            receiver == null ? atDeclaration : withReceiver(atDeclaration, receiver);
+        if (isModifiableImplicitCallEffect(atCallSite) && !isCoveredByAnnotation(atCallSite)) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   /**
@@ -735,11 +964,32 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         } else {
           atCallSite = withReceiver(atDeclaration, receiver);
         }
-        if (isDisallowedSideEffectedExpression(atCallSite)) {
+        if (isModifiableImplicitCallEffect(atCallSite)
+            && !isFreshlyAllocated(atCallSite)
+            && !isCoveredByAnnotation(atCallSite)) {
           disallowedSideEffects.add(IPair.of(node, atCallSite));
         }
       }
     }
+  }
+
+  /**
+   * Returns true if the value of the given expression, which the contract of an implicitly invoked
+   * method permits the call to modify, might be modifiable by other code.
+   *
+   * <p>This differs from {@link JavaExpression#isModifiableByOtherCode()} for a method call. That
+   * returns false if the call's receiver and arguments are unmodifiable, even though the method
+   * might return a mutable object, as a static getter that returns a global list does. So, a method
+   * call's value is considered unmodifiable only if its type is immutable.
+   *
+   * @param expr an expression that an implicit call's contract permits the call to modify, written
+   *     at the call site
+   * @return true if the value of {@code expr} might be modifiable by other code
+   */
+  protected boolean isModifiableImplicitCallEffect(JavaExpression expr) {
+    return expr instanceof MethodCall
+        ? !TypesUtils.isImmutableTypeInJdk(expr.getType())
+        : expr.isModifiableByOtherCode();
   }
 
   /**
