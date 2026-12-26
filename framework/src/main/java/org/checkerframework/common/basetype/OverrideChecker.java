@@ -27,6 +27,8 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseTypeVisitor.FoundRequired;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.JavaExpressionScanner;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.util.PurityKind;
 import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.source.DiagMessage;
@@ -392,7 +394,10 @@ public class OverrideChecker {
       // `@SideEffectsOnly` annotation permits.
       return;
     }
-    List<JavaExpression> parsedPermitted = parseSideEffectsOnly(overriddenExpressionStrings);
+    // `this` is an instance of the overriding method's class.
+    TypeMirror thisType = overriderType.getUnderlyingType();
+    List<JavaExpression> parsedPermitted =
+        parseSideEffectsOnly(overriddenExpressionStrings, thisType);
     if (parsedPermitted == null) {
       // An expression of the overridden method's annotation cannot be parsed, so what that
       // method permits is unknown.  The parse error is reported at its declaration and at every
@@ -401,9 +406,7 @@ public class OverrideChecker {
     }
     // This method canonicalizes both methods' expressions as at a call site, so that, for example,
     // `this.box()` in the overridden method's annotation equals `this.box()` in the overriding
-    // method's annotation, even if the overriding method's class overrides `box()`.  `this` is an
-    // instance of the overriding method's class.
-    TypeMirror thisType = overriderType.getUnderlyingType();
+    // method's annotation, even if the overriding method's class overrides `box()`.
     Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives = new HashMap<>();
     List<JavaExpression> permitted =
         CollectionsP.mapList(
@@ -433,6 +436,7 @@ public class OverrideChecker {
           // The parse error is reported at the declaration that writes the expression.
           continue;
         }
+        expr = thisAsInstanceOf(expr, declaringMethod, thisType);
         expr =
             DisallowedSideEffects.canonicalize(
                 expr, thisType, visitor.atypeFactory, representatives);
@@ -445,20 +449,36 @@ public class OverrideChecker {
   }
 
   /**
-   * Returns true if side-effecting the given expression is permitted by the given
-   * {@code @SideEffectsOnly} expressions: it is one of them, or is reached through one of them.
+   * Returns true if side-effecting {@code expr} is permitted by the {@code @SideEffectsOnly}
+   * expressions {@code permitted}: {@code expr} is {@linkplain
+   * JavaExpression#isDefinitelyReachedThrough definitely reached through} them.
    *
    * @param expr an expression that a method might side-effect
    * @param permitted the expressions that the method is permitted to side-effect
    * @return true if side-effecting {@code expr} is permitted
    */
   private boolean isPermittedSideEffect(JavaExpression expr, List<JavaExpression> permitted) {
-    for (JavaExpression permittedExpression : permitted) {
-      if (expr.containsAsReceiver(visitor.atypeFactory, permittedExpression)) {
-        return true;
-      }
+    return expr.isDefinitelyReachedThrough(visitor.atypeFactory, permitted);
+  }
+
+  /**
+   * Returns {@code expr}, with each {@link org.checkerframework.dataflow.expression.ThisReference}
+   * that denotes {@code this} given type {@code thisType}. See {@link
+   * DisallowedSideEffects#thisAsInstanceOf}.
+   *
+   * @param expr an expression written in the annotation of {@code declaringMethod}
+   * @param declaringMethod the method whose {@code @SideEffectsOnly} annotation contains {@code
+   *     expr}
+   * @param thisType the type of the object that {@code this} denotes
+   * @return {@code expr}, with each reference to {@code this} given type {@code thisType}
+   */
+  private static JavaExpression thisAsInstanceOf(
+      JavaExpression expr, ExecutableElement declaringMethod, TypeMirror thisType) {
+    TypeElement declaringClass = ElementUtils.enclosingTypeElement(declaringMethod);
+    if (declaringClass == null) {
+      return expr;
     }
-    return false;
+    return DisallowedSideEffects.thisAsInstanceOf(expr, declaringClass, thisType);
   }
 
   /**
@@ -469,19 +489,26 @@ public class OverrideChecker {
    * another, because {@link JavaExpression#syntacticEquals} compares a formal parameter by its
    * index and a field by its element, neither of which depends on the scope.
    *
+   * <p>Each {@link org.checkerframework.dataflow.expression.ThisReference} in the result that
+   * denotes {@code this} has type {@code thisType}; see {@link #thisAsInstanceOf}.
+   *
    * @param expressionStrings {@code @SideEffectsOnly} expressions, indexed by the method whose
    *     declaration contains them
+   * @param thisType the type of the object that {@code this} denotes
    * @return the parsed expressions, or null if any of them cannot be parsed
    */
   private @Nullable List<JavaExpression> parseSideEffectsOnly(
-      Map<ExecutableElement, List<String>> expressionStrings) {
+      Map<ExecutableElement, List<String>> expressionStrings, TypeMirror thisType) {
     List<JavaExpression> result = new ArrayList<>(expressionStrings.size());
     for (Map.Entry<ExecutableElement, List<String>> entry : expressionStrings.entrySet()) {
       ExecutableElement declaringMethod = entry.getKey();
       for (String exprString : entry.getValue()) {
         try {
           result.add(
-              StringToJavaExpression.atMethodDecl(exprString, declaringMethod, visitor.checker));
+              thisAsInstanceOf(
+                  StringToJavaExpression.atMethodDecl(exprString, declaringMethod, visitor.checker),
+                  declaringMethod,
+                  thisType));
         } catch (JavaExpressionParseException ex) {
           return null;
         }
@@ -1079,6 +1106,21 @@ public class OverrideChecker {
       Set<LocalizedContract> set,
       @CompilerMessageKey String messageKey) {
 
+    // In a final class, `super.m()` and `this.m()` are the same call if the class does not
+    // override `m`.  The contracts are compared by `JavaExpression.equals`, which does not know
+    // that the class is final.  But a `ThisReference` does not record whether it is the method's
+    // own receiver or an enclosing instance such as `Outer.this`, so the rewriting would make
+    // `super.m()` equal to `Outer.this.m()`.  So, if a contract names an enclosing instance, do not
+    // rewrite.
+    TypeElement overriderClass = ElementUtils.enclosingTypeElement(overrider.getElement());
+    if (overriderClass != null
+        && ElementUtils.isFinal(overriderClass)
+        && !namesEnclosingInstance(mustSubset, overriderClass)
+        && !namesEnclosingInstance(set, overriderClass)) {
+      mustSubset = superCallsToThisInFinalClass(mustSubset, overriderClass);
+      set = superCallsToThisInFinalClass(set, overriderClass);
+    }
+
     for (LocalizedContract weak : mustSubset) {
       JavaExpression jexpr = weak.expression();
       TypeMirror jexprTM = jexpr.getType();
@@ -1138,6 +1180,64 @@ public class OverrideChecker {
             overriderAnno);
       }
     }
+  }
+
+  /**
+   * Returns the given contracts, with each expression rewritten by {@link
+   * DisallowedSideEffects#superCallsToThisInFinalClass}.
+   *
+   * @param contracts localized contracts
+   * @param thisClass the class of {@code this}
+   * @return the contracts, with each call {@code super.m()} that invokes the same method as {@code
+   *     this.m()} rewritten to {@code this.m()}
+   */
+  private Set<LocalizedContract> superCallsToThisInFinalClass(
+      Set<LocalizedContract> contracts, TypeElement thisClass) {
+    if (contracts.isEmpty()) {
+      return contracts;
+    }
+    Set<LocalizedContract> result = ArraySet.newArraySetOrHashSet(contracts.size());
+    for (LocalizedContract contract : contracts) {
+      result.add(
+          new LocalizedContract(
+              DisallowedSideEffects.superCallsToThisInFinalClass(
+                  contract.expression(), thisClass, visitor.atypeFactory),
+              contract.annotation()));
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if the expression of one of the given contracts contains a {@link ThisReference}
+   * that might denote an enclosing instance, such as {@code Outer.this}, rather than the receiver
+   * of the method whose body the contracts are localized to.
+   *
+   * @param contracts localized contracts
+   * @param thisClass the class of {@code this} in the method whose body the contracts are localized
+   *     to
+   * @return true if one of the contracts might name an enclosing instance
+   */
+  private static boolean namesEnclosingInstance(
+      Set<LocalizedContract> contracts, TypeElement thisClass) {
+    TypeMirror thisType = thisClass.asType();
+    boolean[] found = {false};
+    JavaExpressionScanner<Void> scanner =
+        new JavaExpressionScanner<Void>() {
+          @Override
+          protected Void visitThisReference(ThisReference thisExpr, Void unused) {
+            if (DisallowedSideEffects.isPossiblyEnclosingInstance(thisExpr.getType(), thisType)) {
+              found[0] = true;
+            }
+            return null;
+          }
+        };
+    for (LocalizedContract contract : contracts) {
+      scanner.scan(contract.expression(), null);
+      if (found[0]) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
