@@ -40,6 +40,8 @@ public class TreelessConversionTransfer extends CFTransfer {
               n.isBoxing()
                   ? MethodInvocationNode.BoxingConversion.BOXING
                   : MethodInvocationNode.BoxingConversion.UNBOXING);
+      // Dataflow adapts the qualifiers of an unboxing call only if it is not in the source code.
+      treeless.setInSource(n.getInSource());
       TransferInput<CFValue, CFStore> emptyInput =
           new TransferInput<>(treeless, analysis, analysis.createEmptyStore(sequentialSemantics));
       CFValue treelessValue = super.visitMethodInvocation(treeless, emptyInput).getResultValue();
