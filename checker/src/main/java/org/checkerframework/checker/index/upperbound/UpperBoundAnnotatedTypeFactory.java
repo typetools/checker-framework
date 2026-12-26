@@ -497,7 +497,21 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
 
   @Override
   public TreeAnnotator createTreeAnnotator() {
-    return new ListTreeAnnotator(new UpperBoundTreeAnnotator(this), super.createTreeAnnotator());
+    return new ListTreeAnnotator(
+        new UpperBoundTreeAnnotator(this),
+        new CharCastTreeAnnotator(this, UNKNOWN) {
+          @Override
+          protected boolean isNonNegative(ExpressionTree tree) {
+            LowerBoundAnnotatedTypeFactory lowerBoundATF = getLowerBoundAnnotatedTypeFactory();
+            AnnotationMirror lowerBound =
+                lowerBoundATF.getAnnotationInHierarchyNonNull(
+                    lowerBoundATF.getAnnotatedType(tree), lowerBoundATF.UNKNOWN);
+            return lowerBoundATF
+                .getQualifierHierarchy()
+                .isSubtypeQualifiersOnly(lowerBound, lowerBoundATF.NN);
+          }
+        },
+        super.createTreeAnnotator());
   }
 
   protected class UpperBoundTreeAnnotator extends TreeAnnotator {

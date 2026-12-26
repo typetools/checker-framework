@@ -1,14 +1,20 @@
 package org.checkerframework.checker.index;
 
+import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.TypeCastTree;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.index.qual.HasSubsequence;
 import org.checkerframework.common.basetype.BaseAnnotatedTypeFactory;
 import org.checkerframework.common.basetype.BaseTypeChecker;
+import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.treeannotator.TreeAnnotator;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypeKindUtils;
 
 /**
  * A class for functionality common to multiple type-checkers that are used by the Index Checker.
@@ -89,5 +95,49 @@ public abstract class BaseAnnotatedTypeFactoryForIndexChecker extends BaseAnnota
       throw new BugInCF("no annotation in hierarchy of %s: %s", top, type);
     }
     return anno;
+  }
+
+  /**
+   * A tree annotator for a type system whose qualifiers express upper bounds. It gives the top
+   * qualifier to a cast to {@code char} whose operand might be negative, because such a cast can
+   * increase the value. For example, -1 is less than the length of every array, but {@code (char)
+   * -1} is 65535.
+   */
+  protected abstract static class CharCastTreeAnnotator extends TreeAnnotator {
+
+    /** The top qualifier of the type system. */
+    private final AnnotationMirror top;
+
+    /**
+     * Creates a CharCastTreeAnnotator.
+     *
+     * @param atypeFactory a type factory
+     * @param top the top qualifier of the type system of {@code atypeFactory}
+     */
+    protected CharCastTreeAnnotator(AnnotatedTypeFactory atypeFactory, AnnotationMirror top) {
+      super(atypeFactory);
+      this.top = top;
+    }
+
+    /**
+     * Returns true if the value of {@code tree} is known to be non-negative.
+     *
+     * @param tree an expression of numeric type
+     * @return true if the value of {@code tree} is known to be non-negative
+     */
+    protected abstract boolean isNonNegative(ExpressionTree tree);
+
+    @Override
+    public Void visitTypeCast(TypeCastTree tree, AnnotatedTypeMirror type) {
+      ExpressionTree operand = tree.getExpression();
+      TypeKind operandKind = TypeKindUtils.primitiveOrBoxedToTypeKind(TreeUtils.typeOf(operand));
+      if (type.getKind() == TypeKind.CHAR
+          && operandKind != null
+          && operandKind != TypeKind.CHAR
+          && !isNonNegative(operand)) {
+        type.addMissingAnnotation(top);
+      }
+      return super.visitTypeCast(tree, type);
+    }
   }
 }
