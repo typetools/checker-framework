@@ -6,6 +6,7 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
+import org.checkerframework.dataflow.cfg.node.ObjectCreationNode;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizer;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.ClassName;
@@ -192,6 +193,14 @@ public class LockStore extends CFAbstractStore<CFValue, LockStore> {
     // LockAnnotatedTypeFactory, but it affects only the LockPossiblyHeld type hierarchy (not
     // the @GuardedBy hierarchy), so it cannot use that logic.
     if (!atypeFactory.isSideEffectFree(method)) {
+      changeLockAnnosToTopAfterSideEffect();
+    }
+  }
+
+  @Override
+  public void updateForObjectCreation(ObjectCreationNode n) {
+    super.updateForObjectCreation(n);
+    if (!atypeFactory.isSideEffectFree(n.getTree())) {
       changeLockAnnosToTopAfterSideEffect();
     }
   }

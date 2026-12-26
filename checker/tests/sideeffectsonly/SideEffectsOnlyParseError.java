@@ -36,4 +36,20 @@ public class SideEffectsOnlyParseError {
   @SideEffectsOnly("alsonosuchfield")
   @SuppressWarnings("flowexpr.parse.error")
   void suppressedAtDeclaration() {}
+
+  static class UnparseableConstructor {
+    @SideEffectsOnly("nosuchfield")
+    // :: error: (flowexpr.parse.error.sideeffectsonly)
+    UnparseableConstructor() {}
+  }
+
+  void callConstructor() {
+    // :: error: (flowexpr.parse.error.sideeffectsonly)
+    new UnparseableConstructor();
+  }
+
+  @SuppressWarnings("flowexpr.parse.error")
+  void suppressedConstructorCall() {
+    new UnparseableConstructor();
+  }
 }

@@ -2086,12 +2086,13 @@ public abstract class CFAbstractTransfer<
       wpi.updateFromObjectCreation(
           "<unknown from visitObjectCreation>", n, constructorElt, p.getRegularStore());
     }
+    // If `p` has a then-store and an else-store, `p.getRegularStore()` returns a new store.
+    // Therefore, the result must use `store` rather than the stores of `p`.
     S store = p.getRegularStore();
+    store.updateForObjectCreation(n);
     // add new information based on postcondition
     processPostconditions(n, store, constructorElt, newClassTree);
-    // TODO: This does not call `store.updateForMethodCall`, so a constructor's
-    // `@SideEffectsOnly` annotation has no effect yet on type refinement at a `new` expression.
-    return super.visitObjectCreation(n, p);
+    return new RegularTransferResult<>(finishValue(getValueFromFactory(n), store), store);
   }
 
   @Override

@@ -38,8 +38,8 @@ public class InheritedTypeShadows {
             @org.checkerframework.framework.qual.EnsuresQualifier(expression = { "this.field" }, qualifier = org.checkerframework.checker.testchecker.ainfer.qual.AinferSibling1.class)
             @org.checkerframework.dataflow.qual.Impure
             void assignField() {
-                field = getSibling1();
                 irrelevantField = new Irrelevant();
+                field = getSibling1();
             }
 
             @org.checkerframework.dataflow.qual.Impure
@@ -68,8 +68,8 @@ public class InheritedTypeShadows {
         @org.checkerframework.framework.qual.EnsuresQualifier(expression = { "this.field" }, qualifier = org.checkerframework.checker.testchecker.ainfer.qual.AinferSibling1.class)
         @org.checkerframework.dataflow.qual.Impure
         void assignField() {
-            field = getSibling1();
             irrelevantField = new Irrelevant();
+            field = getSibling1();
         }
 
         @org.checkerframework.dataflow.qual.Impure

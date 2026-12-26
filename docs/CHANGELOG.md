@@ -29,6 +29,12 @@ manual section "Reassigning a variable that a type names".
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
+A constructor call discards type refinements that the constructor might
+invalidate, just as a method call does.  For example, after `new C(x)`, the
+Nullness Checker no longer assumes that a `@Nullable` field `x.f` is still
+non-null.  To retain the refinements, annotate the constructor as
+`@SideEffectFree`.
+
 ### Changes for type system implementers
 
 A default that a type system registers for an element through
@@ -188,6 +194,11 @@ Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 `TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
 variable or intersection type whose upper bound unboxes to a numeric primitive,
 such as `T extends Integer`.
+
+New method `CFAbstractStore.updateForObjectCreation()` is like
+`updateForMethodCall()`, but for a constructor call.  A subclass that overrides
+`updateForMethodCall()` should probably also override
+`updateForObjectCreation()`.
 
 New overridable methods `BaseTypeVisitor.checkInstanceofSafety()` and
 `BaseTypeVisitor.checkCaseLabelPattern()` check the reference type of an

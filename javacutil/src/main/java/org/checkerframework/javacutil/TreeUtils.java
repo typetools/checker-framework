@@ -86,6 +86,7 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.TypeElement;
@@ -1716,6 +1717,31 @@ public final class TreeUtils {
         && getFieldName(tree).equals("length")) {
       ExpressionTree expressionTree = memberSelectTree.getExpression();
       if (typeOf(expressionTree).getKind() == TypeKind.ARRAY) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if {@code classBody} contains an instance initializer block or an instance field
+   * that has an initializer.
+   *
+   * @param classBody the body of an anonymous class, or null
+   * @return true if {@code classBody} is non-null and contains an instance initializer
+   */
+  public static boolean hasInstanceInitializer(@Nullable ClassTree classBody) {
+    if (classBody == null) {
+      return false;
+    }
+    for (Tree member : classBody.getMembers()) {
+      if (member instanceof BlockTree block) {
+        if (!block.isStatic()) {
+          return true;
+        }
+      } else if (member instanceof VariableTree variable
+          && variable.getInitializer() != null
+          && !variable.getModifiers().getFlags().contains(Modifier.STATIC)) {
         return true;
       }
     }
