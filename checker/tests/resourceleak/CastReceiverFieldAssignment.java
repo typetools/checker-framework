@@ -33,6 +33,15 @@ class CastReceiverFieldAssignment {
       ((Sub) this).f2 = g;
     }
 
+    // A cast to a type variable shows that the object is an instance of the variable's bound.
+    @SuppressWarnings("unchecked")
+    @MustCallAlias
+    // :: error: (mustcallalias.out.of.scope)
+    <T extends Sub, U extends T> Base(@MustCallAlias Foo g, U unused) {
+      // :: error: (required.method.not.called)
+      ((U) this).f1 = g;
+    }
+
     @EnsuresCalledMethods(value = "this.f1", methods = "a")
     void finish1() {
       this.f1.a();
