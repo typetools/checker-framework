@@ -88,6 +88,7 @@ import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.ReferenceType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.interning.qual.FindDistinct;
@@ -1884,10 +1885,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // Iterable (such as an exceptional successor of hasNext() or next()), the checker cannot
       // determine the iterator variable's must-call type.  If iterator() terminates execution,
       // then hasNext() and next() are unreachable, so no such merge occurs.
-      if (annotationProvider.getDeclAnnotation(
-              iteratorCallNode.getTarget().getMethod(), TerminatesExecution.class)
-          != null) {
-        extendWithMethodInvocationNode(iteratorCallNode);
+      if (implicitCallTerminatesExecution(iteratorCallNode, expression)) {
+        extendWithImplicitMethodInvocationNode(iteratorCallNode, expression);
       } else {
         extendWithNode(iteratorCallNode);
       }
@@ -1919,7 +1918,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           new MethodInvocationNode(
               hasNextCall, hasNextAccessNode, Collections.emptyList(), getCurrentPath());
       hasNextCallNode.setInSource(false);
-      extendWithMethodInvocationNode(hasNextCallNode);
+      extendWithImplicitMethodInvocationNode(hasNextCallNode, iteratorUse1);
       extendWithExtendedNode(new ConditionalJump(loopEntry, loopExit));
 
       // Loop body, starting with declaration of the loop iteration variable
@@ -1952,7 +1951,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       nextCallNode.setIterableExpression(expression);
       nextCallNode.setEnhancedForLoop(tree);
       nextCallNode.setInSource(false);
-      extendWithMethodInvocationNode(nextCallNode);
+      extendWithImplicitMethodInvocationNode(nextCallNode, iteratorUse2);
 
       AssignmentNode assignNode =
           translateAssignment(variable, new LocalVariableNode(variable), nextCallNode);
@@ -2839,13 +2838,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     extendWithExtendedNode(new UnconditionalJump(finallyLabel));
 
-    // Generate the finally block that closes the resource
+    // Generate the finally block that closes the resource.
+    List<? extends TypeMirror> throwsClauseOfClose = throwsClauseOfClose(resourceDeclarationTree);
     handleFinally(
         resourceDeclarationTree,
         doneLabel,
         finallyLabel,
         exceptionalFinallyFrame,
-        () -> addCloseCallForResource(resourceDeclarationTree, p),
+        () -> addCloseCallForResource(resourceDeclarationTree, throwsClauseOfClose, p),
         oldReturnTargetLC,
         oldBreakTargetLC,
         oldYieldTargetLC,
@@ -2860,11 +2860,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * Adds a synthetic {@code close} call to the CFG to close some resource variable declared or used
    * in a try-with-resources.
    *
-   * @param resourceDeclarationTree the resource declaration, or the variable or field that is the
+   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
+   * @param throwsClauseOfClose the types in the {@code throws} clause of {@code close}, as a member
+   *     of the type of the resource (see {@link #throwsClauseOfClose})
    * @param p the value to pass to calls to {@code scan}
    */
-  private void addCloseCallForResource(Tree resourceDeclarationTree, Void p) {
+  private void addCloseCallForResource(
+      Tree resourceDeclarationTree, List<? extends TypeMirror> throwsClauseOfClose, Void p) {
     // The receiver of close() is a use of the resource variable or field.
     Tree receiverTree;
     Node receiverNode;
@@ -2925,11 +2928,56 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     MethodInvocationNode closeCallNode =
         new MethodInvocationNode(closeCall, closeAccessNode, Collections.emptyList(), resourcePath);
     closeCallNode.setInSource(false);
-    extendWithMethodInvocationNode(closeCallNode);
+    // The close() call terminates execution if any close() declaration that it might invoke is
+    // annotated @TerminatesExecution.  For a resource whose type is an intersection type, javac
+    // requires handling every exception that the close() of any of its AutoCloseable components
+    // throws, not just those that every close() declaration permits; `throwsClauseOfClose` contains
+    // all of them.
+    extendWithImplicitMethodInvocationNode(
+        closeCallNode, (ExpressionTree) receiverTree, throwsClauseOfClose);
 
     if (resourceMayBeNull) {
       addLabelForNextNode(afterCloseLabel);
     }
+  }
+
+  /**
+   * Returns the types in the {@code throws} clause of the {@code close} method of the resource that
+   * {@code resourceDeclarationTree} declares or names, as {@link
+   * ElementUtils#resolveTryWithResourcesCloseThrownTypes} computes them. The result can differ from
+   * the {@code throws} clause of the declaration of {@code close}. For example, if the resource has
+   * type {@code R<IOException>} and {@code R<E extends Exception>} declares {@code void close()
+   * throws E}, the result is {@code [IOException]}, not {@code [E]}. If the type of the resource
+   * inherits {@code void close() throws IOException} and {@code void close() throws SQLException}
+   * from two interfaces, the result is empty.
+   *
+   * <p>If the type of the resource is an intersection type, as for {@code var r = (I & J) o}, then
+   * javac's Flow.visitTry resolves {@code close} separately as a member of each bound that is a
+   * subtype of {@code AutoCloseable}, and the implicit call might throw the exceptions of each.
+   * This method does the same, so if {@code I} and {@code J} declare {@code void close() throws
+   * IOException} and {@code void close() throws SQLException}, then the result is {@code
+   * [IOException, SQLException]}. A type variable or declared type with the same bounds, such as
+   * {@code K extends I, J}, instead inherits a single merged {@code close}, so the result for it is
+   * empty.
+   *
+   * <p>If the resource is a multi-catch parameter, as {@code e} in {@code catch (A | B e)}, then
+   * its type is a union type, and javac uses the least upper bound of the alternatives. If that is
+   * an intersection type, then the result contains the exceptions of the {@code close} of each
+   * bound, as for {@code var r = (I & J) o}.
+   *
+   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
+   *     resource
+   * @return the types in the {@code throws} clause of {@code close}, as a member of the type of the
+   *     resource
+   */
+  private List<? extends TypeMirror> throwsClauseOfClose(Tree resourceDeclarationTree) {
+    TypeMirror resourceType = TreeUtils.typeOf(resourceDeclarationTree);
+    List<TypeMirror> result =
+        ElementUtils.resolveTryWithResourcesCloseThrownTypes(resourceType, env);
+    if (result == null) {
+      throw new BugInCF("no close method for %s of type %s", resourceDeclarationTree, resourceType);
+    }
+    return result;
   }
 
   /**
@@ -3581,6 +3629,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         : "Expected a method access, but got: " + methodSelect;
 
     List<? extends ExpressionTree> actualExprs = tree.getArguments();
+    // The type of the method as a member of the receiver's type, with the type arguments of the
+    // call substituted for type variables.
+    ExecutableType methodType = TreeUtils.typeFromUse(tree);
 
     // Look up method to invoke and possibly throw NullPointerException
     Node receiver = getReceiver(methodSelect);
@@ -3604,26 +3655,91 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // See also BaseTypeVisitor.visitMethodInvocation and QualifierPolymorphism.annotate.
       arguments = Collections.emptyList();
     } else {
-      arguments = convertCallArguments(tree, method, TreeUtils.typeFromUse(tree), actualExprs);
+      arguments = convertCallArguments(tree, method, methodType, actualExprs);
     }
 
     // TODO: lock the receiver for synchronized methods
 
     MethodInvocationNode node = new MethodInvocationNode(tree, target, arguments, getCurrentPath());
 
-    extendWithMethodInvocationNode(node);
+    // The type of the method, not its declaration, gives the exceptions that the call might throw.
+    // For example, if `r` has type `R<IOException>` and `R<E extends Exception>` declares `void m()
+    // throws E`, then `r.m()` throws IOException, not every subtype of Exception.
+    extendWithInvocationNode(node, method, methodType.getThrownTypes());
     return node;
   }
 
   /**
-   * Extends the CFG with the given MethodInvocationNode, accounting for potential exceptions thrown
-   * by the invocation. If the invoked method (the method of {@code node}'s target) is annotated
-   * {@link TerminatesExecution}, the invocation terminates execution.
+   * Extends the CFG with the given MethodInvocationNode, which is a no-argument call that the CFG
+   * inserts, such as the {@code hasNext()} call of an enhanced for loop, accounting for potential
+   * exceptions thrown by the invocation. The call may throw the exceptions of its effective throws
+   * clause (see {@link ElementUtils#getThrownTypesOfNoArgumentCall}): if the receiver's type
+   * inherits several declarations of the method, then the call may throw only the checked
+   * exceptions that every one of them permits, and the call terminates execution if any one of them
+   * is annotated {@link TerminatesExecution}.
    *
-   * @param node an invocation
+   * @param node an invocation that the CFG inserts
+   * @param receiverTree the receiver of the invocation
    */
-  private void extendWithMethodInvocationNode(MethodInvocationNode node) {
-    extendWithInvocationNode(node, node.getTarget().getMethod());
+  private void extendWithImplicitMethodInvocationNode(
+      MethodInvocationNode node, ExpressionTree receiverTree) {
+    ExecutableElement method = node.getTarget().getMethod();
+    List<? extends TypeMirror> thrownTypes =
+        ElementUtils.getThrownTypesOfNoArgumentCall(
+            TypesUtils.upperBoundForMemberLookup(TreeUtils.typeOf(receiverTree)),
+            method.getSimpleName().toString(),
+            env);
+    if (thrownTypes == null) {
+      thrownTypes = method.getThrownTypes();
+    }
+    extendWithImplicitMethodInvocationNode(node, receiverTree, thrownTypes);
+  }
+
+  /**
+   * Extends the CFG with the given MethodInvocationNode, which is a no-argument call that the CFG
+   * inserts, as {@link #extendWithImplicitMethodInvocationNode(MethodInvocationNode,
+   * ExpressionTree)} does, but with the given exception types.
+   *
+   * @param node an invocation that the CFG inserts
+   * @param receiverTree the receiver of the invocation
+   * @param thrownTypes the exception types that the invocation is declared to throw
+   */
+  private void extendWithImplicitMethodInvocationNode(
+      MethodInvocationNode node,
+      ExpressionTree receiverTree,
+      List<? extends TypeMirror> thrownTypes) {
+    ExecutableElement method = node.getTarget().getMethod();
+    ExtendedNode extendedNode = extendWithInvocationNode(node, method, thrownTypes);
+    if (implicitCallTerminatesExecution(node, receiverTree)) {
+      extendedNode.setTerminatesExecution(true);
+    }
+  }
+
+  /**
+   * Returns true if the given no-argument call that the CFG inserts terminates execution: that is,
+   * if its method or any other declaration that {@link
+   * ElementUtils#resolveNoArgumentCallDeclarations} returns for it is annotated {@link
+   * TerminatesExecution}. Every method that the call dispatches to at run time overrides each of
+   * those declarations, so it obeys the specification of each of them.
+   *
+   * @param node an invocation that the CFG inserts
+   * @param receiverTree the receiver of the invocation
+   * @return true if the invocation terminates execution
+   */
+  private boolean implicitCallTerminatesExecution(
+      MethodInvocationNode node, ExpressionTree receiverTree) {
+    ExecutableElement method = node.getTarget().getMethod();
+    if (annotationProvider.getDeclAnnotation(method, TerminatesExecution.class) != null) {
+      return true;
+    }
+    for (ExecutableElement declaration :
+        ElementUtils.resolveNoArgumentCallDeclarations(
+            TreeUtils.typeOf(receiverTree), method.getSimpleName().toString(), env)) {
+      if (annotationProvider.getDeclAnnotation(declaration, TerminatesExecution.class) != null) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -3633,9 +3749,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *
    * @param node a method invocation or object creation
    * @param executable the method or constructor that {@code node} invokes
+   * @param thrownTypes the checked exceptions that the invocation might throw. They might differ
+   *     from the {@code throws} clause of {@code executable}'s declaration, as for a member of a
+   *     parameterized type or a method that the receiver's type inherits from several interfaces.
+   * @return the extended node that contains {@code node}
    */
-  private void extendWithInvocationNode(Node node, ExecutableElement executable) {
-    List<? extends TypeMirror> thrownTypes = executable.getThrownTypes();
+  private ExtendedNode extendWithInvocationNode(
+      Node node, ExecutableElement executable, List<? extends TypeMirror> thrownTypes) {
     Set<TypeMirror> thrownSet =
         ArraySet.newArraySetOrLinkedHashSet(thrownTypes.size() + uncheckedExceptionTypes.size());
     // Add exceptions explicitly mentioned in the throws clause.
@@ -3647,6 +3767,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (annotationProvider.getDeclAnnotation(executable, TerminatesExecution.class) != null) {
       extendedNode.setTerminatesExecution(true);
     }
+    return extendedNode;
   }
 
   @Override
@@ -3676,8 +3797,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     List<? extends ExpressionTree> actualExprs = tree.getArguments();
 
-    List<Node> arguments =
-        convertCallArguments(tree, constructor, TreeUtils.typeFromUse(tree), actualExprs);
+    // The type of the constructor, with the type arguments of the class and of the constructor
+    // substituted for type variables.
+    ExecutableType constructorType = TreeUtils.typeFromUse(tree);
+    List<Node> arguments = convertCallArguments(tree, constructor, constructorType, actualExprs);
 
     // TODO: for anonymous classes, don't use the identifier alone.
     // See https://github.com/typetools/checker-framework/issues/890 .
@@ -3689,9 +3812,53 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     Node node =
         new ObjectCreationNode(tree, enclosingExprNode, constructorNode, arguments, classbody);
-    extendWithInvocationNode(node, constructor);
+    // The type of the constructor, not its declaration, gives the exceptions that the object
+    // creation might throw.
+    List<? extends TypeMirror> thrownTypes = constructorType.getThrownTypes();
+    if (tree.getClassBody() != null) {
+      thrownTypes = withAnonymousInitializerThrownTypes(thrownTypes, constructor);
+    }
+    extendWithInvocationNode(node, constructor, thrownTypes);
 
     return node;
+  }
+
+  /**
+   * Returns the exceptions that the creation of an instance of an anonymous class might throw.
+   *
+   * <p>The type of the constructor at the call site gives the exceptions of the superclass
+   * constructor, but not those of the anonymous class's instance initializers. After it computes
+   * the type at the call site, javac adds the exceptions of the instance initializers to the {@code
+   * throws} clause of the anonymous class's constructor. That {@code throws} clause also contains
+   * the exceptions of the superclass constructor, but it might express them in terms of the
+   * anonymous constructor's own type parameters, which the call site has already substituted. So
+   * the result is {@code callSiteThrownTypes} plus each type in the {@code throws} clause of {@code
+   * anonymousConstructor} that is not one of its own type parameters.
+   *
+   * @param callSiteThrownTypes the exceptions in the type of the constructor at the call site
+   * @param anonymousConstructor the constructor of an anonymous class
+   * @return the exceptions that the object creation might throw
+   */
+  private List<? extends TypeMirror> withAnonymousInitializerThrownTypes(
+      List<? extends TypeMirror> callSiteThrownTypes, ExecutableElement anonymousConstructor) {
+    List<TypeMirror> result = null;
+    for (TypeMirror thrownType : anonymousConstructor.getThrownTypes()) {
+      if (thrownType.getKind() == TypeKind.TYPEVAR
+          && anonymousConstructor
+              .getTypeParameters()
+              .contains(((TypeVariable) thrownType).asElement())) {
+        continue;
+      }
+      List<? extends TypeMirror> soFar = result == null ? callSiteThrownTypes : result;
+      if (soFar.stream().anyMatch(other -> types.isSameType(other, thrownType))) {
+        continue;
+      }
+      if (result == null) {
+        result = new ArrayList<>(callSiteThrownTypes);
+      }
+      result.add(thrownType);
+    }
+    return result == null ? callSiteThrownTypes : result;
   }
 
   @Override
