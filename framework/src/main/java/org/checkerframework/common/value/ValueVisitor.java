@@ -25,7 +25,6 @@ import org.checkerframework.common.value.qual.IntRangeFromNonNegative;
 import org.checkerframework.common.value.qual.IntRangeFromPositive;
 import org.checkerframework.common.value.qual.IntVal;
 import org.checkerframework.common.value.qual.StaticallyExecutable;
-import org.checkerframework.common.value.util.NumberUtils;
 import org.checkerframework.common.value.util.Range;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -279,55 +278,6 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
     if (tree.getExpression().getKind() == Tree.Kind.NULL_LITERAL) {
       return null;
     }
-
-    AnnotatedTypeMirror castType = atypeFactory.getAnnotatedType(tree);
-    AnnotationMirror castAnno = castType.getPrimaryAnnotationInHierarchy(atypeFactory.UNKNOWNVAL);
-    AnnotationMirror exprAnno =
-        atypeFactory
-            .getAnnotatedType(tree.getExpression())
-            .getPrimaryAnnotationInHierarchy(atypeFactory.UNKNOWNVAL);
-
-    // It is always legal to cast to an IntRange type that includes all values
-    // of the underlying type. Do not warn about such casts.
-    // I.e. do not warn if an @IntRange(...) int is casted
-    // to a @IntRange(from = Byte.MIN_VALUE, to = Byte.MAX_VALUE byte).
-    if (castAnno != null
-        && exprAnno != null
-        && atypeFactory.isIntRange(castAnno)
-        && atypeFactory.isIntRange(exprAnno)) {
-      Range castRange = atypeFactory.getRange(castAnno);
-      TypeKind castTypeKind = castType.getKind();
-      if (castTypeKind == TypeKind.BYTE && castRange.isByteEverything()) {
-        return p;
-      }
-      if (castTypeKind == TypeKind.CHAR && castRange.isCharEverything()) {
-        return p;
-      }
-      if (castTypeKind == TypeKind.SHORT && castRange.isShortEverything()) {
-        return p;
-      }
-      if (castTypeKind == TypeKind.INT && castRange.isIntEverything()) {
-        return p;
-      }
-      if (castTypeKind == TypeKind.LONG && castRange.isLongEverything()) {
-        return p;
-      }
-      if (Range.ignoreOverflow) {
-        // Range.ignoreOverflow is only set if this checker is ignoring overflow.
-        // In that case, do not warn if the range of the expression encompasses
-        // the whole type being casted to (i.e. the warning is actually about overflow).
-        Range exprRange = atypeFactory.getRange(exprAnno);
-        if (castTypeKind == TypeKind.BYTE
-            || castTypeKind == TypeKind.CHAR
-            || castTypeKind == TypeKind.SHORT
-            || castTypeKind == TypeKind.INT) {
-          exprRange = NumberUtils.castRange(castType.getUnderlyingType(), exprRange);
-        }
-        if (castRange.equals(exprRange)) {
-          return p;
-        }
-      }
-    }
     return super.visitTypeCast(tree, p);
   }
 
@@ -340,11 +290,9 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
     TypeKind castTypeKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType.getUnderlyingType());
     TypeKind exprTypeKind = TypeKindUtils.primitiveOrBoxedToTypeKind(exprType.getUnderlyingType());
 
-    if (castTypeKind == null || exprTypeKind == null) {
+    if (castTypeKind == null) {
       return super.isTypeCastSafe(castType, exprType);
     }
-
-    // The cast is from a numeric type and is to a numeric type.
 
     // A type variable use, such as `T` in `<T extends Integer>`, might have no primary annotation.
     AnnotationMirror castAnno = castType.getPrimaryAnnotation();
@@ -362,8 +310,16 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
     // This check converts the values as signed values.  For an `@Unsigned` cast, this checker
     // computes the cast type from unsigned values instead, so this check does not show such a cast
     // to be safe unless the signed and unsigned conversions produce the same values.
+    //
+    // A cast from a reference type such as Object or Number (for which `exprTypeKind` is null) does
+    // not convert the value; it throws an exception if the value does not have the cast type.  The
+    // check is sound for such a cast because the conversion does not change a value that already
+    // has the cast type.  The check requires an integer range because `getCastResultAnnotation`
+    // cannot convert every annotation, such as `@StringVal`, to a numeric type.
     if (TypeKindUtils.isNumericPrimitive(castTypeKind)
-        && TypeKindUtils.isNumericPrimitive(exprTypeKind)) {
+        && (exprTypeKind == null
+            ? atypeFactory.isIntRange(exprAnno)
+            : TypeKindUtils.isNumericPrimitive(exprTypeKind))) {
       TypeMirror castTM = castType.getUnderlyingType();
       AnnotationMirror resultAnno =
           atypeFactory.getCastResultAnnotation(
@@ -371,6 +327,10 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
       if (qualHierarchy.isSubtypeShallow(resultAnno, castTM, castAnno, castTM)) {
         return true;
       }
+    }
+
+    if (exprTypeKind == null) {
+      return super.isTypeCastSafe(castType, exprType);
     }
 
     if (TypeKindUtils.isIntegral(castTypeKind) && TypeKindUtils.isIntegral(exprTypeKind)) {
