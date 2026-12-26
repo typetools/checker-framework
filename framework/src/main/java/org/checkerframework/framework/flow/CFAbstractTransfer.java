@@ -97,6 +97,7 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
+import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.util.NodeUtils;
@@ -2106,7 +2107,11 @@ public abstract class CFAbstractTransfer<
     }
     // TODO: This does not call `store.updateForMethodCall`, so a constructor's
     // `@SideEffectsOnly` annotation has no effect yet on type refinement at a `new` expression.
-    return super.visitObjectCreation(n, p);
+    // If `p` has two stores, which describe an argument of the constructor, then `store` is their
+    // least upper bound, not a store of `p`.  Pass `store`, so that the result reflects the changes
+    // to it.
+    return super.visitObjectCreation(
+        n, p.containsTwoStores() ? new TransferInput<>(n, analysis, store) : p);
   }
 
   @Override
@@ -2320,7 +2325,11 @@ public abstract class CFAbstractTransfer<
       return result;
     }
     return unrefineSwitchSelectorAliases(
-        invocationTree, part -> store.isSideEffectedByMethodCall(n, part), store);
+        invocationTree,
+        // An unknown expression, such as a switch expression that yields `xs`, might evaluate to an
+        // object that the call changes.
+        part -> part instanceof Unknown || store.isSideEffectedByMethodCall(n, part),
+        store);
   }
 
   /**
@@ -2420,7 +2429,8 @@ public abstract class CFAbstractTransfer<
           // A reference cast does not change the value, so its operand is another alias of it.
           selector = ((TypeCastTree) selector).getExpression();
         } else if (selector instanceof ConditionalExpressionTree conditional) {
-          parts.add(JavaExpression.fromTree(conditional));
+          // Do not add `conditional` itself:  its JavaExpression is Unknown, which would be regarded
+          // as an alias of every object.  Its branches represent it.
           collectPossibleSelectorAliases(conditional.getTrueExpression(), possibleAliases);
           collectPossibleSelectorAliases(conditional.getFalseExpression(), possibleAliases);
           break;
@@ -2478,10 +2488,10 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Adds to {@code result} each expression that {@code tree} might evaluate to, as an alias: {@code
-   * tree} itself, the targets of assignments, the operands of reference casts, and the branches of
-   * conditional expressions. For example, for {@code b ? (s = xs) : ys}, these are the conditional
-   * expression, {@code s}, {@code xs}, and {@code ys}.
+   * Adds to {@code result} each expression that might denote the value of {@code tree}. This method
+   * decomposes assignments, reference casts, and conditional expressions. For example, for {@code b
+   * ? (s = xs) : ys}, it adds {@code s}, {@code xs}, and {@code ys}. It adds any other expression
+   * itself, which is {@link Unknown} if {@link JavaExpression} cannot represent it.
    *
    * @param tree an expression
    * @param result the list to which to add the expressions; side-effected by this method
@@ -2495,7 +2505,6 @@ public abstract class CFAbstractTransfer<
     } else if (isReferenceCast(expr)) {
       collectPossibleSelectorAliases(((TypeCastTree) expr).getExpression(), result);
     } else if (expr instanceof ConditionalExpressionTree conditional) {
-      result.add(JavaExpression.fromTree(conditional));
       collectPossibleSelectorAliases(conditional.getTrueExpression(), result);
       collectPossibleSelectorAliases(conditional.getFalseExpression(), result);
     } else {

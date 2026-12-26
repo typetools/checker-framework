@@ -582,4 +582,82 @@ public class SwitchGuardEmptiesSelector {
       }
     }
   }
+
+  // The last argument of the constructor is a method call, after which the analysis has two stores.
+
+  @SideEffectFree
+  static boolean not(boolean b) {
+    return !b;
+  }
+
+  static class ClearsWithFlag {
+    ClearsWithFlag(List<?> l, boolean b) {
+      l.clear();
+    }
+  }
+
+  static class EnsuresWithFlag {
+    @EnsuresNonEmpty("#1")
+    EnsuresWithFlag(List<String> l, boolean b) {
+      l.add("");
+    }
+  }
+
+  void constructorMethodCallArgumentLastCase(List<String> xs, boolean b) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when new ClearsWithFlag(first, not(b)) == null -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  void constructorMethodCallArgumentPostcondition(List<String> xs, boolean b) {
+    new EnsuresWithFlag(xs, not(b));
+    requireNonEmpty(xs);
+  }
+
+  // The selector expression is a switch expression that might yield `xs`, which the guard empties.
+  void switchExpressionSelectorLastCase(
+      @NonEmpty List<String> xs, @NonEmpty List<String> ys, int i) {
+    switch (switch (i) {
+      case 0 -> xs;
+      default -> ys;
+    }) {
+      case List<String> first when clearOnly(xs) -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  // The same, but the switch expression is a branch of a conditional expression.
+  void switchExpressionInConditionalSelectorLastCase(
+      @NonEmpty List<String> xs, @NonEmpty List<String> ys, int i, boolean b) {
+    switch (b
+        ? ys
+        : switch (i) {
+          case 0 -> xs;
+          default -> ys;
+        }) {
+      case List<String> first when clearOnly(xs) -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  // Neither branch of the conditional expression is `other`, so the guard does not empty the list
+  // that the switch tests.
+  void unrelatedConditionalSelectorLastCase(
+      @NonEmpty List<String> xs, @NonEmpty List<String> ys, List<String> other, boolean b) {
+    switch (b ? xs : ys) {
+      case List<String> first when clearOnly(other) -> {}
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
 }
