@@ -291,6 +291,50 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   }
 
   /**
+   * Discards each refinement that might not hold when arbitrary code has run since the program
+   * point that this store describes. For example, a method of an anonymous class can run at any
+   * time after the class declaration, so the method body cannot use the refinement of a non-final
+   * field that holds at the class declaration.
+   *
+   * <p>This method treats the arbitrary code like a call to a method that has side effects (see
+   * {@link #updateForMethodCall}), with one difference: rather than removing the value of a field,
+   * this method replaces the value by the least upper bound of the value and the field's declared
+   * type. The presence of the value can indicate that the field has been initialized, and an
+   * initialized field remains initialized no matter what other code runs.
+   *
+   * <p>A subclass that overrides {@link #updateForMethodCall} to discard more information should
+   * also override this method.
+   */
+  public void updateForDeferredExecution() {
+    @SuppressWarnings("unchecked")
+    GenericAnnotatedTypeFactory<V, S, ?, ?> atypeFactory = analysis.atypeFactory;
+
+    Map<FieldAccess, V> oldFieldValues = new HashMap<>(fieldValues);
+    if (atypeFactory.sideEffectsUnrefineAliases) {
+      localVariableValues.keySet().removeIf(e -> isSideEffected(e, null, null));
+      iteratedCollectionElements.keySet().removeIf(e -> isSideEffected(e, null, null));
+      thisValue = null;
+      // This removes the value of a final field, such as one that holds a mutable collection.
+      fieldValues.keySet().removeIf(e -> isSideEffected(e, null, null));
+    } else {
+      updateFieldValuesForMethodCall(atypeFactory, null, null);
+    }
+    for (Map.Entry<FieldAccess, V> e : oldFieldValues.entrySet()) {
+      FieldAccess fieldAccess = e.getKey();
+      if (!fieldValues.containsKey(fieldAccess)) {
+        V declaredValue =
+            analysis.createAbstractValue(atypeFactory.getAnnotatedType(fieldAccess.getField()));
+        if (declaredValue != null) {
+          fieldValues.put(fieldAccess, declaredValue.leastUpperBound(e.getValue()));
+        }
+      }
+    }
+
+    arrayValues.keySet().removeIf(e -> isSideEffected(e, null, null));
+    methodCallExpressions.keySet().removeIf(e -> isSideEffected(e, null, null));
+  }
+
+  /**
    * Returns true if a method call might change the abstract value of the given expression, so its
    * refinement should be discarded.
    *
