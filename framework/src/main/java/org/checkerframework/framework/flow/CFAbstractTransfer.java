@@ -23,6 +23,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
@@ -86,10 +87,14 @@ import org.checkerframework.dataflow.cfg.node.VariableDeclarationNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
+import org.checkerframework.dataflow.expression.FormalParameter;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
+import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.util.NodeUtils;
@@ -2397,24 +2402,156 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns true if a postcondition about {@code expr} should not be added to the store after
-   * {@code invocationTree}, because {@code expr} might denote a different object after the
+   * Returns true if a postcondition that refers to {@code expr} should not be added to the store
+   * after {@code invocationTree}, because {@code expr} might denote a different object after the
    * invocation than the one that the postcondition describes. For example, in {@code r.b(r = s)}, a
    * postcondition about {@code this} describes the original value of {@code r}, but afterward
    * {@code r} denotes the value of {@code s}.
    *
-   * <p>This implementation returns false. Subclasses can override it.
+   * <p>A postcondition is about the values of the receiver and arguments when the method was
+   * invoked, but every other part of it, such as a field access, is evaluated when the method
+   * returns, after the arguments have been evaluated. Therefore, this method returns true if the
+   * postcondition's expression, as written at the declaration of the invoked method, contains
+   * {@code this} or a formal parameter such as {@code #1}, and an argument that is evaluated after
+   * the corresponding receiver or argument contains an assignment that might change its value. For
+   * example, in {@code ensureB(r, r = s)}, a postcondition about {@code #1} describes the original
+   * value of {@code r}. By contrast, in {@code ensureB(r = s, r)}, a postcondition about {@code #2}
+   * describes the value of {@code r} after the assignment, which {@code r} still denotes; and in
+   * {@code h.b(h.f = s)}, a postcondition about {@code this.f} describes the value of {@code h.f}
+   * when {@code b} returns, which is the value of {@code s}. An assignment to a receiver or
+   * argument that the postcondition does not refer to is irrelevant, even if it is syntactically
+   * part of {@code expr}: {@code r = t} is irrelevant to a postcondition about {@code this.f} in
+   * {@code h.b(r, r = t)}, and {@code h.f = s} is irrelevant to a postcondition about {@code
+   * this.f} in {@code h.b(h.f, h.f = s)}.
    *
-   * @param expr a postcondition's expression, viewpoint-adapted to the call site
-   * @param expressionString the postcondition's expression, as written at the declaration of the
-   *     invoked method or constructor; it says which parts of {@code expr} come from the receiver
-   *     ({@code this}) and from the arguments ({@code #1}, {@code #2}, etc.)
+   * <p>This method does not consider whether a method invocation in an argument might change the
+   * value of a field.
+   *
+   * @param expr an expression in a postcondition, viewpoint-adapted to the call site. It is either
+   *     the expression that the postcondition is about, or an expression in the postcondition's
+   *     annotation, such as {@code map} in {@code @KeyFor("map")}.
+   * @param expressionString the expression, as written at the declaration of the invoked method or
+   *     constructor; it says which parts of {@code expr} come from the receiver ({@code this}) and
+   *     from the arguments ({@code #1}, {@code #2}, etc.)
    * @param invocationTree the tree for the method call or for the object creation, or null if the
    *     invocation has no tree
-   * @return true if the postcondition about {@code expr} should not be added to the store
+   * @return true if a postcondition that refers to {@code expr} should not be added to the store
    */
   protected boolean postconditionExpressionMightHaveBeenReassigned(
       JavaExpression expr, String expressionString, @Nullable ExpressionTree invocationTree) {
+    List<? extends ExpressionTree> arguments;
+    ExpressionTree receiver;
+    ExecutableElement method;
+    if (invocationTree instanceof MethodInvocationTree invocation) {
+      arguments = invocation.getArguments();
+      receiver = TreeUtils.getReceiverTree(invocation.getMethodSelect());
+      method = TreeUtils.elementFromUse(invocation);
+    } else if (invocationTree instanceof NewClassTree newClass) {
+      arguments = newClass.getArguments();
+      receiver = null;
+      // For an anonymous class, the contract is written on the super constructor.
+      method = TreeUtils.getSuperConstructor(newClass);
+    } else {
+      return false;
+    }
+    if (!mightAssignTo(expr, arguments)) {
+      return false;
+    }
+    // The postcondition's expression as written at the declaration of the invoked method.  It says
+    // which parts of expr come from the receiver and from which arguments.
+    JavaExpression declaredExpr;
+    try {
+      declaredExpr =
+          StringToJavaExpression.atMethodDecl(expressionString, method, analysis.checker);
+    } catch (JavaExpressionParseException e) {
+      // The parse at the call site succeeded, so this should not happen.  Be conservative.
+      return true;
+    }
+    // The receiver is evaluated before every argument.
+    if (receiver != null
+        && (declaredExpr.containsOfClass(ThisReference.class)
+            || declaredExpr.containsOfClass(SuperReference.class))
+        && capturedValueMightChange(receiver, arguments)) {
+      return true;
+    }
+    // The value of an argument is captured when its evaluation completes, before the later
+    // arguments are evaluated.
+    boolean isVarargsCall = TreeUtils.isVarargsCall(invocationTree);
+    int numParams = method.getParameters().size();
+    for (int index : formalParameterIndices(declaredExpr)) {
+      // A formal parameter's index is 1-based.
+      int argIndex = index - 1;
+      if (argIndex < 0 || argIndex >= arguments.size()) {
+        continue;
+      }
+      if (isVarargsCall && argIndex >= numParams - 1) {
+        // The formal parameter is the varargs array, which is created after its elements are
+        // evaluated, and which no argument can reassign.
+        continue;
+      }
+      if (capturedValueMightChange(
+          arguments.get(argIndex), arguments.subList(argIndex + 1, arguments.size()))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the indices of the formal parameters that {@code expr} contains.
+   *
+   * @param expr an expression, parsed at a method declaration
+   * @return the 1-based indices of the formal parameters, such as {@code #1}, in {@code expr}
+   */
+  private static Set<Integer> formalParameterIndices(JavaExpression expr) {
+    Set<Integer> result = new TreeSet<>();
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitFormalParameter(FormalParameter parameterExpr, Void unused) {
+        result.add(parameterExpr.getIndex());
+        return super.visitFormalParameter(parameterExpr, unused);
+      }
+    }.scan(expr, null);
+    return result;
+  }
+
+  /**
+   * Returns true if evaluating {@code laterTrees} might change the value of {@code capturedTree}.
+   *
+   * @param capturedTree the receiver or an argument of an invocation
+   * @param laterTrees the arguments of the invocation that are evaluated after {@code capturedTree}
+   * @return true if evaluating {@code laterTrees} might change the value of {@code capturedTree}
+   */
+  private static boolean capturedValueMightChange(
+      ExpressionTree capturedTree, List<? extends ExpressionTree> laterTrees) {
+    if (laterTrees.isEmpty()) {
+      return false;
+    }
+    JavaExpression captured = JavaExpression.fromTree(capturedTree);
+    return mightAssignTo(captured, laterTrees);
+  }
+
+  /**
+   * Returns true if any of the given expressions contains an assignment, a compound assignment, an
+   * increment, or a decrement that might change the value of {@code expr}, that is, which object
+   * {@code expr} denotes. This method ignores the possibility that a method or constructor
+   * invocation changes the value of a field. For example, it returns true for {@code r = s}, but it
+   * returns false for {@code h.f.a()} even if {@code expr} is {@code h.f}. It also returns false
+   * for {@code r = r}, which does not change the value of {@code r}. The bodies of lambda
+   * expressions are not evaluated when the lambda expression is.
+   *
+   * @param expr an expression
+   * @param trees expressions that are evaluated
+   * @return true if an assignment in {@code trees} might change the value of {@code expr}
+   */
+  protected static boolean mightAssignTo(
+      JavaExpression expr, List<? extends ExpressionTree> trees) {
+    AssignmentScanner scanner = new AssignmentScanner(expr);
+    for (ExpressionTree tree : trees) {
+      if (Boolean.TRUE.equals(scanner.scan(tree, null))) {
+        return true;
+      }
+    }
     return false;
   }
 
@@ -2435,7 +2572,7 @@ public abstract class CFAbstractTransfer<
       S elseStore,
       Set<? extends Contract> postconditions) {
 
-    StringToJavaExpression stringToJavaExpr = null;
+    StringToJavaExpression stringToJavaExpr;
     if (invocationNode instanceof MethodInvocationNode min) {
       stringToJavaExpr =
           stringExpr ->
@@ -2452,10 +2589,27 @@ public abstract class CFAbstractTransfer<
     }
 
     for (Contract p : postconditions) {
+      // True if the annotation contains an expression, such as `map` in `@KeyFor("map")`, that
+      // might denote a different object after the invocation than the one that the postcondition
+      // describes.
+      boolean[] annotationMightBeStale = {false};
+      StringToJavaExpression annotationStringToJavaExpr =
+          stringExpr -> {
+            JavaExpression result = stringToJavaExpr.toJavaExpression(stringExpr);
+            if (result != null
+                && postconditionExpressionMightHaveBeenReassigned(
+                    result, stringExpr, invocationTree)) {
+              annotationMightBeStale[0] = true;
+            }
+            return result;
+          };
       // Viewpoint-adapt to the method use (the call site).
       AnnotationMirror anno =
           p.viewpointAdaptDependentTypeAnnotation(
-              analysis.atypeFactory, stringToJavaExpr, /* errorTree= */ null);
+              analysis.atypeFactory, annotationStringToJavaExpr, /* errorTree= */ null);
+      if (annotationMightBeStale[0]) {
+        continue;
+      }
 
       String expressionString = p.expressionString;
       try {
