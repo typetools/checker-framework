@@ -3,19 +3,24 @@ package org.checkerframework.framework.util.element;
 import com.sun.tools.javac.code.Attribute.TypeCompound;
 import com.sun.tools.javac.code.TargetType;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.type.TypeKind;
+import org.checkerframework.framework.type.AnnotatedTypeCopier;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersectionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.util.element.ElementAnnotationUtil.UnexpectedAnnotationLocationException;
 import org.checkerframework.javacutil.BugInCF;
+import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * Applies Element annotations to a single AnnotatedTypeVariable representing a type parameter. Note
@@ -35,7 +40,18 @@ abstract class TypeParamElementAnnotationApplier extends IndexedElementAnnotatio
     return element.getKind() == ElementKind.TYPE_PARAMETER;
   }
 
+  /**
+   * The type variables whose annotations are being applied. While applying the annotations of a
+   * type parameter, {@link #setBounds} applies those of the type variables in its bound, whose
+   * bounds can refer back to the type parameter.
+   */
+  private static final Set<AnnotatedTypeVariable> inProgress =
+      Collections.newSetFromMap(new IdentityHashMap<>());
+
+  /** The type parameter to whose bounds this object applies annotations. */
   protected final AnnotatedTypeVariable typeParam;
+
+  /** The type factory, which determines the supported qualifiers and creates annotated types. */
   protected final AnnotatedTypeFactory typeFactory;
 
   /**
@@ -95,6 +111,7 @@ abstract class TypeParamElementAnnotationApplier extends IndexedElementAnnotatio
   protected void handleTargeted(List<TypeCompound> targeted)
       throws UnexpectedAnnotationLocationException {
     int paramIndex = getElementIndex();
+    List<TypeCompound> componentAnnos = new ArrayList<>();
     List<TypeCompound> upperBoundAnnos = new ArrayList<>();
     List<TypeCompound> lowerBoundAnnos = new ArrayList<>();
 
@@ -107,7 +124,7 @@ abstract class TypeParamElementAnnotationApplier extends IndexedElementAnnotatio
       }
 
       if (ElementAnnotationUtil.isOnComponentType(annoTC)) {
-        applyComponentAnnotation(annoTC);
+        componentAnnos.add(annoTC);
 
       } else if (annoTC.position.type == upperBoundTarget()) {
         upperBoundAnnos.add(annoTC);
@@ -117,8 +134,185 @@ abstract class TypeParamElementAnnotationApplier extends IndexedElementAnnotatio
       }
     }
 
+    if (componentAnnos.isEmpty() || typeParam.getUpperBound() instanceof AnnotatedTypeVariable) {
+      applyAnnotations(componentAnnos, lowerBoundAnnos, upperBoundAnnos);
+    } else {
+      IdentityHashMap<AnnotatedTypeVariable, AnnotatedTypeVariable> separateToShared =
+          separateTypeVariableUses();
+      inProgress.add(typeParam);
+      try {
+        applyAnnotations(componentAnnos, lowerBoundAnnos, upperBoundAnnos);
+      } finally {
+        try {
+          restoreUnannotatedTypeVariableUses(separateToShared);
+        } finally {
+          inProgress.remove(typeParam);
+        }
+      }
+    }
+  }
+
+  /**
+   * Applies annotations to the bounds of the type parameter.
+   *
+   * @param componentAnnos the annotations on types within a bound
+   * @param lowerBoundAnnos the annotations on the lower bound
+   * @param upperBoundAnnos the annotations on the upper bound
+   * @throws UnexpectedAnnotationLocationException if the location of an annotation is invalid
+   */
+  private void applyAnnotations(
+      List<TypeCompound> componentAnnos,
+      List<TypeCompound> lowerBoundAnnos,
+      List<TypeCompound> upperBoundAnnos)
+      throws UnexpectedAnnotationLocationException {
+    for (TypeCompound anno : componentAnnos) {
+      applyComponentAnnotation(anno);
+    }
     applyLowerBounds(lowerBoundAnnos);
     applyUpperBounds(upperBoundAnnos);
+  }
+
+  /**
+   * Replaces each use of a type variable that is written in the upper bound of the type parameter
+   * by a new object, so that an annotation can be added to one use without affecting any other. For
+   * example, in {@code S extends Pair<@Untainted S, S>}, a single object represents the type
+   * parameter and both uses, but {@code @Untainted} applies only to the first use.
+   *
+   * <p>The bounds of the new objects are not set. The caller must call {@link
+   * #restoreUnannotatedTypeVariableUses} after it adds the annotations.
+   *
+   * @return a map from each new object to the object that it replaced
+   */
+  private IdentityHashMap<AnnotatedTypeVariable, AnnotatedTypeVariable> separateTypeVariableUses() {
+    IdentityHashMap<AnnotatedTypeVariable, AnnotatedTypeVariable> separateToShared =
+        new IdentityHashMap<>();
+    AnnotatedTypeCopier copier =
+        new AnnotatedTypeCopier() {
+          @Override
+          public AnnotatedTypeMirror visitTypeVariable(
+              AnnotatedTypeVariable original,
+              IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
+            AnnotatedTypeVariable separate = createUseWithoutBounds(original);
+            separate.addAnnotations(original.getPrimaryAnnotations());
+            separateToShared.put(separate, original);
+            return separate;
+          }
+        };
+    typeParam.setUpperBound(copier.visit(typeParam.getUpperBound()));
+    return separateToShared;
+  }
+
+  /**
+   * In the upper bound of the type parameter, replaces each unannotated type variable that {@link
+   * #separateTypeVariableUses} created by the object that it replaced, and sets the bounds of each
+   * annotated one.
+   *
+   * @param separateToShared the result of {@link #separateTypeVariableUses}
+   * @throws UnexpectedAnnotationLocationException if the location of an annotation is invalid
+   */
+  private void restoreUnannotatedTypeVariableUses(
+      IdentityHashMap<AnnotatedTypeVariable, AnnotatedTypeVariable> separateToShared)
+      throws UnexpectedAnnotationLocationException {
+    AnnotatedTypeCopier copier =
+        new AnnotatedTypeCopier() {
+          @Override
+          public AnnotatedTypeMirror visitTypeVariable(
+              AnnotatedTypeVariable original,
+              IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
+            return original.getPrimaryAnnotations().isEmpty()
+                ? separateToShared.getOrDefault(original, original)
+                : original;
+          }
+        };
+    typeParam.setUpperBound(copier.visit(typeParam.getUpperBound()));
+
+    for (Map.Entry<AnnotatedTypeVariable, AnnotatedTypeVariable> entry :
+        separateToShared.entrySet()) {
+      AnnotatedTypeVariable separate = entry.getKey();
+      if (!separate.getPrimaryAnnotations().isEmpty()) {
+        setBounds(separate, entry.getValue());
+      }
+    }
+  }
+
+  /**
+   * Sets the bounds of {@code use} to copies of the bounds of {@code shared}. The copies contain
+   * the same type variable objects as the bounds of {@code shared} do. Copying the type variables
+   * would create unannotated type variables, and annotating their bounds would lead to further
+   * copies, without end.
+   *
+   * @param use an annotated use of a type variable
+   * @param shared a use of the same type variable, which represents its unannotated uses
+   * @throws UnexpectedAnnotationLocationException if the location of an annotation is invalid
+   */
+  private void setBounds(AnnotatedTypeVariable use, AnnotatedTypeVariable shared)
+      throws UnexpectedAnnotationLocationException {
+    applyDeclarationAnnotations(shared);
+    // The bounds of `typeParam` have annotations that the bounds of `shared` might lack.
+    AnnotatedTypeVariable boundsSource =
+        TypesUtils.areSame(shared.getUnderlyingType(), typeParam.getUnderlyingType())
+            ? typeParam
+            : shared;
+    use.setLowerBound(copyExceptTypeVariables(boundsSource.getLowerBound()));
+    if (boundsSource.getUpperBound() instanceof AnnotatedTypeVariable upperBound) {
+      // Setting the upper bound adds the annotations of `use` to it, so it must not be shared.
+      AnnotatedTypeVariable upperBoundUse = createUseWithoutBounds(upperBound);
+      use.setUpperBound(upperBoundUse);
+      setBounds(upperBoundUse, upperBound);
+    } else {
+      use.setUpperBound(copyExceptTypeVariables(boundsSource.getUpperBound()));
+    }
+  }
+
+  /**
+   * Applies, to the bounds of {@code typeVar}, the annotations on the declaration of {@code
+   * typeVar}. Does nothing if the bounds are already annotated or are being annotated.
+   *
+   * @param typeVar a use of a type variable
+   * @throws UnexpectedAnnotationLocationException if the location of an annotation is invalid
+   */
+  private void applyDeclarationAnnotations(AnnotatedTypeVariable typeVar)
+      throws UnexpectedAnnotationLocationException {
+    if (inProgress.contains(typeVar)
+        || !typeVar.getPrimaryAnnotations().isEmpty()
+        || !typeVar.getUpperBound().getPrimaryAnnotations().isEmpty()) {
+      return;
+    }
+    Element declaration = typeVar.getUnderlyingType().asElement();
+    if (ClassTypeParamApplier.accepts(typeVar, declaration)) {
+      ClassTypeParamApplier.apply(typeVar, declaration, typeFactory);
+    } else if (MethodTypeParamApplier.accepts(typeVar, declaration)) {
+      MethodTypeParamApplier.apply(typeVar, declaration, typeFactory);
+    }
+  }
+
+  /**
+   * Returns a use of the type variable {@code typeVar} that has no annotations and whose bounds are
+   * not set.
+   *
+   * @param typeVar a type variable
+   * @return a new use of {@code typeVar}
+   */
+  private AnnotatedTypeVariable createUseWithoutBounds(AnnotatedTypeVariable typeVar) {
+    return (AnnotatedTypeVariable)
+        AnnotatedTypeMirror.createType(typeVar.getUnderlyingType(), typeFactory, false);
+  }
+
+  /**
+   * Returns a copy of {@code type} that contains the same type variable objects as {@code type}.
+   *
+   * @param type the type to copy
+   * @return a copy of {@code type} that shares its type variables
+   */
+  private static AnnotatedTypeMirror copyExceptTypeVariables(AnnotatedTypeMirror type) {
+    return new AnnotatedTypeCopier() {
+      @Override
+      public AnnotatedTypeMirror visitTypeVariable(
+          AnnotatedTypeVariable original,
+          IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
+        return original;
+      }
+    }.visit(type);
   }
 
   /**
