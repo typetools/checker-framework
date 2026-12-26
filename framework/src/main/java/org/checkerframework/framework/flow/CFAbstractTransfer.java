@@ -2388,11 +2388,26 @@ public abstract class CFAbstractTransfer<
       // the unboxing conversion has the same key in the store as an explicit call such as
       // `x.intValue()`, and a refinement, such as one from an equality test, might have stored a
       // value for it.  (A conversion does not store its adapted value; see below.)
+      // In each hierarchy that `getUnboxedAnnotations` omits, the unboxed value has the qualifier
+      // of `fallback`.
+      V fallback = resValue;
+      if (fallback == null) {
+        // Neither the type factory nor the store supplies a fallback.  Use the declared return type
+        // of the unboxing method.
+        fallback =
+            analysis.createAbstractValue(
+                analysis.atypeFactory.getAnnotatedType(method).getReturnType());
+      }
       resValue =
           moreSpecificValue(
-              getUnboxedValue(n.getType(), factoryValue, resValue),
-              getUnboxedValue(n.getType(), storeValue, resValue));
-      resValue = moreSpecificValue(getUnboxedValue(n.getType(), receiverValue, resValue), resValue);
+              getUnboxedValue(n.getType(), factoryValue, fallback),
+              getUnboxedValue(n.getType(), storeValue, fallback));
+      // If the adapted `factoryValue` and `storeValue` exist, their qualifiers complete the adapted
+      // receiver value.  Otherwise, `fallback` does.
+      resValue =
+          moreSpecificValue(
+              getUnboxedValue(n.getType(), receiverValue, resValue != null ? resValue : fallback),
+              resValue);
     }
 
     // Do not store the adapted value `resValue`:  a later conversion of the same value would read

@@ -3598,12 +3598,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * adapted value the qualifier, if any, of the call's unadapted value (the more specific of the
    * declared return type and the store's value). In each hierarchy that it omits for the receiver,
    * dataflow gives the adapted receiver the qualifier of the result of the first comparison above
-   * (the more specific of the adapted declared return type and the adapted store value). For
-   * example, if this method maps the declared return type's {@code @A} to {@code @B} but omits that
-   * hierarchy for the receiver, and the store has no value for the call, then the adapted receiver
-   * gets {@code @B}, not {@code @A}. Dataflow limits each adapted value and compares the adapted
-   * values as described below. So, omitting a hierarchy does not necessarily omit a qualifier in
-   * that hierarchy from the result of the unboxing conversion.
+   * (the more specific of the adapted declared return type and the adapted store value) if that
+   * result exists, and otherwise the qualifier of the call's unadapted value. For example, if this
+   * method maps the declared return type's {@code @A} to {@code @B} but omits that hierarchy for
+   * the receiver, and the store has no value for the call, then the adapted receiver gets
+   * {@code @B}, not {@code @A}. Dataflow limits each adapted value and compares the adapted values
+   * as described below. So, omitting a hierarchy does not necessarily omit a qualifier in that
+   * hierarchy from the result of the unboxing conversion.
    *
    * <p>Dataflow limits each adapted value to the qualifier upper bound of the primitive type before
    * comparing them (see {@link QualifierUpperBounds#limitToBound}), so the result might differ from
