@@ -31,6 +31,37 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+The `CaseNode` constructor takes five new boolean arguments, after the list of
+case expressions and before the `Types` argument:
+
+* `labelsUntested`: the CFG omits the test of the case's labels, as for the
+  last case of an exhaustive switch or a case whose label matches every value.
+* `sideEffectSinceSelector`: code that might have side effects, such as an
+  earlier case's guard or a record accessor that a record pattern invokes,
+  can run between the evaluation of the selector expression and the case.
+* `unrepresentedSideEffectSinceSelector`: code that might have side effects,
+  and that the CFG does not represent, such as a record accessor that a record
+  pattern invokes, can run between the evaluation of the selector expression
+  and the case.
+* `labelsMightHaveSideEffects`: testing the case's labels might have a side
+  effect, because a record pattern invokes a record accessor that is not
+  side-effect-free.
+* `guardMightHaveSideEffects`: the case's guard might have a side effect.
+
+Each has a getter method of the same name.  The former four-argument
+constructor has been removed.  New method `CaseNode.getGuardSideEffectNodes()`
+returns the nodes of the case's guard that might have a side effect.
+
+New method `CFAbstractStore.updateForUnknownSideEffect()` removes the
+information that code with arbitrary side effects might invalidate, for code
+that no CFG node represents.  `CFAbstractTransfer.visitCase()` and
+`CFAbstractTransfer.visitInstanceOf()` call it for a case label or an
+`instanceof` whose record pattern invokes a record accessor that is not
+side-effect-free.  A subclass of `CFAbstractStore` that overrides
+`updateForMethodCall()` to remove or keep additional information should
+override `updateForUnknownSideEffect()` in the same way, as
+`InitializationStore` and `LockStore` do.
+
 A default that a type system registers for an element through
 `QualifierDefaults.addElementDefault()` takes precedence over a
 `@DefaultQualifier` annotation on that same element.
@@ -199,6 +230,19 @@ type pattern never matches, such as null.
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
 returns true for a pattern variable nested in a record pattern.
+
+`CFAbstractTransfer.refineCaseLabelBindingVariable()` takes the binding
+variable as a `JavaExpression` and the value that the case matches, instead of
+a `VariableTree` and the selector expression.  The value that the case matches
+is the value of the switch temporary variable, reconciled with the current value
+of the selector expression if code with side effects, such as a guard, might
+have invalidated it; it is null if it is unknown.  If the CFG unboxes the
+selector expression, then the value comes from the original reference, not from
+the switch temporary variable, which holds the unboxed primitive.  The value is
+narrowed by the earlier cases that did not match, but its qualifiers can differ
+from the temporary variable's:  for example, every `int` is `@Interned`, but an
+`Integer` need not be.  So an override should not assume that the value has the
+qualifiers of the switch temporary variable.
 
 `QualifierPolymorphism.resolve(AnnotatedExecutableType, AnnotatedExecutableType)`
 takes an additional first argument, the member reference.
