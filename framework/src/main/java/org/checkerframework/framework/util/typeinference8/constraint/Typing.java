@@ -59,6 +59,12 @@ public class Typing extends TypeConstraint {
   private final boolean qualifiersMustMatch;
 
   /**
+   * True if reducing this constraint has been deferred until after the other constraints in its
+   * constraint set (see {@link ReductionResult.Deferred}), so that it must not be deferred again.
+   */
+  private boolean deferred = false;
+
+  /**
    * Creates a typing constraint.
    *
    * @param parent the constraint whose reduction created this constraint, or null if no constraint
@@ -297,7 +303,27 @@ public class Typing extends TypeConstraint {
       // looking at the type arguments that capture conversion would have changed.
       AbstractType capturedS =
           !T.isRaw() && S.isProper() && S.isWildcardParameterizedType() ? S.capture(context) : S;
-      AbstractType sAsSuper = capturedS.asSuper(T.getJavaType());
+      // If S is, or has as its upper bound, an intersection type, then several of its bounds can
+      // be subtypes of the class of T.  They give the same Java type but can differ in their
+      // annotations, and S is a subtype of T if any of them is.  So prefer a bound whose type
+      // arguments are consistent with the current bounds of the inference variables in T, and
+      // among those one that agrees with the proper type arguments of T, over the first such
+      // bound, which javac uses.
+      // Which bound is chosen depends on the bounds that the inference variables have now, so if
+      // the bounds give views that differ at a type argument of T that contains an inference
+      // variable, then defer the choice until the other constraints in this constraint set, such
+      // as those of later arguments of a method invocation, have been reduced and have added their
+      // bounds.  If the views differ only at proper type arguments of T, then the choice does not
+      // depend on the bounds and adds the same bounds either way, so the constraint is not
+      // deferred, and a deferred constraint can use the bounds that it adds.
+      if (!deferred && !T.isRaw() && capturedS.hasDifferingIntersectionViews(T)) {
+        deferred = true;
+        return new ReductionResult.Deferred(this);
+      }
+      AbstractType sAsSuper = T.isRaw() ? null : capturedS.asSuperThroughAgreeingBound(T);
+      if (sAsSuper == null) {
+        sAsSuper = capturedS.asSuper(T.getJavaType());
+      }
       if (sAsSuper == null) {
         return ConstraintSet.FALSE;
       } else if (sAsSuper.isRaw() || T.isRaw()) {
