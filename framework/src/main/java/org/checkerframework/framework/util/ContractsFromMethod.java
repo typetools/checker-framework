@@ -1,5 +1,6 @@
 package org.checkerframework.framework.util;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -173,6 +174,69 @@ public class ContractsFromMethod {
   }
 
   /**
+   * A contract annotation that is written on a method or constructor, together with the qualifier
+   * that it enforces.
+   *
+   * @param contractAnnotation the contract annotation, such as {@code @RequiresQualifier} or
+   *     {@code @RequiresNonNull}
+   * @param qualifier the qualifier that {@code contractAnnotation} enforces
+   */
+  public record WrittenContractQualifier(
+      AnnotationMirror contractAnnotation, AnnotationMirror qualifier) {}
+
+  /**
+   * Returns the contract annotations that are written on method or constructor {@code
+   * executableElement}, together with the qualifiers that they enforce.
+   *
+   * <p>Unlike {@link #getContracts}, the result is not expanded into one contract per expression,
+   * and duplicates are not removed. Thus, the result contains an entry for each contract
+   * annotation, even one whose expression array is empty and even if two of them express the same
+   * contract. An annotation that is meta-annotated by multiple contract meta-annotations appears
+   * once per meta-annotation. This is useful for issuing a diagnostic at each written contract
+   * annotation.
+   *
+   * @param executableElement the method or constructor whose contract annotations to retrieve
+   * @return the contract annotations on {@code executableElement} and the qualifiers they enforce
+   */
+  public List<WrittenContractQualifier> getWrittenContractQualifiers(
+      ExecutableElement executableElement) {
+    List<WrittenContractQualifier> result = new ArrayList<>();
+    for (Contract.Kind kind : Contract.Kind.values()) {
+      // Framework-defined contract annotations, such as RequiresQualifier, and the elements of
+      // framework-defined wrappers, such as RequiresQualifier.List.
+      List<AnnotationMirror> frameworkContractAnnos = new ArrayList<>();
+      AnnotationMirror frameworkContractAnno =
+          factory.getDeclAnnotation(executableElement, kind.frameworkContractClass);
+      if (frameworkContractAnno != null) {
+        frameworkContractAnnos.add(frameworkContractAnno);
+      }
+      AnnotationMirror frameworkContractListAnno =
+          factory.getDeclAnnotation(executableElement, kind.frameworkContractListClass);
+      if (frameworkContractListAnno != null) {
+        frameworkContractAnnos.addAll(factory.getContractListValues(frameworkContractListAnno));
+      }
+      for (AnnotationMirror anno : frameworkContractAnnos) {
+        AnnotationMirror enforcedQualifier = getQualifierEnforcedByContractAnnotation(anno);
+        if (enforcedQualifier != null) {
+          result.add(new WrittenContractQualifier(anno, enforcedQualifier));
+        }
+      }
+
+      // Type-system-specific contract annotations.
+      for (AnnotationWithMetaAnnotation r :
+          factory.getDeclAnnotationWithMetaAnnotation(executableElement, kind.metaAnnotation)) {
+        AnnotationMirror anno = r.annotation();
+        AnnotationMirror enforcedQualifier =
+            getQualifierEnforcedByContractAnnotation(r.metaAnnotation(), anno);
+        if (enforcedQualifier != null) {
+          result.add(new WrittenContractQualifier(anno, enforcedQualifier));
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
    * Returns the contracts expressed by the given framework contract annotation.
    *
    * @param <T> the type of {@link Contract} to return
@@ -214,10 +278,11 @@ public class ContractsFromMethod {
 
   /**
    * Returns the annotation mirror as specified by the {@code qualifier} element in {@code
-   * contractAnno}. Might return null.
+   * contractAnno}.
    *
    * @param contractAnno a pre- or post-condition annotation, such as {@code @RequiresQualifier}
-   * @return the type annotation specified in {@code contractAnno.qualifier}
+   * @return the type annotation specified in {@code contractAnno.qualifier}, or null if the
+   *     qualifier could not be loaded or is not a supported qualifier of the type system
    */
   private @Nullable AnnotationMirror getQualifierEnforcedByContractAnnotation(
       AnnotationMirror contractAnno) {
@@ -226,11 +291,13 @@ public class ContractsFromMethod {
 
   /**
    * Returns the annotation mirror as specified by the {@code qualifier} element in {@code
-   * contractAnno}, with elements/arguments taken from {@code argumentAnno}. Might return null.
+   * contractAnno}, with elements/arguments taken from {@code argumentAnno}.
    *
-   * @param contractAnno a pre- or post-condition annotation, such as {@code @RequiresQualifier}
-   * @param argumentAnno supplies the elements/fields in the return value
-   * @return the type annotation specified in {@code contractAnno.qualifier}
+   * @param contractAnno a contract meta-annotation, such as {@code @PreconditionAnnotation}
+   * @param argumentAnno a contract annotation that is meta-annotated by {@code contractAnno}; it
+   *     supplies the elements/fields in the return value
+   * @return the type annotation specified in {@code contractAnno.qualifier}, or null if the
+   *     qualifier could not be loaded or is not a supported qualifier of the type system
    */
   private @Nullable AnnotationMirror getQualifierEnforcedByContractAnnotation(
       AnnotationMirror contractAnno, AnnotationMirror argumentAnno) {

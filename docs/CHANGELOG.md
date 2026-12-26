@@ -7,6 +7,11 @@
 
 ### User-visible changes
 
+Under `-AwarnRedundantAnnotations`, the Checker Framework warns, with message
+key `contracts.toptype`, when a pre- or post-condition annotation (such as
+`@RequiresQualifier`, `@EnsuresQualifier`, or a contract annotation defined via
+`@PreconditionAnnotation`) uses the top qualifier, which has no effect.
+
 A refined type that names a local variable (including a formal parameter) or a
 field is discarded when the variable is reassigned.  Assigning an array element,
 as in `maps[0] = other`, does not discard a refined type that names the element,
