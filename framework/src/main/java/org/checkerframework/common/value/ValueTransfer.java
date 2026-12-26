@@ -1262,13 +1262,17 @@ public class ValueTransfer extends CFTransfer {
 
   private @Nullable List<Boolean> calculateBinaryComparison(
       Node leftNode,
-      CFValue leftValue,
+      @Nullable CFValue leftValue,
       Node rightNode,
-      CFValue rightValue,
+      @Nullable CFValue rightValue,
       ComparisonOperators op,
       CFStore thenStore,
       CFStore elseStore,
       boolean isLoopCondition) {
+    if (leftValue == null || rightValue == null) {
+      // The value of an operand is unknown, as for a case label whose switch selector has no value.
+      return null;
+    }
 
     AnnotationMirror leftAnno;
     AnnotationMirror rightAnno;
@@ -1654,8 +1658,8 @@ public class ValueTransfer extends CFTransfer {
       TransferResult<CFValue, CFStore> transferResult,
       Node firstNode,
       Node secondNode,
-      CFValue firstValue,
-      CFValue secondValue,
+      @Nullable CFValue firstValue,
+      @Nullable CFValue secondValue,
       boolean notEqualTo) {
     if (firstValue == null) {
       return transferResult;
