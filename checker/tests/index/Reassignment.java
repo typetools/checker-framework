@@ -796,8 +796,66 @@ public class Reassignment {
     }
   }
 
-  // The same, where the target is a field whose receiver reads the field `f` of `h`, which might
-  // be `boxes[0]`.
+  // The index of the target reads `rows[0]`, which the assignment might assign, so afterward
+  // `rows[rows[0][0]]` might denote a different element than the one that was assigned.
+  void assignmentChangesItsOwnIndex(
+      @IntRange(from = 0, to = 1) int @MinLen(2) [] @MinLen(1) [] rows,
+      @IntRange(from = 0, to = 1) int @MinLen(1) [] b) {
+    rows[rows[0][0]] = b;
+    // :: error: [assignment]
+    int @SameLen("b") [] c = rows[rows[0][0]];
+  }
+
+  // The same, where the SameLen fact comes from the refined type of the right-hand side.
+  void assignmentChangesItsOwnIndexRefinedValue(
+      @IntRange(from = 0, to = 1) int @MinLen(2) [] @MinLen(1) [] rows,
+      @IntRange(from = 0, to = 1) int @MinLen(1) [] b,
+      int[] d) {
+    if (b.length == d.length) {
+      rows[rows[0][0]] = b;
+      // :: error: [assignment]
+      int @SameLen("d") [] c = rows[rows[0][0]];
+      // The fact about `b` and `d` is kept.
+      int @SameLen("d") [] e = b;
+    }
+  }
+
+  // The same, where the right-hand side is a new array.
+  void newArrayAssignmentChangesItsOwnIndex(int @MinLen(1) [][] rows, int[] b) {
+    if (rows[0].length < rows.length) {
+      rows[rows[0].length] = new int[b.length];
+      // :: error: [assignment]
+      int @SameLen("rows[rows[0].length]") [] c = b;
+    }
+  }
+
+  // The same, where the index calls a method that might read the assigned element.
+  void assignmentTargetIndexCallsMethod(int[][] rows, int[] b) {
+    if (index() < rows.length) {
+      rows[index()] = b;
+      // :: error: [assignment]
+      int @SameLen("rows[index()]") [] c = b;
+    }
+  }
+
+  // The same, where the target is a field whose receiver reads the assigned field.
+  void assignmentChangesItsOwnReceiver(Reassignment[] boxes, Reassignment h, int[] b) {
+    if (h.f.length < boxes.length) {
+      boxes[h.f.length].f = b;
+      // :: error: [assignment]
+      int @SameLen("boxes[h.f.length].f") [] c = b;
+    }
+  }
+
+  // The assignment does not change `cube[0]`, so the fact about `cube[0][0]` is established.
+  void assignmentToStableNestedArrayElement(
+      int @MinLen(1) [] @MinLen(1) [][] cube, int[] incoming) {
+    cube[0][0] = incoming;
+    int @SameLen("incoming") [] c = cube[0][0];
+  }
+
+  // The same as `equalityOperandChangesItsOwnIndex`, where the target is a field whose receiver
+  // reads the field `f` of `h`, which might be `boxes[0]`.
   void equalityOperandChangesItsOwnReceiver(
       Reassignment[] boxes, Reassignment h, int[] incoming, int[] saved) {
     if (h.f.length < boxes.length) {

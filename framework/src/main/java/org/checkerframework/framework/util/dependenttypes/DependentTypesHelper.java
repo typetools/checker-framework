@@ -3029,23 +3029,25 @@ public class DependentTypesHelper {
   }
 
   /**
-   * Returns true if evaluating the operands of a comparison might change which variable {@code
-   * target} denotes, where {@code target} is the target of an assignment in {@code ownOperand}. For
-   * example, {@code k = 1} changes what {@code rows[k]} denotes in {@code (rows[k] = f(k = 1)) ==
-   * saved}. The assignment itself might do so too: in {@code (rows[rows[0].length] = incoming) ==
-   * saved}, it changes the index if it assigns {@code rows[0]}. But in {@code (cube[0][0] =
-   * incoming) == saved}, where {@code cube} is an {@code int[][][]}, it does not change {@code
-   * cube[0]} (see {@link #mightRead(JavaExpression, JavaExpression)}).
+   * Returns true if evaluating the given operands, such as those of a comparison, might change which
+   * variable {@code target} denotes, where {@code target} is the target of an assignment in {@code
+   * ownOperand}. For example, {@code k = 1} changes what {@code rows[k]} denotes in {@code (rows[k]
+   * = f(k = 1)) == saved}. The assignment itself might do so too: in {@code (rows[rows[0].length] =
+   * incoming) == saved}, it changes the index if it assigns {@code rows[0]}. But in {@code
+   * (cube[0][0] = incoming) == saved}, where {@code cube} is an {@code int[][][]}, it does not
+   * change {@code cube[0]} (see {@link #mightRead(JavaExpression, JavaExpression)}).
    *
    * @param target the Java expression for the target of an assignment
    * @param ownOperand the operand of the comparison that contains the assignment, or the part of it
    *     that is an assignment node, whose expression might be another assignment node
-   * @param otherOperand the other operand of the comparison
+   * @param otherOperands the other operand of the comparison; empty if the assignment is not
+   *     considered as part of a comparison
    * @return true if evaluating the operands might change which variable {@code target} denotes
    */
-  public boolean mightChangeSelector(JavaExpression target, Node ownOperand, Node otherOperand) {
+  public boolean mightChangeSelector(
+      JavaExpression target, Node ownOperand, Node... otherOperands) {
     for (JavaExpression selector : selectors(target)) {
-      if (mightNameVariableAssignedIn(selector.toString(), otherOperand)
+      if (mightNameVariableAssignedIn(selector.toString(), otherOperands)
           || mightChangeValue(selector, ownOperand)) {
         return true;
       }

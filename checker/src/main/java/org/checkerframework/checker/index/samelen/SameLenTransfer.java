@@ -92,6 +92,16 @@ public class SameLenTransfer extends CFTransfer {
     Node exprNode = node.getExpression();
     Node recNode = node.getTarget();
 
+    // targetRec is the receiver for the left-hand side of the assignment.
+    JavaExpression targetRec = JavaExpression.fromNode(recNode);
+    if (assignmentMightChangeSelector(targetRec, node)) {
+      // Afterward, the target's text might denote a different variable than the one that was
+      // assigned, so store no fact about it.  Also remove the value of the right-hand side, which
+      // `super.visitAssignment` stored for it.
+      result.getRegularStore().clearValue(targetRec);
+      return result;
+    }
+
     // Handle b = new T[a.length]
     if (exprNode instanceof ArrayCreationNode acNode) {
       if (acNode.getDimensions().size() == 1) {
@@ -105,8 +115,6 @@ public class SameLenTransfer extends CFTransfer {
           // lengthNode is known to be "lengthNodeReceiver.length" or
           // "lengthNodeReceiver.length()"
 
-          // targetRec is the receiver for the left-hand side of the assignment.
-          JavaExpression targetRec = JavaExpression.fromNode(recNode);
           JavaExpression otherRec = JavaExpression.fromNode(lengthNodeReceiver);
 
           AnnotationMirror lengthNodeAnnotation =
@@ -130,8 +138,6 @@ public class SameLenTransfer extends CFTransfer {
     // If the left side of the assignment is an array or a string, then have both the right and
     // left side be SameLen of each other.
 
-    JavaExpression targetRec = JavaExpression.fromNode(recNode);
-
     JavaExpression exprRec = JavaExpression.fromNode(exprNode);
 
     if (IndexUtil.isSequenceType(recNode.getType())
@@ -147,6 +153,28 @@ public class SameLenTransfer extends CFTransfer {
     }
 
     return result;
+  }
+
+  /**
+   * Returns true if evaluating {@code assignment} might change which variable its target denotes.
+   * For example, {@code rows[rows[0][0]] = b} might assign {@code rows[0]}, and then afterward
+   * {@code rows[rows[0][0]]} might denote a different element than the one that was assigned.
+   * Likewise, {@code rows[index()] = b} might do so if {@code index()} reads the assigned element.
+   * But {@code cube[0][0] = b} does not change which element its target denotes.
+   *
+   * @param target the Java expression for the target of {@code assignment}
+   * @param assignment an assignment
+   * @return true if evaluating {@code assignment} might change which variable its target denotes
+   */
+  private boolean assignmentMightChangeSelector(JavaExpression target, AssignmentNode assignment) {
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    if (dependentTypesHelper.mightChangeSelector(target, assignment)) {
+      return true;
+    }
+    // `mightChangeSelector` ignores a method call that might read an assigned array element.
+    return target instanceof ArrayAccess
+        && DependentTypesHelper.selectors(target).stream()
+            .anyMatch(selector -> dependentTypesHelper.mightRead(selector, target));
   }
 
   /**
