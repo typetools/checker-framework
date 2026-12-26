@@ -456,6 +456,43 @@ public class AnnotationFileUtilTest {
         barDescriptions);
   }
 
+  /**
+   * Tests that {@link AnnotationFileUtil#archiveEntries} does not read the contents of an entry:
+   * the entry's resource reads them when its {@link AnnotationFileResource#getInputStream} method
+   * is called, so it sees the archive's contents at that time.
+   */
+  @Test
+  public void archiveEntriesAreReadWhenOpened() throws IOException {
+    File zip = new File(tmp.getRoot(), "ajava.zip");
+    AnnotationFileTestUtil.writeJar(zip, "p/Foo-checker.ajava", "package before;");
+    Map<String, List<AnnotationFileResource>> entries =
+        AnnotationFileUtil.archiveEntries(zip, "-checker.ajava");
+    AnnotationFileTestUtil.writeJar(zip, "p/Foo-checker.ajava", "package after;");
+
+    List<AnnotationFileResource> fooEntries = entries.get("p/Foo-checker.ajava");
+    Assert.assertNotNull(fooEntries);
+    Assert.assertEquals(1, fooEntries.size());
+    try (InputStream in = fooEntries.get(0).getInputStream()) {
+      Assert.assertEquals("package after;", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+    }
+  }
+
+  /**
+   * Tests that the resource of an entry that is no longer in the archive throws an exception when
+   * its {@link AnnotationFileResource#getInputStream} method is called.
+   */
+  @Test
+  public void archiveEntryRemovedBeforeReading() throws IOException {
+    File zip = new File(tmp.getRoot(), "ajava.zip");
+    AnnotationFileTestUtil.writeJar(zip, "p/Foo-checker.ajava", "package before;");
+    Map<String, List<AnnotationFileResource>> entries =
+        AnnotationFileUtil.archiveEntries(zip, "-checker.ajava");
+    AnnotationFileTestUtil.writeJar(zip, "p/Bar-checker.ajava", "package after;");
+
+    AnnotationFileResource foo = entries.get("p/Foo-checker.ajava").get(0);
+    Assert.assertThrows(IOException.class, foo::getInputStream);
+  }
+
   /** Tests the normalization of archive entry names. */
   @Test
   public void normalizeEntryName() {

@@ -362,8 +362,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   /**
    * Maps the real path (see {@link AnnotationFileUtil#realPath}) of each archive named by the
    * {@code -Aajava} command-line option to the ajava files in it for this checker, keyed by
-   * normalized entry name (see {@link AnnotationFileUtil#archiveEntries}). Each archive is read
-   * once, rather than once per compilation unit.
+   * normalized entry name (see {@link AnnotationFileUtil#archiveEntries}). Each archive's entries
+   * are listed once, rather than once per compilation unit. The cache holds no entry contents: an
+   * entry is read only when it is parsed.
    */
   private final Map<File, Map<String, List<AnnotationFileResource>>> ajavaArchiveEntries =
       new HashMap<>();
