@@ -1401,7 +1401,8 @@ public class InferenceFactory {
 
   /**
    * Creates and returns the set of checked exception constraints for the given lambda or method
-   * reference.
+   * reference. Also sets the throws bound of each uninstantiated inference variable in the throws
+   * clause of the function type of {@code targetType}.
    *
    * @param expression a lambda or method reference expression
    * @param targetType the target type of {@code expression}
@@ -1448,6 +1449,12 @@ public class InferenceFactory {
     if (es.isEmpty()) {
       return ConstraintSet.TRUE;
     }
+    // JLS 18.2.5 implies the bound `throws ei` for each inference variable, no matter which checked
+    // exceptions `expression` throws, if any.
+    for (UseOfVariable ei : es) {
+      ei.setHasThrowsBound(true);
+    }
+
     List<ThrownCheckedException> thrownExceptions;
     if (expression instanceof LambdaExpressionTree let) {
       thrownExceptions = CheckedExceptionsUtil.thrownCheckedExceptions(let, context);
@@ -1484,7 +1491,6 @@ public class InferenceFactory {
                   new ProperType(xiAnnotated, context),
                   ei,
                   TypeConstraint.Kind.SUBTYPE));
-          ei.setHasThrowsBound(true);
         }
       }
     }
