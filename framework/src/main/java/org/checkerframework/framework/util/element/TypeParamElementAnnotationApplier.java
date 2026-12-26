@@ -48,7 +48,10 @@ abstract class TypeParamElementAnnotationApplier extends IndexedElementAnnotatio
   private static final Set<AnnotatedTypeVariable> inProgress =
       Collections.newSetFromMap(new IdentityHashMap<>());
 
+  /** The type parameter to whose bounds this object applies annotations. */
   protected final AnnotatedTypeVariable typeParam;
+
+  /** The type factory, which determines the supported qualifiers and creates annotated types. */
   protected final AnnotatedTypeFactory typeFactory;
 
   /**
