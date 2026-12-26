@@ -1007,7 +1007,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * instance must be checked separately. Likewise, a method whose annotation lists a formal
    * parameter may modify the enclosing instances of the object that the parameter denotes, so they
    * are checked if the corresponding argument is the object under construction, as in {@code
-   * edit(this)} or {@code new Editor(this)}.
+   * edit(this)} or {@code new Editor(this)}, or is a local variable that might hold it.
    *
    * <p>The callee's annotation might be declared in a supertype, such as a top-level interface,
    * whose {@code this} has no enclosing instance. The method that runs is that of the object under
@@ -1072,6 +1072,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // as a callee may modify those of its receiver.  For example, `edit(this)`, where `edit` is
       // annotated `@SideEffectsOnly("#1")`, may modify `Outer.this`.
       denoted = arguments.get(formalParameter.getIndex() - 1);
+      if (denoted instanceof LocalVariable localVariable
+          && objectUnderConstructionAliases.containsKey(localVariable.getElement())) {
+        // The argument might be the object under construction, as in `Inner alias = this;
+        // edit(alias);`.  If the local variable might also hold another object, the enclosing
+        // instances of that object need no separate check:  they are reached through the expression
+        // that permits modification of that object.
+        denoted = new ThisReference(thisType);
+      }
       declaredType = formalParameter.getType();
       isReceiver = false;
     } else {
