@@ -71,6 +71,60 @@ public class EnhancedForConversion {
     }
   }
 
+  // RawSource.iterator() returns a raw type.  Neither iterator() method overrides the other.
+  // Iterator<String> is a subtype of the raw Iterator, so the loop calls Iterable.iterator().  (The
+  // Nullness Checker test EnhancedForIteratorResolution.java tests a call that resolves to a method
+  // whose return type is return-type-substitutable only by unchecked conversion.)
+  @SuppressWarnings("rawtypes")
+  interface RawSource {
+    Iterator iterator();
+  }
+
+  @SuppressWarnings("unchecked")
+  interface RawIterable extends RawSource, Iterable<String> {}
+
+  void rawIterator(RawIterable strings) {
+    for (String s : strings) {}
+  }
+
+  // Iterator<String> is a subtype of the raw Iterator, so the above test does not require unchecked
+  // conversion.  Neither RawSubIterator nor Iterator<String> is a subtype of the other, so method
+  // resolution chooses RawSubSource.iterator() only because RawSubIterator is
+  // return-type-substitutable for Iterator<String> by unchecked conversion.
+  @SuppressWarnings("rawtypes")
+  interface RawSubIterator extends Iterator {}
+
+  interface RawSubSource {
+    RawSubIterator iterator();
+  }
+
+  @SuppressWarnings("unchecked")
+  interface RawSubIterable extends RawSubSource, Iterable<String> {}
+
+  void rawSubIterator(RawSubIterable strings) {
+    for (String s : strings) {}
+  }
+
+  // RawOddIntegers.iterator() returns a raw type, but JLS 14.14.2 says that the loop's iterator
+  // has type Iterator<@Odd Integer>, so the loop unboxes the result of next().
+  @SuppressWarnings({"rawtypes", "unchecked"})
+  abstract static class RawOddIntegers implements Iterable<@Odd Integer> {
+    @Override
+    public abstract Iterator iterator();
+  }
+
+  void unboxRawIterator(RawOddIntegers odds) {
+    for (int x : odds) {
+      @Odd int y = x;
+    }
+  }
+
+  void unboxAndWidenRawIterator(RawOddIntegers odds) {
+    for (long x : odds) {
+      @Odd long y = x;
+    }
+  }
+
   void unboxArray(@Odd Integer[] array) {
     for (int x : array) {
       @Odd int y = x;
