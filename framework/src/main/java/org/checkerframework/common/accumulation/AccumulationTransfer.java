@@ -17,6 +17,7 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.checker.nullness.qual.PolyNull;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -88,7 +89,8 @@ public class AccumulationTransfer
    */
   @Override
   @Pure
-  public AccumulationValue moreSpecificValue(AccumulationValue value1, AccumulationValue value2) {
+  public @PolyNull AccumulationValue moreSpecificValue(
+      @PolyNull AccumulationValue value1, @PolyNull AccumulationValue value2) {
     if (value1 == null) {
       return value2;
     }

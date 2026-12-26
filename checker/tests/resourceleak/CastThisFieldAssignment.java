@@ -7,7 +7,7 @@ import org.checkerframework.checker.mustcall.qual.*;
 
 @InheritableMustCall("close")
 class CastThisFieldAssignment implements Closeable {
-  @Owning InputStream is;
+  private @Owning InputStream is;
 
   CastThisFieldAssignment(@Owning InputStream is) {
     this.is = is;

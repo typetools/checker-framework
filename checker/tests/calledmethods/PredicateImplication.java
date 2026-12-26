@@ -1019,7 +1019,6 @@ public class PredicateImplication {
     void a() {}
 
     // The body might call a() before returning this.
-    @SuppressWarnings("calledmethods") // the body is irrelevant
     @This @CalledMethodsPredicate("z || !z") MightCallA m() {
       return this;
     }
@@ -1136,7 +1135,7 @@ public class PredicateImplication {
   }
 
   abstract static class GenericFluent<B> {
-    @SuppressWarnings({"unchecked", "calledmethods"}) // the body is irrelevant
+    @SuppressWarnings("unchecked") // the body is irrelevant
     @This B m() {
       return (@This B) this;
     }
