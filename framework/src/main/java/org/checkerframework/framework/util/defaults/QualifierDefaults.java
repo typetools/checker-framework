@@ -495,9 +495,16 @@ public class QualifierDefaults {
 
     for (Tree t : path) {
       switch (t.getKind()) {
-        case ANNOTATED_TYPE, ANNOTATION -> {
+        case ANNOTATION -> {
           // If the tree is in an annotation, then there is no relevant scope.
           return null;
+        }
+        case ANNOTATED_TYPE -> {
+          // A type within an annotated type, such as `Sub<String>` in `Sub<String>.@NonNull Inner`,
+          // is in the scope of the enclosing declaration.
+          if (prev == null) {
+            return null;
+          }
         }
         case VARIABLE -> {
           VariableTree vtree = (VariableTree) t;

@@ -51,4 +51,24 @@ public class CovariantLowerBoundedWildcard {
     Pair<? super @Tainted String, ? super @Tainted String> p1 = untainted;
     Pair<? super @Tainted String, ? super @Untainted String> p2 = untainted;
   }
+
+  interface Function<A, B> {
+    B apply(A a);
+  }
+
+  interface Source<T> {
+    void toTainted(Function<View<T>, View<@Tainted T>> f);
+
+    void fromTainted(Function<View<@Tainted T>, View<T>> f);
+
+    void fromUntainted(Function<View<@Untainted T>, View<T>> f);
+  }
+
+  // Unlike a wildcard, a captured type variable does not contain its upper bound.
+  void capturedTypeVariable(Source<? super @Untainted String> source) {
+    source.toTainted(v -> v);
+    // :: error: [return]
+    source.fromTainted(v -> v);
+    source.fromUntainted(v -> v);
+  }
 }

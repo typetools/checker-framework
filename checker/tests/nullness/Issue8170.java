@@ -3,6 +3,7 @@
 // https://github.com/typetools/checker-framework/issues/8170
 
 import java.util.List;
+import java.util.function.Supplier;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.qual.DefaultQualifier;
@@ -476,7 +477,11 @@ public class Issue8170 {
   }
 
   static class GenericParent<T extends @Nullable Object> {
-    class GenericInner<V> {}
+    class GenericInner<V> {
+      T get() {
+        throw new AssertionError();
+      }
+    }
   }
 
   static class GenericChild<U extends @Nullable Object> extends GenericParent<U> {}
@@ -489,6 +494,17 @@ public class Issue8170 {
     // The Checker Framework does not compare the type arguments of enclosing types, so it accepts
     // this assignment.
     GenericChild<@NonNull String>.GenericInner<String> bad = nullableInner;
+  }
+
+  // The qualifier on the type argument of the prefix reaches the result of a method of the
+  // inherited member type.
+  void inheritedGenericInnerGetter(GenericChild<@Nullable String>.GenericInner<String> g) {
+    // :: error: [assignment]
+    @NonNull String t = g.get();
+  }
+
+  void inheritedGenericInnerGetterNonNull(GenericChild<@NonNull String>.GenericInner<String> g) {
+    @NonNull String t = g.get();
   }
 
   static class GetterParent<T extends @Nullable Object> {
@@ -567,4 +583,22 @@ public class Issue8170 {
     Object bad = (StrictChild<@Nullable String>.Inner[]) o;
     Object ok = (StrictChild<@NonNull String>.Inner[]) o;
   }
+
+  // The unannotated type argument of the prefix receives the default of the method, so it is
+  // @Nullable, which the bound of StrictChild forbids.
+  @DefaultQualifier(Nullable.class)
+  // :: error: [type.argument]
+  void strictChildDefaultQualifier(StrictChild<String>.@NonNull Inner i) {}
+
+  // The type of `SupplierSub<@Nullable String>.Inner` in the implements clause can be computed
+  // while the supertypes of SupplierSub are being computed for another use of SupplierSub, such as
+  // the parameter type of `supplierSubUse`.  `sub.get()` has the type argument of Supplier in that
+  // implements clause, whose enclosing type is `Super<@Nullable String>`.
+  void supplierSubUse(SupplierSub<String>.Inner i, SupplierSub<String> sub) {
+    // :: error: [assignment]
+    @NonNull String value = sub.get().get();
+  }
+
+  abstract static class SupplierSub<S extends @Nullable Object> extends Super<S>
+      implements Supplier<SupplierSub<@Nullable String>.Inner> {}
 }

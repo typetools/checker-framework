@@ -22,6 +22,15 @@ public class ArrayOfQualifierParameterClass {
     @Untainted Buffer[] a = (@Untainted Buffer[]) o;
   }
 
+  // Every use of Fixed is a subtype of its declaration bound `@Untainted`, the bottom qualifier.
+  @Untainted @HasQualifierParameter(Tainted.class)
+  static class Fixed {}
+
+  // Every element of a Fixed[] is an `@Untainted Fixed`.
+  void fixedElements(@Tainted Object o) {
+    @Untainted Fixed[] a = (@Untainted Fixed[]) o;
+  }
+
   // String has no qualifier parameter, and every String is a `@Tainted String`.
   void noQualifierParameter(@Tainted Object o) {
     @Tainted String[] a = (@Tainted String[]) o;

@@ -455,6 +455,27 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
   private final Set<FactoryAndClass> inheritedEnclosingTypeInProgress = new HashSet<>();
 
   /**
+   * The number of times that {@link #inheritedEnclosingType} has returned null because computing
+   * its result requires the type of a class that this visitor is already computing. The type of a
+   * type tree that is computed while this count increases can lack qualifiers that are written in
+   * the tree, so {@link AnnotatedTypeFactory#fromTypeTree} does not cache it. For example, for
+   * {@code class Sub<S> extends Super<S> implements Supplier<Sub<@Nullable String>.Inner>}, the
+   * enclosing type of {@code Sub<@Nullable String>.Inner} lacks {@code @Nullable} if it is computed
+   * while the supertypes of {@code Sub} are being computed for another use of {@code Sub}.
+   */
+  private int truncatedEnclosingTypeCount = 0;
+
+  /**
+   * Returns the number of times that {@link #inheritedEnclosingType} has returned null because
+   * computing its result requires the type of a class that this visitor is already computing.
+   *
+   * @return the number of times that {@link #inheritedEnclosingType} has returned null
+   */
+  /*package-private*/ int getTruncatedEnclosingTypeCount() {
+    return truncatedEnclosingTypeCount;
+  }
+
+  /**
    * Returns {@code prefixType} as an instance of {@code enclosingType}, a supertype of it, such as
    * {@code Super<@Nullable String>} for {@code Sub<@Nullable String>} where {@code class Sub<S>
    * extends Super<S>}. A type argument of the result that comes from a type argument of {@code
@@ -473,6 +494,12 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
    * this method is already computing a supertype of that class, as for {@code Sub<S>.Inner} in
    * {@code class Sub<S> extends Super<S> implements Comparable<Sub<S>.Inner>}.
    *
+   * <p>When this method returns null, the enclosing type lacks the qualifiers that are written on
+   * the type arguments of the prefix, so a checker can miss an error. For example, in {@code class
+   * Sub<S, U extends Sub<@Nullable String, U>.Inner> extends Super<S>}, the upper bound of {@code
+   * U} lacks {@code @Nullable}, so the Nullness Checker does not report a dereference of the result
+   * of a method of {@code Inner} whose return type is the type parameter of {@code Super}.
+   *
    * @param prefixType the type of the prefix of a member select (the part before the last dot),
    *     such as {@code Sub<@Nullable String>} in {@code Sub<@Nullable String>.Inner}; it is not yet
    *     defaulted
@@ -489,12 +516,14 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
     if (f.declarationFromElement(prefixElement) instanceof ClassTree classTree) {
       for (TypeParameterTree typeParameterTree : classTree.getTypeParameters()) {
         if (visitedTypeParameter.containsKey(typeParameterTree)) {
+          truncatedEnclosingTypeCount++;
           return null;
         }
       }
     }
     FactoryAndClass inProgress = new FactoryAndClass(f, prefixElement);
     if (!inheritedEnclosingTypeInProgress.add(inProgress)) {
+      truncatedEnclosingTypeCount++;
       return null;
     }
     try {

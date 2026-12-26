@@ -451,10 +451,13 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
               canBeCovariant);
       history.put(inside, outside, currentTop, result);
       return result;
-    } else if (TypesUtils.isCapturedTypeVariable(outside.getUnderlyingType())) {
+    } else if (!canBeCovariant && TypesUtils.isCapturedTypeVariable(outside.getUnderlyingType())) {
       // Sometimes the wildcard has been captured too early, so treat the captured type
       // variable as wildcard.
       // This is all cases except bullet 6, "T <= T".
+      // Do not do so for a covariant type argument:  a wildcard contains its upper bound, but a
+      // captured type variable does not.  If View is covariant and C is a captured type variable,
+      // then View<U> is a subtype of View<C> only if U is a subtype of C.
       AnnotatedTypeVariable outsideTypeVar = (AnnotatedTypeVariable) outside;
 
       // Add a placeholder in case of recursion, to prevent infinite regress.
@@ -464,7 +467,7 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
               inside,
               outsideTypeVar.getLowerBound(),
               outsideTypeVar.getUpperBound(),
-              canBeCovariant);
+              /* canBeCovariant= */ false);
       history.put(inside, outside, currentTop, result);
       if (result) {
         return true;
