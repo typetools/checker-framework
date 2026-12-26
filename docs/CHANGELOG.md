@@ -31,6 +31,12 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+`CalledMethodsTransfer` calls a new four-argument overload of
+`accumulateInExceptionalStores()`, which takes the value of the target before
+the invocation.  The three-argument overload is deprecated.  A subclass that
+overrides the three-argument overload should override the four-argument one
+instead.
+
 A default that a type system registers for an element through
 `QualifierDefaults.addElementDefault()` takes precedence over a
 `@DefaultQualifier` annotation on that same element.
