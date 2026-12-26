@@ -7,9 +7,12 @@ import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.javacutil.TreeUtils;
@@ -64,6 +67,26 @@ public class MethodInvocationNode extends Node {
    * <p>Is set by {@link #setEnhancedForLoop}.
    */
   protected @Nullable EnhancedForLoopTree enhancedForLoop;
+
+  /**
+   * Types that label exceptional edges of this node, where the label is not the type of the
+   * exception that the invoked method throws: control flows along such an edge when the invoked
+   * method throws an exception of any type. Usually empty.
+   *
+   * <p>Suppose that this MethodInvocationNode is a synthetic {@code close()} call on a path on
+   * which an exception (the primary exception) is pending when a try-with-resources statement
+   * closes a resource. Then the statement suppresses any exception that {@code close()} throws (by
+   * passing it to {@link Throwable#addSuppressed} on the primary exception, so that it does not
+   * propagate) and rethrows the primary exception. If the invoked {@code close()} method is
+   * annotated {@link org.checkerframework.dataflow.qual.TerminatesExecution}, these are the
+   * possible types of the primary exception; otherwise, this set is empty.
+   *
+   * <p>A fact that holds only when the invoked method throws an exception of a particular type,
+   * such as an exceptional postcondition, does not hold on an edge labeled by one of these types.
+   *
+   * <p>Is set by {@link #setSuppressingExceptionTypes}.
+   */
+  protected Set<TypeMirror> suppressingExceptionTypes = Collections.emptySet();
 
   /**
    * Whether a method invocation is a boxing or unboxing conversion that the CFG builder inserted
@@ -204,6 +227,36 @@ public class MethodInvocationNode extends Node {
    */
   public void setEnhancedForLoop(@Nullable EnhancedForLoopTree enhancedForLoop) {
     this.enhancedForLoop = enhancedForLoop;
+  }
+
+  /**
+   * Returns the types that label exceptional edges of this node, where the label is not the type of
+   * the exception that the invoked method throws: control flows along such an edge when the invoked
+   * method throws an exception of any type. Usually empty. This node also has its own exceptional
+   * edges, each labeled by a type of exception that the invoked method might throw.
+   *
+   * <p>A fact that holds only when the invoked method throws an exception of a particular type,
+   * such as an exceptional postcondition, does not hold on an edge labeled by one of these types.
+   *
+   * @return the types that label exceptional edges of this node along which control flows when the
+   *     invoked method throws an exception of any type
+   * @see #suppressingExceptionTypes
+   */
+  public Set<TypeMirror> getSuppressingExceptionTypes() {
+    return suppressingExceptionTypes;
+  }
+
+  /**
+   * Sets the types that label exceptional edges of this node, where the label is not the type of
+   * the exception that the invoked method throws: control flows along such an edge when the invoked
+   * method throws an exception of any type.
+   *
+   * @param suppressingExceptionTypes the types that label exceptional edges of this node along
+   *     which control flows when the invoked method throws an exception of any type
+   * @see #getSuppressingExceptionTypes()
+   */
+  public void setSuppressingExceptionTypes(Set<TypeMirror> suppressingExceptionTypes) {
+    this.suppressingExceptionTypes = suppressingExceptionTypes;
   }
 
   /**
