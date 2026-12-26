@@ -221,7 +221,8 @@ public class DefaultQualifierKindHierarchy implements QualifierKindHierarchy {
               qualifierKind, StringsP.join(", ", tops));
         } else if (!tops.contains(qualifierKind.top)) {
           throw new TypeSystemError(
-              "Polymorphic qualifier %s has invalid top %s. Top qualifiers: %s",
+              "Polymorphic qualifier %s has invalid top %s: the argument of @PolymorphicQualifier"
+                  + " must be a top qualifier. Top qualifiers: [%s]",
               qualifierKind, qualifierKind.top, StringsP.join(", ", tops));
         }
       }
@@ -413,6 +414,14 @@ public class DefaultQualifierKindHierarchy implements QualifierKindHierarchy {
         throw new TypeSystemError(
             "Polymorphic qualifier %s's top, %s, is not a qualifier.", qualifierKind, topName);
       }
+
+      if (!tops.contains(qualifierKind.top)) {
+        throw new TypeSystemError(
+            "Polymorphic qualifier %s has invalid top %s: the argument of @PolymorphicQualifier"
+                + " must be a top qualifier. Top qualifiers: [%s]",
+            qualifierKind, qualifierKind.top, StringsP.join(", ", tops));
+      }
+
       qualifierKind.strictSuperTypes = Collections.singleton(qualifierKind.top);
       qualifierKind.top.poly = qualifierKind;
     }
