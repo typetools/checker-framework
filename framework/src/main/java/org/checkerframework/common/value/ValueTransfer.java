@@ -1,17 +1,21 @@
 package org.checkerframework.common.value;
 
+import com.sun.source.tree.ArrayAccessTree;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.LiteralTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.SwitchExpressionTree;
 import com.sun.source.tree.SwitchTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreeScanner;
@@ -1581,9 +1585,10 @@ public class ValueTransfer extends CFTransfer {
    * an {@code Integer i}, then this method also adds {@code anno} for the boxed value {@code i},
    * which has the same numeric value. The same holds if {@code node} is an integral widening of
    * such an unboxing call, as in {@code i == 1L}. It does not do so if the boxed value might be
-   * reassigned after it is unboxed and before the comparison, as in {@code i == (i = 2) - 1}. If
-   * the boxed value is an assignment, then this method adds {@code anno} only for the parts of it
-   * that {@link #splitBoxedAssignments} returns.
+   * reassigned after it is unboxed and before the comparison, as in {@code i == (i = 2) - 1}, or if
+   * evaluating the boxed value might change what it denotes, as in {@code a[h.n + (h = q).ZERO] ==
+   * 1}. If the boxed value is an assignment, then this method adds {@code anno} only for the parts
+   * of it that {@link #splitBoxedAssignments} returns.
    *
    * @param store the store to side-effect
    * @param anno the new value for the node
@@ -1641,13 +1646,14 @@ public class ValueTransfer extends CFTransfer {
    *       of its assignment might change what it denotes, as in {@code p.f = (p = q).g}.
    *   <li>The innermost right-hand side is included only if every target is a local variable that
    *       it does not contain: otherwise, an assignment might change what it denotes, as in {@code
-   *       i = a[i]}.
+   *       i = a[i]}. It is also not included if evaluating it might change what it denotes (see
+   *       {@link #evaluationMightChangeDenotation}).
    * </ul>
    *
    * @param boxed the receiver of an unboxing call
    * @return the parts of {@code boxed} that have its value
    */
-  private static List<Node> splitBoxedAssignments(Node boxed) {
+  private List<Node> splitBoxedAssignments(Node boxed) {
     if (!(boxed instanceof AssignmentNode)) {
       return Collections.singletonList(boxed);
     }
@@ -1683,7 +1689,8 @@ public class ValueTransfer extends CFTransfer {
     }
     if (allTargetsLocal) {
       JavaExpression rhsJe = JavaExpression.fromNode(node);
-      if (localTargets.stream().noneMatch(rhsJe::containsSyntacticEqualJavaExpression)) {
+      if (localTargets.stream().noneMatch(rhsJe::containsSyntacticEqualJavaExpression)
+          && !evaluationMightChangeDenotation(node)) {
         result.add(node);
       }
     }
@@ -1695,7 +1702,8 @@ public class ValueTransfer extends CFTransfer {
    * {@code Integer i}, or an integral widening of such a call, as in {@code i == 1L}, returns the
    * boxed value {@code i}, which has the same numeric value. Returns null otherwise, or if the
    * boxed value might be reassigned after it is unboxed and before the comparison, as in {@code i
-   * == (i = 2) - 1}.
+   * == (i = 2) - 1}, or if evaluating the boxed value might change what it denotes, as in {@code
+   * a[h.n + (h = q).ZERO] == 1}.
    *
    * @param node an operand of a comparison
    * @return the boxed value that {@code node} unboxes, or null
@@ -1711,11 +1719,67 @@ public class ValueTransfer extends CFTransfer {
     }
     if (unwidened instanceof MethodInvocationNode unboxing && unboxing.isUnboxing()) {
       Node receiver = unboxing.getTarget().getReceiver();
-      if (!mightBeReassignedBeforeComparison(receiver)) {
+      // If the receiver is an assignment, splitBoxedAssignments determines which of its parts have
+      // the value of the receiver.
+      if (!mightBeReassignedBeforeComparison(receiver)
+          && (receiver instanceof AssignmentNode || !evaluationMightChangeDenotation(receiver))) {
         return receiver;
       }
     }
     return null;
+  }
+
+  /**
+   * Returns true if evaluating {@code node} might change what {@code node} denotes, because its
+   * evaluation reads a variable and then might write it. For example, {@code a[h.n + (h = q).ZERO]}
+   * reads {@code h.n} before it assigns {@code h}. The {@link JavaExpression} for a node does not
+   * reveal such a write: if {@code ZERO} is a static field, then the JavaExpression for {@code (h =
+   * q).ZERO} does not mention the assignment.
+   *
+   * <p>This method is conservative. It ignores the subexpression that is evaluated first, such as
+   * {@code C.f} in {@code C.f[i]}, if that is a variable or a call to a side-effect-free method. In
+   * the rest of {@code node}, it treats as a write everything that {@link WriteScanner} does, such
+   * as any method invocation.
+   *
+   * @param node a node that is not an assignment
+   * @return true if evaluating {@code node} might change what {@code node} denotes
+   */
+  private boolean evaluationMightChangeDenotation(Node node) {
+    if (JavaExpression.fromNode(node) instanceof LocalVariable) {
+      return false;
+    }
+    Tree tree = node.getTree();
+    WriteScanner scanner = new WriteScanner(null);
+    // Each iteration scans the parts of `tree` that are evaluated after its first subexpression,
+    // then sets `tree` to that subexpression.
+    while (tree != null) {
+      if (tree instanceof ParenthesizedTree parenthesized) {
+        tree = parenthesized.getExpression();
+      } else if (tree instanceof TypeCastTree cast) {
+        tree = cast.getExpression();
+      } else if (tree instanceof IdentifierTree || tree instanceof LiteralTree) {
+        return scanner.mightWrite;
+      } else if (tree instanceof MemberSelectTree memberSelect) {
+        tree = memberSelect.getExpression();
+      } else if (tree instanceof ArrayAccessTree arrayAccess) {
+        scanner.scan(arrayAccess.getIndex(), null);
+        tree = arrayAccess.getExpression();
+      } else if (tree instanceof MethodInvocationTree invocation) {
+        ExecutableElement method = TreeUtils.elementFromUse(invocation);
+        if (!atypeFactory.isSideEffectFree(method)
+            // The call might initialize the method's class, after the arguments are evaluated.
+            || (ElementUtils.isStatic(method) && !invocation.getArguments().isEmpty())) {
+          return true;
+        }
+        scanner.scan(invocation.getArguments(), null);
+        tree = invocation.getMethodSelect();
+      } else {
+        scanner.scan(tree, null);
+        return scanner.mightWrite;
+      }
+    }
+    // There is no tree to examine.
+    return true;
   }
 
   /**

@@ -1,5 +1,6 @@
 import org.checkerframework.common.value.qual.IntRange;
 import org.checkerframework.common.value.qual.IntVal;
+import org.checkerframework.dataflow.qual.Pure;
 
 // A case constant or a numeric comparison refines a value whose type is a primitive wrapper class,
 // such as Integer.  The CFG unboxes such a value before comparing it.
@@ -193,6 +194,74 @@ public class BoxedComparison {
       @IntVal(1) Integer one = staticField;
       // :: error: [assignment]
       @IntVal(1) Integer notOne = this.field;
+    }
+  }
+
+  static class Indexed {
+    static final int ZERO = 0;
+    int n;
+  }
+
+  // Evaluating the operand changes what it denotes:  it reads `h.n` before it assigns `h`.
+  void operandThatWritesItsOwnPart(Integer[] a, Indexed h, Indexed q) {
+    if (a[h.n + (h = q).ZERO] == 1) {
+      // :: error: [assignment]
+      @IntVal(1) Integer one = a[h.n + Indexed.ZERO];
+    }
+  }
+
+  void loopOperandThatWritesItsOwnPart(Integer[] a, Indexed h, Indexed q) {
+    while (a[h.n + (h = q).ZERO] < 5) {
+      // :: error: [assignment]
+      @IntRange(to = 4) Integer small = a[h.n + Indexed.ZERO];
+    }
+  }
+
+  void selectorThatWritesItsOwnPart(Integer[] a, Indexed h, Indexed q) {
+    switch (a[h.n + (h = q).ZERO]) {
+      case 1:
+        // :: error: [assignment]
+        @IntVal(1) Integer one = a[h.n + Indexed.ZERO];
+        break;
+      default:
+        break;
+    }
+  }
+
+  void rightHandSideThatWritesItsOwnPart(Integer i, Integer[] a, Indexed h, Indexed q) {
+    if ((i = a[h.n + (h = q).ZERO]) == 1) {
+      @IntVal(1) Integer one = i;
+      // :: error: [assignment]
+      @IntVal(1) Integer element = a[h.n + Indexed.ZERO];
+    }
+  }
+
+  // Evaluating these operands writes nothing, so the comparison refines them.
+  void stableOperands(Integer[] a, int k, Indexed h) {
+    if (a[k] == 1) {
+      @IntVal(1) Integer one = a[k];
+    }
+    if (a[h.n + Indexed.ZERO] == 1) {
+      @IntVal(1) Integer one = a[h.n + Indexed.ZERO];
+    }
+    while (a[k] < 5) {
+      @IntRange(to = 4) Integer small = a[k];
+    }
+  }
+
+  static Integer[] staticArray = {1, 2};
+
+  @Pure
+  Integer pureMethod() {
+    return 1;
+  }
+
+  void stableStaticFieldAndMethodCall(int k) {
+    if (staticArray[k] == 1) {
+      @IntVal(1) Integer one = staticArray[k];
+    }
+    if (pureMethod() == 1) {
+      @IntVal(1) Integer one = pureMethod();
     }
   }
 }
