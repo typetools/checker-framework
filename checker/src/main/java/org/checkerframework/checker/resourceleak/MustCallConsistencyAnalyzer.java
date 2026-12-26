@@ -1873,7 +1873,8 @@ public class MustCallConsistencyAnalyzer {
     Types types = cmAtf.getProcessingEnv().getTypeUtils();
     List<TypeElement> candidates = new ArrayList<>();
     while (receiver instanceof TypeCastNode cast) {
-      TypeElement castClass = TypesUtils.getTypeElement(cast.getType());
+      // The erasure of a type variable or an intersection type is the class that bounds it.
+      TypeElement castClass = TypesUtils.getTypeElement(types.erasure(cast.getType()));
       if (castClass != null) {
         candidates.add(castClass);
       }
@@ -2404,16 +2405,18 @@ public class MustCallConsistencyAnalyzer {
         // CreatesMustCallForToJavaExpression issues.
         continue;
       }
-      JavaExpression adaptedTarget =
-          ViewpointAdaptJavaExpression.viewpointAdapt(target, receiver, arguments);
-      // Viewpoint adaptation replaces even a qualified `Outer.this` by the receiver of the
-      // invocation, so the class of a `this` in the result might be wrong.  In that case,
-      // conservatively ignore the class, as JavaExpression#equals does.
+      // A qualified `Outer.this` denotes an enclosing object of the receiver of the invocation, but
+      // viewpoint adaptation would replace it by the receiver itself.  So, retain it, and
+      // conservatively assume that it is the same object as any `this` that it might be.
       ThisReference targetThis = target.containedOfClass(ThisReference.class);
-      boolean isOtherThis =
+      boolean isOuterThis =
           targetThis != null
               && !Objects.equals(TypesUtils.getTypeElement(targetThis.getType()), declaringClass);
-      if (isOtherThis ? adaptedTarget.equals(fieldExpr) : areSameField(adaptedTarget, fieldExpr)) {
+      JavaExpression adaptedTarget =
+          isOuterThis
+              ? ViewpointAdaptJavaExpression.viewpointAdapt(target, arguments)
+              : ViewpointAdaptJavaExpression.viewpointAdapt(target, receiver, arguments);
+      if (areSameField(adaptedTarget, fieldExpr, isOuterThis)) {
         return true;
       }
     }
@@ -2450,12 +2453,20 @@ public class MustCallConsistencyAnalyzer {
    *
    * @param expr1 an expression
    * @param expr2 an expression
+   * @param permitSubclass if true, two {@code this} references match if the class of one is the
+   *     same as, or a subclass of, the class of the other, because they might denote the same
+   *     object; if false, they match only if their classes are the same
    * @return true if the two expressions are the same
    */
-  private boolean areSameField(JavaExpression expr1, JavaExpression expr2) {
+  private boolean areSameField(JavaExpression expr1, JavaExpression expr2, boolean permitSubclass) {
     if (expr1 instanceof FieldAccess fa1 && expr2 instanceof FieldAccess fa2) {
       return fa1.getField().equals(fa2.getField())
-          && (fa1.isStatic() || areSameField(fa1.getReceiver(), fa2.getReceiver()));
+          && (fa1.isStatic() || areSameField(fa1.getReceiver(), fa2.getReceiver(), permitSubclass));
+    }
+    if (permitSubclass && expr1 instanceof ThisReference && expr2 instanceof ThisReference) {
+      Types types = cmAtf.getProcessingEnv().getTypeUtils();
+      return TypesUtils.isErasedSubtype(expr1.getType(), expr2.getType(), types)
+          || TypesUtils.isErasedSubtype(expr2.getType(), expr1.getType(), types);
     }
     return areSame(expr1, expr2);
   }
