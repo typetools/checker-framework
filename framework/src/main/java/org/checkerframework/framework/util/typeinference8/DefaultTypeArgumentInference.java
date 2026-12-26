@@ -1,11 +1,14 @@
 package org.checkerframework.framework.util.typeinference8;
 
+import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.SwitchExpressionTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.Tree.Kind;
 import com.sun.source.util.TreePath;
@@ -36,6 +39,7 @@ import org.checkerframework.framework.util.typeinference8.util.Theta;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TreeUtilsAfterJava17.CaseUtils;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.MapsP;
 
@@ -363,8 +367,14 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
 
     Tree parentTree = parentPath.getLeaf();
     switch (parentTree.getKind()) {
-      case PARENTHESIZED:
       case CONDITIONAL_EXPRESSION:
+        if (((ConditionalExpressionTree) parentTree).getCondition() == tree) {
+          // The condition is not a result expression of the conditional expression, so the context
+          // of the conditional expression does not affect the type of the condition.
+          return tree;
+        }
+      // `tree` is a result expression of the conditional expression, so fall through.
+      case PARENTHESIZED:
         ExpressionTree outer =
             outerInference((ExpressionTree) parentTree, parentPath.getParentPath(), env);
         if (outer == parentTree) {
@@ -419,6 +429,12 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
         }
         return tree;
       case CASE:
+        if (CaseUtils.getGuard((CaseTree) parentTree) == tree) {
+          // The guard is not a result expression of any enclosing switch expression, so the
+          // context of the switch expression does not affect the type of the guard.
+          return tree;
+        }
+      // `tree` is not a guard, so fall through.
       case YIELD:
         TreePath switchExpressionPath =
             TreePathUtil.pathTillOfKind(parentPath, Kind.SWITCH_EXPRESSION);
@@ -431,6 +447,11 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
         parentTree = parentPath.getLeaf();
       // parentTree is a switch expression, so fall through
       case SWITCH_EXPRESSION:
+        if (((SwitchExpressionTree) parentTree).getExpression() == tree) {
+          // The selector is not a result expression of the switch expression, so the context of
+          // the switch expression does not affect the type of the selector.
+          return tree;
+        }
         ExpressionTree outerTree =
             outerInference((ExpressionTree) parentTree, parentPath.getParentPath(), env);
         if (outerTree == parentTree) {
