@@ -29,6 +29,26 @@ manual section "Reassigning a variable that a type names".
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
+The `@SideEffectsOnly` check issues `purity.incorrect.sideeffectsonly` at a
+call that modifies the object that a field refers to, if the method assigns the
+field a value other than `null`.  The check usually issues the error even if
+the method assigns the field a new object, including in a field initializer,
+because the callee might modify an object that is reached through the new
+object, and that object might have existed before the call.  For example, in a
+constructor annotated `@SideEffectsOnly("this")`, the checker reports
+`items.add(1)` if the class declares `List<Integer> items = new ArrayList<>();`.
+The check does not issue the error if the field's declared type, or the static
+type of the assigned expression after removing parentheses and casts between
+reference types, is an array of primitives, such as `int[]`:  such an array
+refers to no other object.  For example, `p.data = new int[1];` qualifies, but
+`Object fresh = new int[1]; p.data = fresh;` does not if `p.data` has type
+`Object`.  More generally, the check can issue the error at a write or call
+after a store that changes which object or location an expression in the
+annotation denotes.  Such a store can assign `null`, as when it changes the
+value of a method call that is used as an array index.  An assignment of a
+non-null value does not cause the error if it cannot change what the annotation
+covers.
+
 ### Changes for type system implementers
 
 A default that a type system registers for an element through
@@ -216,6 +236,21 @@ compound checker computes, such as a purity diagnostic, only once.
 New method `TreeUtils.withoutParensOrReferenceCasts()` removes enclosing
 parentheses and casts between reference types, but not casts that involve a
 primitive type.
+
+`DisallowedSideEffects.isCoveredByAnnotation(JavaExpression)` was replaced by
+`sideEffectsOnlyPermitsModification(JavaExpression, boolean, Tree)`.  Its
+second argument, `isAssignmentTarget`, is true if the expression is assigned to
+and false if its value is mutated.  Its third argument is
+`singleExecutionSite`.
+`DisallowedSideEffects.isDisallowedAssignmentTarget()` takes a second argument,
+`singleExecutionSite`; a subclass that overrode the one-argument version must
+override the two-argument version instead.  For both methods, a caller passes
+the assignment tree as `singleExecutionSite` only if the store executes at most
+once per execution of the code being checked, and passes `null` otherwise, such
+as for a store in a loop body.  A non-null `singleExecutionSite` exempts that
+store from the check for changes to its own receiver or index; a store that can
+execute repeatedly must not get that exemption, because an earlier execution,
+such as in a previous loop iteration, might have changed either one.
 
 ### Closed issues
 
