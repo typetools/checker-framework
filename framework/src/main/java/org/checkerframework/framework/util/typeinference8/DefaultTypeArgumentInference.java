@@ -343,6 +343,17 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
     return null;
   }
 
+  @SuppressWarnings("interning:not.interned") // Checking for exact object.
+  @Override
+  public boolean isInferring(ExpressionTree expression) {
+    for (InvocationTypeInference inference : java8InferenceStack) {
+      if (inference.getInferenceExpression() == expression) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * Returns the outermost tree required to find the type of {@code tree}.
    *

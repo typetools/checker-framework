@@ -217,6 +217,10 @@ New method `TreeUtils.withoutParensOrReferenceCasts()` removes enclosing
 parentheses and casts between reference types, but not casts that involve a
 primitive type.
 
+New method `TypeArgumentInference.isInferring()` returns true if an inference
+that is currently running is inferring type arguments for an expression.
+`AnnotatedTypeFactory` does not cache the type of such an expression.
+
 ### Closed issues
 
 ## Version 4.5.0 (2026-12-01)
