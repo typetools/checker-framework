@@ -452,6 +452,21 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
     }
 
     /**
+     * {@inheritDoc}
+     *
+     * <p>This implementation returns the qualifier that {@link UBQualifier#combineFacts} computes.
+     * For example, for {@code @UpperBoundLiteral(3)} and {@code @LTLengthOf("a")}, it returns
+     * {@code @LTLengthOf("a")}.
+     */
+    @Override
+    public AnnotationMirror combineFacts(
+        AnnotationMirror oldQualifier, AnnotationMirror newQualifier) {
+      UBQualifier oldObj = UBQualifier.createUBQualifier(oldQualifier, (IndexChecker) checker);
+      UBQualifier newObj = UBQualifier.createUBQualifier(newQualifier, (IndexChecker) checker);
+      return convertUBQualifierToAnnotation(oldObj.combineFacts(newObj));
+    }
+
+    /**
      * Determines the least upper bound of a1 and a2. If a1 and a2 are both the same type of Value
      * annotation, then the LUB is the result of taking the intersection of values from both a1 and
      * a2.

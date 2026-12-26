@@ -45,7 +45,9 @@ import org.checkerframework.framework.qual.MonotonicQualifier;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeFactory.AnnotationWithMetaAnnotation;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
+import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationBuilder;
+import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.plumelib.util.CollectionsP;
@@ -488,7 +490,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * @return the field's value after the method call, or {@code null} if the field should be removed
    *     from the store
    */
-  protected V newFieldValueAfterMethodCall(
+  protected @Nullable V newFieldValueAfterMethodCall(
       FieldAccess fieldAccess, GenericAnnotatedTypeFactory<V, S, ?, ?> atypeFactory, V value) {
     // Handle unassignable fields.
     if (!fieldAccess.isAssignableByOtherCode()) {
@@ -596,8 +598,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <p>This method does not take care of removing other information that might be influenced by
    * changes to certain parts of the state.
    *
-   * <p>If there is already a value {@code v} present for {@code expr}, then the stronger of the new
-   * and old value is taken (according to the lattice). Note that this happens per hierarchy, and if
+   * <p>If there is already a value {@code v} present for {@code expr}, then this method inserts the
+   * greatest lower bound of {@code v} and {@code a}. Note that this happens per hierarchy, and if
    * the store already contains information about a hierarchy other than {@code a}'s hierarchy, that
    * information is preserved.
    *
@@ -674,30 +676,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   protected void insertOrRefine(
       JavaExpression expr, AnnotationMirror newAnno, boolean permitNondeterministic) {
-    if (!canInsertJavaExpression(expr)) {
-      return;
-    }
-    if (!(permitNondeterministic || expr.isDeterministic(analysis.getTypeFactory()))) {
-      return;
-    }
-
-    V newValue = analysis.createSingleAnnotationValue(newAnno, expr.getType());
-    V oldValue = getValue(expr);
-    if (oldValue == null) {
-      insertValue(
-          expr,
-          analysis.createSingleAnnotationValue(newAnno, expr.getType()),
-          permitNondeterministic);
-      return;
-    }
-    computeNewValueAndInsert(
+    insertValue(
         expr,
-        newValue,
-        (previousValue, value) -> {
-          assert previousValue != null
-              : "@AssumeAssertion(nullness): oldValue, checked above, is non-null";
-          return previousValue.greatestLowerBound(value);
-        },
+        analysis.createSingleAnnotationValue(newAnno, expr.getType()),
         permitNondeterministic);
   }
 
@@ -723,9 +704,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <p>This method does not take care of removing other information that might be influenced by
    * changes to certain parts of the state.
    *
-   * <p>If there is already a value {@code v} present for {@code expr}, then the stronger of the new
-   * and old value is taken (according to the lattice). Note that this happens per hierarchy, and if
-   * the store already contains information about a hierarchy for which {@code value} does not
+   * <p>If there is already a value {@code v} present for {@code expr}, then this method inserts the
+   * greatest lower bound of {@code v} and {@code value}. Note that this happens per hierarchy, and
+   * if the store already contains information about a hierarchy for which {@code value} does not
    * contain information, then that information is preserved.
    *
    * <p>If {@code expr} is nondeterministic, this method does not insert {@code value} into the
@@ -819,9 +800,79 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         (old, newValue) -> {
           assert newValue != null
               : "@AssumeAssertion(nullness): shouldInsert ensures a non-null value";
-          return newValue.mostSpecific(old, null);
+          return combineFacts(old, newValue);
         },
         permitNondeterministic);
+  }
+
+  /**
+   * Returns a value for an expression that both {@code old} and {@code newValue} describe. The
+   * result is the greatest lower bound of the two, except in these hierarchies:
+   *
+   * <ul>
+   *   <li>In each hierarchy where {@code newValue} has no annotation but {@code old} does, the
+   *       result has the annotation of {@code old}. The greatest lower bound alone might have no
+   *       annotation in such a hierarchy: if {@code newValue} is an unannotated type variable, then
+   *       a primary annotation of {@code old} that lies strictly between the bounds of the type
+   *       variable does not yield a type that is a subtype of both. Both values describe the
+   *       expression, however, so the annotation of {@code old} still holds.
+   *   <li>In each hierarchy where the greatest lower bound is the bottom qualifier but neither
+   *       {@code old} nor {@code newValue} has the bottom qualifier, the result has the annotation
+   *       that {@link QualifierHierarchy#combineFacts} returns. A value can satisfy two qualifiers
+   *       whose only common subtype is the bottom qualifier.
+   * </ul>
+   *
+   * @param old the previous value, or null
+   * @param newValue the new value
+   * @return a value for an expression that both {@code old} and {@code newValue} describe
+   */
+  private V combineFacts(@Nullable V old, V newValue) {
+    V glb = newValue.greatestLowerBound(old);
+    if (old == null) {
+      return glb;
+    }
+    QualifierHierarchy qualHierarchy = analysis.getTypeFactory().getQualifierHierarchy();
+    AnnotationMirrorSet glbAnnos = glb.getAnnotations();
+    // The annotations of `old` in hierarchies where neither `newValue` nor `glb` has an annotation.
+    AnnotationMirrorSet retained = null;
+    // `glbAnnos`, with each unsound bottom annotation replaced; null if there is none.
+    AnnotationMirrorSet withoutUnsoundBottom = null;
+    for (AnnotationMirror oldAnno : old.getAnnotations()) {
+      AnnotationMirror top = qualHierarchy.getTopAnnotation(oldAnno);
+      AnnotationMirror newAnno =
+          qualHierarchy.findAnnotationInHierarchy(newValue.getAnnotations(), top);
+      AnnotationMirror glbAnno = qualHierarchy.findAnnotationInHierarchy(glbAnnos, top);
+      if (glbAnno == null) {
+        if (newAnno == null) {
+          if (retained == null) {
+            retained = new AnnotationMirrorSet();
+          }
+          retained.add(oldAnno);
+        }
+        continue;
+      }
+      AnnotationMirror bottom = qualHierarchy.getBottomAnnotation(oldAnno);
+      if (newAnno != null
+          && AnnotationUtils.areSame(glbAnno, bottom)
+          && !AnnotationUtils.areSame(oldAnno, bottom)
+          && !AnnotationUtils.areSame(newAnno, bottom)) {
+        if (withoutUnsoundBottom == null) {
+          withoutUnsoundBottom = new AnnotationMirrorSet(glbAnnos);
+        }
+        withoutUnsoundBottom.remove(glbAnno);
+        withoutUnsoundBottom.add(qualHierarchy.combineFacts(oldAnno, newAnno));
+      }
+    }
+    if (withoutUnsoundBottom != null) {
+      V replacement = analysis.createAbstractValue(withoutUnsoundBottom, glb.getUnderlyingType());
+      // If the replacement cannot be created, then `old` is sound.
+      glb = replacement == null ? old : replacement;
+    }
+    if (retained == null) {
+      return glb;
+    }
+    V result = glb.withAnnotationsInMissingHierarchies(retained);
+    return result == null ? glb : result;
   }
 
   /**

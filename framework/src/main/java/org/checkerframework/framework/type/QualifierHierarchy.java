@@ -574,6 +574,40 @@ public abstract class QualifierHierarchy {
   }
 
   /**
+   * Returns a qualifier for an expression whose value satisfies both {@code oldQualifier} and
+   * {@code newQualifier}, which are in the same hierarchy.
+   *
+   * <p>The result is usually the greatest lower bound of the two. However, a value can satisfy two
+   * qualifiers whose greatest lower bound is the bottom qualifier. For example, a value can satisfy
+   * both {@code @PolyRegex} and {@code @Regex(1)}, whose only common subtype is
+   * {@code @RegexBottom}. Using the bottom qualifier for such a value is unsound. Therefore, if the
+   * greatest lower bound is the bottom qualifier and neither argument is, this implementation
+   * returns {@code oldQualifier}.
+   *
+   * <p>A subclass can override this method to choose more precisely. The result must describe every
+   * value that satisfies both qualifiers.
+   *
+   * @param oldQualifier a qualifier that the value satisfies
+   * @param newQualifier another qualifier that the value satisfies, in the same hierarchy
+   * @return a qualifier for a value that satisfies both {@code oldQualifier} and {@code
+   *     newQualifier}
+   */
+  public AnnotationMirror combineFacts(
+      AnnotationMirror oldQualifier, AnnotationMirror newQualifier) {
+    AnnotationMirror glb = greatestLowerBoundQualifiers(oldQualifier, newQualifier);
+    if (glb == null) {
+      throw new BugInCF("combineFacts(%s, %s): unrelated qualifiers", oldQualifier, newQualifier);
+    }
+    AnnotationMirror bottom = getBottomAnnotation(oldQualifier);
+    if (AnnotationUtils.areSame(glb, bottom)
+        && !AnnotationUtils.areSame(oldQualifier, bottom)
+        && !AnnotationUtils.areSame(newQualifier, bottom)) {
+      return oldQualifier;
+    }
+    return glb;
+  }
+
+  /**
    * Returns the greatest lower bound for the qualifiers qualifier1 and qualifier2. Returns null if
    * the qualifiers are not from the same qualifier hierarchy.
    *
