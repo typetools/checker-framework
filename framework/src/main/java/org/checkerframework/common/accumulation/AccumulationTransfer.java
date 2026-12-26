@@ -65,12 +65,16 @@ public class AccumulationTransfer
    * {@inheritDoc}
    *
    * <p>Every caller passes the value from the type factory (such as a declared type) as {@code
-   * value1} and the value from the store as {@code value2}. A predicate describes a value at a
-   * particular time, and accumulating values into the value can falsify it. For example, after
-   * {@code b} is accumulated into a variable whose declared type is {@code "a && !b"}, the store
-   * holds {@code "b && (a)"}, which is incomparable to the declared type. Therefore, if the two
-   * values are incomparable and either contains a predicate, this implementation returns the value
-   * from the store.
+   * value1} and the value from the store as {@code value2}, except that for a boxing or unboxing
+   * conversion, {@link #visitMethodInvocation} also passes the value being converted as {@code
+   * value1} and the conversion method's own value as {@code value2}. In that case, if the value
+   * being converted is a predicate, this implementation returns the conversion method's value, so
+   * the conversion does not preserve the predicate. A predicate describes a value at a particular
+   * time, and accumulating values into the value can falsify it. For example, after {@code b} is
+   * accumulated into a variable whose declared type is {@code "a && !b"}, the store holds {@code "b
+   * && (a)"}, which is incomparable to the declared type. Therefore, if the two values are
+   * incomparable and either contains a predicate, this implementation returns the value from the
+   * store.
    *
    * <p>Likewise, if the value from the type factory is a predicate and the value from the store has
    * an annotation, then this implementation returns the value from the store, even if the predicate
