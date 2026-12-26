@@ -42,6 +42,12 @@ public class Test {
     return null;
   }
 
+  // The CFG contains a call to Integer.valueOf() and a call to intValue().
+  public void boxAndUnbox(int i) {
+    Integer boxed = i;
+    int unboxed = boxed;
+  }
+
   void mightThrow() throws IOException {}
 
   void log() {}

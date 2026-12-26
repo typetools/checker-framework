@@ -27,9 +27,12 @@ import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MarkerNode;
 import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
+import org.checkerframework.dataflow.cfg.node.MethodInvocationNode.BoxingConversion;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizeLauncher;
+import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.MethodCall;
 
 public class CFGConstruction {
 
@@ -60,6 +63,10 @@ public class CFGConstruction {
     if (cfg.getDeclaredClasses().size() != 1) {
       throw new Error("Expected 1 declared class, found " + cfg.getDeclaredClasses());
     }
+
+    cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, "boxAndUnbox", clazz, null);
+    cfg.checkInvariants();
+    checkTreelessConversions(cfg);
 
     // Each exception type gets its own exceptional finally-block copy, because each goes to a
     // different catch block.
@@ -405,6 +412,50 @@ public class CFGConstruction {
       }
     }
     return result;
+  }
+
+  /**
+   * Throws an Error unless {@code cfg} contains one boxing conversion and one unboxing conversion,
+   * and each of them has the same {@link JavaExpression} as a node that is like it but has no tree,
+   * as a custom CFG might contain.
+   *
+   * @param cfg a control flow graph
+   */
+  private static void checkTreelessConversions(ControlFlowGraph cfg) {
+    int numBoxing = 0;
+    int numUnboxing = 0;
+    for (Block block : cfg.getAllBlocks()) {
+      for (Node node : block.getNodes()) {
+        if (!(node instanceof MethodInvocationNode call)
+            || !(call.isBoxing() || call.isUnboxing())) {
+          continue;
+        }
+        if (call.isBoxing()) {
+          numBoxing++;
+        } else {
+          numUnboxing++;
+        }
+        MethodInvocationNode treeless =
+            new MethodInvocationNode(
+                null,
+                call.getTarget(),
+                call.getArguments(),
+                call.getTreePath(),
+                call.isBoxing() ? BoxingConversion.BOXING : BoxingConversion.UNBOXING);
+        JavaExpression expected = JavaExpression.fromNode(call);
+        JavaExpression actual = JavaExpression.fromNode(treeless);
+        if (!(expected instanceof MethodCall) || !expected.equals(actual)) {
+          throw new Error("Expected the method call " + expected + ", found " + actual);
+        }
+      }
+    }
+    if (numBoxing != 1 || numUnboxing != 1) {
+      throw new Error(
+          "Expected 1 boxing and 1 unboxing conversion, found "
+              + numBoxing
+              + " and "
+              + numUnboxing);
+    }
   }
 
   /**
