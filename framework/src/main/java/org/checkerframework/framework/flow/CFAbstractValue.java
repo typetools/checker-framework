@@ -503,7 +503,7 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
      *
      * @param backup value to use if no most specific value is found
      */
-    public MostSpecificVisitor(V backup) {
+    public MostSpecificVisitor(@Nullable V backup) {
       if (backup != null) {
         this.backupAMSet = backup.getAnnotations();
         // this.backupTypeMirror = backup.getUnderlyingType();

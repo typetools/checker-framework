@@ -41,6 +41,11 @@ A default that a type system registers for an element through
 `QualifierDefaults.addElementDefault()` takes precedence over a
 `@DefaultQualifier` annotation on that same element.
 
+`CFAbstractStore.insertValue()` inserts the greatest lower bound of the old and
+new values, rather than the more specific of the two.  New method
+`QualifierHierarchy.combineFacts()` determines the result when a value satisfies
+two qualifiers whose greatest lower bound is the bottom qualifier.
+
 New method `TreeUtils.isVariableTypeInferred()` returns true if a
 variable's type is not written in source code.  On JDK 22 and later,
 `AnnotatedTypeMirror.getExplicitAnnotations()` can return annotations that are
