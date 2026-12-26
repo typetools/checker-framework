@@ -4,7 +4,6 @@ import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.ClassTree;
-import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.ExpressionStatementTree;
 import com.sun.source.tree.LambdaExpressionTree;
@@ -353,7 +352,6 @@ public final class TreePathUtil {
     Tree parent = parentPath.getLeaf();
     switch (parent.getKind()) {
       case ASSIGNMENT, LAMBDA_EXPRESSION, METHOD_INVOCATION, NEW_ARRAY, RETURN -> {
-        // See below for CompoundAssignmentTree.
         return parent;
       }
       case NEW_CLASS -> {
@@ -428,12 +426,9 @@ public final class TreePathUtil {
         return getContextForPolyExpression(parentPath, isLambdaOrMethodRef);
       }
       default -> {
-
-        // 11 Tree.Kinds are CompoundAssignmentTrees,
-        // so use instanceof rather than listing all 11.
-        if (parent instanceof CompoundAssignmentTree) {
-          return parent;
-        }
+        // This case includes every compound assignment, such as `s += id(5)`.  A compound
+        // assignment is not an assignment context (JLS 5.2), so its right operand is not a poly
+        // expression.
         return null;
       }
     }
