@@ -1423,7 +1423,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
                   StringToJavaExpression.atMethodDecl(st, declaringMethod, checker)
                       .atMethodBody(tree),
                   declaringMethod.getEnclosingElement().asType(),
-                  methodDeclElem.getEnclosingElement().asType());
+                  methodDeclElem.getEnclosingElement().asType(),
+                  atypeFactory);
           if (!PurityUtils.isPure(atypeFactory, exprJe)) {
             // Two evaluations of an impure expression may denote different locations or values.
             checker.reportErrorOnce(tree, "purity.impure.sideeffectsonly", st);
