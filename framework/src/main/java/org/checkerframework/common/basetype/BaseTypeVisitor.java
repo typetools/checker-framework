@@ -306,6 +306,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   private final IdentityHashMap<TypeCastTree, Boolean> typeCastValidity = new IdentityHashMap<>();
 
   /**
+   * The result of {@link #validateTypeOf} for non-diamond class instance creations in the current
+   * compilation unit. Both {@link #commonAssignmentCheck} and {@link #visitNewClass} validate the
+   * creation, but each error in its type should be reported only once.
+   */
+  private final IdentityHashMap<NewClassTree, Boolean> newClassValidity = new IdentityHashMap<>();
+
+  /**
    * The number of seconds that typechecking must take for a single tree, to issue a "slow
    * typechecking" warning; default 45.
    */
@@ -450,6 +457,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     atypeFactory.setRoot(newRoot);
     super.setRoot(newRoot);
     typeCastValidity.clear();
+    newClassValidity.clear();
     testJointJavacJavaParserVisitor();
     testAnnotationInsertion();
   }
@@ -6005,6 +6013,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         boolean result = validateType(tree, getUncapturedCastType(typeCastTree));
         typeCastValidity.put(typeCastTree, result);
         return result;
+      }
+      case NEW_CLASS -> {
+        NewClassTree creation = (NewClassTree) tree;
+        // Diamond inference can give the same tree different types in different contexts.
+        if (!TreeUtils.isDiamondTree(creation)) {
+          Boolean previousResult = newClassValidity.get(creation);
+          if (previousResult != null) {
+            return previousResult;
+          }
+          boolean result = validateType(tree, atypeFactory.getAnnotatedType(tree));
+          newClassValidity.put(creation, result);
+          return result;
+        }
+        type = atypeFactory.getAnnotatedType(tree);
       }
       default -> type = atypeFactory.getAnnotatedType(tree);
     }
