@@ -30,7 +30,7 @@ public class IgnoredPositionOfSuperclass {
 
   static <U extends @Nullable Object> void arrays(Box<@NonNull U> nonNullU, @Nullable U nble) {
     Parent<@Nullable U>[] r1 = id(mkArr(nonNullU, nble));
-    // :: error: (assignment)
+    // :: error: (type.arguments.not.inferred)
     Parent<@NonNull U>[] r2 = id(mkArr(nonNullU, nble));
     Parent<@Nullable U> r3 = id(mk(nonNullU, nble));
   }

@@ -59,6 +59,22 @@ public class Typing extends TypeConstraint {
   private final boolean qualifiersMustMatch;
 
   /**
+   * True if {@link #applyInstantiations} leaves this constraint unchanged. It is set for a
+   * constraint between the origins of two proper types (see {@link #originSubtypeConstraint}) and
+   * for each constraint that reducing such a constraint creates. Such a constraint exists to give
+   * qualifier bounds to the uses of variables in the origins; applying instantiations would make
+   * its types proper again, and reducing it would then create the same constraint between the
+   * origins, endlessly.
+   */
+  private boolean keepsVariables;
+
+  /**
+   * True if reducing this constraint has been deferred until after the other constraints in its
+   * constraint set (see {@link ReductionResult.Deferred}), so that it must not be deferred again.
+   */
+  private boolean deferred = false;
+
+  /**
    * Creates a typing constraint.
    *
    * @param parent the constraint whose reduction created this constraint, or null if no constraint
@@ -132,6 +148,7 @@ public class Typing extends TypeConstraint {
     this.kind = kind;
     this.isCovarTypeArg = covarTypeArg;
     this.qualifiersMustMatch = qualifiersMustMatch;
+    this.keepsVariables = parent instanceof Typing typing && typing.keepsVariables;
   }
 
   /**
@@ -199,6 +216,9 @@ public class Typing extends TypeConstraint {
 
   @Override
   public void applyInstantiations() {
+    if (keepsVariables) {
+      return;
+    }
     super.applyInstantiations();
     S = S.applyInstantiations();
   }
@@ -224,9 +244,11 @@ public class Typing extends TypeConstraint {
    */
   private ReductionResult reduceSubtyping(Java8InferenceContext context) {
     if (S.isProper() && T.isProper()) {
+      addQualifierBoundsOfIgnoredComponents(context);
       ReductionResult isSubtype = ((ProperType) S).isSubType((ProperType) T);
       if (isSubtype == ConstraintSet.TRUE) {
-        return ConstraintSet.TRUE;
+        Typing originSubtype = originSubtypeConstraint();
+        return originSubtype == null ? ConstraintSet.TRUE : originSubtype;
       } else if (((ProperType) S).isSubTypeUnchecked((ProperType) T) == ConstraintSet.TRUE) {
         return ReductionResult.UNCHECKED_CONVERSION;
       }
@@ -270,6 +292,72 @@ public class Typing extends TypeConstraint {
   }
 
   /**
+   * Returns the subtype constraint between {@code S} and {@code T}, each replaced by its origin
+   * (see {@link ProperType#getOrigin}) if it has one; or null if neither has an origin or the
+   * primary annotations of either are ignored (see {@link AbstractType#ignoreAnnotations}). The
+   * caller requires this constraint to be a subtyping constraint between two proper types, and
+   * {@code S} to be a subtype of {@code T}.
+   *
+   * <p>An instantiation that ignores annotations, such as the one that the use {@code Box<@Nullable
+   * A>} gives a variable A, can make a type such as {@code List<A>} proper before a subtype
+   * constraint that contains it is reduced. The type hierarchy ignores the annotations of the
+   * proper type at the position of A (see {@link
+   * org.checkerframework.framework.util.typeinference8.types.IgnoredAnnotations}), so reducing the
+   * constraint between the proper types gives A no qualifier bound. For example, for {@code <S> S
+   * id(S s)}, the expression {@code id(mkList(box, nonNullString))} assigned to a {@code
+   * List<@Nullable String>} gives S the lower bound {@code List<A>} and the upper bound {@code
+   * List<@Nullable String>}. If A has already been instantiated, then incorporation of those bounds
+   * reduces a constraint between {@code List<String>}, whose type argument ignores annotations, and
+   * {@code List<@Nullable String>}. Reducing the constraint between the origin {@code List<A>} and
+   * {@code List<@Nullable String>} gives A the qualifier bounds that the position of A must
+   * satisfy, as reducing the constraint before A was instantiated would have.
+   *
+   * <p>If the primary annotations of either type are ignored, then the result is null, because the
+   * primary annotations of the origins would be compared, though they are not the annotations of
+   * the types.
+   *
+   * <p>If either type is a type variable or an intersection type, then the result is null, because
+   * reducing the constraint would compare more than the type hierarchy does. For example, the type
+   * hierarchy compares a type variable whose upper bound is an intersection type with an interface
+   * type by the primary annotations of the intersection's components alone, but reducing the
+   * constraint compares the type arguments of the component whose class is that interface.
+   *
+   * @return the subtype constraint between the origins of {@code S} and {@code T}, or null
+   */
+  private @Nullable Typing originSubtypeConstraint() {
+    InferenceType sOrigin = S.getOrigin();
+    InferenceType tOrigin = T.getOrigin();
+    if ((sOrigin == null && tOrigin == null)
+        || S.ignoreAnnotations
+        || T.ignoreAnnotations
+        || isTypeVariableOrIntersection(S)
+        || isTypeVariableOrIntersection(T)) {
+      return null;
+    }
+    Typing result =
+        new Typing(
+            this,
+            sOrigin != null ? sOrigin : S,
+            tOrigin != null ? tOrigin : T,
+            Kind.SUBTYPE,
+            isCovarTypeArg,
+            qualifiersMustMatch);
+    result.keepsVariables = true;
+    return result;
+  }
+
+  /**
+   * Returns true if {@code type} is a type variable or an intersection type.
+   *
+   * @param type a type
+   * @return true if {@code type} is a type variable or an intersection type
+   */
+  private static boolean isTypeVariableOrIntersection(AbstractType type) {
+    TypeKind kind = type.getTypeKind();
+    return kind == TypeKind.TYPEVAR || kind == TypeKind.INTERSECTION;
+  }
+
+  /**
    * Returns the result of reducing this constraint, assuming it is a subtyping constraint where
    * {@code T} is a class type. See JLS 18.2.3.
    *
@@ -297,7 +385,24 @@ public class Typing extends TypeConstraint {
       // looking at the type arguments that capture conversion would have changed.
       AbstractType capturedS =
           !T.isRaw() && S.isProper() && S.isWildcardParameterizedType() ? S.capture(context) : S;
-      AbstractType sAsSuper = capturedS.asSuper(T.getJavaType());
+      // If S is, or has as its upper bound, an intersection type, then several of its bounds can
+      // be subtypes of the class of T.  They give the same Java type but can differ in their
+      // annotations, and S is a subtype of T if any of them is.  So prefer a bound whose type
+      // arguments are consistent with the current bounds of the inference variables in T, and
+      // among those one that agrees with the proper type arguments of T, over the first such
+      // bound, which javac uses.
+      // Which bound is chosen depends on the bounds that the inference variables have now, so if
+      // the bounds give different views, then defer the choice until the other constraints in this
+      // constraint set, such as those of later arguments of a method invocation, have been reduced
+      // and have added their bounds.
+      if (!deferred && !T.isRaw() && capturedS.hasDifferingIntersectionViews(T)) {
+        deferred = true;
+        return new ReductionResult.Deferred(this);
+      }
+      AbstractType sAsSuper = T.isRaw() ? null : capturedS.asSuperThroughAgreeingBound(T);
+      if (sAsSuper == null) {
+        sAsSuper = capturedS.asSuper(T.getJavaType());
+      }
       if (sAsSuper == null) {
         return ConstraintSet.FALSE;
       } else if (sAsSuper.isRaw() || T.isRaw()) {
@@ -371,6 +476,92 @@ public class Typing extends TypeConstraint {
       return;
     }
     set.add(new Typing(this, lhsEnclosing, rhsEnclosing, kind, false, qualifiersMustMatch));
+  }
+
+  /**
+   * If array subtyping is invariant (see {@link TypeHierarchy#hasInvariantArrayComponents}) and
+   * {@code S} and {@code T} are proper array types, adds the qualifier bounds that {@link
+   * #reduceSubtypeArray} adds to a use of a variable as a component type:
+   *
+   * <ul>
+   *   <li>If the origin of {@code S} (see {@link ProperType#getOrigin}) is an array type whose
+   *       component type is a use of a variable, then this method adds the qualifiers of the
+   *       component type of {@code T} as a qualifier lower bound of that variable.
+   *   <li>If the origin of {@code T} is an array type whose component type is a use of a variable,
+   *       then this method adds the qualifiers of the component type of {@code S} as a qualifier
+   *       upper bound of that variable.
+   * </ul>
+   *
+   * <p>This method adds no bound from a component type that ignores annotations.
+   *
+   * <p>This method does the same for corresponding component types of the component types, at each
+   * level of nesting, as {@link #reduceSubtypeArray} does when it recurs on a component subtype
+   * constraint: for example, if the origin of {@code S} is {@code B[][]}, then it adds the
+   * qualifiers of the innermost component type of {@code T} as a lower bound of {@code B}. It does
+   * not descend into a component type whose annotations are ignored.
+   *
+   * <p>An instantiation that ignores annotations, such as the one that the use {@code Box<@NonNull
+   * B>} gives a variable B, can make an array type such as {@code B[]} proper before this
+   * constraint is reduced, so {@link #reduceSubtypeArray} never sees the use of B. The annotations
+   * of the proper component type are not B's, so without these bounds B would get no qualifier
+   * bound from the array, although the type hierarchy compares the component types for equality.
+   *
+   * @param context the context
+   */
+  private void addQualifierBoundsOfIgnoredComponents(Java8InferenceContext context) {
+    if (!context.typeFactory.getTypeHierarchy().hasInvariantArrayComponents()) {
+      return;
+    }
+    // The type hierarchy compares the component types of the arrays for equality, and so, for a
+    // multidimensional array, every pair of corresponding component types.  So walk the
+    // corresponding dimensions of S, T, and their origins, such as the use of a variable B in an
+    // origin `B[][]`.
+    AbstractType s = S;
+    AbstractType t = T;
+    AbstractType sOrigin = S.getOrigin();
+    AbstractType tOrigin = T.getOrigin();
+    while (s.getTypeKind() == TypeKind.ARRAY && t.getTypeKind() == TypeKind.ARRAY) {
+      AbstractType sComponentType = s.getComponentType();
+      AbstractType tComponentType = t.getComponentType();
+      if (sComponentType == null || tComponentType == null) {
+        return;
+      }
+      AbstractType sOriginComponent =
+          sOrigin == null || sOrigin.getTypeKind() != TypeKind.ARRAY
+              ? null
+              : sOrigin.getComponentType();
+      if (sOriginComponent != null
+          && sOriginComponent.isUseOfVariable()
+          && !tComponentType.ignoreAnnotations) {
+        ((UseOfVariable) sOriginComponent)
+            .addQualifierBound(
+                BoundKind.LOWER,
+                AbstractQualifier.removeUnsolvedPolymorphic(tComponentType.getQualifiers()));
+      }
+      AbstractType tOriginComponent =
+          tOrigin == null || tOrigin.getTypeKind() != TypeKind.ARRAY
+              ? null
+              : tOrigin.getComponentType();
+      if (tOriginComponent != null
+          && tOriginComponent.isUseOfVariable()
+          && !sComponentType.ignoreAnnotations) {
+        ((UseOfVariable) tOriginComponent)
+            .addQualifierBound(
+                BoundKind.UPPER,
+                AbstractQualifier.removeUnsolvedPolymorphic(sComponentType.getQualifiers()));
+      }
+      // Do not descend into a component type whose annotations are ignored.
+      if (sComponentType.ignoreAnnotations
+          || tComponentType.ignoreAnnotations
+          || !sComponentType.isProper()
+          || !tComponentType.isProper()) {
+        return;
+      }
+      s = sComponentType;
+      t = tComponentType;
+      sOrigin = sOriginComponent != null ? sOriginComponent : sComponentType.getOrigin();
+      tOrigin = tOriginComponent != null ? tOriginComponent : tComponentType.getOrigin();
+    }
   }
 
   /**
