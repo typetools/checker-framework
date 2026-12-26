@@ -1087,6 +1087,35 @@ public class DependentTypesHelper {
   }
 
   /**
+   * Returns true if an element of the given annotation that is a Java expression (an element that
+   * is annotated with {@code @JavaExpression}) contains a string that represents an error in a Java
+   * expression (see {@link DependentTypesError#isExpressionError}). Returns false for an annotation
+   * that has no such element.
+   *
+   * <p>Unlike {@link #errorElements}, this method does not decode the error strings, so it does not
+   * fail for an error string that {@link DependentTypesError#unparse} cannot decode, such as one
+   * whose expression contains a newline.
+   *
+   * @param am an annotation
+   * @return true if a Java expression element of {@code am} contains an expression error string
+   */
+  public boolean hasExpressionError(AnnotationMirror am) {
+    if (!hasDependentAnnotations() || !isExpressionAnno(am)) {
+      return false;
+    }
+    for (ExecutableElement element : getListOfExpressionElements(am)) {
+      List<String> value =
+          AnnotationUtils.getElementValueArray(am, element, String.class, Collections.emptyList());
+      for (String v : value) {
+        if (DependentTypesError.isExpressionError(v)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
    * Reports a flowexpr.parse.error error for each Java expression in the given annotation that is
    * an expression error string.
    *
@@ -2567,10 +2596,10 @@ public class DependentTypesHelper {
    * by a space. The quotation marks remain, and the result has the same length as {@code
    * expression}.
    *
-   * @param expression a standardized Java expression
+   * @param expression a Java expression
    * @return {@code expression}, with the contents of its literals replaced by spaces
    */
-  private static String withoutLiteralContents(String expression) {
+  public static String withoutLiteralContents(String expression) {
     if (expression.indexOf('"') == -1 && expression.indexOf('\'') == -1) {
       return expression;
     }

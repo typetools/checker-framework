@@ -12,6 +12,7 @@ import org.checkerframework.common.aliasing.qual.NonLeaked;
 import org.checkerframework.common.aliasing.qual.Unique;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
+import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.ObjectCreationNode;
@@ -70,12 +71,13 @@ public class AliasingTransfer extends CFTransfer {
   @Override
   protected @Nullable CFValue processCommonAssignment(
       TransferInput<CFValue, CFStore> in,
+      AssignmentNode assignment,
       Node lhs,
       Node rhs,
       CFStore store,
       @Nullable CFValue rhsValue) {
     if (isFreshUnique(rhs)) {
-      return super.processCommonAssignment(in, lhs, rhs, store, rhsValue);
+      return super.processCommonAssignment(in, assignment, lhs, rhs, store, rhsValue);
     }
     store.updateForAssignment(lhs, null);
     store.clearValue(JavaExpression.fromNode(lhs));
