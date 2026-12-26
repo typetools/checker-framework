@@ -300,5 +300,18 @@ public class KeyForAnnotatedTypeFactory
       this.viewpointAdaptedCopier.visit(declaredMethodType, methodType);
       this.errorAnnoReplacer.visit(methodType.getReturnType());
     }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>Rewrites {@code super} as {@code this}, where doing so does not change what the expression
+     * denotes (see {@link JavaExpression#superToThis}). {@code super} and {@code this} denote the
+     * same map, but the KeyFor hierarchy compares map expressions as strings. So the two must be
+     * written the same way for a key for either one to be a key for the other.
+     */
+    @Override
+    protected JavaExpression transform(JavaExpression javaExpr) {
+      return JavaExpression.superToThis(javaExpr);
+    }
   }
 }

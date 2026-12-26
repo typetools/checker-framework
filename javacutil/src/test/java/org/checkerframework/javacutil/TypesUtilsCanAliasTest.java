@@ -16,7 +16,7 @@ import javax.lang.model.util.Types;
 import org.junit.Assert;
 import org.junit.Test;
 
-/** Tests for {@link TypesUtils#canAlias}. */
+/** Tests for {@link TypesUtils#canAlias} and {@link TypesUtils#classBoundsAreRelated}. */
 public class TypesUtilsCanAliasTest {
 
   /** Creates a new TypesUtilsCanAliasTest. */
@@ -108,6 +108,19 @@ public class TypesUtilsCanAliasTest {
     Assert.assertEquals(b + " and " + a, expected, TypesUtils.canAlias(b, a, types));
   }
 
+  /**
+   * Asserts that {@link TypesUtils#classBoundsAreRelated} returns the expected result for the given
+   * types, in either order.
+   *
+   * @param expected the expected result
+   * @param a a type
+   * @param b another type
+   */
+  private static void assertClassBoundsAreRelated(boolean expected, TypeMirror a, TypeMirror b) {
+    Assert.assertEquals(a + " and " + b, expected, TypesUtils.classBoundsAreRelated(a, b, types));
+    Assert.assertEquals(b + " and " + a, expected, TypesUtils.classBoundsAreRelated(b, a, types));
+  }
+
   /** Declared types can alias exactly when one is a subtype of the other. */
   @Test
   public void declaredTypes() {
@@ -132,6 +145,27 @@ public class TypesUtilsCanAliasTest {
     // The least upper bound of Integer and Long is Number & Comparable<...> & ..., whose erasure
     // is Number, which is a supertype of Double.
     assertCanAlias(false, integerOrLong, type("java.lang.Double"));
+  }
+
+  /**
+   * The class bounds of a union type are related to those of another type if the class bounds of
+   * one of the alternatives are. It does not suffice that the class bounds of the alternatives'
+   * least upper bound are.
+   */
+  @Test
+  public void unionTypeClassBounds() {
+    TypeMirror integerOrLong = union(type("java.lang.Integer"), type("java.lang.Long"));
+    assertClassBoundsAreRelated(true, integerOrLong, type("java.lang.Integer"));
+    assertClassBoundsAreRelated(true, integerOrLong, type("java.lang.Number"));
+    // `classBoundsAreRelated()` does not consider interface bounds.
+    assertClassBoundsAreRelated(true, integerOrLong, type("java.lang.Runnable"));
+    // The class bound of the least upper bound of Integer and Long is Number, which is a supertype
+    // of Double.
+    assertClassBoundsAreRelated(false, integerOrLong, type("java.lang.Double"));
+    TypeMirror doubleOrLong = union(type("java.lang.Double"), type("java.lang.Long"));
+    assertClassBoundsAreRelated(true, integerOrLong, doubleOrLong);
+    TypeMirror doubleOrFloat = union(type("java.lang.Double"), type("java.lang.Float"));
+    assertClassBoundsAreRelated(false, integerOrLong, doubleOrFloat);
   }
 
   /**
