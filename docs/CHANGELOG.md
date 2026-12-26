@@ -31,6 +31,8 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+`CaseNode` has two new boolean fields, `labelsUntested` and `sideEffectSinceSelector`.
+
 A default that a type system registers for an element through
 `QualifierDefaults.addElementDefault()` takes precedence over a
 `@DefaultQualifier` annotation on that same element.
@@ -199,6 +201,19 @@ type pattern never matches, such as null.
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
 returns true for a pattern variable nested in a record pattern.
+
+`CFAbstractTransfer.refineCaseLabelBindingVariable()` takes the binding
+variable as a `JavaExpression` and the value that the case matches, instead of
+a `VariableTree` and the selector expression.  The value that the case matches
+is the value of the switch temporary variable, reconciled with the current value
+of the selector expression if code with side effects, such as a guard, might
+have invalidated it; it is null if it is unknown.  If the CFG unboxes the
+selector expression, then the value comes from the original reference, not from
+the switch temporary variable, which holds the unboxed primitive.  The value is
+narrowed by the earlier cases that did not match, but its qualifiers can differ
+from the temporary variable's:  for example, every `int` is `@Interned`, but an
+`Integer` need not be.  So an override should not assume that the value has the
+qualifiers of the switch temporary variable.
 
 `QualifierPolymorphism.resolve(AnnotatedExecutableType, AnnotatedExecutableType)`
 takes an additional first argument, the member reference.
