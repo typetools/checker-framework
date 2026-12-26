@@ -24,16 +24,6 @@ public enum PathShape {
   BOTTOM;
 
   /**
-   * Returns the less specific of this and {@code other}.
-   *
-   * @param other another path shape
-   * @return the less specific of this and {@code other}
-   */
-  public PathShape lub(PathShape other) {
-    return this.compareTo(other) <= 0 ? this : other;
-  }
-
-  /**
    * Returns the path shape that has the given properties. A path that has no name has no path shape
    * other than {@code UNKNOWN}, even if it has a parent.
    *
