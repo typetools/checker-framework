@@ -1174,14 +1174,15 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * no value, such as the check of a precondition about {@code this}. Neither choice is more
    * precise in every case, and removing the whole value is simpler.
    *
-   * @param variable a local variable (including a formal parameter) or a field that is assigned
+   * @param variable a local variable (including a formal parameter) or a field that is assigned, or
+   *     null if an array element is assigned
    * @param path the location of the assignment, at which to parse the expressions in the
    *     annotations, or null if it is not known
    * @param replacement returns a supertype of its argument that does not name {@code variable}, or
    *     null to remove the value
    */
   public void removeValuesThatMightName(
-      VariableElement variable,
+      @Nullable VariableElement variable,
       @Nullable TreePath path,
       Function<? super V, ? extends @Nullable V> replacement) {
     Function<V, @Nullable V> newValue =

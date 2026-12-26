@@ -383,6 +383,15 @@ public abstract class CFAbstractTransfer<
             || !isExpressionOrStatementPure(lambdaBody, atypeFactory)) {
           store.methodCallExpressions.keySet().removeIf(MethodCall::isModifiableByOtherCode);
         }
+        // The lambda might run after an array element is assigned, so replace each value that
+        // might name an array element as if an array element were assigned, as for the values
+        // that addFinalLocalValues adds.  Otherwise a value that addFinalLocalValues replaces
+        // would be combined with the original value here.
+        if (analysis.getTypeFactory().getDependentTypesHelper().hasDependentAnnotations()) {
+          // A null variable denotes an array element.
+          store.removeValuesThatMightName(
+              null, null, value -> informativeValueNotNaming(value, null, null));
+        }
       } else {
         store = analysis.createEmptyStore(sequentialSemantics);
       }
@@ -596,6 +605,10 @@ public abstract class CFAbstractTransfer<
   /**
    * Adds information about effectively final variables (from outer scopes).
    *
+   * <p>The value of such a variable is its value where it was assigned, but the code being analyzed
+   * might run after an array element is assigned. So, each value that might name an array element
+   * is replaced as if an array element were assigned (see {@link #processCommonAssignment}).
+   *
    * @param store the store to add to
    * @param enclosingElement the enclosing element of the code we are analyzing
    * @param useScopes the bodies of the code we are analyzing and of the code that encloses it (see
@@ -603,6 +616,8 @@ public abstract class CFAbstractTransfer<
    *     added
    */
   private void addFinalLocalValues(S store, Element enclosingElement, List<Tree> useScopes) {
+    boolean hasDependentAnnotations =
+        analysis.getTypeFactory().getDependentTypesHelper().hasDependentAnnotations();
     // add information about effectively final variables (from outer scopes)
     for (Map.Entry<VariableElement, V> e : analysis.atypeFactory.getFinalLocalValues().entrySet()) {
 
@@ -635,8 +650,15 @@ public abstract class CFAbstractTransfer<
 
         while (enclosingMethodOfCurrentMethod != null) {
           if (enclosingMethodOfVariableDeclaration.equals(enclosingMethodOfCurrentMethod)) {
+            V capturedValue = e.getValue();
+            // A null variable denotes an array element.
             @Nullable V value =
-                withoutFactsNamingVariablesAssignedInScope(e.getValue(), elem, useScopes, null);
+                hasDependentAnnotations && capturedValue.mightName(null, null)
+                    ? informativeValueNotNaming(capturedValue, null, null)
+                    : capturedValue;
+            if (value != null) {
+              value = withoutFactsNamingVariablesAssignedInScope(value, elem, useScopes, null);
+            }
             if (value != null) {
               LocalVariable l = new LocalVariable(elem);
               store.insertValue(l, value);
@@ -683,10 +705,10 @@ public abstract class CFAbstractTransfer<
   /**
    * A variable that an assignment assigns, and the location of the assignment.
    *
-   * @param variable the variable that the assignment assigns
+   * @param variable the variable that the assignment assigns, or null for an array element
    * @param path the path to the assignment, or null if it is not known
    */
-  private record AssignedVariable(VariableElement variable, @Nullable TreePath path) {}
+  private record AssignedVariable(@Nullable VariableElement variable, @Nullable TreePath path) {}
 
   /**
    * Caches the result of {@link #variablesAssignedInScope}, by the tree that was scanned. Two trees
@@ -1608,7 +1630,8 @@ public abstract class CFAbstractTransfer<
    * <p>An assignment target within an operand, such as {@code a} in {@code (a = b) == c}, has as
    * its new value the value that was compared. For it, this method returns true only if an operand
    * might reassign a variable that determines which variable or element it denotes, such as {@code
-   * k} in {@code (rows[k] = f(k = 1)) == saved}, or if the other operand might reassign it.
+   * k} in {@code (rows[k] = f(k = 1)) == saved} (see {@link
+   * DependentTypesHelper#mightChangeSelector}), or if the other operand might reassign it.
    *
    * @param part a part of {@code firstNode} or {@code secondNode} (see {@link #splitAssignments})
    * @param partExpr the Java expression for {@code part}
@@ -1628,26 +1651,20 @@ public abstract class CFAbstractTransfer<
       return dependentTypesHelper.mightNameVariableAssignedIn(
           partExpr.toString(), firstNode, secondNode);
     }
-    // `part` is the target of an assignment within one operand.  Examine the variables that
-    // determine which variable or element it denotes:  the assignment to the target itself does not
-    // change that.
-    if (partExpr instanceof FieldAccess fieldAccess) {
-      if (dependentTypesHelper.mightNameVariableAssignedIn(
-          fieldAccess.getReceiver().toString(), firstNode, secondNode)) {
-        return true;
-      }
-    } else if (partExpr instanceof ArrayAccess arrayAccess) {
-      if (dependentTypesHelper.mightNameVariableAssignedIn(
-              arrayAccess.getArray().toString(), firstNode, secondNode)
-          || dependentTypesHelper.mightNameVariableAssignedIn(
-              arrayAccess.getIndex().toString(), firstNode, secondNode)) {
-        return true;
-      }
-    } else if (!(partExpr instanceof LocalVariable)) {
+    if (!(partExpr instanceof LocalVariable
+        || partExpr instanceof FieldAccess
+        || partExpr instanceof ArrayAccess)) {
+      return true;
+    }
+    // `part` is the target of an assignment within one operand.
+    boolean inFirst = containsNode(firstNode, part);
+    Node ownOperand = inFirst ? firstNode : secondNode;
+    Node otherOperand = inFirst ? secondNode : firstNode;
+    // Examine the expressions that determine which variable or element `part` denotes.
+    if (dependentTypesHelper.mightChangeSelector(partExpr, ownOperand, otherOperand)) {
       return true;
     }
     // The other operand might reassign the target after the comparison has read it.
-    Node otherOperand = containsNode(firstNode, part) ? secondNode : firstNode;
     return dependentTypesHelper.mightNameVariableAssignedIn(partExpr.toString(), otherOperand);
   }
 
@@ -1777,16 +1794,17 @@ public abstract class CFAbstractTransfer<
   /**
    * Determines the abstract value of the right-hand side and updates the store accordingly.
    *
-   * <p>If the target is a local variable or a field, this also removes from the store each value
-   * that might name the target (see {@link CFAbstractStore#removeValuesThatMightName}), or replaces
-   * it by the value that {@link #valueNotNaming} returns, if that value has an annotation other
-   * than top. If {@code rhsValue} itself might name the target (see {@link
-   * CFAbstractValue#mightName}), the target gets the value that {@link #valueNotNaming} returns:
-   * the annotation names the target's value before the assignment, but after the assignment the
-   * same text would name the new value. A self-assignment to a pure target, such as {@code a = a},
-   * does not change the target's value, so it neither removes nor replaces the values that might
-   * name the target, and the target gets {@code rhsValue}. The store is otherwise updated as for
-   * any assignment (see {@link CFAbstractStore#updateForAssignment}).
+   * <p>If the target is a local variable, a field, or an array element, this also removes from the
+   * store each value that might name the target (see {@link
+   * CFAbstractStore#removeValuesThatMightName}), or replaces it by the value that {@link
+   * #valueNotNaming} returns, if that value has an annotation other than top. If {@code rhsValue}
+   * itself might name the target (see {@link CFAbstractValue#mightName}), the target gets the value
+   * that {@link #valueNotNaming} returns: the annotation names the target's value before the
+   * assignment, but after the assignment the same text would name the new value. A self-assignment
+   * to a pure target, such as {@code a = a}, does not change the target's value, so it neither
+   * removes nor replaces the values that might name the target, and the target gets {@code
+   * rhsValue}. The store is otherwise updated as for any assignment (see {@link
+   * CFAbstractStore#updateForAssignment}).
    *
    * @param in the store(s) before the assignment
    * @param lhs the left-hand side of the assignment
@@ -1808,12 +1826,15 @@ public abstract class CFAbstractTransfer<
     // null because valueNotNaming returned null.
     @Nullable V assignmentValue = rhsValue;
     JavaExpression target = JavaExpression.fromNode(lhs);
+    // null for an array element
     VariableElement variable =
         target instanceof LocalVariable localVariable
             ? localVariable.getElement()
             : target instanceof FieldAccess fieldAccess ? fieldAccess.getField() : null;
     DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
-    if (variable != null
+    if ((target instanceof LocalVariable
+            || target instanceof FieldAccess
+            || target instanceof ArrayAccess)
         && dependentTypesHelper.hasDependentAnnotations()
         && !isSelfAssignment(target, lhs, rhs)) {
       Tree lhsTree = lhs.getTree();
@@ -1842,13 +1863,15 @@ public abstract class CFAbstractTransfer<
    * of nodes, so the value of another node would be used for the tree.
    *
    * @param value an abstract value that might name {@code variable}
-   * @param variable a local variable (including a formal parameter) or a field that is assigned
+   * @param variable a local variable (including a formal parameter) or a field that is assigned, or
+   *     null if an array element is assigned
    * @param path the location of the assignment, at which to parse the expressions in the
    *     annotations, or null if it is not known
    * @return {@code value}, with each annotation that might name {@code variable} replaced by top,
    *     or null if no such value can be created
    */
-  private @Nullable V withTopForNaming(V value, VariableElement variable, @Nullable TreePath path) {
+  private @Nullable V withTopForNaming(
+      V value, @Nullable VariableElement variable, @Nullable TreePath path) {
     DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
     QualifierHierarchy qualHierarchy = analysis.getTypeFactory().getQualifierHierarchy();
     AnnotationMirrorSet annos = new AnnotationMirrorSet();
@@ -2019,14 +2042,15 @@ public abstract class CFAbstractTransfer<
    *
    * @param value an abstract value that has a dependent type annotation that might name {@code
    *     variable}
-   * @param variable a local variable (including a formal parameter) or a field that is assigned
+   * @param variable a local variable (including a formal parameter) or a field that is assigned, or
+   *     null if an array element is assigned
    * @param path the location of the assignment, at which to parse the expressions in the
    *     annotations, or null if it is not known
    * @return a supertype of {@code value} that does not name {@code variable} and that is
    *     informative, or null
    */
   private @Nullable V informativeValueNotNaming(
-      V value, VariableElement variable, @Nullable TreePath path) {
+      V value, @Nullable VariableElement variable, @Nullable TreePath path) {
     V result = valueNotNaming(value, variable, path);
     return result != null && isInformative(result) ? result : null;
   }
@@ -2062,12 +2086,14 @@ public abstract class CFAbstractTransfer<
    *
    * @param value an abstract value that has a dependent type annotation that might name {@code
    *     variable}
-   * @param variable a local variable (including a formal parameter) or a field that is assigned
+   * @param variable a local variable (including a formal parameter) or a field that is assigned, or
+   *     null if an array element is assigned
    * @param path the location of the assignment, at which to parse the expressions in the
    *     annotations, or null if it is not known
    * @return a supertype of {@code value} that does not name {@code variable}, or null
    */
-  protected @Nullable V valueNotNaming(V value, VariableElement variable, @Nullable TreePath path) {
+  protected @Nullable V valueNotNaming(
+      V value, @Nullable VariableElement variable, @Nullable TreePath path) {
     return null;
   }
 

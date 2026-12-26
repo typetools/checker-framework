@@ -1501,10 +1501,9 @@ discards a refined type that contains a method call, such as
 \<@LTLengthOf("this.getArray()")>.  An exception is \<String.length()>,
 which reads no field other than those of its string.
 
-This rule applies to the reassignment of a local variable (including a
-formal parameter) or a field.  Assigning an array element, as in
-\code{maps[0] = new HashMap<>();}, does not discard a refined type that names
-the element, such as \<@KeyFor("maps[0]")>.
+Assigning an array element, as in \<arrs[0] = c;>, discards a refined
+type that names any array element, such as \<@LTLengthOf("arrs[0]")>,
+because two arrays might be aliases and two indices might be equal.
 
 A lambda expression might run after any statement of the code that creates
 it.  So, within a lambda expression (or a local or anonymous class), the
@@ -1513,11 +1512,15 @@ the code that declares the variable reassigns a variable that the type
 names, even if the reassignment follows the lambda expression.
 
 The checker does not check that a declared type that names the reassigned
-variable still holds after the reassignment, it does not account for a
-method call that reassigns a field that a type names, and it does not
-discard a refined type that names an assigned array element.  These
-omissions are unsound.  For example, the Index Checker issues no error for the following
-code, which throws an \<ArrayIndexOutOfBoundsException>:
+variable still holds after the reassignment, and it does not account for a
+method call that reassigns a field that a type names.  Assigning an array
+element does not account for an array element that a method reads within
+its body:  it does not discard \<@LTLengthOf("this.getArray()")>, even
+though \<getArray()> might return \<arrs[0]>.  (It does discard
+\<@LTLengthOf("this.lookup(arrs[0])")>, whose argument names an array
+element.)  These omissions are unsound.  For example, the Index
+Checker issues no error for the following code, which throws an
+\<ArrayIndexOutOfBoundsException>:
 
 \begin{Verbatim}
   int[] a = new int[10];
