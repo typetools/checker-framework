@@ -458,9 +458,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       Predicate<String> stalePrevious,
       Predicate<String> staleNew) {
     if (atypeFactory.hasLowerBoundTypeByClass(other, Positive.class)) {
+      Tree otherTree = other.getTree();
       Long minValue =
-          ValueCheckerUtils.getMinValue(
-              other.getTree(), atypeFactory.getValueAnnotatedTypeFactory());
+          otherTree == null
+              ? null
+              : ValueCheckerUtils.getMinValue(
+                  otherTree, atypeFactory.getValueAnnotatedTypeFactory());
       UBQualifier typeOfNode =
           (minValue != null && minValue > 1)
               ? typeOfMultiplication.plusOffset(1)
