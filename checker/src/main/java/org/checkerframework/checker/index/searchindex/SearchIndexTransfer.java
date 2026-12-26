@@ -1,5 +1,6 @@
 package org.checkerframework.checker.index.searchindex;
 
+import com.sun.source.tree.Tree;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -67,41 +68,48 @@ public class SearchIndexTransfer extends IndexAbstractTransfer {
   private void refineSearchIndexToNegativeIndexFor(
       Node left, Node right, CFStore store, int valueToCompareTo) {
     assert valueToCompareTo == 0 || valueToCompareTo == -1;
+    Tree leftTree = left.getTree();
+    Tree rightTree = right.getTree();
+    if (leftTree == null || rightTree == null) {
+      return;
+    }
     Long leftValue =
-        ValueCheckerUtils.getExactValue(
-            left.getTree(), atypeFactory.getValueAnnotatedTypeFactory());
-    if (leftValue != null && leftValue == valueToCompareTo) {
-      AnnotationMirror rightSIF =
-          atypeFactory.getAnnotationMirror(right.getTree(), SearchIndexFor.class);
+        ValueCheckerUtils.getExactValue(leftTree, atypeFactory.getValueAnnotatedTypeFactory());
+    if (leftValue == null || leftValue != valueToCompareTo) {
+      return;
+    }
+    List<String> arrays;
+    AnnotationMirror rightSIF = atypeFactory.getAnnotationMirror(rightTree, SearchIndexFor.class);
+    if (rightSIF != null) {
+      arrays =
+          AnnotationUtils.getElementValueArray(
+              rightSIF, atypeFactory.searchIndexForValueElement, String.class);
+    } else {
       // A NegativeIndexFor value needs no promotion, but the stored values of the expressions that
       // have its value might name an array that changes before the comparison completes.
       AnnotationMirror rightNIF =
-          rightSIF != null
-              ? null
-              : atypeFactory.getAnnotationMirror(right.getTree(), NegativeIndexFor.class);
-      if (rightSIF != null || rightNIF != null) {
-        List<String> arrays =
-            rightSIF != null
-                ? AnnotationUtils.getElementValueArray(
-                    rightSIF, atypeFactory.searchIndexForValueElement, String.class)
-                : AnnotationUtils.getElementValueArray(
-                    rightNIF, atypeFactory.negativeIndexForValueElement, String.class);
-        // The SearchIndexFor annotation describes the arrays as they were when `right` was
-        // evaluated. Omit each array that might change before the comparison completes, as `a` in
-        // `(copy = index) < (a = new int[0]).length`.
-        Predicate<AnnotationMirror> changed = annotationChangedBeforeComparisonCompletes(right);
-        if (changed == null) {
-          insertValueForComparedNode(store, right, atypeFactory.createNegativeIndexFor(arrays));
-          return;
-        }
-        List<String> unchangedArrays = unchangedArrays(arrays, changed);
-        // If no array remains, there is no NegativeIndexFor to insert, but the stored values might
-        // still name a changed array.
-        AnnotationMirror nif =
-            unchangedArrays.isEmpty() ? null : atypeFactory.createNegativeIndexFor(unchangedArrays);
-        replaceValueForComparedNode(store, right, nif, changed);
+          atypeFactory.getAnnotationMirror(rightTree, NegativeIndexFor.class);
+      if (rightNIF == null) {
+        return;
       }
+      arrays =
+          AnnotationUtils.getElementValueArray(
+              rightNIF, atypeFactory.negativeIndexForValueElement, String.class);
     }
+    // The SearchIndexFor annotation describes the arrays as they were when `right` was
+    // evaluated. Omit each array that might change before the comparison completes, as `a` in
+    // `(copy = index) < (a = new int[0]).length`.
+    Predicate<AnnotationMirror> changed = annotationChangedBeforeComparisonCompletes(right);
+    if (changed == null) {
+      insertValueForComparedNode(store, right, atypeFactory.createNegativeIndexFor(arrays));
+      return;
+    }
+    List<String> unchangedArrays = unchangedArrays(arrays, changed);
+    // If no array remains, there is no NegativeIndexFor to insert, but the stored values might
+    // still name a changed array.
+    AnnotationMirror nif =
+        unchangedArrays.isEmpty() ? null : atypeFactory.createNegativeIndexFor(unchangedArrays);
+    replaceValueForComparedNode(store, right, nif, changed);
   }
 
   /**

@@ -34,6 +34,7 @@ import org.checkerframework.checker.index.qual.SubstringIndexFor;
 import org.checkerframework.checker.index.upperbound.UBQualifier.LessThanLengthOf;
 import org.checkerframework.checker.index.upperbound.UBQualifier.UpperBoundUnknownQualifier;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.checker.nullness.qual.PolyNull;
 import org.checkerframework.common.value.ValueAnnotatedTypeFactory;
 import org.checkerframework.common.value.ValueCheckerUtils;
 import org.checkerframework.common.value.qual.StaticallyExecutable;
@@ -335,7 +336,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       Node rhs,
       CFStore store,
       @Nullable CFValue rhsValue) {
-    @Nullable CFValue value = rhsValue;
+    CFValue value = rhsValue;
     if (value != null && mayRoundAssignedValue(lhs, rhs)) {
       UBQualifier qualifier =
           getUBQualifier(analysis.getTypeFactory().getQualifierHierarchy(), value);
@@ -2220,7 +2221,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @return {@code value}, without the upper bounds that might not hold when the comparison
    *     completes, or null if {@code value} is null
    */
-  private @Nullable CFValue valueWhenComparisonCompletes(@Nullable CFValue value, Node operand) {
+  private @PolyNull CFValue valueWhenComparisonCompletes(@PolyNull CFValue value, Node operand) {
     if (value == null) {
       return null;
     }
@@ -2791,8 +2792,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     }
     QualifierHierarchy hierarchy = analysis.getTypeFactory().getQualifierHierarchy();
     UBQualifier qualifier = getUBQualifier(hierarchy, analysis.getValue(n));
-    if (qualifier.isUnknown()) {
-      return getUBQualifier(hierarchy, getValueFromFactory(n.getTree(), n));
+    Tree tree = n.getTree();
+    if (qualifier.isUnknown() && tree != null) {
+      return getUBQualifier(hierarchy, getValueFromFactory(tree, n));
     }
     return qualifier;
   }
@@ -2832,10 +2834,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     // TODO: This cannot be done in strengthenAnnotationOfEqualTo, because that does not provide
     // transfer input.
     List<Node> caseNodes = n.getCaseOperands();
-    // The then store holds if the selector matches any one of the labels, so the refinement for
-    // one label does not hold for the case body if the case has several labels. For example, in
-    // `switch (a.length - j)`, the labels of `case 0, 1` give `j <= a.length` and `j < a.length`,
-    // but only the first holds if the selector is 0.
+    // For a case with several labels, as in `case 0, 1`, the then store holds if any label matches.
+    // Refining it by each label would combine the refinements as if every label matched.
     if (caseNodes.size() != 1) {
       return result;
     }
