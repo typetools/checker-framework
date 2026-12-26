@@ -1,5 +1,6 @@
 package org.checkerframework.dataflow.expression;
 
+import java.util.List;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store;
@@ -63,11 +64,17 @@ public class SuperReference extends JavaExpression {
    * {@inheritDoc}
    *
    * <p>{@code super} denotes the same object as {@code this}, so this method returns true if {@code
-   * other} is either {@code super} or {@code this}.
+   * reachers} contains {@code super} or {@code this}.
    */
   @Override
-  public boolean containsAsReceiver(AnnotationProvider provider, JavaExpression other) {
-    return other instanceof SuperReference || other instanceof ThisReference;
+  public boolean isDefinitelyReachedThrough(
+      AnnotationProvider provider, List<? extends JavaExpression> reachers) {
+    for (JavaExpression reacher : reachers) {
+      if (reacher instanceof SuperReference || reacher instanceof ThisReference) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @Override
@@ -80,8 +87,19 @@ public class SuperReference extends JavaExpression {
     return visitor.visitSuperReference(this, p);
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>{@code I.super}, for an interface {@code I}, keeps its qualifier. Clients such as the KeyFor
+   * hierarchy compare expressions as strings, and {@code I.super.m()} and {@code J.super.m()} might
+   * return different objects. An unqualified {@code super} has a class type and prints as {@code
+   * super}.
+   */
   @Override
   public String toString() {
+    if (JavaExpression.isInterfaceType(type)) {
+      return new ClassName(type).getTypeString() + ".super";
+    }
     return "super";
   }
 }

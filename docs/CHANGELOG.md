@@ -31,6 +31,33 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+New method `BaseTypeVisitor.reportPurityErrors(PurityResult, EnumSet, Map)`
+reports purity errors.  For a lambda body, its `Map` argument holds the purity
+requirements collected for the lambda:  each method through which a call can
+run the lambda, with the purity kinds that it requires, and each callee that the
+lambda is passed to, with the purity kinds that it requires beyond those that
+the parameter's functional interface method requires.  A callee that requires
+no additional purity kind is omitted.  Some entries might require no purity,
+such as an unannotated `Function.apply` with an empty set, or only purity that
+the lambda body has.  By default, each error names only the methods that require
+a purity kind that the reported operation violates; an override must filter the
+map in the same way.  For a method body, the map is empty, and the errors name
+no requiring method.  The
+existing two-argument `reportPurityErrors`, which reports the purity errors of
+both method bodies and lambda bodies, calls it.  A visitor that customizes
+purity diagnostics can override either method; overriding the new one gives
+access to a lambda body's purity requirements.  If an
+override of the new method calls the superclass's method for default
+reporting, it must call the three-argument
+`super.reportPurityErrors(result, expectedKinds, requirements)`: the
+two-argument method calls the three-argument one, so calling it from an
+override of the three-argument method recurses infinitely.
+
+`JavaExpression.containsModifiableAliasOf(store, other)` returns true if
+assigning `other` might change the value of the expression:  that is, if `other`
+might denote a location (a variable, field, or array element) that the
+expression or one of its subexpressions reads.
+
 A default that a type system registers for an element through
 `QualifierDefaults.addElementDefault()` takes precedence over a
 `@DefaultQualifier` annotation on that same element.
@@ -73,6 +100,16 @@ already computed.
 `CFAbstractAnalysis.canAlias()`, which calls the new method
 `TypesUtils.canAlias()`.  To change the aliasing judgment, override
 `CFAbstractAnalysis.canAlias()`.
+
+New method `Store.canAliasConservatively()` returns a conservative aliasing
+judgment, even when `Store.canAlias()` does not.  Its default implementation
+calls `Store.canAlias()`, so a store whose `canAlias()` is not conservative
+must override it.  `CFAbstractStore` overrides it to return true if either
+`CFAbstractAnalysis.canAlias()` or the new method
+`TypesUtils.classBoundsAreRelated()` does.  It determines which refinements an
+assignment to a field or array element discards.  Therefore, a checker that
+overrides `CFAbstractAnalysis.canAlias()` to return false in more cases must
+also override `CFAbstractStore.canAliasConservatively()`.
 
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
@@ -181,8 +218,33 @@ New methods in `JavaExpression`:
 
 * `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
   receiver and arguments of the invocation before viewpoint-adapting.
-* `superToThisExceptCallReceivers()` is like `superToThis()`, but it retains
-  `super` as the receiver of a method call.
+* `superToThisIncludingOverridableCalls()` replaces every use of `super` by
+  `this`; it does not replace `C.super` for a class `C`, which might denote an
+  enclosing instance.  `superToThis()` now retains `super` as the receiver of a
+  call to a method that is neither final nor private; to replace every use of
+  `super`, as `superToThis()` formerly did, call
+  `superToThisIncludingOverridableCalls()`.
+* `superToThisForCallSite()` rewrites an expression from a method's annotation
+  so that it can be viewpoint-adapted to a call site.
+* `isDefinitelyReachedThrough(AnnotationProvider, List)` returns true if an
+  expression is definitely reached through a list of expressions, different
+  elements of which can reach the receiver and the arguments of a method call.
+  It replaces `containsAsReceiver(AnnotationProvider, JavaExpression)`, which
+  is now deprecated and final; a subclass overrides
+  `isDefinitelyReachedThrough` instead.
+
+New methods `MethodCall.getArgumentsThatMightReachResult()` and
+`MethodCall.isSideEffectFree(AnnotationProvider)`.
+
+Deprecated `DisallowedSideEffects.checkImplicitCall(Tree, ExecutableElement,
+JavaExpression)`; override or call the new four-argument overload, which
+indicates whether the receiver is the caller's own `this` or `super`.
+Deprecated `DisallowedSideEffects.normalizeCalleeSideEffectsOnlyExpression(
+JavaExpression, Tree, ExecutableElement)`; override or call the new six-argument
+overload, which takes the call site's receiver.
+
+`JavaExpression.fromTree()` and `JavaExpression.fromNode()` convert `I.super`,
+for an interface `I`, to a `SuperReference`, as they convert `super`.
 
 Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 `TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
