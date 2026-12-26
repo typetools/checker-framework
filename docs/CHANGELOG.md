@@ -205,6 +205,12 @@ takes an additional first argument, the member reference.
 
 Removed `AnnotatedTypes.expandVarargsParametersFromTypes()`.
 
+`ControlFlowGraph.getAllBlocks()` and `ControlFlowGraph.getAllNodes()` take a
+predicate over a node and an exception type, rather than over only an exception
+type.  New overridable method
+`GenericAnnotatedTypeFactory.isIgnoredExceptionalEdge()` returns true if the type
+factory ignores an exceptional edge.
+
 Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
 `isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
 applies the referenced method in variable-arity mode.
@@ -216,6 +222,10 @@ compound checker computes, such as a purity diagnostic, only once.
 New method `TreeUtils.withoutParensOrReferenceCasts()` removes enclosing
 parentheses and casts between reference types, but not casts that involve a
 primitive type.
+
+New method `AbstractAnalysis.getUnconvertedNodesForTree()` is like
+`getNodesForTree()`, but its result includes the nodes before any implicit
+conversion of the tree's value.  Its result may also include conversion nodes.
 
 ### Closed issues
 
