@@ -2609,23 +2609,29 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
   }
 
   /**
-   * Returns the options passed to this checker and its immediate parent checker.
+   * Returns the options passed to this checker and its ancestor checkers. The ancestors matter
+   * because a subchecker's parent might itself be a subchecker, and only the ultimate parent
+   * interprets an option that is prefixed by its name, such as {@code
+   * IndexChecker_suppressWarnings}.
    *
-   * @return the options passed to this checker and its immediate parent checker
+   * @return the options passed to this checker and its ancestor checkers
    */
   private Map<String, String> getAllOptions() {
-    SourceChecker parent = parentChecker;
-    if (parent == null) {
+    if (parentChecker == null) {
       return getOptions();
     }
     Map<String, String> allOptions = new HashMap<>(this.getOptions());
-    parent
-        .getOptions()
-        .forEach((parentOptKey, parentOptVal) -> {
-          if (parentOptVal != null) {
-            allOptions.merge(parentOptKey, parentOptVal, this::combineOptionValues);
-          }
-        });
+    for (SourceChecker ancestor = parentChecker;
+        ancestor != null;
+        ancestor = ancestor.parentChecker) {
+      ancestor
+          .getOptions()
+          .forEach((ancestorOptKey, ancestorOptVal) -> {
+            if (ancestorOptVal != null) {
+              allOptions.merge(ancestorOptKey, ancestorOptVal, this::combineOptionValues);
+            }
+          });
+    }
     return Collections.unmodifiableMap(allOptions);
   }
 

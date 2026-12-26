@@ -1165,7 +1165,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * because the analysis established that fact only for the old array.
    *
    * <p>Removing a value makes a local variable revert to its declared type. That is sound only if
-   * the declared type does not depend on the old value of {@code variable}.
+   * the declared type does not depend on the old value of {@code variable}; {@link
+   * org.checkerframework.common.basetype.BaseTypeVisitor} reports an error at an assignment that
+   * might invalidate the declared type of a local variable in scope.
    *
    * <p>Removing the whole value also discards its annotations in other qualifier hierarchies, even
    * though they do not name {@code variable}. An alternative would replace only each annotation

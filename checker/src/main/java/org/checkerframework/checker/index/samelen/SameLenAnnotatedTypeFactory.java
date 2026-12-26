@@ -1,18 +1,25 @@
 package org.checkerframework.checker.index.samelen;
 
+import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import java.lang.annotation.Annotation;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.BiPredicate;
+import java.util.function.Function;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.util.Elements;
@@ -28,8 +35,10 @@ import org.checkerframework.common.basetype.BaseAnnotatedTypeFactory;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.dataflow.expression.ArrayCreation;
 import org.checkerframework.dataflow.expression.ClassName;
+import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.ValueLiteral;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.ElementQualifierHierarchy;
@@ -38,6 +47,7 @@ import org.checkerframework.framework.type.treeannotator.ListTreeAnnotator;
 import org.checkerframework.framework.type.treeannotator.TreeAnnotator;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationUtils;
+import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 
 /**
@@ -366,6 +376,135 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       return Collections.emptyList();
     }
     return AnnotationUtils.getElementValueArray(sameLenAnno, sameLenValueElement, String.class);
+  }
+
+  /**
+   * The maximum number of sequences that {@link #getSameLenClosure} examines. It bounds the work
+   * for long chains of equal-length facts.
+   */
+  private static final int MAX_SAME_LEN_CLOSURE_SIZE = 100;
+
+  /**
+   * Returns {@code sequences} and the sequences that have the same length as one of them before the
+   * reassignment {@code reassignmentTree}, following chains of {@code @SameLen} facts. For example,
+   * if {@code b} is {@code @SameLen("c")} and {@code c} is {@code @SameLen("a")}, then the result
+   * for {@code b} contains {@code a}.
+   *
+   * <p>If {@code reassignmentTree} is a simple assignment, the facts about its right-hand side come
+   * from the right-hand side's type as well as from the store. That matters for an expression, such
+   * as the array access {@code rows[0]}, whose declared type the store does not hold.
+   *
+   * <p>In a constructor or an initializer block, the facts about a field of the current object come
+   * only from the store, not from the field's declared type: the field might not yet be assigned,
+   * so its declared type might not hold.
+   *
+   * @param sequences Java expressions for sequences
+   * @param reassignmentTree a reassignment
+   * @param currentPath the path to {@code reassignmentTree}
+   * @return {@code sequences} and the sequences that are known to have the same length as one of
+   *     them
+   */
+  public Set<String> getSameLenClosure(
+      Collection<String> sequences, ExpressionTree reassignmentTree, TreePath currentPath) {
+    ExpressionTree rhs =
+        reassignmentTree instanceof AssignmentTree assignment ? assignment.getExpression() : null;
+    String rhsString = null;
+    if (rhs != null) {
+      JavaExpression rhsExpr = JavaExpression.fromTree(rhs);
+      if (mayAppearInSameLen(rhsExpr)) {
+        rhsString = rhsExpr.toString();
+      }
+    }
+    boolean inConstructor = TreePathUtil.inConstructor(currentPath);
+    Set<String> result = new LinkedHashSet<>(sequences);
+    ArrayDeque<String> worklist = new ArrayDeque<>(sequences);
+    while (!worklist.isEmpty() && result.size() < MAX_SAME_LEN_CLOSURE_SIZE) {
+      String sequence = worklist.remove();
+      List<String> sameLens =
+          inConstructor && isFieldOfCurrentObject(sequence, currentPath)
+              ? getSameLensInStore(sequence, reassignmentTree, currentPath)
+              : getSameLensFromString(sequence, reassignmentTree, currentPath);
+      if (rhs != null && sequence.equals(rhsString)) {
+        AnnotationMirror rhsAnno = getAnnotatedType(rhs).getPrimaryAnnotation(SameLen.class);
+        if (rhsAnno != null) {
+          sameLens = new ArrayList<>(sameLens);
+          sameLens.addAll(
+              AnnotationUtils.getElementValueArray(rhsAnno, sameLenValueElement, String.class));
+        }
+      }
+      for (String sameLen : sameLens) {
+        if (result.add(sameLen)) {
+          worklist.add(sameLen);
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if {@code sequence} is a field of the current object, as "this.f" is.
+   *
+   * @param sequence a Java expression for a sequence, such as "this.f"
+   * @param currentPath the location at which to parse {@code sequence}
+   * @return true if {@code sequence} is a field of the current object; false if it is not, or if it
+   *     cannot be parsed
+   */
+  private boolean isFieldOfCurrentObject(String sequence, TreePath currentPath) {
+    try {
+      return parseJavaExpressionString(sequence, currentPath) instanceof FieldAccess fieldAccess
+          && fieldAccess.getReceiver() instanceof ThisReference;
+    } catch (JavaExpressionParseException e) {
+      return false;
+    }
+  }
+
+  /**
+   * Returns the sequences in the {@code @SameLen} annotation that the store before {@code tree}
+   * holds for {@code sequence}, or an empty list if the store holds none. Unlike {@link
+   * #getSameLensFromString}, this does not use the declared type of {@code sequence}.
+   *
+   * @param sequence a Java expression for a sequence, such as "this.f"
+   * @param tree the tree before which the store is examined
+   * @param currentPath the location at which to parse {@code sequence}
+   * @return the sequences in the {@code @SameLen} annotation that the store holds for {@code
+   *     sequence}
+   */
+  private List<String> getSameLensInStore(String sequence, Tree tree, TreePath currentPath) {
+    AnnotationMirror anno;
+    try {
+      anno = getAnnotationMirrorFromJavaExpressionString(sequence, tree, currentPath);
+    } catch (JavaExpressionParseException e) {
+      return Collections.emptyList();
+    }
+    if (anno == null || !areSameByClass(anno, SameLen.class)) {
+      return Collections.emptyList();
+    }
+    return AnnotationUtils.getElementValueArray(anno, sameLenValueElement, String.class);
+  }
+
+  /**
+   * Returns a test of whether two sequences have the same length before the reassignment {@code
+   * reassignmentTree}. The test is symmetric, and it follows chains of {@code @SameLen} facts: it
+   * returns true if the closures (see {@link #getSameLenClosure}) of the two sequences intersect.
+   * The test caches the closures that it computes, so it should be used only for {@code
+   * reassignmentTree}.
+   *
+   * @param reassignmentTree a reassignment
+   * @param currentPath the path to {@code reassignmentTree}
+   * @return a test of whether two sequences have the same length before {@code reassignmentTree}
+   */
+  public BiPredicate<String, String> sameLengthTest(
+      ExpressionTree reassignmentTree, TreePath currentPath) {
+    Map<String, Set<String>> closures = new HashMap<>();
+    Function<String, Set<String>> closure =
+        sequence ->
+            closures.computeIfAbsent(
+                sequence,
+                s ->
+                    getSameLenClosure(Collections.singletonList(s), reassignmentTree, currentPath));
+    return (sequence1, sequence2) ->
+        sequence1.equals(sequence2)
+            || !Collections.disjoint(closure.apply(sequence1), closure.apply(sequence2));
   }
 
   //

@@ -9,8 +9,10 @@ import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.BiPredicate;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
 import org.checkerframework.checker.index.Subsequence;
@@ -380,6 +382,60 @@ public class UpperBoundVisitor extends BaseTypeVisitor<UpperBoundAnnotatedTypeFa
       result = null;
     }
     return result;
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>Also permits the reassignment if, for each sequence {@code b} and offset in {@code
+   * requiredType}, {@code currentType} or the declared type of {@code variable} has an offset at
+   * least as large for {@code b} or for a sequence that has the same length as {@code b} before the
+   * reassignment (see {@link UBQualifier.LessThanLengthOf#impliesUpToSameLen}). For example, if
+   * {@code i} is {@code @LTLengthOf("a")} and {@code b} is {@code @SameLen("a")}, then after {@code
+   * a = b}, {@code i} is still {@code @LTLengthOf("a")}. This relaxation applies only to the
+   * primary annotation; the rest of the type, such as the bounds of a type variable, must satisfy
+   * the default check.
+   */
+  @Override
+  protected boolean isValidAfterReassignment(
+      VariableElement variable,
+      AnnotatedTypeMirror currentType,
+      AnnotatedTypeMirror requiredType,
+      ExpressionTree reassignmentTree) {
+    if (super.isValidAfterReassignment(variable, currentType, requiredType, reassignmentTree)) {
+      return true;
+    }
+    UpperBoundChecker ubChecker = (UpperBoundChecker) checker;
+    UBQualifier requiredQual =
+        UBQualifier.createUBQualifier(requiredType, atypeFactory.UNKNOWN, ubChecker);
+    AnnotationMirror requiredAnno =
+        requiredType.getPrimaryAnnotationInHierarchy(atypeFactory.UNKNOWN);
+    if (!(requiredQual instanceof LessThanLengthOf requiredLtl) || requiredAnno == null) {
+      return false;
+    }
+    SameLenAnnotatedTypeFactory sameLenFactory = atypeFactory.getSameLenAnnotatedTypeFactory();
+    BiPredicate<String, String> haveSameLength =
+        sameLenFactory.sameLengthTest(reassignmentTree, getCurrentPath());
+    UBQualifier currentQual =
+        UBQualifier.createUBQualifier(currentType, atypeFactory.UNKNOWN, ubChecker);
+    if (!(currentQual instanceof LessThanLengthOf currentLtl
+        && currentLtl.impliesUpToSameLen(requiredLtl, haveSameLength))) {
+      // The refined type in the store might be weaker in this hierarchy than the declared type,
+      // as `@UpperBoundLiteral(0)` is for `@IndexFor("a") int i = 0`.  The declared type always
+      // holds for the current value of the variable.
+      UBQualifier declaredQual =
+          UBQualifier.createUBQualifier(
+              atypeFactory.getAnnotatedType(variable), atypeFactory.UNKNOWN, ubChecker);
+      if (!(declaredQual instanceof LessThanLengthOf declaredLtl
+          && declaredLtl.impliesUpToSameLen(requiredLtl, haveSameLength))) {
+        return false;
+      }
+    }
+    // The primary annotation is valid.  Check the rest of the type without relaxation.
+    AnnotatedTypeMirror relaxedCurrentType = currentType.deepCopy();
+    relaxedCurrentType.replaceAnnotation(requiredAnno);
+    return super.isValidAfterReassignment(
+        variable, relaxedCurrentType, requiredType, reassignmentTree);
   }
 
   /**
