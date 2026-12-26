@@ -660,7 +660,7 @@ public class LockAnnotatedTypeFactory
 
     List<? extends ExpressionTree> methodInvocationTreeArguments = mit.getArguments();
     List<AnnotatedTypeMirror> paramTypes =
-        AnnotatedTypes.adaptParameters(this, invokedMethod, methodInvocationTreeArguments, tree);
+        AnnotatedTypes.adaptParameters(invokedMethod, methodInvocationTreeArguments, tree);
 
     for (int i = 0; i < paramTypes.size(); i++) {
       AnnotatedTypeMirror argType = getAnnotatedType(methodInvocationTreeArguments.get(i));
