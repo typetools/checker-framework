@@ -69,8 +69,13 @@ public class LessThanTransfer extends IndexAbstractTransfer {
       }
       String leftString = leftJe.toString();
       if (!lessThanExpressions.contains(leftString)) {
-        lessThanExpressions = CollectionsP.append(lessThanExpressions, leftString);
         JavaExpression rightJe = JavaExpression.fromNode(right);
+        if (mightBeReassignedAfterRead(rightJe, right, left)
+            || mightBeReassignedAfterRead(leftJe, left, right)) {
+          // The comparison is about the old value of a variable.
+          return;
+        }
+        lessThanExpressions = CollectionsP.append(lessThanExpressions, leftString);
         store.insertValue(rightJe, factory.createLessThanQualifier(lessThanExpressions));
       }
     }
@@ -104,8 +109,13 @@ public class LessThanTransfer extends IndexAbstractTransfer {
       }
       String leftIncremented = incrementedExpression(leftJe);
       if (!lessThanExpressions.contains(leftIncremented)) {
-        lessThanExpressions = CollectionsP.append(lessThanExpressions, leftIncremented);
         JavaExpression rightJe = JavaExpression.fromNode(right);
+        if (mightBeReassignedAfterRead(rightJe, right, left)
+            || mightBeReassignedAfterRead(leftJe, left, right)) {
+          // The comparison is about the old value of a variable.
+          return;
+        }
+        lessThanExpressions = CollectionsP.append(lessThanExpressions, leftIncremented);
         store.insertValue(rightJe, factory.createLessThanQualifier(lessThanExpressions));
       }
     }

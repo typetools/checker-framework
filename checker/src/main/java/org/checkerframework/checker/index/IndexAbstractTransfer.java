@@ -14,10 +14,12 @@ import org.checkerframework.dataflow.cfg.node.LessThanOrEqualNode;
 import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
+import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.framework.flow.CFAnalysis;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFTransfer;
 import org.checkerframework.framework.flow.CFValue;
+import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.TypesUtils;
 
 /**
@@ -190,6 +192,31 @@ public abstract class IndexAbstractTransfer extends CFTransfer {
   protected @Nullable Long getMinValue(Node node, ValueAnnotatedTypeFactory valueFactory) {
     Tree tree = node.getTree();
     return tree == null ? null : ValueCheckerUtils.getMinValue(tree, valueFactory);
+  }
+
+  /**
+   * Returns true if {@code operandJe}, the Java expression for {@code operand}, might name a
+   * variable that is reassigned after {@code operand} reads it: a variable that {@code operand}
+   * itself reassigns, or that {@code other} reassigns, unless {@code other} is evaluated before
+   * {@code operand}. For example, in {@code i + j < (j = n)}, the right operand reassigns {@code j}
+   * after the left operand reads it. But in {@code bound(a, i = start) > i}, the left operand
+   * reassigns {@code i} before the right operand reads it, so {@code i} names the value that was
+   * compared.
+   *
+   * @param operandJe the Java expression for {@code operand}
+   * @param operand an operand of a comparison
+   * @param other the other operand of the comparison
+   * @return true if {@code operandJe} might name a variable that is reassigned after {@code
+   *     operand} reads it
+   */
+  protected boolean mightBeReassignedAfterRead(JavaExpression operandJe, Node operand, Node other) {
+    DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
+    String operandString = operandJe.toString();
+    if (dependentTypesHelper.mightNameVariableAssignedIn(operandString, operand)) {
+      return true;
+    }
+    return !IndexUtil.isEvaluatedBefore(other, operand, analysis.getTypeFactory())
+        && dependentTypesHelper.mightNameVariableAssignedIn(operandString, other);
   }
 
   /**

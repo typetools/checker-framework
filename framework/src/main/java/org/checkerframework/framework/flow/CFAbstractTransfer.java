@@ -1879,7 +1879,7 @@ public abstract class CFAbstractTransfer<
    * @param rhs the right-hand side of the assignment
    * @return true if the assignment does not change the value of {@code target}
    */
-  private boolean isSelfAssignment(JavaExpression target, Node lhs, Node rhs) {
+  protected boolean isSelfAssignment(JavaExpression target, Node lhs, Node rhs) {
     // JavaExpression.fromNode ignores conversions, so check for them first.
     if (!sameConversions(lhs, rhs, new IdentityHashMap<>())) {
       return false;
