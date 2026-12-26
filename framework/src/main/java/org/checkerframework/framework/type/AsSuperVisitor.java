@@ -406,9 +406,8 @@ public class AsSuperVisitor extends AbstractAtmComboVisitor<AnnotatedTypeMirror,
     for (AnnotatedTypeMirror bound : type.getBounds()) {
       // Find the directSuperType that is a subtype of superType, then recur on that type so
       // that type arguments in superType are annotated correctly.
-      if (bound.getKind() == TypeKind.DECLARED
-          && TypesUtils.isErasedSubtype(
-              bound.getUnderlyingType(), superType.getUnderlyingType(), types)) {
+      if ((bound.getKind() == TypeKind.DECLARED || bound.getKind() == TypeKind.TYPEVAR)
+          && isIntersectionBoundSubtype(bound, superType)) {
         AnnotatedTypeMirror asSuper = visit(bound, superType, p);
 
         // The directSuperType might have a primary annotation that is a supertype of
@@ -427,8 +426,7 @@ public class AsSuperVisitor extends AbstractAtmComboVisitor<AnnotatedTypeMirror,
     for (AnnotatedTypeMirror superBound : superType.getBounds()) {
       AnnotatedTypeMirror found = null;
       for (AnnotatedTypeMirror bound : type.getBounds()) {
-        if (TypesUtils.isErasedSubtype(
-            bound.getUnderlyingType(), superBound.getUnderlyingType(), types)) {
+        if (isIntersectionBoundSubtype(bound, superBound)) {
           found = visit(bound, superBound, p);
           newDirectSupertypes.add(found);
           break;
@@ -442,6 +440,28 @@ public class AsSuperVisitor extends AbstractAtmComboVisitor<AnnotatedTypeMirror,
     }
     superType.setBounds(newDirectSupertypes);
     return copyPrimaryAnnos(type, superType);
+  }
+
+  /**
+   * Returns true if {@code bound}, a bound of an intersection type, is a subtype of the erasure of
+   * {@code superType}. If {@code bound} is a type variable, the result is true if any bound of the
+   * type variable is a subtype of the erasure of {@code superType}; for example, the type variable
+   * {@code T extends CharSequence & Serializable} is a subtype of {@code Serializable}, though its
+   * erasure, {@code CharSequence}, is not. Otherwise, the result is true if the erasure of {@code
+   * bound} is a subtype of the erasure of {@code superType}.
+   *
+   * @param bound a bound of an intersection type
+   * @param superType a possible supertype of {@code bound}
+   * @return true if {@code bound} is a subtype of the erasure of {@code superType}
+   */
+  private boolean isIntersectionBoundSubtype(
+      AnnotatedTypeMirror bound, AnnotatedTypeMirror superType) {
+    if (bound.getKind() == TypeKind.TYPEVAR) {
+      return types.isSubtype(
+          bound.getUnderlyingType(), types.erasure(superType.getUnderlyingType()));
+    }
+    return TypesUtils.isErasedSubtype(
+        bound.getUnderlyingType(), superType.getUnderlyingType(), types);
   }
 
   @Override

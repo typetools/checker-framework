@@ -149,6 +149,7 @@ import org.checkerframework.framework.util.JavaParserUtil;
 import org.checkerframework.framework.util.StaticJavaParserUtil;
 import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.framework.util.typeinference8.InferenceResult;
+import org.checkerframework.framework.util.typeinference8.RecordPatternTypeInference;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -161,6 +162,7 @@ import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TreeUtils.MemberReferenceKind;
 import org.checkerframework.javacutil.TreeUtilsAfterJava17.CaseUtils;
+import org.checkerframework.javacutil.TreeUtilsAfterJava17.DeconstructionPatternUtils;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.ArrayMap;
 import org.plumelib.util.ArraySet;
@@ -462,7 +464,297 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (getCurrentPath() != null) {
       this.atypeFactory.setVisitorTreePath(new TreePath(getCurrentPath(), tree));
     }
+    if (TreeUtils.isDeconstructionPatternTree(tree)) {
+      visitDeconstructionPattern21(tree, p);
+    }
     return super.scan(tree, p);
+  }
+
+  /**
+   * Type-checks a record pattern: reports an error if the type arguments of its type cannot be
+   * inferred, and otherwise checks each nested type pattern whose type is written explicitly. Does
+   * not scan the subtrees of the record pattern.
+   *
+   * <p>If inference fails, the nested type patterns are not checked: the types of the record
+   * components are then derived from the record pattern's Java type with default qualifiers, so a
+   * diagnostic about a nested type pattern would mislead the user about the cause of the problem.
+   * For the same reason, a record pattern that is nested in a record pattern for which inference
+   * failed is not checked at all.
+   *
+   * @param deconstructionPatternTree a {@code DeconstructionPatternTree}, typed as {@code Tree} so
+   *     that the Checker Framework compiles on JDK 17
+   * @param p an unused parameter
+   * @return null
+   */
+  public Void visitDeconstructionPattern21(Tree deconstructionPatternTree, Void p) {
+    if (enclosingRecordPatternInferenceFailed()) {
+      return null;
+    }
+    if (checkRecordPatternTypeInference(deconstructionPatternTree)) {
+      // No accessor of a record pattern that can never match is invoked.
+      if (!atypeFactory.isImpossibleRecordPatternMatch(deconstructionPatternTree)
+          && !enclosingRecordPatternMatchImpossible()) {
+        checkRecordPatternAccessorReceivers(deconstructionPatternTree);
+        checkRecordPatternAccessorPreconditions(deconstructionPatternTree);
+      }
+      checkNestedTypePatterns(deconstructionPatternTree);
+    }
+    return null;
+  }
+
+  /**
+   * Reports a {@code method.invocation} error for each accessor that the record pattern {@code
+   * recordPattern} invokes implicitly, if the inferred type of the record pattern is not a subtype
+   * of the accessor's receiver type. As in {@link #checkMethodInvocability}, only the primary
+   * qualifiers of the receiver are compared.
+   *
+   * <p>For example, if a record {@code Box} declares the accessor {@code String x(@Untainted Box
+   * this)}, then matching a {@code @Tainted Box} against {@code Box(var x)} invokes {@code x()} on
+   * a receiver that the accessor does not accept.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree} whose type was inferred
+   */
+  protected void checkRecordPatternAccessorReceivers(Tree recordPattern) {
+    AnnotatedDeclaredType patternType = atypeFactory.getRecordPatternType(recordPattern);
+    for (AnnotatedExecutableType accessorType : atypeFactory.getRecordAccessorTypes(patternType)) {
+      AnnotatedDeclaredType accessorReceiver = accessorType.getReceiverType();
+      if (accessorReceiver == null) {
+        continue;
+      }
+      AnnotatedTypeMirror erasedAccessorReceiver = accessorReceiver.getErased();
+      AnnotatedTypeMirror erasedPatternType = erasedAccessorReceiver.shallowCopy(false);
+      erasedPatternType.addAnnotations(patternType.getPrimaryAnnotations());
+      if (!skipRecordPatternReceiverSubtypeCheck(recordPattern, patternType, accessorReceiver)
+          && !typeHierarchy.isSubtype(erasedPatternType, erasedAccessorReceiver)) {
+        checker.reportError(
+            recordPattern,
+            "method.invocation",
+            accessorType.getElement(),
+            patternType.toString(),
+            accessorReceiver.toString());
+      }
+    }
+  }
+
+  /**
+   * Indicates whether to skip the subtype check of the receiver of an accessor that the record
+   * pattern {@code recordPattern} invokes implicitly. This is the analogue, for a record pattern,
+   * of {@link #skipReceiverSubtypeCheck}, which a checker can override to grant a receiver that the
+   * type hierarchy alone does not, such as a receiver whose guarding lock is held. A record pattern
+   * has no receiver expression; an overriding method can use the expression that a top-level record
+   * pattern is matched against.
+   *
+   * <p>An overriding method may itself report errors, and it may be called once per accessor.
+   *
+   * <p>This implementation returns false.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree} whose type was inferred
+   * @param patternType the inferred type of {@code recordPattern}, which is the type of the
+   *     receiver of each implicit accessor call
+   * @param accessorReceiver the receiver type of the accessor's declaration, as a member of {@code
+   *     patternType}
+   * @return true if the receiver subtype check should be skipped
+   */
+  protected boolean skipRecordPatternReceiverSubtypeCheck(
+      Tree recordPattern,
+      AnnotatedDeclaredType patternType,
+      AnnotatedDeclaredType accessorReceiver) {
+    return false;
+  }
+
+  /**
+   * Reports a {@code contracts.precondition} error for each precondition of an accessor that the
+   * record pattern {@code recordPattern} invokes implicitly, if the precondition does not hold
+   * immediately before the record pattern is matched. The types of the record components are the
+   * return types of the accessors, so an accessor's postconditions and return type can be trusted
+   * only if its preconditions hold.
+   *
+   * <p>The receiver of an implicit accessor call has no name, so a precondition on {@code this}
+   * uses the primary qualifiers of the inferred type of the record pattern, and a precondition on
+   * any other expression that mentions {@code this}, such as a field of the record, is assumed to
+   * have the top qualifier. A precondition on an expression that does not mention {@code this},
+   * such as a static field, uses the store before the record pattern.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree} whose type was inferred
+   */
+  protected void checkRecordPatternAccessorPreconditions(Tree recordPattern) {
+    AnnotatedDeclaredType patternType = atypeFactory.getRecordPatternType(recordPattern);
+    @Nullable CFAbstractStore<?, ?> store = atypeFactory.getStoreBefore(recordPattern);
+    if (store == null) {
+      // The record pattern is unreachable.
+      return;
+    }
+    for (AnnotatedExecutableType accessorType : atypeFactory.getRecordAccessorTypes(patternType)) {
+      ExecutableElement accessor = accessorType.getElement();
+      Set<Precondition> preconditions =
+          atypeFactory.getContractsFromMethod().getPreconditions(accessor);
+      if (preconditions.isEmpty()) {
+        continue;
+      }
+      StringToJavaExpression stringToJavaExpr =
+          stringExpr -> StringToJavaExpression.atMethodDecl(stringExpr, accessor, checker);
+      for (Precondition p : preconditions) {
+        String expressionString = p.expressionString;
+        AnnotationMirror anno =
+            p.viewpointAdaptDependentTypeAnnotation(atypeFactory, stringToJavaExpr, recordPattern);
+        JavaExpression exprJe;
+        try {
+          exprJe = StringToJavaExpression.atMethodDecl(expressionString, accessor, checker);
+        } catch (JavaExpressionParseException e) {
+          checker.report(recordPattern, new DiagMessage(e));
+          continue;
+        }
+        AnnotationMirror inferredAnno = null;
+        if (exprJe instanceof ThisReference) {
+          inferredAnno =
+              qualHierarchy.findAnnotationInSameHierarchy(
+                  patternType.getPrimaryAnnotations(), anno);
+        } else if (!exprJe.containsOfClass(ThisReference.class)
+            && CFAbstractStore.canInsertJavaExpression(exprJe)) {
+          CFAbstractValue<?> value = store.getValue(exprJe);
+          if (value != null) {
+            inferredAnno =
+                qualHierarchy.findAnnotationInSameHierarchy(value.getAnnotations(), anno);
+          }
+        }
+        if (inferredAnno == null) {
+          inferredAnno = qualHierarchy.getTopAnnotation(anno);
+        }
+        if (!checkContract(exprJe, anno, inferredAnno, store)) {
+          checker.reportError(
+              recordPattern,
+              "contracts.precondition",
+              accessor.getSimpleName().toString(),
+              contractExpressionAndType(exprJe.toString(), inferredAnno),
+              contractExpressionAndType(exprJe.toString(), anno));
+        }
+      }
+    }
+  }
+
+  /**
+   * Returns true if the tree being visited is nested in a record pattern whose type arguments
+   * cannot be inferred. The types of the record components of such a record pattern have default
+   * qualifiers, so the types inferred for the patterns nested in it are not meaningful.
+   *
+   * <p>The current path must lead to the parent of the tree being visited, as it does when {@link
+   * #scan} calls {@link #visitDeconstructionPattern21}.
+   *
+   * @return true if the tree being visited is nested in a record pattern for which inference failed
+   */
+  private boolean enclosingRecordPatternInferenceFailed() {
+    for (TreePath path = getCurrentPath();
+        path != null && TreeUtils.isDeconstructionPatternTree(path.getLeaf());
+        path = path.getParentPath()) {
+      if (atypeFactory.getRecordPatternTypeInferenceFailure(path.getLeaf()) != null) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if the tree being visited is nested in a record pattern that no value of its
+   * matched type can match. No accessor of a record pattern nested in such a record pattern is
+   * invoked.
+   *
+   * <p>The current path must lead to the parent of the tree being visited, as it does when {@link
+   * #scan} calls {@link #visitDeconstructionPattern21}.
+   *
+   * @return true if the tree being visited is nested in a record pattern that can never match
+   */
+  private boolean enclosingRecordPatternMatchImpossible() {
+    for (TreePath path = getCurrentPath();
+        path != null && TreeUtils.isDeconstructionPatternTree(path.getLeaf());
+        path = path.getParentPath()) {
+      if (atypeFactory.isImpossibleRecordPatternMatch(path.getLeaf())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Checks each type pattern that is a nested pattern of the record pattern {@code recordPattern}
+   * and whose type is written explicitly (not {@code var}): the type of its binding variable must
+   * be compatible with the type of the record component that the type pattern is matched against.
+   *
+   * <p>If the type pattern is unconditional for the type of the record component (JLS 14.30.3), the
+   * pattern always matches, so the check is an assignment check. Otherwise, the check is the same
+   * as for a type pattern in an {@code instanceof}.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   */
+  protected void checkNestedTypePatterns(Tree recordPattern) {
+    // These two lists have the same length.
+    List<? extends Tree> nestedPatterns =
+        DeconstructionPatternUtils.getNestedPatterns(recordPattern);
+    List<AnnotatedTypeMirror> componentTypes =
+        atypeFactory.getRecordPatternComponentTypes(recordPattern);
+    for (int i = 0; i < nestedPatterns.size(); i++) {
+      if (!(nestedPatterns.get(i) instanceof BindingPatternTree bindingPattern)) {
+        continue;
+      }
+      VariableTree variableTree = bindingPattern.getVariable();
+      if (TreeUtils.isVariableTreeDeclaredUsingVar(variableTree)) {
+        continue;
+      }
+      // As for a type pattern in an instanceof, do not compare an invalid type (such as one with
+      // two qualifiers from the same hierarchy), which might crash the comparison.
+      if (!validateTypeOf(variableTree)) {
+        continue;
+      }
+      AnnotatedTypeMirror componentType = componentTypes.get(i);
+      AnnotatedTypeMirror variableType = atypeFactory.getAnnotatedType(variableTree);
+      if (atypeFactory.isUnconditionalNestedTypePattern(recordPattern, i)) {
+        commonAssignmentCheck(variableType, componentType, bindingPattern, "assignment");
+      } else {
+        checkConditionalNestedTypePattern(bindingPattern, variableType, componentType);
+      }
+    }
+  }
+
+  /**
+   * Reports a {@code nested.pattern.unsafe} warning if the type of the binding variable declared by
+   * {@code bindingPattern} is not a safe downcast from {@code componentType}, as adjusted by {@link
+   * #typeTestMatchedType}. In a hierarchy in which the type of the binding variable has a qualifier
+   * parameter, the qualifiers must be invariant, as for a cast.
+   *
+   * @param bindingPattern a type pattern nested in a record pattern; must not be unconditional for
+   *     the type of the record component that it is matched against
+   * @param variableType the type of the binding variable declared by {@code bindingPattern}
+   * @param componentType the type of the record component that {@code bindingPattern} is matched
+   *     against
+   */
+  protected void checkConditionalNestedTypePattern(
+      BindingPatternTree bindingPattern,
+      AnnotatedTypeMirror variableType,
+      AnnotatedTypeMirror componentType) {
+    if (!isTypePatternSafe(variableType, typeTestMatchedType(componentType))) {
+      checker.reportWarning(
+          bindingPattern, "nested.pattern.unsafe", componentType, bindingPattern.getVariable());
+    }
+  }
+
+  /**
+   * Reports a {@code type.arguments.not.inferred} or {@code type.argument.inference.crashed} error
+   * if the type arguments of the record pattern {@code recordPattern} cannot be inferred.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   * @return true if inference succeeded, false if it failed and an error was reported
+   */
+  protected boolean checkRecordPatternTypeInference(Tree recordPattern) {
+    RecordPatternTypeInference.Failure failure =
+        atypeFactory.getRecordPatternTypeInferenceFailure(recordPattern);
+    if (failure != null) {
+      checker.reportError(
+          recordPattern,
+          failure.crashed() ? "type.argument.inference.crashed" : "type.arguments.not.inferred",
+          DeconstructionPatternUtils.getDeconstructor(recordPattern),
+          failure.message());
+      return false;
+    }
+    return true;
   }
 
   /**
@@ -4342,8 +4634,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * <p>The reference type of an {@code instanceof} without a pattern is checked only if it is
    * explicitly annotated. In a hierarchy in which the type of a binding variable has a qualifier
-   * parameter, the qualifiers must be invariant, as for a cast. A deconstruction pattern is not
-   * checked.
+   * parameter, the qualifiers must be invariant, as for a cast. A record pattern is checked by
+   * {@link #checkRecordPatternTypeInference} and {@link #checkNestedTypePatterns} instead.
    *
    * <p>For example, in the Tainting Checker, if {@code o} is {@code @Tainted}, then this method
    * warns about both {@code o instanceof @Untainted String} and {@code o instanceof @Untainted
@@ -4383,7 +4675,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         }
       }
     } else {
-      // TODO: implement deconstructed patterns.
+      // A record pattern is checked by `checkRecordPatternTypeInference` and
+      // `checkNestedTypePatterns`.
     }
   }
 
@@ -4449,15 +4742,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Returns the type of the values of {@code expType} that a run-time type test can match. The type
-   * test is an instanceof, whose left operand has type {@code expType}, or a type pattern in a case
-   * label, whose switch selector has type {@code expType}.
+   * test is an instanceof, whose left operand has type {@code expType}; a type pattern in a case
+   * label, whose switch selector has type {@code expType}; or a type pattern nested in a record
+   * pattern, whose record component has type {@code expType}.
    *
    * <p>This implementation returns {@code expType} itself. A subclass overrides this method if the
-   * type test rejects some values whatever their Java type; for example, neither an instanceof nor
-   * a type pattern in a case label matches null.
+   * type test rejects some values whatever their Java type; for example, none of an instanceof, a
+   * type pattern in a case label, and a nested type pattern that is not unconditional matches null.
    *
    * @param expType the type of the value that a type test tests: an instanceof expression's left
-   *     operand or a switch selector
+   *     operand, a switch selector, or a record component
    * @return the type of the values of {@code expType} that the type test can match
    */
   protected AnnotatedTypeMirror typeTestMatchedType(AnnotatedTypeMirror expType) {
@@ -4902,7 +5196,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param varType the annotated type of the variable
    * @param valueType the annotated type of the value
    * @param errorLocation the location to use when reporting the error message; this is NOT the tree
-   *     for {@code valueType} in all cases
+   *     for {@code valueType} in all cases. If it is a {@code BindingPatternTree}, the assignment
+   *     initializes the binding variable, so this method does not issue a {@code monotonic} error.
    * @param errorKey the error message key to use if the check fails
    * @param extraArgs arguments to the error message key, before "found" and "expected" types
    * @return true if the check succeeds, false if an error message was issued
@@ -4921,8 +5216,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
     // TODO: integrate with subtype test.
     if (result) {
+      // A binding variable has no earlier value, so its initialization cannot violate monotonicity.
+      boolean isBindingInitialization = errorLocation instanceof BindingPatternTree;
       for (Class<? extends Annotation> mono : atypeFactory.getSupportedMonotonicTypeQualifiers()) {
-        if (valueType.hasPrimaryAnnotation(mono) && varType.hasPrimaryAnnotation(mono)) {
+        if (!isBindingInitialization
+            && valueType.hasPrimaryAnnotation(mono)
+            && varType.hasPrimaryAnnotation(mono)) {
           checker.reportError(
               errorLocation,
               "monotonic",
