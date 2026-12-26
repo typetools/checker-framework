@@ -268,6 +268,25 @@ public class ResourceLeakCountMustCallTest {
   }
 
   /**
+   * A return statement whose boxed result cannot match a conditional postcondition's result, such
+   * as {@code return false;} in a method that returns {@code Boolean}, does not make the
+   * postcondition fail.
+   */
+  @Test
+  public void boxedImpossibleConditionalHelperIsVerified() {
+    assertCounts("BoxedImpossibleConditionalHelper.java", true, 2, 2);
+  }
+
+  /**
+   * A return statement whose boxed result matches a conditional postcondition's result must satisfy
+   * the postcondition.
+   */
+  @Test
+  public void boxedFailedConditionalHelperIsNotVerified() {
+    assertCounts("BoxedFailedConditionalHelper.java", false, 2, 1);
+  }
+
+  /**
    * If a {@code CreatesMustCallFor} method throws an exception, the obligation that it would have
    * replaced is not verified.
    */

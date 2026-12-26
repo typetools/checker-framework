@@ -2495,8 +2495,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     for (ReturnStatementStore<?, ?> pair : atypeFactory.getReturnStatementStores(methodTree)) {
       ReturnNode returnStmt = pair.returnNode();
 
-      Node retValNode = returnStmt.getResult();
-
       TransferResult<?, ?> transferResult = pair.transferResult();
       if (transferResult == null) {
         // Unreachable return statements have no stores, but there is no need to check them.
@@ -2508,10 +2506,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       @SuppressWarnings("nullness:assignment") // capture conversion of a @Nullable type variable
       CFAbstractValue<?> value = exitStore.getValue(expression);
 
-      // Don't check if the returned value certainly does not match `result`, as for a boolean
-      // literal or `(b ^ true) & false`.  For such an impossible outcome, the store is an arbitrary
-      // placeholder.
-      if (retValNode != null && !NodeUtils.canEvaluateTo(retValNode, result)) {
+      // Don't check if the returned value certainly does not match `result`.  For such an
+      // impossible outcome, the store is an arbitrary placeholder.
+      if (!canReturn(returnStmt, result)) {
         continue;
       }
       AnnotationMirror inferredAnno = null;
@@ -2530,6 +2527,23 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             contractExpressionAndType(expression.toString(), annotation));
       }
     }
+  }
+
+  /**
+   * Returns true if the given return statement can return {@code result}. Returns false only if the
+   * returned value certainly does not equal {@code result}, as for a boolean literal or {@code (b ^
+   * true) & false}, possibly boxed, as in a method that returns {@code Boolean}. For such an
+   * impossible outcome, the store at the return statement is an arbitrary placeholder, so a
+   * conditional postcondition for {@code result} need not hold there.
+   *
+   * @param returnNode a return statement in a method that returns {@code boolean} or {@code
+   *     Boolean}
+   * @param result a value that the method might return
+   * @return true if the return statement can return {@code result}
+   */
+  protected static boolean canReturn(ReturnNode returnNode, boolean result) {
+    Node retValNode = returnNode.getResult();
+    return retValNode == null || NodeUtils.canEvaluateTo(retValNode, result);
   }
 
   @Override
