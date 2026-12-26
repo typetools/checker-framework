@@ -18,6 +18,7 @@ import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
@@ -1019,17 +1020,34 @@ public abstract class JavaExpression {
       ExecutableElement method,
       ExpressionTree invocation,
       List<? extends ExpressionTree> argTrees) {
+    return argumentTreesToJavaExpressions(method, invocation, argTrees, JavaExpression::fromTree);
+  }
+
+  /**
+   * Converts method or constructor arguments from Trees to JavaExpressions, accounting for varargs.
+   *
+   * @param method the method or constructor being invoked
+   * @param invocation the method or constructor invocation
+   * @param argTrees the arguments to the method or constructor
+   * @param converter converts one argument; for example, {@link #fromTree}
+   * @return the arguments, as JavaExpressions
+   */
+  public static List<JavaExpression> argumentTreesToJavaExpressions(
+      ExecutableElement method,
+      ExpressionTree invocation,
+      List<? extends ExpressionTree> argTrees,
+      Function<ExpressionTree, ? extends JavaExpression> converter) {
     // A call that passes an array to the varargs parameter is not a varargs call.
     if (method.isVarArgs() && TreeUtils.isVarargsCall(invocation)) {
       List<JavaExpression> result = new ArrayList<>(method.getParameters().size());
       for (int i = 0; i < method.getParameters().size() - 1; i++) {
-        result.add(fromTree(argTrees.get(i)));
+        result.add(converter.apply(argTrees.get(i)));
       }
 
       List<JavaExpression> varargArgs =
           new ArrayList<>(argTrees.size() - method.getParameters().size() + 1);
       for (int i = method.getParameters().size() - 1; i < argTrees.size(); i++) {
-        varargArgs.add(fromTree(argTrees.get(i)));
+        varargArgs.add(converter.apply(argTrees.get(i)));
       }
       Element varargsElement = method.getParameters().get(method.getParameters().size() - 1);
       TypeMirror tm = ElementUtils.getType(varargsElement);
@@ -1038,6 +1056,6 @@ public abstract class JavaExpression {
       return result;
     }
 
-    return CollectionsP.mapList(JavaExpression::fromTree, argTrees);
+    return CollectionsP.mapList(converter, argTrees);
   }
 }

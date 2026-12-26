@@ -1417,9 +1417,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       for (String st : entry.getValue()) {
         try {
           // An expression is parsed in the scope of the method that declares it, which is not
-          // necessarily the scope of `tree`.
+          // necessarily the scope of `tree`.  Its `this` is then the receiver of `tree`.
           JavaExpression exprJe =
-              StringToJavaExpression.atMethodDecl(st, declaringMethod, checker).atMethodBody(tree);
+              DisallowedSideEffects.inheritedExpression(
+                  StringToJavaExpression.atMethodDecl(st, declaringMethod, checker)
+                      .atMethodBody(tree),
+                  declaringMethod.getEnclosingElement().asType(),
+                  methodDeclElem.getEnclosingElement().asType(),
+                  atypeFactory);
           if (!PurityUtils.isPure(atypeFactory, exprJe)) {
             // Two evaluations of an impure expression may denote different locations or values.
             checker.reportErrorOnce(tree, "purity.impure.sideeffectsonly", st);
