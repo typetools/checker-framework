@@ -521,9 +521,8 @@ In other words:
   Use the \<-AstubWarnIfRedundantWithBytecode> command-line option to get a
   warning whenever a stub file specification is redundant with bytecode
   annotations.
-  %% Uncomment when https://tinyurl.com/cfissue/2759 is fixed.
-  % Use the \<-AstubWarnIfOverwritesBytecode> command-line option to get a
-  % warning whenever a stub file overwrites bytecode annotations.
+  Use the \<-AstubWarnIfOverwritesBytecode> command-line option to get a
+  warning whenever a stub file overwrites bytecode annotations.
 \item
   If a stub file does not mention a method or field (and no source is
   available), its annotations are taken from bytecode.
@@ -933,10 +932,12 @@ Some command-line options make the stub parser issue more warnings:
   entry in the stub file to make it shorter, or you could add an annotation
   to the stub file to make the entry have an effect.
 
-%% Uncomment when https://tinyurl.com/cfissue/2759 is fixed.
-% \item[\<-AstubWarnIfOverwritesBytecode>]
-%   Warn whenever some element of a
-%   stub file overwrites annotations contained in bytecode.
+\item[\<-AstubWarnIfOverwritesBytecode>]
+  Warn whenever a method, constructor, or field in a stub file overwrites type
+  annotations contained in bytecode.  The warning means that the bytecode
+  contains a type annotation that the stub file changes or omits.  There is no
+  warning if the stub file only adds annotations, or if it only omits
+  annotations that are the default qualifier.
 
 \item[\<-AstubWarnNote>]
   Issue a ``note'', not a warning, for the \<-AstubWarn*> command-line

@@ -95,6 +95,7 @@ import org.checkerframework.checker.signature.qual.DotSeparatedIdentifiers;
 import org.checkerframework.checker.signature.qual.FullyQualifiedName;
 import org.checkerframework.framework.ajava.DefaultJointVisitor;
 import org.checkerframework.framework.qual.AnnotatedFor;
+import org.checkerframework.framework.qual.DefaultQualifierInHierarchy;
 import org.checkerframework.framework.qual.FromStubFile;
 import org.checkerframework.framework.stub.AnnotationFileUtil.AnnotationFileType;
 import org.checkerframework.framework.stub.AnnotationFileUtil.QualifiedName;
@@ -105,6 +106,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclared
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
+import org.checkerframework.framework.type.visitor.DoubleAnnotatedTypeScanner;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.JavaParserUtil;
 import org.checkerframework.framework.util.StaticJavaParserUtil;
@@ -1356,8 +1358,9 @@ public final class AnnotationFileParser {
     markAsFromStubFile(elt);
 
     AnnotatedExecutableType methodType = atypeFactory.fromElement(elt);
+    boolean checkOverwritesBytecode = shouldCheckOverwritesBytecode(elt);
     AnnotatedExecutableType origMethodType =
-        warnIfStubRedundantWithBytecode ? methodType.deepCopy() : null;
+        (warnIfStubRedundantWithBytecode || checkOverwritesBytecode) ? methodType.deepCopy() : null;
 
     // Type Parameters
     annotateTypeParameters(decl, elt, methodType.getTypeVariables(), decl.getTypeParameters());
@@ -1450,6 +1453,9 @@ public final class AnnotationFileParser {
               "stub file specification is same as bytecode for %s",
               ElementUtils.getQualifiedName(elt)));
     }
+    if (checkOverwritesBytecode) {
+      checkOverwritesBytecode(decl, elt, origMethodType, methodType);
+    }
 
     // Store the type.
     putMerge(annotationFileAnnos.atypes, elt, methodType);
@@ -1508,22 +1514,8 @@ public final class AnnotationFileParser {
    * remove an existing annotation, leaving no annotation on the type variable. This method does so.
    *
    * @param atype the type to modify
-   * @param typeDef the type from the annotation file, used only for diagnostic messages
    */
-  @SuppressWarnings("unused") // for disabled warning message
-  private void clearAnnotations(AnnotatedTypeMirror atype, Type typeDef) {
-    // TODO: only produce output if the removed annotation isn't the top or default
-    // annotation in the type hierarchy.  See https://tinyurl.com/cfissue/2759 .
-    /*
-    if (!atype.getPrimaryAnnotations().isEmpty()) {
-        stubWarnOverwritesBytecode(
-                String.format(
-                        "in file %s at line %s removed existing annotations on type: %s",
-                        filename.substring(filename.lastIndexOf('/') + 1),
-                        typeDef.getBegin().get().line,
-                        atype.toString(true)));
-    }
-    */
+  private void clearAnnotations(AnnotatedTypeMirror atype) {
     // Clear existing annotations, which only makes a difference for
     // type variables, but doesn't hurt in other cases.
     atype.clearPrimaryAnnotations();
@@ -1554,7 +1546,7 @@ public final class AnnotationFileParser {
       }
 
       // handle generic type
-      clearAnnotations(currentAtype, typeDef);
+      clearAnnotations(currentAtype);
 
       List<AnnotationExpr> annotations = typeDef.getAnnotations();
       if (annotations != null) {
@@ -1612,7 +1604,7 @@ public final class AnnotationFileParser {
       return;
     }
 
-    clearAnnotations(atype, typeDef);
+    clearAnnotations(atype);
 
     // Primary annotations for the type of a variable declaration are not stored in typeDef, but
     // rather as declaration annotations (passed as declAnnos to this method).  But, if typeDef
@@ -1724,6 +1716,8 @@ public final class AnnotationFileParser {
     // annotations
     recordDeclAnnotation(elt, decl.getElementType().getAnnotations(), decl);
     AnnotatedTypeMirror fieldType = atypeFactory.fromElement(elt);
+    boolean checkOverwritesBytecode = shouldCheckOverwritesBytecode(elt);
+    AnnotatedTypeMirror origFieldType = checkOverwritesBytecode ? fieldType.deepCopy() : null;
 
     VariableDeclarator fieldVarDecl = null;
     String eltName = elt.getSimpleName().toString();
@@ -1735,6 +1729,9 @@ public final class AnnotationFileParser {
     }
     assert fieldVarDecl != null;
     annotate(fieldType, fieldVarDecl.getType(), decl.getAnnotations(), fieldVarDecl);
+    if (checkOverwritesBytecode) {
+      checkOverwritesBytecode(decl, elt, origFieldType, fieldType);
+    }
     putMerge(annotationFileAnnos.atypes, elt, fieldType);
   }
 
@@ -3312,10 +3309,88 @@ public final class AnnotationFileParser {
    * @param astNode where to report errors
    * @param message the warning message to print
    */
-  @SuppressWarnings("UnusedMethod") // not currently used
   private void stubWarnOverwritesBytecode(NodeWithRange<?> astNode, String message) {
     if (warnIfStubOverwritesBytecode || debugAnnotationFileParser) {
       warn(astNode, message);
+    }
+  }
+
+  /**
+   * Returns true if this parser should check whether the annotation file overwrites the bytecode
+   * annotations of {@code elt}.
+   *
+   * @param elt an element that appears in the annotation file
+   * @return true if this parser should call {@link #checkOverwritesBytecode} for {@code elt}
+   */
+  private boolean shouldCheckOverwritesBytecode(Element elt) {
+    return (warnIfStubOverwritesBytecode || debugAnnotationFileParser)
+        && !fileType.isBuiltIn()
+        && ElementUtils.isElementFromByteCode(elt);
+  }
+
+  /**
+   * Warns if the annotation file overwrites an annotation in bytecode.
+   *
+   * @param astNode where to report errors
+   * @param elt the element whose types are being compared
+   * @param bytecodeType the type of {@code elt} in bytecode
+   * @param stubType the type of {@code elt} after applying the annotation file
+   */
+  private void checkOverwritesBytecode(
+      NodeWithRange<?> astNode,
+      Element elt,
+      AnnotatedTypeMirror bytecodeType,
+      AnnotatedTypeMirror stubType) {
+    if (new OverwritesAnnotationScanner().visit(bytecodeType, stubType)) {
+      stubWarnOverwritesBytecode(
+          astNode,
+          String.format(
+              "stub file overwrites bytecode annotations for %s",
+              ElementUtils.getQualifiedName(elt)));
+    }
+  }
+
+  /**
+   * Returns true if some annotation in the first type is overwritten in the second type: at the
+   * same location, the second type has a different annotation in the same hierarchy, or it has no
+   * annotation in that hierarchy and the first type's annotation is not the default qualifier.
+   *
+   * <p>An annotation that appears only in the second type does not overwrite anything.
+   */
+  private static class OverwritesAnnotationScanner extends DoubleAnnotatedTypeScanner<Boolean> {
+
+    /** Creates an OverwritesAnnotationScanner. */
+    OverwritesAnnotationScanner() {
+      // An argument is null if a recursive type is revisited while it is being scanned.
+      super((r1, r2) -> Boolean.TRUE.equals(r1) || Boolean.TRUE.equals(r2), false);
+    }
+
+    @Override
+    protected Boolean defaultAction(
+        AnnotatedTypeMirror bytecodeType, AnnotatedTypeMirror stubType) {
+      if (bytecodeType == null || stubType == null) {
+        return false;
+      }
+      for (AnnotationMirror bytecodeAnno : bytecodeType.getPrimaryAnnotations()) {
+        AnnotationMirror stubAnno = stubType.getPrimaryAnnotationInHierarchy(bytecodeAnno);
+        if (stubAnno == null
+            ? !isDefaultQualifier(bytecodeAnno)
+            : !AnnotationUtils.areSame(bytecodeAnno, stubAnno)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /**
+     * Returns true if the given annotation is the default qualifier in its hierarchy.
+     *
+     * @param anno an annotation
+     * @return true if the given annotation is the default qualifier in its hierarchy
+     */
+    private static boolean isDefaultQualifier(AnnotationMirror anno) {
+      return anno.getAnnotationType().asElement().getAnnotation(DefaultQualifierInHierarchy.class)
+          != null;
     }
   }
 
