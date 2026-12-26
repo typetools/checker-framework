@@ -90,6 +90,7 @@ import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.Unknown;
+import org.checkerframework.dataflow.expression.ViewpointAdaptJavaExpression;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAbstractValue;
@@ -2327,14 +2328,17 @@ public class MustCallConsistencyAnalyzer {
 
     // Get the store before the RHS rather than the assignment node, because the CFG always has
     // the RHS first. If the RHS has side-effects, then the assignment node's store will have
-    // had its inferred types erased.  But if the RHS invokes a @CreatesMustCallFor method that
-    // resets the field, as in `this.f = this.f.resetAndReturn()`, then the methods called on the
-    // field before the RHS do not satisfy the obligation that the reset creates.
+    // had its inferred types erased.  The store before the RHS reflects the evaluation of the
+    // operands of the RHS, including any resets and any subsequent calls in them.  But if the RHS
+    // is itself an invocation of a @CreatesMustCallFor method that resets the field, as in
+    // `this.f = this.f.resetAndReturn()`, then the methods called on the field before the
+    // invocation do not satisfy the obligation that the reset creates.
     AccumulationStore cmStoreBefore = cmAtf.getStoreBefore(rhs);
+    boolean rhsResetsLhs =
+        rhs instanceof MethodInvocationNode rhsInvocation
+            && resetsField(rhsInvocation, lhs, currentPath);
     AccumulationValue cmValue =
-        cmStoreBefore == null || resetsExpression(rhs, lhsExpr)
-            ? null
-            : cmStoreBefore.getValue(lhsExpr);
+        cmStoreBefore == null || rhsResetsLhs ? null : cmStoreBefore.getValue(lhsExpr);
     AnnotationMirror cmAnno = null;
     if (cmValue != null) { // When store contains the lhs
       Set<String> accumulatedValues = cmValue.getAccumulatedValues();
@@ -2368,30 +2372,101 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Returns true if evaluating {@code expression} invokes a {@code @CreatesMustCallFor} method
-   * whose target, viewpoint-adapted to the invocation, is {@code target}. Such an invocation clears
-   * the Called Methods store's information about {@code target}.
+   * Returns true if {@code invocation} invokes a {@code @CreatesMustCallFor} method whose target,
+   * viewpoint-adapted to the invocation, is {@code field}. This method considers only {@code
+   * invocation} itself, not its operands.
    *
-   * @param expression an expression
-   * @param target an expression that {@code expression} might reset
-   * @return true if evaluating {@code expression} invokes a {@code @CreatesMustCallFor} method
-   *     whose target is {@code target}
+   * <p>The result is true even if the method returns its receiver, as in {@code this.f =
+   * this.f.resetAndReturnThis()}, which does not lose the object in {@code this.f}. The type of
+   * such an invocation includes the methods called on the receiver before the reset, and the
+   * assignment gives that type to the field. Accepting the assignment would hide a later failure to
+   * satisfy the obligation that the reset creates.
+   *
+   * @param invocation a method invocation that is the right-hand side of an assignment to {@code
+   *     field}
+   * @param field the left-hand side of the assignment
+   * @param path the path to the assignment
+   * @return true if {@code invocation} resets {@code field}
    */
-  private boolean resetsExpression(Node expression, JavaExpression target) {
-    List<Node> nodes = new ArrayList<>(expression.getTransitiveOperands());
-    nodes.add(expression);
-    for (Node n : nodes) {
-      if (n instanceof MethodInvocationNode invocation) {
-        for (JavaExpression resetTarget :
-            CreatesMustCallForToJavaExpression.getCreatesMustCallForExpressionsAtInvocation(
-                invocation, cmAtf, cmAtf)) {
-          if (resetTarget.equals(target)) {
-            return true;
-          }
-        }
+  private boolean resetsField(
+      MethodInvocationNode invocation, FieldAccessNode field, TreePath path) {
+    ExecutableElement method = invocation.getTarget().getMethod();
+    MustCallAnnotatedTypeFactory mcAtf = cmAtf.getTypeFactoryOfSubchecker(MustCallChecker.class);
+    List<String> targetStrings =
+        RLCCalledMethodsVisitor.getCreatesMustCallForValues(method, mcAtf, cmAtf);
+    if (targetStrings.isEmpty()) {
+      return false;
+    }
+
+    JavaExpression fieldExpr = fromNodeWithoutCasts(field, path);
+    JavaExpression receiver = fromNodeWithoutCasts(invocation.getTarget().getReceiver(), path);
+    List<JavaExpression> arguments =
+        CollectionsP.mapList(
+            (Node argument) -> fromNodeWithoutCasts(argument, path), invocation.getArguments());
+    TypeElement declaringClass = ElementUtils.enclosingTypeElement(method);
+    for (String targetString : targetStrings) {
+      JavaExpression target;
+      try {
+        target = StringToJavaExpression.atMethodDecl(targetString, method, checker);
+      } catch (JavaExpressionParseException e) {
+        // Do not issue an error here, because it would be a duplicate of the one that
+        // CreatesMustCallForToJavaExpression issues.
+        continue;
+      }
+      JavaExpression adaptedTarget =
+          ViewpointAdaptJavaExpression.viewpointAdapt(target, receiver, arguments);
+      // Viewpoint adaptation replaces even a qualified `Outer.this` by the receiver of the
+      // invocation, so the class of a `this` in the result might be wrong.  In that case,
+      // conservatively ignore the class, as JavaExpression#equals does.
+      ThisReference targetThis = target.containedOfClass(ThisReference.class);
+      boolean isOtherThis =
+          targetThis != null
+              && !Objects.equals(TypesUtils.getTypeElement(targetThis.getType()), declaringClass);
+      if (isOtherThis ? adaptedTarget.equals(fieldExpr) : areSameField(adaptedTarget, fieldExpr)) {
+        return true;
       }
     }
     return false;
+  }
+
+  /**
+   * Converts a node to a JavaExpression, ignoring casts of the node and of the receivers within it.
+   * {@link JavaExpression#fromNode} converts a cast to {@link Unknown}, but a cast does not change
+   * which object an expression denotes. If the node or a receiver within it is a (possibly
+   * qualified) {@code this} or {@code super}, it becomes a {@code this} reference whose type is the
+   * class whose {@code this} it denotes.
+   *
+   * @param node a node
+   * @param path a path to code in the class body that contains {@code node}
+   * @return the JavaExpression for {@code node}
+   */
+  private static JavaExpression fromNodeWithoutCasts(Node node, TreePath path) {
+    node = NodeUtils.removeCasts(node);
+    TypeElement thisClass = thisClassOfReceiver(node, path);
+    if (thisClass != null) {
+      return new ThisReference(thisClass.asType());
+    }
+    if (node instanceof FieldAccessNode fan && !(fan.getReceiver() instanceof ClassNameNode)) {
+      return new FieldAccess(fromNodeWithoutCasts(fan.getReceiver(), path), fan);
+    }
+    return JavaExpression.fromNode(node);
+  }
+
+  /**
+   * Returns true if the two expressions are the same. Unlike {@link JavaExpression#equals}, this
+   * method distinguishes {@code this.f} from {@code Outer.this.f}, by comparing the types of the
+   * {@code this} references that are receivers of field accesses.
+   *
+   * @param expr1 an expression
+   * @param expr2 an expression
+   * @return true if the two expressions are the same
+   */
+  private boolean areSameField(JavaExpression expr1, JavaExpression expr2) {
+    if (expr1 instanceof FieldAccess fa1 && expr2 instanceof FieldAccess fa2) {
+      return fa1.getField().equals(fa2.getField())
+          && (fa1.isStatic() || areSameField(fa1.getReceiver(), fa2.getReceiver()));
+    }
+    return areSame(expr1, expr2);
   }
 
   /**
