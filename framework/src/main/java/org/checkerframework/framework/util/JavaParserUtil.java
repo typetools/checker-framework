@@ -16,6 +16,7 @@ import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.expr.AnnotationExpr;
 import com.github.javaparser.ast.expr.ArrayInitializerExpr;
 import com.github.javaparser.ast.expr.BinaryExpr;
+import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.ObjectCreationExpr;
 import com.github.javaparser.ast.expr.StringLiteralExpr;
 import com.github.javaparser.ast.nodeTypes.NodeWithTypeParameters;
@@ -1269,7 +1270,9 @@ public final class JavaParserUtil {
   //
 
   /**
-   * Side-effects {@code node} by removing all annotations from anywhere inside its subtree.
+   * Side-effects {@code node} by removing all annotations from anywhere inside its subtree, except
+   * an annotation that is an element of an array initializer, such as {@code @B} in
+   * {@code @A({@B})}.
    *
    * @param node a JavaParser Node
    */
@@ -1294,7 +1297,13 @@ public final class JavaParserUtil {
 
     @Override
     public void visit(ArrayInitializerExpr node, Void p) {
-      // Do not remove annotations that are array elements.
+      // An annotation that is an array element, such as `@B` in `@A({@B})`, is a value rather than
+      // a modifier, so do not remove the annotation or anything within it.
+      for (Expression element : node.getValues()) {
+        if (!(element instanceof AnnotationExpr)) {
+          element.accept(this, p);
+        }
+      }
     }
   }
 
