@@ -4,21 +4,28 @@ import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.ArrayAccessTree;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
+import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ConditionalExpressionTree;
+import com.sun.source.tree.DoWhileLoopTree;
 import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.ForLoopTree;
 import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TryTree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
+import com.sun.source.tree.WhileLoopTree;
+import com.sun.source.util.SourcePositions;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
 import com.sun.source.util.TreeScanner;
@@ -47,6 +54,7 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
+import javax.tools.Diagnostic;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.ArrayCreation;
@@ -734,7 +742,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         if (mentionsEnclosingInstance(atDeclaration, calleeThisType)) {
           // The receiver might be an object that the code being checked created, as in
           // `new Inner().bumpOuter()`.  Its enclosing instance is determined by its creation.
-          List<NewClassTree> creations = freshReceiverCreations(receiverTree, receiver);
+          List<NewClassTree> creations = freshReceiverCreations(receiverTree, receiver, node);
           if (creations != null) {
             List<JavaExpression> enclosing =
                 atFreshReceiver(
@@ -804,6 +812,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * the constructor; see {@link #superclassPartEnclosingInstances}. The enclosing instances of the
    * class that declares the callee, if that is a different class, are viewpoint-adapted by {@link
    * #atCallSite}.
+   *
+   * <p>A call such as {@code super.bump()} is not an exception, even if the superclass has no
+   * enclosing instance. The superclass's {@code bump} may call a method on {@code this} that the
+   * class being constructed overrides, and the override may modify an enclosing instance.
    *
    * <p>The callee's class might be a member, local, or anonymous class; a class that is declared in
    * a static context has no enclosing instance. The result is empty if the code being checked is
@@ -1356,7 +1368,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         } else {
           List<NewClassTree> creations =
               mentionsEnclosingInstance(atDeclaration, calleeThisType)
-                  ? freshReceiverCreations(null, receiver)
+                  ? freshReceiverCreations(null, receiver, node)
                   : null;
           if (creations != null) {
             // As at an explicit call on a local variable that holds a new object.
@@ -1574,18 +1586,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       immediatelyEnclosingInstance = expressionFromTree(methodSelect.getExpression(), thisType);
     } else {
       TypeElement thisClass = TypesUtils.getTypeElement(thisType);
-      TypeElement memberOf = null;
-      for (TypeElement c =
-              thisClass == null
-                  ? null
-                  : LocalAssignmentScanner.immediatelyEnclosingInstanceClass(thisClass);
-          c != null;
-          c = LocalAssignmentScanner.immediatelyEnclosingInstanceClass(c)) {
-        if (isMemberOf(superclass, c)) {
-          memberOf = c;
-          break;
-        }
-      }
+      TypeElement memberOf =
+          thisClass == null ? null : unqualifiedSuperEnclosingClass(superclass, thisClass);
       if (memberOf == null) {
         return null;
       }
@@ -1733,35 +1735,199 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * class is nested in the declaring class, as {@code Inner} is in {@code class Outer { void edit()
    * {} class Inner extends Outer { void edit() {} } }}, then the declaring method's {@code this}
    * would be mistaken for the enclosing instance {@code Outer.this}. A {@code this} of any other
-   * type, such as an enclosing instance of the declaring class, is not replaced.
+   * type, such as an enclosing instance of the declaring class, is not replaced by the inheriting
+   * method's {@code this}.
    *
-   * <p>TODO: An enclosing instance of the declaring class is not necessarily the same object as the
+   * <p>An enclosing instance of the declaring class is not necessarily the same object as the
    * enclosing instance of the same class in the inheriting class. If inner classes {@code Child}
    * and {@code Parent} of {@code Outer} satisfy {@code Child extends Parent}, then a constructor of
    * {@code Child} that calls {@code owner.super()} gives the {@code Parent} part of the object a
-   * different {@code Outer.this} than {@code Child}'s own. An inherited permission for {@code
-   * Outer.this} then permits writes to the wrong object. Determining when the two are the same
-   * requires examining every constructor between the two classes.
+   * different {@code Outer.this} than {@code Child}'s own. Unless every constructor between the two
+   * classes is known to pass on the same enclosing instance, the result contains a {@link
+   * SuperclassPartEnclosingInstance}, which does not denote the same object as {@code Outer.this}
+   * in the inheriting class.
    *
    * @param expr an expression, parsed in the scope of the declaring method
    * @param declaringThisType the type of {@code this} in the declaring method
    * @param inheritingThisType the type of {@code this} in the inheriting method
-   * @return the expression, with the declaring method's {@code this} replaced by that of the
-   *     inheriting method
+   * @param atypeFactory the type factory, used to find the declarations of constructors
+   * @return the expression, written in terms of the inheriting method's {@code this}
    */
   static JavaExpression inheritedExpression(
-      JavaExpression expr, TypeMirror declaringThisType, TypeMirror inheritingThisType) {
-    if (isSameClass(declaringThisType, inheritingThisType)) {
+      JavaExpression expr,
+      TypeMirror declaringThisType,
+      TypeMirror inheritingThisType,
+      AnnotatedTypeFactory atypeFactory) {
+    TypeElement declaringClass = TypesUtils.getTypeElement(declaringThisType);
+    TypeElement inheritingClass = TypesUtils.getTypeElement(inheritingThisType);
+    if (declaringClass == null
+        || inheritingClass == null
+        || declaringClass.equals(inheritingClass)) {
       return expr;
     }
     return new JavaExpressionConverter() {
       @Override
       protected JavaExpression visitThisReference(ThisReference thisExpr, Void unused) {
-        return isSameClass(thisExpr.getType(), declaringThisType)
-            ? new ThisReference(inheritingThisType)
-            : thisExpr;
+        if (isSameClass(thisExpr.getType(), declaringThisType)) {
+          return new ThisReference(inheritingThisType);
+        }
+        if (!isPossiblyEnclosingInstance(thisExpr.getType(), declaringThisType)) {
+          return thisExpr;
+        }
+        TypeElement partClass =
+            mostDerivedClassWithSameEnclosingInstances(
+                declaringClass, inheritingClass, atypeFactory);
+        return partClass.equals(inheritingClass)
+            ? thisExpr
+            : new SuperclassPartEnclosingInstance(thisExpr.getType(), partClass);
       }
     }.convert(expr);
+  }
+
+  /**
+   * An enclosing instance of the superclass part of {@code this}, where that enclosing instance is
+   * not known to be the same object as the enclosing instance of {@code this} itself. For example,
+   * if {@code Child} and {@code Parent} are inner classes of {@code Outer}, and a constructor of
+   * {@code Child} calls {@code owner.super()}, then {@code Outer.this} in code of {@code Parent}
+   * denotes {@code owner}. No expression in the code of {@code Child} denotes it.
+   *
+   * <p>It is syntactically equal to every {@link ThisReference}, as every {@link ThisReference} is.
+   * Use {@link #sameInstance} to determine whether two of them denote the same object.
+   */
+  private static final class SuperclassPartEnclosingInstance extends ThisReference {
+
+    /**
+     * The most derived class for which the enclosing instance is known to be this one. Two such
+     * references with the same type and the same {@code partClass} denote the same object.
+     */
+    final TypeElement partClass;
+
+    /**
+     * Creates a SuperclassPartEnclosingInstance.
+     *
+     * @param type the type of the enclosing instance
+     * @param partClass the most derived class for which the enclosing instance is known to be this
+     *     one
+     */
+    SuperclassPartEnclosingInstance(TypeMirror type, TypeElement partClass) {
+      super(type);
+      this.partClass = partClass;
+    }
+  }
+
+  /**
+   * Returns the most derived class, among {@code superclass}, {@code subclass}, and the classes
+   * between them, whose enclosing instances are known to be those of {@code superclass}, within one
+   * object of class {@code subclass}.
+   *
+   * @param superclass a class
+   * @param subclass a class; if it is not a subclass of {@code superclass}, then it is returned
+   * @param atypeFactory the type factory, used to find the declarations of constructors
+   * @return the most derived class whose enclosing instances are known to be those of {@code
+   *     superclass}
+   */
+  private static TypeElement mostDerivedClassWithSameEnclosingInstances(
+      TypeElement superclass, TypeElement subclass, AnnotatedTypeFactory atypeFactory) {
+    // The classes from `subclass` up to but not including `superclass`.
+    List<TypeElement> subclasses = new ArrayList<>(1);
+    for (TypeElement c = subclass; !c.equals(superclass); ) {
+      subclasses.add(c);
+      if (!(c.getSuperclass() instanceof DeclaredType declaredSuperclass)) {
+        // `superclass` is an interface, which is static and so has no enclosing instance.
+        return subclass;
+      }
+      c = (TypeElement) declaredSuperclass.asElement();
+    }
+    TypeElement result = superclass;
+    for (int i = subclasses.size() - 1; i >= 0; i--) {
+      TypeElement c = subclasses.get(i);
+      if (!passesOwnEnclosingInstance(c, result, atypeFactory)) {
+        break;
+      }
+      result = c;
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if every constructor of the given class is known to give the superclass part of
+   * the new object the same enclosing instances that the new object itself has. This is false if a
+   * constructor contains a call such as {@code owner.super()}, or if the source code of the class
+   * is not available.
+   *
+   * @param c a class
+   * @param superclass the direct superclass of {@code c}
+   * @param atypeFactory the type factory, used to find the declarations of constructors
+   * @return true if {@code superclass}'s part of an object of class {@code c} is known to have the
+   *     same enclosing instances as the object itself
+   */
+  private static boolean passesOwnEnclosingInstance(
+      TypeElement c, TypeElement superclass, AnnotatedTypeFactory atypeFactory) {
+    if (superclass.getNestingKind() == NestingKind.LOCAL) {
+      // `c` is within the scope of the local class, so both have the same enclosing instances.
+      return true;
+    }
+    if (superclass.getNestingKind() != NestingKind.MEMBER
+        || ElementUtils.isStatic(superclass)
+        || !(superclass.getEnclosingElement() instanceof TypeElement immediatelyEnclosingClass)
+        || !(atypeFactory.declarationFromElement(c) instanceof ClassTree classTree)) {
+      return false;
+    }
+    // True if an unqualified superclass constructor invocation passes on the enclosing instance.
+    boolean unqualifiedPassesOwn =
+        immediatelyEnclosingClass.equals(unqualifiedSuperEnclosingClass(superclass, c));
+    boolean hasConstructor = false;
+    for (Tree member : classTree.getMembers()) {
+      if (!(member instanceof MethodTree constructor) || !TreeUtils.isConstructor(constructor)) {
+        continue;
+      }
+      hasConstructor = true;
+      MethodInvocationTree call = TreeUtils.getExplicitConstructorCall(constructor);
+      if (call != null && TreeUtils.isThisConstructorCall(call)) {
+        // The constructor to which this one delegates is examined too.
+        continue;
+      }
+      if (call != null && call.getMethodSelect() instanceof MemberSelectTree methodSelect) {
+        // The qualifier must be `Outer.this`, where `Outer` is the immediately enclosing class.
+        if (!(TreeUtils.withoutParens(methodSelect.getExpression())
+                instanceof MemberSelectTree qualifier)
+            || !qualifier.getIdentifier().contentEquals("this")) {
+          return false;
+        }
+        // The type is null if the compiler has not yet attributed class `c`.
+        TypeMirror qualifierType = TreeUtils.typeOf(qualifier);
+        if (qualifierType == null
+            || !isSameClass(qualifierType, immediatelyEnclosingClass.asType())) {
+          return false;
+        }
+      } else if (!unqualifiedPassesOwn) {
+        return false;
+      }
+    }
+    // If no constructor is written, the default constructor calls `super()`.
+    return hasConstructor || unqualifiedPassesOwn;
+  }
+
+  /**
+   * Returns the class {@code O} such that an unqualified superclass constructor invocation in the
+   * given class passes {@code O.this} as the immediately enclosing instance of the superclass part:
+   * the innermost lexically enclosing class of which the superclass is a member (JLS 8.8.7.1).
+   *
+   * @param superclass an inner member class
+   * @param c the class that contains the superclass constructor invocation
+   * @return the class of the immediately enclosing instance that an unqualified superclass
+   *     constructor invocation passes, or null if there is none
+   */
+  private static @Nullable TypeElement unqualifiedSuperEnclosingClass(
+      TypeElement superclass, TypeElement c) {
+    for (TypeElement enclosing = LocalAssignmentScanner.immediatelyEnclosingInstanceClass(c);
+        enclosing != null;
+        enclosing = LocalAssignmentScanner.immediatelyEnclosingInstanceClass(enclosing)) {
+      if (isMemberOf(superclass, enclosing)) {
+        return enclosing;
+      }
+    }
+    return null;
   }
 
   /**
@@ -1830,7 +1996,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * a local variable in {@link #freshLocals} holds, are included; see {@link
    * #enclosingInstancesOfFreshValue}. The immediately enclosing instance of the object under
    * construction is omitted too, if the call site {@linkplain #isEnclosingInstanceCreatedAt creates
-   * it}.
+   * it}, but its own enclosing instances are included.
    *
    * <p>If an expression cannot be parsed, this reports {@code purity.unparseable.sideeffectsonly}
    * and returns an empty list, just as {@link #calleeSideEffectedExpressions} does.
@@ -1878,6 +2044,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // creates, as in `(new Outer()).new Inner()`.  No caller can observe a modification of it.
         // An expression that is reached through it, such as `Outer.this.f`, gets no such
         // exemption: a field of the new object might be an object that existed before the call.
+        // Nor do the enclosing instances of the new object.
+        List<JavaExpression> farther =
+            enclosingInstancesOfNewEnclosingInstance(node, false, node, constructorElt);
+        if (farther == null) {
+          // The error has been reported.
+          return Collections.emptyList();
+        }
+        result.addAll(farther);
         continue;
       }
       UnaryOperator<JavaExpression> enclosingInstance =
@@ -2066,8 +2240,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return Collections.emptyList();
     }
     List<JavaExpression> result = new ArrayList<>(1);
-    for (NewClassTree creation :
-        freshLocalCreations.getOrDefault(localVariable.getElement(), Collections.emptyList())) {
+    for (NewClassTree creation : freshLocalCreationsReaching(localVariable.getElement(), node)) {
       // An enclosing instance that is written in terms of something other than `this` or an
       // effectively final local variable, such as a field or a reassigned local variable, might
       // denote a different object at the call than at the creation.
@@ -2123,7 +2296,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     for (TypeMirror enclosingType : enclosingTypes) {
       ThisReference enclosing = new ThisReference(enclosingType);
       if (isEnclosingInstanceCreatedAt(enclosing, creation, createdType)) {
-        continue;
+        // This is the immediately enclosing instance, so `result` is empty, and each farther
+        // enclosing instance is an enclosing instance of the new enclosing instance.
+        return enclosingInstancesOfNewEnclosingInstance(creation, onlyThis, node, invokedElem);
       }
       UnaryOperator<JavaExpression> enclosingInstance =
           enclosingInstanceAtCreation(enclosing, creation, createdType);
@@ -2137,6 +2312,36 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       result.add(atCallSite);
     }
     return result;
+  }
+
+  /**
+   * Returns the enclosing instances of the immediately enclosing instance of the object that the
+   * given {@code new} expression creates, where the immediately enclosing instance is itself given
+   * by a {@code new} expression. Returns null, after reporting {@code
+   * purity.unknown.sideeffectsonly}, if one of them cannot be written in the code being checked.
+   *
+   * <p>For example, for {@code (new Middle()).new Inner()}, the result is the enclosing instances
+   * of the new {@code Middle}. No caller can observe a modification of the new {@code Middle}, but
+   * a callee that may modify it may also modify its enclosing instances, which might have existed
+   * before the call.
+   *
+   * @param creation a {@code new} expression for which {@link #isEnclosingInstanceCreatedAt}
+   *     returns true
+   * @param onlyThis true if each enclosing instance must be written as an expression that
+   *     {@linkplain #denotesSameObjectThroughout denotes the same object throughout} the code being
+   *     checked
+   * @param node the call site; used for diagnostics
+   * @param invokedElem the invoked method or constructor; used for diagnostics
+   * @return the enclosing instances of the new immediately enclosing instance, or null
+   */
+  private @Nullable List<JavaExpression> enclosingInstancesOfNewEnclosingInstance(
+      NewClassTree creation, boolean onlyThis, Tree node, ExecutableElement invokedElem) {
+    ExpressionTree enclosingTree = creation.getEnclosingExpression();
+    if (enclosingTree != null
+        && TreeUtils.withoutParens(enclosingTree) instanceof NewClassTree enclosingCreation) {
+      return enclosingInstancesOfCreatedObject(enclosingCreation, onlyThis, node, invokedElem);
+    }
+    return Collections.emptyList();
   }
 
   /**
@@ -2163,19 +2368,96 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param receiverTree the receiver at the call site, or null if there is none
    * @param receiver the receiver of the call, or null if it is an object that no caller can refer
    *     to
+   * @param node the call site
    * @return the {@code new} expressions that might have created the receiver, or null if the
    *     receiver is not an object that the code being checked created
    */
   private @Nullable List<NewClassTree> freshReceiverCreations(
-      @Nullable ExpressionTree receiverTree, @Nullable JavaExpression receiver) {
+      @Nullable ExpressionTree receiverTree, @Nullable JavaExpression receiver, Tree node) {
     if (receiverTree != null && TreeUtils.withoutParens(receiverTree) instanceof NewClassTree nct) {
       return Collections.singletonList(nct);
     }
     if (receiver instanceof LocalVariable localVariable
         && freshLocals.contains(localVariable.getElement())) {
-      return freshLocalCreations.getOrDefault(localVariable.getElement(), Collections.emptyList());
+      return freshLocalCreationsReaching(localVariable.getElement(), node);
     }
     return null;
+  }
+
+  /**
+   * Returns the {@code new} expressions for objects whose values the given local variable might
+   * hold at the given call.
+   *
+   * <p>An assignment that appears after the call in the source code cannot affect the call, unless
+   * a loop contains both, because only a loop transfers control backward. The result is an
+   * overapproximation: it includes every other assignment to the variable, even one that a later
+   * assignment always overwrites before the call.
+   *
+   * @param local a local variable in {@link #freshLocals}
+   * @param node the call site, which is the leaf of the current path or a child of that leaf
+   * @return the {@code new} expressions whose values {@code local} might hold at {@code node}
+   */
+  private List<NewClassTree> freshLocalCreationsReaching(VariableElement local, Tree node) {
+    List<NewClassTree> creations = freshLocalCreations.getOrDefault(local, Collections.emptyList());
+    TreePath path = getCurrentPath();
+    if (path == null || creations.isEmpty()) {
+      return creations;
+    }
+    CompilationUnitTree root = path.getCompilationUnit();
+    SourcePositions positions = checker.getTypeFactory().getTreeUtils().getSourcePositions();
+    long nodeEnd = positions.getEndPosition(root, node);
+    if (nodeEnd == Diagnostic.NOPOS) {
+      return creations;
+    }
+    // The end of the outermost loop that contains `node` and that might execute again without
+    // executing the declaration of `local` again.  An assignment before that position might reach
+    // `node`.
+    long reachingEnd = nodeEnd;
+    for (TreePath p = path; p != null; p = p.getParentPath()) {
+      Tree tree = p.getLeaf();
+      if (tree instanceof MethodTree
+          || tree instanceof ClassTree
+          || tree instanceof LambdaExpressionTree
+          || (tree instanceof BlockTree block && declaresLocal(block, local))) {
+        break;
+      }
+      if (tree instanceof ForLoopTree
+          || tree instanceof EnhancedForLoopTree
+          || tree instanceof WhileLoopTree
+          || tree instanceof DoWhileLoopTree) {
+        long loopEnd = positions.getEndPosition(root, tree);
+        if (loopEnd == Diagnostic.NOPOS) {
+          return creations;
+        }
+        reachingEnd = Math.max(reachingEnd, loopEnd);
+      }
+    }
+    List<NewClassTree> result = new ArrayList<>(creations.size());
+    for (NewClassTree creation : creations) {
+      long creationStart = positions.getStartPosition(root, creation);
+      if (creationStart == Diagnostic.NOPOS || creationStart < reachingEnd) {
+        result.add(creation);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if a statement of the given block, other than one nested within another statement,
+   * declares the given local variable.
+   *
+   * @param block a block
+   * @param local a local variable
+   * @return true if a statement of {@code block} declares {@code local}
+   */
+  private static boolean declaresLocal(BlockTree block, VariableElement local) {
+    for (StatementTree statement : block.getStatements()) {
+      if (statement instanceof VariableTree variable
+          && local.equals(TreeUtils.elementFromDeclaration(variable))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -2194,7 +2476,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * the receiver itself, as {@code this.pick(Outer.this)} does.
    *
    * <p>An enclosing instance that the {@code new} expression also {@linkplain
-   * #isEnclosingInstanceCreatedAt creates} is omitted from the result.
+   * #isEnclosingInstanceCreatedAt creates} is omitted from the result, but its own enclosing
+   * instances are included.
    *
    * @param atDeclaration an expression written at the declaration of the callee, normalized by
    *     {@link #normalizeCalleeSideEffectsOnlyExpression}
@@ -2223,7 +2506,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (isSameClass(createdType, calleeThisType)) {
         if (atDeclaration instanceof ThisReference thisReference
             && isEnclosingInstanceCreatedAt(thisReference, creation, createdType)) {
-          // The enclosing instance is new too, as in `(new Outer()).new Inner()`.
+          // The enclosing instance is new too, as in `(new Outer()).new Inner()`.  Its own
+          // enclosing instances might not be.
+          List<JavaExpression> farther =
+              enclosingInstancesOfNewEnclosingInstance(creation, onlyThis, node, invokedElem);
+          if (farther == null) {
+            // The error has been reported.
+            return null;
+          }
+          result.addAll(farther);
           continue;
         }
         enclosingInstance = enclosingInstanceAtCreation(atDeclaration, creation, calleeThisType);
@@ -2422,8 +2713,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     List<ThisReference> seOnlyThisReferences = thisReferences(seOnlyExpression);
     // True if `seOnlyExpression` is `this`.
     boolean seOnlyIsThis =
-        seOnlyExpression instanceof ThisReference seOnlyThis
-            && denotesThis(seOnlyThis.getType(), thisType);
+        seOnlyExpression instanceof ThisReference seOnlyThis && denotesThis(seOnlyThis, thisType);
     JavaExpression e = expr;
     while (true) {
       if (seOnlyIsThis && thisCoversEnclosingInstances && e instanceof ThisReference) {
@@ -2496,7 +2786,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns true if the given {@code this} references denote the same object: both denote {@code
-   * this}, or both denote the enclosing instance of the same class.
+   * this}, or both denote the enclosing instance of the same class, for the same part of {@code
+   * this}; see {@link SuperclassPartEnclosingInstance}.
    *
    * @param thisReference1 a {@link ThisReference}
    * @param thisReference2 a {@link ThisReference}
@@ -2505,21 +2796,25 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   private static boolean sameInstance(
       ThisReference thisReference1, ThisReference thisReference2, TypeMirror thisType) {
-    boolean isThis1 = denotesThis(thisReference1.getType(), thisType);
-    boolean isThis2 = denotesThis(thisReference2.getType(), thisType);
+    boolean isThis1 = denotesThis(thisReference1, thisType);
+    boolean isThis2 = denotesThis(thisReference2, thisType);
     if (isThis1 || isThis2) {
       return isThis1 && isThis2;
     }
     // Neither denotes `this`.  They denote the same enclosing instance if their classes are the
-    // same.
-    return isSameClass(thisReference1.getType(), thisReference2.getType());
+    // same and they are enclosing instances of the same part of `this`.
+    TypeElement partClass1 =
+        thisReference1 instanceof SuperclassPartEnclosingInstance part1 ? part1.partClass : null;
+    TypeElement partClass2 =
+        thisReference2 instanceof SuperclassPartEnclosingInstance part2 ? part2.partClass : null;
+    return Objects.equals(partClass1, partClass2)
+        && isSameClass(thisReference1.getType(), thisReference2.getType());
   }
 
   /**
-   * Returns true if a {@link ThisReference} whose type is {@code thisReferenceType} denotes {@code
-   * this} in code where {@code this} has type {@code thisType}: its class is the class of {@code
-   * this} or a supertype of it, and it does not {@linkplain #isPossiblyEnclosingInstance possibly
-   * denote an enclosing instance}.
+   * Returns true if the given {@link ThisReference} denotes {@code this} in code where {@code this}
+   * has type {@code thisType}: its class is the class of {@code this} or a supertype of it, and it
+   * does not {@linkplain #isPossiblyEnclosingInstance possibly denote an enclosing instance}.
    *
    * <p>A {@link ThisReference} whose class is neither a supertype of {@code thisType} nor the class
    * of an enclosing instance can come from a {@link SideEffectsOnly} annotation that the code being
@@ -2529,11 +2824,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * the {@code Parent} part of the receiver. That is not {@code this}, and code in {@code Child}
    * cannot name it.
    *
-   * @param thisReferenceType the type of a {@link ThisReference}
+   * @param thisReference a {@link ThisReference}
    * @param thisType the type of {@code this} in the code that contains the {@link ThisReference}
    * @return true if the {@link ThisReference} denotes {@code this}
    */
-  private static boolean denotesThis(TypeMirror thisReferenceType, TypeMirror thisType) {
+  private static boolean denotesThis(ThisReference thisReference, TypeMirror thisType) {
+    if (thisReference instanceof SuperclassPartEnclosingInstance) {
+      return false;
+    }
+    TypeMirror thisReferenceType = thisReference.getType();
     TypeElement thisReferenceClass = TypesUtils.getTypeElement(thisReferenceType);
     TypeElement thisClass = TypesUtils.getTypeElement(thisType);
     return thisReferenceClass != null
@@ -2664,6 +2963,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             }
             TypeMirror receiverType = receiver.getType();
             if (receiver instanceof ThisReference
+                && !(receiver instanceof SuperclassPartEnclosingInstance)
                 && types.isSubtype(types.erasure(thisType), types.erasure(receiverType))
                 && !isPossiblyEnclosingInstance(receiverType, thisType)) {
               receiverType = thisType;

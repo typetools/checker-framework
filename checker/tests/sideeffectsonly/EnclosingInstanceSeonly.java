@@ -535,6 +535,82 @@ public class EnclosingInstanceSeonly {
     }
   }
 
+  // The inherited annotation names the enclosing instance of the `Parent` part of the object, which
+  // is `other`.  It does not permit modification of this class's own enclosing instance.
+  class ChildWithOtherOwner extends Parent {
+    ChildWithOtherOwner(EnclosingInstanceSeonly other) {
+      other.super();
+    }
+
+    @Override
+    void edit() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      size++;
+    }
+  }
+
+  // Likewise if only one of the constructors passes a different enclosing instance.
+  class AnnotatedChildWithOtherOwner extends Parent {
+    AnnotatedChildWithOtherOwner() {}
+
+    AnnotatedChildWithOtherOwner(EnclosingInstanceSeonly other) {
+      other.super();
+    }
+
+    @Override
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    // :: error: (purity.sideeffectsonly.overriding)
+    void edit() {
+      size++;
+    }
+  }
+
+  // Every constructor passes this class's own enclosing instance to `Parent`.
+  class ChildWithSameOwner extends Parent {
+    ChildWithSameOwner() {}
+
+    ChildWithSameOwner(int i) {
+      this();
+    }
+
+    ChildWithSameOwner(String s) {
+      EnclosingInstanceSeonly.this.super();
+    }
+
+    @Override
+    void edit() {
+      size++;
+    }
+  }
+
+  static class Hooked {
+    @SideEffectFree
+    Hooked() {}
+
+    @SideEffectsOnly("this")
+    void run() {
+      hook();
+    }
+
+    @SideEffectsOnly("this")
+    void hook() {}
+  }
+
+  // `super.run()` calls the override of `hook()`, which modifies the enclosing instance, even
+  // though `Hooked` has no enclosing instance.
+  class HookOverrider extends Hooked {
+    @SideEffectsOnly("this")
+    HookOverrider() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      super.run();
+    }
+
+    @Override
+    void hook() {
+      size++;
+    }
+  }
+
   // A local class that is declared in a static method has no enclosing instance.
   static void declareLocalClassInStaticMethod() {
     class StaticLocal {
@@ -704,6 +780,97 @@ public class EnclosingInstanceSeonly {
   static void createWithExistingEnclosingInstance(int[] a, Box box) {
     // :: error: (purity.incorrect.sideeffectsonly)
     box.new InBox();
+  }
+
+  class Middle {
+    @SideEffectFree
+    Middle() {}
+
+    @SideEffectsOnly("this")
+    void bump() {
+      size++;
+    }
+
+    class InMiddle {
+      @SideEffectFree
+      InMiddle() {}
+
+      @SideEffectsOnly("Middle.this")
+      InMiddle(int i) {
+        bump();
+      }
+
+      @SideEffectsOnly("Middle.this")
+      void edit() {
+        bump();
+      }
+    }
+  }
+
+  // The new `Middle` is not visible to a caller, but its enclosing instance existed before the
+  // call.
+  @SideEffectsOnly("#1")
+  void callWithNewMiddle(int[] a) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    (new Middle()).new InMiddle().edit();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    (new Middle()).new InMiddle(0);
+  }
+
+  @SideEffectsOnly("this")
+  void callWithNewMiddlePermitted() {
+    (new Middle()).new InMiddle().edit();
+    (new Middle()).new InMiddle(0);
+  }
+
+  static class PlainBumper implements Bumper {
+    @SideEffectFree
+    PlainBumper() {}
+
+    @Override
+    public void bump() {}
+  }
+
+  class InnerBumper implements Bumper {
+    @SideEffectFree
+    InnerBumper() {}
+
+    @Override
+    public void bump() {
+      size++;
+    }
+  }
+
+  // An assignment that cannot reach a call does not affect which enclosing instances the call may
+  // modify.
+  @SideEffectsOnly("#1")
+  static void callBeforeReassignment(int[] a, EnclosingInstanceSeonly other) {
+    Bumper b = new PlainBumper();
+    b.bump();
+    b = other.new InnerBumper();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    b.bump();
+  }
+
+  // The assignment reaches the call in the next iteration.
+  @SideEffectsOnly("#1")
+  static void callBeforeReassignmentInLoop(int[] a, EnclosingInstanceSeonly other) {
+    Bumper b = new PlainBumper();
+    for (int i = 0; i < 2; i++) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      b.bump();
+      b = other.new InnerBumper();
+    }
+  }
+
+  // Each iteration has its own variable, so the assignment does not reach the call.
+  @SideEffectsOnly("#1")
+  static void callBeforeReassignmentOfVariableInLoop(int[] a, EnclosingInstanceSeonly other) {
+    for (int i = 0; i < 2; i++) {
+      Bumper b = new PlainBumper();
+      b.bump();
+      b = other.new InnerBumper();
+    }
   }
 
   static class Counter {
