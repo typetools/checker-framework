@@ -805,7 +805,10 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * @return the estimate for the length of a string or array whose annotated type is {@code type}.
    */
   /*package-private*/ AnnotationMirror createArrayLengthResultAnnotation(AnnotatedTypeMirror type) {
-    AnnotationMirror arrayAnno = type.getPrimaryAnnotationInHierarchy(UNKNOWNVAL);
+    // If `type` is a type variable, it might have no primary annotation, so use the effective one.
+    AnnotationMirror arrayAnno = type.getAnnotationInHierarchy(UNKNOWNVAL);
+    assert arrayAnno != null
+        : "@AssumeAssertion(nullness): a sequence's type has an effective annotation";
     switch (AnnotationUtils.annotationName(arrayAnno)) {
       case ARRAYLEN_NAME -> {
         // array.length, where array : @ArrayLen(x)
