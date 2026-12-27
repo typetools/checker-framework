@@ -1001,12 +1001,11 @@ in stub files.)
 \subsectionAndLabel{Using an Ajava file}{ajava-using}
 
 The \code{-Aajava} command-line argument works like \code{-Astubs} (see
-Section~\ref{stub-using}).  It takes a list of
-ajava files, directories, and archives that contain \code{.ajava} files.
-The entries are delimited by \<File.pathSeparator> (``\<:>'' for Linux and
-Mac, ``\<;>'' for Windows).
+Section~\ref{stub-using}).  It takes a list of ajava files, directories, and
+archives that contain \code{.ajava} files.  The entries are delimited by
+\<File.pathSeparator> (``\<:>'' for Linux and Mac, ``\<;>'' for Windows).
 
-For example:
+For example, on Linux or Mac:
 
 \begin{myxsmall}
 \begin{Verbatim}
@@ -1031,22 +1030,10 @@ due to mismatches.
 
 \subsubsectionAndLabel{Names of ajava files}{ajava-file-name}
 
-The ajava file must either (1) be found below one of the arguments to
-\code{-Aajava}, in a subdirectory matching its package name, or (2) be
-unambiguously specified directly with its full path.  An ajava file name
-must end with \<.ajava>.  A pair of \<.ajava>
-files is specified ambiguously if one of their fully qualified names
-is a substring of the other, and both are specified as \<.ajava> files (rather
-than being found under directories). For example, if the \<-Aajava> argument
-was \<-Aajava=~/foo/Bar.ajava:~/baz/foo/Bar.ajava>, the two \<.ajava> files
-would be considered ambiguous and an \<ambiguous.ajava> warning would be issued.
-An ajava file within an archive never corresponds to a source file.  The
-Checker Framework reads it as it reads a stub file, so it ignores
-annotations in the archived ajava file that a stub file cannot express,
-such as annotations within anonymous and local classes.
-Files found under a directory are always unambiguous, because their file structure
-must match their package name; the solution to an \<ambiguous.ajava> warning is to
-convert the specific files in the \<-Aajava> argument to directories.
+The ajava file must be
+specified with its full path or be found below one of the directory or
+archive arguments to
+\code{-Aajava}, in a subdirectory matching its package name.
 
 The ajava file must be named
 \code{ClassName-checker.qualified.name.ajava} where

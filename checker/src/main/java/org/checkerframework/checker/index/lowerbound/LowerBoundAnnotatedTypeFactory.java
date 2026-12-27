@@ -44,9 +44,11 @@ import org.checkerframework.common.value.util.Range;
 import org.checkerframework.dataflow.cfg.node.NumericalMultiplicationNode;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.treeannotator.ListTreeAnnotator;
 import org.checkerframework.framework.type.treeannotator.TreeAnnotator;
 import org.checkerframework.javacutil.AnnotationBuilder;
+import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
 
 /**
@@ -273,13 +275,16 @@ public class LowerBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
      *      gte-1 &rarr; nn
      *      lbu &rarr; lbu
      *  </pre>
+     *
+     * @param typeSrc the type whose annotation is promoted
+     * @param typeDst the type whose annotation is set
      */
     private void promoteType(AnnotatedTypeMirror typeSrc, AnnotatedTypeMirror typeDst) {
-      if (typeSrc.hasPrimaryAnnotation(POS)) {
+      if (typeSrc.hasAnnotation(POS)) {
         typeDst.replaceAnnotation(POS);
-      } else if (typeSrc.hasPrimaryAnnotation(NN)) {
+      } else if (typeSrc.hasAnnotation(NN)) {
         typeDst.replaceAnnotation(POS);
-      } else if (typeSrc.hasPrimaryAnnotation(GTEN1)) {
+      } else if (typeSrc.hasAnnotation(GTEN1)) {
         typeDst.replaceAnnotation(NN);
       } else { // Only unknown is left.
         typeDst.replaceAnnotation(UNKNOWN);
@@ -295,11 +300,14 @@ public class LowerBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
      *       nn &rarr; gte-1
      *       gte-1, lbu &rarr; lbu
      *  </pre>
+     *
+     * @param typeSrc the type whose annotation is demoted
+     * @param typeDst the type whose annotation is set
      */
     private void demoteType(AnnotatedTypeMirror typeSrc, AnnotatedTypeMirror typeDst) {
-      if (typeSrc.hasPrimaryAnnotation(POS)) {
+      if (typeSrc.hasAnnotation(POS)) {
         typeDst.replaceAnnotation(NN);
-      } else if (typeSrc.hasPrimaryAnnotation(NN)) {
+      } else if (typeSrc.hasAnnotation(NN)) {
         typeDst.replaceAnnotation(GTEN1);
       } else { // GTEN1 and UNKNOWN both become UNKNOWN.
         typeDst.replaceAnnotation(UNKNOWN);
@@ -311,10 +319,21 @@ public class LowerBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
     public Void visitUnary(UnaryTree tree, AnnotatedTypeMirror typeDst) {
       AnnotatedTypeMirror typeSrc = getAnnotatedType(tree.getExpression());
       switch (tree.getKind()) {
-        case PREFIX_INCREMENT -> promoteType(typeSrc, typeDst);
+        case PREFIX_INCREMENT -> {
+          if (typeDst instanceof AnnotatedTypeVariable
+              && !typeSrc.hasPrimaryAnnotationInHierarchy(UNKNOWN)) {
+            // An increment cannot make a value violate a lower-bound qualifier, so incrementing a
+            // value whose type is an unannotated type variable produces a value of the operand's
+            // type.  If the operand has a primary qualifier, such as in `@NonNegative T`, then
+            // promote it as for any other type.
+            replaceAnnotations(typeSrc, typeDst);
+          } else {
+            promoteType(typeSrc, typeDst);
+          }
+        }
         case PREFIX_DECREMENT -> demoteType(typeSrc, typeDst);
-        case POSTFIX_INCREMENT,
-            POSTFIX_DECREMENT -> {} // Do nothing. The CF should take care of these itself.
+        // The value of a postfix increment or decrement is the operand's value.
+        case POSTFIX_INCREMENT, POSTFIX_DECREMENT -> replaceAnnotations(typeSrc, typeDst);
         case BITWISE_COMPLEMENT ->
             handleBitWiseComplement(
                 getSearchIndexAnnotatedTypeFactory().getAnnotatedType(tree.getExpression()),
@@ -349,10 +368,15 @@ public class LowerBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
         ExpressionTree right = tree.getArguments().get(1);
         AnnotatedTypeMirror leftType = getAnnotatedType(left);
         AnnotatedTypeMirror rightType = getAnnotatedType(right);
-        type.replaceAnnotation(
+        AnnotationMirror leftAnno = getAnnotationInHierarchyNonNull(leftType, UNKNOWN);
+        AnnotationMirror rightAnno = getAnnotationInHierarchyNonNull(rightType, UNKNOWN);
+        AnnotationMirror glb =
             qualHierarchy.greatestLowerBoundShallow(
-                leftType.getPrimaryAnnotationInHierarchy(POS), leftType.getUnderlyingType(),
-                rightType.getPrimaryAnnotationInHierarchy(POS), rightType.getUnderlyingType()));
+                leftAnno, leftType.getUnderlyingType(), rightAnno, rightType.getUnderlyingType());
+        if (glb == null) {
+          throw new BugInCF("no greatest lower bound of " + leftAnno + " and " + rightAnno);
+        }
+        type.replaceAnnotation(glb);
       }
       return super.visitMethodInvocation(tree, type);
     }
@@ -465,7 +489,6 @@ public class LowerBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
   public boolean isNonNegative(Tree tree) {
     // TODO: consolidate with the isNonNegative method in LowerBoundTransfer
     AnnotatedTypeMirror treeType = getAnnotatedType(tree);
-    return treeType.hasPrimaryAnnotation(NonNegative.class)
-        || treeType.hasPrimaryAnnotation(Positive.class);
+    return treeType.hasAnnotation(NonNegative.class) || treeType.hasAnnotation(Positive.class);
   }
 }
