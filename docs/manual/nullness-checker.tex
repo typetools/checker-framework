@@ -796,6 +796,12 @@ non-null value, pass the command-line argument
 does not warn about \<Path.of("foo").getParent().toString()>, which throws a
 \<NullPointerException>.
 
+When you pass this command-line argument, the Nullness Checker issues an
+\<override.return> error for each method in your program that overrides one
+of these methods and has a \<@Nullable> return type.  To eliminate the
+error, make the return type non-null or suppress the warning (see
+Chapter~\ref{suppressing-warnings}).
+
 
 \subsectionAndLabel{Conservative nullness annotations on the JDK}{nullness-jdk-conservative}
 
