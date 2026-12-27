@@ -1,7 +1,11 @@
 package java.lang.invoke;
 
+import org.checkerframework.checker.nullness.qual.NonNull;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.PolyNull;
 
 public abstract class MethodHandle {
   public final native @PolyNull Object invoke(@PolyNull Object... args) throws Throwable;
+
+  public final native @Nullable Object invokeExact(@NonNull Object... args) throws Throwable;
 }

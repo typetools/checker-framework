@@ -1511,14 +1511,17 @@ public class MustCallConsistencyAnalyzer {
           // check if parameter has an @Owning annotation
           VariableElement parameter = parameters.get(i);
           if (cmAtf.hasOwning(parameter)) {
-            Obligation localObligation = getObligationForVar(obligations, local);
+            // Transfer ownership!  The local can be a resource alias in more than one Obligation,
+            // such as the result of a call whose @MustCallAlias parameter corresponds to several
+            // arguments.
             // Passing to an owning parameter is not sufficient to resolve the
             // obligation created from a MustCallAlias parameter, because the
             // enclosing method must actually return the value.
-            if (!localObligation.derivedFromMustCallAlias()) {
-              // Transfer ownership!
-              obligations.remove(localObligation);
-            }
+            removeObligationsContainingVar(
+                obligations,
+                local,
+                MustCallAliasHandling.RETAIN_OBLIGATIONS_DERIVED_FROM_A_MUST_CALL_ALIAS_PARAMETER,
+                MethodExitKind.ALL);
           }
         }
       }

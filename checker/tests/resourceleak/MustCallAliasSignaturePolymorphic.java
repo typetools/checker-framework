@@ -1,6 +1,7 @@
 // File methodhandle.astub annotates the result and the parameter of `MethodHandle.invoke`, which is
 // a signature polymorphic method, with @MustCallAlias.
 
+import java.io.IOException;
 import java.lang.invoke.MethodHandle;
 import java.net.Socket;
 import org.checkerframework.checker.mustcall.qual.*;
@@ -48,5 +49,26 @@ class MustCallAliasSignaturePolymorphic {
         b.close();
       }
     }
+  }
+
+  static void takeOwnership(@Owning Socket s) {
+    try {
+      s.close();
+    } catch (IOException e) {
+      // Nothing to do.
+    }
+  }
+
+  // Passing the result to an @Owning parameter satisfies the Obligation of each of `a` and `b`.
+  void transferResultOfTwoResources(MethodHandle h, @Owning Socket a, @Owning Socket b) {
+    Socket r;
+    try {
+      r = (Socket) h.invoke(a, b);
+    } catch (Throwable t) {
+      takeOwnership(a);
+      takeOwnership(b);
+      return;
+    }
+    takeOwnership(r);
   }
 }

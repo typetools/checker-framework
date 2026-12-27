@@ -26,6 +26,7 @@ import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAbstractTransfer;
+import org.checkerframework.framework.util.AssignmentScanner;
 import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.TreeUtils;
@@ -237,7 +238,7 @@ public class AccumulationTransfer
       return false;
     }
     for (MethodInvocationTree invocation : invocations) {
-      if (atypeFactory.mightAssignTo(target, invocation.getArguments())) {
+      if (AssignmentScanner.mightAssignTo(target, invocation.getArguments())) {
         return true;
       }
     }
@@ -284,7 +285,7 @@ public class AccumulationTransfer
     } else {
       return false;
     }
-    if (!atypeFactory.mightAssignTo(expr, arguments)) {
+    if (!AssignmentScanner.mightAssignTo(expr, arguments)) {
       return false;
     }
     // The postcondition's expression as written at the declaration of the invoked method.  It says
@@ -358,7 +359,7 @@ public class AccumulationTransfer
       return false;
     }
     JavaExpression captured = JavaExpression.fromTree(capturedTree);
-    return atypeFactory.mightAssignTo(captured, laterTrees);
+    return AssignmentScanner.mightAssignTo(captured, laterTrees);
   }
 
   /**
