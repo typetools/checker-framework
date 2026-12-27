@@ -2,6 +2,8 @@
 // changes the operand's value after evaluating it.  For example, if i is 12, then after the
 // comparison in changedLater, s is "ab3" but "x" + i is "x3".
 
+import org.checkerframework.dataflow.qual.SideEffectsOnly;
+
 public class SameLenComparisonChangesOperand {
 
   void changedLater(int i, String s) {
@@ -122,6 +124,51 @@ public class SameLenComparisonChangesOperand {
       String u = "p" + box;
       for (int k = 0; k < u.length(); k++) {
         s.charAt(k);
+      }
+    }
+  }
+
+  int[] slot = new int[3];
+
+  // Not side-effect-free.
+  int[] reset() {
+    slot = new int[1];
+    return new int[3];
+  }
+
+  @SideEffectsOnly("this.slot")
+  int[] resetOnlySlot() {
+    slot = new int[1];
+    return new int[3];
+  }
+
+  // When `peer` is evaluated, its type is `@SameLen("slot")`, but then the call reassigns `slot`.
+  void callReassignsPeerInAnnotation(int[] peer) {
+    slot = peer;
+    if (peer.length == reset().length) {
+      for (int k = 0; k < peer.length; k++) {
+        // :: error: (array.access.unsafe.high)
+        slot[k] = 0;
+      }
+    }
+  }
+
+  void sideEffectsOnlyCallReassignsPeerInAnnotation(int[] peer) {
+    slot = peer;
+    if (peer.length == resetOnlySlot().length) {
+      for (int k = 0; k < peer.length; k++) {
+        // :: error: (array.access.unsafe.high)
+        slot[k] = 0;
+      }
+    }
+  }
+
+  // The call reassigns `slot`, but not `peer`, whose length is the one that was compared.
+  void callReassignsOperandButNotPeer(int[] peer, int[] result) {
+    slot = peer;
+    if (slot.length == (result = resetOnlySlot()).length) {
+      for (int k = 0; k < peer.length; k++) {
+        result[k] = 0;
       }
     }
   }

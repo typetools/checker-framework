@@ -1858,6 +1858,39 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Returns true if a call that evaluating one of {@code nodes} performs might change the value of
+   * {@code expr}. For example, a call to a method that is not side-effect-free might change the
+   * value of {@code this.f}, unless {@code f} is final, but not the value of a local variable. A
+   * call to a method that has a {@code @SideEffectsOnly} annotation changes only the values that
+   * the annotation permits. The calls include implicit ones, such as those of string conversions.
+   *
+   * <p>This method ignores the assignments in {@code nodes}; for those, see {@link
+   * DependentTypesHelper#mightNameVariableAssignedIn(String, Node...)}, which ignores calls. This
+   * method is conservative: it does not consider whether a call is evaluated before or after {@code
+   * expr}.
+   *
+   * @param expr an expression
+   * @param nodes nodes, such as the operands of a comparison
+   * @return true if a call within one of {@code nodes} might change the value of {@code expr}
+   */
+  protected final boolean mightBeChangedByCallIn(JavaExpression expr, Node... nodes) {
+    WrittenLocations written = new WrittenLocations();
+    for (Node node : nodes) {
+      Tree tree = node.getTree();
+      if (tree != null) {
+        written.scan(tree, null);
+      }
+    }
+    // Retain only the writes that calls perform.
+    written.locals.clear();
+    written.fields.clear();
+    written.arrayElements.clear();
+    // `valueMayChange` returns true for some expressions, such as array creations, even if there
+    // are no writes.
+    return written.mayWriteHeap() && written.valueMayChange(expr, false);
+  }
+
+  /**
    * Returns the nodes that have the value of the given node when the comparison that contains the
    * node completes. The comparison is a binary comparison such as {@code ==} or {@code <}, and the
    * caller refines each node in the result according to the outcome of the comparison.
