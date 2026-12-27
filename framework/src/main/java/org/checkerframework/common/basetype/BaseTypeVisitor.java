@@ -3643,9 +3643,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * #checkLambdaPurity} requires the body to be side-effect-free, which satisfies that method's
    * {@code @SideEffectsOnly} annotation. The body is still checked against the
    * {@code @SideEffectsOnly} annotations of the other methods, because this check examines calls
-   * that {@link #checkLambdaPurity} does not, such as the implicit call to {@code close()} in a
-   * try-with-resources statement. Under {@code -Ainfer}, {@link #checkLambdaPurity} reports no
-   * error, so no method is skipped.
+   * that {@link #checkLambdaPurity} does not, such as the implicit call to {@code iterator()} in an
+   * enhanced {@code for} loop. Under {@code -Ainfer}, {@link #checkLambdaPurity} reports no error,
+   * so no method is skipped.
    *
    * @param tree a lambda expression
    */
