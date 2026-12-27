@@ -2240,14 +2240,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * Returns true if a class on the classpath is known not to be the one that a fully qualified name
-   * denotes. {@link #loadClassBinaryName} reads some {@code .} separators of a name as {@code $}, so
-   * for {@code p.Outer.Base} it can yield an unrelated top-level class {@code p.Outer$Base}.
+   * denotes. {@link #loadClassBinaryName} reads some {@code .} separators of a name as {@code $},
+   * so for {@code p.Outer.Base} it can yield an unrelated top-level class {@code p.Outer$Base}.
    *
    * @param clazz a class on the classpath, whose binary name {@link #loadClassBinaryName} returned
    *     for {@code fqName}
    * @param fqName a fully qualified name
-   * @return true if the canonical name of {@code clazz} is not {@code fqName}; false if it is, or if
-   *     it cannot be determined because a class that declares {@code clazz} cannot be loaded or read
+   * @return true if the canonical name of {@code clazz} is not {@code fqName}; false if it is, or
+   *     if it cannot be determined because a class that declares {@code clazz} cannot be loaded or
+   *     read
    */
   private static boolean isKnownNotNamed(Class<?> clazz, String fqName) {
     try {
@@ -3204,8 +3205,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     #unlinkableClasspathClasses}
    * @param identifier the simple name of a member type
    * @return the member type, or null if the class file does not list one, if the class file cannot
-   *     be read, or if the class files do not show that the class is declared as {@code declaration}
-   *     is. {@link Class#getDeclaringClass} might throw a LinkageError for the result.
+   *     be read, or if the class files do not show that the class is declared as {@code
+   *     declaration} is. {@link Class#getDeclaringClass} might throw a LinkageError for the result.
    * @throws UnloadableMemberTypeException if the class file lists the member type, but the member
    *     type cannot be loaded
    */
