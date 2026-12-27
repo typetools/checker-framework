@@ -116,7 +116,12 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
         return false;
       }
 
-      return subList.containsAll(superList);
+      for (String superExpression : superList) {
+        if (!containsExpression(subList, superExpression)) {
+          return false;
+        }
+      }
+      return true;
     }
 
     @Override
@@ -129,7 +134,7 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
 
       List<String> a1List = getLessThanExpressions(a1);
       List<String> a2List = getLessThanExpressions(a2);
-      a1List.retainAll(a2List); // intersection
+      a1List.removeIf(expression -> !containsExpression(a2List, expression)); // intersection
       return createLessThanQualifier(a1List);
     }
 
@@ -175,7 +180,35 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
       // `left` is @LessThanBottom
       return true;
     }
-    return expressions.contains(right);
+    return containsExpression(expressions, right);
+  }
+
+  /**
+   * Returns true if some element of {@code expressions} is equal to {@code expression}, either
+   * textually or as an {@link OffsetEquation}. For example, {@code "n + m"} is equal to {@code "m +
+   * n"}.
+   *
+   * @param expressions a list of Java expressions
+   * @param expression a Java expression
+   * @return true if some element of {@code expressions} is equal to {@code expression}
+   */
+  private static boolean containsExpression(List<String> expressions, String expression) {
+    if (expressions.contains(expression)) {
+      return true;
+    }
+    if (expressions.isEmpty()) {
+      return false;
+    }
+    OffsetEquation equation = OffsetEquation.createOffsetFromJavaExpression(expression);
+    if (equation.hasError()) {
+      return false;
+    }
+    for (String e : expressions) {
+      if (OffsetEquation.createOffsetFromJavaExpression(e).equals(equation)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -289,16 +322,14 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
       // left is bottom so it is always less than right.
       return true;
     }
-    if (expressions.contains(right)) {
+    if (containsExpression(expressions, right)) {
       return true;
     }
-    for (String expression : expressions) {
-      if (expression.endsWith(" + 1")
-          && expression.substring(0, expression.length() - 4).equals(right)) {
-        return true;
-      }
-    }
-    return false;
+    // `left < right + 1` implies `left <= right`.
+    OffsetEquation rightEquation = OffsetEquation.createOffsetFromJavaExpression(right);
+    return !rightEquation.hasError()
+        && containsExpression(
+            expressions, rightEquation.copyAdd('+', OffsetEquation.ONE).toString());
   }
 
   /**
