@@ -340,9 +340,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   private final Map<VariableElement, Boolean> objectUnderConstructionAliases;
 
+  /** The keys of {@link #objectUnderConstructionAliases}. */
+  private final Set<VariableElement> constructionAliases;
+
   /**
    * The {@code new} expressions for objects, as opposed to arrays, whose values each local variable
-   * in {@link #freshLocals} might hold. See {@link #enclosingInstancesOfFreshValue}.
+   * in {@link #freshLocals} might hold. A local variable that holds the value of no such expression
+   * is absent. See {@link #enclosingInstancesOfFreshValue}.
    */
   private final Map<VariableElement, FreshLocalCreations> freshLocalCreations;
 
@@ -554,18 +558,20 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     this.otherStoreIndex = StoreIndex.of(otherAssignmentTargets);
     this.newPrimitiveArrayStoreIndex = StoreIndex.of(newPrimitiveArrayAssignmentTargets);
     initSideEffectsOnlyLocals(localAssignments);
-    // This is computed after `sideEffectsOnlyLocals` and the assignment targets, which determine
-    // whether the annotation permits modifying a stored element.
+    this.objectUnderConstructionAliases =
+        thisCoversEnclosingInstances
+            ? Collections.emptyMap()
+            : objectUnderConstructionAliases(localAssignments, thisType);
+    this.constructionAliases = new HashSet<>(objectUnderConstructionAliases.keySet());
+    // This is computed after `sideEffectsOnlyLocals`, the assignment targets, and
+    // `constructionAliases`, which determine whether the annotation permits modifying a stored
+    // element.
     // A local variable that might hold a value that cannot be modified is as good as a fresh one
     // for
     // determining what the contents of an object might hold: such a value has no contents, and it
     // cannot be modified.
     this.localsWithNonFreshContents =
         localsWithNonFreshContents(localAssignments, freshOrImmutableLocals);
-    this.objectUnderConstructionAliases =
-        thisCoversEnclosingInstances
-            ? Collections.emptyMap()
-            : objectUnderConstructionAliases(localAssignments, thisType);
   }
 
   /**
@@ -1396,7 +1402,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * instance must be checked separately. Likewise, a method whose annotation lists a formal
    * parameter may modify the enclosing instances of the object that the parameter denotes, so they
    * are checked if the corresponding argument is the object under construction, as in {@code
-   * edit(this)} or {@code new Editor(this)}.
+   * edit(this)} or {@code new Editor(this)}, or is a local variable that might hold it.
    *
    * <p>The callee's annotation might be declared in a supertype, such as a top-level interface,
    * whose {@code this} has no enclosing instance. The method that runs is that of the object under
@@ -1461,6 +1467,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // as a callee may modify those of its receiver.  For example, `edit(this)`, where `edit` is
       // annotated `@SideEffectsOnly("#1")`, may modify `Outer.this`.
       denoted = arguments.get(formalParameter.getIndex() - 1);
+      if (denoted instanceof LocalVariable localVariable
+          && objectUnderConstructionAliases.containsKey(localVariable.getElement())) {
+        // The argument might be the object under construction, as in `Inner alias = this;
+        // edit(alias);`.  If the local variable might also hold another object, the enclosing
+        // instances of that object need no separate check:  they are reached through the expression
+        // that permits modification of that object.
+        denoted = new ThisReference(thisType);
+      }
       declaredType = formalParameter.getType();
       isReceiver = false;
     } else {
@@ -2657,7 +2671,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * a local variable in {@link #freshLocals} holds, are included; see {@link
    * #enclosingInstancesOfFreshValue}. The immediately enclosing instance of the object under
    * construction is omitted too, if the call site {@linkplain #isEnclosingInstanceCreatedAt creates
-   * it}, but its own enclosing instances are included.
+   * it}, but its own enclosing instances are included. If {@linkplain
+   * #newEnclosingInstanceContentsArePermitted it might hold} a pre-existing object whose
+   * modification is not permitted, then this reports {@code purity.unknown.sideeffectsonly} and
+   * returns an empty list.
    *
    * <p>If an expression cannot be parsed, this reports {@code purity.unparseable.sideeffectsonly}
    * and returns an empty list, just as {@link #calleeSideEffectedExpressions} does.
@@ -2705,7 +2722,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // creates, as in `(new Outer()).new Inner()`.  No caller can observe a modification of it.
         // An expression that is reached through it, such as `Outer.this.f`, gets no such
         // exemption: a field of the new object might be an object that existed before the call.
-        // Nor do the enclosing instances of the new object.
+        // Nor do the enclosing instances of the new object, nor the values that its constructor
+        // might have stored in it.
+        if (!newEnclosingInstanceContentsArePermitted(node)) {
+          checker.reportErrorOnce(
+              node,
+              "purity.unknown.sideeffectsonly",
+              ElementUtils.getSimpleDescription(constructorElt));
+          return Collections.emptyList();
+        }
         List<JavaExpression> farther =
             enclosingInstancesOfNewEnclosingInstance(node, false, node, constructorElt);
         if (farther == null) {
@@ -3038,6 +3063,48 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
+   * Returns true if the new enclosing instances of the object that the given {@code new} expression
+   * creates hold no pre-existing object whose modification the {@link SideEffectsOnly} annotation
+   * does not permit. An enclosing instance is new if it is given by a {@code new} expression, as in
+   * {@code (new Outer(n)).new Inner()}, and likewise for its own enclosing instance. Its
+   * constructor might store its arguments, or the variables that a local or anonymous class
+   * captures, in the new object. A callee that may modify {@code Outer.this} may then modify them.
+   *
+   * <p>This method disregards the enclosing instances that are not new, which {@link
+   * #enclosingInstancesOfNewEnclosingInstance} returns.
+   *
+   * @param creation a {@code new} expression
+   * @return true if every value that the new enclosing instances of the created object might hold
+   *     is fresh or permitted
+   */
+  private boolean newEnclosingInstanceContentsArePermitted(NewClassTree creation) {
+    ExpressionTree enclosingTree = creation.getEnclosingExpression();
+    while (enclosingTree != null
+        && TreeUtils.withoutParens(enclosingTree) instanceof NewClassTree enclosingCreation) {
+      if (LocalAssignmentScanner.mightRetainCapturedValues(enclosingCreation)) {
+        CapturedValues captured = capturedValues.get(enclosingCreation);
+        if (captured == null
+            || !areFreshOrPermitted(
+                new CapturedValues(captured.locals(), false),
+                freshOrImmutableLocals,
+                localsWithNonFreshContents,
+                false)) {
+          return false;
+        }
+      }
+      if (!LocalAssignmentScanner.copiesArguments(enclosingCreation)) {
+        for (ExpressionTree argument : enclosingCreation.getArguments()) {
+          if (!isFreshOrPermittedContent(argument)) {
+            return false;
+          }
+        }
+      }
+      enclosingTree = enclosingCreation.getEnclosingExpression();
+    }
+    return true;
+  }
+
+  /**
    * Returns true if the given expression denotes the same object everywhere in the code being
    * checked: {@code this}, a qualified {@code this} such as {@code Outer.this}, or an effectively
    * final local variable or formal parameter, as {@code owner} is in {@code Inner i = owner.new
@@ -3182,7 +3249,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>An enclosing instance that the {@code new} expression also {@linkplain
    * #isEnclosingInstanceCreatedAt creates} is omitted from the result, but its own enclosing
-   * instances are included.
+   * instances are included. The result is null if {@linkplain
+   * #newEnclosingInstanceContentsArePermitted it might hold} a pre-existing object whose
+   * modification is not permitted.
    *
    * @param atDeclaration an expression written at the declaration of the callee, normalized by
    *     {@link #normalizeCalleeSideEffectsOnlyExpression}
@@ -3212,7 +3281,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         if (atDeclaration instanceof ThisReference thisReference
             && isEnclosingInstanceCreatedAt(thisReference, creation, createdType)) {
           // The enclosing instance is new too, as in `(new Outer()).new Inner()`.  Its own
-          // enclosing instances might not be.
+          // enclosing instances might not be, nor might the values that its constructor stored in
+          // it, as in `(new Outer(n)).new Inner()`.
+          if (!newEnclosingInstanceContentsArePermitted(creation)) {
+            checker.reportErrorOnce(
+                node,
+                "purity.unknown.sideeffectsonly",
+                ElementUtils.getSimpleDescription(invokedElem));
+            return null;
+          }
           List<JavaExpression> farther =
               enclosingInstancesOfNewEnclosingInstance(creation, onlyThis, node, invokedElem);
           if (farther == null) {
@@ -3312,8 +3389,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected boolean mightHoldNonFreshContents(JavaExpression expr) {
     if (expr instanceof ArrayCreation arrayCreation) {
       for (JavaExpression element : arrayCreation.getInitializers()) {
-        if (!isUnmodifiableOrFresh(element)
-            && !sideEffectsOnlyPermitsModification(element, false, null)) {
+        if (!isUnmodifiableOrFresh(element) && !permitsModificationAsContent(element)) {
           return true;
         }
       }
@@ -4212,6 +4288,56 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     } else {
       return expr;
     }
+  }
+
+  /**
+   * Returns true if a callee may modify an array or object that holds the value of the given
+   * expression, without modifying anything that the {@link SideEffectsOnly} annotation does not
+   * permit.
+   *
+   * <p>This is like {@link #sideEffectsOnlyPermitsModification} for an expression whose value is
+   * mutated, but it also considers the enclosing instances of the object under construction. A
+   * callee that may modify an array may modify the enclosing instances of the array's elements,
+   * which are reached through the elements; see {@link #containsAsReceiverSameInstances}. A
+   * constructor's permission to modify {@code this} does not extend to the enclosing instances,
+   * which existed before the call. So for {@code this}, or a local variable that might hold the
+   * object under construction, the enclosing instances must be permitted too.
+   *
+   * @param expr an expression whose value is stored in an array or object
+   * @return true if the {@link SideEffectsOnly} annotation permits modification of the given
+   *     expression and, if it might be the object under construction, of its enclosing instances
+   */
+  private boolean permitsModificationAsContent(JavaExpression expr) {
+    if (!sideEffectsOnlyPermitsModificationImpl(expr, false, null)) {
+      return false;
+    }
+    if (thisCoversEnclosingInstances
+        || !isObjectUnderConstruction(expr, thisType, constructionAliases)) {
+      return true;
+    }
+    TypeElement thisClass = TypesUtils.getTypeElement(thisType);
+    if (thisClass == null) {
+      return false;
+    }
+    for (TypeElement c = LocalAssignmentScanner.immediatelyEnclosingInstanceClass(thisClass);
+        c != null;
+        c = LocalAssignmentScanner.immediatelyEnclosingInstanceClass(c)) {
+      if (!sideEffectsOnlyPermitsModificationImpl(new ThisReference(c.asType()), false, null)) {
+        return false;
+      }
+    }
+    // The enclosing instance of a superclass part of the object must be known to be an enclosing
+    // instance of the object itself, each of which the loop above found to be permitted.
+    for (TypeElement c = TypesUtils.getTypeElement(thisClass.getSuperclass());
+        c != null;
+        c = TypesUtils.getTypeElement(c.getSuperclass())) {
+      if (LocalAssignmentScanner.immediatelyEnclosingInstanceClass(c) != null
+          && !mostDerivedClassWithSameEnclosingInstances(c, thisClass, checker.getTypeFactory())
+              .equals(thisClass)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -6491,7 +6617,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param freshLocals the local variables that always hold {@code null} or an object that the code
    *     being checked created; see {@link #freshLocals(LocalAssignmentScanner, boolean)}
    * @return the {@code new} expressions for objects whose values each of {@code freshLocals} might
-   *     hold
+   *     hold; a local variable that holds the value of no such expression is absent
    */
   private static Map<VariableElement, FreshLocalCreations> freshLocalCreations(
       LocalAssignmentScanner localAssignments, Set<VariableElement> freshLocals) {
@@ -6504,7 +6630,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           localAssignments.assignedValues.getOrDefault(local, Collections.emptyList())) {
         addNewClassTrees(value, localAssignments, creations, visited);
       }
-      result.put(local, new FreshLocalCreations(creations, visited));
+      // `visited` might be large, so do not retain it if it will not be used.
+      if (!creations.isEmpty()) {
+        result.put(local, new FreshLocalCreations(creations, visited));
+      }
     }
     return result;
   }
@@ -6706,8 +6835,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     for (IPair<VariableElement, TypeMirror> pair : localAssignments.enclosingInstanceContents) {
-      if (permitsNothing
-          || !sideEffectsOnlyPermitsModificationImpl(new ThisReference(pair.second), false, null)) {
+      if (permitsNothing || !permitsModificationAsContent(new ThisReference(pair.second))) {
         // The new object might hold its implicit enclosing instance, which is not permitted.
         sets.addUnpermitted(pair.first);
       }
@@ -7281,7 +7409,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *       element of the array that such a local variable holds, as in {@code a[0]} or {@code
    *       a[0][1]}, or
    *   <li>an expression whose modification the {@link SideEffectsOnly} annotation {@linkplain
-   *       #sideEffectsOnlyPermitsModification permits}.
+   *       #sideEffectsOnlyPermitsModification permits}, including that of its enclosing instances
+   *       if it might be the object under construction; see {@link #permitsModificationAsContent}.
    * </ul>
    *
    * <p>An element of a fresh array whose local variable is not in {@code nonFreshContentsLocals}
@@ -7332,8 +7461,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             LocalAssignmentScanner.implicitEnclosingInstanceType(newClass, thisType);
         if (enclosingInstanceType == null
             || permitsNothing
-            || !sideEffectsOnlyPermitsModificationImpl(
-                new ThisReference(enclosingInstanceType), false, null)) {
+            || !permitsModificationAsContent(new ThisReference(enclosingInstanceType))) {
           return false;
         }
       }
@@ -7380,7 +7508,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             continue;
           }
         }
-        if (permitsNothing || !sideEffectsOnlyPermitsModificationImpl(alternative, false, null)) {
+        if (permitsNothing || !permitsModificationAsContent(alternative)) {
           return false;
         }
       }
@@ -7431,8 +7559,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               && (!nonFreshContentsLocals.contains(local) || holdsNoObjects(local)))) {
         continue;
       }
-      if (permitsNothing
-          || !sideEffectsOnlyPermitsModificationImpl(new LocalVariable(local), false, null)) {
+      if (permitsNothing || !permitsModificationAsContent(new LocalVariable(local))) {
         return false;
       }
     }
@@ -8168,10 +8295,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
     /**
      * Returns the given class, its superclasses, and the classes that lexically enclose any of
-     * them.
+     * them. The search does not proceed from a static class to the classes that enclose it: an
+     * object of a static class has no enclosing instance, so it does not retain what those classes
+     * capture.
      *
      * @param classElt a class
-     * @return the given class, its superclasses, and the classes that enclose any of them
+     * @return the given class, its superclasses, and the classes that enclose any of them, except
+     *     those that enclose only static classes
      */
     private static Set<TypeElement> superclassesAndEnclosingClasses(Element classElt) {
       Set<TypeElement> result = new HashSet<>(4);
@@ -8185,7 +8315,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         if (superclass.getKind() == TypeKind.DECLARED) {
           worklist.push(((DeclaredType) superclass).asElement());
         }
-        Element enclosing = c.getEnclosingElement();
+        Element enclosing = ElementUtils.isStatic(c) ? null : c.getEnclosingElement();
         if (enclosing != null) {
           worklist.push(enclosing);
         }
@@ -8483,7 +8613,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               if (!ElementUtils.isStatic(c)) {
                 addUnqualifiedMember(c);
               }
-              for (Element e = c.getEnclosingElement(); e != null; e = e.getEnclosingElement()) {
+              // An object of a static class retains nothing that the enclosing classes capture.
+              for (Element e = ElementUtils.isStatic(c) ? null : c.getEnclosingElement();
+                  e != null;
+                  e = ElementUtils.isStatic(e) ? null : e.getEnclosingElement()) {
                 if (e instanceof TypeElement enclosing
                     && enclosing.getNestingKind() != NestingKind.MEMBER
                     && enclosing.getNestingKind() != NestingKind.TOP_LEVEL
