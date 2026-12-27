@@ -1159,8 +1159,8 @@ public class QualifierDefaults {
    *
    * <p>This method removes nothing if the type system's canonicalization depends on the type being
    * annotated, because then which hierarchy a {@link Default} lands in is not known here. An
-   * applier that overrides {@link DefaultApplierElement#addAnnotation} does not use this method's
-   * result; see {@link DefaultApplierElement#applyDefaults}.
+   * applier for which {@link #applierIsCustomized} returns true does not use this method's result;
+   * see {@link DefaultApplierElement#applyDefaults}.
    *
    * @param defaults a precedence list
    * @return the precedence list, without the redundant entries
@@ -1194,7 +1194,8 @@ public class QualifierDefaults {
 
   /**
    * For each class of applier that has been used, whether it overrides {@link
-   * DefaultApplierElement#applyDefault} or {@link DefaultApplierElement#addAnnotation}.
+   * DefaultApplierElement#applyDefault}, {@link DefaultApplierElement#addAnnotation}, or {@link
+   * DefaultApplierElement#shouldBeAnnotated}.
    */
   private static final Map<Class<?>, Boolean> applierIsCustomizedCache = new ConcurrentHashMap<>();
 
@@ -1203,9 +1204,11 @@ public class QualifierDefaults {
    * DefaultApplierElement#addAnnotation}, or {@link DefaultApplierElement#shouldBeAnnotated}, any
    * of which may apply a default other than in the way that {@link #minimizeDefaults} and the
    * single-traversal optimization assume. For example, an override of {@code shouldBeAnnotated} may
-   * read {@link DefaultApplierElement#location}, which holds a single location only when the type
-   * is traversed once per default. Such an applier is given every default and one traversal of the
-   * type per default.
+   * reject a type until some other default has annotated it, so a default may apply even though an
+   * earlier one for the same location and hierarchy did not. As another example, such an override
+   * may read {@link DefaultApplierElement#location}, which holds a single location only when the
+   * type is traversed once per default. Such an applier is given every default and one traversal of
+   * the type per default.
    *
    * @param applierClass {@link DefaultApplierElement} or a subclass of it
    * @return true if {@code applierClass} overrides {@code applyDefault}, {@code addAnnotation}, or
