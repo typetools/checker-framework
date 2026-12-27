@@ -55,6 +55,7 @@ import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.ElementQualifierHierarchy;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
@@ -433,17 +434,20 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (!receiverExpr.syntacticEquals(argExpr)) {
         return false;
       }
-      // syntacticEquals does not distinguish `this` from `Outer.this`.
-      ThisReference receiverThis = receiverExpr.containedOfClass(ThisReference.class);
-      ThisReference argThis = argExpr.containedOfClass(ThisReference.class);
-      if (receiverThis != null
-          && argThis != null
-          && !types.isSameType(
-              types.erasure(receiverThis.getType()), types.erasure(argThis.getType()))) {
-        // If each expression is itself a (possibly qualified) `this`, then they denote different
-        // enclosing instances.  Otherwise, it is not known whether they do, because the type of the
-        // implicit `this` in a field access `f` is the class that declares `f`.
-        return receiverExpr instanceof ThisReference ? false : null;
+      // syntacticEquals does not distinguish `this` from `Outer.this`, so compare the types of
+      // corresponding `this` references, as in `pick(this, this).touch(pick(this, Outer.this))`.
+      // The expressions are syntactically equal, so the lists have the same length.
+      List<ThisReference> receiverThises = thisReferences(receiverExpr);
+      List<ThisReference> argThises = thisReferences(argExpr);
+      for (int i = 0; i < receiverThises.size(); i++) {
+        if (!types.isSameType(
+            types.erasure(receiverThises.get(i).getType()),
+            types.erasure(argThises.get(i).getType()))) {
+          // If each expression is itself a (possibly qualified) `this`, then they denote different
+          // enclosing instances.  Otherwise, it is not known whether they do, because the type of
+          // the implicit `this` in a field access `f` is the class that declares `f`.
+          return receiverExpr instanceof ThisReference ? false : null;
+        }
       }
       // The receiver is evaluated before the arguments.  The two expressions denote the same
       // object only if evaluating the receiver and the earlier arguments cannot change what the
@@ -456,6 +460,24 @@ public abstract class AccumulationAnnotatedTypeFactory
       return true;
     }
     return false;
+  }
+
+  /**
+   * Returns the (possibly qualified) {@code this} references in {@code expr}, in order.
+   *
+   * @param expr an expression
+   * @return the {@code this} references in {@code expr}
+   */
+  private static List<ThisReference> thisReferences(JavaExpression expr) {
+    List<ThisReference> result = new ArrayList<>();
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitThisReference(ThisReference thisExpr, Void unused) {
+        result.add(thisExpr);
+        return super.visitThisReference(thisExpr, unused);
+      }
+    }.scan(expr, null);
+    return result;
   }
 
   /**
@@ -711,14 +733,16 @@ public abstract class AccumulationAnnotatedTypeFactory
   /**
    * Returns the declared type of {@code expr}: the declared type of a variable or field, the
    * declared return type of a method, or the declared component type of an array. The declared type
-   * of a field, or the declared return type of a method, that is a type variable or a wildcard is
-   * adapted to the declared type of its receiver, if that is known. For example, if {@code h} has
-   * declared type {@code Box<@CalledMethodsPredicate("a && !b") Req>} and field {@code f} of {@code
-   * Box<T>} has type {@code T}, then the declared type of {@code h.f} is
-   * {@code @CalledMethodsPredicate("a && !b") Req}. Likewise if the declared type of {@code h} is a
-   * type variable whose upper bound is {@code Box<@CalledMethodsPredicate("a && !b") Req>}.
-   * Likewise if the receiver is {@code this} and the field is inherited from such a type, as in a
-   * class that extends {@code Box<@CalledMethodsPredicate("a && !b") Req>}.
+   * of an instance field, or the declared return type of an instance method, that might contain a
+   * type variable (see {@link #mightContainTypeVariable}) is adapted to the declared type of its
+   * receiver, if that is known. For example, if {@code h} has declared type
+   * {@code Box<@CalledMethodsPredicate("a && !b") Req>} and field {@code f} of {@code Box<T>} has
+   * type {@code T}, then the declared type of {@code h.f} is {@code @CalledMethodsPredicate("a &&
+   * !b") Req}. Likewise for {@code h.items[0]}, if field {@code items} of {@code Box<T>} has type
+   * {@code T[]}. Likewise if the declared type of {@code h} is a type variable whose upper bound is
+   * {@code Box<@CalledMethodsPredicate("a && !b") Req>}. Likewise if the receiver is {@code this}
+   * and the field is inherited from such a type, as in a class that extends {@code
+   * Box<@CalledMethodsPredicate("a && !b") Req>}.
    *
    * @param expr an expression
    * @return the declared type of {@code expr}, or null if it is not known
@@ -729,7 +753,7 @@ public abstract class AccumulationAnnotatedTypeFactory
     } else if (expr instanceof FieldAccess fieldAccess) {
       VariableElement field = fieldAccess.getField();
       AnnotatedTypeMirror fieldType = getAnnotatedType(field);
-      if (!fieldAccess.isStatic() && isTypeVarOrWildcard(fieldType)) {
+      if (!fieldAccess.isStatic() && mightContainTypeVariable(fieldType)) {
         AnnotatedTypeMirror receiverType = declaredReceiverType(fieldAccess.getReceiver());
         if (receiverType != null) {
           return AnnotatedTypes.asMemberOf(types, this, receiverType, field);
@@ -739,7 +763,7 @@ public abstract class AccumulationAnnotatedTypeFactory
     } else if (expr instanceof MethodCall methodCall) {
       ExecutableElement method = methodCall.getElement();
       AnnotatedTypeMirror returnType = getAnnotatedType(method).getReturnType();
-      if (!ElementUtils.isStatic(method) && isTypeVarOrWildcard(returnType)) {
+      if (!ElementUtils.isStatic(method) && mightContainTypeVariable(returnType)) {
         AnnotatedTypeMirror receiverType = declaredReceiverType(methodCall.getReceiver());
         if (receiverType != null) {
           return AnnotatedTypes.asMemberOf(types, this, receiverType, method).getReturnType();
@@ -756,13 +780,23 @@ public abstract class AccumulationAnnotatedTypeFactory
   }
 
   /**
-   * Returns true if {@code type} is a type variable or a wildcard.
+   * Returns true if {@code type} might contain a type variable that determines the type of an
+   * expression that is accessed through an expression of type {@code type}. That is the case if
+   * {@code type} is a type variable or a wildcard, as for a field of type {@code T}; if it is a
+   * parameterized type, as for a field of type {@code Box<T>}, whose own fields might have type
+   * {@code T}; or if it is an array of such a type, as for a field of type {@code T[]}.
    *
    * @param type a type
-   * @return true if {@code type} is a type variable or a wildcard
+   * @return true if {@code type} might contain a type variable
    */
-  private static boolean isTypeVarOrWildcard(AnnotatedTypeMirror type) {
-    return type.getKind() == TypeKind.TYPEVAR || type.getKind() == TypeKind.WILDCARD;
+  private static boolean mightContainTypeVariable(AnnotatedTypeMirror type) {
+    while (type instanceof AnnotatedArrayType arrayType) {
+      type = arrayType.getComponentType();
+    }
+    return type.getKind() == TypeKind.TYPEVAR
+        || type.getKind() == TypeKind.WILDCARD
+        || (type instanceof AnnotatedDeclaredType declaredType
+            && !declaredType.getTypeArguments().isEmpty());
   }
 
   /**
@@ -2012,7 +2046,11 @@ public abstract class AccumulationAnnotatedTypeFactory
    * {@code values} and of names that the predicate requires, which is sound but imprecise. The
    * result is the same if it would contain a negation and more than {@link
    * #MAX_NAMES_FOR_IMPLICATION} distinct names, because {@link #isPredicateSubtype} could not use
-   * the negations and they would prevent it from establishing {@code values}.
+   * the negations and they would prevent it from establishing {@code values}. The result is also the
+   * same if the predicate contains an unsatisfiable operand that mentions one of {@code values}, as
+   * in {@code "(a && !a) || b"} when {@code a} is accumulated. {@link #isPredicateSubtype} does not
+   * consider such a predicate to be a subtype of {@code "b"}, and eliminating the unsatisfiable
+   * operand would yield the unjustified result {@code "a && b"}.
    *
    * @param predicateAnno a predicate annotation
    * @param values the newly-accumulated values
@@ -2065,8 +2103,11 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (nameOccurrences.stream().noneMatch(n -> n.getNameAsString().equals(value))) {
         continue;
       }
-      // Forgetting a name can double the size of the expression.
-      if (2 * nameOccurrences.size() > MAX_NAME_OCCURRENCES_FOR_ACCUMULATION) {
+      // Forgetting a name can double the size of the expression.  Forgetting a name that appears in
+      // a contradiction that is already in the expression, such as "a && !a", can eliminate the
+      // contradiction, which must not establish the other disjuncts.
+      if (2 * nameOccurrences.size() > MAX_NAME_OCCURRENCES_FOR_ACCUMULATION
+          || hasUnsatisfiableOperandContaining(expr, value)) {
         // Give up on precision, but retain the names that expr requires to have been accumulated.
         // Accumulation is monotonic, so they are still accumulated.
         Set<String> accumulated = new LinkedHashSet<>(valuesList);
@@ -2184,6 +2225,34 @@ public abstract class AccumulationAnnotatedTypeFactory
    */
   private static boolean containsName(Expression expr, String name) {
     return !expr.findAll(NameExpr.class, n -> n.getNameAsString().equals(name)).isEmpty();
+  }
+
+  /**
+   * Returns true if {@code expr}, or an operand of an operator within it, contains {@code name} and
+   * is known to be unsatisfiable. For example, returns true for {@code "(a && !a) || b"} and {@code
+   * a}, but false for {@code "(c && !c) || a"} and {@code a}.
+   *
+   * @param expr a JavaParser boolean expression, simplified by {@link #simplifyBooleanExpression}
+   * @param name a name
+   * @return true if {@code expr}, or an operand within it, contains {@code name} and is known to be
+   *     unsatisfiable
+   */
+  private boolean hasUnsatisfiableOperandContaining(Expression expr, String name) {
+    if (!containsName(expr, name)) {
+      return false;
+    }
+    if (!mightBeSatisfiable(expr)) {
+      return true;
+    }
+    if (expr.isEnclosedExpr()) {
+      return hasUnsatisfiableOperandContaining(expr.asEnclosedExpr().getInner(), name);
+    } else if (expr.isUnaryExpr()) {
+      return hasUnsatisfiableOperandContaining(expr.asUnaryExpr().getExpression(), name);
+    } else if (expr.isBinaryExpr()) {
+      return hasUnsatisfiableOperandContaining(expr.asBinaryExpr().getLeft(), name)
+          || hasUnsatisfiableOperandContaining(expr.asBinaryExpr().getRight(), name);
+    }
+    return false;
   }
 
   /**

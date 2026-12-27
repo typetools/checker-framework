@@ -82,6 +82,30 @@ class ResetFieldInRhs {
       this.f = f.resetAndReturn();
     }
 
+    // Assigns a new value to `this.f`.
+    @CreatesMustCallFor("this")
+    Foo refillAndReturn() {
+      this.f.a();
+      this.f = new Foo();
+      return new Foo();
+    }
+
+    @CreatesMustCallFor("this")
+    void refillInRhs() {
+      this.f.a();
+      // The call to a() was on the value of `this.f` before refillAndReturn() replaced it.
+      // :: error: (required.method.not.called)
+      this.f = this.refillAndReturn();
+    }
+
+    @CreatesMustCallFor("this")
+    void refillOtherObjectInRhs(@Owning Sub other) {
+      this.f.a();
+      // The reset affects a different object than the one whose field the assignment overwrites.
+      this.f = other.refillAndReturn();
+      other.b();
+    }
+
     // Because this method is annotated as @SideEffectFree, only its @CreatesMustCallFor annotation
     // makes a call to it discard the methods called on the field.
     @SideEffectFree

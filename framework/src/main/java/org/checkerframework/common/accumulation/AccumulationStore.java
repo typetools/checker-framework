@@ -1,7 +1,9 @@
 package org.checkerframework.common.accumulation;
 
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.expression.FieldAccess;
@@ -14,6 +16,17 @@ import org.checkerframework.javacutil.AnnotationUtils;
 
 /** This class is boilerplate, to enable the logic in AccumulationValue. */
 public class AccumulationStore extends CFAbstractStore<AccumulationValue, AccumulationStore> {
+
+  /**
+   * While the postconditions of an invocation are being inserted in this store, the expressions
+   * about which a predicate postcondition of that invocation has been inserted. For each of them,
+   * this store's negative facts, such as {@code "!b"}, come from postconditions of that invocation,
+   * so another predicate postcondition does not invalidate them. Null at all other times.
+   *
+   * @see #startPostconditions
+   * @see #finishPostconditions
+   */
+  private @Nullable Set<JavaExpression> predicatePostconditionExpressions = null;
 
   /**
    * Creates an AccumulationStore.
@@ -35,6 +48,27 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
    */
   protected AccumulationStore(CFAbstractStore<AccumulationValue, AccumulationStore> other) {
     super(other);
+    // The "else" store for conditional postconditions is a copy of the "then" store, in which the
+    // unconditional postconditions have been inserted.
+    if (other instanceof AccumulationStore otherStore
+        && otherStore.predicatePostconditionExpressions != null) {
+      predicatePostconditionExpressions =
+          new HashSet<>(otherStore.predicatePostconditionExpressions);
+    }
+  }
+
+  /**
+   * Prepares this store for the insertion of the postconditions of an invocation. Until {@link
+   * #finishPostconditions} is called, inserting more than one predicate about an expression retains
+   * what each of them says about values not having been accumulated.
+   */
+  /*package-private*/ void startPostconditions() {
+    predicatePostconditionExpressions = new HashSet<>();
+  }
+
+  /** Indicates that every postcondition of an invocation has been inserted in this store. */
+  /*package-private*/ void finishPostconditions() {
+    predicatePostconditionExpressions = null;
   }
 
   /**
@@ -56,7 +90,10 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
    * newAnno} does not determine might have been accumulated. Therefore, this implementation
    * combines {@code newAnno} with only what the old predicate says about values having been
    * accumulated. For example, if the old predicate is {@code "a || !b"} and {@code newAnno} is the
-   * predicate {@code "b"}, then the result is {@code "b"}.
+   * predicate {@code "b"}, then the result is {@code "b"}. However, if the old predicate already
+   * accounts for a predicate postcondition of the same invocation, then this implementation retains
+   * all of it, because both postconditions hold after the invocation. For example, postconditions
+   * {@code "a && !b"} and {@code "a"} yield {@code "a && !b"}.
    */
   @Override
   protected void insertOrRefine(
@@ -66,7 +103,12 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
     if (atypeFactory.isPredicate(newAnno)
         && canInsertJavaExpression(expr)
         && (permitNondeterministic || expr.isDeterministic(atypeFactory))) {
-      forgetNegativeFacts(expr, permitNondeterministic);
+      // `add` returns false if a predicate postcondition of the same invocation has already been
+      // inserted, in which case the negative facts from before the invocation are already gone.
+      if (predicatePostconditionExpressions == null
+          || predicatePostconditionExpressions.add(expr)) {
+        forgetNegativeFacts(expr, permitNondeterministic);
+      }
     }
     if (atypeFactory.isAccumulatorAnnotation(newAnno)
         && canInsertJavaExpression(expr)
