@@ -145,4 +145,47 @@ class KeyForSuperFieldHidden extends KeyForSuperFieldBase {
   Object keyForSuperFieldSuperGet(@KeyFor("super.map") String key) {
     return super.map.get(key);
   }
+
+  // At a call on another instance, `super.map` cannot be written in terms of the receiver, because
+  // `other.map` is the hiding field.
+
+  Object keyForHidingFieldOnOther(KeyForSuperFieldHidden other, @KeyFor("#1.map") String key) {
+    // :: error: (argument)
+    return other.keyForSuperFieldSuperGet(key);
+  }
+
+  <T extends KeyForSuperFieldHidden> Object keyForHidingFieldOnTypeVariable(
+      T other, @KeyFor("#1.map") String key) {
+    // :: error: (argument)
+    return other.keyForSuperFieldSuperGet(key);
+  }
+
+  Object keyForSuperFieldOnThis(@KeyFor("super.map") String key) {
+    return this.keyForSuperFieldSuperGet(key);
+  }
+}
+
+// In this class, `super.map` is the field that hides the one that `super.map` denotes in the
+// superclass.
+class KeyForSuperFieldHiddenSub extends KeyForSuperFieldHidden {
+  Object keyForHidingFieldOnThis(@KeyFor("super.map") String key) {
+    // :: error: (argument)
+    return this.keyForSuperFieldSuperGet(key);
+  }
+
+  Object keyForHidingFieldOnImplicitThis(@KeyFor("super.map") String key) {
+    // :: error: (argument)
+    return keyForSuperFieldSuperGet(key);
+  }
+}
+
+// A class that does not hide `map`, so `other.map` is the field that `super.map` denotes.
+class KeyForSuperFieldNotHidden extends KeyForSuperField {
+  Object keyForFieldOnOther(KeyForSuperField other, @KeyFor("#1.map") String key) {
+    return other.keyForSuperFieldSuperGet(key);
+  }
+
+  Object keyForFieldOnThis(@KeyFor("super.map") String key) {
+    return this.keyForSuperFieldSuperGet(key);
+  }
 }
