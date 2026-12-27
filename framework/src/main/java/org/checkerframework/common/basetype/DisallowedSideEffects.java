@@ -1052,6 +1052,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           return false;
         }
         if (receiver == null && atDeclaration.containsOfClass(ThisReference.class)) {
+          if (!isModifiableImplicitCallEffect(atDeclaration)) {
+            // The value is immutable, such as a `String` that `this.token()` returns, regardless of
+            // what `this` is.
+            continue;
+          }
           // The expression is, or is reached through, an object that no caller can refer to.
           return false;
         }
@@ -1425,6 +1430,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         return null;
       }
       if (atDeclaration.containedOfClass(ThisReference.class) != null) {
+        if (!isModifiableImplicitCallEffect(atDeclaration)) {
+          // The value is immutable, such as a `String` that `this.token()` returns, regardless of
+          // what `this` is.
+          return null;
+        }
         // The expression is reached through the object that no caller can refer to.  That object
         // is not nameable here, so the expression cannot be viewpoint-adapted; and its value may
         // be an object that existed before the call, so it cannot be dismissed as unobservable
@@ -1841,12 +1851,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *   <li>For {@code this}, it is {@code thisType}, unless the expression might denote an enclosing
    *       instance.
    *   <li>For a call that dispatches virtually, it is the most specific return type among the
-   *       methods that the call might invoke. For example, suppose that a class {@code C} implements
-   *       two unrelated interfaces {@code I} and {@code J}, where {@code I} declares {@code Box
-   *       box()} and {@code J} declares {@code SubBox box()}. In {@code C}, the result for {@code
-   *       this.box()} is {@code SubBox}, whether {@code this.box()} is written in {@code I} or in
-   *       {@code J}, because every implementation of {@code box()} in {@code C} returns a {@code
-   *       SubBox}.
+   *       methods that the call might invoke. For example, suppose that a class {@code C}
+   *       implements two unrelated interfaces {@code I} and {@code J}, where {@code I} declares
+   *       {@code Box box()} and {@code J} declares {@code SubBox box()}. In {@code C}, the result
+   *       for {@code this.box()} is {@code SubBox}, whether {@code this.box()} is written in {@code
+   *       I} or in {@code J}, because every implementation of {@code box()} in {@code C} returns a
+   *       {@code SubBox}.
    * </ul>
    *
    * @param receiver the receiver of a method call
