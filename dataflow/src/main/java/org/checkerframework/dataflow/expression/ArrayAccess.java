@@ -59,6 +59,28 @@ public class ArrayAccess extends JavaExpression {
     return index;
   }
 
+  /**
+   * If the array is an {@link ArrayCreation} whose initializers include the accessed element,
+   * returns that initializer, which denotes the same value. Otherwise, returns this. For example,
+   * the result for {@code new Object[] {x, y}[1]} is {@code y}.
+   *
+   * <p>This is useful after viewpoint adaptation: a call that passes the arguments {@code x} and
+   * {@code y} to a varargs formal parameter creates such an array, so {@code #1[1]} becomes such an
+   * array access.
+   *
+   * @return the initializer that this array access denotes, or this if there is none
+   */
+  public JavaExpression resolveInitializer() {
+    if (array instanceof ArrayCreation arrayCreation
+        && index instanceof ValueLiteral literal
+        && literal.getValue() instanceof Integer i
+        && i >= 0
+        && i < arrayCreation.getInitializers().size()) {
+      return arrayCreation.getInitializers().get(i);
+    }
+    return this;
+  }
+
   @Override
   public boolean isAssignableByOtherCode() {
     return true;
