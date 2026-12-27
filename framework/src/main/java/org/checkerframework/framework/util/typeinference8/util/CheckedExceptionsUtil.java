@@ -235,13 +235,20 @@ public final class CheckedExceptionsUtil {
         }
         if (declaredType instanceof TypeVariable declaredTypeVar
             && annotatedType.getUnderlyingType() instanceof TypeVariable typeVar
-            && TypesUtils.areSame(declaredTypeVar, typeVar)) {
-          // The type factory did not substitute a type argument for the type variable.  This
-          // happens if inference of the type arguments of the invocation is already running:  to
-          // find the target type of a lambda's result expression, that inference infers the type
-          // arguments of the call that the lambda is an argument of.
-          annotatedType = AnnotatedTypeMirror.createType(javaType, context.typeFactory, false);
-          context.typeFactory.addDefaultAnnotations(annotatedType);
+            && TypesUtils.areSame(declaredTypeVar, typeVar)
+            && !(javaType instanceof TypeVariable javaTypeVar
+                && TypesUtils.areSame(declaredTypeVar, javaTypeVar))) {
+          // The type factory did not substitute a type argument for the type variable, but javac
+          // did.  This happens if inference of the type arguments of the invocation is already
+          // running:  to find the target type of a lambda's result expression, that inference
+          // infers the type arguments of the call that the lambda is an argument of.
+          AnnotatedTypeMirror substitute =
+              AnnotatedTypeMirror.createType(javaType, context.typeFactory, false);
+          context.typeFactory.addDefaultAnnotations(substitute);
+          // As in type variable substitution, an annotation on the use of the type variable takes
+          // precedence.
+          substitute.replaceAnnotations(annotatedType.getPrimaryAnnotations());
+          annotatedType = substitute;
         }
         result.add(new ThrownCheckedException(javaType, annotatedType));
       }
