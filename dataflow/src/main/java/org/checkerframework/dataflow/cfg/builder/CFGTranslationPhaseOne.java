@@ -3314,6 +3314,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * type, then one of its permitted subclasses must have a common subclass with all the other
    * bounds.
    *
+   * <p>If either type is itself an intersection type, rather than a type variable whose bound is
+   * one, then this method disregards the type arguments of its bounds. Such a type usually comes
+   * from a cast, as in {@code throw (IOException & Tag<String>) o}. The cast is unchecked, so at run
+   * time {@code o} might be an instance of a class that implements {@code Tag<Integer>}.
+   *
    * @param exceptionType the type of an exception
    * @param thrownType a type in a {@code throws} clause
    * @return true if some class might be a subtype of both {@code exceptionType} and {@code
@@ -3321,8 +3326,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    */
   private boolean mayHaveCommonSubclass(TypeMirror exceptionType, TypeMirror thrownType) {
     List<TypeMirror> bounds = new ArrayList<>();
-    addBounds(exceptionType, bounds);
-    addBounds(thrownType, bounds);
+    for (TypeMirror type : List.of(exceptionType, thrownType)) {
+      List<TypeMirror> boundsOfType = new ArrayList<>();
+      addBounds(type, boundsOfType);
+      if (type instanceof IntersectionType) {
+        // The type might come from an unchecked cast, which does not check type arguments.
+        boundsOfType.replaceAll(types::erasure);
+      }
+      bounds.addAll(boundsOfType);
+    }
     for (int i = 1; i < bounds.size(); i++) {
       if (!mayOverlapEach(bounds.get(i), bounds.subList(0, i))) {
         return false;
