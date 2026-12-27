@@ -2429,7 +2429,8 @@ public abstract class CFAbstractTransfer<
           // A reference cast does not change the value, so its operand is another alias of it.
           selector = ((TypeCastTree) selector).getExpression();
         } else if (selector instanceof ConditionalExpressionTree conditional) {
-          // Do not add `conditional` itself:  its JavaExpression is Unknown, which would be regarded
+          // Do not add `conditional` itself:  its JavaExpression is Unknown, which would be
+          // regarded
           // as an alias of every object.  Its branches represent it.
           collectPossibleSelectorAliases(conditional.getTrueExpression(), possibleAliases);
           collectPossibleSelectorAliases(conditional.getFalseExpression(), possibleAliases);
