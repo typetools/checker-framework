@@ -1042,9 +1042,14 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
 
     if (TypesUtils.isCapturedTypeVariable(subTM) && TypesUtils.isCapturedTypeVariable(superTM)) {
       // This case happens when the captured type variables should be the same type, but
-      // aren't because type argument inference isn't implemented correctly.
+      // aren't because type argument inference isn't implemented correctly.  Require each to
+      // contain the other, because containment in one direction does not imply subtyping.  For
+      // example, the capture `C2` of `? super C1` contains `@Nullable C1`, but `@Nullable C1` is
+      // not a subtype of `C2`.
       if (isContainedWithinBounds(
-          subtype, supertype.getLowerBound(), supertype.getUpperBound(), false)) {
+              subtype, supertype.getLowerBound(), supertype.getUpperBound(), false)
+          && isContainedWithinBounds(
+              supertype, subtype.getLowerBound(), subtype.getUpperBound(), false)) {
         return true;
       }
     }
