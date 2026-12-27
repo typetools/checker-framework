@@ -982,9 +982,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * JavaExpression#fromTree} gives the field a {@link ThisReference} whose type is the class that
    * declares the field, which cannot be distinguished from {@code Outer.this}. This method
    * determines the receiver for each field and call that is {@code tree} itself or is an array, an
-   * index, a receiver, an argument, or an operand of a unary or binary operator such as {@code +}
-   * within it. For example, the result for {@code pick(index + 1)} differs from the result for
-   * {@code pick(Outer.this.index + 1)}.
+   * index, a receiver, an argument, an operand of a unary or binary operator such as {@code +}, or
+   * a dimension or element of a {@code new} expression for an array within it. For example, the
+   * result for {@code pick(index + 1)} differs from the result for {@code pick(Outer.this.index +
+   * 1)}.
    *
    * <p>A reference cast is removed from {@code tree} and from each such array, index, receiver,
    * argument, and operand, as in {@code (Node) o} or {@code ((Node) o).next}. A cast between
@@ -1067,6 +1068,23 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         return operand;
       }
       return new UnaryOperation(type, unary.getKind(), operand);
+    }
+    // The dimensions and the elements are converted by this method, so that an implicit receiver in
+    // one of them, as in `new Node[] {node}`, is determined as it is elsewhere.
+    if (t instanceof NewArrayTree newArray) {
+      List<@Nullable JavaExpression> dimensions = new ArrayList<>(1);
+      if (newArray.getDimensions() != null) {
+        for (ExpressionTree dimension : newArray.getDimensions()) {
+          dimensions.add(expressionFromTree(dimension, thisType));
+        }
+      }
+      List<JavaExpression> initializers = new ArrayList<>(1);
+      if (newArray.getInitializers() != null) {
+        for (ExpressionTree initializer : newArray.getInitializers()) {
+          initializers.add(expressionFromTree(initializer, thisType));
+        }
+      }
+      return new ArrayCreation(TreeUtils.typeOf(newArray), dimensions, initializers);
     }
     return superToThisExceptCallReceivers(JavaExpression.fromTree(t), thisType);
   }
@@ -2914,6 +2932,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * For example, if {@code Inner.bump()} is annotated {@code @SideEffectsOnly("this")}, then {@code
    * new Inner().bump()} may modify {@code Outer.this}.
    *
+   * <p>If the value is a {@code new} expression for an object of a local or anonymous class whose
+   * {@linkplain #capturedValues captured values} are known, then the result also contains each
+   * captured local variable whose value might be modifiable. The object holds those values, so a
+   * callee that may modify the object may modify them too.
+   *
    * <p>If the value is a local variable, then the result omits the enclosing instances of an object
    * of a local or anonymous class whose {@linkplain #capturedValues captured values} are known:
    * {@link #localsWithNonFreshContents} already accounts for them when the local variable itself is
@@ -2925,8 +2948,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     valueTree} is non-null
    * @param node the call site; used for diagnostics
    * @param invokedElem the invoked method or constructor; used for diagnostics
-   * @return the enclosing instances of the object that {@code value} denotes, if the code being
-   *     checked created it; or null if one cannot be written at the call site
+   * @return the enclosing instances of the object that {@code value} denotes, and the local
+   *     variables that it captures as described above, if the code being checked created it; or null
+   *     if one cannot be written at the call site
    */
   private @Nullable List<JavaExpression> enclosingInstancesOfFreshValue(
       @Nullable ExpressionTree valueTree,
@@ -2934,7 +2958,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       Tree node,
       ExecutableElement invokedElem) {
     if (valueTree != null && TreeUtils.withoutParens(valueTree) instanceof NewClassTree creation) {
-      return enclosingInstancesOfCreatedObject(creation, false, node, invokedElem);
+      List<JavaExpression> enclosing =
+          enclosingInstancesOfCreatedObject(creation, false, node, invokedElem);
+      CapturedValues captured = capturedValues.get(creation);
+      if (enclosing == null || captured == null) {
+        return enclosing;
+      }
+      List<JavaExpression> result = new ArrayList<>(enclosing);
+      for (VariableElement local : captured.locals()) {
+        if (!TypesUtils.isImmutableTypeInJdk(local.asType())) {
+          result.add(new LocalVariable(local));
+        }
+      }
+      return result;
     }
     if (!(value instanceof LocalVariable localVariable)
         || !freshLocals.contains(localVariable.getElement())) {
@@ -7253,9 +7289,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * than by copying another local variable's value. A local variable might hold the abstract object
    * that it stands for, those that the local variables whose values it is assigned might hold, and,
    * if it is assigned a value that is read from another local variable's object, as in {@code
-   * Node[] row = a[0];}, those that are reached from that object and whose type is compatible with
-   * the local variable's. So after {@code Node[] b = a;}, {@code b} might hold the abstract object
-   * that {@code a} stands for, and after {@code Node[][] box = {a}; Node[] row = box[0];}, so might
+   * Node[] row = a[0];}, or that a call might read from it, as in {@code Node[] row =
+   * h.getRow();}, those that are reached from that object and whose type is compatible with the
+   * local variable's. So after {@code Node[] b = a;}, {@code b} might hold the abstract object that
+   * {@code a} stands for, and after {@code Node[][] box = {a}; Node[] row = box[0];}, so might
    * {@code row}; but after {@code Node n = box[0][0];}, {@code n} does not, because a {@code Node}
    * cannot be a {@code Node[]}.
    *
@@ -7316,6 +7353,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     Set<IPair<VariableElement, VariableElement>> indirectStorePairs =
         Collections.newSetFromMap(new IdentityHashMap<>());
     indirectStorePairs.addAll(localAssignments.indirectStorePairs);
+    // Pairs of local variables such that the second might hold a value that is read from the first's
+    // object.  An opaque value, such as the result of the call `h.getRow()`, might be a part of the
+    // object that a local variable that it mentions holds, as well as that object itself.
+    List<IPair<VariableElement, VariableElement>> readPairs =
+        new ArrayList<>(localAssignments.projectionPairs);
+    for (IPair<VariableElement, VariableElement> pair : localAssignments.opaqueAliasPairs) {
+      readPairs.add(IPair.of(pair.second, pair.first));
+    }
     // Maps each abstract object to the abstract objects that might be in its contents.
     Map<VariableElement, Set<VariableElement>> contents = new HashMap<>(2);
     // Maps each abstract object to the abstract objects that might be reached from an object in its
@@ -7344,7 +7389,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           }
         }
       }
-      for (IPair<VariableElement, VariableElement> pair : localAssignments.projectionPairs) {
+      for (IPair<VariableElement, VariableElement> pair : readPairs) {
         Set<VariableElement> containers = new HashSet<>(pointsTo(pointsTo, pair.first));
         Set<VariableElement> read = new HashSet<>(2);
         for (VariableElement container : containers) {
