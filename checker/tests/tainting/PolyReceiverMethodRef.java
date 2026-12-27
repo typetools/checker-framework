@@ -79,6 +79,50 @@ public class PolyReceiverMethodRef {
     }
   }
 
+  static class GenericBox<T> {
+    T value() {
+      throw new Error();
+    }
+
+    @PolyTainted Object poly(GenericBox<@PolyTainted T> this) {
+      throw new Error();
+    }
+  }
+
+  // The type arguments of the type of "Outer.super" come from the supertype of the outer class,
+  // even if the inner class is also a subtype of the generic class.
+  static class TaintedOuterG extends GenericBox<@Tainted String> {
+    class InnerG extends GenericBox<@Untainted String> {
+      void test() {
+        UntaintedSupplier s1 = super::poly;
+        // :: error: [methodref.return]
+        UntaintedSupplier s2 = TaintedOuterG.super::poly;
+        UntaintedSupplier s3 = InnerG.super::poly;
+        // :: error: [methodref.return]
+        UntaintedSupplier s4 = TaintedOuterG.super::value;
+        // :: error: [assignment]
+        @Untainted String v1 = TaintedOuterG.super.value();
+        @Untainted String v2 = InnerG.super.value();
+      }
+    }
+  }
+
+  static class UntaintedOuterG extends GenericBox<@Untainted String> {
+    class InnerG extends GenericBox<@Tainted String> {
+      void test() {
+        // :: error: [methodref.return]
+        UntaintedSupplier s1 = super::poly;
+        UntaintedSupplier s2 = UntaintedOuterG.super::poly;
+        // :: error: [methodref.return]
+        UntaintedSupplier s3 = InnerG.super::poly;
+        UntaintedSupplier s4 = UntaintedOuterG.super::value;
+        @Untainted String v1 = UntaintedOuterG.super.value();
+        // :: error: [assignment]
+        @Untainted String v2 = InnerG.super.value();
+      }
+    }
+  }
+
   static class Enclosing {
     class In {
       In(@PolyTainted Enclosing Enclosing.this) {}
