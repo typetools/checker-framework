@@ -175,6 +175,7 @@ import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TreeUtils.MemberReferenceKind;
 import org.checkerframework.javacutil.TreeUtilsAfterJava17.CaseUtils;
+import org.checkerframework.javacutil.TypeKindUtils;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.ArrayMap;
 import org.plumelib.util.ArraySet;
@@ -3729,10 +3730,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * deterministic {@link JavaExpression}, the assignment is permitted only if no declared type in
    * scope names the reassigned variable. The same is true if {@code valueTree} refers to an
    * enclosing instance, as {@code Outer.this.b} does, because a {@link JavaExpression} prints that
-   * reference as "this"; and if {@code valueTree} has a different static type than {@code
-   * variableTree} and a declared type names the reassigned variable within a larger expression, as
-   * {@code "lookup(x)"} does, because the static type can determine which overloaded method or
-   * hidden field the larger expression accesses.
+   * reference as "this"; if the assignment performs a conversion that might round, as from long to
+   * float, because the new value might differ from the value of {@code valueTree}; and if {@code
+   * valueTree} has a different static type than {@code variableTree} and a declared type names the
+   * reassigned variable within a larger expression, as {@code "lookup(x)"} does, because the static
+   * type can determine which overloaded method or hidden field the larger expression accesses.
    *
    * <p>A local variable that is definitely unassigned at the reassignment, as {@code i} is in
    * {@code @IndexFor("a") int i; a = c; i = 0;}, is not checked: it has no value yet, and the
@@ -3794,10 +3796,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       if (dependentTypesHelper.isSelfAssignment(variableTree, valueTree, target, value)) {
         return;
       }
-      if (!isSubstitutable(value, valueTree)) {
+      if (!isSubstitutable(value, valueTree)
+          // `valueTree` denotes the value before the conversion, not the value that is assigned.
+          || conversionMightRound(TreeUtils.typeOf(valueTree), TreeUtils.typeOf(variableTree))) {
         value = null;
       }
-      sameType = haveSameErasedType(variableTree, valueTree);
+      sameType = haveSameType(variableTree, valueTree);
     }
 
     // The store before the reassignment.  It is computed only when a declared type names the
@@ -3925,17 +3929,40 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns true if {@code tree1} and {@code tree2} have the same static type, ignoring type
+   * Returns true if assigning a value of type {@code valueType} to a variable of type {@code
+   * variableType} might change the value, because the assignment performs a widening primitive
+   * conversion that rounds: from int or long to float, or from long to double (JLS section 5.1.2).
+   * A narrowing conversion does not matter here: it requires a cast, unless the value is a constant
+   * that the variable's type can represent.
+   *
+   * @param valueType the type of the assigned value
+   * @param variableType the type of the assigned variable
+   * @return true if converting a value from {@code valueType} to {@code variableType} might round
+   */
+  private static boolean conversionMightRound(TypeMirror valueType, TypeMirror variableType) {
+    TypeKind valueKind = TypeKindUtils.primitiveOrBoxedToTypeKind(valueType);
+    TypeKind variableKind = TypeKindUtils.primitiveOrBoxedToTypeKind(variableType);
+    return (variableKind == TypeKind.FLOAT
+            && (valueKind == TypeKind.INT || valueKind == TypeKind.LONG))
+        || (variableKind == TypeKind.DOUBLE && valueKind == TypeKind.LONG);
+  }
+
+  /**
+   * Returns true if {@code tree1} and {@code tree2} have the same static type, including type
    * arguments. If so, then substituting one for the other within a larger expression does not
-   * change which field or method the larger expression accesses.
+   * change which field or method the larger expression accesses. Type arguments matter because they
+   * can determine which overloaded method is applicable: {@code f(List<Integer>)} is applicable to
+   * a {@code List<Integer>} but not to a {@code List<? extends Number>}.
+   *
+   * <p>This is conservative: it returns false for two expressions whose types contain a wildcard,
+   * because each expression's type is a different capture.
    *
    * @param tree1 an expression
    * @param tree2 an expression
-   * @return true if {@code tree1} and {@code tree2} have the same erased type
+   * @return true if {@code tree1} and {@code tree2} have the same type
    */
-  private boolean haveSameErasedType(ExpressionTree tree1, ExpressionTree tree2) {
-    return types.isSameType(
-        types.erasure(TreeUtils.typeOf(tree1)), types.erasure(TreeUtils.typeOf(tree2)));
+  private boolean haveSameType(ExpressionTree tree1, ExpressionTree tree2) {
+    return types.isSameType(TreeUtils.typeOf(tree1), TreeUtils.typeOf(tree2));
   }
 
   /**
@@ -4004,7 +4031,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
     AnnotatedTypeMirror requiredType =
         dependentTypesHelper.substitute(
-            declaredType, targetExpr, value, path, !haveSameErasedType(variableTree, valueTree));
+            declaredType, targetExpr, value, path, !haveSameType(variableTree, valueTree));
     if (requiredType == null
         // The new value is expressed in terms of the old value of the variable, as in
         // `a = new int[] {a[0]}`.

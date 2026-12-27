@@ -1559,7 +1559,8 @@ Checker Framework handles a reassignment as follows.
   names the reassigned variable (such as \<j = j + 0>, because the
   substituted type still names \<j>).  So is an
   assignment whose right-hand side refers to an enclosing instance, such as
-  \<Outer.this.b>, or has a different static type than the reassigned
+  \<Outer.this.b>, is converted in a way that might round it (such as from
+  \<long> to \<float>), or has a different static type than the reassigned
   variable when the declared type names the variable within a larger
   expression, such as \<lookup(x)>.  A self-assignment such as \<a = a> is
   always permitted.
@@ -1581,8 +1582,8 @@ formal parameter's declared type still holds.  To relate one formal
 parameter to another, name the other one with the \<\#> syntax, such as
 \<@SameLen("\#2")>.
 
-If the field's own declared type names the field, then no type for the
-formal parameter avoids an error:
+If a type argument of the field's own declared type names the field, then
+giving the formal parameter the same type as the field leads to an error:
 
 \begin{Verbatim}
   HashMap<T, List<@KeyFor("childMap") T>> childMap;
@@ -1602,8 +1603,8 @@ a key of the map that the constructor stores, and suppress the warning
 \<@SuppressWarnings("keyfor:reassignment.invalidates.type")> on the
 constructor.
 
-Likewise, no types for the formal parameters avoid an error if the declared
-types of two fields name each other:
+Likewise, if the declared types of two fields name each other, then giving
+each formal parameter the same type as its field leads to an error:
 
 \begin{Verbatim}
   long @SameLen("names") [] transitions;

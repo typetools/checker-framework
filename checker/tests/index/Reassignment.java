@@ -7,6 +7,7 @@
 //   pattern variable false is an error.
 
 import java.io.File;
+import java.util.List;
 import org.checkerframework.checker.index.qual.IndexFor;
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
@@ -1942,6 +1943,37 @@ public class Reassignment {
       Object x, String s, @IndexFor({"find(#1)", "find(#2)"}) int i) {
     // :: error: [reassignment.invalidates.type]
     x = s;
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  int[] findList(Object key) {
+    return f;
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  int[] findList(List<Integer> key) {
+    return g;
+  }
+
+  // `x` and `y` have the same erased type, but their type arguments differ, so replacing `x` by `y`
+  // in `findList(x)` would call a different overload of `findList`.
+  void declaredOverloadDependsOnTypeArgument(
+      List<? extends Number> x,
+      List<Integer> y,
+      @IndexFor({"findList(#1)", "findList(#2)"}) int i) {
+    // :: error: [reassignment.invalidates.type]
+    x = y;
+  }
+
+  // The assignment rounds the value of `b`, so `i < b` does not imply `i < a` afterward.
+  void declaredRoundingConversion(@LessThan({"#2", "#3"}) int i, float a, long b) {
+    // :: error: [reassignment.invalidates.type]
+    a = b;
+  }
+
+  // The conversion from int to long preserves the value.
+  void declaredExactConversion(@LessThan({"#2", "#3"}) int i, long a, int b) {
+    a = b;
   }
 
   // The local variable `java` is not the package `java` in the qualified name `java.io.File`.
