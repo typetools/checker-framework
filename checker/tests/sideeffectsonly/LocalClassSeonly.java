@@ -149,6 +149,46 @@ public class LocalClassSeonly {
     modify(new Local[] {new Local()});
   }
 
+  // A new object that is not held by a local variable retains the captured variable too.
+  @SideEffectsOnly("#1")
+  void inlineObjectCapturesUnpermittedParameter(Cell permitted, Cell other) {
+    class Local {
+      Cell c = other;
+
+      @SideEffectFree
+      Local() {}
+
+      @SideEffectsOnly("this")
+      void edit() {
+        c.val++;
+      }
+    }
+    // :: error: (purity.incorrect.sideeffectsonly)
+    new Local().edit();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modify(new Local());
+  }
+
+  @SideEffectsOnly("#1")
+  void inlineObjectCapturesPermittedVariables(Cell permitted, String s) {
+    Cell fresh = new Cell();
+    class Local {
+      Cell c = permitted;
+
+      @SideEffectFree
+      Local() {}
+
+      @SideEffectsOnly("this")
+      void edit() {
+        c.val++;
+        Object o1 = fresh;
+        Object o2 = s;
+      }
+    }
+    new Local().edit();
+    modify(new Local());
+  }
+
   @SideEffectsOnly("#1")
   void capturesUnpermittedContents(Cell permitted, Cell other) {
     Cell[] array = {other};
