@@ -7,13 +7,11 @@ import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
 import org.checkerframework.checker.index.Subsequence;
-import org.checkerframework.checker.index.upperbound.OffsetEquation;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.javacutil.BugInCF;
-import org.plumelib.util.CollectionsP;
 
 /** The visitor for the Less Than Checker. */
 public class LessThanVisitor extends BaseTypeVisitor<LessThanAnnotatedTypeFactory> {
@@ -113,32 +111,5 @@ public class LessThanVisitor extends BaseTypeVisitor<LessThanAnnotatedTypeFactor
       }
     }
     return super.commonAssignmentCheck(varType, valueTree, errorKey, extraArgs);
-  }
-
-  @Override
-  protected boolean isTypeCastSafe(AnnotatedTypeMirror castType, AnnotatedTypeMirror exprType) {
-
-    AnnotationMirror exprLTAnno = exprType.getAnnotationInHierarchy(atypeFactory.LESS_THAN_UNKNOWN);
-
-    if (exprLTAnno != null) {
-      LessThanAnnotatedTypeFactory factory = getTypeFactory();
-      List<String> initialAnnotations = factory.getLessThanExpressions(exprLTAnno);
-
-      if (initialAnnotations != null) {
-        List<String> updatedAnnotations =
-            CollectionsP.mapList(
-                annotation -> {
-                  OffsetEquation eq = OffsetEquation.createOffsetFromJavaExpression(annotation);
-                  // The string of an equation with an error omits the erroneous term, such as
-                  // an integer literal outside the range of int.
-                  return eq.hasError() ? annotation : eq.toString();
-                },
-                initialAnnotations);
-
-        exprType.replaceAnnotation(atypeFactory.createLessThanQualifier(updatedAnnotations));
-      }
-    }
-
-    return super.isTypeCastSafe(castType, exprType);
   }
 }
