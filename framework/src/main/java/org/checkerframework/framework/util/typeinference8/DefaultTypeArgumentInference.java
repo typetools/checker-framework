@@ -233,7 +233,7 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
     try {
       if (outerTree instanceof MemberReferenceTree outerMemberRef) {
         InvocationTypeInference java8Inference =
-            new InvocationTypeInference(typeFactory, pathToExpression, true);
+            new InvocationTypeInference(typeFactory, pathToExpression);
         return inferOnStack(java8Inference, () -> java8Inference.infer(outerMemberRef));
       }
       assert outerMethodType != null
@@ -242,11 +242,26 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
       // later change to it.
       AnnotatedExecutableType outerMethodTypeCopy = useCache ? outerMethodType.deepCopy() : null;
       InvocationTypeInference java8Inference =
-          new InvocationTypeInference(typeFactory, pathToExpression, true);
+          new InvocationTypeInference(typeFactory, pathToExpression);
       InferenceResult result =
           inferOnStack(java8Inference, () -> java8Inference.infer(outerTree, outerMethodType));
       // The inference problem whose result is used.
       InvocationTypeInference chosenInference = java8Inference;
+      if (result.inferenceFailed()
+          && TreeUtils.isPolyExpression(outerTree)
+          && java8Inference.context.inferenceTypeFactory.localVariableDefaultChangesTargetType()) {
+        // Try again, with the local-variable default applied to the target type.
+        InvocationTypeInference inferenceWithDefault =
+            new InvocationTypeInference(typeFactory, pathToExpression, true, true);
+        InferenceResult resultWithDefault =
+            inferOnStack(
+                inferenceWithDefault, () -> inferenceWithDefault.infer(outerTree, outerMethodType));
+        if (!resultWithDefault.inferenceFailed()) {
+          chosenInference = inferenceWithDefault;
+          result = resultWithDefault;
+        }
+      }
+      // This is false if inference with the local-variable default succeeded.
       if (result.failedAfterTargetTypeConstraints()) {
         // Retry inference without the target type of outerTree, so that the errors reported to
         // the user are easier to fix.  The conditions below ensure that the newly inferred type
@@ -264,7 +279,7 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
         //  * The qualifiers of the type that the retry infers for outerTree are not assignable
         //    to the target type (see ProperType#isAssignable).
         InvocationTypeInference retry =
-            new InvocationTypeInference(typeFactory, pathToExpression, false);
+            new InvocationTypeInference(typeFactory, pathToExpression, false, false);
         InferenceResult retryResult =
             inferWithoutTargetType(typeFactory, retry, outerTree, outerMethodType);
         if (retryResult != null
