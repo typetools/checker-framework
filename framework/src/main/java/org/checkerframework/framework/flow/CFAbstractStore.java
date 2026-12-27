@@ -302,8 +302,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <ul>
    *   <li>Rather than removing the value of a field, this method replaces the value by the least
    *       upper bound of the value and the field's declared type. The presence of the value can
-   *       indicate that the field has been initialized, and an initialized field remains initialized
-   *       no matter what other code runs.
+   *       indicate that the field has been initialized, and an initialized field remains
+   *       initialized no matter what other code runs.
    *   <li>This method discards the refinement of every expression that contains a method call. Even
    *       a call whose receiver and arguments no other code can modify, such as a call to a static
    *       method with no arguments, can read state that the arbitrary code changes.
