@@ -436,4 +436,24 @@ public class WidenedComparisonOperand {
       @IntVal(42) int wrong = i;
     }
   }
+
+  void roundedFloatGreaterThanSmallRange(
+      @IntVal(16777217) int i, @IntRange(from = 0, to = 10) int k) {
+    float f = i;
+    if (f > k) {
+      // `f` is 16777216f, so this branch is reachable.
+      // :: error: (assignment)
+      @DoubleVal(42) float wrong = f;
+    }
+  }
+
+  void partlyRoundedFloatGreaterThanSmallRange(
+      @IntVal({5, 16777219}) int i, @IntRange(from = 6, to = 10) int k) {
+    float f = i;
+    if (f > k) {
+      // `f` can be 16777220f, which is greater than every value of `i`.
+      // :: error: (assignment)
+      @DoubleVal(5) float wrong = f;
+    }
+  }
 }
