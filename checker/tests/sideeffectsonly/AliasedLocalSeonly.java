@@ -1942,6 +1942,8 @@ public class AliasedLocalSeonly {
       bumpArgument(alias2);
       // :: error: (purity.incorrect.sideeffectsonly)
       new ArgumentBumper(alias);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpFirstArgument(alias);
     }
 
     @SideEffectsOnly("AliasedLocalSeonly.this")
@@ -1973,6 +1975,11 @@ public class AliasedLocalSeonly {
   @SideEffectsOnly("#1")
   static void bumpArgument(InnerWithAlias i) {
     i.bumpThroughThis();
+  }
+
+  @SideEffectsOnly("#1[0]")
+  static void bumpFirstArgument(InnerWithAlias... a) {
+    a[0].bumpThroughThis();
   }
 
   static class ArgumentBumper {
