@@ -769,10 +769,9 @@ public final class Resolution {
         // inference variable comes from `@NonNull T a` and so ignores annotations, would reject
         // `@Nullable U` even though `local` can hold null; see InferenceFactory#assignedToVariable.
         // If `lubProperType` does not ignore annotations, as for `U local = pick(u, null)`, then
-        // inference does check `@Nullable U` against the target type and rejects it.  That is a
-        // false positive, which test InferTypeVariableWithNull documents.  Changing only the
-        // annotation of the lower bound would avoid it, but would yield inconsistent bounds; see
-        // the Javadoc of `lubWithQualifiers`.
+        // inference does check `@Nullable U` against the target type and rejects it.  Inference is
+        // then tried again with the local-variable default applied to the target type; see
+        // InferenceFactory#localVariableDefaultChangesTargetType.
         //
         // The lower bound might not have a primary annotation in every hierarchy, because it can
         // itself be a type variable, as for the capture of `? super U`.  So `lubWithQualifiers`

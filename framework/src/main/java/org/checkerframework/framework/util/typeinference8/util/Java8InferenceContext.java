@@ -89,6 +89,13 @@ public class Java8InferenceContext {
   public final AnnotatedTypeFactory typeFactory;
 
   /**
+   * If true, then the target type of the initializer of a local variable whose type is a type
+   * variable is the type of the local variable with the local-variable default applied. See {@link
+   * InferenceFactory#localVariableDefaultChangesTargetType}.
+   */
+  public final boolean useLocalVariableDefault;
+
+  /**
    * Scans a type for a polymorphic primary annotation. One scanner serves every call, because
    * {@link
    * org.checkerframework.framework.type.visitor.AnnotatedTypeScanner#visit(org.checkerframework.framework.type.AnnotatedTypeMirror)}
@@ -186,6 +193,20 @@ public class Java8InferenceContext {
    * @param pathToExpression path to the expression whose type arguments are inferred
    * @param inference inference object
    */
+  public Java8InferenceContext(
+      AnnotatedTypeFactory factory, TreePath pathToExpression, InvocationTypeInference inference) {
+    this(factory, pathToExpression, inference, false);
+  }
+
+  /**
+   * Creates a context.
+   *
+   * @param factory type factory
+   * @param pathToExpression path to the expression whose type arguments are inferred
+   * @param inference inference object
+   * @param useLocalVariableDefault whether to apply the local-variable default to the target type;
+   *     see {@link #useLocalVariableDefault}
+   */
   @SuppressWarnings({
     "this-escape",
     "nullness:argument", // Objects.hash uses only the identity hash code of `this`, and the
@@ -193,8 +214,12 @@ public class Java8InferenceContext {
     "nullness:assignment" // see the justification for "nullness:argument"
   })
   public Java8InferenceContext(
-      AnnotatedTypeFactory factory, TreePath pathToExpression, InvocationTypeInference inference) {
+      AnnotatedTypeFactory factory,
+      TreePath pathToExpression,
+      InvocationTypeInference inference,
+      boolean useLocalVariableDefault) {
     this.typeFactory = factory;
+    this.useLocalVariableDefault = useLocalVariableDefault;
     this.pathToExpression = pathToExpression;
     this.env = factory.getProcessingEnv();
     this.inference = inference;

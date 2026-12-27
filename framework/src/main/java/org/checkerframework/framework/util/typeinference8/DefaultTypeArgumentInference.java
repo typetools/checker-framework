@@ -243,6 +243,26 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
         // later change to it.
         AnnotatedExecutableType outerMethodTypeCopy = useCache ? outerMethodType.deepCopy() : null;
         InferenceResult result = java8Inference.infer(outerTree, outerMethodType);
+        if (result.inferenceFailed()
+            && TreeUtils.isPolyExpression(outerTree)
+            && java8Inference.context.inferenceTypeFactory
+                .localVariableDefaultChangesTargetType()) {
+          // Try again, with the local-variable default applied to the target type.
+          InvocationTypeInference inferenceWithDefault =
+              new InvocationTypeInference(typeFactory, pathToExpression, true);
+          java8InferenceStack.pop();
+          java8InferenceStack.push(inferenceWithDefault);
+          InferenceResult resultWithDefault =
+              inferenceWithDefault.infer(outerTree, outerMethodType);
+          if (resultWithDefault.inferenceFailed()) {
+            java8InferenceStack.pop();
+            java8InferenceStack.push(java8Inference);
+          } else {
+            java8Inference = inferenceWithDefault;
+            result = resultWithDefault;
+          }
+        }
+        java8Inference.recordLambdaParameterTypes();
         if (!result.getResults().containsKey(expressionTree)
             && expressionTree instanceof MemberReferenceTree mrt) {
           // The inference of the outer tree did not create any inference variables for the

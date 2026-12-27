@@ -133,14 +133,28 @@ public class InvocationTypeInference {
    * @param factory the annotated type factory to use
    * @param pathToExpression path to the expression for which inference is performed
    */
+  public InvocationTypeInference(AnnotatedTypeFactory factory, TreePath pathToExpression) {
+    this(factory, pathToExpression, false);
+  }
+
+  /**
+   * Creates an inference problem.
+   *
+   * @param factory the annotated type factory to use
+   * @param pathToExpression path to the expression for which inference is performed
+   * @param useLocalVariableDefault whether to apply the local-variable default to the target type;
+   *     see {@link Java8InferenceContext#useLocalVariableDefault}
+   */
   @SuppressWarnings({
     "nullness:argument", // Java8InferenceContext doesn't use "this" during construction
     "nullness:assignment", // Java8InferenceContext doesn't use "this" during construction
     "this-escape"
   })
-  public InvocationTypeInference(AnnotatedTypeFactory factory, TreePath pathToExpression) {
+  public InvocationTypeInference(
+      AnnotatedTypeFactory factory, TreePath pathToExpression, boolean useLocalVariableDefault) {
     this.checker = factory.getChecker();
-    this.context = new Java8InferenceContext(factory, pathToExpression, this);
+    this.context =
+        new Java8InferenceContext(factory, pathToExpression, this, useLocalVariableDefault);
     this.inferenceExpression = pathToExpression.getLeaf();
   }
 
@@ -249,6 +263,9 @@ public class InvocationTypeInference {
    * href="https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html#jls-18.5.2">JLS
    * 18.5.2</a>.
    *
+   * <p>This method does not record the types of lambda parameters on the type factory. A caller that
+   * uses the result should then call {@link #recordLambdaParameterTypes}.
+   *
    * @param invocation invocation which needs inference
    * @param executableType type of the method invocation
    * @return the result of inference
@@ -286,7 +303,6 @@ public class InvocationTypeInference {
     // `invocation` itself.  javac likewise erases the return type of `invocation` if solving its
     // inference context needs unchecked conversion.
     b4.recordUncheckedConversionFor(invocation);
-    recordLambdaParameterTypes();
     return new InferenceResult(
         b4.getInstantiatedVariables(),
         new LinkedHashSet<>(context.needUncheckedConversion),
@@ -298,9 +314,10 @@ public class InvocationTypeInference {
    * Records, on the type factory, the type of every implicitly typed lambda parameter that this
    * inference problem determined.
    *
-   * <p>Call this only after resolution, so that the recorded types are final.
+   * <p>Call this only after {@link #infer(ExpressionTree, AnnotatedExecutableType)}, so that the
+   * recorded types are final.
    */
-  private void recordLambdaParameterTypes() {
+  /* package-private */ void recordLambdaParameterTypes() {
     for (VariableElement param : context.lambdaParamTargets.keySet()) {
       AnnotatedTypeMirror type = getLambdaParameterType(param);
       if (type == null) {
