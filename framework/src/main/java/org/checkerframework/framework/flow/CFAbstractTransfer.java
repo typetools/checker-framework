@@ -6082,7 +6082,9 @@ public abstract class CFAbstractTransfer<
                 false);
         for (Node part : nodesWithValueOf(selector)) {
           JavaExpression partExpr = JavaExpression.fromNode(part);
-          if (earlierWrites.mayChange(partExpr, false)) {
+          // The store has no value for some expressions, such as a string concatenation.
+          if (!CFAbstractStore.canInsertJavaExpression(partExpr)
+              || earlierWrites.mayChange(partExpr, false)) {
             continue;
           }
           V refinedValue = refined.getThenStore().getValue(partExpr);

@@ -39,6 +39,18 @@ public class LongToDoubleUpperBound {
     @LTLengthOf("a") int copy = (int) d;
   }
 
+  static @PolyUpperBound Long keepBoxed(@PolyUpperBound Long x, int[] ignored) {
+    return x;
+  }
+
+  // Like `polymorphicResultOfReassignedSequence`, but the assignment unboxes the result of the
+  // call.
+  void boxedPolymorphicResultOfReassignedSequence(int[] a, @LTLengthOf("#1") Long n) {
+    double d = keepBoxed(n, a = new int[0]);
+    // :: error: (assignment)
+    @LTLengthOf("a") int copy = (int) d;
+  }
+
   // The right-hand side might change `p`, so after the assignment `p.value` might be a field of a
   // different object, which the assignment did not write.
   static class Holder {

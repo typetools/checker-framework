@@ -1,3 +1,5 @@
+import org.checkerframework.checker.signedness.qual.Signed;
+import org.checkerframework.checker.signedness.qual.Unsigned;
 import org.checkerframework.common.value.qual.ArrayLen;
 import org.checkerframework.common.value.qual.ArrayLenRange;
 import org.checkerframework.common.value.qual.IntRange;
@@ -143,6 +145,42 @@ public class CastInComparison {
     if (((long) Left.f) == (Right.f = 0) + 1) {
       // :: error: [assignment]
       @IntVal(1) int wrong = Left.f;
+    }
+  }
+
+  // The value of `(@Unsigned byte) b` might be written as 200, which is the same `byte` as -56.
+  void unsignedCast(@IntVal(-56) byte b) {
+    if ((@Unsigned byte) b != 5) {
+      @IntVal(-56) byte same = b;
+      // :: error: [assignment]
+      @IntVal(42) byte wrong = b;
+    }
+  }
+
+  @SuppressWarnings("value:cast.unsafe")
+  void unsignedCastOfRange(@IntRange(from = -56, to = -55) byte b) {
+    if ((@Unsigned byte) b != 5) {
+      @IntRange(from = -56, to = -55) byte same = b;
+      // :: error: [assignment]
+      @IntVal(42) byte wrong = b;
+    }
+  }
+
+  // The range is too wide to enumerate, so the annotation of the cast is an @IntRange.
+  @SuppressWarnings("value:cast.unsafe")
+  void signedCastOfWideRange(@Unsigned @IntRange(from = 200, to = 250) byte b) {
+    if ((@Signed byte) b != 5) {
+      @IntRange(from = 200, to = 250) byte same = b;
+      // :: error: [assignment]
+      @IntVal(42) byte wrong = b;
+    }
+  }
+
+  void signedCast(@Unsigned @IntVal(200) byte b) {
+    if ((@Signed byte) b != 5) {
+      @IntVal(200) byte same = b;
+      // :: error: [assignment]
+      @IntVal(42) byte wrong = b;
     }
   }
 

@@ -474,14 +474,14 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   /**
    * {@inheritDoc}
    *
-   * <p>An integral value that is converted to {@code float} keeps its {@code IntVal} or {@code
-   * IntRange} annotation, even if the conversion rounds it (see {@link #roundToFloat(
-   * AnnotationMirror, TypeMirror)}). {@code ValueTransfer.mightWidenInexactly} accounts for that
-   * when such a {@code float} is compared, but not after the {@code float} is widened to a {@code
-   * double} that is stored, as in {@code double d = (float) i;}: the range of {@code d} might not
-   * contain its value, and {@code d} has type {@code double}, so nothing indicates the earlier
-   * rounding. So this method rounds the annotation of a {@code float} that is widened to {@code
-   * double}.
+   * <p>Converting an integer to {@code float} or {@code double} might round it, so this method
+   * rounds the values of an {@code IntVal} annotation, or the bounds of an {@code IntRange}
+   * annotation, as the conversion does. For example, if {@code i} is {@code @IntVal(16777217)},
+   * then after {@code float f = i;}, {@code f} is {@code @IntVal(16777216)}.
+   *
+   * <p>This method also rounds the annotation of a {@code float} that is widened to {@code double},
+   * because the annotation might contain a value that no {@code float} has (see {@link
+   * #roundToFloat(AnnotationMirror, TypeMirror)}).
    */
   @Override
   public AnnotationMirrorSet getWidenedAnnotations(
@@ -489,6 +489,8 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     AnnotationMirror anno = convertSpecialIntRangeToStandardIntRange(annos.first(), typeKind);
     if (typeKind == TypeKind.FLOAT) {
       anno = roundToFloat(anno, types.getPrimitiveType(TypeKind.FLOAT));
+    } else if (TypeKindUtils.isIntegral(typeKind)) {
+      anno = roundIntegers(anno, widenedTypeKind);
     }
     return AnnotationMirrorSet.singleton(anno);
   }
@@ -967,7 +969,10 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
         throw new UnsupportedOperationException(
             "ValueAnnotatedTypeFactory: can't convert int to boolean");
       } else {
-        return createIntRangeAnnotation(NumberUtils.castRange(castType, range));
+        AnnotationMirror castRangeAnno =
+            createIntRangeAnnotation(NumberUtils.castRange(castType, range));
+        TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
+        return castKind == null ? castRangeAnno : roundIntegers(castRangeAnno, castKind);
       }
     } else {
       List<?> values =
@@ -1025,18 +1030,16 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * Returns an annotation for the run-time values of a {@code float} expression whose annotation is
    * {@code exprAnno}, if {@code exprType} is {@code float}; otherwise returns {@code exprAnno}.
    *
-   * <p>An integral value that is converted to {@code float} keeps its {@link IntVal} or {@link
-   * IntRange} annotation, even if the conversion rounds it. For example, if {@code i} is
-   * {@code @IntVal(16777217)}, then after {@code float f = i;} the annotation of {@code f} is
-   * {@code @IntVal(16777217)}, but {@code f} is 16777216f, and so is {@code (double) f}. Likewise,
-   * a {@code float} expression can have a {@link DoubleVal} annotation with a value that no {@code
-   * float} has: the least upper bound for {@code b ? i : 33554432f} is {@code @DoubleVal({16777217,
-   * 33554432})}. This method rounds each value of an {@link IntVal} or {@link DoubleVal}
-   * annotation, and each bound of an {@link IntRange} annotation, to {@code float}. Rounding is
-   * monotonic, so the rounded range contains the rounded value of each value in the range. A {@link
-   * DoubleVal} value that might be a {@code long} that was already rounded to {@code double} can
-   * round to either of two {@code float}s, and the result contains both. An annotation whose values
-   * are all represented exactly is returned unchanged.
+   * <p>A {@code float} expression can have an annotation with a value that no {@code float} has.
+   * For example, a programmer can write {@code @IntVal(16777217) float}, and if {@code i} is
+   * {@code @IntVal(16777217)}, the least upper bound for {@code b ? i : 33554432f} is
+   * {@code @DoubleVal({16777217, 33554432})}, but {@code (float) 16777217} is 16777216f. This
+   * method rounds each value of an {@link IntVal} or {@link DoubleVal} annotation, and each bound
+   * of an {@link IntRange} annotation, to {@code float}. Rounding is monotonic, so the rounded
+   * range contains the rounded value of each value in the range. A {@link DoubleVal} value that
+   * might be a {@code long} that was already rounded to {@code double} can round to either of two
+   * {@code float}s, and the result contains both. An annotation whose values are all represented
+   * exactly is returned unchanged.
    *
    * @param exprAnno an annotation of a value that a cast or a widening conversion converts
    * @param exprType the type of the value that the cast or conversion converts
@@ -1047,25 +1050,7 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     if (TypeKindUtils.primitiveOrBoxedToTypeKind(exprType) != TypeKind.FLOAT) {
       return exprAnno;
     }
-    if (isIntRange(exprAnno)) {
-      Range range = getRange(exprAnno);
-      if (range == null || range.isNothing()) {
-        return exprAnno;
-      }
-      long from = roundToFloat(range.from);
-      long to = roundToFloat(range.to);
-      if (from == range.from && to == range.to) {
-        return exprAnno;
-      }
-      return createIntRangeAnnotation(Range.create(from, to));
-    } else if (AnnotationUtils.areSameByName(exprAnno, INTVAL_NAME)) {
-      List<Long> values = getIntValues(exprAnno);
-      List<Long> rounded = CollectionsP.mapList(ValueAnnotatedTypeFactory::roundToFloat, values);
-      if (rounded.equals(values)) {
-        return exprAnno;
-      }
-      return createIntValAnnotation(rounded);
-    } else if (AnnotationUtils.areSameByName(exprAnno, DOUBLEVAL_NAME)) {
+    if (AnnotationUtils.areSameByName(exprAnno, DOUBLEVAL_NAME)) {
       List<Double> values = getDoubleValues(exprAnno);
       List<Double> rounded = new ArrayList<>(values.size());
       for (Double v : values) {
@@ -1089,19 +1074,61 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       }
       return createDoubleValAnnotation(rounded);
     } else {
-      return exprAnno;
+      return roundIntegers(exprAnno, TypeKind.FLOAT);
     }
   }
 
   /**
-   * Returns the integer to which Java rounds {@code value} when converting it to {@code float}.
+   * Returns an annotation for the results of converting the integers that {@code anno} permits to
+   * the type {@code kind}, if {@code kind} is {@code float} or {@code double} and {@code anno} is
+   * an {@link IntVal} or {@link IntRange} annotation; otherwise returns {@code anno}. Rounds each
+   * value of an {@link IntVal} annotation and each bound of an {@link IntRange} annotation.
+   * Rounding is monotonic, so the rounded range contains the rounded value of each value in the
+   * range.
+   *
+   * @param anno an annotation of a value that is converted to {@code kind}
+   * @param kind the kind of the type that the value is converted to
+   * @return an annotation for the converted values; it is {@code anno} itself if the conversion
+   *     does not change the values or bounds of {@code anno}
+   */
+  private AnnotationMirror roundIntegers(AnnotationMirror anno, TypeKind kind) {
+    if (!TypeKindUtils.isFloatingPoint(kind)) {
+      return anno;
+    }
+    if (isIntRange(anno)) {
+      Range range = getRange(anno);
+      if (range == null || range.isNothing()) {
+        return anno;
+      }
+      long from = roundInteger(range.from, kind);
+      long to = roundInteger(range.to, kind);
+      if (from == range.from && to == range.to) {
+        return anno;
+      }
+      return createIntRangeAnnotation(Range.create(from, to));
+    } else if (AnnotationUtils.areSameByName(anno, INTVAL_NAME)) {
+      List<Long> values = getIntValues(anno);
+      List<Long> rounded = CollectionsP.mapList((Long value) -> roundInteger(value, kind), values);
+      if (rounded.equals(values)) {
+        return anno;
+      }
+      return createIntValAnnotation(rounded);
+    } else {
+      return anno;
+    }
+  }
+
+  /**
+   * Returns the integer to which Java rounds {@code value} when converting it to the floating-point
+   * type {@code kind}.
    *
    * @param value a value
-   * @return the value of {@code (float) value}, as a {@code long}; {@link Long#MAX_VALUE} if that
-   *     value is 2<sup>63</sup>, which is too large for a {@code long}
+   * @param kind {@link TypeKind#FLOAT} or {@link TypeKind#DOUBLE}
+   * @return the value of {@code (float) value} or {@code (double) value}, as a {@code long}; {@link
+   *     Long#MAX_VALUE} if that value is 2<sup>63</sup>, which is too large for a {@code long}
    */
-  private static long roundToFloat(long value) {
-    return (long) (float) value;
+  private static long roundInteger(long value, TypeKind kind) {
+    return kind == TypeKind.FLOAT ? (long) (float) value : (long) (double) value;
   }
 
   /**
