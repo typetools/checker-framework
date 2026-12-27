@@ -15,6 +15,7 @@ import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.SwitchExpressionTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TypeCastTree;
+import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreeScanner;
 import com.sun.tools.javac.code.Symbol;
@@ -321,7 +322,7 @@ public class InferenceFactory {
       return false;
     }
     Tree contextTree = TreePathUtil.getContextForPolyExpression(context.getPathToExpression());
-    if (contextTree == null || contextTree.getKind() != Tree.Kind.VARIABLE) {
+    if (contextTree == null || !(contextTree instanceof VariableTree)) {
       return false;
     }
     AnnotatedTypeMirror withoutDefault = assignedToVariable(factory, contextTree);
