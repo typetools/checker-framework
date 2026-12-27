@@ -253,14 +253,22 @@ public class SameLenTransfer extends CFTransfer {
    * @param right the second argument to the equality operator, or its sequence
    * @param firstOperand the first operand of the equality operator
    * @param secondOperand the second operand of the equality operator
+   * @param leftAnno the SameLen annotation of {@code left}
+   * @param rightAnno the SameLen annotation of {@code right}
    * @param store the store in which to perform refinement
    */
   private void refineEq(
-      Node left, Node right, Node firstOperand, Node secondOperand, CFStore store) {
+      Node left,
+      Node right,
+      Node firstOperand,
+      Node secondOperand,
+      AnnotationMirror leftAnno,
+      AnnotationMirror rightAnno,
+      CFStore store) {
     List<JavaExpression> exprs = new ArrayList<>(2);
     List<AnnotationMirror> annos = new ArrayList<>(2);
-    addCurrentExpressions(left, firstOperand, secondOperand, exprs, annos);
-    addCurrentExpressions(right, secondOperand, firstOperand, exprs, annos);
+    addCurrentExpressions(left, leftAnno, firstOperand, secondOperand, exprs, annos);
+    addCurrentExpressions(right, rightAnno, secondOperand, firstOperand, exprs, annos);
 
     AnnotationMirror combinedSameLen = atypeFactory.createCombinedSameLen(exprs, annos);
 
@@ -274,6 +282,8 @@ public class SameLenTransfer extends CFTransfer {
    * that an operand reassigns. See {@link #refineEq}.
    *
    * @param side an argument to the equality operator, or its sequence
+   * @param sideAnno the SameLen annotation of {@code side}; it is the annotation of each part that
+   *     is not an assignment target, because each part has the value of {@code side}
    * @param ownOperand the operand of the equality operator that contains {@code side}
    * @param otherOperand the other operand of the equality operator
    * @param exprs a list to which to add Java expressions
@@ -281,6 +291,7 @@ public class SameLenTransfer extends CFTransfer {
    */
   private void addCurrentExpressions(
       Node side,
+      AnnotationMirror sideAnno,
       Node ownOperand,
       Node otherOperand,
       List<JavaExpression> exprs,
@@ -295,7 +306,8 @@ public class SameLenTransfer extends CFTransfer {
       if (!stale) {
         exprs.add(expr);
       }
-      annos.add(withoutExpressionsAssignedIn(getAnno(internal), ownOperand, otherOperand));
+      AnnotationMirror anno = internal.isLValue() ? getAnno(internal) : sideAnno;
+      annos.add(withoutExpressionsAssignedIn(anno, ownOperand, otherOperand));
     }
   }
 
@@ -401,19 +413,30 @@ public class SameLenTransfer extends CFTransfer {
    * @return {@code n}'s annotation from the SameLen hierarchy, or {@code @SameLenUnknown}
    */
   AnnotationMirror getAnno(Node n) {
-    AnnotationMirror anno;
     if (n.isLValue()) {
       assert n.getTree() != null : "@AssumeAssertion(nullness): an lvalue has a tree";
-      anno = atypeFactory.getAnnotatedType(n.getTree()).getPrimaryAnnotationInHierarchy(UNKNOWN);
-    } else {
-      CFValue cfValue = analysis.getValue(n);
-      anno =
-          cfValue == null
-              ? null
-              : atypeFactory
-                  .getQualifierHierarchy()
-                  .findAnnotationInHierarchy(cfValue.getAnnotations(), UNKNOWN);
+      AnnotationMirror anno =
+          atypeFactory.getAnnotatedType(n.getTree()).getPrimaryAnnotationInHierarchy(UNKNOWN);
+      return anno == null ? UNKNOWN : anno;
     }
+    return getAnno(analysis.getValue(n));
+  }
+
+  /**
+   * Returns {@code value}'s annotation from the SameLen hierarchy, or {@code @SameLenUnknown} if
+   * {@code value} is null or has none.
+   *
+   * @param value an abstract value, or null
+   * @return {@code value}'s annotation from the SameLen hierarchy, or {@code @SameLenUnknown}
+   */
+  private AnnotationMirror getAnno(@Nullable CFValue value) {
+    if (value == null) {
+      return UNKNOWN;
+    }
+    AnnotationMirror anno =
+        atypeFactory
+            .getQualifierHierarchy()
+            .findAnnotationInHierarchy(value.getAnnotations(), UNKNOWN);
     return anno == null ? UNKNOWN : anno;
   }
 
@@ -438,10 +461,29 @@ public class SameLenTransfer extends CFTransfer {
     if (firstLengthReceiver != null && secondLengthReceiver != null) {
       // Refinement in the else store if this is a.length == b.length (or length() in case of
       // strings).
-      refineEq(firstLengthReceiver, secondLengthReceiver, firstNode, secondNode, equalStore);
+      refineEq(
+          firstLengthReceiver,
+          secondLengthReceiver,
+          firstNode,
+          secondNode,
+          getAnno(firstLengthReceiver),
+          getAnno(secondLengthReceiver),
+          equalStore);
     } else if (IndexUtil.isSequenceType(firstNode.getType())
         || IndexUtil.isSequenceType(secondNode.getType())) {
-      refineEq(firstNode, secondNode, firstNode, secondNode, equalStore);
+      // Use `firstValue` and `secondValue` rather than the values that the analysis computed for
+      // the nodes.  For a case label, `secondNode` is the switch selector expression, which was
+      // evaluated before the guards of the earlier cases.  If such a guard assigned a variable that
+      // the selector expression's annotation names, then the node's value is stale, but
+      // `secondValue`, which comes from the store, is not.
+      refineEq(
+          firstNode,
+          secondNode,
+          firstNode,
+          secondNode,
+          getAnno(firstValue),
+          getAnno(secondValue),
+          equalStore);
     }
 
     return new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);

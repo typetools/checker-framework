@@ -103,6 +103,7 @@ import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
+import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.util.NodeUtils;
@@ -2129,7 +2130,11 @@ public abstract class CFAbstractTransfer<
     }
     // TODO: This does not call `store.updateForMethodCall`, so a constructor's
     // `@SideEffectsOnly` annotation has no effect yet on type refinement at a `new` expression.
-    return super.visitObjectCreation(n, p);
+    // If `p` has two stores, which describe an argument of the constructor, then `store` is their
+    // least upper bound, not a store of `p`.  Pass `store`, so that the result reflects the changes
+    // to it.
+    return super.visitObjectCreation(
+        n, p.containsTwoStores() ? new TransferInput<>(n, analysis, store) : p);
   }
 
   @Override
@@ -2352,7 +2357,11 @@ public abstract class CFAbstractTransfer<
       return result;
     }
     return unrefineSwitchSelectorAliases(
-        invocationTree, part -> store.isSideEffectedByMethodCall(n, part), store);
+        invocationTree,
+        // An unknown expression, such as a switch expression that yields `xs`, might evaluate to an
+        // object that the call changes.
+        part -> part instanceof Unknown || store.isSideEffectedByMethodCall(n, part),
+        store);
   }
 
   /**
@@ -2455,7 +2464,9 @@ public abstract class CFAbstractTransfer<
           // A reference cast does not change the value, so its operand is another alias of it.
           selector = ((TypeCastTree) selector).getExpression();
         } else if (selector instanceof ConditionalExpressionTree conditional) {
-          parts.add(JavaExpression.fromTree(conditional));
+          // Do not add `conditional` itself:  its JavaExpression is Unknown, which would be
+          // regarded
+          // as an alias of every object.  Its branches represent it.
           collectPossibleSelectorAliases(conditional.getTrueExpression(), possibleAliases);
           collectPossibleSelectorAliases(conditional.getFalseExpression(), possibleAliases);
           break;
@@ -2581,10 +2592,10 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Adds to {@code result} each expression that {@code tree} might evaluate to, as an alias: {@code
-   * tree} itself, the targets of assignments, the operands of reference casts, and the branches of
-   * conditional expressions. For example, for {@code b ? (s = xs) : ys}, these are the conditional
-   * expression, {@code s}, {@code xs}, and {@code ys}.
+   * Adds to {@code result} each expression that might denote the value of {@code tree}. This method
+   * decomposes assignments, reference casts, and conditional expressions. For example, for {@code b
+   * ? (s = xs) : ys}, it adds {@code s}, {@code xs}, and {@code ys}. It adds any other expression
+   * itself, which is {@link Unknown} if {@link JavaExpression} cannot represent it.
    *
    * @param tree an expression
    * @param result the list to which to add the expressions; side-effected by this method
@@ -2598,7 +2609,6 @@ public abstract class CFAbstractTransfer<
     } else if (isReferenceCast(expr)) {
       collectPossibleSelectorAliases(((TypeCastTree) expr).getExpression(), result);
     } else if (expr instanceof ConditionalExpressionTree conditional) {
-      result.add(JavaExpression.fromTree(conditional));
       collectPossibleSelectorAliases(conditional.getTrueExpression(), result);
       collectPossibleSelectorAliases(conditional.getFalseExpression(), result);
     } else {
@@ -3626,8 +3636,8 @@ public abstract class CFAbstractTransfer<
     if (selectorValue == null && switchValue == null) {
       // A side effect unrefined the switch temporary variable and every stable expression that it
       // might have changed.  So the values of the operand of a cast and of the branches of a
-      // conditional expression are not stale.  Only the final right-hand side of an assignment can be
-      // such an expression, and it is the last part.
+      // conditional expression are not stale.  Only the final right-hand side of an assignment can
+      // be such an expression, and it is the last part.
       List<Node> selectorParts = splitAssignments(n.getSwitchOperand().getExpression());
       selectorValue = getCurrentSelectorValue(store, selectorParts.get(selectorParts.size() - 1));
     }
@@ -3653,13 +3663,13 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns the current value of the object that {@code expr} evaluated to when the switch evaluated
-   * its selector expression, computed from the values in {@code store} of the expressions that
-   * still denote that object. This method handles expressions that {@link JavaExpression} cannot
-   * represent: the value of a reference cast is that of its operand, and the value of a conditional
-   * expression is the least upper bound of the values of its branches. For example, for {@code
-   * switch (b ? xs : ys)}, the result is {@code @NonEmpty} only if both {@code xs} and {@code ys}
-   * are currently {@code @NonEmpty}.
+   * Returns the current value of the object that {@code expr} evaluated to when the switch
+   * evaluated its selector expression, computed from the values in {@code store} of the expressions
+   * that still denote that object. This method handles expressions that {@link JavaExpression}
+   * cannot represent: the value of a reference cast is that of its operand, and the value of a
+   * conditional expression is the least upper bound of the values of its branches. For example, for
+   * {@code switch (b ? xs : ys)}, the result is {@code @NonEmpty} only if both {@code xs} and
+   * {@code ys} are currently {@code @NonEmpty}.
    *
    * <p>The result is null for an assignment within a cast or a branch, as in {@code switch (b ?
    * (field = xs) : ys)}. A guard that changes the object through {@code field} does not unrefine
