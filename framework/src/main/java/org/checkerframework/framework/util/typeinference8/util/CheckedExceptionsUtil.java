@@ -7,6 +7,7 @@ import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ThrowTree;
+import com.sun.source.tree.Tree;
 import com.sun.source.tree.TryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreeScanner;
@@ -17,6 +18,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import javax.lang.model.element.Element;
+import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
@@ -86,7 +88,10 @@ public final class CheckedExceptionsUtil {
      * {@code e}.
      *
      * <p>If an exception parameter is not a key in this map, then {@code throw e;} can throw any
-     * exception of the declared type of {@code e}.
+     * exception of the declared type of {@code e}. In particular, that is the case for an exception
+     * parameter that the lambda being scanned captures from an enclosing {@code catch} clause. This
+     * is consistent with javac, whose inference analyzes each lambda body separately and therefore
+     * uses the declared type of a captured exception parameter.
      */
     private final Map<Element, List<ThrownCheckedException>> rethrownExceptions = new HashMap<>();
 
@@ -147,30 +152,20 @@ public final class CheckedExceptionsUtil {
       if (results == null) {
         results = new ArrayList<>();
       }
-      // The catch clauses catch exceptions thrown by the resource expressions, so collect those
-      // before removing the caught exceptions.
+      // The catch clauses catch exceptions thrown by the resource expressions and by the implicit
+      // calls to `close()`, so collect those before removing the caught exceptions.
       results.addAll(nullToEmptyList(scan(node.getResources(), aVoid)));
+      for (Tree resource : node.getResources()) {
+        addCloseExceptions(resource, results);
+      }
 
       for (CatchTree catchTree : node.getCatches()) {
         VariableTree parameter = catchTree.getParameter();
         TypeMirror caughtType = TreeUtils.typeOf(parameter);
         VariableElement parameterElement = TreeUtils.elementFromDeclaration(parameter);
         if (parameterElement != null && ElementUtils.isEffectivelyFinal(parameterElement)) {
-          List<ThrownCheckedException> reachingExceptions = new ArrayList<>(results);
-          if (!node.getResources().isEmpty()) {
-            // `results` lacks the exceptions that the implicit call to `close()` on a resource can
-            // throw.  Conservatively assume that the call can throw any Exception.
-            TypeMirror exceptionType =
-                TypesUtils.typeFromClass(
-                    Exception.class, context.modelTypes, context.env.getElementUtils());
-            AnnotatedTypeMirror annotatedExceptionType =
-                AnnotatedTypeMirror.createType(exceptionType, context.typeFactory, false);
-            context.typeFactory.addDefaultAnnotations(annotatedExceptionType);
-            reachingExceptions.add(
-                new ThrownCheckedException(exceptionType, annotatedExceptionType));
-          }
           List<ThrownCheckedException> rethrown = new ArrayList<>();
-          addCaughtExceptions(caughtType, reachingExceptions, rethrown);
+          addCaughtExceptions(caughtType, results, rethrown);
           rethrownExceptions.put(parameterElement, rethrown);
         }
         // Remove any type that would be caught.
@@ -181,6 +176,38 @@ public final class CheckedExceptionsUtil {
       results.addAll(nullToEmptyList(scan(node.getFinallyBlock(), aVoid)));
 
       return results;
+    }
+
+    /**
+     * Adds to {@code result} each checked exception that the implicit call to {@code close()} on a
+     * resource can throw.
+     *
+     * @param resource a resource of a try-with-resources statement: a variable declaration or an
+     *     expression
+     * @param result the list to add to; side-effected by this method
+     */
+    private void addCloseExceptions(Tree resource, List<ThrownCheckedException> result) {
+      ExecutableElement closeMethod =
+          ElementUtils.resolveNoArgumentCall(TreeUtils.typeOf(resource), "close", context.env);
+      if (closeMethod == null) {
+        // Conservatively assume that the call can throw any Exception.
+        TypeMirror exceptionType =
+            TypesUtils.typeFromClass(
+                Exception.class, context.modelTypes, context.env.getElementUtils());
+        AnnotatedTypeMirror annotatedExceptionType =
+            AnnotatedTypeMirror.createType(exceptionType, context.typeFactory, false);
+        context.typeFactory.addDefaultAnnotations(annotatedExceptionType);
+        result.add(new ThrownCheckedException(exceptionType, annotatedExceptionType));
+        return;
+      }
+      // Capture, because the type of a variable declaration might have wildcard type arguments.
+      AnnotatedTypeMirror resourceType =
+          context.typeFactory.applyCaptureConversion(
+              context.typeFactory.getAnnotatedType(resource));
+      AnnotatedExecutableType closeType =
+          AnnotatedTypes.asMemberOf(
+              context.modelTypes, context.typeFactory, resourceType, closeMethod);
+      addCheckedExceptions(closeMethod.getThrownTypes(), closeType, result);
     }
 
     /**
@@ -241,8 +268,13 @@ public final class CheckedExceptionsUtil {
           removeAssignable(altern, thrownExceptions);
         }
       } else {
+        Types types = context.env.getTypeUtils();
+        // If the declared type is a type variable of the invoked method, then the catch clause might
+        // catch the type argument even though it does not catch every instantiation.
         thrownExceptions.removeIf(
-            thrown -> context.env.getTypeUtils().isAssignable(thrown.javaType(), type));
+            thrown ->
+                types.isAssignable(thrown.javaType(), type)
+                    || types.isAssignable(thrown.annotatedType().getUnderlyingType(), type));
       }
     }
 

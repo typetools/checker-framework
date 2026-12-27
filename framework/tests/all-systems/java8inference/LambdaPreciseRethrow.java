@@ -24,7 +24,36 @@ public class LambdaPreciseRethrow {
     return supplier.get();
   }
 
+  /**
+   * Makes a too-narrow inferred exception type observable: a lambda that is passed to {@link
+   * #callBounded} can throw only subtypes of E.
+   */
+  static class Bounded<E extends Exception> {
+    <T, F extends E> T callBounded(ThrowingSupplier<T, F> supplier) throws F {
+      return supplier.get();
+    }
+  }
+
+  /** Returns a Bounded whose type argument is inferred from the exceptions the lambda can throw. */
+  static <T, E extends Exception> Bounded<E> boundedBy(ThrowingSupplier<T, E> supplier) {
+    return new Bounded<E>();
+  }
+
+  static class Resource implements AutoCloseable {
+    @Override
+    public void close() throws IOException {}
+  }
+
+  static class GenericResource<X extends Exception> implements AutoCloseable {
+    @Override
+    public void close() throws X {}
+  }
+
   static String mightThrow() throws IOException {
+    return "";
+  }
+
+  static String mightThrowFileNotFound() throws FileNotFoundException {
     return "";
   }
 
@@ -173,6 +202,87 @@ public class LambdaPreciseRethrow {
         throw e;
       }
     });
+  }
+
+  /**
+   * Like {@link #rethrowReassigned}, but inference crashes if the lambda is inferred to throw only
+   * IOException.
+   */
+  static void rethrowReassignedNotNarrowed(boolean b) throws Exception {
+    boundedBy(() -> {
+          try {
+            return mightThrow();
+          } catch (Exception e) {
+            e = new Exception();
+            throw e;
+          }
+        })
+        .callBounded(() -> {
+          if (b) {
+            throw new Exception();
+          }
+          return "";
+        });
+  }
+
+  /** The inner and outer catch clauses each catch the type argument of `mightThrowArgument`. */
+  static void rethrowTypeArgumentToEnclosingCatch() throws IOException {
+    call(() -> {
+      try {
+        try {
+          mightThrowArgument(new CloneNotSupportedException());
+          return mightThrow();
+        } catch (CloneNotSupportedException inner) {
+          throw inner;
+        }
+      } catch (CloneNotSupportedException outer) {
+        return "";
+      }
+    });
+  }
+
+  /** The `try` block and the implicit call to `close()` can throw only IOException. */
+  static void rethrowWithIOExceptionResource() throws IOException {
+    call(() -> {
+      try (Closeable c = open()) {
+        return mightThrow();
+      } catch (Exception e) {
+        throw e;
+      }
+    });
+  }
+
+  /** The exception that `close()` can throw is a type argument of the type of the resource. */
+  static void rethrowWithGenericResource() throws IOException {
+    call(() -> {
+      try (GenericResource<IOException> r = new GenericResource<IOException>()) {
+        return "";
+      } catch (Exception e) {
+        throw e;
+      }
+    });
+  }
+
+  /** Inference crashes if the IOException that `close()` can throw is omitted. */
+  static void rethrowCloseException() throws IOException {
+    boundedBy(() -> {
+          try (Resource r = new Resource()) {
+            return mightThrowFileNotFound();
+          } catch (Exception e) {
+            throw e;
+          }
+        })
+        .callBounded(() -> mightThrow());
+  }
+
+  /** Like {@link #rethrowCloseException}, but no catch clause catches the exception. */
+  static void uncaughtCloseException() throws IOException {
+    boundedBy(() -> {
+          try (Resource r = new Resource()) {
+            return mightThrowFileNotFound();
+          }
+        })
+        .callBounded(() -> mightThrow());
   }
 
   static void rethrowWithResource() throws Exception {
