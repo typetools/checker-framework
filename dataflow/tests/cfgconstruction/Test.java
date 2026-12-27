@@ -560,6 +560,64 @@ public class Test {
     }
   }
 
+  static class StringTaggedNonFinalException extends IOException implements Tag<String> {}
+
+  interface CloseThrowsStringTaggedNonFinal extends AutoCloseable {
+    @Override
+    void close() throws StringTaggedNonFinalException;
+  }
+
+  // Like selfSuppressionWildcardPrimary, but the exception that close() throws is not final.
+  // Still, no subclass of StringTaggedNonFinalException is a Tag<? extends Number>.  So the
+  // addSuppressed() call for that primary exception cannot throw IllegalArgumentException.
+  public <E extends IOException & Tag<? extends Number>>
+      void selfSuppressionWildcardPrimaryNonFinal(CloseThrowsStringTaggedNonFinal resource)
+          throws IOException {
+    try (CloseThrowsStringTaggedNonFinal r = resource) {
+      this.<E>throwNumberTagged();
+    }
+  }
+
+  // An IntegerTaggedNonFinalException is a Tag<? extends Number>.  So the addSuppressed() call for
+  // that primary exception might throw IllegalArgumentException.
+  public <E extends IOException & Tag<? extends Number>>
+      void selfSuppressionWildcardPrimaryNonFinalMatching(CloseThrowsIntegerTaggedNonFinal resource)
+          throws IOException {
+    try (CloseThrowsIntegerTaggedNonFinal r = resource) {
+      this.<E>throwNumberTagged();
+    }
+  }
+
+  @SuppressWarnings("rawtypes")
+  static class RawTaggedNonFinalException extends IOException implements Tag {}
+
+  interface CloseThrowsRawTaggedNonFinal extends AutoCloseable {
+    @Override
+    void close() throws RawTaggedNonFinalException;
+  }
+
+  // A RawTaggedNonFinalException is assignable to Tag<? extends Number> by an unchecked conversion.
+  // So the addSuppressed() call for that primary exception might throw IllegalArgumentException.
+  public <E extends IOException & Tag<? extends Number>>
+      void selfSuppressionRawWildcardPrimaryNonFinal(CloseThrowsRawTaggedNonFinal resource)
+          throws IOException {
+    try (CloseThrowsRawTaggedNonFinal r = resource) {
+      this.<E>throwNumberTagged();
+    }
+  }
+
+  public <E extends IOException & Tag<? super Integer>> void throwSuperIntegerTagged() throws E {}
+
+  // No subclass of StringTaggedNonFinalException is a Tag<? super Integer>.  So the addSuppressed()
+  // call for that primary exception cannot throw IllegalArgumentException.
+  public <E extends IOException & Tag<? super Integer>>
+      void selfSuppressionSuperWildcardPrimaryNonFinal(CloseThrowsStringTaggedNonFinal resource)
+          throws IOException {
+    try (CloseThrowsStringTaggedNonFinal r = resource) {
+      this.<E>throwSuperIntegerTagged();
+    }
+  }
+
   // A sealed class whose only permitted subclass is a final class that does not implement Tagged,
   // so no instance of it is a Tagged.
   abstract static sealed class SealedCloseException extends IOException
@@ -627,6 +685,84 @@ public class Test {
       CloseThrowsNonFinal resource) throws IOException {
     try (CloseThrowsNonFinal r = resource) {
       this.<E>throwSealedRoot();
+    }
+  }
+
+  interface Left {}
+
+  interface Right {}
+
+  // Each permitted subclass implements only one of Left and Right.
+  abstract static sealed class SplitException extends IOException
+      permits LeftException, RightException {}
+
+  static final class LeftException extends SplitException implements Left {}
+
+  static final class RightException extends SplitException implements Right {}
+
+  interface CloseThrowsSplit extends AutoCloseable {
+    @Override
+    void close() throws SplitException;
+  }
+
+  // One permitted subclass implements both Left and Right.
+  abstract static sealed class JointException extends IOException
+      permits LeftOnlyException, LeftRightException {}
+
+  static final class LeftOnlyException extends JointException implements Left {}
+
+  static final class LeftRightException extends JointException implements Left, Right {}
+
+  interface CloseThrowsJoint extends AutoCloseable {
+    @Override
+    void close() throws JointException;
+  }
+
+  public <E extends IOException & Left & Right> void throwLeftRight() throws E {}
+
+  // close() cannot throw the primary exception of type E that the try block throws, because no
+  // single permitted subclass of SplitException implements both Left and Right.  So the
+  // addSuppressed() call for that primary exception cannot throw IllegalArgumentException.
+  public <E extends IOException & Left & Right> void selfSuppressionSealedSplit(
+      CloseThrowsSplit resource) throws IOException {
+    try (CloseThrowsSplit r = resource) {
+      this.<E>throwLeftRight();
+    }
+  }
+
+  // A LeftRightException is both a Left and a Right.  So the addSuppressed() call for that primary
+  // exception might throw IllegalArgumentException.
+  public <E extends IOException & Left & Right> void selfSuppressionSealedJoint(
+      CloseThrowsJoint resource) throws IOException {
+    try (CloseThrowsJoint r = resource) {
+      this.<E>throwLeftRight();
+    }
+  }
+
+  static class RightNonFinalException extends IOException implements Right {}
+
+  sealed interface SplitRoot permits SplitLeft, SplitRight {}
+
+  // Implements Left, but is not a RightNonFinalException.
+  static final class SplitLeft extends IOException implements SplitRoot, Left {}
+
+  // Is a RightNonFinalException, but does not implement Left.
+  static final class SplitRight extends RightNonFinalException implements SplitRoot {}
+
+  interface CloseThrowsRightNonFinal extends AutoCloseable {
+    @Override
+    void close() throws RightNonFinalException;
+  }
+
+  public <E extends IOException & SplitRoot & Left> void throwSplitLeft() throws E {}
+
+  // close() cannot throw the primary exception of type E that the try block throws, because no
+  // single permitted subclass of SplitRoot is both a Left and a RightNonFinalException.  So the
+  // addSuppressed() call for that primary exception cannot throw IllegalArgumentException.
+  public <E extends IOException & SplitRoot & Left> void selfSuppressionSealedSplitBound(
+      CloseThrowsRightNonFinal resource) throws IOException {
+    try (CloseThrowsRightNonFinal r = resource) {
+      this.<E>throwSplitLeft();
     }
   }
 
