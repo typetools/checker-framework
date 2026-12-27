@@ -339,6 +339,16 @@ public abstract class AbstractType {
    * available, a subtyping constraint for which {@link #hasDifferingIntersectionViews} is true is
    * reduced after the other constraints in its constraint set.
    *
+   * <p>TODO: If more than one constraint is deferred, then the choice for the one that is reduced
+   * first does not take into account the bounds that the others add. So the result can depend on the
+   * order of the constraints, and inference can fail even though some combination of choices would
+   * succeed. For example, suppose that the views of {@code H} are {@code IHolder2<@NonNull
+   * U, @NonNull U>} and {@code IHolder2<@Nullable U, @Nullable U>}, and those of {@code K} are
+   * {@code IHolder2<@Nullable U, @Nullable U>} and {@code IHolder2<@NonNull U, @Nullable U>}. If
+   * {@code H <: IHolder2<B, C>} is reduced before {@code K <: IHolder2<B, C>}, then the first view
+   * of {@code H} is chosen, and neither view of {@code K} is consistent with it. Fixing this
+   * requires considering the views of all the deferred constraints together.
+   *
    * @param superType a parameterized declared type, which need not be a proper type
    * @return the supertype of this type that is the class of {@code superType}, viewed through a
    *     bound whose view is consistent with the current bounds of the inference variables in {@code
