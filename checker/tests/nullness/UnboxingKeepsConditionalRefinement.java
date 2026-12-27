@@ -342,6 +342,19 @@ public class UnboxingKeepsConditionalRefinement {
     p.flag.toString();
   }
 
+  Holder getHolder() {
+    return new Holder();
+  }
+
+  // Each call to `getHolder()` might return a different object, so unboxing does not refine
+  // `getHolder().flag`.
+  void castOfFieldOfMethodCall() {
+    // :: error: [dereference.of.nullable]
+    ((Boolean) getHolder().flag).booleanValue();
+    // :: error: [dereference.of.nullable]
+    getHolder().flag.toString();
+  }
+
   static class ArrayHolder {
     static final int ZERO = 0;
     @Nullable Boolean[] values = new @Nullable Boolean[1];
