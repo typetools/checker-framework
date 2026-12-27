@@ -41,5 +41,13 @@ public class KeyForInterfaceSuper {
       // :: error: (return)
       return J.super.map().get(keyOf(I.super.map()));
     }
+
+    void containsKey(String k) {
+      if (I.super.map().containsKey(k)) {
+        I.super.map().get(k).toString();
+        // :: error: (dereference.of.nullable)
+        J.super.map().get(k).toString();
+      }
+    }
   }
 }
