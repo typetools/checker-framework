@@ -12,6 +12,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.util.StringToJavaExpression;
@@ -136,8 +137,8 @@ public final class CreatesMustCallForToJavaExpression {
   }
 
   /**
-   * Parses a single CreatesMustCallFor annotation. If the target expression cannot be parsed,
-   * issues a checker error.
+   * Parses a single CreatesMustCallFor annotation. If the target expression cannot be parsed or is
+   * {@code super}, issues a createsmustcallfor.target.unparsable error.
    *
    * @param createsMustCallFor a @CreatesMustCallFor annotation
    * @param tree the tree on which to report an error if the annotation cannot be parsed
@@ -148,7 +149,8 @@ public final class CreatesMustCallForToJavaExpression {
    *     again. The arguments are different so that the given type factory's adherence to both
    *     protocols is checked by the type system.
    * @param converter function to be used to create JavaExpression
-   * @return the Java expression representing the target, or null if the target is unparsable
+   * @return the Java expression representing the target, or null if the target is unparsable or is
+   *     {@code super}
    */
   private static @Nullable JavaExpression getCreatesMustCallForExpression(
       AnnotationMirror createsMustCallFor,
@@ -168,7 +170,9 @@ public final class CreatesMustCallForToJavaExpression {
     JavaExpression targetExpr;
     try {
       targetExpr = converter.toJavaExpression(targetStrWithoutAdaptation);
-      if (targetExpr instanceof Unknown) {
+      // A target of `super` is parsable, but it is not permitted; the programmer should write
+      // `this`, which denotes the same object.
+      if (targetExpr instanceof Unknown || targetExpr instanceof SuperReference) {
         issueUnparsableError(tree, methodName, atypeFactory, targetStrWithoutAdaptation);
         return null;
       }
