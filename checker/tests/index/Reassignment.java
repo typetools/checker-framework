@@ -2002,6 +2002,19 @@ public class Reassignment {
   }
 
   @org.checkerframework.dataflow.qual.Pure
+  @org.checkerframework.dataflow.qual.TerminatesExecution
+  static @IndexFor("#1") int abort(int[] a) {
+    throw new Error();
+  }
+
+  // The new array is never created, because `abort` does not return.
+  void declaredTypeNamesItselfUnreachable(int @MinLen(1) [] b, boolean flag) {
+    @SuppressWarnings("index") // the test does not verify the initial value
+    @IndexFor("a") int[] a = b;
+    a = flag ? a : new @IndexFor("a") int[] {abort(a)};
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
   int[] find(Object key) {
     return f;
   }
