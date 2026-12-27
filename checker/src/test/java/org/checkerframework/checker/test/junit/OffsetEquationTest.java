@@ -69,15 +69,47 @@ public class OffsetEquationTest {
     assertParsed("x + 1", "x - -1");
   }
 
-  /**
-   * Tests that the string representation of an equation separates a subtraction operator from a
-   * term that starts with a unary minus. The string {@code "--y"} would be a prefix decrement.
-   */
+  /** Tests that a sign at the start of a term is combined with the operator before the term. */
   @Test
-  public void subtractedNegation() {
-    assertParsed("- -y", "x - -y - x");
-    assertParsed("- -y", "- -y");
-    assertParsed("x - -y", "x - -y");
-    assertParsed("- -y - 1", "- -y - 1");
+  public void signedTerms() {
+    assertParsed("x - y", "x + -y");
+    assertParsed("x + y", "x + +y");
+    assertParsed("x + y", "x - -y");
+    assertParsed("x - y", "x - +y");
+    assertParsed("y", "x - -y - x");
+    assertParsed("y", "- -y");
+    assertParsed("y - 1", "- -y - 1");
+    assertParsed("x - y * z", "x + -y * z");
+    assertParsed("x - 1", "x + - 1");
+    assertParsed("-2147483648", "-2147483648");
+    assertParsed("-2147483648", "+ -2147483648");
+  }
+
+  /** Tests that the range check of an integer literal accounts for the operator before it. */
+  @Test
+  public void literalRange() {
+    assertParsed("1", "- -1");
+    assertParsed("2147483647", "- -2147483647");
+    assertParsed("-2147483648", "- 2147483648");
+    String[] outOfRange = {
+      "2147483648", "- -2147483648", "x - -2147483648", "-2147483649", "99999999999999999999"
+    };
+    for (String expression : outOfRange) {
+      OffsetEquation eq = OffsetEquation.createOffsetFromJavaExpression(expression);
+      Assert.assertTrue(expression, eq.hasError());
+    }
+  }
+
+  /** Tests that parsing the string representation of an equation yields an equal equation. */
+  @Test
+  public void roundTrip() {
+    String[] expressions = {
+      "x + -y", "x + +y", "x - -y", "x - +y", "- -y", "x - -1", "-y + x", "x + -y * z - 1"
+    };
+    for (String expression : expressions) {
+      OffsetEquation eq = OffsetEquation.createOffsetFromJavaExpression(expression);
+      OffsetEquation reparsed = OffsetEquation.createOffsetFromJavaExpression(eq.toString());
+      Assert.assertEquals(expression, eq, reparsed);
+    }
   }
 }

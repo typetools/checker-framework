@@ -1729,8 +1729,8 @@ public class ValueTransfer extends CFTransfer {
    * rounded from one whose bounds were not. The check uses the precision of the type of the
    * expression: a conversion of a {@code float} to {@code double}, as in {@code double d = (float)
    * i;}, rounds the annotation of the {@code float}, so the annotation of a {@code double} is not
-   * stale with respect to the precision of {@code float}. The check does not apply
-   * to a floating-point literal, whose annotation describes its run-time value: {@code (double)
+   * stale with respect to the precision of {@code float}. The check does not apply to a
+   * floating-point literal, whose annotation describes its run-time value: {@code (double)
    * 20_000_000f} does not round. Nor does it apply to a {@link
    * org.checkerframework.common.value.qual.DoubleVal} annotation of a {@code double}, nor to one of
    * a {@code float} whose integral values a {@code float} can represent exactly, because such an
@@ -2245,14 +2245,13 @@ public class ValueTransfer extends CFTransfer {
    * <p>The store might give a floating-point expression an {@code @IntVal} or {@code @IntRange}
    * annotation that contains an integer that its type cannot represent. For example, if a formal
    * parameter {@code f} is declared as {@code @IntVal(16777217) float}, the store gives {@code f}
-   * that annotation, but the {@code float} nearest to 16777217 is 16777216f. The
-   * greatest lower bound of that annotation and a {@code @DoubleVal} annotation for the values of
-   * {@code f} that a comparison permits, such as {@code @DoubleVal(16777216)}, would be bottom,
-   * even though the comparison is true. So, if {@code type} is floating-point, this method returns
-   * a {@code @DoubleVal} annotation for the values of {@code anno} converted to {@code type}, as
-   * the comparison converts them. It returns {@code anno} itself if the conversion does not round
-   * any of its values, and {@code @UnknownVal} for a range of integers that is too wide to
-   * enumerate.
+   * that annotation, but the {@code float} nearest to 16777217 is 16777216f. The greatest lower
+   * bound of that annotation and a {@code @DoubleVal} annotation for the values of {@code f} that a
+   * comparison permits, such as {@code @DoubleVal(16777216)}, would be bottom, even though the
+   * comparison is true. So, if {@code type} is floating-point, this method returns a
+   * {@code @DoubleVal} annotation for the values of {@code anno} converted to {@code type}, as the
+   * comparison converts them. It returns {@code anno} itself if the conversion does not round any
+   * of its values, and {@code @UnknownVal} for a range of integers that is too wide to enumerate.
    *
    * <p>Likewise, the store might give a {@code float} expression a {@code @DoubleVal} annotation
    * with a value that no {@code float} has, as for {@code b ? i : 33554432f} where {@code i} is

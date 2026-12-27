@@ -396,6 +396,22 @@ public class FloatingPointUpperBoundRounding {
     @LTLengthOf("a") int useE = (int) e;
   }
 
+  // Casting `s` to `float` is exact, so a bound that is written in the cast holds for `f` and `d`.
+  void annotatedCastShortToFloat(int[] a, @LTLengthOf("#1") short s) {
+    float f = (@LTLengthOf("a") float) s;
+    @LTLengthOf("a") int useF = (int) f;
+    double d = (@LTLengthOf("a") float) s;
+    @LTLengthOf("a") int useD = (int) d;
+  }
+
+  // Casting `n` to `float` might round it up, so a bound that is written in the cast might not hold
+  // for `f`.
+  void annotatedCastIntToFloat(int[] a, @LTLengthOf("#1") int n) {
+    float f = (@LTLengthOf("a") float) n;
+    // :: error: (assignment)
+    @LTLengthOf("a") int useF = (int) f;
+  }
+
   // Casting `s` to `float` and `n` to `double` does not round them, so a comparison with either
   // cast implies the bound for the other operand.  But the Upper Bound Checker does not propagate a
   // bound through an explicit cast to a floating-point type.  Casting `n` to `float` might round it

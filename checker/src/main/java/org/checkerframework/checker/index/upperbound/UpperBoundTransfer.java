@@ -18,6 +18,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
+import java.util.regex.Pattern;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.VariableElement;
@@ -46,6 +47,7 @@ import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
 import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.BinaryOperationNode;
 import org.checkerframework.dataflow.cfg.node.CaseNode;
+import org.checkerframework.dataflow.cfg.node.ClassNameNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.FloatLiteralNode;
 import org.checkerframework.dataflow.cfg.node.IntegerLiteralNode;
@@ -56,16 +58,20 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NumericalAdditionNode;
 import org.checkerframework.dataflow.cfg.node.NumericalMultiplicationNode;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
+import org.checkerframework.dataflow.cfg.node.SuperNode;
 import org.checkerframework.dataflow.cfg.node.SwitchExpressionNode;
 import org.checkerframework.dataflow.cfg.node.TernaryExpressionNode;
+import org.checkerframework.dataflow.cfg.node.ThisNode;
 import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.cfg.node.UnaryOperationNode;
+import org.checkerframework.dataflow.cfg.node.ValueLiteralNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
+import org.checkerframework.dataflow.expression.ValueLiteral;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAnalysis;
@@ -566,11 +572,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Returns true if {@code rhs}, the right-hand side of an assignment, is a conversion to {@code
    * float} of a {@code byte}, {@code short}, or {@code char}, possibly through assignments, as in
-   * {@code f = s} for a {@code short} {@code s}. Every value of those types is exactly
-   * representable as a {@code float}, so the conversion does not round the value, and the value's
-   * bound holds for the target. By contrast, a conversion of an {@code int} or {@code long} might
-   * round it. Returns false for an explicit cast, as in {@code f = (float) s}: its type does not
-   * have the bound of its operand.
+   * {@code f = s} or {@code f = (float) s} for a {@code short} {@code s}. Every value of those
+   * types is exactly representable as a {@code float}, so the conversion does not round the value,
+   * and the value's bound holds for the target. By contrast, a conversion of an {@code int} or
+   * {@code long} might round it. The type of an explicit cast does not have the bound of its
+   * operand, but it has a bound that is written in the cast, as in {@code f = (@LTLengthOf("a")
+   * float) s}.
    *
    * @param rhs the right-hand side of an assignment
    * @return true if {@code rhs} converts a {@code byte}, {@code short}, or {@code char} to {@code
@@ -581,10 +588,17 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     while (node instanceof AssignmentNode assignment) {
       node = assignment.getExpression();
     }
-    if (!(node instanceof WideningConversionNode widening)) {
+    Node operand;
+    if (node instanceof WideningConversionNode widening) {
+      operand = widening.getOperand();
+    } else if (node instanceof TypeCastNode cast && cast.getType().getKind() == TypeKind.FLOAT) {
+      // The control flow graph represents an explicit cast, as in `(float) s`, as a
+      // `TypeCastNode` rather than as a `WideningConversionNode`.
+      operand = cast.getOperand();
+    } else {
       return false;
     }
-    TypeKind operandKind = widening.getOperand().getType().getKind();
+    TypeKind operandKind = operand.getType().getKind();
     return operandKind == TypeKind.BYTE
         || operandKind == TypeKind.SHORT
         || operandKind == TypeKind.CHAR;
@@ -749,23 +763,40 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     return expression -> dependentTypesHelper.mightName(expression, variable, path);
   }
 
+  /** Matches an array index that is a decimal integer literal, with its brackets, as in "[1]". */
+  private static final Pattern LITERAL_INDEX = Pattern.compile("\\[(?:0|[1-9][0-9]*)\\]");
+
   /**
    * Returns a predicate that is true of each Java expression that might name the array element that
    * {@code targetExpr} denotes, or a predicate that is always false if {@code targetExpr} is not an
    * array access. An array element has no {@link VariableElement}, so {@link
    * #mightNameAssignedVariable} does not handle it. An expression names the element {@code rows[0]}
    * if it contains an array access whose array might alias {@code rows}, such as {@code rows[0]},
-   * {@code rows[i]}, or {@code alias[0]}, or a method call that might return the element. This
-   * method is conservative: it returns a predicate that is true of each expression that contains an
-   * array access or a method call (or a parenthesis, as in a cast).
+   * {@code rows[i]}, or {@code alias[0]}, or a method call that might return the element. An array
+   * access whose index is a different integer literal, such as {@code rows[1]}, denotes a different
+   * element, even if its array is an alias of {@code rows}.
+   *
+   * <p>This method is conservative: it returns a predicate that is true of each expression that
+   * contains a method call (or a parenthesis, as in a cast) or an array access, except an array
+   * access whose index is an integer literal that differs from the integer literal that is the
+   * index of {@code targetExpr}.
    *
    * @param targetExpr the Java expression for the left-hand side of an assignment
    * @return a predicate that is true of each Java expression that might name the array element that
    *     {@code targetExpr} denotes
    */
   private static Predicate<String> mightNameAssignedElement(JavaExpression targetExpr) {
-    if (!(targetExpr instanceof ArrayAccess)) {
+    if (!(targetExpr instanceof ArrayAccess target)) {
       return expression -> false;
+    }
+    if (target.getIndex() instanceof ValueLiteral literal
+        && literal.getValue() instanceof Integer targetIndex) {
+      String targetIndexString = "[" + targetIndex + "]";
+      // After the first two tests, every literal index in `expression` differs from the target's.
+      return expression ->
+          expression.indexOf('(') >= 0
+              || expression.contains(targetIndexString)
+              || LITERAL_INDEX.matcher(expression).replaceAll("").indexOf('[') >= 0;
     }
     return expression -> expression.indexOf('[') >= 0 || expression.indexOf('(') >= 0;
   }
@@ -1641,12 +1672,17 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * as {@code @LTEqLengthOf("#1")}. Viewpoint adaptation replaces {@code #1} by the argument
    * expression, such as {@code a}, but a later argument might reassign {@code a}, as in {@code
    * len(a, (a = new int[0]).length)}, so the adapted qualifier might not hold for the value of
-   * {@code a} when the call completes. The exception is a call with no arguments whose receiver is
-   * a local variable or formal parameter, as in {@code other.size()} where {@code size()} returns
-   * {@code @LTEqLengthOf("this.values")}. Nothing is evaluated between the receiver and the call,
-   * and the call cannot reassign the variable, so the adapted qualifier holds when the call
-   * completes, even if the call reassigns {@code other.values}. The declared qualifier of any other
-   * method's return type also holds when the call completes.
+   * {@code a} when the call completes. Likewise, the call itself might reassign a field that is an
+   * argument, as in {@code len(this.arr)}. The exception is a call whose receiver and arguments are
+   * all local variables, formal parameters, {@code this}, {@code super}, class names, or literals
+   * (see {@link #isUnchangedByCall}), as in {@code other.resize(n)} where {@code resize} returns
+   * {@code @LTEqLengthOf("this.values")}. Evaluating them writes nothing, and the call cannot
+   * change what they denote, so the adapted qualifier holds when the call completes, even if the
+   * call reassigns {@code other.values}. The declared qualifier of any other method's return type
+   * also holds when the call completes.
+   *
+   * <p>Also looks through a boxing or unboxing conversion, whose value and qualifier are those of
+   * the converted value.
    *
    * @param node a node
    * @return a node that is evaluated, when {@code node} is evaluated, no later than any node whose
@@ -1654,12 +1690,16 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    */
   private Node firstEvaluatedOperand(Node node) {
     while (true) {
-      if (node instanceof MethodInvocationNode invocation
+      if (node instanceof MethodInvocationNode unboxing && unboxing.isUnboxing()) {
+        node = unboxing.getTarget().getReceiver();
+      } else if (node instanceof MethodInvocationNode boxing && boxing.isBoxing()) {
+        node = boxing.getArgument(0);
+      } else if (node instanceof MethodInvocationNode invocation
           && returnQualifierMightDependOnOperands(invocation)) {
         Node receiver = invocation.getTarget().getReceiver();
-        if (receiver instanceof LocalVariableNode
-            && invocation.getArguments().isEmpty()
-            && !hasPolymorphicReturnQualifier(invocation)) {
+        if (!hasPolymorphicReturnQualifier(invocation)
+            && isUnchangedByCall(receiver)
+            && invocation.getArguments().stream().allMatch(UpperBoundTransfer::isUnchangedByCall)) {
           return node;
         } else if (sourcePath(receiver) != null) {
           node = receiver;
@@ -1694,6 +1734,25 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         return node;
       }
     }
+  }
+
+  /**
+   * Returns true if evaluating {@code operand}, the receiver or an argument of a call, writes
+   * nothing, and the call cannot change what {@code operand} denotes: that is, if it is a local
+   * variable, a formal parameter, {@code this}, {@code super}, a class name, or a literal. Returns
+   * false for the temporary variable that the control flow graph uses for the value of a postfix
+   * increment or decrement such as {@code i++}, whose evaluation writes {@code i}.
+   *
+   * @param operand the receiver or an argument of a call
+   * @return true if neither evaluating {@code operand} nor the call can change what {@code operand}
+   *     denotes
+   */
+  private static boolean isUnchangedByCall(Node operand) {
+    return (operand instanceof LocalVariableNode && operand.getInSource())
+        || operand instanceof ThisNode
+        || operand instanceof SuperNode
+        || operand instanceof ClassNameNode
+        || operand instanceof ValueLiteralNode;
   }
 
   /**
