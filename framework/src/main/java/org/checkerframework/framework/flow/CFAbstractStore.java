@@ -296,14 +296,24 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * is set. If that field is set, then {@link #updateForMethodCall} discards the refinement of
    * {@code expr} only if this method returns true.
    *
-   * <p>This method returns true in one situation in which {@link #updateForMethodCall} keeps the
-   * refinement: {@code expr} contains a method call, and the method that {@code
-   * methodInvocationNode} calls is annotated as {@code @SideEffectsOnly} with an expression that
-   * contains a static field. For example, if {@code getList()} returns the static field {@code
-   * list}, then a call to a {@code @SideEffectsOnly("list")} method can change the value that
-   * {@code getList()} returned. No annotation declares which static fields a method reads, so this
-   * method conservatively assumes that the method call within {@code expr} might read the field.
-   * (See {@link #callMayChangeValue}, which does not.)
+   * <p>This method returns true in two situations in which {@link #updateForMethodCall} keeps the
+   * refinement. In both, {@code expr} contains a method call, and the method that {@code
+   * methodInvocationNode} calls is annotated as {@code @SideEffectsOnly}.
+   *
+   * <ul>
+   *   <li>An expression of the annotation contains a static field. For example, if {@code
+   *       getList()} returns the static field {@code list}, then a call to a
+   *       {@code @SideEffectsOnly("list")} method can change the value that {@code getList()}
+   *       returned. No annotation declares which static fields a method reads, so this method
+   *       conservatively assumes that the method call within {@code expr} might read the field.
+   *       (See {@link #callMayChangeValue}, which does not.)
+   *   <li>An expression of the annotation, viewpoint-adapted to the call, contains a method call,
+   *       and it is {@code expr} or a subexpression of it. For example, a call {@code
+   *       clear(getList())} to a {@code @SideEffectsOnly("#1")} method can change the value that
+   *       {@code getList()} returned. If {@code getList()} is static, {@link #updateForMethodCall}
+   *       keeps its refinement, because the call is not {@link
+   *       JavaExpression#isModifiableByOtherCode}.
+   * </ul>
    *
    * @param methodInvocationNode a method call
    * @param expr an expression
@@ -324,10 +334,19 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     if (isSideEffected(expr, unrefinableReceiverJe, seOnlyExpressions)) {
       return true;
     }
-    return seOnlyExpressions != null
-        && !expr.equals(unrefinableReceiverJe)
-        && expr.containsOfClass(MethodCall.class)
-        && seOnlyExpressions.stream().anyMatch(seOnly -> containsStaticField(seOnly));
+    if (seOnlyExpressions == null
+        || expr.equals(unrefinableReceiverJe)
+        || !expr.containsOfClass(MethodCall.class)) {
+      return false;
+    }
+    // As in `isSideEffected`, the side-effected expressions use `this` rather than `super`.
+    JavaExpression exprWithThis = JavaExpression.superToThis(expr);
+    return seOnlyExpressions.stream()
+        .anyMatch(
+            seOnly ->
+                containsStaticField(seOnly)
+                    || (seOnly.containsOfClass(MethodCall.class)
+                        && exprWithThis.containsSyntacticEqualJavaExpression(seOnly)));
   }
 
   /**
