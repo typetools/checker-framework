@@ -74,6 +74,15 @@ public class ConditionalStoresOfOperands {
     }
   }
 
+  // The facts about `isNull(o)` are not facts about the operands of `^`.  If they were treated as
+  // such, `^ true` would swap them, and `o` would wrongly be non-null in the then-branch.
+  void andXorOfLiterals(@Nullable Object o) {
+    if (isNull(o) & (false ^ true)) {
+      // :: error: [dereference.of.nullable]
+      o.hashCode();
+    }
+  }
+
   void equalToString(@Nullable Object o) {
     if ("x" == (isNN(o) + "")) {
       // :: error: [dereference.of.nullable]
