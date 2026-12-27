@@ -3804,6 +3804,103 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A member type that a classpath class declares, but that cannot be loaded, does not prevent a
+   * later import on demand from supplying the name if the class file of the classpath class shows
+   * that the member type is inaccessible to the import. The classpath class {@code Owner} declares
+   * the private member type {@code N} and the package-private member type {@code O}, whose class
+   * files are missing. The stub file imports {@code Owner.*} and then {@code r.*}, where {@code r}
+   * declares {@code N} and {@code O}. An import in the package of {@code Owner} makes {@code O}
+   * available, so there the name is unresolved.
+   */
+  @Test
+  public void testInaccessibleUnloadableMemberTypeViaImportOnDemandIsSuppliedByLaterImport()
+      throws Exception {
+    String pkg = "org.checkerframework.framework.stub.inaccessibleunloadable";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "public class Owner { private static class N {} static class O {} }",
+          "Owner");
+      String jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".Owner.*;",
+              "import r.*;",
+              "class C {",
+              "  void m(N x) {}",
+              "  void n(O x) {}",
+              "}",
+              "package " + pkg + ";",
+              "class D {",
+              "  void m(N x) {}",
+              "  void n(O x) {}",
+              "}",
+              "package r;",
+              "public class N {}",
+              "public class O {}");
+      assertMethod(jaif, "C", "m(Lr/N;)V");
+      assertMethod(jaif, "C", "n(Lr/O;)V");
+      assertMethod(jaif, "D", "m(Lr/N;)V");
+      assertNoMethod(jaif, "D", "n(Lr/O;)V");
+      assertMethod(jaif, "D", "n(LO;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * If the classpath counterpart of a stub type cannot be linked, then a class with the binary name
+   * of a member type of it is that member type only if its class file says so. The classpath
+   * classes {@code Owner} and {@code Other} extend {@code Missing}, which is not on the classpath.
+   * {@code Owner$N} is an unrelated top-level class, so {@code import r.*;} supplies {@code
+   * Owner.N}. As a control, {@code Other} declares {@code N}, so the import does not supply {@code
+   * Other.N}.
+   */
+  @Test
+  public void testOnDemandImportOfUnlinkableTypeDoesNotUseUnrelatedClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unlinkableunrelated";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} class Owner extends Missing {} class Owner$N {}"
+              + " class Other extends Missing { public static class N {} }",
+          "Owner",
+          "Owner$N",
+          "Other",
+          "Other$N");
+      String jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".*;",
+              "import r.*;",
+              "class C {",
+              "  void m(Owner.N x) {}",
+              "  void n(Other.N x) {}",
+              "}",
+              "package " + pkg + ";",
+              "public class Owner {}",
+              "public class Other {}",
+              "package r;",
+              "public class Owner {",
+              "  public static class N {}",
+              "}",
+              "public class Other {",
+              "  public static class N {}",
+              "}");
+      String pkgPath = pkg.replace('.', '/');
+      assertNoMethod(jaif, "C", "m(L" + pkgPath + "/Owner$N;)V");
+      assertMethod(jaif, "C", "m(Lr/Owner$N;)V");
+      assertMethod(jaif, "C", "n(L" + pkgPath + "/Other$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A package-qualified supertype name denotes the classpath class whose owner chain it spells, not
    * a stub type that merely has the same binary name. The classpath class {@code A.B.C} inherits
    * {@code X} from {@code I}. The stub file declares a top-level class {@code A$B} whose member
