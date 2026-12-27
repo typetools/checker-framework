@@ -245,4 +245,22 @@ public class Test {
       continue;
     }
   }
+
+  // Each of the following methods contains one implicit primitive conversion.
+
+  public short narrowedReturn() {
+    return 'a';
+  }
+
+  public long widenedReturn() {
+    return 1;
+  }
+
+  public void narrowedAssignment() {
+    short s = 'a';
+  }
+
+  public void widenedAssignment() {
+    long x = 1;
+  }
 }

@@ -531,8 +531,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           } else {
             // The result node has the value after conversion, so like the conversion nodes, it
             // belongs in the lookup map for implicitly converted values.  Otherwise, a lookup of
-            // the
-            // body tree would merge the values before and after conversion, such as `int` and
+            // the body tree would merge the values before and after conversion, such as `int` and
             // `Integer` for `Supplier<Integer> s = () -> 1`.
             treeToImplicitlyConvertedCfgNodes
                 .computeIfAbsent(bodyTree, k -> new IdentityArraySet<>(1))
@@ -784,6 +783,23 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     addToLookupMap(node);
     insertExtendedNodeAfter(new NodeHolder(node), pred);
     return node;
+  }
+
+  /**
+   * Inserts {@code node}, which is an implicit conversion of {@code pred}, after {@code pred} in
+   * the list of extended nodes, or appends to the list if {@code pred} is not present.
+   *
+   * <p>Adds {@code node} only to the lookup map for implicitly converted values. If it were also in
+   * the lookup map for values before implicit conversion, then a lookup of its tree would merge the
+   * values before and after conversion, such as {@code char} and {@code short} for {@code 'a'} in
+   * {@code short f() { return 'a'; }}.
+   *
+   * @param node the implicit conversion node to add; its tree is the tree of {@code pred}
+   * @param pred the node that is converted, which is the desired predecessor of {@code node}
+   */
+  private void insertImplicitConversionNodeAfter(Node node, Node pred) {
+    addToImplicitlyConvertedLookupMap(node);
+    insertExtendedNodeAfter(new NodeHolder(node), pred);
   }
 
   /**
@@ -1156,8 +1172,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         : "widening must be applied to primitive types";
     if (types.isSubtype(node.getType(), destType) && !types.isSameType(node.getType(), destType)) {
       Node widened = new WideningConversionNode(node.getTree(), node, destType);
-      addToImplicitlyConvertedLookupMap(widened);
-      insertNodeAfter(widened, node);
+      insertImplicitConversionNodeAfter(widened, node);
       return widened;
     } else {
       return node;
@@ -1187,8 +1202,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // The conversion from the type of node to destType is a narrowing conversion (or, for byte
       // to char, a widening and narrowing conversion).
       Node narrowed = new NarrowingConversionNode(node.getTree(), node, destType);
-      addToImplicitlyConvertedLookupMap(narrowed);
-      insertNodeAfter(narrowed, node);
+      insertImplicitConversionNodeAfter(narrowed, node);
       return narrowed;
     } else {
       return node;

@@ -18,6 +18,7 @@ import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MarkerNode;
 import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
+import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizeLauncher;
@@ -187,6 +188,53 @@ public class CFGConstruction {
                 + " to be its own successor, found "
                 + loop.getSuccessors());
       }
+    }
+
+    // The node for an implicit primitive conversion of an expression is not among the nodes for the
+    // value of the expression before conversion.
+    for (String methodName :
+        List.of("narrowedReturn", "widenedReturn", "narrowedAssignment", "widenedAssignment")) {
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      checkPrimitiveConversionLookup(cfg, methodName);
+    }
+  }
+
+  /**
+   * Checks that {@code cfg} contains exactly one widening or narrowing conversion node, that a
+   * lookup of its tree's nodes after conversion yields only it, and that a lookup of its tree's
+   * nodes before conversion yields only its operand.
+   *
+   * @param cfg a control flow graph
+   * @param methodName the name of the method that {@code cfg} is for
+   */
+  private static void checkPrimitiveConversionLookup(ControlFlowGraph cfg, String methodName) {
+    List<Node> conversions = new ArrayList<>();
+    for (Node node : cfg.getAllNodes()) {
+      if (node instanceof WideningConversionNode || node instanceof NarrowingConversionNode) {
+        conversions.add(node);
+      }
+    }
+    if (conversions.size() != 1) {
+      throw new Error("Expected 1 conversion in " + methodName + ", found " + conversions);
+    }
+    Node conversion = conversions.get(0);
+    Node operand = conversion.getOperands().iterator().next();
+    Set<Node> converted = cfg.getNodesCorrespondingToTree(conversion.getTree());
+    if (!converted.equals(Set.of(conversion))) {
+      throw new Error(
+          "Expected only the conversion in the converted lookup in "
+              + methodName
+              + ", found "
+              + converted);
+    }
+    Set<Node> unconverted = cfg.getTreeLookup().get(conversion.getTree());
+    if (!unconverted.equals(Set.of(operand))) {
+      throw new Error(
+          "Expected only the operand in the unconverted lookup in "
+              + methodName
+              + ", found "
+              + unconverted);
     }
   }
 

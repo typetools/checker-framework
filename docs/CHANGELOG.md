@@ -79,6 +79,12 @@ already computed.  `CFAbstractTransfer.visitWideningConversion()` and
 `CFAbstractTransfer.visitNarrowingConversion()` now pass their result value to
 `finishValue()`.
 
+`AnalysisResult.getValue(Tree)` and `AnalysisResult.getNodesForTree()` no longer
+account for an implicit widening or narrowing primitive conversion of the tree,
+other than numeric promotion.  For example, for `'a'` in `short s = 'a';`,
+`getValue()` returns the value of the `char`, not its least upper bound with the
+value of the `short`.
+
 New method `BaseTypeVisitor.canReturn()` returns false if a return statement
 certainly does not return a given boolean value, even if the value is boxed.
 
