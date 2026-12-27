@@ -2825,7 +2825,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   private boolean newEnclosingInstanceContentsArePermitted(NewClassTree creation) {
     ExpressionTree enclosingTree = creation.getEnclosingExpression();
     while (enclosingTree != null
-        && TreeUtils.withoutParens(enclosingTree) instanceof NewClassTree enclosingCreation) {
+        && TreeUtils.withoutParensOrReferenceCasts(enclosingTree)
+            instanceof NewClassTree enclosingCreation) {
       if (LocalAssignmentScanner.mightRetainCapturedValues(enclosingCreation)) {
         CapturedValues captured = capturedValues.get(enclosingCreation);
         if (captured == null
