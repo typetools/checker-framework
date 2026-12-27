@@ -273,6 +273,19 @@ class CreatesMustCallForThroughSuper {
       }
     }
 
+    // The target "super" is rejected at a call, whatever the receiver of the call is.
+    @CreatesMustCallFor("#1")
+    void callCreatesMustCallForSuperOnOther(Sub other) throws IOException {
+      // :: error: [createsmustcallfor.target.unparsable]
+      other.reassignThroughSuperCreatesMustCallForSuper();
+    }
+
+    @CreatesMustCallFor("this")
+    void callCreatesMustCallForSuperOnThis() throws IOException {
+      // :: error: [createsmustcallfor.target.unparsable]
+      this.reassignThroughSuperCreatesMustCallForSuper();
+    }
+
     @CreatesMustCallFor("this")
     // :: error: [missing.creates.mustcall.for]
     void deferReassignThroughThis() {
