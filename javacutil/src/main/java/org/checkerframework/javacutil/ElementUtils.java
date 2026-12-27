@@ -1076,6 +1076,12 @@ public final class ElementUtils {
    * Every method that the call dispatches to at run time overrides each of them, so it obeys the
    * specification of each of them. Otherwise, the result has one element.
    *
+   * <p>That a method obeys the specification of each method that it overrides is an assumption, as
+   * it is for an explicit call. It can be violated if a class inherits an implementation from a
+   * superclass that does not implement an interface that the class implements: the implementation
+   * overrides the interface's method only in the class, where no declaration is checked against the
+   * interface's specification.
+   *
    * <p>As {@link #resolveNoArgumentCall} explains, the first element might be a different
    * declaration from the one that javac chooses, even when both have the same signature and return
    * type as members of {@code receiverType}. A caller that reads declaration annotations must not
@@ -1216,13 +1222,19 @@ public final class ElementUtils {
     // Java requires an overriding method to throw only the checked exceptions that the overridden
     // method permits, but it imposes no such rule on unchecked exceptions.  So, unlike javac,
     // retain every unchecked exception type that some merged method declares, even if a type in
-    // the result is a supertype of it.
-    List<Type> result = new ArrayList<>(thrownTypes);
+    // the result is a supertype of it.  Take the unchecked types only from `allThrownTypes`, not
+    // from the intersection, which might contain the erasure of a type variable of the receiver's
+    // class, such as `RuntimeException` for `F extends RuntimeException`.
     Symtab symtab = Symtab.instance(ctx);
+    List<Type> result = new ArrayList<>();
+    for (Type t : thrownTypes) {
+      if (!isUncheckedException(t, symtab, javacTypes)) {
+        result.add(t);
+      }
+    }
     for (com.sun.tools.javac.util.List<Type> clause : allThrownTypes) {
       for (Type t : clause) {
-        if (javacTypes.isSubtype(t, symtab.runtimeExceptionType)
-            || javacTypes.isSubtype(t, symtab.errorType)) {
+        if (isUncheckedException(t, symtab, javacTypes)) {
           addIfAbsent(t, result, javacTypes);
         }
       }
@@ -1231,27 +1243,42 @@ public final class ElementUtils {
   }
 
   /**
+   * Returns true if {@code t} is an unchecked exception type: a subtype of {@code RuntimeException}
+   * or {@code Error}.
+   *
+   * @param t an exception type
+   * @param symtab the javac symbol table
+   * @param javacTypes the javac type utilities
+   * @return true if {@code t} is an unchecked exception type
+   */
+  private static boolean isUncheckedException(
+      Type t, Symtab symtab, com.sun.tools.javac.code.Types javacTypes) {
+    return javacTypes.isSubtype(t, symtab.runtimeExceptionType)
+        || javacTypes.isSubtype(t, symtab.errorType);
+  }
+
+  /**
    * Returns a bound on the checked exceptions that a call {@code receiver.methodName()} might throw
    * at run time, where {@code receiver} is an expression of type {@code receiverType}. Unlike
    * {@link #getThrownTypesOfNoArgumentCall}, which returns the throws clause that javac uses to
-   * check the call, the result generally does not depend on the type arguments of {@code
-   * receiverType}. Each type variable in a declared throws clause is replaced by its erasure,
-   * because the method that runs might throw any subtype of that erasure. For example, the type
-   * variables of a captured wildcard type such as {@code R<?, ?>} might denote the same exception
-   * class, and an override that javac accepts with an unchecked warning, such as {@code close()
-   * throws IOException} in {@code class Impl<E extends Exception> implements R<E>}, might throw an
-   * exception that the substituted throws clause, such as {@code Other} for a receiver of type
-   * {@code R<Other>}, does not permit. If the receiver's type inherits several abstract methods
-   * with the same signature, the result is the intersection of their erased throws clauses: if the
-   * receiver's type inherits {@code void close() throws IOException} and {@code void close() throws
-   * SQLException}, the result is empty.
+   * check the call, the result does not depend on the type arguments of {@code receiverType}. Each
+   * type variable in a declared throws clause is replaced by its erasure, because the method that
+   * runs might throw any subtype of that erasure. For example, the type variables of a captured
+   * wildcard type such as {@code R<?, ?>} might denote the same exception class, and an override
+   * that javac accepts with an unchecked warning, such as {@code close() throws IOException} in
+   * {@code class Impl<E extends Exception> implements R<E>}, might throw an exception that the
+   * substituted throws clause, such as {@code Other} for a receiver of type {@code R<Other>}, does
+   * not permit. If the receiver's type inherits several abstract methods with the same signature,
+   * the result is the intersection of their erased throws clauses: if the receiver's type inherits
+   * {@code void close() throws IOException} and {@code void close() throws SQLException}, the
+   * result is empty.
    *
-   * <p>If the call resolves to a single method that no method can override, because the method or
-   * the class that declares it is final, then the method that runs is that method, and the result
-   * is the substituted throws clause, which {@link #getThrownTypesOfNoArgumentCall} returns. For
-   * example, if a final class {@code R<E extends IOException>} declares {@code void close() throws
-   * E}, the result for a receiver of type {@code R<FileNotFoundException>} is {@code
-   * [FileNotFoundException]}, not {@code [IOException]}.
+   * <p>The erasure is necessary even if no method can override the invoked method, because the
+   * method or the class that declares it is final. For example, if a final class {@code R<E extends
+   * IOException>} declares {@code void close() throws E}, then its body might call a method that is
+   * declared to throw {@code E} but whose override, which javac accepts with an unchecked warning,
+   * throws any {@code IOException}. So the result for a receiver of type {@code
+   * R<FileNotFoundException>} is {@code [IOException]}, not {@code [FileNotFoundException]}.
    *
    * <p>The result might contain unchecked exception types, but it does not cover every unchecked
    * exception type that the method might throw.
@@ -1267,13 +1294,6 @@ public final class ElementUtils {
     List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env, false);
     if (methods == null) {
       return null;
-    }
-    if (methods.size() == 1) {
-      MethodSymbol method = methods.get(0);
-      if ((method.flags() & Flags.FINAL) != 0 || (method.owner.flags() & Flags.FINAL) != 0) {
-        // No override can widen the throws clause.
-        return getThrownTypesOfNoArgumentCall(receiverType, methodName, env);
-      }
     }
     Context ctx = InternalUtils.getJavacContext(env);
     com.sun.tools.javac.code.Types javacTypes = com.sun.tools.javac.code.Types.instance(ctx);
