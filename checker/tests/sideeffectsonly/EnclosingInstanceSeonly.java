@@ -584,7 +584,8 @@ public class EnclosingInstanceSeonly {
     }
   }
 
-  // `super.edit()` modifies the enclosing instance of the `Parent` part of the object, which is what
+  // `super.edit()` modifies the enclosing instance of the `Parent` part of the object, which is
+  // what
   // the inherited annotation names, even though this class's own enclosing instance might differ.
   class ChildCallingSuper extends Parent {
     ChildCallingSuper(EnclosingInstanceSeonly other) {
