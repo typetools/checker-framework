@@ -46,6 +46,7 @@ import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
 import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.BinaryOperationNode;
 import org.checkerframework.dataflow.cfg.node.CaseNode;
+import org.checkerframework.dataflow.cfg.node.ClassNameNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.FloatLiteralNode;
 import org.checkerframework.dataflow.cfg.node.IntegerLiteralNode;
@@ -56,8 +57,10 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NumericalAdditionNode;
 import org.checkerframework.dataflow.cfg.node.NumericalMultiplicationNode;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
+import org.checkerframework.dataflow.cfg.node.SuperNode;
 import org.checkerframework.dataflow.cfg.node.SwitchExpressionNode;
 import org.checkerframework.dataflow.cfg.node.TernaryExpressionNode;
+import org.checkerframework.dataflow.cfg.node.ThisNode;
 import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.cfg.node.UnaryOperationNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
@@ -1394,11 +1397,15 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * expression, such as {@code a}, but a later argument might reassign {@code a}, as in {@code
    * len(a, (a = new int[0]).length)}, so the adapted qualifier might not hold for the value of
    * {@code a} when the call completes. The exception is a call with no arguments whose receiver is
-   * a local variable or formal parameter, as in {@code other.size()} where {@code size()} returns
-   * {@code @LTEqLengthOf("this.values")}. Nothing is evaluated between the receiver and the call,
-   * and the call cannot reassign the variable, so the adapted qualifier holds when the call
-   * completes, even if the call reassigns {@code other.values}. The declared qualifier of any other
-   * method's return type also holds when the call completes.
+   * a local variable, a formal parameter, {@code this}, {@code super}, or a class name, as in
+   * {@code other.size()} where {@code size()} returns {@code @LTEqLengthOf("this.values")}. Nothing
+   * is evaluated between the receiver and the call, and the call cannot change what the receiver
+   * denotes, so the adapted qualifier holds when the call completes, even if the call reassigns
+   * {@code other.values}. The declared qualifier of any other method's return type also holds when
+   * the call completes.
+   *
+   * <p>Also looks through a boxing or unboxing conversion, whose value and qualifier are those of
+   * the converted value.
    *
    * @param node a node
    * @return a node that is evaluated, when {@code node} is evaluated, no later than any node whose
@@ -1406,10 +1413,17 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    */
   private Node firstEvaluatedOperand(Node node) {
     while (true) {
-      if (node instanceof MethodInvocationNode invocation
+      if (node instanceof MethodInvocationNode unboxing && unboxing.isUnboxing()) {
+        node = unboxing.getTarget().getReceiver();
+      } else if (node instanceof MethodInvocationNode boxing && boxing.isBoxing()) {
+        node = boxing.getArgument(0);
+      } else if (node instanceof MethodInvocationNode invocation
           && returnQualifierMightDependOnOperands(invocation)) {
         Node receiver = invocation.getTarget().getReceiver();
-        if (receiver instanceof LocalVariableNode
+        if ((receiver instanceof LocalVariableNode
+                || receiver instanceof ThisNode
+                || receiver instanceof SuperNode
+                || receiver instanceof ClassNameNode)
             && invocation.getArguments().isEmpty()
             && !hasPolymorphicReturnQualifier(invocation)) {
           return node;

@@ -273,4 +273,28 @@ public class UpperBoundComparisonChangesSequence {
       int x = this.a[j];
     }
   }
+
+  // The declared bound of `shrink()` is about `this.a` after the call, and nothing later changes
+  // `this.a`.
+  void explicitThisReceiver(@NonNegative int i) {
+    int j;
+    if (this.shrink() > (j = i)) {
+      int x = this.a[j];
+    }
+  }
+
+  // Not side-effect-free.
+  static @PolyUpperBound Integer idBoxed(@PolyUpperBound Integer x, Object ignored) {
+    return x;
+  }
+
+  // Like `polyCallArgumentChanged`, but the comparison unboxes the result of the call.
+  void boxedPolyCallArgumentChanged(
+      @NonNegative int i, @NonNegative @LTEqLengthOf("this.a") Integer n) {
+    int j;
+    if (idBoxed(n, this.a = new int[0]) > (j = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("this.a") int x = j;
+    }
+  }
 }
