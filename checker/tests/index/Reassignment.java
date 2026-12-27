@@ -1367,6 +1367,66 @@ public class Reassignment {
     a = b;
   }
 
+  // The offset `b.length()` is equal to the offset `a.length()`.
+  void sameLenInOffset(
+      String s,
+      String a,
+      @SameLen("#2") String b,
+      @LTLengthOf(value = "#1", offset = "#2.length()") int i) {
+    a = b;
+  }
+
+  // The offset `c.length()` might not be equal to the offset `a.length()`.
+  void notSameLenInOffset(
+      String s, String a, String c, @LTLengthOf(value = "#1", offset = "#2.length()") int i) {
+    // :: error: [reassignment.invalidates.type]
+    a = c;
+  }
+
+  // The refined type of `i` is a bound for `d`, which has the same length as `c`.  Only the declared
+  // type of `i` is a bound for `b`.
+  void sameLenRefinedAndDeclared(
+      int @MinLen(2) [] a,
+      int @MinLen(2) [] b,
+      int @MinLen(2) [] c,
+      int @SameLen("#3") [] d,
+      @LTLengthOf("#4") @IntRange(from = 0, to = 1) int j) {
+    @LTLengthOf({"a", "b"}) int i = j;
+    a = c;
+  }
+
+  // The new array has the same length as `b`.
+  void sameLenArrayCreation(int[] a, int[] b, @LTLengthOf({"#1", "#2"}) int i) {
+    a = new int[b.length];
+  }
+
+  // The new array has the same length as `b`, which might not have the same length as `a`.
+  void notSameLenArrayCreation(int[] a, int[] b, @LTLengthOf("#1") int i) {
+    // :: error: [reassignment.invalidates.type]
+    a = new int[b.length];
+  }
+
+  static class SameLenFields {
+    int[] ref;
+    int @SameLen("this.ref") [] items;
+
+    // `a` has the same length as `this.ref`, but `other.items` has the same length as `other.ref`.
+    void sameLenOfOtherObject(int[] a, SameLenFields other, @LTLengthOf("#1") int i) {
+      if (a == this.ref) {
+        // :: error: [reassignment.invalidates.type]
+        a = other.items;
+      }
+    }
+
+    // `this.items` has not been assigned, so its declared type might not hold.
+    SameLenFields(int[] a, @LTLengthOf("#1") int i) {
+      if (a == this.ref) {
+        // :: error: [reassignment.invalidates.type]
+        a = this.items;
+      }
+    }
+  }
+
   static final int ONE = 1;
 
   // The argument `value = ONE` of an annotation in an operand of an equality test is not an

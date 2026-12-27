@@ -1617,7 +1617,7 @@ types of two fields name each other:
 
   C(long @SameLen("names") [] transitions, String @SameLen("transitions") [] names) {
     this.transitions = transitions;  // error: reassignment.invalidates.type
-    this.names = names;              // error: reassignment.invalidates.type
+    this.names = names;              // OK: names has the same length as this.transitions
   }
 \end{Verbatim}
 

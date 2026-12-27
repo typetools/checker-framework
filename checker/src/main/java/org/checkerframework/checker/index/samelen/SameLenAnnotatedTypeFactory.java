@@ -38,6 +38,7 @@ import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.ValueLiteral;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -392,11 +393,17 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    *
    * <p>If {@code reassignmentTree} is a simple assignment, the facts about its right-hand side come
    * from the right-hand side's type as well as from the store. That matters for an expression, such
-   * as the array access {@code rows[0]}, whose declared type the store does not hold.
+   * as the array access {@code rows[0]} or the array creation {@code new int[b.length]}, whose type
+   * the store does not hold.
    *
    * <p>In a constructor or an initializer block, the facts about a field of the current object come
    * only from the store, not from the field's declared type: the field might not yet be assigned,
    * so its declared type might not hold.
+   *
+   * <p>The facts about a field of another object, such as {@code other.items}, also come only from
+   * the store (and from the right-hand side's type). The field's declared type is not
+   * viewpoint-adapted: in {@code @SameLen("this.ref")}, "this" means {@code other} rather than the
+   * current object.
    *
    * @param sequences Java expressions for sequences
    * @param reassignmentTree a reassignment
@@ -411,20 +418,28 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     String rhsString = null;
     if (rhs != null) {
       JavaExpression rhsExpr = JavaExpression.fromTree(rhs);
-      if (mayAppearInSameLen(rhsExpr)) {
+      // An array creation does not appear in a @SameLen annotation that a programmer writes, but it
+      // appears in `sequences` if it was substituted for the reassigned variable.
+      if (mayAppearInSameLen(rhsExpr)
+          || (rhsExpr instanceof ArrayCreation && !rhsExpr.containsUnknown())) {
         rhsString = rhsExpr.toString();
       }
     }
     boolean inConstructor = TreePathUtil.inConstructor(currentPath);
     Set<String> result = new LinkedHashSet<>(sequences);
     ArrayDeque<String> worklist = new ArrayDeque<>(sequences);
-    while (!worklist.isEmpty() && result.size() < MAX_SAME_LEN_CLOSURE_SIZE) {
+    for (int examined = 0;
+        !worklist.isEmpty() && examined < MAX_SAME_LEN_CLOSURE_SIZE;
+        examined++) {
       String sequence = worklist.remove();
+      boolean mightBeUnassigned = inConstructor && isFieldOfCurrentObject(sequence, currentPath);
       List<String> sameLens =
-          inConstructor && isFieldOfCurrentObject(sequence, currentPath)
+          mightBeUnassigned || isFieldOfOtherObject(sequence, currentPath)
               ? getSameLensInStore(sequence, reassignmentTree, currentPath)
               : getSameLensFromString(sequence, reassignmentTree, currentPath);
-      if (rhs != null && sequence.equals(rhsString)) {
+      // The type of the right-hand side is viewpoint-adapted, but it might come from the declared
+      // type of a field that is not yet assigned.
+      if (rhs != null && sequence.equals(rhsString) && !mightBeUnassigned) {
         AnnotationMirror rhsAnno = getAnnotatedType(rhs).getPrimaryAnnotation(SameLen.class);
         if (rhsAnno != null) {
           sameLens = new ArrayList<>(sameLens);
@@ -453,6 +468,26 @@ public class SameLenAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     try {
       return parseJavaExpressionString(sequence, currentPath) instanceof FieldAccess fieldAccess
           && fieldAccess.getReceiver() instanceof ThisReference;
+    } catch (JavaExpressionParseException e) {
+      return false;
+    }
+  }
+
+  /**
+   * Returns true if {@code sequence} is an instance field of an object that might not be the
+   * current object, as "other.f" is.
+   *
+   * @param sequence a Java expression for a sequence, such as "other.f"
+   * @param currentPath the location at which to parse {@code sequence}
+   * @return true if {@code sequence} is an instance field whose receiver is neither {@code this}
+   *     nor {@code super}; false if it is not, or if it cannot be parsed
+   */
+  private boolean isFieldOfOtherObject(String sequence, TreePath currentPath) {
+    try {
+      return parseJavaExpressionString(sequence, currentPath) instanceof FieldAccess fieldAccess
+          && !fieldAccess.isStatic()
+          && !(fieldAccess.getReceiver() instanceof ThisReference)
+          && !(fieldAccess.getReceiver() instanceof SuperReference);
     } catch (JavaExpressionParseException e) {
       return false;
     }

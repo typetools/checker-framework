@@ -390,11 +390,12 @@ public class UpperBoundVisitor extends BaseTypeVisitor<UpperBoundAnnotatedTypeFa
    * <p>Also permits the reassignment if, for each sequence {@code b} and offset in {@code
    * requiredType}, {@code currentType} or the declared type of {@code variable} has an offset at
    * least as large for {@code b} or for a sequence that has the same length as {@code b} before the
-   * reassignment (see {@link UBQualifier.LessThanLengthOf#impliesUpToSameLen}). For example, if
-   * {@code i} is {@code @LTLengthOf("a")} and {@code b} is {@code @SameLen("a")}, then after {@code
-   * a = b}, {@code i} is still {@code @LTLengthOf("a")}. This relaxation applies only to the
-   * primary annotation; the rest of the type, such as the bounds of a type variable, must satisfy
-   * the default check.
+   * reassignment (see {@link UBQualifier.LessThanLengthOf#impliesUpToSameLen}). One type can prove
+   * the bound for one sequence and the other type can prove it for another. For example, if {@code
+   * i} is {@code @LTLengthOf("a")} and {@code b} is {@code @SameLen("a")}, then after {@code a =
+   * b}, {@code i} is still {@code @LTLengthOf("a")}. This relaxation applies only to the primary
+   * annotation; the rest of the type, such as the bounds of a type variable, must satisfy the
+   * default check.
    */
   @Override
   protected boolean isValidAfterReassignment(
@@ -418,18 +419,23 @@ public class UpperBoundVisitor extends BaseTypeVisitor<UpperBoundAnnotatedTypeFa
         sameLenFactory.sameLengthTest(reassignmentTree, getCurrentPath());
     UBQualifier currentQual =
         UBQualifier.createUBQualifier(currentType, atypeFactory.UNKNOWN, ubChecker);
-    if (!(currentQual instanceof LessThanLengthOf currentLtl
-        && currentLtl.impliesUpToSameLen(requiredLtl, haveSameLength))) {
-      // The refined type in the store might be weaker in this hierarchy than the declared type,
-      // as `@UpperBoundLiteral(0)` is for `@IndexFor("a") int i = 0`.  The declared type always
-      // holds for the current value of the variable.
-      UBQualifier declaredQual =
-          UBQualifier.createUBQualifier(
-              atypeFactory.getAnnotatedType(variable), atypeFactory.UNKNOWN, ubChecker);
-      if (!(declaredQual instanceof LessThanLengthOf declaredLtl
-          && declaredLtl.impliesUpToSameLen(requiredLtl, haveSameLength))) {
-        return false;
-      }
+    // The refined type in the store might lack facts that the declared type has, as
+    // `@UpperBoundLiteral(0)` does for `@IndexFor("a") int i = 0`.  The declared type always holds
+    // for the current value of the variable, so use the facts of both.
+    UBQualifier declaredQual =
+        UBQualifier.createUBQualifier(
+            atypeFactory.getAnnotatedType(variable), atypeFactory.UNKNOWN, ubChecker);
+    UBQualifier knownQual;
+    if (!(declaredQual instanceof LessThanLengthOf)) {
+      knownQual = currentQual;
+    } else if (!(currentQual instanceof LessThanLengthOf)) {
+      knownQual = declaredQual;
+    } else {
+      knownQual = currentQual.glb(declaredQual);
+    }
+    if (!(knownQual instanceof LessThanLengthOf knownLtl
+        && knownLtl.impliesUpToSameLen(requiredLtl, haveSameLength))) {
+      return false;
     }
     // The primary annotation is valid.  Check the rest of the type without relaxation.
     AnnotatedTypeMirror relaxedCurrentType = currentType.deepCopy();

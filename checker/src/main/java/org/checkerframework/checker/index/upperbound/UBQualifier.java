@@ -1306,11 +1306,13 @@ public abstract class UBQualifier {
      * <p>Each sequence-offset pair of {@code other} is proved separately: some sequence of this
      * qualifier that is {@code other}'s sequence or has the same length as it must have an offset
      * that is greater than or equal to {@code other}'s offset. Different pairs can be proved by
-     * different sequences.
+     * different sequences. When offsets are compared, the lengths of two sequences that have the
+     * same length are equal: if {@code b} has the same length as {@code a}, then the offset {@code
+     * "a.length"} is equal to the offset {@code "b.length"}.
      *
      * @param other a qualifier
-     * @param haveSameLength returns true if its two arguments, a sequence of {@code other} and a
-     *     sequence of this qualifier, have the same length
+     * @param haveSameLength returns true if its two arguments, a sequence in {@code other} and a
+     *     sequence in this qualifier, have the same length
      * @return true if this qualifier implies {@code other}, up to sequences that have the same
      *     length
      */
@@ -1320,12 +1322,13 @@ public abstract class UBQualifier {
         String otherSequence = otherEntry.getKey();
         for (OffsetEquation otherOffset : otherEntry.getValue()) {
           Set<OffsetEquation> sameSequenceOffsets = map.get(otherSequence);
-          if (sameSequenceOffsets != null && hasOffsetAtLeast(sameSequenceOffsets, otherOffset)) {
+          if (sameSequenceOffsets != null
+              && hasOffsetAtLeast(sameSequenceOffsets, otherOffset, haveSameLength)) {
             continue;
           }
           boolean found = false;
           for (Map.Entry<String, Set<OffsetEquation>> entry : map.entrySet()) {
-            if (hasOffsetAtLeast(entry.getValue(), otherOffset)
+            if (hasOffsetAtLeast(entry.getValue(), otherOffset, haveSameLength)
                 && haveSameLength.test(otherSequence, entry.getKey())) {
               found = true;
               break;
@@ -1340,15 +1343,21 @@ public abstract class UBQualifier {
     }
 
     /**
-     * Returns true if one of {@code offsets} is greater than or equal to {@code offset}.
+     * Returns true if one of {@code offsets} is greater than or equal to {@code offset}, given that
+     * some sequences have the same length.
      *
      * @param offsets a set of offsets
      * @param offset an offset
+     * @param haveSameLength returns true if its two arguments, a sequence in {@code offset} and a
+     *     sequence in one of {@code offsets}, have the same length
      * @return true if one of {@code offsets} is greater than or equal to {@code offset}
      */
-    private static boolean hasOffsetAtLeast(Set<OffsetEquation> offsets, OffsetEquation offset) {
+    private static boolean hasOffsetAtLeast(
+        Set<OffsetEquation> offsets,
+        OffsetEquation offset,
+        BiPredicate<String, String> haveSameLength) {
       for (OffsetEquation candidate : offsets) {
-        if (offset.lessThanOrEqual(candidate)) {
+        if (offset.lessThanOrEqualUpToSameLen(candidate, haveSameLength)) {
           return true;
         }
       }

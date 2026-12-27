@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiPredicate;
 import java.util.regex.Pattern;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.value.ValueAnnotatedTypeFactory;
@@ -236,6 +237,83 @@ public class OffsetEquation {
   public boolean lessThanOrEqual(OffsetEquation other) {
     return (isOnlyInt() && other.isOnlyInt() && getIntPart() <= other.getIntPart())
         || this.equals(other);
+  }
+
+  /**
+   * Returns true if this equation is known to be less than or equal to the other equation, given
+   * that some sequences have the same length. For example, if {@code a} and {@code b} have the same
+   * length, then {@code "a.length - 1"} is less than or equal to {@code "b.length - 1"}.
+   *
+   * @param other equation
+   * @param haveSameLength returns true if its two arguments, a sequence in this equation and a
+   *     sequence in {@code other}, have the same length
+   * @return true if this equation is known to be less than or equal to the other equation
+   */
+  /*package-private*/ boolean lessThanOrEqualUpToSameLen(
+      OffsetEquation other, BiPredicate<String, String> haveSameLength) {
+    return lessThanOrEqual(other)
+        || (!hasError()
+            && !other.hasError()
+            && intValue <= other.intValue
+            && termsMatch(addedTerms, other.addedTerms, haveSameLength)
+            && termsMatch(subtractedTerms, other.subtractedTerms, haveSameLength));
+  }
+
+  /**
+   * Returns true if the terms in the two lists can be paired such that the terms in each pair are
+   * equal, according to {@link #termsAreEqual}.
+   *
+   * @param terms1 a list of terms
+   * @param terms2 a list of terms
+   * @param haveSameLength returns true if its two arguments, a sequence in {@code terms1} and a
+   *     sequence in {@code terms2}, have the same length
+   * @return true if the terms in the two lists can be paired such that each pair is equal
+   */
+  private static boolean termsMatch(
+      List<String> terms1, List<String> terms2, BiPredicate<String, String> haveSameLength) {
+    if (terms1.size() != terms2.size()) {
+      return false;
+    }
+    List<String> unmatched = new ArrayList<>(terms2);
+    for (String term1 : terms1) {
+      boolean matched = false;
+      for (int i = 0; i < unmatched.size(); i++) {
+        if (termsAreEqual(term1, unmatched.get(i), haveSameLength)) {
+          unmatched.remove(i);
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns true if the two terms are the same expression, or if they are the lengths of two
+   * sequences that have the same length.
+   *
+   * @param term1 a term
+   * @param term2 a term
+   * @param haveSameLength returns true if its two arguments, a sequence in {@code term1} and a
+   *     sequence in {@code term2}, have the same length
+   * @return true if the two terms are known to have the same value
+   */
+  private static boolean termsAreEqual(
+      String term1, String term2, BiPredicate<String, String> haveSameLength) {
+    if (term1.equals(term2)) {
+      return true;
+    }
+    for (String suffix : new String[] {".length", ".length()"}) {
+      if (term1.endsWith(suffix) && term2.endsWith(suffix)) {
+        return haveSameLength.test(
+            term1.substring(0, term1.length() - suffix.length()),
+            term2.substring(0, term2.length() - suffix.length()));
+      }
+    }
+    return false;
   }
 
   /**

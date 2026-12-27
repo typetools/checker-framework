@@ -2612,7 +2612,8 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * Returns the options passed to this checker and its ancestor checkers. The ancestors matter
    * because a subchecker's parent might itself be a subchecker, and only the ultimate parent
    * interprets an option that is prefixed by its name, such as {@code
-   * IndexChecker_suppressWarnings}.
+   * IndexChecker_suppressWarnings}. The result does not contain options that are prefixed by the
+   * name of an ancestor's other subchecker.
    *
    * @return the options passed to this checker and its ancestor checkers
    */
@@ -2624,8 +2625,10 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
     for (SourceChecker ancestor = parentChecker;
         ancestor != null;
         ancestor = ancestor.parentChecker) {
+      // Do not call `ancestor.getOptions()`, which also contains the options of all the ancestor's
+      // subcheckers, such as an option that is prefixed by the name of a sibling of this checker.
       ancestor
-          .getOptions()
+          .createActiveOptions(processingEnv.getOptions())
           .forEach((ancestorOptKey, ancestorOptVal) -> {
             if (ancestorOptVal != null) {
               allOptions.merge(ancestorOptKey, ancestorOptVal, this::combineOptionValues);
