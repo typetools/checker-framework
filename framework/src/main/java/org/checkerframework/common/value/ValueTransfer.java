@@ -1281,8 +1281,8 @@ public class ValueTransfer extends CFTransfer {
     AnnotationMirror leftAnno;
     AnnotationMirror rightAnno;
     try {
-      leftAnno = getValueAnnotation(leftValue);
-      rightAnno = getValueAnnotation(rightValue);
+      leftAnno = annotationBeforeRounding(leftNode, getValueAnnotation(leftValue));
+      rightAnno = annotationBeforeRounding(rightNode, getValueAnnotation(rightValue));
     } catch (Exception e) {
       // Because of crash when using `-Acfgviz=...,verbose`. TODO: fix.
       return null;
@@ -1379,6 +1379,36 @@ public class ValueTransfer extends CFTransfer {
     createAnnotationFromResultsAndAddToStore(elseStore, elseRightVals, rightNode);
 
     return resultValues;
+  }
+
+  /**
+   * Returns the annotation of a comparison operand, before any implicit conversion from an integral
+   * type to a floating-point type. The annotation of the conversion contains rounded values (see
+   * {@link ValueAnnotatedTypeFactory#getWidenedAnnotations}), but the comparison refines the
+   * operand of the conversion, which might not have those values. For example, if {@code i} is
+   * {@code @IntVal(16777217)}, then in {@code i == f}, the annotation of the conversion of {@code
+   * i} to {@code float} is {@code @IntVal(16777216)}, and this method returns
+   * {@code @IntVal(16777217)}.
+   *
+   * @param node a comparison operand
+   * @param anno the annotation of {@code node}
+   * @return the annotation of the operand of {@code node}, if {@code node} is a widening conversion
+   *     from an integral type to a floating-point type; otherwise {@code anno}
+   */
+  private AnnotationMirror annotationBeforeRounding(Node node, AnnotationMirror anno) {
+    if (!(node instanceof WideningConversionNode widening)
+        || !TypesUtils.isFloatingPoint(node.getType())) {
+      return anno;
+    }
+    Node operand = widening.getOperand();
+    TypeKind operandKind = TypeKindUtils.primitiveOrBoxedToTypeKind(operand.getType());
+    if (operandKind == null || !TypeKindUtils.isIntegral(operandKind)) {
+      return anno;
+    }
+    AnnotationMirror operandAnno = storedAnnotation(operand);
+    return operandAnno == null
+        ? anno
+        : atypeFactory.convertSpecialIntRangeToStandardIntRange(operandAnno, operandKind);
   }
 
   /**
@@ -1692,14 +1722,13 @@ public class ValueTransfer extends CFTransfer {
    *
    * <p>This method also returns true if the innermost expression of the chain (or {@code node}
    * itself, if it is not a conversion) has a floating-point type and its range contains an integer
-   * that the type cannot represent exactly. Such a range might come from an earlier conversion that
-   * the range does not reflect: after {@code float f = i;} where {@code i} is {@code @IntRange(from
-   * = 16777217, to = 16777219)}, {@code f} has that range but might be 16777216f, and so might
-   * {@code (int) f}. Likewise, after {@code double d = l;}, the range of {@code d} might contain an
-   * integer that a {@code double} cannot represent exactly. The check uses the precision of the
-   * type of the expression: a conversion of a {@code float} to {@code double}, as in {@code double
-   * d = (float) i;}, rounds the annotation of the {@code float}, so the annotation of a {@code
-   * double} is not stale with respect to the precision of {@code float}. The check does not apply
+   * that the type cannot represent exactly. Such a range might describe integers from before a
+   * conversion rounded them, as the annotation of {@code b ? i : 2.5f} can. A conversion rounds the
+   * annotation, but this check is conservative: it does not distinguish a range whose bounds were
+   * rounded from one whose bounds were not. The check uses the precision of the type of the
+   * expression: a conversion of a {@code float} to {@code double}, as in {@code double d = (float)
+   * i;}, rounds the annotation of the {@code float}, so the annotation of a {@code double} is not
+   * stale with respect to the precision of {@code float}. The check does not apply
    * to a floating-point literal, whose annotation describes its run-time value: {@code (double)
    * 20_000_000f} does not round. Nor does it apply to a {@link
    * org.checkerframework.common.value.qual.DoubleVal} annotation of a {@code double}, nor to one of
@@ -1738,12 +1767,11 @@ public class ValueTransfer extends CFTransfer {
           // `20_000_000f`, so its range contains its value.
           return false;
         }
-        // `node` is not a conversion, but its value might have been rounded by an earlier
-        // conversion whose result the store does not round, as in `float f = i;` or `double d =
-        // l;`.  If so, its range might not contain its value.  A conversion of a `float` to
-        // `double`, as in `double d = (float) i;`, rounds the annotation of the `float`
-        // (`getWidenedAnnotations` and a cast do so), so the precision of the type of `node`
-        // determines whether its annotation might be stale.
+        // `node` is not a conversion, but its annotation might contain integers from before a
+        // conversion rounded them, as for `b ? i : 2.5f`.  If so, its range might not contain its
+        // value.  A conversion of a `float` to `double`, as in `double d = (float) i;`, rounds the
+        // annotation of the `float` (`getWidenedAnnotations` and a cast do so), so the precision of
+        // the type of `node` determines whether its annotation might be stale.
         TypeKind kind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
         if (kind == null || !TypeKindUtils.isFloatingPoint(kind)) {
           return false;
@@ -1770,7 +1798,7 @@ public class ValueTransfer extends CFTransfer {
         if (anno != null
             && AnnotationUtils.areSameByName(anno, ValueAnnotatedTypeFactory.INTVAL_NAME)) {
           // An @IntVal annotation is stale only if it contains an integer that the type of `node`
-          // cannot represent exactly, as for `float f = i;` where `i` is 16777217.  Otherwise, its
+          // cannot represent exactly, as `@IntVal(16777217) float` does.  Otherwise, its
           // values are run-time values, as for `float f = i;` where `i` is 20_000_000, or for
           // `double d = i;` where `i` is 16777217.
           for (Long value : atypeFactory.getIntValues(anno)) {
@@ -1919,7 +1947,8 @@ public class ValueTransfer extends CFTransfer {
         && !AnnotationUtils.areSameByName(nodeAnno, ValueAnnotatedTypeFactory.INTVAL_NAME)) {
       return;
     }
-    AnnotationMirror anno = atypeFactory.createIntRangeAnnotation(includeRoundedBounds(range, type));
+    AnnotationMirror anno =
+        atypeFactory.createIntRangeAnnotation(includeRoundedBounds(range, type));
     addAnnotationToStore(store, anno, node);
   }
 
@@ -1927,10 +1956,10 @@ public class ValueTransfer extends CFTransfer {
    * Returns {@code range}, widened to include the result of converting each of its values to {@code
    * type}, if {@code type} is floating-point. Otherwise, returns {@code range}.
    *
-   * <p>The range of a floating-point expression might describe integers from before a conversion
-   * rounded them. For example, if {@code i} is {@code @IntVal(16777217)}, then after {@code float f
-   * = i;} the range of {@code f} is [16777217, 16777217], but {@code f} is 16777216f. Rounding is
-   * monotonic, so the rounded values lie between the rounded bounds of the range.
+   * <p>The range of a floating-point expression might contain integers that its type cannot
+   * represent, such as [16777217, 16777217] for an expression of type {@code @IntVal(16777217)
+   * float}, whose value is 16777216f. Rounding is monotonic, so the rounded values lie between the
+   * rounded bounds of the range.
    *
    * @param range a range of integers
    * @param type the type of an expression whose value is in {@code range}, or is the result of
@@ -2036,10 +2065,10 @@ public class ValueTransfer extends CFTransfer {
    * Returns an annotation for the run-time values of an expression of type {@code type} whose
    * annotation in the store is {@code anno}.
    *
-   * <p>The store might give a floating-point expression the {@code @IntVal} or {@code @IntRange}
-   * annotation of an integral value that was converted to it, even though the conversion might
-   * round that value. For example, if {@code i} is {@code @IntVal(16777217)}, then after {@code
-   * float f = i;} the store gives {@code f} that annotation, but {@code f} is 16777216f. The
+   * <p>The store might give a floating-point expression an {@code @IntVal} or {@code @IntRange}
+   * annotation that contains an integer that its type cannot represent. For example, if a formal
+   * parameter {@code f} is declared as {@code @IntVal(16777217) float}, the store gives {@code f}
+   * that annotation, but the {@code float} nearest to 16777217 is 16777216f. The
    * greatest lower bound of that annotation and a {@code @DoubleVal} annotation for the values of
    * {@code f} that a comparison permits, such as {@code @DoubleVal(16777216)}, would be bottom,
    * even though the comparison is true. So, if {@code type} is floating-point, this method returns

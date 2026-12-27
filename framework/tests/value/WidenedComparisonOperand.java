@@ -456,4 +456,38 @@ public class WidenedComparisonOperand {
       @DoubleVal(5) float wrong = f;
     }
   }
+
+  void roundedFloatGreaterThanNonPositiveRange(
+      @IntVal(16777217) int i, @IntRange(from = -10, to = 0) int k) {
+    float f = i;
+    if (f > k) {
+      // `f` is 16777216f, so this branch is reachable.
+      @DoubleVal(16777216) float ok = f;
+      // :: error: (assignment)
+      @DoubleVal(0) float wrong = f;
+    }
+  }
+
+  void floatFromWideRangeGreaterThanSmallRange(
+      @IntRange(from = 16777217, to = 16777300) int i, @IntRange(from = 5, to = 5) int k) {
+    float f = i;
+    if (f > k) {
+      @IntRange(from = 16777216, to = 16777300) float ok = f;
+      // If `i` is 16777217, then `f` is 16777216f.
+      // :: error: (assignment)
+      @IntRange(from = 16777217, to = 16777300) float wrong = f;
+    }
+  }
+
+  void doubleFromWideRangeGreaterThanSmallRange(
+      @IntRange(from = 9007199254740993L, to = 9007199254741100L) long l,
+      @IntRange(from = 5, to = 5) int k) {
+    double d = l;
+    if (d > k) {
+      @IntRange(from = 9007199254740992L, to = 9007199254741100L) double ok = d;
+      // If `l` is 9007199254740993L, then `d` is 9007199254740992.0.
+      // :: error: (assignment)
+      @IntRange(from = 9007199254740993L, to = 9007199254741100L) double wrong = d;
+    }
+  }
 }
