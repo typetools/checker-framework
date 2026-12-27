@@ -4051,6 +4051,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * not permitted by {@code @SideEffectsOnly({"#1.next", "#2"})}, because {@code p} and {@code q}
    * might be the same object.
    *
+   * <p>Assigning a formal parameter does not matter if the annotation permits modifying it and the
+   * objects that are reached through it. For example, under {@code @SideEffectsOnly({"#1.next",
+   * "#2"})}, after {@code p.next = q}, {@code p.next.value++} is permitted. See {@link
+   * #storesPermittedParameter}.
+   *
    * <p>Assigning {@code null} or updating a value, as in {@code p.next = null} or {@code
    * p.index++}, does not redirect a field or array access, but it can change what a method call
    * within {@code objectExpr} returns. For example, a pure method {@code pick()} might return
@@ -4130,9 +4135,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // name cannot be assigned.
       return true;
     }
+    // A store of a permitted object can lead a method to return an object that is not permitted, as
+    // for a method that returns `next == null ? this : SHARED`.  So if `objectExpr` contains a call
+    // whose result is not known, every store matters.
+    boolean dependsOnCall = receiverChainContainsCall(withCallsResolved(objectExpr));
     for (Store store : candidateStores(nonFreshStoreIndex, objectExpr, false)) {
       if (!store.site().equals(singleExecutionSite)
-          && mightDenoteReceiverWithin(store.target(), objectExpr, false)) {
+          && mightDenoteReceiverWithin(store.target(), objectExpr, false)
+          && (dependsOnCall || !storesPermittedParameter(store))) {
         return false;
       }
     }
@@ -4162,6 +4172,40 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             && mightChangeCallResultWithin(store.target(), objectExpr)) {
           return false;
         }
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns true if every value that the given store in {@link #nonFreshAssignmentTargets} might
+   * assign is {@code null}, is immutable, or is a formal parameter that the code being checked does
+   * not reassign and whose modification the {@link SideEffectsOnly} annotation permits. An example
+   * is {@code p.next = q} under {@code @SideEffectsOnly({"#1", "#2"})}. Such a parameter always
+   * denotes the object that it denoted when the method was called.
+   *
+   * <p>This is stricter than {@link #isPermittedStoredValue}, which also permits a value such as
+   * {@code p.prev}. A store might redirect such a value, and {@link #isNotRedirectedItself}, which
+   * determines that, calls this method.
+   *
+   * @param store a store in {@link #nonFreshAssignmentTargets}
+   * @return true if {@code store} assigns only formal parameters whose modification is permitted,
+   *     immutable values, and {@code null}
+   */
+  private boolean storesPermittedParameter(Store store) {
+    List<JavaExpression> values = nonFreshStoreValues.get(store);
+    if (values == null) {
+      return false;
+    }
+    for (JavaExpression value : values) {
+      if (value instanceof ValueLiteral || TypesUtils.isImmutableTypeInJdk(value.getType())) {
+        continue;
+      }
+      if (!(value instanceof LocalVariable local)
+          || local.getElement().getKind() != ElementKind.PARAMETER
+          || !ElementUtils.isEffectivelyFinal(local.getElement())
+          || !isReachedThroughPermitted(local, false, null)) {
+        return false;
       }
     }
     return true;

@@ -494,6 +494,53 @@ public class ReassignedFieldSeonly {
     alias.value++;
   }
 
+  // The annotation permits modifying the object that `p.next` denotes after the assignment.
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignPermittedParameterThenWrite(Node p, Node q) {
+    p.next = q;
+    p.next.value++;
+    p.next.next.value++;
+    increment(p.next);
+  }
+
+  @SideEffectsOnly({"#1.next", "#2"})
+  static void assignPermittedParameterToListedThenWrite(Node p, Node q, boolean flag) {
+    p.next = flag ? q : null;
+    p.next.value++;
+  }
+
+  // The annotation permits modifying `q.next`, but not `q`.
+  @SideEffectsOnly({"#1.next", "#2.next"})
+  static void assignPartlyPermittedParameterThenWrite(Node p, Node q) {
+    p.next = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.value++;
+  }
+
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignPermittedParameterOrSharedThenWrite(Node p, Node q, boolean flag) {
+    p.next = flag ? q : SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.value++;
+  }
+
+  // `p.next.next` is `SHARED`.
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignPermittedParameterAndItsFieldThenWrite(Node p, Node q) {
+    p.next = q;
+    q.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.next.value++;
+  }
+
+  // The store might lead `pick()` to return an object other than the parameter.
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignPermittedParameterThenWriteThroughCall(Node p, Node q) {
+    p.next = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.pick(p).value++;
+  }
+
   // Assigning to a field of an object that the method created does not change what a listed
   // expression denotes.
   @SideEffectsOnly("#1.next")
@@ -1620,7 +1667,7 @@ public class ReassignedFieldSeonly {
     @SideEffectsOnly("#1")
     Link(Link p, int unused) {
       this.next = p;
-      // :: error: (purity.incorrect.sideeffectsonly)
+      // This modifies `p`, which the annotation permits.
       this.next.value++;
     }
 
@@ -1677,7 +1724,7 @@ public class ReassignedFieldSeonly {
     @SideEffectsOnly("#1")
     InnerLink(InnerLink p, int unused) {
       this.next = p;
-      // :: error: (purity.incorrect.sideeffectsonly)
+      // This modifies `p`, which the annotation permits.
       this.next.value++;
     }
   }
