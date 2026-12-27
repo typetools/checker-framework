@@ -303,7 +303,8 @@ public class SameLenTransfer extends CFTransfer {
    * Adds to {@code exprs} the Java expression of each part of {@code side} (see {@link
    * #nodesWithValueOf}) that still denotes the sequence that was compared, and adds to {@code
    * annos} the SameLen annotation of each side of {@code side} (see {@link #sidesOf}), without the
-   * expressions that might name a variable that an operand reassigns. See {@link #refineEq}.
+   * expressions that might name a variable that an operand reassigns or whose value a call in an
+   * operand might change. See {@link #refineEq}.
    *
    * <p>The annotation of a side describes the sequence that was compared even if the side's
    * expression no longer denotes that sequence. For example, after {@code a = new int[c.length]},
@@ -362,31 +363,58 @@ public class SameLenTransfer extends CFTransfer {
 
   /**
    * Returns {@code anno} without each expression that might name a variable that one of {@code
-   * operands} assigns. Returns {@code anno} itself if it is not a {@code @SameLen} annotation.
+   * operands} assigns, or whose value a call in one of {@code operands} might change. Returns
+   * {@code anno} itself if it is not a {@code @SameLen} annotation.
    *
    * @param anno an annotation from the SameLen hierarchy
    * @param operands the operands of an equality operator
-   * @return {@code anno} without each expression that might name a variable that one of {@code
-   *     operands} assigns
+   * @return {@code anno} without each expression whose value {@code operands} might change
    */
   private AnnotationMirror withoutExpressionsAssignedIn(AnnotationMirror anno, Node... operands) {
     if (!atypeFactory.areSameByClass(anno, SameLen.class)) {
       return anno;
     }
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
-    if (!dependentTypesHelper.mightNameVariableAssignedIn(
-        Collections.singletonList(anno), operands)) {
-      return anno;
-    }
-    List<String> kept = new ArrayList<>();
-    for (String expr :
-        AnnotationUtils.getElementValueArray(
-            anno, atypeFactory.sameLenValueElement, String.class)) {
-      if (!dependentTypesHelper.mightNameVariableAssignedIn(expr, operands)) {
+    List<String> expressions =
+        AnnotationUtils.getElementValueArray(anno, atypeFactory.sameLenValueElement, String.class);
+    List<String> kept = new ArrayList<>(expressions.size());
+    for (String expr : expressions) {
+      if (!dependentTypesHelper.mightNameVariableAssignedIn(expr, operands)
+          && !mightBeChangedByCallIn(expr, operands)) {
         kept.add(expr);
       }
     }
+    if (kept.size() == expressions.size()) {
+      return anno;
+    }
     return kept.isEmpty() ? UNKNOWN : atypeFactory.createSameLen(kept);
+  }
+
+  /**
+   * Returns true if a call in one of {@code operands} might change the value of {@code expression}.
+   * For example, in {@code b.length == reset().length}, where {@code b} has the type
+   * {@code @SameLen("this.slot")}, the call {@code reset()} might reassign the field {@code slot}
+   * after {@code b} is evaluated.
+   *
+   * @param expression an expression from a {@code @SameLen} annotation
+   * @param operands the operands of an equality operator
+   * @return true if a call in one of {@code operands} might change the value of {@code expression}
+   */
+  private boolean mightBeChangedByCallIn(String expression, Node... operands) {
+    TreePath path = atypeFactory.getPath(operands[0].getTree());
+    if (path == null) {
+      // The expression cannot be parsed, so be conservative.
+      return true;
+    }
+    JavaExpression expr;
+    try {
+      expr = atypeFactory.parseJavaExpressionString(expression, path);
+    } catch (JavaExpressionParseException e) {
+      // As in `propagateCombinedSameLen`, do not report the error here.  No type is refined for an
+      // expression that cannot be parsed.
+      return false;
+    }
+    return mightBeChangedByCallIn(expr, operands);
   }
 
   /**
