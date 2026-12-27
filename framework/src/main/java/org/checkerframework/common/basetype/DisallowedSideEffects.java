@@ -882,6 +882,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           return false;
         }
         if (receiver == null && atDeclaration.containsOfClass(ThisReference.class)) {
+          if (!isModifiableImplicitCallEffect(atDeclaration)) {
+            // The value is immutable, such as a `String` that `this.token()` returns, regardless of
+            // what `this` is.
+            continue;
+          }
           // The expression is, or is reached through, an object that no caller can refer to.
           return false;
         }
@@ -955,6 +960,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             continue;
           }
           if (atDeclaration.containedOfClass(ThisReference.class) != null) {
+            if (!isModifiableImplicitCallEffect(atDeclaration)) {
+              // The value is immutable, such as a `String` that `this.token()` returns, regardless
+              // of what `this` is.
+              continue;
+            }
             // The expression is reached through the object that no caller can refer to.  That
             // object is not nameable here, so the expression cannot be viewpoint-adapted; and its
             // value may be an object that existed before the call, so it cannot be dismissed as
