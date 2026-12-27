@@ -1,7 +1,6 @@
 // A constructor call retains what is known about a field whose declared type is @NonNull, unless
-// the
-// constructor might invalidate it.  Reassigning the variable through which the field is accessed
-// discards what is known about the field, and a later call does not restore it.
+// the constructor might invalidate it.  Reassigning the variable through which the field is
+// accessed discards what is known about the field, and a later call does not restore it.
 
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
 import org.checkerframework.checker.nullness.qual.NonNull;
@@ -99,6 +98,7 @@ public class ConstructorInvariantField {
   // is @NonNull, and the assignment refines the field's type to @Initialized.
 
   void refinementSideEffectFree(Holder h) {
+    // :: warning: [nulltest.redundant]
     if (h.g != null) {
       h.g = "initialized";
       new NoSideEffects();
@@ -107,6 +107,7 @@ public class ConstructorInvariantField {
   }
 
   void refinementSideEffectsOnly(Holder h) {
+    // :: warning: [nulltest.redundant]
     if (h.g != null) {
       h.g = "initialized";
       new ModifiesX(h);
@@ -115,6 +116,7 @@ public class ConstructorInvariantField {
   }
 
   void refinementSideEffectsOnlyModified(Holder h) {
+    // :: warning: [nulltest.redundant]
     if (h.x != null) {
       h.x = "initialized";
       new ModifiesX(h);
@@ -124,6 +126,7 @@ public class ConstructorInvariantField {
   }
 
   void refinementImpure(Holder h) {
+    // :: warning: [nulltest.redundant]
     if (h.g != null) {
       h.g = "initialized";
       new Impure();
