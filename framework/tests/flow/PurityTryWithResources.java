@@ -87,6 +87,53 @@ public class PurityTryWithResources {
     try (r) {}
   }
 
+  // A functional-interface parameter holds code that every caller of a side-effect-free method was
+  // required to check, so the implicit call to `close()` is permitted, as an explicit call is.
+
+  @FunctionalInterface
+  interface Closer extends AutoCloseable {
+    @Override
+    void close();
+  }
+
+  @SideEffectFree
+  void functionalParameter(Closer r) {
+    try (r) {}
+    r.close();
+  }
+
+  void functionalParameterCallers() {
+    functionalParameter(() -> {});
+    // :: error: [purity.assign.field] :: error: [purity.functional.argument]
+    functionalParameter(() -> count++);
+  }
+
+  @SideEffectFree
+  void functionalLocalVariable(Closer r) {
+    // Only the parameter itself is known to hold the value that the caller supplied.
+    // :: error: [purity.call]
+    try (Closer r2 = r) {}
+  }
+
+  Closer closerField = () -> {};
+
+  @SideEffectFree
+  void functionalField() {
+    final Closer local = closerField;
+    // :: error: [purity.call]
+    try (local) {}
+  }
+
+  // The enclosing method makes no promise about its parameter.
+  void functionalParameterOfUnannotated(Closer r) {
+    Free f =
+        () -> {
+          // :: error: [purity.call]
+          try (r) {}
+          return "";
+        };
+  }
+
   // Lambdas
 
   void lambdas(ImpureResource impure, FreeResource free) {
