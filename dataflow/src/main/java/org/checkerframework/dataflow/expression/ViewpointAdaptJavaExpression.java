@@ -6,6 +6,11 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 /**
  * This class has methods to viewpoint-adapt {@link JavaExpression} by replacing {@link
  * ThisReference} and {@link FormalParameter} expressions with the given {@link JavaExpression}s.
+ *
+ * <p>If the result contains an access to a known element of an array creation expression, the
+ * access is replaced by that element; see {@link ArrayAccess#resolveInitializer}. For example, at
+ * the call {@code m(x, y)} to a method declared as {@code m(Object... a)}, {@code #1[1]} becomes
+ * {@code y}.
  */
 public final class ViewpointAdaptJavaExpression extends JavaExpressionConverter {
 
@@ -99,5 +104,10 @@ public final class ViewpointAdaptJavaExpression extends JavaExpressionConverter 
       }
     }
     return super.visitFormalParameter(parameterExpr, unused);
+  }
+
+  @Override
+  protected JavaExpression visitArrayAccess(ArrayAccess arrayAccessExpr, Void unused) {
+    return ((ArrayAccess) super.visitArrayAccess(arrayAccessExpr, unused)).resolveInitializer();
   }
 }

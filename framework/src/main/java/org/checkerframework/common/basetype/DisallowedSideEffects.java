@@ -1024,8 +1024,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>The callee's class might be a member, local, or anonymous class; a class that is declared in
    * a static context has no enclosing instance. The result is empty if the code being checked is
-   * not a constructor, if {@code atDeclaration} is neither the callee's own {@code this} nor a
-   * formal parameter, if {@code atDeclaration} is the callee's own {@code this} and the callee is a
+   * not a constructor, if {@code atDeclaration} is none of the callee's own {@code this}, a formal
+   * parameter, and an element of an array that the call site creates for a varargs formal
+   * parameter, if {@code atDeclaration} is the callee's own {@code this} and the callee is a
    * constructor, or if the receiver or the argument that it denotes is not the object under
    * construction.
    *
@@ -1073,6 +1074,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // annotated `@SideEffectsOnly("#1")`, may modify `Outer.this`.
       denoted = arguments.get(formalParameter.getIndex() - 1);
       declaredType = formalParameter.getType();
+      isReceiver = false;
+    } else if (atDeclaration instanceof ArrayAccess) {
+      // The expression might denote an argument that the call site puts in a new array, as `#1[0]`
+      // does at the call `editFirst(this)`, where `editFirst` has a varargs formal parameter.
+      denoted =
+          replaceThisAndParameters(
+              atDeclaration, calleeThisType, receiver, UnaryOperator.identity(), arguments);
+      declaredType = atDeclaration.getType();
       isReceiver = false;
     } else {
       return Collections.emptyList();
@@ -1323,9 +1332,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if the given tree is a {@code new} expression for an object, so its value is an
-   * object that the code being checked just created. Modifying such an object is not a side effect
-   * that is visible to the caller.
+   * Returns true if the given tree is a {@code new} expression for an object, possibly within
+   * parentheses and reference casts, so its value is an object that the code being checked just
+   * created. Modifying such an object is not a side effect that is visible to the caller.
    *
    * <p>This test is made on the tree rather than on the {@link JavaExpression}, because {@link
    * JavaExpression#fromTree} maps such a tree to {@link
@@ -1338,7 +1347,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @return true if the given tree is a {@code new} expression for an object
    */
   protected static boolean isNewObjectTree(ExpressionTree tree) {
-    return TreeUtils.withoutParens(tree) instanceof NewClassTree;
+    return TreeUtils.withoutParensOrReferenceCasts(tree) instanceof NewClassTree;
   }
 
   // An enhanced `for` loop and a try-with-resources statement contain calls that appear only after
@@ -1374,7 +1383,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // A `new` expression has no `JavaExpression` representation, but the object it creates is
       // one that no caller can refer to, which is what a null receiver denotes.  Its enclosing
       // instances, if any, are checked.
-      if (TreeUtils.withoutParens(iterableExpr) instanceof NewClassTree newIterable) {
+      if (TreeUtils.withoutParensOrReferenceCasts(iterableExpr)
+          instanceof NewClassTree newIterable) {
         checkImplicitCall(node, iteratorMethod, null, newIterable, false);
       } else {
         checkImplicitCall(node, iteratorMethod, expressionFromTree(iterableExpr, thisType));
@@ -1833,7 +1843,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns {@code expr} with the callee's {@code this}, its enclosing instances, and its formal
-   * parameters replaced.
+   * parameters replaced. If the call site creates an array for a formal parameter, as when it
+   * passes several arguments to a varargs formal parameter, then an access to a known element of
+   * that array, such as {@code #1[0]}, is replaced by the element; see {@link
+   * ArrayAccess#resolveInitializer}.
    *
    * @param expr an expression written at the declaration of a method or constructor
    * @param calleeThisType the type of {@code this} in {@code expr}
@@ -1862,6 +1875,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // `FormalParameter.getIndex` is 1-based.
         int index = parameterExpr.getIndex() - 1;
         return index < arguments.size() ? arguments.get(index) : parameterExpr;
+      }
+
+      @Override
+      protected JavaExpression visitArrayAccess(ArrayAccess arrayAccessExpr, Void unused) {
+        return ((ArrayAccess) super.visitArrayAccess(arrayAccessExpr, unused)).resolveInitializer();
       }
     }.convert(expr);
   }
@@ -2453,7 +2471,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       @Nullable JavaExpression value,
       Tree node,
       ExecutableElement invokedElem) {
-    if (valueTree != null && TreeUtils.withoutParens(valueTree) instanceof NewClassTree creation) {
+    if (valueTree != null
+        && TreeUtils.withoutParensOrReferenceCasts(valueTree) instanceof NewClassTree creation) {
       return enclosingInstancesOfCreatedObject(creation, false, node, invokedElem);
     }
     if (!(value instanceof LocalVariable localVariable)
@@ -2559,7 +2578,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       NewClassTree creation, boolean onlyThis, Tree node, ExecutableElement invokedElem) {
     ExpressionTree enclosingTree = creation.getEnclosingExpression();
     if (enclosingTree != null
-        && TreeUtils.withoutParens(enclosingTree) instanceof NewClassTree enclosingCreation) {
+        && TreeUtils.withoutParensOrReferenceCasts(enclosingTree)
+            instanceof NewClassTree enclosingCreation) {
       return enclosingInstancesOfCreatedObject(enclosingCreation, onlyThis, node, invokedElem);
     }
     return Collections.emptyList();
@@ -2595,7 +2615,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   private @Nullable List<NewClassTree> freshReceiverCreations(
       @Nullable ExpressionTree receiverTree, @Nullable JavaExpression receiver, Tree node) {
-    if (receiverTree != null && TreeUtils.withoutParens(receiverTree) instanceof NewClassTree nct) {
+    if (receiverTree != null
+        && TreeUtils.withoutParensOrReferenceCasts(receiverTree) instanceof NewClassTree nct) {
       return Collections.singletonList(nct);
     }
     if (receiver instanceof LocalVariable localVariable
