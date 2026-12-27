@@ -309,4 +309,79 @@ public class InheritsFromEnclosingSeonly {
       }
     }
   }
+
+  static class CounterParent {
+    int n;
+
+    @SideEffectFree
+    CounterParent() {}
+
+    @SideEffectsOnly("this")
+    void bump() {
+      n++;
+    }
+  }
+
+  interface DefaultBumper {
+    @SideEffectsOnly("this")
+    default void bumpDefault() {}
+  }
+
+  // The receiver of `CounterChild.super.bump()` is `CounterChild.this`.
+  static class CounterChild extends CounterParent implements DefaultBumper {
+    @SideEffectsOnly("this")
+    void bumpViaOwnQualifiedSuper() {
+      CounterChild.super.bump();
+      DefaultBumper.super.bumpDefault();
+    }
+
+    @SideEffectsOnly("#1")
+    void bumpViaOwnQualifiedSuperNotPermitted(int[] a) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      CounterChild.super.bump();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      DefaultBumper.super.bumpDefault();
+    }
+
+    class InCounterChild extends CounterParent implements DefaultBumper {
+      @SideEffectsOnly("CounterChild.this")
+      void bumpViaQualifiedSuper() {
+        CounterChild.super.bump();
+        // :: error: (purity.incorrect.sideeffectsonly)
+        super.bump();
+      }
+
+      @SideEffectsOnly("CounterChild.this.n")
+      void bumpViaQualifiedSuperNotPermitted() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        CounterChild.super.bump();
+      }
+
+      // A qualified `super` that names an interface denotes `this`, even though the enclosing class
+      // also implements the interface.
+      @SideEffectsOnly("this.n")
+      void bumpViaInterfaceNotPermitted() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        DefaultBumper.super.bumpDefault();
+      }
+
+      @SideEffectsOnly("CounterChild.this")
+      void bumpViaInterfacePermittingEnclosing() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        DefaultBumper.super.bumpDefault();
+      }
+
+      @SideEffectsOnly("this")
+      void bumpViaInterface() {
+        DefaultBumper.super.bumpDefault();
+      }
+
+      // A constructor may modify the object under construction, but not its enclosing instance.
+      @SideEffectsOnly("this")
+      InCounterChild() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        CounterChild.super.bump();
+      }
+    }
+  }
 }
