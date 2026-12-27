@@ -637,6 +637,9 @@ report a resource that remains open on that path.  However, the Resource
 Leak Checker does not follow that path if the list ignores every exception
 type that the \<close()> call might throw (including \<RuntimeException> and
 \<Error>), because then it never reaches the call to \<addSuppressed()>.
+(If \<close()> is annotated with \<@TerminatesExecution>, then the Resource
+Leak Checker does not follow that path if the list ignores both those types
+and the type of the propagating exception.)
 
 
 \sectionAndLabel{Closing a resource only if an operation fails}{resource-leak-success-flag}
