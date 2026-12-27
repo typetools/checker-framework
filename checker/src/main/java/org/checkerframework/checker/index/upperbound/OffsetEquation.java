@@ -99,25 +99,33 @@ public class OffsetEquation {
 
     OffsetEquation that = (OffsetEquation) o;
 
-    if (intValue != that.intValue) {
-      return false;
-    }
-    if (addedTerms.size() != that.addedTerms.size()
-        || !addedTerms.containsAll(that.addedTerms)
-        || !that.addedTerms.containsAll(addedTerms)) {
-      return false;
-    }
-    if (subtractedTerms.size() != that.subtractedTerms.size()
-        || !subtractedTerms.containsAll(that.subtractedTerms)
-        || !that.subtractedTerms.containsAll(subtractedTerms)) {
-      return false;
-    }
-    return error != null ? error.equals(that.error) : that.error == null;
+    return intValue == that.intValue
+        && addedTerms.size() == that.addedTerms.size()
+        && subtractedTerms.size() == that.subtractedTerms.size()
+        && sorted(addedTerms).equals(sorted(that.addedTerms))
+        && sorted(subtractedTerms).equals(sorted(that.subtractedTerms))
+        && Objects.equals(error, that.error);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(addedTerms, subtractedTerms, intValue, error);
+    return Objects.hash(sorted(addedTerms), sorted(subtractedTerms), intValue, error);
+  }
+
+  /**
+   * Returns the elements of {@code terms} in sorted order. Two lists of terms represent the same
+   * sum if this method returns equal lists for them.
+   *
+   * @param terms a list of terms; this method does not side-effect it
+   * @return the elements of {@code terms} in sorted order; might be {@code terms} itself
+   */
+  private static List<String> sorted(List<String> terms) {
+    if (terms.size() <= 1) {
+      return terms;
+    }
+    List<String> result = new ArrayList<>(terms);
+    Collections.sort(result);
+    return result;
   }
 
   @Override
