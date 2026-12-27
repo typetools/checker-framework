@@ -1077,6 +1077,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * so its intersection with {@code @SideEffectsOnly("this.backing")} is {@code this.backing},
    * which might be an object that existed before the call, even if the receiver is not.
    *
+   * <p>The intersection compares expressions, not the objects that they evaluate to. If two
+   * contracts permit modifying different expressions, such as {@code State.a} and {@code State.b},
+   * then their intersection is empty, even though the two expressions might be aliased and the
+   * method that runs may modify an object that both expressions reach. This check has no alias
+   * information, so it does not report such a modification.
+   *
    * <p>If any of the methods modifies nothing, then neither does the call. If the {@link
    * SideEffectsOnly} annotation of the method being checked covers everything that the contract of
    * any of the methods permits (see {@link #isCoveredImplicitCall}), then the call's side effects
@@ -1382,16 +1388,21 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * <p>This differs from {@link JavaExpression#isModifiableByOtherCode()} for a method call. That
    * returns false if the call's receiver and arguments are unmodifiable, even though the method
    * might return a mutable object, as a static getter that returns a global list does. So, a method
-   * call's value is considered unmodifiable only if its type is immutable.
+   * call's value is considered unmodifiable only if its type is immutable. If its type is a type
+   * variable, such as {@code T} in {@code <T extends String> T m()}, then the type variable's bound
+   * determines whether it is immutable.
    *
    * @param expr an expression that an implicit call's contract permits the call to modify, written
    *     at the call site
    * @return true if the value of {@code expr} might be modifiable by other code
    */
   protected boolean isModifiableImplicitCallEffect(JavaExpression expr) {
-    return expr instanceof MethodCall
-        ? !TypesUtils.isImmutableTypeInJdk(expr.getType())
-        : expr.isModifiableByOtherCode();
+    if (!(expr instanceof MethodCall)) {
+      return expr.isModifiableByOtherCode();
+    }
+    // The erasure of a type variable is the erasure of its leftmost bound.
+    Types types = checker.getProcessingEnvironment().getTypeUtils();
+    return !TypesUtils.isImmutableTypeInJdk(types.erasure(expr.getType()));
   }
 
   /**
