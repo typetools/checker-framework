@@ -561,6 +561,62 @@ public class ReassignedFieldSeonly {
     fillObject(p.data);
   }
 
+  // A copy of a local variable that always holds a new array of primitives does too.
+  @SideEffectsOnly("#1")
+  static void reassignCopiedPrimitiveArrayLocalToObjectFieldThenCall(ObjectHolder p) {
+    Object scratch = new int[1];
+    Object copy = scratch;
+    p.data = copy;
+    fillObject(p.data);
+  }
+
+  // The copy might hold an array that existed before the call.
+  @SideEffectsOnly("#1")
+  static void reassignCopiedMaybeExistingArrayLocalToObjectFieldThenCall(
+      ObjectHolder p, int[] existing, boolean b) {
+    Object scratch = b ? new int[1] : existing;
+    Object copy = scratch;
+    p.data = copy;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    fillObject(p.data);
+  }
+
+  // A callee cannot modify a primitive value or a String.
+  @SideEffectsOnly("#1")
+  static void assignPrimitiveThenPass(Node p) {
+    p.value = 1;
+    fillObject(p.value);
+  }
+
+  static class StringHolder {
+    String name;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignStringThenPass(StringHolder p, String s) {
+    p.name = s;
+    fillObject(p.name);
+  }
+
+  @SideEffectsOnly("#1.value")
+  static void setValue(Node n) {
+    n.value = 1;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignPrimitiveThenCallSetter(Node p) {
+    p.value = 2;
+    setValue(p);
+  }
+
+  // The callee assigns to `SHARED.value`, even though the type of `p.next.value` is primitive.
+  @SideEffectsOnly("#1")
+  static void reassignThenCallSetter(Node p) {
+    p.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    setValue(p.next);
+  }
+
   // A slot that holds an `int` is never a slot that holds an array, so assigning to `a[0][0]` does
   // not change which array `a[0]` denotes.
   @SideEffectsOnly("#1")

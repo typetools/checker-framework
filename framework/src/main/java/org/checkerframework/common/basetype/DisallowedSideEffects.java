@@ -256,16 +256,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (isNullOnly(value, nullOnlyLocals)) {
         // Assigning `null` does not make an expression denote another object:  `null` has no
         // fields or elements.
+      } else if (isNewPrimitiveArrayOrNull(value, primitiveArrayLocals)) {
+        // A local variable whose static type is `Object` might always hold a new array of
+        // primitives, as `scratch` and `copy` do after
+        // `Object scratch = new int[1]; Object copy = scratch;`.  `freshLocals` does not contain
+        // `copy`.
+        newPrimitiveArrayAssignmentTargets.add(target);
       } else if (isFreshOrNullOrUnderConstruction(
           value,
           assignment.unqualifiedThisIsOwn(),
           constructorBeingChecked == null ? null : constructorBeingChecked.getEnclosingElement(),
           freshLocals)) {
-        // A local variable whose static type is `Object` might always hold an array of primitives,
-        // as `scratch` does after `Object scratch = new int[1];`.
         if (isPrimitiveArray(target.getType())
-            || isPrimitiveArray(TreeUtils.typeOf(TreeUtils.withoutParensOrReferenceCasts(value)))
-            || isNewPrimitiveArrayOrNull(value, primitiveArrayLocals)) {
+            || isPrimitiveArray(TreeUtils.typeOf(TreeUtils.withoutParensOrReferenceCasts(value)))) {
           newPrimitiveArrayAssignmentTargets.add(target);
         } else {
           newAssignmentTargets.add(target);
@@ -1160,6 +1163,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * {@code reset(p.next)} is not covered by {@code @SideEffectsOnly("#1")}, even though {@code
    * p.next.value = 0} is.
    *
+   * <p>If the expression's value is mutated and its type is immutable, such as {@code int}, then an
+   * assignment to the expression itself does not matter, only an assignment to a receiver strictly
+   * within it. A callee cannot modify such a value; at most, it assigns to the field or array
+   * element that the expression denotes. For example, after {@code p.value = 1}, {@code p.value}
+   * still denotes a field of the same object. But after {@code p.next = q}, {@code p.next.value}
+   * denotes a field of {@code q}.
+   *
    * <p>This method compares each assignment target with the object's expression and its receivers
    * by field rather than syntactically, in the sense of {@link #mightDenoteReceiverWithin}. For
    * example, after {@code q.next = r;}, {@code p.next.value++} is not covered by the annotation
@@ -1224,8 +1234,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // Even a listed target is not covered if its receiver might denote a different object than on
     // entry.  For example, under `@SideEffectsOnly({"#1.next", "#1.next.value"})`, after
     // `p.next = q;` the target `p.next.value` is `q.value`.
-    for (JavaExpression target : candidateTargets(nonFreshTargetIndex, modified, false)) {
-      if (mightDenoteReceiverWithin(target, modified, false)) {
+    // If the value of `modified` is immutable, then a callee can only assign to the location that
+    // `modified` denotes, so an assignment to `modified` itself is irrelevant.
+    boolean isImmutable = TypesUtils.isImmutableTypeInJdk(modified.getType());
+    for (JavaExpression target : candidateTargets(nonFreshTargetIndex, modified, isImmutable)) {
+      if (mightDenoteReceiverWithin(target, modified, isImmutable)) {
         return false;
       }
     }
@@ -1233,8 +1246,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // to one of its own fields is covered.  But a callee that is passed `modified` might also
     // modify the objects that are reached through it, and a field of the new object might be an
     // object that existed before the call.  A new array of primitives has no such field.
-    for (JavaExpression target : candidateTargets(newTargetIndex, modified, isAssignmentTarget)) {
-      if (mightDenoteReceiverWithin(target, modified, isAssignmentTarget)) {
+    boolean ignoreModified = isAssignmentTarget || isImmutable;
+    for (JavaExpression target : candidateTargets(newTargetIndex, modified, ignoreModified)) {
+      if (mightDenoteReceiverWithin(target, modified, ignoreModified)) {
         return false;
       }
     }
