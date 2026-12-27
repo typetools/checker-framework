@@ -2332,7 +2332,8 @@ public class MustCallConsistencyAnalyzer {
     // had its inferred types erased.  The store before the RHS reflects the evaluation of the
     // operands of the RHS, including any resets and any subsequent calls in them.  But if the RHS
     // is itself an invocation of a @CreatesMustCallFor method that resets the field, as in
-    // `this.f = this.f.resetAndReturn()`, then the methods called on the field before the
+    // `this.f = this.f.resetAndReturn()`, or that resets the object that contains the field, as in
+    // `this.f = this.refillAndReturn()`, then the methods called on the field before the
     // invocation do not satisfy the obligation that the reset creates.
     AccumulationStore cmStoreBefore = cmAtf.getStoreBefore(rhs);
     boolean rhsResetsLhs =
@@ -2437,8 +2438,10 @@ public class MustCallConsistencyAnalyzer {
 
   /**
    * Returns true if {@code invocation} invokes a {@code @CreatesMustCallFor} method whose target,
-   * viewpoint-adapted to the invocation, is {@code field}. This method considers only {@code
-   * invocation} itself, not its operands.
+   * viewpoint-adapted to the invocation, is {@code field} or an object through which {@code field}
+   * is accessed. In the latter case, the invoked method might assign a new value to {@code field}.
+   * For example, a method annotated as {@code @CreatesMustCallFor("this")} might assign a new value
+   * to {@code this.f}. This method considers only {@code invocation} itself, not its operands.
    *
    * <p>The result is true even if the method returns its receiver, as in {@code this.f =
    * this.f.resetAndReturnThis()}, which does not lose the object in {@code this.f}. The type of
@@ -2450,7 +2453,8 @@ public class MustCallConsistencyAnalyzer {
    *     field}
    * @param field the left-hand side of the assignment
    * @param path the path to the assignment
-   * @return true if {@code invocation} resets {@code field}
+   * @return true if {@code invocation} resets {@code field} or an object through which {@code
+   *     field} is accessed
    */
   private boolean resetsField(
       MethodInvocationNode invocation, FieldAccessNode field, TreePath path) {
@@ -2488,8 +2492,18 @@ public class MustCallConsistencyAnalyzer {
           isOuterThis
               ? ViewpointAdaptJavaExpression.viewpointAdapt(target, arguments)
               : ViewpointAdaptJavaExpression.viewpointAdapt(target, receiver, arguments);
-      if (areSameField(adaptedTarget, fieldExpr, isOuterThis)) {
-        return true;
+      // Compare the target to the field, such as `this.f.g`, and to each object through which the
+      // field is accessed, such as `this.f` and `this`.  Resetting such an object might assign a new
+      // value to the field.
+      JavaExpression resettable = fieldExpr;
+      while (true) {
+        if (areSameField(adaptedTarget, resettable, isOuterThis)) {
+          return true;
+        }
+        if (!(resettable instanceof FieldAccess fieldAccess) || fieldAccess.isStatic()) {
+          break;
+        }
+        resettable = fieldAccess.getReceiver();
       }
     }
     return false;
