@@ -502,4 +502,97 @@ public class TypeVariableSubtypeOfIgnoredPosition {
     // :: error: [type.arguments.not.inferred]
     @NonNull U u = getSame(h);
   }
+
+  interface NullableUExtendsHolderIHolder2<U extends @Nullable Object>
+      extends IHolder2<Holder<? extends @Nullable U>, @NonNull U> {}
+
+  interface NonNullUExtendsHolderIHolder2<U extends @Nullable Object>
+      extends IHolder2<Holder<? extends @NonNull U>, @NonNull U> {}
+
+  interface NullableUSuperHolderIHolder2<U extends @Nullable Object>
+      extends IHolder2<Holder<? super @Nullable U>, @NonNull U> {}
+
+  interface NonNullUSuperHolderIHolder2<U extends @Nullable Object>
+      extends IHolder2<Holder<? super @NonNull U>, @NonNull U> {}
+
+  static <B extends @Nullable Object> void takeNestedExtends(IHolder2<Holder<? extends B>, B> h) {}
+
+  static <B extends @Nullable Object> void takeNestedSuper(IHolder2<Holder<? super B>, B> h) {}
+
+  static <B extends @Nullable Object> void takeExtendsNestedExtends(
+      IHolder2<? extends Holder<? extends B>, B> h) {}
+
+  // One use of B is the bound of a wildcard that is nested in Holder, and another is not nested.
+  // The first component of the upper bound of H would give B conflicting bounds that involve both
+  // @Nullable U and @NonNull U, so inference views H through the second component.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUExtendsHolderIHolder2<U> & NonNullUExtendsHolderIHolder2<U>>
+      void testIntersectionNestedExtendsWildcard(H h) {
+    takeNestedExtends(h);
+    takeExtendsNestedExtends(h);
+  }
+
+  static <
+          U extends @Nullable Object,
+          H extends NullableUSuperHolderIHolder2<U> & NonNullUSuperHolderIHolder2<U>>
+      void testIntersectionNestedSuperWildcard(H h) {
+    takeNestedSuper(h);
+  }
+
+  static class Outer<O extends @Nullable Object> {
+    class Inner {}
+
+    class GenericInner<I extends @Nullable Object> {}
+  }
+
+  interface NullableUOuterIHolder2<U extends @Nullable Object>
+      extends IHolder2<Outer<@Nullable U>.Inner, @NonNull U> {}
+
+  interface NonNullUOuterIHolder2<U extends @Nullable Object>
+      extends IHolder2<Outer<@NonNull U>.Inner, @NonNull U> {}
+
+  interface NullableUOuterGenericIHolder2<U extends @Nullable Object>
+      extends IHolder2<Outer<@Nullable U>.GenericInner<@NonNull U>, @NonNull String> {}
+
+  interface NonNullUOuterGenericIHolder2<U extends @Nullable Object>
+      extends IHolder2<Outer<@NonNull U>.GenericInner<@NonNull U>, @NonNull String> {}
+
+  static <B extends @Nullable Object> void takeOuter(IHolder2<Outer<B>.Inner, B> h) {}
+
+  static <B extends @Nullable Object> void takeExtendsOuter(
+      IHolder2<? extends Outer<B>.Inner, B> h) {}
+
+  static <B extends @Nullable Object> void takeOuterGeneric(
+      IHolder2<Outer<B>.GenericInner<B>, @NonNull String> h) {}
+
+  static <B extends @Nullable Object> void takeOuterFirst(
+      IHolder2<Outer<B>.Inner, ?> h, Box<B> b) {}
+
+  // One use of B is a type argument of an enclosing type.  The first component of the upper bound
+  // of H would make B equal to both @Nullable U and @NonNull U, so inference views H through the
+  // second component.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUOuterIHolder2<U> & NonNullUOuterIHolder2<U>>
+      void testIntersectionEnclosingType(H h) {
+    takeOuter(h);
+    takeExtendsOuter(h);
+  }
+
+  static <
+          U extends @Nullable Object,
+          H extends NullableUOuterGenericIHolder2<U> & NonNullUOuterGenericIHolder2<U>>
+      void testIntersectionEnclosingTypeOfGeneric(H h) {
+    takeOuterGeneric(h);
+  }
+
+  // At the type argument that contains B, the components differ only in the enclosing type.  The
+  // second argument makes B @NonNull U, so inference must defer its choice of a component.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUOuterIHolder2<U> & NonNullUOuterIHolder2<U>>
+      void testIntersectionEnclosingTypeFirst(H h, Box<@NonNull U> nonNullU) {
+    takeOuterFirst(h, nonNullU);
+  }
 }
