@@ -822,6 +822,81 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // The guard empties `first`, which might be `xs` or `ys`.
+  void sideEffectsOnlyBindingVariableConditionalSelectorLastCase(
+      List<String> xs, List<String> ys, boolean b) {
+    if (xs.isEmpty() || ys.isEmpty()) {
+      return;
+    }
+    switch (b ? xs : ys) {
+      case List<String> first when clearOnly(first) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(ys);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // The guard empties `saved`, which might be `xs` or `ys`.
+  void sideEffectsOnlyConditionalAssignmentSelectorLastCase(
+      List<String> xs, List<String> ys, boolean b) {
+    if (xs.isEmpty() || ys.isEmpty()) {
+      return;
+    }
+    List<String> saved;
+    switch (saved = b ? xs : ys) {
+      case List<String> first when clearOnly(saved) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(ys);
+      }
+    }
+  }
+
+  // The guard empties `xs`.  The switch does not make `ys` an alias of `xs`, so `ys` remains
+  // non-empty.
+  void sideEffectsOnlyConditionalSelectorOtherBranch(List<String> xs, List<String> ys, boolean b) {
+    if (xs.isEmpty() || ys.isEmpty()) {
+      return;
+    }
+    switch (b ? xs : ys) {
+      case List<String> first when clearOnly(xs) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        requireNonEmpty(ys);
+      }
+    }
+  }
+
+  // The guard of the inner switch empties `inner`, which is the same object as `outer` and thus
+  // might be `xs` or `ys`.
+  void sideEffectsOnlyNestedSwitchConditionalSelectorLastCase(
+      List<String> xs, List<String> ys, boolean b) {
+    if (xs.isEmpty() || ys.isEmpty()) {
+      return;
+    }
+    switch (b ? xs : ys) {
+      case List<String> outer
+          when switch (outer) {
+            case List<String> inner when clearOnly(inner) -> false;
+            case List<String> other -> false;
+          } -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(ys);
+      }
+    }
+  }
+
   // The guard of the outer switch contains an inner switch on `outer`, which is the same object as
   // `xs`.  The guard of the inner switch empties `inner`, which is that object too.
   void sideEffectsOnlyNestedSwitchLastCase(List<String> xs) {
