@@ -928,6 +928,12 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * {@code castType}. For example, if {@code exprAnno} is {@code @IntRange(from = 200, to = 210)}
    * and {@code castType} is {@code byte}, the result is {@code @IntRange(from = -56, to = -46)}.
    *
+   * <p>If {@link Range#ignoreOverflow} is true, then a cast of an {@link IntRange} does not wrap: a
+   * bound that is outside the range of {@code castType} becomes the nearest value of {@code
+   * castType}. For example, casting {@code @IntRange(from = 120, to = 129)} to {@code byte} yields
+   * the values from 120 to 127. An unsigned cast wraps regardless of {@link Range#ignoreOverflow}
+   * if the range has at most {@link #MAX_VALUES} values.
+   *
    * @param exprAnno an annotation of a value that a cast converts
    * @param exprType the type of the value that the cast converts
    * @param castType the type that the cast converts the value to
@@ -954,6 +960,10 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
         return createIntRangeAnnotation(NumberUtils.castRange(castType, range));
       }
     } else {
+      if (range != null && Range.ignoreOverflow && !isUnsigned) {
+        // Clip the range, because getValuesCastedToType wraps each value that overflows.
+        exprAnno = createIntRangeAnnotation(NumberUtils.castRange(castType, range));
+      }
       List<?> values =
           ValueCheckerUtils.getValuesCastedToType(exprAnno, castType, isUnsigned, this);
       return createResultingAnnotation(castType, values);
