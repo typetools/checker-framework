@@ -1,5 +1,6 @@
 package org.checkerframework.common.accumulation;
 
+import java.util.Collections;
 import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -50,12 +51,23 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
    * <p>Likewise, if the store has no value for {@code expr} and the declared type of {@code expr}
    * (such as the declared type of a field) is a predicate, then this implementation accumulates
    * {@code newAnno}'s values into what that predicate says about values having been accumulated.
+   *
+   * <p>If {@code newAnno} is a predicate, such as in a postcondition, then values that {@code
+   * newAnno} does not determine might have been accumulated. Therefore, this implementation
+   * combines {@code newAnno} with only what the old predicate says about values having been
+   * accumulated. For example, if the old predicate is {@code "a || !b"} and {@code newAnno} is the
+   * predicate {@code "b"}, then the result is {@code "b"}.
    */
   @Override
   protected void insertOrRefine(
       JavaExpression expr, AnnotationMirror newAnno, boolean permitNondeterministic) {
     AccumulationAnnotatedTypeFactory atypeFactory =
         (AccumulationAnnotatedTypeFactory) analysis.getTypeFactory();
+    if (atypeFactory.isPredicate(newAnno)
+        && canInsertJavaExpression(expr)
+        && (permitNondeterministic || expr.isDeterministic(atypeFactory))) {
+      forgetNegativeFacts(expr, permitNondeterministic);
+    }
     if (atypeFactory.isAccumulatorAnnotation(newAnno)
         && canInsertJavaExpression(expr)
         && (permitNondeterministic || expr.isDeterministic(atypeFactory))) {
@@ -88,6 +100,35 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
       }
     }
     super.insertOrRefine(expr, newAnno, permitNondeterministic);
+  }
+
+  /**
+   * If the value of {@code expr} is a predicate, replaces it by what the predicate says about
+   * values having been accumulated. If this store has no value for {@code expr}, uses its declared
+   * type instead. The value retains its set of accumulated values, if any.
+   *
+   * @param expr an expression that can be inserted in this store
+   * @param permitNondeterministic whether nondeterministic expressions may be inserted
+   */
+  private void forgetNegativeFacts(JavaExpression expr, boolean permitNondeterministic) {
+    AccumulationAnnotatedTypeFactory atypeFactory =
+        (AccumulationAnnotatedTypeFactory) analysis.getTypeFactory();
+    AccumulationValue oldValue = getValue(expr);
+    AnnotationMirror oldAnno =
+        oldValue == null
+            ? atypeFactory.declaredAnnotation(expr)
+            : atypeFactory
+                .getQualifierHierarchy()
+                .findAnnotationInHierarchy(oldValue.getAnnotations(), atypeFactory.top);
+    if (oldAnno == null || !atypeFactory.isPredicate(oldAnno)) {
+      return;
+    }
+    AccumulationValue positiveValue =
+        analysis
+            .createSingleAnnotationValue(atypeFactory.forgetNegativeFacts(oldAnno), expr.getType())
+            .retainingAccumulatedValuesOf(oldValue, Collections.emptyList());
+    clearValue(expr);
+    insertValue(expr, positiveValue, permitNondeterministic);
   }
 
   /**
