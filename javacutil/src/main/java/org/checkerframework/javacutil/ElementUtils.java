@@ -1022,10 +1022,36 @@ public final class ElementUtils {
    */
   public static @Nullable ExecutableElement resolveNoArgumentCall(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
+    Context ctx = InternalUtils.getJavacContext(env);
+    com.sun.tools.javac.code.Types javacTypes = com.sun.tools.javac.code.Types.instance(ctx);
+    Symbol.TypeSymbol origin = ((Type) TypesUtils.upperBound(receiverType)).tsym;
+    MethodSymbol result = null;
+    for (ExecutableElement candidate : getNoArgumentMethods(receiverType, methodName, env)) {
+      MethodSymbol method = (MethodSymbol) candidate;
+      if (result == null || takesPrecedence(method, result, origin, javacTypes)) {
+        result = method;
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns every declaration, in {@code receiverType} and its supertypes, of a no-argument
+   * instance method named {@code methodName} that can be invoked through a receiver of type {@code
+   * receiverType}. The result includes overridden declarations.
+   *
+   * @param receiverType the type of the receiver expression
+   * @param methodName the name of the method
+   * @param env the processing environment
+   * @return the declarations of the method; empty if {@code receiverType} has no such method
+   * @see #resolveNoArgumentCall
+   */
+  public static List<ExecutableElement> getNoArgumentMethods(
+      TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
     TypeMirror upperBound = TypesUtils.upperBound(receiverType);
     if (upperBound.getKind() != TypeKind.DECLARED
         && upperBound.getKind() != TypeKind.INTERSECTION) {
-      return null;
+      return Collections.emptyList();
     }
     Context ctx = InternalUtils.getJavacContext(env);
     com.sun.tools.javac.code.Types javacTypes = com.sun.tools.javac.code.Types.instance(ctx);
@@ -1036,7 +1062,7 @@ public final class ElementUtils {
     // Symbol$CompletionFailure exception.  See
     // https://github.com/typetools/checker-framework/issues/6396.  Searching the members of every
     // supertype avoids the crash.
-    MethodSymbol result = null;
+    List<ExecutableElement> result = new ArrayList<>();
     for (Type supertype : javacTypes.closure((Type) upperBound)) {
       for (Symbol member : supertype.tsym.members().getSymbolsByName(name)) {
         // A static or private method is not invoked through the receiver, and neither is a method
@@ -1046,9 +1072,8 @@ public final class ElementUtils {
         if (member instanceof MethodSymbol method
             && method.getParameters().isEmpty()
             && (method.flags() & (Flags.STATIC | Flags.PRIVATE | Flags.SYNTHETIC)) == 0
-            && method.isInheritedIn(origin, javacTypes)
-            && (result == null || takesPrecedence(method, result, origin, javacTypes))) {
-          result = method;
+            && method.isInheritedIn(origin, javacTypes)) {
+          result.add(method);
         }
       }
     }
