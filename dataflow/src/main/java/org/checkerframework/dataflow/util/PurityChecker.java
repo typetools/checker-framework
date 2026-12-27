@@ -1133,25 +1133,25 @@ public final class PurityChecker {
     }
 
     /**
-     * Returns the purity that {@code tree} can be assumed to have beyond {@code invoked}'s own
-     * annotations: if {@code tree} invokes the functional method of an effectively final
-     * functional-interface parameter of the method being checked, the purity that every call to the
-     * method required of the argument; otherwise, an empty set.
+     * Returns the purity that a call of {@code invoked} on {@code receiver} can be assumed to have
+     * beyond {@code invoked}'s own annotations: if the call invokes the functional method of an
+     * effectively final functional-interface parameter of the method being checked, the purity that
+     * every call to the method required of the argument; otherwise, an empty set.
      *
-     * @param tree a method invocation
+     * @param receiver the receiver of a method call, or null if the call has no explicit receiver
      * @param invoked the invoked method
      * @return the purity that a call to a functional-interface parameter of the enclosing method
      *     can be assumed to have, or an empty set
      */
     private EnumSet<PurityKind> functionalParameterCallPurity(
-        MethodInvocationTree tree, ExecutableElement invoked) {
+        @Nullable ExpressionTree receiver, ExecutableElement invoked) {
       ProcessingEnvironment env = this.env;
       if (env == null) {
         // There is no enclosing method.
         return EnumSet.noneOf(PurityKind.class);
       }
       return PurityChecker.functionalParameterCallPurity(
-          annoProvider, TreeUtils.getReceiverTree(tree), invoked, enclosingMethod, env);
+          annoProvider, receiver, invoked, enclosingMethod, env);
     }
 
     @Override
@@ -1163,7 +1163,9 @@ public final class PurityChecker {
     /**
      * A try-with-resources statement calls the {@code close()} method of each of its resources.
      * That call does not appear in the source code, so {@link #visitMethodInvocation} does not
-     * check it.
+     * check it. As for an explicit call, if the resource is a functional-interface parameter of the
+     * method being checked, then every caller of the method was required to supply code with the
+     * purity that the method promises; see {@link #functionalParameterCallPurity}.
      *
      * <p>A {@code close()} method returns no value, so calling it does not affect determinism.
      *
@@ -1179,7 +1181,11 @@ public final class PurityChecker {
               env == null
                   ? null
                   : ElementUtils.resolveNoArgumentCall(TreeUtils.typeOf(resource), "close", env);
-          if (closeMethod == null || !PurityUtils.isSideEffectFree(annoProvider, closeMethod)) {
+          if (closeMethod == null
+              || !(PurityUtils.isSideEffectFree(annoProvider, closeMethod)
+                  || (resource instanceof ExpressionTree resourceExpr
+                      && functionalParameterCallPurity(resourceExpr, closeMethod)
+                          .contains(PurityKind.SIDE_EFFECT_FREE)))) {
             purityResult.addNotSEFreeReason(resource, "call");
           }
         }
@@ -1258,7 +1264,7 @@ public final class PurityChecker {
     public Void visitMethodInvocation(MethodInvocationTree tree, Void ignore) {
       ExecutableElement elt = TreeUtils.elementFromUse(tree);
       EnumSet<PurityKind> callPurityKinds = PurityUtils.getPurityKinds(annoProvider, elt);
-      callPurityKinds.addAll(functionalParameterCallPurity(tree, elt));
+      callPurityKinds.addAll(functionalParameterCallPurity(TreeUtils.getReceiverTree(tree), elt));
       boolean pureGetter = assumePureGetters && ElementUtils.isGetter(elt);
       if (assumeSideEffectFree || pureGetter) {
         callPurityKinds.add(PurityKind.SIDE_EFFECT_FREE);
