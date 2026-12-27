@@ -924,7 +924,7 @@ public class MustCallConsistencyAnalyzer {
         // getCreatesMustCallForExpressionsAtInvocation above issues it.
         continue;
       }
-      if (target instanceof Unknown) {
+      if (target instanceof Unknown || target instanceof SuperReference) {
         // The call to getCreatesMustCallForExpressionsAtInvocation above issues an error.
         continue;
       }
@@ -938,7 +938,14 @@ public class MustCallConsistencyAnalyzer {
         unmatchableTargets.add(target);
         continue;
       }
-      if (!isQualifiedOuterThis) {
+      if (target instanceof ThisReference) {
+        if (!isQualifiedOuterThis) {
+          // The target is the receiver.  Do not use `atMethodInvocation`, which adapts `this` to a
+          // `super` receiver as a `this` whose type is the superclass.  `areSame` would not match
+          // that to the caller's `this`; see `superToThisOfEnclosingClass`.
+          target = receiver;
+        }
+      } else {
         target = target.atMethodInvocation(node);
       }
       // ThisReference#equals ignores the type, so compare with areSame.
@@ -1057,11 +1064,11 @@ public class MustCallConsistencyAnalyzer {
   private static JavaExpression superToThisOfEnclosingClass(
       JavaExpression expression, TreePath invocationPath) {
     TypeElement qualifier = qualifierOfQualifiedSuper(expression);
-    if (qualifier != null && !qualifier.getKind().isInterface()) {
+    if (qualifier != null) {
       // A class-qualified `Outer.super` denotes `Outer.this`.
       return new ThisReference(qualifier.asType());
     }
-    if (!(expression instanceof SuperReference) && qualifier == null) {
+    if (!(expression instanceof SuperReference)) {
       return expression;
     }
     // An unqualified `super`, or an interface-qualified `Iface.super`, denotes `this`.
@@ -1073,15 +1080,16 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * If {@code expression} is a qualified {@code super}, as in {@code Outer.super} or {@code
-   * Iface.super}, returns the class or interface that qualifies it. Otherwise, returns null. The
-   * CFG represents a qualified {@code super} as a field access whose field is named "super" and
-   * whose receiver is a class name, so {@link JavaExpression#fromNode} converts it to a {@link
-   * FieldAccess} rather than to a {@link SuperReference}.
+   * If {@code expression} is a class-qualified {@code super}, as in {@code Outer.super}, returns
+   * the class that qualifies it. Otherwise, returns null. The CFG represents a qualified {@code
+   * super} as a field access whose field is named "super" and whose receiver is a class name.
+   * {@link JavaExpression#fromNode} converts a class-qualified {@code super} to a {@link
+   * FieldAccess}, but it converts an interface-qualified {@code Iface.super} to a {@link
+   * SuperReference}, for which this method returns null.
    *
    * @param expression an expression
-   * @return the class or interface that qualifies {@code expression} if it is a qualified {@code
-   *     super}; otherwise null
+   * @return the class that qualifies {@code expression} if it is a class-qualified {@code super};
+   *     otherwise null
    */
   public static @Nullable TypeElement qualifierOfQualifiedSuper(JavaExpression expression) {
     if (expression instanceof FieldAccess fieldAccess
@@ -2390,20 +2398,20 @@ public class MustCallConsistencyAnalyzer {
           checked.add(targetStrWithoutAdaptation);
           continue;
         }
+        if (target instanceof SuperReference
+            && receiverThisClass != null
+            && Objects.equals(receiverThisClass, innermostEnclosingClass(assignmentPath))) {
+          // `CreatesMustCallForToJavaExpression` rejects a target of `super` at the declaration of
+          // `enclosingMethod`, so matching it to the object that `super` denotes here avoids a
+          // redundant error.
+          return;
+        }
         targetStr = target.toString();
       } catch (JavaExpressionParseException e) {
         // Do not report the error here; that would duplicate the one that
         // `CreatesMustCallForToJavaExpression` issues at the declaration of `enclosingMethod`,
         // which is being compiled.  Compare the unadapted string instead.
         targetStr = targetStrWithoutAdaptation;
-        // The checker rejects a target of "super" at the declaration of `enclosingMethod`, so
-        // matching it to the object that an unqualified `super` denotes here avoids a redundant
-        // error.
-        if (targetStr.equals("super")
-            && receiverThisClass != null
-            && Objects.equals(receiverThisClass, innermostEnclosingClass(assignmentPath))) {
-          return;
-        }
       }
       if (targetStr.equals(receiverString)) {
         // This @CreatesMustCallFor annotation matches.

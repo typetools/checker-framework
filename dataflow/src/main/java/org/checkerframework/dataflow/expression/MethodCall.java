@@ -59,6 +59,19 @@ public class MethodCall extends JavaExpression {
   }
 
   /**
+   * Returns true if this is a call of {@code String.length()}.
+   *
+   * @return true if this is a call of {@code String.length()}
+   */
+  public boolean isStringLength() {
+    // String is final, so a method `length()` of a String receiver is String.length().
+    return method.getSimpleName().contentEquals("length")
+        && method.getParameters().isEmpty()
+        && !ElementUtils.isStatic(method)
+        && TypesUtils.isString(receiver.getType());
+  }
+
+  /**
    * Returns the method call receiver (for inspection only - do not modify).
    *
    * @return the method call receiver (for inspection only - do not modify)
@@ -217,9 +230,10 @@ public class MethodCall extends JavaExpression {
     }
     if (ElementUtils.isStatic(method)) {
       // The receiver of a static method is a class name, which reaches no object, so only the
-      // arguments can reach the result.  If no argument can, then the result is not reached
-      // through anything that the call uses:  it might be pre-existing state such as a static
-      // field.
+      // arguments can reach the result.  If no argument might reach the result, then the result is
+      // not reached through anything that the call uses:  it is a fresh object or pre-existing
+      // state that is reachable only through static fields, such as a singleton that
+      // `getInstance()` returns.  Such a result is not definitely reached through `reachers`.
       return !argumentsThatMightReachResult.isEmpty();
     }
     return receiver.isDefinitelyReachedThrough(provider, reachers);
@@ -310,7 +324,7 @@ public class MethodCall extends JavaExpression {
    * @return true if every value of {@code type} {@linkplain JavaExpression reaches} no mutable
    *     object
    */
-  private static boolean typeReachesNoMutableObject(TypeMirror type) {
+  public static boolean typeReachesNoMutableObject(TypeMirror type) {
     type = TypesUtils.upperBound(type);
     if (type instanceof IntersectionType intersectionType) {
       for (TypeMirror bound : intersectionType.getBounds()) {
@@ -327,7 +341,9 @@ public class MethodCall extends JavaExpression {
   public boolean containsModifiableAliasOf(Store<?> store, JavaExpression other) {
     // The method might read any field or array element, not only those reachable from its receiver
     // and arguments.  The only local variables that it reads are its receiver and arguments.
-    if (!(other instanceof LocalVariable)) {
+    // `String.length()` reads no assignable location other than those that its receiver reads,
+    // because a string is immutable.
+    if (!(other instanceof LocalVariable) && !isStringLength()) {
       return true;
     }
     return receiver.containsModifiableAliasOf(store, other)

@@ -168,6 +168,18 @@ public class JavaExpressionToStringTest {
   }
 
   @Test
+  public void nullLiteral() {
+    Assert.assertEquals("null", new ValueLiteral(types.getNullType(), (Object) null).toString());
+  }
+
+  @Test
+  public void methodCallOnCastNull() {
+    ValueLiteral castNull = new ValueLiteral(stringType, (Object) null);
+    Assert.assertEquals("(java.lang.String) null", castNull.toString());
+    Assert.assertEquals("((java.lang.String) null).trim()", trim(castNull).toString());
+  }
+
+  @Test
   public void methodCallOnUnknown() {
     Assert.assertEquals(
         "((String) o).trim()", trim(new Unknown(stringType, "(String) o")).toString());

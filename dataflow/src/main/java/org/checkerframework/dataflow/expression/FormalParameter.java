@@ -53,7 +53,11 @@ public class FormalParameter extends JavaExpression {
 
   @Override
   public boolean containsModifiableAliasOf(Store<?> store, JavaExpression other) {
-    // Only an assignment to this formal parameter changes its value.
+    // Only an assignment to this formal parameter changes its value.  The parameter can also be
+    // represented as a `LocalVariable`, which is not `equals` to a `FormalParameter`.
+    if (other instanceof LocalVariable local) {
+      return LocalVariable.sameElement(element, local.getElement());
+    }
     return this.equals(other);
   }
 

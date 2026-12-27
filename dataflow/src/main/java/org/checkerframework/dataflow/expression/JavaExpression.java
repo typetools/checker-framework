@@ -292,7 +292,9 @@ public abstract class JavaExpression {
    * evaluate to an object that has nothing to do with {@code a}. A {@link MethodCall} to a
    * side-effect-free method is definitely reached through {@code reachers} if its receiver (unless
    * the method is static) and each argument that {@link
-   * MethodCall#getArgumentsThatMightReachResult} returns are definitely reached through them.
+   * MethodCall#getArgumentsThatMightReachResult} returns are definitely reached through them. A
+   * call to a static method is definitely reached through {@code reachers} only if some argument
+   * might reach its result: a call such as {@code getInstance()} might return a static field.
    * Different elements of {@code reachers} can cover different parts of the call: {@code a.get(b)}
    * is definitely reached through {@code [a, b]}, but neither through {@code [a]} nor through
    * {@code [b]}. This rule assumes that a side-effect-free method returns a fresh object or an
@@ -448,7 +450,9 @@ public abstract class JavaExpression {
    *       immutable type nor itself reached through the method's {@code this}.
    *       <p>The assumption remains unsound for a side-effect-free method that returns state that
    *       neither its receiver nor its arguments reach, such as a static field; no annotation
-   *       states which state a side-effect-free method returns.
+   *       states which state a side-effect-free method returns. A caller can compensate by also
+   *       treating the call itself, with its receiver {@code super} rewritten as {@code this}, as
+   *       side-effected, as {@code CFAbstractAnalysis} does.
    * </ul>
    *
    * <p>Because the over-approximating result is the method's {@code this}, a caller that treats
@@ -874,8 +878,10 @@ public abstract class JavaExpression {
       needsParentheses = false;
     } else if (this instanceof ValueLiteral valueLiteral) {
       // A numeric literal can be negative, as in `-1.intValue()`, or can absorb the dot, as in
-      // `5.intValue()`.  Other literals, such as `"abc"`, `'c'`, `true`, and `null`, are atomic.
-      needsParentheses = valueLiteral.getValue() instanceof Number;
+      // `5.intValue()`.  A null literal cast to a reference type prints as a cast, as in
+      // `((Box) null).m()`.  Other literals, such as `"abc"`, `'c'`, `true`, and `null`, are
+      // atomic.
+      needsParentheses = valueLiteral.getValue() instanceof Number || valueLiteral.isCastNull();
     } else {
       // For example, a binary or unary operation, an array creation, or an unknown expression such
       // as a cast or a conditional expression.
@@ -953,7 +959,7 @@ public abstract class JavaExpression {
    * @param type the qualifier of a qualified {@code super}
    * @return true if {@code type} is an interface type
    */
-  private static boolean isInterfaceType(TypeMirror type) {
+  /*package-private*/ static boolean isInterfaceType(TypeMirror type) {
     return type.getKind() == TypeKind.DECLARED
         && ((DeclaredType) type).asElement().getKind() == ElementKind.INTERFACE;
   }
