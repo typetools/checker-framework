@@ -7,7 +7,6 @@ import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.type.TypeMirror;
-import org.checkerframework.checker.mustcall.qual.MustCallUnknown;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.value.qual.IntRange;
 import org.checkerframework.common.value.qual.IntVal;
@@ -173,8 +172,7 @@ public final class ValueCheckerUtils {
    * @param origValues the objects to format
    * @return a list of the formatted objects
    */
-  private static @Nullable List<?> convertToStringVal(
-      List<? extends @MustCallUnknown Object> origValues) {
+  private static @Nullable List<?> convertToStringVal(List<?> origValues) {
     if (origValues == null) {
       return null;
     }
