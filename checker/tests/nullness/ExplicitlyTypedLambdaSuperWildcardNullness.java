@@ -443,6 +443,40 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
         List<? extends @Nullable String> b) -> null;
   }
 
+  // The first lambda parameter does not accept null, which the target permits, so the ground type
+  // argument for `A` falls back to javac's type argument, `View<? super String>`.  Its qualifiers
+  // depend on the ground type argument for `B`:  to be within the declared bound, it must be
+  // `@Nullable View<? super @Nullable String>`.  The result does not depend on the order of the
+  // type parameters.
+
+  interface FallbackFirst<A extends @Nullable View<? super B>, B extends @Nullable Object> {
+    A apply(A a, B b);
+  }
+
+  interface FallbackSecond<B extends @Nullable Object, A extends @Nullable View<? super B>> {
+    A apply(A a, B b);
+  }
+
+  FallbackFirst<? super @Nullable View<@Nullable Object>, ? super @Nullable String>
+      dependentFallbackDeclaredFirst(View<? super String> result) {
+    return (
+        // :: error: [lambda.param]
+        View<? super @Nullable String> a,
+        @Nullable String b) ->
+        // :: error: [return]
+        result;
+  }
+
+  FallbackSecond<? super @Nullable String, ? super @Nullable View<@Nullable Object>>
+      dependentFallbackDeclaredSecond(View<? super String> result) {
+    return (
+        // :: error: [lambda.param]
+        View<? super @Nullable String> a,
+        @Nullable String b) ->
+        // :: error: [return]
+        result;
+  }
+
   // The lambda parameter's type violates the declared bound of the type parameter, so the ground
   // type argument is javac's type argument, `List<? extends String>`, rather than the lower bound,
   // `List<String>`.
@@ -571,6 +605,29 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     return (Map<? extends @Nullable String, ? extends @Nullable String> x) -> result;
   }
 
+  // As above, but the lower bound is a non-null use of a type variable whose upper bound is
+  // nullable.  The ground type argument is non-null, like the lower bound.
+
+  <E extends @Nullable Map<@Nullable String, String>>
+      MapOp<? super @NonNull E> nonNullTypeVarLowerBoundQualifiers(
+          Map<? extends @Nullable String, ? extends @NonNull String> result) {
+    return (Map<? extends @Nullable String, ? extends @Nullable String> x) -> result;
+  }
+
+  <E extends @Nullable Map<@Nullable String, String>>
+      MapOp<? super @NonNull E> nonNullTypeVarLowerBoundQualifiersNull() {
+    // :: error: [return]
+    return (Map<? extends @Nullable String, ? extends @Nullable String> x) -> null;
+  }
+
+  // As above, but the upper bound of the type variable is itself a type variable.
+
+  <D extends Map<@Nullable String, String>, E extends D>
+      MapOp<? super E> typeVarBoundedByTypeVarLowerBoundQualifiers(
+          Map<? extends @Nullable String, ? extends @NonNull String> result) {
+    return (Map<? extends @Nullable String, ? extends @Nullable String> x) -> result;
+  }
+
   // An occurrence of the type variable has a primary qualifier in the initialization hierarchy but
   // not in the nullness hierarchy, so it still constrains the nullness qualifier of the ground type
   // argument, which is `String`.
@@ -627,6 +684,82 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
 
   Factory<? super String> invariantReturnNullable(InvariantBox<@Nullable String> result) {
     return (@Nullable String x) -> result;
+  }
+
+  // The type variable occurs only at a contravariant position, and the lower bound is a subtype of
+  // the corresponding part of the lambda parameter's type.  The ground type argument is that part.
+
+  void contravariantAndSubtypeLowerBound() {
+    // One type argument is `X`, and the other is `? super Y`.
+    DuoSink<? super List<List<? super String[]>>> s1 =
+        (List<? super List<? super List<String[]>>> xs) -> {};
+    DuoSink<? super List<List<? super String>>> s2 =
+        (List<? super List<? super List<String>>> xs) -> {};
+    DuoSink<? super View<View<? super @Nullable String[]>>> s3 =
+        (List<? super View<? extends View<? super String[]>>> xs) -> {};
+    // `List<String[]>` is not a subtype of `List<? super @Nullable String[]>`.
+    DuoSink<? super List<List<? super @Nullable String[]>>> s4 =
+        // :: error: [lambda.param]
+        (List<? super List<? super List<String[]>>> xs) -> {};
+  }
+
+  // Neither the lower bound nor the corresponding part is a subtype of the other.  The ground type
+  // argument is their least upper bound, `Duo<View<? super String[]>, @Nullable String>`, whose
+  // nested `super` bound is the greatest lower bound of the two `super` bounds.
+
+  void contravariantAndIncomparableLowerBound() {
+    DuoSink<? super Duo<View<? super @Nullable String[]>, @Nullable String>> s1 =
+        (List<? super Duo<View<? super String[]>, String>> xs) -> {};
+    DuoSink<? super CovChild<Duo<View<? super @Nullable String[]>, @Nullable String>>> s2 =
+        (List<? super CovView<Duo<View<? super String[]>, String>>> xs) -> {};
+  }
+
+  // The extends bound of `?` in `SelfBounded<?>` is `SelfBounded<?>`, so following the extends
+  // bounds of the operands of the least upper bound never terminates.
+
+  interface SelfBounded<E extends SelfBounded<?>> {}
+
+  void contravariantSelfBoundedWildcard() {
+    DuoSink<? super Duo<@Nullable SelfBounded<?>, SelfBounded<?>>> s =
+        (List<? super Duo<SelfBounded<?>, @Nullable SelfBounded<?>>> xs) -> {};
+  }
+
+  <E extends @Nullable Object> void contravariantTypeVariable() {
+    DuoSink<? super @Nullable E> s1 = (List<? super E> xs) -> {};
+    DuoSink<? super E> s2 = (List<? super @Nullable E> xs) -> {};
+  }
+
+  <E extends CovView<View<? super @Nullable String[]>>> void contravariantTypeVariableLowerBound() {
+    DuoSink<? super E> s1 = (List<? super CovView<View<? super String[]>>> xs) -> {};
+  }
+
+  // Both lambda parameters accept the lower bound, but no `List<? super X>` is a subtype of both of
+  // their types, because `List<String>` and `List<@Nullable String>` have no upper bound that is a
+  // `List<String>` with some qualifiers.  The ground type argument is the lower bound.
+
+  void inexpressibleGreatestLowerBound() {
+    Pair<? super List<Object>> p1 =
+        (List<? super List<String>> a, List<? super List<@Nullable String>> b) -> {};
+    Pair<? super List<Object>> p2 =
+        (List<? super List<@Nullable String>> a, List<? super List<String>> b) -> {};
+  }
+
+  // The lambda parameter's type is a type variable, and the only occurrence of the functional
+  // interface's type parameter has a primary qualifier.  The ground type argument is `E`.
+
+  <E extends @Nullable Object, F extends E>
+      NullableParamOp<? super F> annotatedOccurrenceTypeVariable(E result) {
+    return (@Nullable E x) -> result;
+  }
+
+  // The lambda does not accept every value that the target permits.  There is an error only for the
+  // incompatible parameter, not for the result or for the other parameter.
+
+  <E extends @Nullable Object, F extends E> void incompatibleTypeVariableParameter() {
+    // :: error: [lambda.param]
+    UnaryOperator<? super @Nullable F> o = (E x) -> x;
+    // :: error: [lambda.param]
+    Pair<? super F> p = (E a, @NonNull E b) -> {};
   }
 
   static <F, T> Iterable<T> transform(

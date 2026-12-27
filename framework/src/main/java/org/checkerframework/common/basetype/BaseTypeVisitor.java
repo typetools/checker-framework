@@ -1812,7 +1812,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * <p>This method must be called before {@code args} are scanned, because {@link
    * #checkLambdaPurity}, which runs when a lambda argument is visited, reports the errors in the
-   * lambda's body against the requirement that this method records.
+   * lambda's body against the requirement that this method records. {@link #visitMethodInvocation}
+   * and {@link #visitNewClass} call this method and then scan {@code args}. A subclass that calls
+   * this method from elsewhere must do the same; otherwise, only the error at the argument is
+   * reported, not the errors in the lambda's body.
    *
    * @param callee the invoked method or constructor
    * @param args the arguments to {@code callee}
@@ -2449,8 +2452,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       ExecutableElement calleeElement;
       if (tree instanceof MethodInvocationTree mitree) {
         calleeElement = TreeUtils.elementFromUse(mitree);
+      } else if (tree instanceof NewClassTree newClassTree) {
+        calleeElement = TreeUtils.elementFromUse(newClassTree);
       } else {
-        calleeElement = TreeUtils.elementFromUse((NewClassTree) tree);
+        // `tree` is a resource of a try-with-resources statement, which implicitly calls `close()`.
+        calleeElement =
+            ElementUtils.resolveNoArgumentCall(
+                TreeUtils.typeOf(tree), "close", atypeFactory.getProcessingEnv());
+        if (calleeElement == null) {
+          throw new BugInCF("No close() method for resource " + tree);
+        }
       }
       args =
           new Object[] {
@@ -4285,7 +4296,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (erasure.getKind() != TypeKind.DECLARED) {
       return false;
     }
-    return isClosedSealedInterface((TypeElement) ((DeclaredType) erasure).asElement());
+    return isClosedSealedInterface(
+        (TypeElement) ((DeclaredType) erasure).asElement(), new HashSet<>());
   }
 
   /**
@@ -4293,18 +4305,25 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * classes or, in turn, such sealed interfaces.
    *
    * @param type a class or interface
+   * @param visited the sealed interfaces that the current traversal has reached; side-effected by
+   *     this method. It prevents examining a type once per path to it, which could take exponential
+   *     time because a type can be a permitted subtype of multiple interfaces.
    * @return true if {@code type} is a sealed interface whose permitted subtypes are all final
-   *     classes or such sealed interfaces
+   *     classes or such sealed interfaces, or if {@code type} is in {@code visited}. In the latter
+   *     case, true is safe because the whole traversal fails as soon as any type in it does.
    */
-  private static boolean isClosedSealedInterface(TypeElement type) {
+  private static boolean isClosedSealedInterface(TypeElement type, Set<TypeElement> visited) {
     if (!type.getKind().isInterface() || !type.getModifiers().contains(Modifier.SEALED)) {
       return false;
+    }
+    if (!visited.add(type)) {
+      return true;
     }
     for (TypeMirror permitted : type.getPermittedSubclasses()) {
       TypeElement subtype = (TypeElement) ((DeclaredType) permitted).asElement();
       boolean isFinalClass =
           subtype.getKind().isClass() && subtype.getModifiers().contains(Modifier.FINAL);
-      if (!isFinalClass && !isClosedSealedInterface(subtype)) {
+      if (!isFinalClass && !isClosedSealedInterface(subtype, visited)) {
         return false;
       }
     }
