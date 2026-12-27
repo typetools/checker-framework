@@ -30,6 +30,17 @@ public class AssignmentInComparison {
     }
   }
 
+  static void otherOperandReassignsWidenedOperand() {
+    int i = 16777217;
+    // The comparison is true:  it reads the old value of `i`, and both operands are 16777216f.
+    if (i <= ((i = 16777216) + 0f)) {
+      // The comparison does not refine the new value of `i` by the old value.
+      @IntVal(16777216) int current = i;
+      // :: error: [assignment]
+      @IntVal(42) int wrong = i;
+    }
+  }
+
   // Each evaluation of `(new int[1])[0]` reads an element of a different array, which no code has
   // written.
   static void freshArrayElementTarget(int input) {
