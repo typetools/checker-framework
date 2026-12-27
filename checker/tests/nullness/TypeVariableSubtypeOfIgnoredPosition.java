@@ -645,6 +645,75 @@ public class TypeVariableSubtypeOfIgnoredPosition {
     takeNestedSuper(h);
   }
 
+  interface NullableUNonNullUHolders<U extends @Nullable Object>
+      extends IHolder2<Holder<@Nullable U>, Holder<@NonNull U>> {}
+
+  interface NonNullUNullableUHolders<U extends @Nullable Object>
+      extends IHolder2<Holder<@NonNull U>, Holder<@Nullable U>> {}
+
+  interface NonNullUNonNullUHolders<U extends @Nullable Object>
+      extends IHolder2<Holder<@NonNull U>, Holder<@NonNull U>> {}
+
+  // The type arguments of this interface differ only in their primary annotations.
+  interface NullableHolderNonNullHolder<U extends @Nullable Object>
+      extends IHolder2<@Nullable Holder<@NonNull U>, @NonNull Holder<@NonNull U>> {}
+
+  interface NullableUSubPairNonNullUPair<U extends @Nullable Object>
+      extends IHolder2<SubPair<@Nullable U, String>, Pair<@NonNull U, String>> {}
+
+  interface NonNullUSubPairNonNullUPair<U extends @Nullable Object>
+      extends IHolder2<SubPair<@NonNull U, String>, Pair<@NonNull U, String>> {}
+
+  static <B extends @Nullable Object> void takeSuperSuper(IHolder2<? super B, ? super B> h) {}
+
+  static <B extends @Nullable Object> void takeSuperAndSuper(
+      IHolder<? super B> i, IHolder2<? super B, ?> h) {}
+
+  // The first component of the upper bound of H would give B the upper bounds Holder<@Nullable U>
+  // and Holder<@NonNull U>.  Those conflict, because two parameterizations of a class that are
+  // supertypes of one type have the same type arguments.  So inference views H through the second
+  // component.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUNonNullUHolders<U> & NonNullUNonNullUHolders<U>>
+      void testIntersectionParameterizedUpperBounds(H h) {
+    takeSuperSuper(h);
+  }
+
+  // Two upper bounds whose primary annotations differ do not conflict.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUNonNullUHolders<U> & NullableHolderNonNullHolder<U>>
+      void testIntersectionParameterizedUpperBoundsPrimaryAnnotations(H h) {
+    takeSuperSuper(h);
+  }
+
+  // The two upper bounds are of different classes.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUSubPairNonNullUPair<U> & NonNullUSubPairNonNullUPair<U>>
+      void testIntersectionParameterizedUpperBoundsSubclass(H h) {
+    takeSuperSuper(h);
+  }
+
+  // The first argument, rather than another part of the view, gives B the upper bound
+  // Holder<@NonNull U>, which conflicts with the upper bound from the first component.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUNonNullUHolders<U> & NonNullUNonNullUHolders<U>>
+      void testIntersectionParameterizedUpperBoundOfVariable(IHolder<Holder<@NonNull U>> i, H h) {
+    takeSuperAndSuper(i, h);
+  }
+
+  // Each component gives B conflicting upper bounds.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUNonNullUHolders<U> & NonNullUNullableUHolders<U>>
+      void testIntersectionParameterizedUpperBoundsError(H h) {
+    // :: error: [type.arguments.not.inferred]
+    takeSuperSuper(h);
+  }
+
   static class Outer<O extends @Nullable Object> {
     class Inner {}
 
