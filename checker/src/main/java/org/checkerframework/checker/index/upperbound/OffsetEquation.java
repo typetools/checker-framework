@@ -135,7 +135,8 @@ public class OffsetEquation {
     String adds = String.join(" + ", sortedAdds);
     String minus = String.join(" - ", sortedSubs);
     if (sortedSubs.size() == 1 && sortedAdds.isEmpty()) {
-      minus = "-" + minus;
+      // The space prevents "-" and a term such as "-y" from forming the token "--".
+      minus = (minus.startsWith("-") ? "- " : "-") + minus;
     } else if (!sortedSubs.isEmpty()) {
       minus = " - " + minus;
     }
@@ -288,49 +289,14 @@ public class OffsetEquation {
   }
 
   /**
-   * Adds {@code expression} to this equation or subtracts it from this equation, side-effecting
-   * this equation. If {@code expression} is a sum or difference, then this method adds or subtracts
-   * each of its terms separately; see {@link #createOffsetFromJavaExpression}.
-   *
-   * @param operator '+' to add {@code expression}, or '-' to subtract it
-   * @param expression a Java expression
-   */
-  private void addExpression(char operator, String expression) {
-    String code = DependentTypesHelper.withoutLiteralContents(expression);
-    if (hasLooselyBindingOperator(code)) {
-      // The parentheses preserve the meaning when `toString()` combines the term with other terms.
-      addNormalizedTerm(operator, "(" + expression.trim() + ")");
-      return;
-    }
-
-    int index = 0;
-    while (index < code.length()) {
-      char termOperator = operator;
-      if (index > 0) {
-        // `index` is the index of a binary + or -.
-        if (code.charAt(index) == '-') {
-          termOperator = negate(operator);
-        }
-        index++;
-      }
-      int endIndex = endOfTerm(code, index);
-      addTerm(termOperator, expression.substring(index, endIndex));
-      index = endIndex;
-    }
-  }
-
-  /**
    * Adds the term to this equation. If {@code term} is an integer, then it is added or subtracted,
-   * depending on operator, from the int value of this equation. If {@code term} starts with a sign,
-   * then the sign is combined with operator. If {@code term} is a parenthesized expression, then
-   * each term of the expression is added or subtracted. Otherwise, the term is placed in the added
-   * or subtracted terms set, depending on operator. If {@code term} is an integer literal whose
-   * value (with the operator applied) is outside the range of {@code int}, then this equation gets
-   * an error.
+   * depending on operator, from the int value of this equation. Otherwise, the term is placed in
+   * the added or subtracted terms set, depending on operator. If {@code term} is an integer literal
+   * whose value (with the operator applied) is outside the range of {@code int}, then this equation
+   * gets an error.
    *
    * @param operator '+' or '-'
-   * @param term an int value or Java expression to add to this equation. Its outermost operator, if
-   *     any, binds more tightly than binary + and -.
+   * @param term an int value or Java expression to add to this equation
    */
   private void addTerm(char operator, String term) {
     term = term.trim();
@@ -350,30 +316,6 @@ public class OffsetEquation {
       addInt(operator == '-' ? -1 * literal : literal);
       return;
     }
-    if (term.startsWith("-")) {
-      addTerm(negate(operator), term.substring(1));
-      return;
-    }
-    if (term.startsWith("+")) {
-      addTerm(operator, term.substring(1));
-      return;
-    }
-    if (isParenthesized(term)) {
-      addExpression(operator, term.substring(1, term.length() - 1));
-      return;
-    }
-    addNormalizedTerm(operator, term);
-  }
-
-  /**
-   * Places {@code term} in the added or subtracted terms set, depending on operator, or cancels it
-   * with an equal term in the other set.
-   *
-   * @param operator '+' or '-'
-   * @param term a Java expression that is not an integer literal, does not start with a sign, and
-   *     is parenthesized only if its outermost operator binds less tightly than binary + and -
-   */
-  private void addNormalizedTerm(char operator, String term) {
     if (operator == '-') {
       if (addedTerms.contains(term)) {
         addedTerms.remove(term);
@@ -393,16 +335,6 @@ public class OffsetEquation {
 
   private void addInt(int value) {
     intValue += value;
-  }
-
-  /**
-   * Returns the opposite of {@code operator}.
-   *
-   * @param operator '+' or '-'
-   * @return '-' if {@code operator} is '+', or '+' if {@code operator} is '-'
-   */
-  private static char negate(char operator) {
-    return operator == '+' ? '-' : '+';
   }
 
   /**
@@ -440,18 +372,8 @@ public class OffsetEquation {
    * is zero.
    *
    * <p>A + or - that is within parentheses, brackets, braces, or a literal is part of a term. For
-   * example, the terms of {@code "z * (b + 1) - y"} are {@code "z * (b + 1)"} and {@code "y"}.
-   * Likewise, a unary + or - is part of a term, as in {@code "x * -y"}.
-   *
-   * <p>As an exception, if an entire term is a parenthesized sum, then the operator before the term
-   * is distributed over the sum. For example, the equation for {@code "s.length() - (b + 1)"} has
-   * {@code "s.length()"} as its only added term, {@code "b"} as its only subtracted term, and -1 as
-   * its integer constant. Similarly, if a term starts with a sign, then the sign is combined with
-   * the operator before the term: the equation for {@code "x - -y"} is that for {@code "x + y"}.
-   *
-   * <p>If the outermost operator of an expression binds less tightly than + and -, then the whole
-   * expression is a single term. For example, {@code "n & m - 1"} means {@code "n & (m - 1)"}, so
-   * its only term is {@code "(n & m - 1)"}.
+   * example, the terms of {@code "s.length() - (b + 1)"} are {@code "s.length()"} and {@code "(b +
+   * 1)"}. Likewise, a unary + or - is part of a term, as in {@code "x * -y"}.
    *
    * @param expressionEquation a Java expression made up of sums and differences
    * @return an offset equation created from expressionEquation
@@ -459,12 +381,30 @@ public class OffsetEquation {
   public static OffsetEquation createOffsetFromJavaExpression(String expressionEquation) {
     expressionEquation = expressionEquation.trim();
     OffsetEquation equation = new OffsetEquation();
+    if (expressionEquation.isEmpty()) {
+      equation.addTerm('+', "0");
+      return equation;
+    }
+
     if (DependentTypesError.isExpressionError(expressionEquation)) {
       equation.error = expressionEquation;
       return equation;
     }
 
-    equation.addExpression('+', expressionEquation);
+    String code = DependentTypesHelper.withoutLiteralContents(expressionEquation);
+    int index = 0;
+    while (index < code.length()) {
+      char operator = code.charAt(index);
+      if (operator == '-' || operator == '+') {
+        index++;
+      } else {
+        operator = '+';
+      }
+
+      int endIndex = endOfTerm(code, index);
+      equation.addTerm(operator, expressionEquation.substring(index, endIndex));
+      index = endIndex;
+    }
     return equation;
   }
 
@@ -516,60 +456,6 @@ public class OffsetEquation {
       afterOperand = Character.isJavaIdentifierPart(c) || ")]}\"'".indexOf(c) != -1;
     }
     return code.length();
-  }
-
-  /**
-   * Returns true if {@code code} contains an operator that binds less tightly than binary + and -
-   * and that is not within parentheses, brackets, or braces. Examples are {@code <<}, {@code <},
-   * {@code ==}, {@code &}, and {@code ?:}.
-   *
-   * @param code a Java expression, without the contents of its literals (see {@link
-   *     DependentTypesHelper#withoutLiteralContents})
-   * @return true if the outermost operator of {@code code} binds less tightly than + and -
-   */
-  private static boolean hasLooselyBindingOperator(String code) {
-    int depth = 0;
-    for (int i = 0; i < code.length(); i++) {
-      char c = code.charAt(i);
-      switch (c) {
-        case '(', '[', '{' -> depth++;
-        case ')', ']', '}' -> depth--;
-        case '<', '>', '=', '&', '^', '|', '?' -> {
-          if (depth == 0) {
-            return true;
-          }
-        }
-        default -> {}
-      }
-    }
-    return false;
-  }
-
-  /**
-   * Returns true if a single pair of parentheses encloses all of {@code term}. For example, returns
-   * true for {@code "(a + b)"} and false for {@code "(a + b) * (c + d)"}.
-   *
-   * @param term a Java expression, without leading or trailing whitespace
-   * @return true if a single pair of parentheses encloses all of {@code term}
-   */
-  private static boolean isParenthesized(String term) {
-    if (!term.startsWith("(")) {
-      return false;
-    }
-    String code = DependentTypesHelper.withoutLiteralContents(term);
-    int depth = 0;
-    for (int i = 0; i < code.length(); i++) {
-      char c = code.charAt(i);
-      if (c == '(') {
-        depth++;
-      } else if (c == ')') {
-        depth--;
-        if (depth == 0) {
-          return i == code.length() - 1;
-        }
-      }
-    }
-    return false;
   }
 
   /**
@@ -647,7 +533,7 @@ public class OffsetEquation {
         eq.error = node.toString();
       }
     } else {
-      eq.addExpression(op, je.toString());
+      eq.addTerm(op, je.toString());
     }
   }
 }
