@@ -342,11 +342,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     // As in `isSideEffected`, the side-effected expressions use `this` rather than `super`.
     JavaExpression exprWithThis = JavaExpression.superToThis(expr);
     return seOnlyExpressions.stream()
-        .anyMatch(
-            seOnly ->
-                containsStaticField(seOnly)
-                    || (seOnly.containsOfClass(MethodCall.class)
-                        && exprWithThis.containsSyntacticEqualJavaExpression(seOnly)));
+        .anyMatch(seOnly ->
+            containsStaticField(seOnly)
+                || (seOnly.containsOfClass(MethodCall.class)
+                    && exprWithThis.containsSyntacticEqualJavaExpression(seOnly)));
   }
 
   /**

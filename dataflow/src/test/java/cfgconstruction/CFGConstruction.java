@@ -34,6 +34,7 @@ import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode.BoxingConversion;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.cfg.node.ThrowNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizeLauncher;
 import org.checkerframework.dataflow.expression.JavaExpression;
@@ -311,6 +312,26 @@ public class CFGConstruction {
       cfg.checkInvariants();
       checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwNumberTagged", "E", true);
     }
+    // The primary exception is the result of an unchecked cast to `IOException & Tag<String>`.  The
+    // cast does not check the type argument of Tag, so close() can throw the primary exception if
+    // it throws an exception that implements Tag<Integer>, or any IOException.
+    for (String methodName :
+        List.of(
+            "selfSuppressionCastPrimary",
+            "selfSuppressionCastPrimaryNonFinal",
+            "selfSuppressionCastPrimaryIOException")) {
+      cfg =
+          CFGVisualizeLauncher.generateMethodCFG(
+              inputFile, methodName, clazz, /* analysis= */ null);
+      cfg.checkInvariants();
+      checkAddSuppressedForThrowStatement(cfg, methodName, true);
+    }
+    // The cast does check that the primary exception is a Tag, which an UntaggedException is not.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionCastPrimaryUntagged", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedForThrowStatement(cfg, "selfSuppressionCastPrimaryUntagged", false);
     // close() can throw a SealedCloseException, which is not final, but whose only permitted
     // subclass is a final class that does not implement Tagged (in selfSuppressionSealedClose).  So
     // close() cannot throw the primary exception of type `E extends IOException & Tagged`.
@@ -1044,6 +1065,54 @@ public class CFGConstruction {
     if (start.isEmpty()) {
       throw new Error("Expected an edge labeled " + primaryLabel + " from " + methodName + "()");
     }
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, start, primaryLabel, expectEdge);
+  }
+
+  /**
+   * Like {@link #checkAddSuppressedThrowsIllegalArgumentException(ControlFlowGraph, String, String,
+   * boolean)}, but the primary exception is the one that a {@code throw} statement throws.
+   *
+   * @param cfg a control flow graph that contains exactly one {@code throw} statement
+   * @param methodName the simple name of the method that {@code cfg} represents
+   * @param expectEdge true if every {@code AddSuppressedMarkerNode} that the primary exception
+   *     reaches must have an {@code IllegalArgumentException} edge, false if none may
+   */
+  private static void checkAddSuppressedForThrowStatement(
+      ControlFlowGraph cfg, String methodName, boolean expectEdge) {
+    List<ExceptionBlock> throwBlocks = new ArrayList<>();
+    for (Block block : cfg.getAllBlocks()) {
+      if (block instanceof ExceptionBlock exceptionBlock
+          && exceptionBlock.getNode() instanceof ThrowNode) {
+        throwBlocks.add(exceptionBlock);
+      }
+    }
+    if (throwBlocks.size() != 1) {
+      throw new Error(
+          "Expected 1 throw statement in " + methodName + ", found " + throwBlocks.size());
+    }
+    Map<TypeMirror, Set<Block>> successors = throwBlocks.get(0).getExceptionalSuccessors();
+    if (successors.size() != 1) {
+      throw new Error(
+          "Expected 1 exceptional edge label in " + methodName + ", found " + successors.keySet());
+    }
+    Map.Entry<TypeMirror, Set<Block>> successor = successors.entrySet().iterator().next();
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, successor.getValue(), successor.getKey().toString(), expectEdge);
+  }
+
+  /**
+   * Implements {@link #checkAddSuppressedThrowsIllegalArgumentException(ControlFlowGraph, String,
+   * String, boolean)}, given the successors of the edges along which the primary exception
+   * propagates.
+   *
+   * @param cfg a control flow graph
+   * @param start the blocks to which the primary exception propagates
+   * @param primaryLabel the type of the primary exception
+   * @param expectEdge true if every {@code AddSuppressedMarkerNode} that the primary exception
+   *     reaches must have an {@code IllegalArgumentException} edge, false if none may
+   */
+  private static void checkAddSuppressedThrowsIllegalArgumentException(
+      ControlFlowGraph cfg, Set<Block> start, String primaryLabel, boolean expectEdge) {
     // Find the addSuppressed() calls of the copy, without searching beyond them.
     Set<Block> visited = new HashSet<>();
     Deque<Block> worklist = new ArrayDeque<>(start);

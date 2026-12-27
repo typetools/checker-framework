@@ -618,6 +618,45 @@ public class Test {
     }
   }
 
+  // The unchecked cast does not check the type argument of Tag, so the primary exception might be
+  // an IntegerTaggedException, which close() might throw.  So the addSuppressed() call for that
+  // primary exception might throw IllegalArgumentException.
+  @SuppressWarnings("unchecked")
+  public void selfSuppressionCastPrimary(CloseThrowsIntegerTagged resource, Object shared)
+      throws IOException {
+    try (CloseThrowsIntegerTagged r = resource) {
+      throw (IOException & Tag<String>) shared;
+    }
+  }
+
+  // Like selfSuppressionCastPrimary, but the exception that close() throws is not final.
+  @SuppressWarnings("unchecked")
+  public void selfSuppressionCastPrimaryNonFinal(
+      CloseThrowsIntegerTaggedNonFinal resource, Object shared) throws IOException {
+    try (CloseThrowsIntegerTaggedNonFinal r = resource) {
+      throw (IOException & Tag<String>) shared;
+    }
+  }
+
+  // Like selfSuppressionCastPrimary, but close() might throw any IOException.
+  @SuppressWarnings("unchecked")
+  public void selfSuppressionCastPrimaryIOException(CloseThrowsIOException resource, Object shared)
+      throws IOException {
+    try (CloseThrowsIOException r = resource) {
+      throw (IOException & Tag<String>) shared;
+    }
+  }
+
+  // The cast does check that the primary exception is a Tag, and an UntaggedException is not.  So
+  // the addSuppressed() call for that primary exception cannot throw IllegalArgumentException.
+  @SuppressWarnings("unchecked")
+  public void selfSuppressionCastPrimaryUntagged(CloseThrowsUntagged resource, Object shared)
+      throws IOException {
+    try (CloseThrowsUntagged r = resource) {
+      throw (IOException & Tag<String>) shared;
+    }
+  }
+
   // A sealed class whose only permitted subclass is a final class that does not implement Tagged,
   // so no instance of it is a Tagged.
   abstract static sealed class SealedCloseException extends IOException
