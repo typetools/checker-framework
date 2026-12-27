@@ -6487,7 +6487,6 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @param constantExpression a string representing an integer constant
    * @return the negation of constantExpression
    */
-  // Also see Subsequence.negateString which is similar but more sophisticated.
   public static String negateConstant(String constantExpression) {
     if (constantExpression.startsWith("-")) {
       return constantExpression.substring(1);
