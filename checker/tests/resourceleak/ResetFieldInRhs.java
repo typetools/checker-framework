@@ -127,12 +127,55 @@ class ResetFieldInRhs {
         // :: error: (required.method.not.called)
         this.f = Inner.this.f.resetAndReturn();
       }
+
+      // Closing the field of the enclosing object does not close the field of `this`.
+
+      @CreatesMustCallFor("this")
+      void overwriteInnerAfterClosingOuter() {
+        Outer.this.f.a();
+        // :: error: (required.method.not.called)
+        this.f = new Foo();
+      }
+
+      @CreatesMustCallFor("this")
+      void overwriteInnerThroughCastAfterClosingOuter() {
+        Outer.this.f.a();
+        // :: error: (required.method.not.called)
+        ((Inner) this).f = new Foo();
+      }
+
+      @CreatesMustCallFor("Outer.this")
+      void overwriteOuterAfterClosingInner() {
+        this.f.a();
+        // :: error: (required.method.not.called)
+        Outer.this.f = new Foo();
+      }
+
+      @CreatesMustCallFor("Outer.this")
+      void overwriteOuterAfterClosingOuter() {
+        Outer.this.f.a();
+        Outer.this.f = new Foo();
+      }
+
+      @CreatesMustCallFor("this")
+      void overwriteInnerAfterClosingImplicitThis() {
+        f.a();
+        ((Inner) this).f = new Foo();
+      }
     }
 
     class ResetsOuter extends Base {
       @CreatesMustCallFor("Outer.this.f")
       Foo resetOuterF() {
         return new Foo();
+      }
+
+      // Because this method is annotated as @SideEffectFree, only its @CreatesMustCallFor
+      // annotation makes a call to it discard the methods called on the field.
+      @SideEffectFree
+      @CreatesMustCallFor("Outer.this.f")
+      int resetOuterFAndInt() {
+        return 0;
       }
     }
 
@@ -151,6 +194,22 @@ class ResetFieldInRhs {
       // The enclosing object of `inner` might be `this`.
       // :: error: (required.method.not.called)
       this.f = inner.resetOuterF();
+    }
+
+    @CreatesMustCallFor("this")
+    void resetThroughInnerBeforeAssignment(ResetsOuter inner) {
+      this.f.a();
+      inner.resetOuterFAndInt();
+      // :: error: (required.method.not.called)
+      this.f = new Foo();
+    }
+
+    @CreatesMustCallFor("this")
+    void resetThroughCastInnerBeforeAssignment(ResetsOuter inner) {
+      this.f.a();
+      ((ResetsOuter) inner).resetOuterFAndInt();
+      // :: error: (required.method.not.called)
+      this.f = new Foo();
     }
   }
 
