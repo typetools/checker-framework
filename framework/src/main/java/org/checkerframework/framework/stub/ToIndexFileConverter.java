@@ -291,6 +291,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       Collections.newSetFromMap(new IdentityHashMap<>());
 
   /**
+   * True if the current search by {@link #inheritedMemberType} has passed a supertype, direct or
+   * indirect, that is in {@link #unlinkableClasspathClasses} and in which it found no member type.
+   * The supertype might declare the member type, so a member type that the search finds later is
+   * undetermined. {@link #stubSupertypeMemberType} sets this field. {@link #inheritedMemberType}
+   * clears it before each search, and restores it afterward.
+   */
+  private boolean skippedUnlinkable = false;
+
+  /**
    * The type declarations of the stub file whose inherited member types are being sought by {@link
    * #inheritedMemberType}. It prevents infinite recursion on a malformed stub file whose
    * inheritance is cyclic.
@@ -2626,6 +2635,19 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
+   * The result of a search by {@link #inheritedMemberType(TypeDeclaration, String, boolean)} that
+   * found no member type, but that passed a supertype that is in {@link
+   * #unlinkableClasspathClasses} and so might declare one. It is distinct from null so that a
+   * search of a subtype treats a member type that it finds in a later supertype as undetermined. It
+   * is distinct from {@link UndeterminedMemberType} so that, if no supertype yields a member type,
+   * an enclosing scope or an import can supply the name.
+   */
+  private enum SkippedUnlinkableSupertype {
+    /** The only value. */
+    INSTANCE
+  }
+
+  /**
    * Returns the member type named {@code identifier} that a class on the classpath declares or
    * inherits, and that is inherited by the subclasses of {@code clazz} along an inheritance path.
    *
@@ -3139,7 +3161,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    */
   private @Nullable Object inheritedMemberType(
       TypeDeclaration<?> declaration, @Identifier String identifier) {
-    return inheritedMemberType(declaration, identifier, false);
+    Object result = inheritedMemberType(declaration, identifier, false);
+    return result instanceof SkippedUnlinkableSupertype ? null : result;
   }
 
   /**
@@ -3156,8 +3179,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param mixedPackages true if {@code declaration} and its subtypes along the inheritance path
    *     are not all in one package
    * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
-   *     {@link Class} if it is on the classpath, null if there is none, or {@link
-   *     UndeterminedMemberType#INSTANCE} if it cannot be determined
+   *     {@link Class} if it is on the classpath, null if there is none, {@link
+   *     SkippedUnlinkableSupertype#INSTANCE} if none was found but a supertype that cannot be
+   *     linked might declare one, or {@link UndeterminedMemberType#INSTANCE} if it cannot be
+   *     determined
    */
   private @Nullable Object inheritedMemberType(
       TypeDeclaration<?> declaration, @Identifier String identifier, boolean mixedPackages) {
@@ -3209,6 +3234,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         }
       }
     }
+    boolean enclosingSkippedUnlinkable = skippedUnlinkable;
+    skippedUnlinkable = false;
     boolean enclosingCycleCut = inheritanceCycleCut;
     inheritanceCycleCut = false;
     Set<Visited> enclosingVisited = inheritanceVisited;
@@ -3219,6 +3246,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     Visited node = null;
     try {
       Object result = inheritedMemberTypeUncached(declaration, identifier, mixedPackages);
+      if (skippedUnlinkable) {
+        // A supertype that the search passed might declare a member type named `identifier`.  If
+        // there is no result, then tell the caller, which might search other supertypes.
+        result =
+            result == null ? SkippedUnlinkableSupertype.INSTANCE : UndeterminedMemberType.INSTANCE;
+      }
       // A result is incomplete if cyclic inheritance cut its search short at a type whose search
       // was already in progress.  That holds for the outermost call too:  a search of
       // `declaration` for another member type, such as one that a supertype's name uses, can be
@@ -3243,6 +3276,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       return result;
     } finally {
+      skippedUnlinkable = enclosingSkippedUnlinkable;
       inheritanceCycleCut |= enclosingCycleCut;
       if (enclosingVisited != null) {
         enclosingVisited.add(node != null ? node : Visited.of(declaration, visited));
@@ -3277,11 +3311,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // The package of `declaration` and of every subtype along the inheritance path, as for the
       // `subclassPackage` argument of `classMemberType`.
       String pathPackage = mixedPackages ? MIXED_PACKAGES : stubPackage(declaration);
-      // True if an earlier supertype has a classpath counterpart that cannot be linked and that
-      // might declare a member type named `identifier`.
-      boolean skippedUnlinkable = false;
       for (ClassOrInterfaceType supertype : supertypes(declaration)) {
+        // Resolving the supertype's name is not part of the search for `identifier`.
+        boolean skippedBefore = skippedUnlinkable;
         Object superDecl = resolveSupertype(supertype);
+        skippedUnlinkable = skippedBefore;
         if (superDecl instanceof UndeterminedMemberType) {
           // The supertype might declare or inherit a member type named `identifier`, so a member
           // type of a later supertype or of an outer scope might not be the one that it names.
@@ -3292,16 +3326,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           // An undetermined result also ends the search, because a member type of a later
           // supertype might not be the one that `identifier` names.
           if (nestedType != null) {
-            return skippedUnlinkable ? UndeterminedMemberType.INSTANCE : nestedType;
-          }
-          if (unlinkableClasspathClasses.contains(superTypeDecl)
-              && memberTypeDeclaration(superTypeDecl, identifier) == null) {
-            skippedUnlinkable = true;
+            return nestedType;
           }
         } else if (superDecl instanceof Class<?> superClass) {
           Object nestedType = classMemberType(superClass, identifier, pathPackage);
           if (nestedType != null) {
-            return skippedUnlinkable ? UndeterminedMemberType.INSTANCE : nestedType;
+            return nestedType;
           }
         }
       }
@@ -3332,7 +3362,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     path, or {@link #MIXED_PACKAGES} if they are not all in one package
    * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
    *     {@link Class} if it is on the classpath, null if there is none or it is not inherited along
-   *     the path, or {@link UndeterminedMemberType#INSTANCE} if it cannot be determined
+   *     the path, or {@link UndeterminedMemberType#INSTANCE} if it cannot be determined. If the
+   *     result is null but a supertype that cannot be linked might declare the member type, then
+   *     this method also sets {@link #skippedUnlinkable}.
    */
   private @Nullable Object stubSupertypeMemberType(
       TypeDeclaration<?> superTypeDecl, @Identifier String identifier, String pathPackage) {
@@ -3370,10 +3402,17 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           ? classpathNestedClass
           : null;
     }
-    return undeterminedIfUnlinkable(
-        superTypeDecl,
+    Object inherited =
         inheritedMemberType(
-            superTypeDecl, identifier, !stubPackage(superTypeDecl).equals(pathPackage)));
+            superTypeDecl, identifier, !stubPackage(superTypeDecl).equals(pathPackage));
+    if (inherited instanceof SkippedUnlinkableSupertype
+        || (inherited == null && unlinkableClasspathClasses.contains(superTypeDecl))) {
+      // `superTypeDecl`, or a supertype of it, might declare a member type named `identifier`.  If
+      // the search finds one in a later supertype, then the member type is undetermined.
+      skippedUnlinkable = true;
+      return null;
+    }
+    return undeterminedIfUnlinkable(superTypeDecl, inherited);
   }
 
   /**

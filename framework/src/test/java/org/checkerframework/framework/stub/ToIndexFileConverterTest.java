@@ -3256,6 +3256,96 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A classpath counterpart that cannot be linked makes a member type of a later supertype
+   * undetermined even if a subtype reaches the counterpart only through an intermediate stub type.
+   * The classpath class {@code Bad} declares {@code N} and extends {@code Missing}, which is not on
+   * the classpath. The stub class {@code Bad} omits {@code N}. The stub class {@code C} extends
+   * {@code Middle}, which extends {@code Bad}, and implements {@code I}, which declares {@code N}.
+   * The converter must not resolve {@code N}, written in the body of {@code C}, to {@code I.N},
+   * whether or not an earlier search of {@code Middle}, for the class {@code First}, is cached.
+   * Names for which no supertype yields a member type are still resolved.
+   */
+  @Test
+  public void testUnlinkableIndirectSupertypeDoesNotYieldALaterInheritedMemberType()
+      throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unlinkableindirect";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} class Bad extends Missing { public static class N {} }",
+          "Bad",
+          "Bad$N");
+      String[] first = {"class First extends Middle {", "  void m(N x) {}", "}"};
+      String[] rest = {
+        "class C extends Middle implements I {",
+        "  void m(N x) {}",
+        "  void n(String x) {}",
+        "}",
+        "class Bad {}",
+        "class Middle extends Bad {}",
+        "interface I {",
+        "  class N {}",
+        "}"
+      };
+      for (boolean useFirst : new boolean[] {false, true}) {
+        List<String> lines = new ArrayList<>();
+        lines.add("package " + pkg + ";");
+        if (useFirst) {
+          lines.addAll(Arrays.asList(first));
+        }
+        lines.addAll(Arrays.asList(rest));
+        String jaif = convert(lines.toArray(new String[0]));
+        assertNoMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/I$N;)V");
+        assertMethod(jaif, "C", "m(LN;)V");
+        assertMethod(jaif, "C", "n(Ljava/lang/String;)V");
+      }
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A classpath counterpart that cannot be linked makes a member type that an enum inherits from
+   * its implicit superclass undetermined. The classpath interface {@code Bad} declares {@code
+   * EnumDesc} and extends {@code Missing}, which is not on the classpath. The stub interface {@code
+   * Bad} omits {@code EnumDesc}, and the stub enum {@code E} implements {@code Bad}. The converter
+   * must not resolve {@code EnumDesc}, written in the body of {@code E}, to {@code Enum.EnumDesc}.
+   * As a control, it does so for the enum {@code F}, which implements no interface.
+   */
+  @Test
+  public void testUnlinkableSuperinterfaceOfEnumDoesNotYieldEnumMemberType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unlinkableenum";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "interface Missing {} interface Bad extends Missing { class EnumDesc {} }",
+          "Bad",
+          "Bad$EnumDesc");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "interface Bad {}",
+              "enum E implements Bad {",
+              "  A;",
+              "  void m(EnumDesc x) {}",
+              "}",
+              "enum F {",
+              "  A;",
+              "  void m(EnumDesc x) {}",
+              "}");
+      assertNoMethod(jaif, "E", "m(Ljava/lang/Enum$EnumDesc;)V");
+      assertMethod(jaif, "E", "m(LEnumDesc;)V");
+      assertMethod(jaif, "F", "m(Ljava/lang/Enum$EnumDesc;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A classpath counterpart of a stub member type whose declaring class is not on the classpath
    * cannot be confirmed to be that member type, but it might declare a member type that hides an
    * inherited one. The classpath class {@code Outer.Inner} declares {@code N}, but the class file
