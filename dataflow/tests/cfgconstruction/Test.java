@@ -618,9 +618,9 @@ public class Test {
     }
   }
 
-  // The unchecked cast does not check the type argument of Tag, so the primary exception might be an
-  // IntegerTaggedException, which close() might throw.  So the addSuppressed() call for that primary
-  // exception might throw IllegalArgumentException.
+  // The unchecked cast does not check the type argument of Tag, so the primary exception might be
+  // an IntegerTaggedException, which close() might throw.  So the addSuppressed() call for that
+  // primary exception might throw IllegalArgumentException.
   @SuppressWarnings("unchecked")
   public void selfSuppressionCastPrimary(CloseThrowsIntegerTagged resource, Object shared)
       throws IOException {
