@@ -38,14 +38,14 @@ public class PathShapeConstants {
   }
 
   void windows() {
+    // The Path Shape Checker makes no assumption about a string that Unix and Windows parse
+    // differently, even if the path has a name on both.
     // `C:foo` is one name on Unix, and a root plus a name on Windows.
+    // :: error: (assignment)
     @HasName Path driveRelative = Path.of("C:foo");
-    // :: error: (assignment)
-    @HasParent Path driveRelative2 = Path.of("C:foo");
     // A backslash separates names on Windows but not on Unix.
-    @HasName Path backslash = Path.of("a\\b");
     // :: error: (assignment)
-    @HasParent Path backslash2 = Path.of("a\\b");
+    @HasName Path backslash = Path.of("a\\b");
   }
 
   void constantExpressions() {
@@ -70,7 +70,9 @@ public class PathShapeConstants {
     @HasName Path p6 = Path.of("", "");
     // :: error: (assignment)
     @HasName Path p7 = Path.of("/", "");
-    @HasParent Path p8 = Path.of("/", "a");
+    // The strings are joined with a separator, forming `//a`, which starts a UNC path on Windows.
+    // :: error: (assignment)
+    @HasName Path p8 = Path.of("/", "a");
     // :: error: (assignment)
     @HasName Path p9 = Path.of("a", s);
     // :: error: (assignment)
@@ -94,9 +96,11 @@ public class PathShapeConstants {
     @HasName File empty = new File("");
     // :: error: (assignment)
     @HasName File drive = new File("C:");
+    // :: error: (assignment)
     @HasName File driveRelative = new File("C:foo");
-    // `\\server\share` has a parent as a File, but not as a Path.
+    // :: error: (assignment)
     @HasName File unc = new File("\\\\server\\share");
-    @HasParent File unc2 = new File("//server/share");
+    // :: error: (assignment)
+    @HasName File unc2 = new File("//server/share");
   }
 }
