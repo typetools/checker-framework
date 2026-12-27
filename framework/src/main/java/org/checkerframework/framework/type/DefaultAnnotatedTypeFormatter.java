@@ -414,23 +414,35 @@ public class DefaultAnnotatedTypeFormatter implements AnnotatedTypeFormatter {
       return sb.toString();
     }
 
+    /**
+     * Returns the name that this visitor prints for {@code capturedType}, which precedes the bounds
+     * of {@code capturedType}.
+     *
+     * @param capturedType a capture-converted type variable
+     * @return the name that this visitor prints for {@code capturedType}, such as "capture#01"
+     */
+    protected String formatCapturedTypeVariableName(TypeVariable capturedType) {
+      // capturedType.toString() has this form: "capture#826 of ? extends
+      // java.lang.Object".
+      //   assert capturedType.toString().startsWith("capture#");
+      // We output only the "capture#826" part.
+
+      // TODO: If deterministic output is not needed, we could avoid the use of
+      // getCaptureConversionId() by using this code instead:
+      //   String s = capturedType.toString();
+      //   return s.substring(0, s.indexOf(" of "));
+      // The choice would be controlled by a command-line argument.
+
+      // We output a deterministic number; we prefix it by "0"
+      // so we know whether a number is deterministic or from javac.
+      return "capture#0" + getCaptureConversionId(capturedType);
+    }
+
     @Override
     public String visitTypeVariable(AnnotatedTypeVariable type, Set<AnnotatedTypeMirror> visiting) {
       StringBuilder sb = new StringBuilder();
       if (TypesUtils.isCapturedTypeVariable(type.underlyingType)) {
-        // underlyingType.toString() has this form: "capture#826 of ? extends
-        // java.lang.Object".
-        //   assert underlyingType.toString().startsWith("capture#");
-        // We output only the "capture#826" part.
-
-        // TODO: If deterministic output is not needed, we could avoid the use of
-        // getCaptureConversionId() by using this code instead:
-        //   sb.append(underlyingType, 0, underlyingType.indexOf(" of "));
-        // The choice would be controlled by a command-line argument.
-
-        // We output a deterministic number; we prefix it by "0"
-        // so we know whether a number is deterministic or from javac.
-        sb.append("capture#0").append(getCaptureConversionId((TypeVariable) type.underlyingType));
+        sb.append(formatCapturedTypeVariableName((TypeVariable) type.underlyingType));
       } else {
         sb.append(type.underlyingType);
       }

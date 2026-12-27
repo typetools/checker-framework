@@ -10,7 +10,8 @@ import javax.lang.model.type.TypeMirror;
    * Label}s to the argument set. Returns true if the exception is known to be caught by one of
    * those labels and false if it might propagate still further.
    *
-   * @param thrown the type of the thrown exception
+   * @param thrown the type of the thrown exception; not a union type, because {@link TryStack}
+   *     routes each alternative of a union type through the frames separately
    * @param labels the set to which the possible successor labels are added
    * @return true if the exception is known to be caught by one of those labels, false if it might
    *     propagate still further

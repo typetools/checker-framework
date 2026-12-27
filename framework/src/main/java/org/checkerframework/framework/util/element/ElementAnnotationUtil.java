@@ -168,10 +168,12 @@ public class ElementAnnotationUtil {
    * <@A ? extends Object> -- @A is placed on the super bound (Void)
    * <@B ? super CharSequence> -- @B is placed on the extends bound (probably Object)
    * }</pre>
-   *   <li>b) If an Annotation is on a bound, it applies to that bound. E.g.
+   *   <li>b) If an Annotation is on a bound, it applies to that bound, or to the outermost
+   *       enclosing type of the bound if the bound is an inner class type. E.g.
    *       <pre>{@code
    * <? extends @A Object> -- @A is placed on the extends bound (Object)
    * <? super @B CharSequence> -- @B is placed on the super bound (CharSequence)
+   * <? extends @C Outer.Inner> -- @C is placed on Outer, the enclosing type of the extends bound
    * }</pre>
    *   <li>c) If an Annotation is on an unbounded wildcard, there are two subcases.
    *       <ul>
@@ -200,6 +202,12 @@ public class ElementAnnotationUtil {
     /** The lower bound annotations. */
     public final AnnotationMirrorSet lowerBoundAnnos;
 
+    /**
+     * The annotations on the explicit bound of the wildcard, such as {@code @A} in {@code ?
+     * extends @A Object}.
+     */
+    public final AnnotationMirrorSet explicitBoundAnnos;
+
     // indicates that this is an annotation in front of an unbounded wildcard
     // e.g.  < @A ? >
     // For each annotation in this set, if there is no annotation in upperBoundAnnos
@@ -223,6 +231,7 @@ public class ElementAnnotationUtil {
       this.wildcard = wildcard;
       this.upperBoundAnnos = new AnnotationMirrorSet();
       this.lowerBoundAnnos = new AnnotationMirrorSet();
+      this.explicitBoundAnnos = new AnnotationMirrorSet();
       this.possiblyBoth = new AnnotationMirrorSet();
 
       this.isSuperBounded = AnnotatedTypes.hasExplicitSuperBound(wildcard);
@@ -248,11 +257,7 @@ public class ElementAnnotationUtil {
             lowerBoundAnnos.add(anno);
           }
         } else { // it's on the bound
-          if (isSuperBounded) {
-            lowerBoundAnnos.add(anno);
-          } else {
-            upperBoundAnnos.add(anno);
-          }
+          explicitBoundAnnos.add(anno);
         }
       }
     }
@@ -271,6 +276,13 @@ public class ElementAnnotationUtil {
       for (AnnotationMirror supAnno : lowerBoundAnnos) {
         superBound.addAnnotation(supAnno);
       }
+      // As for any declared type, an annotation whose type path ends at a declared bound applies
+      // to the outermost enclosing type of the bound, as `@A` applies to `Outer` in `? extends @A
+      // Outer.Inner`.
+      AnnotatedTypeMirror explicitBound = outermostType(isSuperBounded ? superBound : extendsBound);
+      for (AnnotationMirror anno : explicitBoundAnnos) {
+        explicitBound.addAnnotation(anno);
+      }
 
       for (AnnotationMirror anno : possiblyBoth) {
         superBound.addAnnotation(anno);
@@ -281,6 +293,28 @@ public class ElementAnnotationUtil {
         extendsBound.addMissingAnnotation(anno);
       }
     }
+  }
+
+  /**
+   * Returns the outermost enclosing type of {@code type} if it is a declared type, and {@code type}
+   * itself otherwise. For example, the result is {@code Outer} for {@code Outer.Inner}, if {@code
+   * Inner} is an inner class of {@code Outer}.
+   *
+   * @param type a type
+   * @return the outermost enclosing type of {@code type} if it is a declared type, and {@code type}
+   *     itself otherwise
+   */
+  private static AnnotatedTypeMirror outermostType(AnnotatedTypeMirror type) {
+    if (!(type instanceof AnnotatedDeclaredType declaredType)) {
+      return type;
+    }
+    AnnotatedDeclaredType result = declaredType;
+    for (AnnotatedDeclaredType enclosing = result.getEnclosingType();
+        enclosing != null;
+        enclosing = enclosing.getEnclosingType()) {
+      result = enclosing;
+    }
+    return result;
   }
 
   /**

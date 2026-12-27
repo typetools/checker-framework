@@ -28,6 +28,8 @@ public class RefineEq {
     if (test == b) {
       @LTEqLengthOf("arr") int c = b;
 
+      // b equals test, which is at most arr.length, but b might equal arr.length.
+      // :: error: [assignment]
       @LTLengthOf("arr") int g = b;
     } else {
       // :: error: [assignment]

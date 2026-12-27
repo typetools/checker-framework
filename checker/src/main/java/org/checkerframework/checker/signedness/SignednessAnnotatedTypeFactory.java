@@ -241,10 +241,6 @@ public class SignednessAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       result.add(SIGNED);
       return result;
     }
-    if (widenedTypeKind == TypeKind.CHAR) {
-      result.add(UNSIGNED);
-      return result;
-    }
     if ((widenedTypeKind == TypeKind.INT || widenedTypeKind == TypeKind.LONG)
         && typeKind == TypeKind.CHAR) {
       result.add(SIGNED_POSITIVE);
@@ -253,18 +249,18 @@ public class SignednessAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     return annos;
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>A narrowing conversion to {@code char} yields {@code @Unsigned}, the qualifier of every
+   * {@code char}. Every other narrowing conversion keeps {@code annos}.
+   */
   @Override
   public AnnotationMirrorSet getNarrowedAnnotations(
       AnnotationMirrorSet annos, TypeKind typeKind, TypeKind narrowedTypeKind) {
-    assert annos.size() == 1;
-
-    AnnotationMirrorSet result = new AnnotationMirrorSet();
-
     if (narrowedTypeKind == TypeKind.CHAR) {
-      result.add(SIGNED);
-      return result;
+      return AnnotationMirrorSet.singleton(UNSIGNED);
     }
-
     return annos;
   }
 
@@ -312,12 +308,14 @@ public class SignednessAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
           } else {
             ExpressionTree left = tree.getLeftOperand();
             if (tree.getKind() == Tree.Kind.LEFT_SHIFT
-                && TypesUtils.isCharOrCharacter(TreeUtils.typeOf(left))) {
+                && TypesUtils.unboxedTypeOrSelf(TreeUtils.typeOf(left), types).getKind()
+                    == TypeKind.CHAR) {
               // Unary numeric promotion widens a char to an @SignedPositive int.  A right shift
               // preserves that, but a left shift can set the sign bit:  (char) 0x8000 << 16 is
               // Integer.MIN_VALUE.  The test examines the Java type of the operand because its
               // annotated type might already be promoted:  dataflow maps a primitive char
-              // operand to the CFG node that widens it.
+              // operand to the CFG node that widens it.  The test unboxes the Java type, so it
+              // also handles a Character operand and a type variable bounded by Character.
               type.replaceAnnotation(UNSIGNED);
             } else {
               AnnotatedTypeMirror lht = unaryNumericPromotion(getAnnotatedType(left));

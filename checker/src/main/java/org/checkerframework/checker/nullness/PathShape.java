@@ -24,16 +24,6 @@ public enum PathShape {
   BOTTOM;
 
   /**
-   * Returns the less specific of this and {@code other}.
-   *
-   * @param other another path shape
-   * @return the less specific of this and {@code other}
-   */
-  public PathShape lub(PathShape other) {
-    return this.compareTo(other) <= 0 ? this : other;
-  }
-
-  /**
    * Returns the path shape of {@code p.resolve(q)}, where this is the path shape of {@code p}.
    *
    * @param other the path shape of a path {@code q}

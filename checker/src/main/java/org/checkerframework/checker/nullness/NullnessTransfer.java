@@ -119,7 +119,9 @@ public class NullnessTransfer
       this.keyForTypeFactory =
           nullnessTypeFactory.getTypeFactoryOfSubchecker(KeyForSubchecker.class);
     }
-    usePathShape = !checker.hasOption("noPathShape");
+    // Use the same lookup as NullnessChecker#getImmediateSubcheckerClasses, so that this transfer
+    // function uses the Path Shape Checker if and only if it runs.
+    usePathShape = !checker.hasOptionNoSubcheckers("noPathShape");
 
     NONNULL = AnnotationBuilder.fromClass(elements, NonNull.class);
     NULLABLE = AnnotationBuilder.fromClass(elements, Nullable.class);
@@ -369,7 +371,8 @@ public class NullnessTransfer
     // is non-null, and so is the binding variable of `n`'s pattern, if that pattern is a type
     // pattern.
     makeNonNull(thenStore, n.getOperand());
-    if (n.getPatternNode() instanceof LocalVariableNode bindingVar) {
+    LocalVariableNode bindingVar = n.getBindingPatternVariable();
+    if (bindingVar != null) {
       makeNonNull(thenStore, bindingVar);
     }
     return new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
