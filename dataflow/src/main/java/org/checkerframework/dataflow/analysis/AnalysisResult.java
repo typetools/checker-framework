@@ -17,6 +17,7 @@ import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
+import org.plumelib.util.IdentityArraySet;
 import org.plumelib.util.UniqueId;
 import org.plumelib.util.UnmodifiableIdentityHashMap;
 
@@ -167,7 +168,10 @@ public class AnalysisResult<V extends AbstractValue<V>, S extends Store<S>> impl
   }
 
   /**
-   * Merges all entries from otherTreeLookup into treeLookup. Merges sets if already present.
+   * Merges all entries from {@code otherTreeLookup} into {@code treeLookup}. If both maps have a
+   * set for a tree, then {@code treeLookup} maps the tree to a new set that is their union. This
+   * method modifies no set of nodes, because each set might belong to a control flow graph or to
+   * another analysis result.
    *
    * @param treeLookup a map from abstract syntax trees to sets of nodes
    * @param otherTreeLookup another treeLookup that will be merged into {@code treeLookup}
@@ -180,7 +184,9 @@ public class AnalysisResult<V extends AbstractValue<V>, S extends Store<S>> impl
       if (hit == null) {
         treeLookup.put(entry.getKey(), entry.getValue());
       } else {
-        hit.addAll(entry.getValue());
+        Set<Node> union = new IdentityArraySet<>(hit);
+        union.addAll(entry.getValue());
+        treeLookup.put(entry.getKey(), union);
       }
     }
   }

@@ -2,10 +2,12 @@ package org.checkerframework.framework.type;
 
 import com.google.common.collect.Ordering;
 import com.sun.source.tree.BinaryTree;
+import com.sun.source.tree.BindingPatternTree;
 import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.InstanceOfTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
@@ -95,6 +97,7 @@ import org.checkerframework.framework.qual.TypeUseLocation;
 import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedUnionType;
 import org.checkerframework.framework.type.poly.DefaultQualifierPolymorphism;
 import org.checkerframework.framework.type.poly.QualifierPolymorphism;
 import org.checkerframework.framework.type.treeannotator.ListTreeAnnotator;
@@ -120,6 +123,7 @@ import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TreeUtilsAfterJava17.PatternCaseLabelUtils;
 import org.checkerframework.javacutil.TypeSystemError;
 import org.checkerframework.javacutil.TypesUtils;
 import org.checkerframework.javacutil.UserError;
@@ -449,7 +453,19 @@ public abstract class GenericAnnotatedTypeFactory<
           "Does the constructor for %s call postInit()?", this.getClass().getSimpleName());
     }
 
+    // The defaults of an element can depend on the @DefaultQualifier annotations in the ajava file
+    // for the current compilation unit, which super.setRoot replaces.  Clear the cache before
+    // super.setRoot, which parses the new ajava file and may compute types (such as for fake
+    // overrides) that must not use the previous compilation unit's defaults.  Clear it again
+    // afterward, because defaults computed during parsing do not reflect the new ajava file.
+    boolean ajava = checker.hasOption("ajava");
+    if (ajava) {
+      this.defaults.clearDefaultsAtCache();
+    }
     super.setRoot(root);
+    if (ajava) {
+      this.defaults.clearDefaultsAtCache();
+    }
     this.scannedClasses.clear();
     this.reachableNodes.clear();
     this.flowResult = null;
@@ -2117,6 +2133,22 @@ public abstract class GenericAnnotatedTypeFactory<
   }
 
   /**
+   * Returns true if this type factory does not use dataflow analysis, or if dataflow analysis is
+   * not running and has finished for the given class. Then, the types of the expressions in the
+   * class no longer change.
+   *
+   * @param classTree a class
+   * @return true if this type factory does not use dataflow analysis, or if dataflow analysis is
+   *     not running and has finished for {@code classTree}
+   */
+  public boolean isFlowAnalysisFinished(ClassTree classTree) {
+    if (!everUseFlow) {
+      return true;
+    }
+    return !analysis.isRunning() && scannedClasses.get(classTree) == ScanState.FINISHED;
+  }
+
+  /**
    * Returns the inferred value (by the org.checkerframework.dataflow analysis) for a given tree.
    *
    * @param tree the tree
@@ -2194,6 +2226,7 @@ public abstract class GenericAnnotatedTypeFactory<
           RESOURCE_VARIABLE,
           EXCEPTION_PARAMETER,
           LOCAL_VARIABLE,
+          BINDING_VARIABLE,
           PARAMETER -> {} // continue below
       default -> {
         return;
@@ -2232,8 +2265,9 @@ public abstract class GenericAnnotatedTypeFactory<
 
   /**
    * Defaults local variables with types that have a qualifier parameter to the type of their
-   * initializer, if an initializer is present. Does nothing for local variables with no
-   * initializer.
+   * initializer, if an initializer is present. The initializer of the binding variable of a type
+   * pattern that is not nested in a record pattern is the expression that the pattern is matched
+   * against. Does nothing for other local variables with no initializer.
    *
    * @param elt an Element whose type is {@code type}
    * @param type where the defaults are applied
@@ -2251,6 +2285,9 @@ public abstract class GenericAnnotatedTypeFactory<
     }
 
     ExpressionTree initializer = declVt.getInitializer();
+    if (initializer == null) {
+      initializer = getTypePatternMatchedExpression(declVt);
+    }
     if (initializer == null) {
       return;
     }
@@ -2273,7 +2310,7 @@ public abstract class GenericAnnotatedTypeFactory<
     }
 
     AnnotationMirrorSet qualParamTypes = new AnnotationMirrorSet();
-    for (AnnotationMirror initializerAnnotation : initializerType.getPrimaryAnnotations()) {
+    for (AnnotationMirror initializerAnnotation : initializerType.getAnnotations()) {
       if (hasQualifierParameterInHierarchy(
           type, qualHierarchy.getTopAnnotation(initializerAnnotation))) {
         qualParamTypes.add(initializerAnnotation);
@@ -2285,6 +2322,31 @@ public abstract class GenericAnnotatedTypeFactory<
     if (shouldCache) {
       initializerCache.put(initializer, initializerType);
     }
+  }
+
+  /**
+   * If {@code varTree} is the binding variable of a type pattern in an instanceof or a case label,
+   * returns the left operand of the instanceof or the selector expression of the switch. Otherwise,
+   * returns null.
+   *
+   * @param varTree a variable declaration
+   * @return the expression that the type pattern that declares {@code varTree} is matched against,
+   *     or null
+   */
+  private @Nullable ExpressionTree getTypePatternMatchedExpression(VariableTree varTree) {
+    TreePath path = getPath(varTree);
+    if (path == null || !(path.getParentPath().getLeaf() instanceof BindingPatternTree)) {
+      return null;
+    }
+    TreePath patternParent = path.getParentPath().getParentPath();
+    if (patternParent.getLeaf() instanceof InstanceOfTree instanceOfTree) {
+      return instanceOfTree.getExpression();
+    }
+    if (PatternCaseLabelUtils.isPatternCaseLabelTree(patternParent.getLeaf())) {
+      // The parent of the case label is a case, whose parent is a switch.
+      return TreeUtils.switchSelector(patternParent.getParentPath().getParentPath().getLeaf());
+    }
+    return null;
   }
 
   /**
@@ -2546,6 +2608,12 @@ public abstract class GenericAnnotatedTypeFactory<
         for (AnnotatedTypeMirror typeArg : declaredType.getTypeArguments()) {
           defaultQualifierForUseTypeAnnotator.visit(typeArg);
           defaultForTypeAnnotator.visit(typeArg);
+        }
+      } else if (type.getKind() == TypeKind.UNION) {
+        // The type of a multi-catch exception parameter.  As for a parameter whose type is a single
+        // declared type, don't apply the default to the primary location of any alternative.
+        for (AnnotatedDeclaredType alternative : ((AnnotatedUnionType) type).getAlternatives()) {
+          addAnnotationsFromDefaultForType(element, alternative);
         }
       } else if (type.getKind().isPrimitive()) {
         // Don't apply the default for local variables with primitive types. (The primary

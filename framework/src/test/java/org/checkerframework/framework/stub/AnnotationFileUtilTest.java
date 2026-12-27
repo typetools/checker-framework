@@ -4,9 +4,13 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemException;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import org.checkerframework.framework.stub.AnnotationFileUtil.AnnotationFileType;
 import org.junit.Assert;
 import org.junit.Assume;
@@ -72,6 +76,19 @@ public class AnnotationFileUtilTest {
   }
 
   /**
+   * Tests that a file named explicitly is used even if its name does not end with {@code .astub}.
+   */
+  @Test
+  public void explicitFileIsUsedRegardlessOfName() throws IOException {
+    File stub =
+        AnnotationFileTestUtil.write(new File(tmp.getRoot(), "my-stubs.txt"), "package java.lang;");
+
+    Assert.assertEquals(
+        Arrays.asList(stub.getAbsolutePath()),
+        descriptions(stub, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
+  /**
    * Tests that a named archive that cannot be opened yields a resource whose contents cannot be
    * read, rather than being treated as empty.
    */
@@ -97,6 +114,95 @@ public class AnnotationFileUtilTest {
 
     Assert.assertEquals(
         Arrays.asList(a.getAbsolutePath(), b.getAbsolutePath()),
+        descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
+  /**
+   * Returns a new symbolic link {@code link} whose target is {@code target}. Skips the calling test
+   * if the file system does not support symbolic links or if the user lacks the privilege to create
+   * one.
+   *
+   * @param link the symbolic link to create
+   * @param target a file or directory
+   * @return {@code link}
+   * @throws IOException if creating the link fails for another reason, such as that {@code link}
+   *     already exists
+   */
+  private static File symbolicLink(File link, File target) throws IOException {
+    try {
+      Files.createSymbolicLink(link.toPath(), target.toPath());
+    } catch (UnsupportedOperationException e) {
+      Assume.assumeNoException(e);
+    } catch (FileSystemException e) {
+      // On Windows, a user who lacks the privilege to create a symbolic link gets a
+      // FileSystemException, not an instance of a subclass such as AccessDeniedException.
+      if (e.getClass() != FileSystemException.class) {
+        throw e;
+      }
+      Assume.assumeNoException(e);
+    }
+    return link;
+  }
+
+  /**
+   * Tests that a symbolic link to an enclosing directory does not make the search recurse forever.
+   */
+  @Test
+  public void symbolicLinkLoopIsSearchedOnce() throws IOException {
+    File dir = tmp.newFolder("stubdir");
+    File a = AnnotationFileTestUtil.write(new File(dir, "A.astub"), "package p;");
+    symbolicLink(new File(dir, "loop"), dir);
+
+    Assert.assertEquals(
+        Arrays.asList(a.getAbsolutePath()),
+        descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
+  /**
+   * Tests that {@link AnnotationFileUtil#forEachAnnotationFile} searches a directory only once when
+   * two symbolic links lead to it.
+   */
+  @Test
+  public void directoryReachedTwiceIsSearchedOnce() throws IOException {
+    File dir = tmp.newFolder("stubdir");
+    File shared = tmp.newFolder("shared");
+    AnnotationFileTestUtil.write(new File(shared, "A.astub"), "package p;");
+    symbolicLink(new File(dir, "link1"), shared);
+    symbolicLink(new File(dir, "link2"), shared);
+
+    Assert.assertEquals(
+        Arrays.asList(new File(dir, "link1/A.astub").getAbsolutePath()),
+        descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
+  /**
+   * Tests that {@link AnnotationFileUtil#forEachAnnotationFile} does not follow a symbolic link to
+   * a directory that contains the named directory.
+   */
+  @Test
+  public void symbolicLinkToAncestorIsNotFollowed() throws IOException {
+    File dir = tmp.newFolder("stubdir");
+    File a = AnnotationFileTestUtil.write(new File(dir, "A.astub"), "package p;");
+    AnnotationFileTestUtil.write(new File(tmp.getRoot(), "other/B.astub"), "package p;");
+    symbolicLink(new File(dir, "up"), new File(".."));
+
+    Assert.assertEquals(
+        Arrays.asList(a.getAbsolutePath()),
+        descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
+  /**
+   * Tests that {@link AnnotationFileUtil#forEachAnnotationFile} passes an annotation file to its
+   * action only once when a symbolic link in the same directory gives the file a second name.
+   */
+  @Test
+  public void fileReachedTwiceIsReadOnce() throws IOException {
+    File dir = tmp.newFolder("stubdir");
+    File a = AnnotationFileTestUtil.write(new File(dir, "A.astub"), "package p;");
+    symbolicLink(new File(dir, "B.astub"), a);
+
+    Assert.assertEquals(
+        Arrays.asList(a.getAbsolutePath()),
         descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
   }
 
@@ -149,6 +255,28 @@ public class AnnotationFileUtilTest {
     Assert.assertEquals(
         Arrays.asList(a.getAbsolutePath()),
         descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
+  /** Tests that an ajava file named explicitly is used only if its name ends with ".ajava". */
+  @Test
+  public void explicitAjavaFileMustNotBeRenamed() throws IOException {
+    File ajava =
+        AnnotationFileTestUtil.write(new File(tmp.getRoot(), "Foo-checker.ajava"), "package p;");
+    File renamed =
+        AnnotationFileTestUtil.write(new File(tmp.getRoot(), "Foo-annotations.txt"), "package p;");
+
+    Assert.assertEquals(
+        Arrays.asList(ajava.getAbsolutePath()), descriptions(ajava, AnnotationFileType.AJAVA));
+    Assert.assertEquals(Arrays.asList(), descriptions(renamed, AnnotationFileType.AJAVA));
+  }
+
+  /** Tests that an ajava file named explicitly as a stub file is not used. */
+  @Test
+  public void explicitAjavaFileIsNotAStubFile() throws IOException {
+    File ajava =
+        AnnotationFileTestUtil.write(new File(tmp.getRoot(), "Foo-checker.ajava"), "package p;");
+
+    Assert.assertEquals(Arrays.asList(), descriptions(ajava, AnnotationFileType.COMMAND_LINE_STUB));
   }
 
   /** Tests that the files in a hidden directory, or under a hidden archive entry, are not used. */
@@ -257,6 +385,127 @@ public class AnnotationFileUtilTest {
     Assert.assertEquals(
         Arrays.asList(stub.getAbsolutePath()),
         descriptions(stub, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
+  /**
+   * Tests that the entries in a zip archive are looked up by the end of their names, and that a
+   * hidden entry is omitted.
+   */
+  @Test
+  public void archiveEntriesInZipArchive() throws IOException {
+    File zip =
+        AnnotationFileTestUtil.writeStubJar(
+            new File(tmp.getRoot(), "ajava.zip"),
+            "p/Foo-checker.ajava",
+            "Bar-checker.ajava",
+            "p/Foo-otherchecker.ajava",
+            "__MACOSX/p/._Foo-checker.ajava");
+
+    Map<String, List<AnnotationFileResource>> entries =
+        AnnotationFileUtil.archiveEntries(zip, "-checker.ajava");
+    Assert.assertEquals(
+        new HashSet<>(Arrays.asList("p/Foo-checker.ajava", "Bar-checker.ajava")), entries.keySet());
+    List<AnnotationFileResource> fooEntries = entries.get("p/Foo-checker.ajava");
+    Assert.assertNotNull(fooEntries);
+    Assert.assertEquals(1, fooEntries.size());
+    AnnotationFileResource entry = fooEntries.get(0);
+    Assert.assertEquals(zip.getPath() + "!p/Foo-checker.ajava", entry.getDescription());
+    try (InputStream in = entry.getInputStream()) {
+      Assert.assertEquals(
+          "package java.lang;", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+    }
+  }
+
+  /**
+   * Tests that archive entries are keyed by their normalized names, that each resource retains its
+   * entry's original name, that entries with the same normalized name are all returned, and that an
+   * entry outside the archive's root is omitted.
+   */
+  @Test
+  public void archiveEntriesAreKeyedByNormalizedName() throws IOException {
+    File zip =
+        AnnotationFileTestUtil.writeStubJar(
+            new File(tmp.getRoot(), "ajava.zip"),
+            "./p/Foo-checker.ajava",
+            "q/./r/../Bar-checker.ajava",
+            "q/Bar-checker.ajava",
+            "../Baz-checker.ajava");
+
+    Map<String, List<AnnotationFileResource>> entries =
+        AnnotationFileUtil.archiveEntries(zip, "-checker.ajava");
+    Assert.assertEquals(
+        new HashSet<>(Arrays.asList("p/Foo-checker.ajava", "q/Bar-checker.ajava")),
+        entries.keySet());
+
+    List<AnnotationFileResource> fooEntries = entries.get("p/Foo-checker.ajava");
+    Assert.assertEquals(1, fooEntries.size());
+    Assert.assertEquals(
+        zip.getPath() + "!./p/Foo-checker.ajava", fooEntries.get(0).getDescription());
+    try (InputStream in = fooEntries.get(0).getInputStream()) {
+      Assert.assertEquals(
+          "package java.lang;", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+    }
+
+    List<String> barDescriptions = new ArrayList<>();
+    for (AnnotationFileResource resource : entries.get("q/Bar-checker.ajava")) {
+      barDescriptions.add(resource.getDescription());
+    }
+    Assert.assertEquals(
+        Arrays.asList(
+            zip.getPath() + "!q/./r/../Bar-checker.ajava", zip.getPath() + "!q/Bar-checker.ajava"),
+        barDescriptions);
+  }
+
+  /** Tests the normalization of archive entry names. */
+  @Test
+  public void normalizeEntryName() {
+    Assert.assertEquals("p/Foo.ajava", AnnotationFileUtil.normalizeEntryName("p/Foo.ajava"));
+    Assert.assertEquals("p/Foo.ajava", AnnotationFileUtil.normalizeEntryName("./p/Foo.ajava"));
+    Assert.assertEquals("p/Foo.ajava", AnnotationFileUtil.normalizeEntryName("/p//Foo.ajava"));
+    Assert.assertEquals("p/Foo.ajava", AnnotationFileUtil.normalizeEntryName("p/q/../Foo.ajava"));
+    Assert.assertNull(AnnotationFileUtil.normalizeEntryName("../Foo.ajava"));
+    Assert.assertNull(AnnotationFileUtil.normalizeEntryName("p/../../Foo.ajava"));
+  }
+
+  /** Tests that an archive that cannot be opened yields an exception. */
+  @Test
+  public void archiveEntriesInUnreadableArchive() throws IOException {
+    File notZip =
+        AnnotationFileTestUtil.write(new File(tmp.getRoot(), "not-an-archive.zip"), "package p;");
+
+    Assert.assertThrows(
+        IOException.class, () -> AnnotationFileUtil.archiveEntries(notZip, "-checker.ajava"));
+  }
+
+  /**
+   * Tests that a relative location that exists only under the {@code test.src} directory, such as
+   * an ajava archive in a jtreg test, is found in that directory.
+   */
+  @Test
+  public void findFileSystemLocationInTestSrc() throws IOException {
+    File zip =
+        AnnotationFileTestUtil.writeStubJar(
+            new File(tmp.getRoot(), "ajava-for-test-src.zip"), "p/Foo-checker.ajava");
+    File absent = new File(tmp.getRoot(), "absent.zip");
+    String oldTestSrc = System.getProperty("test.src");
+    try {
+      System.clearProperty("test.src");
+      Assert.assertNull(AnnotationFileUtil.findFileSystemLocation(zip.getName()));
+
+      System.setProperty("test.src", tmp.getRoot().getPath());
+      File found = AnnotationFileUtil.findFileSystemLocation(zip.getName());
+      Assert.assertEquals(zip, found);
+      Assert.assertNotNull(
+          AnnotationFileUtil.archiveEntries(found, "-checker.ajava").get("p/Foo-checker.ajava"));
+      // An absolute path is not looked for relative to test.src.
+      Assert.assertNull(AnnotationFileUtil.findFileSystemLocation(absent.getAbsolutePath()));
+    } finally {
+      if (oldTestSrc == null) {
+        System.clearProperty("test.src");
+      } else {
+        System.setProperty("test.src", oldTestSrc);
+      }
+    }
   }
 
   /** Tests that a nonexistent location yields null. */

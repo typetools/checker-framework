@@ -266,30 +266,31 @@ public class AnnotationFileElementTypes {
   }
 
   /**
-   * Parses the ajava file at {@code ajavaPath} assuming {@code root} represents the compilation
-   * unit of that file. Uses {@code root} to get information from javac on specific elements of
-   * {@code ajavaPath}, enabling storage of more detailed annotation information than with just the
-   * ajava file.
+   * Parses the ajava file {@code ajavaFile} assuming {@code cuTree} represents the compilation unit
+   * of that file. Uses {@code cuTree} to get information from javac on specific elements of {@code
+   * ajavaFile}, enabling storage of more detailed annotation information than with just the ajava
+   * file.
    *
-   * @param ajavaPath path to an ajava file
-   * @param root javac tree for the compilation unit stored in {@code ajavaPath}
+   * @param ajavaFile an ajava file, which may be in the file system or an entry in an archive
+   * @param cuTree javac tree for the compilation unit stored in {@code ajavaFile}
    */
-  public void parseAjavaFileWithTree(String ajavaPath, CompilationUnitTree root) {
+  public void parseAjavaFileWithTree(AnnotationFileResource ajavaFile, CompilationUnitTree cuTree) {
+    String ajavaPath = ajavaFile.getDescription();
     parsing = true;
     SourceChecker checker = factory.getChecker();
     ProcessingEnvironment processingEnv = factory.getProcessingEnv();
-    try (InputStream in = Files.newInputStream(Paths.get(ajavaPath))) {
+    try (InputStream in = ajavaFile.getInputStream()) {
       if (stubDebug) {
         AnnotationFileParser.stubDebugStatic(
             processingEnv,
             "parseAjavaFileWithTree(%s, %s): checker = %s, in = %s%n",
             ajavaPath,
-            System.identityHashCode(root),
+            System.identityHashCode(cuTree),
             checker.getClass().getSimpleName(),
             in);
       }
       AnnotationFileParser.parseAjavaFile(
-          ajavaPath, in, root, factory, processingEnv, annotationFileAnnos);
+          ajavaPath, in, cuTree, factory, processingEnv, annotationFileAnnos);
     } catch (IOException e) {
       checker.messageOnce(
           Diagnostic.Kind.WARNING, "Could not read ajava file: " + ajavaPath + ": " + e);
@@ -325,6 +326,12 @@ public class AnnotationFileElementTypes {
     for (String path : annotationFiles) {
       File location = AnnotationFileUtil.findFileSystemLocation(path);
       if (location != null) {
+        if (location.isFile()
+            && !AnnotationFileUtil.isArchive(location.getName())
+            && !AnnotationFileUtil.isUsableNamedFile(location.getName(), fileType)) {
+          warnUnusableNamedFile(path, fileType);
+          continue;
+        }
         AnnotationFileUtil.forEachAnnotationFile(
             location,
             fileType,
@@ -341,11 +348,18 @@ public class AnnotationFileElementTypes {
         // We didn't find the files.
         // If the file has a prefix of "checker.jar/" then look for the file in the top
         // level directory of the jar that contains the checker.
+        String namedPath = path;
         if (path.startsWith("checker.jar/")) {
           path = "/" + path.substring("checker.jar/".length());
         }
         URL classpathResource = checker.getClass().getResource(path);
         if (classpathResource != null) {
+          // A classpath resource is read as a single annotation file (never as an archive), so it
+          // is subject to the same naming rule as a file on disk.
+          if (!AnnotationFileUtil.isUsableNamedFile(path, fileType)) {
+            warnUnusableNamedFile(namedPath, fileType);
+            continue;
+          }
           parseAnnotationFileResource(urlResource(path, classpathResource), parseType);
         } else {
           // Didn't find the file.  Issue a warning.
@@ -464,6 +478,27 @@ public class AnnotationFileElementTypes {
         factory.getProcessingEnv(),
         annotationFileAnnos,
         parseType);
+  }
+
+  /**
+   * Issues a warning that a file that the user named is being ignored, because its name does not
+   * suit its file type, as {@link AnnotationFileUtil#isUsableNamedFile} determines.
+   *
+   * @param path a file name, as the user supplied it
+   * @param fileType the type of annotation file that the user supplied {@code path} as
+   */
+  private void warnUnusableNamedFile(String path, AnnotationFileType fileType) {
+    String reason;
+    if (fileType == AnnotationFileType.COMMAND_LINE_STUB) {
+      reason = ", which is an ajava file; supply it via -Aajava";
+    } else if (fileType.isStub()) {
+      reason = ": the name of a stub file must not end with .ajava";
+    } else if (path.endsWith(".astub")) {
+      reason = ", which is a stub file; supply it via -Astubs";
+    } else {
+      reason = ": the name of an ajava file must end with .ajava";
+    }
+    factory.getChecker().messageOnce(Diagnostic.Kind.WARNING, "Ignoring " + path + reason);
   }
 
   /**
@@ -934,14 +969,14 @@ public class AnnotationFileElementTypes {
     try (Stream<Path> walk = Files.walk(root)) {
       List<Path> paths =
           walk.filter(p -> Files.isRegularFile(p) && p.toString().endsWith(".java"))
+              .sorted()
               .collect(Collectors.toList());
-      paths.sort(Path::compareTo);
       for (Path path : paths) {
-        if (path.getFileName().toString().equals("package-info.java")) {
+        if (path.endsWith("package-info.java")) {
           parseJdkStubFile(path);
           continue;
         }
-        if (path.getFileName().toString().equals("module-info.java")) {
+        if (path.endsWith("module-info.java")) {
           // JavaParser can't parse module-info files, so skip them.
           continue;
         }

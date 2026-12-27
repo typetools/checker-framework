@@ -10,9 +10,9 @@ import org.checkerframework.framework.qual.InvisibleQualifier;
 import org.checkerframework.framework.qual.SubtypeOf;
 
 /**
- * The annotated {@link java.nio.file.Path} or {@link java.io.File} might be a root, such as {@code
- * /}, or the empty path. It is the top type qualifier in the Path Shape type system. It is also the
- * default type qualifier.
+ * The annotated {@link java.nio.file.Path} or {@link java.io.File} might be any file, including a
+ * root, such as {@code /}, or the empty path. It is the top type qualifier in the Path Shape type
+ * system. It is also the default type qualifier.
  *
  * <p>Programmers rarely write this annotation.
  *

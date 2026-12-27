@@ -1,9 +1,13 @@
 package org.checkerframework.common.accumulation;
 
 import com.sun.source.tree.AnnotationTree;
+import java.util.ArrayList;
+import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
+import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.javacutil.TreeUtils;
 
 /**
@@ -32,5 +36,37 @@ public class AccumulationVisitor extends BaseTypeVisitor<AccumulationAnnotatedTy
       }
     }
     return super.visitAnnotation(tree, p);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>In addition, the contract is satisfied if the values that the store retains for {@code
+   * expr}, in {@link AccumulationValue#getAccumulatedValues()}, establish {@code
+   * necessaryAnnotation}. Such values are retained, for example, for an expression whose type is an
+   * unannotated type variable, which has no accumulator annotation.
+   */
+  @Override
+  protected boolean checkContract(
+      JavaExpression expr,
+      AnnotationMirror necessaryAnnotation,
+      AnnotationMirror inferredAnnotation,
+      CFAbstractStore<?, ?> store) {
+    if (super.checkContract(expr, necessaryAnnotation, inferredAnnotation, store)) {
+      return true;
+    }
+    if (!CFAbstractStore.canInsertJavaExpression(expr)) {
+      return false;
+    }
+    if (!(store.getValue(expr) instanceof AccumulationValue value)) {
+      return false;
+    }
+    Set<String> accumulatedValues = value.getAccumulatedValues();
+    if (accumulatedValues == null) {
+      return false;
+    }
+    AnnotationMirror accumulated =
+        atypeFactory.createAccumulatorAnnotation(new ArrayList<>(accumulatedValues));
+    return super.checkContract(expr, necessaryAnnotation, accumulated, store);
   }
 }
