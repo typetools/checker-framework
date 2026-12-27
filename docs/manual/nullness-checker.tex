@@ -117,6 +117,13 @@ command-line option.)
   See Section~\ref{nullness-collection-arguments}.
 
 \item
+  \label{paths-have-names-and-parents}%
+  If you supply the \code{-Astubs=paths-have-names-and-parents.astub}
+  command-line option, then the checker unsoundly assumes that every
+  \<Path> and \<File> has a name and a parent.
+  See Section~\ref{nullness-paths}.
+
+\item
   \label{nullness-lint-trustarraylenzero}%
   If you supply the \code{-Alint=trustArrayLenZero} command-line option, then
   the checker will trust \refqualclasswithparams{common/value/qual}{ArrayLen}{0}
@@ -763,6 +770,31 @@ might wish to sacrifice soundness for a reduced number of false positive
 warnings.  To permit \<null> as an argument to these methods, pass the
 command-line argument
 \<-Astubs=collection-object-parameters-may-be-null.astub>.
+
+
+\subsectionAndLabel{Names and parents of paths}{nullness-paths}
+
+These methods have return type \<@Nullable>, because some paths have no
+name or no parent:
+
+\begin{itemize}
+\item
+\sunjavadoc{java.base/java/nio/file/Path.html\#getFileName()}{Path.getFileName}
+returns null for a root, such as \</>.
+\item
+\sunjavadoc{java.base/java/nio/file/Path.html\#getParent()}{Path.getParent},
+\sunjavadoc{java.base/java/io/File.html\#getParent()}{File.getParent}, and
+\sunjavadoc{java.base/java/io/File.html\#getParentFile()}{File.getParentFile}
+return null for a root and for a path that is a single name, such as \<foo>.
+\end{itemize}
+
+If your program never calls these methods on such a path, you might wish to
+sacrifice soundness for a reduced number of false positive warnings.  To
+make the Nullness Checker assume that each of these methods returns a
+non-null value, pass the command-line argument
+\<-Astubs=paths-have-names-and-parents.astub>.  Then, the Nullness Checker
+does not warn about \<Path.of("foo").getParent().toString()>, which throws a
+\<NullPointerException>.
 
 
 \subsectionAndLabel{Conservative nullness annotations on the JDK}{nullness-jdk-conservative}
