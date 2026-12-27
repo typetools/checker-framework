@@ -257,6 +257,8 @@ abstract class TypeParamElementAnnotationApplier extends IndexedElementAnnotatio
     if (boundsSource.getUpperBound() instanceof AnnotatedTypeVariable upperBound) {
       // Setting the upper bound adds the annotations of `use` to it, so it must not be shared.
       AnnotatedTypeVariable upperBoundUse = createUseWithoutBounds(upperBound);
+      // `use` might not have an annotation in every hierarchy, so retain those of `upperBound`.
+      upperBoundUse.addAnnotations(upperBound.getPrimaryAnnotations());
       use.setUpperBound(upperBoundUse);
       setBounds(upperBoundUse, upperBound);
     } else {
