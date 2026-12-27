@@ -443,6 +443,40 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
         List<? extends @Nullable String> b) -> null;
   }
 
+  // The first lambda parameter does not accept null, which the target permits, so the ground type
+  // argument for `A` falls back to javac's type argument, `View<? super String>`.  Its qualifiers
+  // depend on the ground type argument for `B`:  to be within the declared bound, it must be
+  // `@Nullable View<? super @Nullable String>`.  The result does not depend on the order of the
+  // type parameters.
+
+  interface FallbackFirst<A extends @Nullable View<? super B>, B extends @Nullable Object> {
+    A apply(A a, B b);
+  }
+
+  interface FallbackSecond<B extends @Nullable Object, A extends @Nullable View<? super B>> {
+    A apply(A a, B b);
+  }
+
+  FallbackFirst<? super @Nullable View<@Nullable Object>, ? super @Nullable String>
+      dependentFallbackDeclaredFirst(View<? super String> result) {
+    return (
+        // :: error: [lambda.param]
+        View<? super @Nullable String> a,
+        @Nullable String b) ->
+        // :: error: [return]
+        result;
+  }
+
+  FallbackSecond<? super @Nullable String, ? super @Nullable View<@Nullable Object>>
+      dependentFallbackDeclaredSecond(View<? super String> result) {
+    return (
+        // :: error: [lambda.param]
+        View<? super @Nullable String> a,
+        @Nullable String b) ->
+        // :: error: [return]
+        result;
+  }
+
   // The lambda parameter's type violates the declared bound of the type parameter, so the ground
   // type argument is javac's type argument, `List<? extends String>`, rather than the lower bound,
   // `List<String>`.
@@ -678,6 +712,16 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
         (List<? super Duo<View<? super String[]>, String>> xs) -> {};
     DuoSink<? super CovChild<Duo<View<? super @Nullable String[]>, @Nullable String>>> s2 =
         (List<? super CovView<Duo<View<? super String[]>, String>>> xs) -> {};
+  }
+
+  // The extends bound of `?` in `SelfBounded<?>` is `SelfBounded<?>`, so following the extends
+  // bounds of the operands of the least upper bound never terminates.
+
+  interface SelfBounded<E extends SelfBounded<?>> {}
+
+  void contravariantSelfBoundedWildcard() {
+    DuoSink<? super Duo<@Nullable SelfBounded<?>, SelfBounded<?>>> s =
+        (List<? super Duo<SelfBounded<?>, @Nullable SelfBounded<?>>> xs) -> {};
   }
 
   <E extends @Nullable Object> void contravariantTypeVariable() {
