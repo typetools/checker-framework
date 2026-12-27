@@ -24,6 +24,11 @@ public class SideEffectsOnlyAliasedCallReceiver {
     @Nullable Object item;
 
     @Pure
+    @Nullable Object get() {
+      return item;
+    }
+
+    @Pure
     @Nullable Object find(Box key) {
       return key.item;
     }
@@ -72,6 +77,72 @@ public class SideEffectsOnlyAliasedCallReceiver {
       clear(b);
       // :: error: [dereference.of.nullable]
       o.find(key).toString();
+    }
+  }
+
+  static class Outer {
+    final Box inner = new Box();
+
+    Box[] boxes = new Box[] {new Box()};
+
+    @Pure
+    @Nullable Object getInnerItem() {
+      return inner.item;
+    }
+
+    @Pure
+    @Nullable Object getElementItem() {
+      return boxes[0].item;
+    }
+  }
+
+  // `a` might be `c`, in which case `clear` modifies the object that `a.getInnerItem()` reads,
+  // though no object is both an Outer and a Box.
+  void fieldOfAliasedReceiver(Outer a, Outer c) {
+    if (a.getInnerItem() != null) {
+      clear(c.inner);
+      // :: error: [dereference.of.nullable]
+      a.getInnerItem().toString();
+    }
+  }
+
+  // As above, but the call receives an element of an array that a field of `c` holds.
+  void elementOfFieldOfAliasedReceiver(Outer a, Outer c) {
+    if (a.getElementItem() != null) {
+      clear(c.boxes[0]);
+      // :: error: [dereference.of.nullable]
+      a.getElementItem().toString();
+    }
+  }
+
+  // No object is both an Other and an Outer, nor both an Other and a Box.
+  void fieldOfUnrelatedReceiver(Other o, Outer c) {
+    if (o.get() != null) {
+      clear(c.inner);
+      o.get().toString();
+    }
+  }
+
+  static class Counter {
+    int count;
+
+    @Pure
+    @Nullable Object get() {
+      return count == 0 ? null : "";
+    }
+  }
+
+  @SideEffectsOnly("#1.count")
+  static void reset(Counter c) {
+    c.count = 0;
+  }
+
+  // `a` might be `c`.  The call modifies a location that holds a primitive.
+  void primitiveFieldOfAliasedReceiver(Counter a, Counter c) {
+    if (a.get() != null) {
+      reset(c);
+      // :: error: [dereference.of.nullable]
+      a.get().toString();
     }
   }
 }
