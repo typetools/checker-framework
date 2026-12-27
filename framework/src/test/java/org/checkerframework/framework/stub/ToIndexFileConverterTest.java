@@ -4501,6 +4501,33 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * The name of the owner of an import on demand can denote a member type that a stub type inherits
+   * through a classpath class that the stub file does not declare. If the stub file declares that
+   * member type, then the import makes available the member types that only the stub file declares
+   * in it. The stub class {@code Holder} extends {@code HashMap}, which the stub file does not
+   * declare, and which inherits {@code SimpleEntry} from {@code AbstractMap}.
+   */
+  @Test
+  public void testOnDemandImportOwnerInheritedThroughClasspathOnlySupertype() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import p.Holder.SimpleEntry.*;",
+            "class C {",
+            "  void m(X x) {}",
+            "}",
+            "package p;",
+            "public class Holder extends java.util.HashMap {}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> {",
+            "  public static class SimpleEntry<K, V> {",
+            "    public static class X {}",
+            "  }",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$SimpleEntry$X;)V");
+  }
+
+  /**
    * A protected stub member type, like a private one, is inaccessible to an import on demand in
    * another package, even if the classpath class with the same binary name is accessible. So a
    * later import on demand supplies the name.
