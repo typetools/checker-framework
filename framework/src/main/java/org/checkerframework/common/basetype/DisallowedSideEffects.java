@@ -2090,9 +2090,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           qualifierClass = declaringClass;
         } else if (!isSuper) {
           qualifierChain = fieldChain(qualifier, receiver, declaringClass, method);
-          if (qualifierChain instanceof FieldAccess
-              && qualifierChain.getType().getKind() == TypeKind.DECLARED) {
-            qualifierClass = TypesUtils.getTypeElement(qualifierChain.getType());
+          // Java looks up the field in the type that `qualifier` has within the method's class,
+          // not in the type that it has at the call.  For example, if a field has type `T`, then
+          // the type argument at the call might be a class that hides a field of the bound of `T`.
+          TypeMirror qualifierType =
+              qualifierChain == null ? null : declaredTypeOfChain(qualifierChain);
+          if (qualifierType != null && qualifierType.getKind() == TypeKind.DECLARED) {
+            qualifierClass = TypesUtils.getTypeElement(qualifierType);
           }
         }
         if (qualifierClass != null) {
@@ -2126,7 +2130,55 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       fieldReceiver = new ClassName(fieldClass.asType());
     }
-    return new FieldAccess(fieldReceiver, field);
+    return new FieldAccess(fieldReceiver, typeAsMemberOf(field, fieldReceiver), field);
+  }
+
+  /**
+   * Returns the type of the given field when it is accessed through the given receiver. For
+   * example, if a class {@code Holder<T>} declares {@code T item}, then the type of {@code item}
+   * accessed through a {@code Holder<Node>} is {@code Node}.
+   *
+   * @param field a field
+   * @param receiver the receiver of an access of {@code field}
+   * @return the type of {@code field}, as a member of the type of {@code receiver}; or the declared
+   *     type of {@code field}, if the type of {@code receiver} is not known to have the field
+   */
+  private TypeMirror typeAsMemberOf(VariableElement field, JavaExpression receiver) {
+    TypeMirror declaredType = field.asType();
+    TypeElement fieldClass = ElementUtils.enclosingTypeElement(field);
+    if (fieldClass == null || ElementUtils.isStatic(field)) {
+      return declaredType;
+    }
+    Types types = checker.getTypeUtils();
+    TypeMirror receiverType = TypesUtils.upperBound(receiver.getType());
+    if (receiverType.getKind() != TypeKind.DECLARED
+        || !types.isSubtype(types.erasure(receiverType), types.erasure(fieldClass.asType()))) {
+      return declaredType;
+    }
+    // Capture conversion replaces a wildcard, as in `Holder<? extends Node>`, by a type variable.
+    return types.asMemberOf((DeclaredType) types.capture(receiverType), field);
+  }
+
+  /**
+   * Returns the type that the given result of {@link #fieldChain} has within the class of the
+   * method that contains it: the declared type of the last field, or of an element of it. Unlike
+   * {@link JavaExpression#getType}, the result is not adapted to the receiver of the call, so it
+   * can be a type variable.
+   *
+   * @param chain a field access, or an access of an element of a field
+   * @return the type that {@code chain} has within the method's class, or null if it is not known
+   */
+  private static @Nullable TypeMirror declaredTypeOfChain(JavaExpression chain) {
+    if (chain instanceof FieldAccess fieldAccess) {
+      return fieldAccess.getField().asType();
+    } else if (chain instanceof ArrayAccess arrayAccess) {
+      TypeMirror arrayType = declaredTypeOfChain(arrayAccess.getArray());
+      return arrayType != null && arrayType.getKind() == TypeKind.ARRAY
+          ? ((ArrayType) arrayType).getComponentType()
+          : null;
+    } else {
+      return null;
+    }
   }
 
   /**
