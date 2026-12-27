@@ -303,10 +303,10 @@ public class InferenceFactory {
   }
 
   /**
-   * Returns true if the expression for which type arguments are being inferred is the initializer of
-   * a local variable whose type is a type variable, and the local-variable default changes the type
-   * of the local variable. For example, for {@code U local = m();} in the Nullness Checker, the
-   * type of {@code local} is {@code @Nullable U} with the default and {@code U} without it.
+   * Returns true if the expression for which type arguments are being inferred is the initializer
+   * of a local variable whose type is a type variable, and the local-variable default changes the
+   * type of the local variable. For example, for {@code U local = m();} in the Nullness Checker,
+   * the type of {@code local} is {@code @Nullable U} with the default and {@code U} without it.
    *
    * <p>{@link #getTargetType} does not apply the default, for the reason given at {@link
    * #assignedToVariable}. But {@code local} can hold any value of the type with the default, so if
