@@ -37,8 +37,8 @@ public class OffsetEquationTest {
   /** Tests that an operator within parentheses, brackets, or braces does not separate terms. */
   @Test
   public void nestedOperators() {
-    assertParsed("s.length() - (b + 1)", "s.length() - (b + 1)");
     assertParsed("z * (b + y)", "z * (b + y)");
+    assertParsed("(a + b) * (c + d) - 1", "(a + b) * (c + d) - 1");
     assertParsed("a[i - 1] + f(x - 1, (y + 2)) + 3", "f(x - 1, (y + 2)) + 3 + a[i - 1]");
     assertParsed("new int[] {x + 1}.length - 1", "new int[] {x + 1}.length - 1");
   }
@@ -54,23 +54,55 @@ public class OffsetEquationTest {
     assertParsed("code('\\'') - x", "code('\\'') - x");
   }
 
-  /** Tests that a unary operator does not separate terms. */
+  /** Tests that a term can end with a supplementary character, which is two {@code char}s. */
+  @Test
+  public void supplementaryCharacters() {
+    assertParsed("\uD835\uDC31 + 1", "1 + \uD835\uDC31");
+    assertParsed("\uD835\uDC31 + 1", "\uD835\uDC31 + 2 - 1");
+  }
+
+  /** Tests that a unary operator within a term does not separate terms. */
   @Test
   public void unaryOperators() {
     assertParsed("x * -y", "x * -y");
     assertParsed("x * -1 - 2", "x * -1 - 2");
+  }
+
+  /** Tests that a sign at the start of a term is combined with the operator before the term. */
+  @Test
+  public void signedTerms() {
     assertParsed("x + 1", "x - -1");
+    assertParsed("x - y", "x + -y");
+    assertParsed("x + y", "x - -y");
+    assertParsed("y", "x - -y - x");
+    assertParsed("y", "-(-y)");
+    assertParsed("-y", "+-y");
+    assertParsed("-2147483648", "-2147483648");
+  }
+
+  /** Tests that an operator is distributed over a parenthesized sum. */
+  @Test
+  public void parenthesizedSums() {
+    assertParsed("s.length() - b - 1", "s.length() - (b + 1)");
+    assertParsed("a + c - b + 2", "a - (b - (c + 2))");
+    assertParsed("b + 1", "((b + 1))");
+    assertParsed("-b - 1", "-(b + 1)");
+    assertParsed("0", "b + 1 - (b + 1)");
   }
 
   /**
-   * Tests that the string representation of an equation separates a subtraction operator from a
-   * term that starts with a unary minus. The string {@code "--y"} would be a prefix decrement.
+   * Tests that an expression is a single term if its outermost operator binds less tightly than +
+   * and -. For example, {@code n & m - 1} means {@code n & (m - 1)}.
    */
   @Test
-  public void subtractedNegation() {
-    assertParsed("- -y", "x - -y - x");
-    assertParsed("- -y", "- -y");
-    assertParsed("x - -y", "x - -y");
-    assertParsed("- -y - 1", "- -y - 1");
+  public void looselyBindingOperators() {
+    assertParsed("(n & m - 1)", "n & m - 1");
+    assertParsed("(n & m - 1)", "(n & m - 1)");
+    assertParsed("(x << y + 1)", "x << y + 1");
+    assertParsed("(-x >> 1)", "-x >> 1");
+    assertParsed("(b ? x : y + 1)", "b ? x : y + 1");
+    assertParsed("x - (n & m) - 1", "x - ((n & m) + 1)");
+    assertParsed("f(n & m) - 1", "f(n & m) - 1");
+    assertParsed("f(\"&\") - 1", "f(\"&\") - 1");
   }
 }
