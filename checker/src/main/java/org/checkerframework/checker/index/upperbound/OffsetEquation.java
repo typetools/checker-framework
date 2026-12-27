@@ -328,13 +328,18 @@ public class OffsetEquation {
   }
 
   /**
-   * Adds the term to this equation. If {@code term} is an integer, then it is added or subtracted,
-   * depending on operator, from the int value of this equation. If {@code term} starts with a sign,
-   * then the sign is combined with operator. If {@code term} is a parenthesized expression, then
-   * each term of the expression is added or subtracted. Otherwise, the term is placed in the added
-   * or subtracted terms set, depending on operator. If {@code term} is an integer literal whose
-   * value (with the operator applied) is outside the range of {@code int}, then this equation gets
-   * an error.
+   * Adds {@code term} to this equation or subtracts it from this equation, depending on {@code
+   * operator}:
+   *
+   * <ul>
+   *   <li>If {@code term} is an integer literal, this method changes the int value of this
+   *       equation. If the value of the literal (with the operator applied) is outside the range of
+   *       {@code int}, then this equation gets an error.
+   *   <li>If {@code term} starts with a sign, this method combines the sign with {@code operator}.
+   *   <li>If {@code term} is a parenthesized expression, this method adds or subtracts each term of
+   *       the expression.
+   *   <li>Otherwise, this method places {@code term} in the added or subtracted terms set.
+   * </ul>
    *
    * @param operator '+' or '-'
    * @param term an int value or Java expression to add to this equation. Its outermost operator, if
@@ -451,11 +456,12 @@ public class OffsetEquation {
    * example, the terms of {@code "z * (b + 1) - y"} are {@code "z * (b + 1)"} and {@code "y"}.
    * Likewise, a unary + or - is part of a term, as in {@code "x * -y"}.
    *
-   * <p>As an exception, if an entire term is a parenthesized sum, then the operator before the term
-   * is distributed over the sum. For example, the equation for {@code "s.length() - (b + 1)"} has
-   * {@code "s.length()"} as its only added term, {@code "b"} as its only subtracted term, and -1 as
-   * its integer constant. Similarly, if a term starts with a sign, then the sign is combined with
-   * the operator before the term: the equation for {@code "x - -y"} is that for {@code "x + y"}.
+   * <p>As an exception, if an entire term is a parenthesized sum, then this method distributes the
+   * operator before the term over the sum. For example, the equation for {@code "s.length() - (b +
+   * 1)"} has {@code "s.length()"} as its only added term, {@code "b"} as its only subtracted term,
+   * and -1 as its integer constant. Similarly, if a term starts with a sign, then this method
+   * combines the sign with the operator before the term: the equation for {@code "x - -y"} is that
+   * for {@code "x + y"}.
    *
    * <p>If the outermost operator of an expression binds less tightly than + and -, then the whole
    * expression is a single term. For example, {@code "n & m - 1"} means {@code "n & (m - 1)"}, so

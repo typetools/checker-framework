@@ -36,6 +36,24 @@ public class LessThanEquivalentExpressions {
     return m + n - x;
   }
 
+  @NonNegative int subtractLiteral(int n, int m, @LessThan("#1 - 1 + #2") int x) {
+    return n - 1 + m - x;
+  }
+
+  @NonNegative int subtractNestedSum(int n, int m, int k, @LessThan("#1 - (#2 + #3)") int x) {
+    return (n - (m + k)) - x;
+  }
+
+  @NonNegative int subtractBitwiseAnd(int n, int m, @LessThan("#1 & #2") int x) {
+    return (n & m) - x;
+  }
+
+  void nestedSum(int n, int m, int k, @LessThan("#1 - (#2 + #3)") int x) {
+    @LessThan("n - m - k") int y = x;
+    // :: error: [assignment]
+    @LessThan("n - m + k") int z = x;
+  }
+
   void cast(int n, int m, @LessThan("#1 + #2") int x, @LessThan("#1 & #2") int y) {
     @LessThan("n + m") int x1 = (@LessThan("n + m") int) x;
     @LessThan("n + m") int x2 = (@LessThan("m + n") int) x;
