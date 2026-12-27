@@ -839,7 +839,9 @@ public abstract class JavaExpression {
       case TYPE_CAST -> {
         TypeCastTree typeCastTree = (TypeCastTree) tree;
         JavaExpression operand = fromTree(typeCastTree.getExpression());
-        result = castOfNull(TreeUtils.typeOf(typeCastTree), operand);
+        // Use the written type.  The type of `typeCastTree` itself is captured: for
+        // `(List<?>) null`, it is `List<capture#1 of ?>`, which is not valid Java when printed.
+        result = castOfNull(TreeUtils.typeOf(typeCastTree.getType()), operand);
       }
       case UNARY_PLUS -> {
         JavaExpression operand = fromTree(((UnaryTree) tree).getExpression());
@@ -899,7 +901,7 @@ public abstract class JavaExpression {
    * reference type is {@code null}. Otherwise, returns null, because there is no {@code
    * JavaExpression} for any other cast.
    *
-   * @param castType the type to which a cast converts {@code operand}
+   * @param castType the type that is written in a cast of {@code operand}
    * @param operand the operand of a cast
    * @return the literal {@code null} of type {@code castType}, or null
    */

@@ -1,11 +1,19 @@
 package org.checkerframework.dataflow.expression;
 
+import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.VariableTree;
+import com.sun.source.util.JavacTask;
+import com.sun.source.util.TreeScanner;
 import com.sun.tools.javac.main.JavaCompiler;
 import com.sun.tools.javac.main.Option;
 import com.sun.tools.javac.processing.JavacProcessingEnvironment;
 import com.sun.tools.javac.util.Context;
 import com.sun.tools.javac.util.Options;
+import java.io.IOException;
+import java.net.URI;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import javax.annotation.processing.ProcessingEnvironment;
@@ -17,14 +25,18 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
+import javax.tools.JavaFileObject;
+import javax.tools.SimpleJavaFileObject;
+import javax.tools.ToolProvider;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.junit.Assert;
 import org.junit.Test;
 
 /**
  * Tests that {@link JavaExpression#toString} parenthesizes an operand of a postfix operation, such
- * as the receiver of a method call or the array of an array access, when necessary, and that it
- * prints a class name without type arguments.
+ * as the receiver of a method call or the array of an array access, when necessary; that it prints a
+ * class name without type arguments; and that it prints a cast of {@code null} with the type that is
+ * written in the cast.
  */
 public class JavaExpressionToStringTest {
 
@@ -177,6 +189,53 @@ public class JavaExpressionToStringTest {
     ValueLiteral castNull = new ValueLiteral(stringType, (Object) null);
     Assert.assertEquals("(java.lang.String) null", castNull.toString());
     Assert.assertEquals("((java.lang.String) null).trim()", trim(castNull).toString());
+  }
+
+  /**
+   * Returns the attributed tree for the given expression.
+   *
+   * @param expression a Java expression, which may use the simple names of types in java.util
+   * @return the attributed tree for the expression
+   * @throws IOException if there is trouble compiling the expression
+   */
+  private static ExpressionTree attribute(String expression) throws IOException {
+    String source = "import java.util.*; class Test { Object field = " + expression + "; }";
+    JavaFileObject file =
+        new SimpleJavaFileObject(URI.create("string:///Test.java"), JavaFileObject.Kind.SOURCE) {
+          @Override
+          public CharSequence getCharContent(boolean ignoreEncodingErrors) {
+            return source;
+          }
+        };
+    JavacTask task =
+        (JavacTask)
+            ToolProvider.getSystemJavaCompiler()
+                .getTask(null, null, null, List.of("-proc:none"), null, List.of(file));
+    Iterable<? extends CompilationUnitTree> compilationUnits = task.parse();
+    task.analyze();
+    List<ExpressionTree> initializers = new ArrayList<>();
+    new TreeScanner<Void, Void>() {
+      @Override
+      public Void visitVariable(VariableTree tree, Void p) {
+        initializers.add(tree.getInitializer());
+        return super.visitVariable(tree, p);
+      }
+    }.scan(compilationUnits, null);
+    Assert.assertEquals(1, initializers.size());
+    return initializers.get(0);
+  }
+
+  @Test
+  public void castNullFromTree() throws IOException {
+    Assert.assertEquals(
+        "(java.lang.String) null", JavaExpression.fromTree(attribute("(String) null")).toString());
+    // The type of the cast expression is a captured type, but the written type is printed.
+    Assert.assertEquals(
+        "(java.util.List<?>) null",
+        JavaExpression.fromTree(attribute("(List<?>) null")).toString());
+    Assert.assertEquals(
+        "((java.util.List<?>) null).size()",
+        JavaExpression.fromTree(attribute("((List<?>) null).size()")).toString());
   }
 
   @Test
