@@ -196,6 +196,7 @@ import org.checkerframework.javacutil.trees.TreeBuilder;
 import org.plumelib.util.ArrayMap;
 import org.plumelib.util.ArraySet;
 import org.plumelib.util.CollectionsP;
+import org.plumelib.util.IPair;
 import org.plumelib.util.IdentityArraySet;
 
 /**
@@ -3479,8 +3480,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * exception types, permits a method to throw an instance of one of {@code exceptionTypes}. That
    * is, returns true if some class might be a subtype of both one of {@code exceptionTypes} and a
    * type in {@code thrownTypes} or an unchecked exception type (see {@link
-   * #mayHaveCommonSubclass}). This method treats a union type, such as the type of the parameter of
-   * {@code catch (IOException | SQLException e)}, as its alternatives.
+   * #mayHaveCommonSubclass(TypeMirror, TypeMirror)}). This method treats a union type, such as the
+   * type of the parameter of {@code catch (IOException | SQLException e)}, as its alternatives.
    *
    * @param exceptionTypes the possible types of an exception
    * @param thrownTypes the types in the {@code throws} clause of a method
@@ -3554,10 +3555,41 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       }
       return true;
     }
+    return mayHaveCommonSubclass(exceptionType, thrownType, new HashSet<>());
+  }
+
+  /**
+   * Returns true if some class might be a subtype of both {@code exceptionType} and {@code
+   * thrownType}, neither of which is a type variable or an intersection type. This is a helper
+   * method for {@link #mayHaveCommonSubclass(TypeMirror, TypeMirror)}.
+   *
+   * <p>A permitted subclass of a sealed type might be reachable along many paths, as when two
+   * sealed interfaces permit the same two interfaces. {@code visited} prevents examining a pair of
+   * types once per path, because the number of paths can be exponential in the depth of the sealed
+   * hierarchy. A pair of elements identifies a pair of types within one search: each type is either
+   * the one that the search started with or the erasure of a permitted subclass, and a type is not
+   * its own permitted subclass. Different searches must not share {@code visited}, because they
+   * might start with different parameterizations of the same generic type.
+   *
+   * @param exceptionType the type of an exception, or a bound of one
+   * @param thrownType a type in a {@code throws} clause, or a bound of one
+   * @param visited the pairs of elements that this search has already examined; side-effected by
+   *     this method
+   * @return true if some class might be a subtype of both {@code exceptionType} and {@code
+   *     thrownType}; false if the pair is in {@code visited}
+   */
+  private boolean mayHaveCommonSubclass(
+      TypeMirror exceptionType, TypeMirror thrownType, Set<IPair<Element, Element>> visited) {
     TypeMirror exceptionErased = types.erasure(exceptionType);
     TypeMirror thrownErased = types.erasure(thrownType);
     Element thrownElement = types.asElement(thrownErased);
     Element exceptionElement = types.asElement(exceptionErased);
+    if (exceptionElement != null
+        && thrownElement != null
+        && !visited.add(IPair.of(exceptionElement, thrownElement))) {
+      // The search stops at the first pair that has a common subclass, so this pair has none.
+      return false;
+    }
     // A final class that has no type parameters has no subclass other than itself, so the two types
     // have a common subclass only if that class is a subtype of the other type.  Erasure would
     // discard the type arguments of the other type:  a final class that implements Tag<Integer> is
@@ -3590,12 +3622,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (exceptionElement instanceof TypeElement exceptionTypeElement
         && exceptionTypeElement.getModifiers().contains(Modifier.SEALED)) {
       return anyPermittedSubclass(
-          exceptionTypeElement, permitted -> mayHaveCommonSubclass(permitted, thrownType));
+          exceptionTypeElement, permitted -> mayHaveCommonSubclass(permitted, thrownType, visited));
     }
     if (thrownElement instanceof TypeElement thrownTypeElement
         && thrownTypeElement.getModifiers().contains(Modifier.SEALED)) {
       return anyPermittedSubclass(
-          thrownTypeElement, permitted -> mayHaveCommonSubclass(exceptionType, permitted));
+          thrownTypeElement, permitted -> mayHaveCommonSubclass(exceptionType, permitted, visited));
     }
     boolean thrownIsInterface = thrownElement.getKind().isInterface();
     boolean exceptionIsInterface = exceptionElement.getKind().isInterface();

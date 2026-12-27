@@ -1222,24 +1222,24 @@ public final class ElementUtils {
    * Returns a bound on the checked exceptions that a call {@code receiver.methodName()} might throw
    * at run time, where {@code receiver} is an expression of type {@code receiverType}. Unlike
    * {@link #getThrownTypesOfNoArgumentCall}, which returns the throws clause that javac uses to
-   * check the call, the result generally does not depend on the type arguments of {@code
-   * receiverType}. Each type variable in a declared throws clause is replaced by its erasure,
-   * because the method that runs might throw any subtype of that erasure. For example, the type
-   * variables of a captured wildcard type such as {@code R<?, ?>} might denote the same exception
-   * class, and an override that javac accepts with an unchecked warning, such as {@code close()
-   * throws IOException} in {@code class Impl<E extends Exception> implements R<E>}, might throw an
-   * exception that the substituted throws clause, such as {@code Other} for a receiver of type
-   * {@code R<Other>}, does not permit. If the receiver's type inherits several abstract methods
-   * with the same signature, the result is the intersection of their erased throws clauses: if the
-   * receiver's type inherits {@code void close() throws IOException} and {@code void close() throws
-   * SQLException}, the result is empty.
+   * check the call, the result does not depend on the type arguments of {@code receiverType}. Each
+   * type variable in a declared throws clause is replaced by its erasure, because the method that
+   * runs might throw any subtype of that erasure. For example, the type variables of a captured
+   * wildcard type such as {@code R<?, ?>} might denote the same exception class, and an override
+   * that javac accepts with an unchecked warning, such as {@code close() throws IOException} in
+   * {@code class Impl<E extends Exception> implements R<E>}, might throw an exception that the
+   * substituted throws clause, such as {@code Other} for a receiver of type {@code R<Other>}, does
+   * not permit. If the receiver's type inherits several abstract methods with the same signature,
+   * the result is the intersection of their erased throws clauses: if the receiver's type inherits
+   * {@code void close() throws IOException} and {@code void close() throws SQLException}, the
+   * result is empty.
    *
-   * <p>If the call resolves to a single method that no method can override, because the method or
-   * the class that declares it is final, then the method that runs is that method, and the result
-   * is the substituted throws clause, which {@link #getThrownTypesOfNoArgumentCall} returns. For
-   * example, if a final class {@code R<E extends IOException>} declares {@code void close() throws
-   * E}, the result for a receiver of type {@code R<FileNotFoundException>} is {@code
-   * [FileNotFoundException]}, not {@code [IOException]}.
+   * <p>The erasure is necessary even if no method can override the invoked method, because the
+   * method or the class that declares it is final. For example, if a final class {@code R<E extends
+   * IOException>} declares {@code void close() throws E}, then its body might call a method that is
+   * declared to throw {@code E} but whose override, which javac accepts with an unchecked warning,
+   * throws any {@code IOException}. So the result for a receiver of type {@code
+   * R<FileNotFoundException>} is {@code [IOException]}, not {@code [FileNotFoundException]}.
    *
    * <p>The result might contain unchecked exception types, but it does not cover every unchecked
    * exception type that the method might throw.
@@ -1255,13 +1255,6 @@ public final class ElementUtils {
     List<MethodSymbol> methods = resolveNoArgumentCallMethods(receiverType, methodName, env, false);
     if (methods == null) {
       return null;
-    }
-    if (methods.size() == 1) {
-      MethodSymbol method = methods.get(0);
-      if ((method.flags() & Flags.FINAL) != 0 || (method.owner.flags() & Flags.FINAL) != 0) {
-        // No override can widen the throws clause.
-        return getThrownTypesOfNoArgumentCall(receiverType, methodName, env);
-      }
     }
     Context ctx = InternalUtils.getJavacContext(env);
     com.sun.tools.javac.code.Types javacTypes = com.sun.tools.javac.code.Types.instance(ctx);
