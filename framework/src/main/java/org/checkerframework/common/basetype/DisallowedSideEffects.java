@@ -724,7 +724,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         upperBound.getKind() == TypeKind.INTERSECTION ? (IntersectionType) upperBound : null;
     // The supertypes of each origin, including the origin itself.
     Map<TypeElement, Set<TypeElement>> supertypesOfOrigin = new LinkedHashMap<>(2);
-    Set<ExecutableElement> candidateSet = new LinkedHashSet<>(2);
+    // The methods that some origin inherits, whether or not they have a contract.
+    Set<ExecutableElement> inheritedMethods = new LinkedHashSet<>(2);
     for (TypeElement origin : origins) {
       List<TypeElement> supertypes = ElementUtils.getAllSupertypes(origin, env);
       supertypesOfOrigin.put(origin, new HashSet<>(supertypes));
@@ -739,14 +740,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               && method.getParameters().isEmpty()
               && !method.getModifiers().contains(Modifier.STATIC)
               && !method.getModifiers().contains(Modifier.PRIVATE)
-              && ((Symbol) method).isInheritedIn((Symbol) origin, javacTypes)
-              && (hasSideEffectContract(method) || isConcreteClassMethod(method))) {
-            candidateSet.add(method);
+              && ((Symbol) method).isInheritedIn((Symbol) origin, javacTypes)) {
+            inheritedMethods.add(method);
           }
         }
       }
     }
-    List<ExecutableElement> candidates = new ArrayList<>(candidateSet);
+    List<ExecutableElement> candidates = new ArrayList<>(inheritedMethods.size());
+    for (ExecutableElement method : inheritedMethods) {
+      if (hasSideEffectContract(method) || isConcreteClassMethod(method)) {
+        candidates.add(method);
+      }
+    }
     // The candidates that can cause another candidate to be omitted:  those whose contract can be
     // used, and the concrete methods, one of which might be the method that runs.
     List<ExecutableElement> overriders = new ArrayList<>(candidates.size());
@@ -756,12 +761,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         overriders.add(candidate);
       }
     }
-    // The overriders that another candidate overrides in the class or interface that declares the
+    // The overriders that another method overrides in the class or interface that declares the
     // overriding method.  Such a method is shadowed:  it is not a member of the receiver's type, so
-    // it does not override anything as a member of an origin or of an intersection type.
+    // it does not override anything as a member of an origin or of an intersection type.  That is
+    // true even if the overriding method has no contract or an unusable one.
     Set<ExecutableElement> shadowed = new HashSet<>(2);
     for (ExecutableElement overrider : overriders) {
-      for (ExecutableElement other : overriders) {
+      for (ExecutableElement other : inheritedMethods) {
         if (other != overrider
             && elements.overrides(other, overrider, (TypeElement) other.getEnclosingElement())) {
           shadowed.add(overrider);
@@ -815,8 +821,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * @param method a method
    * @param others methods, possibly including {@code method}
-   * @param shadowed methods of {@code others} that another method overrides in the class or
-   *     interface that declares the overriding method
+   * @param shadowed methods of {@code others} that another method, which is not necessarily in
+   *     {@code others}, overrides in the class or interface that declares the overriding method
    * @param supertypesOfOrigin the supertypes, including itself, of each class or interface of which
    *     the receiver is an instance
    * @param intersectionBound the upper bound of the receiver's type if it is an intersection type,
@@ -1071,11 +1077,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * being checked permits. The method that runs obeys the contract of every one of the given
    * methods, so the call has only the side effects that every contract permits.
    *
-   * <p>The contracts are intersected as they are written at their declarations, before they are
-   * adapted to the call site and before the side effects that the method being checked permits are
-   * removed. For example, {@code @SideEffectsOnly("this")} permits modifying {@code this.backing},
-   * so its intersection with {@code @SideEffectsOnly("this.backing")} is {@code this.backing},
-   * which might be an object that existed before the call, even if the receiver is not.
+   * <p>The contracts are intersected before the side effects that the method being checked permits
+   * are removed. If {@code receiver} is non-null, then the contracts are first adapted to it, so
+   * that if the receiver is {@code C.r}, then {@code this.f} in one contract and {@code C.r.f} in
+   * another are the same expression. Otherwise, the contracts are intersected as they are written
+   * at their declarations. For example, {@code @SideEffectsOnly("this")} permits modifying {@code
+   * this.backing}, so its intersection with {@code @SideEffectsOnly("this.backing")} is {@code
+   * this.backing}, which might be an object that existed before the call, even if the receiver is
+   * not.
    *
    * <p>The intersection compares expressions, not the objects that they evaluate to. If two
    * contracts permit modifying different expressions, such as {@code State.a} and {@code State.b},
@@ -1095,7 +1104,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * at {@code node} for each expression in any contract that cannot be parsed. It issues {@code
    * purity.unknown.sideeffectsonly} at {@code node} for each other contract that cannot be used,
    * unless the usable contracts show that the call has no side effect that the annotation of the
-   * method being checked does not permit.
+   * method being checked does not permit. They do not show that if they permit modifying an object
+   * that no caller can refer to: the call might modify an object that is reached through that one
+   * and that existed before the call, and the unusable contract might say so.
    *
    * @param node the tree to report an error at
    * @param invokedElems methods, each of whose contracts the method that runs obeys; not empty
@@ -1145,7 +1156,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         contracts.add(contract);
         canonicalContracts.add(
             CollectionsP.mapList(
-                e -> canonicalize(e, thisTypeAtDeclaration, atypeFactory, representatives),
+                e ->
+                    receiver == null
+                        ? canonicalize(e, thisTypeAtDeclaration, atypeFactory, representatives)
+                        // After `this` is replaced by the receiver, any `this` in the expression is
+                        // that of the method being checked.
+                        : canonicalize(
+                            withReceiver(e, receiver), thisType, atypeFactory, representatives),
                 contract));
         contractMethods.add(invokedElem);
       }
@@ -1157,6 +1174,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
     // The error from adapting the intersection to the call site, if any.
     DiagMessage adaptationError = null;
+    // True if every usable contract permits modifying an object that no caller can refer to.
+    boolean permitsModifyingNewObject = false;
     List<JavaExpression> disallowed = new ArrayList<>(2);
     Set<JavaExpression> seen = new HashSet<>(2);
     for (int i = 0; i < contracts.size(); i++) {
@@ -1168,6 +1187,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             || !isReachedThroughEveryOther(canonical, canonicalContracts, i, atypeFactory)) {
           continue;
         }
+        if (denotesNewObject(contract.get(j), receiver)) {
+          permitsModifyingNewObject = true;
+        }
         DiagMessage error =
             adaptImplicitCallSideEffect(
                 contract.get(j), contractMethods.get(i), receiver, disallowed);
@@ -1176,7 +1198,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
       }
     }
-    if (!contracts.isEmpty() && adaptationError == null && disallowed.isEmpty()) {
+    if (!contracts.isEmpty()
+        && adaptationError == null
+        && disallowed.isEmpty()
+        && !permitsModifyingNewObject) {
       // The usable contracts show that the call has no disallowed side effect.  The method that
       // runs obeys them, whatever the unusable contracts say.
       return;
@@ -1190,6 +1215,26 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     for (JavaExpression expr : disallowed) {
       disallowedSideEffects.add(IPair.of(node, expr));
     }
+  }
+
+  /**
+   * Returns true if the given expression, in the contract of an implicitly invoked method, denotes
+   * an object that no caller can refer to. {@link #adaptImplicitCallSideEffect} ignores such an
+   * expression, because modifying the object is not visible to the caller. However, the expression
+   * also permits modifying whatever is reached through the object, which might have existed before
+   * the call.
+   *
+   * @param atDeclaration an expression that a contract permits an implicit call to modify, as
+   *     written at a declaration
+   * @param receiver the receiver of the call, or null if the receiver is an object that no caller
+   *     can refer to
+   * @return true if {@code atDeclaration} denotes an object that no caller can refer to
+   */
+  private boolean denotesNewObject(
+      JavaExpression atDeclaration, @Nullable JavaExpression receiver) {
+    return receiver == null
+        ? atDeclaration instanceof ThisReference
+        : isFreshlyAllocated(withReceiver(atDeclaration, receiver));
   }
 
   /**
@@ -1749,11 +1794,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             }
             TypeMirror receiverType = receiver.getType();
             if (receiver instanceof ThisReference
-                && types.isSubtype(types.erasure(thisType), types.erasure(receiverType))
+                && isErasedSubtype(thisType, receiverType, types)
                 && !isPossiblyEnclosingInstance(receiverType, thisType)) {
               receiverType = thisType;
             }
-            TypeElement receiverClass = TypesUtils.getTypeElement(types.erasure(receiverType));
+            TypeElement receiverClass = classForDispatch(receiverType, types);
             if (receiverClass == null) {
               return converted;
             }
@@ -1775,6 +1820,57 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
+   * Returns the class to use as the class of a receiver of the given type. For a type whose upper
+   * bound is an intersection type, that is the class that javac synthesizes for the intersection
+   * type, whose direct supertypes are the bounds. Unlike the erasure of the intersection type,
+   * which is the erasure of its first bound, that class inherits the methods of every bound.
+   *
+   * @param type the type of a receiver
+   * @param types the type utilities
+   * @return the class to use as the class of a receiver of the given type, or null if there is none
+   */
+  private static @Nullable TypeElement classForDispatch(TypeMirror type, Types types) {
+    TypeMirror upperBound = TypesUtils.upperBoundForMemberLookup(type);
+    if (upperBound.getKind() == TypeKind.INTERSECTION) {
+      boolean allDeclared = true;
+      for (TypeMirror bound : ((IntersectionType) upperBound).getBounds()) {
+        if (bound.getKind() != TypeKind.DECLARED) {
+          // The supertypes of the synthesized class are not all classes and interfaces.
+          allDeclared = false;
+          break;
+        }
+      }
+      if (allDeclared) {
+        return (TypeElement) ((Type) upperBound).tsym;
+      }
+    }
+    return TypesUtils.getTypeElement(types.erasure(type));
+  }
+
+  /**
+   * Returns true if the erasure of {@code subtype} is a subtype of the erasure of {@code
+   * supertype}. If the upper bound of {@code subtype} is an intersection type, returns true if that
+   * holds for any of its bounds.
+   *
+   * @param subtype a type
+   * @param supertype a type
+   * @param types the type utilities
+   * @return true if {@code subtype} is a subtype of {@code supertype}, ignoring type arguments
+   */
+  private static boolean isErasedSubtype(TypeMirror subtype, TypeMirror supertype, Types types) {
+    TypeMirror upperBound = TypesUtils.upperBoundForMemberLookup(subtype);
+    if (upperBound.getKind() == TypeKind.INTERSECTION) {
+      for (TypeMirror bound : ((IntersectionType) upperBound).getBounds()) {
+        if (isErasedSubtype(bound, supertype, types)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return types.isSubtype(types.erasure(subtype), types.erasure(supertype));
+  }
+
+  /**
    * Returns true if a {@link ThisReference} whose type is {@code thisReferenceType} might denote an
    * enclosing instance, as {@code Outer.this} does, in code where {@code this} has type {@code
    * thisType}. For example, if a non-static class {@code Inner} is nested in {@code Outer} and
@@ -1787,6 +1883,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   private static boolean isPossiblyEnclosingInstance(
       TypeMirror thisReferenceType, TypeMirror thisType) {
+    if (thisType.getKind() == TypeKind.INTERSECTION) {
+      // An instance of the intersection type is an instance of each of its bounds.
+      for (TypeMirror bound : ((IntersectionType) thisType).getBounds()) {
+        if (isPossiblyEnclosingInstance(thisReferenceType, bound)) {
+          return true;
+        }
+      }
+      return false;
+    }
     TypeElement thisReferenceClass = TypesUtils.getTypeElement(thisReferenceType);
     TypeElement thisClass = TypesUtils.getTypeElement(thisType);
     if (thisReferenceClass == null || thisClass == null) {
@@ -1821,7 +1926,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * receiverClass}, none of which overrides the others.
    *
    * @param method a method that a call invokes
-   * @param receiverClass the class of the call's receiver
+   * @param receiverClass the class of the call's receiver, which might be one that javac
+   *     synthesizes for an intersection type; see {@link #classForDispatch}
    * @param atypeFactory the type factory
    * @return the method that represents {@code method} in a call whose receiver is an instance of
    *     {@code receiverClass}
@@ -1837,8 +1943,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     Elements elements = env.getElementUtils();
     DeclaredType receiverClassType = (DeclaredType) receiverClass.asType();
     if (declaringClass == null
-        || !types.isSubtype(
-            types.erasure(receiverClassType), types.erasure(declaringClass.asType()))) {
+        || !isErasedSubtype(receiverClassType, declaringClass.asType(), types)) {
       return method;
     }
     ExecutableType methodType = (ExecutableType) types.asMemberOf(receiverClassType, method);
@@ -1848,7 +1953,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     List<ExecutableElement> sameSignature = new ArrayList<>();
     List<TypeElement> classes =
         new ArrayList<>(ElementUtils.getSuperTypes(receiverClass, elements));
-    classes.add(receiverClass);
+    if (receiverClassType.getKind() != TypeKind.INTERSECTION) {
+      // The class that javac synthesizes for an intersection type declares no methods.
+      classes.add(receiverClass);
+    }
     for (TypeElement c : classes) {
       for (ExecutableElement m : ElementFilter.methodsIn(c.getEnclosedElements())) {
         if (m.getSimpleName() != method.getSimpleName()

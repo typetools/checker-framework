@@ -523,6 +523,19 @@ public class DesugaredCalls {
     for (Object o : r) {}
   }
 
+  // As for `ShadowingLoggingNext`, but neither the shadowed `next()` nor the one that overrides it
+  // has a side-effect contract.  The method that runs obeys `ThisObjectNext.next()`'s contract.
+  abstract static class ShadowingUnannotatedNext extends UnannotatedNextBase {
+    @Override
+    public abstract Object next();
+  }
+
+  @SideEffectsOnly("this")
+  <I extends ShadowingUnannotatedNext & ThisObjectNext>
+      void enhancedForOverShadowedUnannotatedIntersectionBound(Source<I> r) {
+    for (Object o : r) {}
+  }
+
   // A contract that cannot be parsed does not displace the contract of the method that it
   // overrides, which the method that runs obeys too.  That contract permits modifying only
   // `DesugaredCalls.log`.  The unparseable contract is reported at the loop whether or not the
@@ -650,6 +663,59 @@ public class DesugaredCalls {
 
   @SideEffectsOnly("this")
   void enhancedForOverBackedAndThisContracts(Source<BackedAndThisIterator> r) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // The contract of `SuperBackedNext.next()` cannot be used, because it contains a `super` call.
+  // The contract of `ThisObjectNext.next()` does not show that the call has no visible side effect,
+  // because it permits modifying whatever is reached through the iterator, such as the result of
+  // `getBacking()`.
+  static class BackingHolder {
+    Object backing = new Object();
+
+    @Pure
+    Object getBacking() {
+      return backing;
+    }
+  }
+
+  abstract static class SuperBackedNext extends BackingHolder {
+    @SideEffectsOnly("super.getBacking()")
+    public abstract Object next();
+  }
+
+  abstract static class SuperBackedAndThisIterator extends SuperBackedNext
+      implements ThisObjectNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverSuperBackedAndThisContracts(Source<SuperBackedAndThisIterator> r) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // An instance of an intersection type has one implementation of `box()`, so `this.box().items`
+  // denotes the same object in the contracts of `BoxObjectNext.next()` and `BoxStringNext.next()`.
+  interface BoxObjectNext extends Iterator<Object> {
+    @Pure
+    Holder box();
+
+    @Override
+    @SideEffectsOnly("this.box().items")
+    Object next();
+  }
+
+  interface BoxStringNext {
+    @Pure
+    Holder box();
+
+    @SideEffectsOnly("this.box().items")
+    String next();
+  }
+
+  @SideEffectsOnly("this")
+  <I extends BoxObjectNext & BoxStringNext> void enhancedForOverIntersectionBoundWithBox(
+      Source<I> r) {
     // :: error: (purity.unknown.sideeffectsonly)
     for (Object o : r) {}
   }
@@ -789,9 +855,38 @@ public class DesugaredCalls {
     try (c) {}
   }
 
-  // A static getter's receiver and arguments are unmodifiable, but the object that it returns
-  // might be mutable.  So, the contract of `GetterCloseableBase.close()` is not covered by the
-  // caller's annotation, and the contract of `LogCloseable.close()` is checked too.
+  // Contracts are compared after they are adapted to the receiver.  When the receiver is
+  // `FieldOwner.RESOURCE`, both contracts permit modifying `FieldOwner.RESOURCE.f`.
+  interface OwnerFieldCloseable {
+    @SideEffectsOnly("DesugaredCalls.FieldOwner.RESOURCE.f")
+    void close();
+  }
+
+  abstract static class MergedOwnerFieldCloseable extends FieldCloseableBase
+      implements OwnerFieldCloseable {}
+
+  static class FieldOwner {
+    static final MergedOwnerFieldCloseable RESOURCE = makeResource();
+
+    static MergedOwnerFieldCloseable makeResource() {
+      throw new Error("not called");
+    }
+  }
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnNamedReceiver() {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (FieldOwner.RESOURCE) {}
+  }
+
+  @SideEffectsOnly("DesugaredCalls.FieldOwner.RESOURCE.f")
+  void tryWithResourcesOnNamedReceiverPermitted() {
+    try (FieldOwner.RESOURCE) {}
+  }
+
+  // One contract permits modifying only `DesugaredCalls.getLog()` and the other permits modifying
+  // only `DesugaredCalls.log`.  The check compares expressions, and it does not examine the
+  // getter's body, so it does not discover that the two are aliased.  Their intersection is empty.
   @Pure
   static List<String> getLog() {
     return log;
@@ -812,12 +907,11 @@ public class DesugaredCalls {
 
   @SideEffectsOnly("this")
   void tryWithResourcesOnMergedGetterCloseable(MergedGetterCloseable c) {
-    // :: error: (purity.incorrect.sideeffectsonly)
     try (c) {}
   }
 
-  // The only contract names the getter, so the error comes from the getter's result itself, not
-  // from a sibling contract that names `DesugaredCalls.log`.
+  // The only contract names the getter.  A static getter's receiver and arguments are unmodifiable,
+  // but the object that it returns might be mutable, so the caller's annotation does not cover it.
   abstract static class UnannotatedCloseableBase implements AutoCloseable {
     @Override
     public abstract void close();
