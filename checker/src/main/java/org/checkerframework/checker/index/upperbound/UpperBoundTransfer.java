@@ -1428,10 +1428,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * argument, as in {@code len(this.arr)}. The exception is a call whose receiver and arguments are
    * all local variables, formal parameters, {@code this}, {@code super}, class names, or literals
    * (see {@link #isUnchangedByCall}), as in {@code other.resize(n)} where {@code resize} returns
-   * {@code @LTEqLengthOf("this.values")}. Evaluating them writes nothing, and the call cannot change
-   * what they denote, so the adapted qualifier holds when the call completes, even if the call
-   * reassigns {@code other.values}. The declared qualifier of any other method's return type also
-   * holds when the call completes.
+   * {@code @LTEqLengthOf("this.values")}. Evaluating them writes nothing, and the call cannot
+   * change what they denote, so the adapted qualifier holds when the call completes, even if the
+   * call reassigns {@code other.values}. The declared qualifier of any other method's return type
+   * also holds when the call completes.
    *
    * <p>Also looks through a boxing or unboxing conversion, whose value and qualifier are those of
    * the converted value.
