@@ -2303,7 +2303,7 @@ public class MustCallConsistencyAnalyzer {
     // Get the Must Call type for the field. If there's info about this field in the store, use
     // that. Otherwise, use the declared type of the field
     CFStore mcStore = mcTypeFactory.getStoreBefore(lhs);
-    CFValue mcValue = mcStore == null ? null : mcStore.getValue(lhsExpr);
+    CFValue mcValue = mcStore == null ? null : fieldValue(mcStore, lhsExpr, lhs, currentPath);
     AnnotationMirror mcAnno = null;
     if (mcValue != null) {
       mcAnno = AnnotationUtils.getAnnotationByClass(mcValue.getAnnotations(), MustCall.class);
@@ -2340,7 +2340,9 @@ public class MustCallConsistencyAnalyzer {
         rhs instanceof MethodInvocationNode rhsInvocation
             && resetsField(rhsInvocation, lhs, currentPath);
     AccumulationValue cmValue =
-        cmStoreBefore == null || rhsResetsLhs ? null : cmStoreBefore.getValue(lhsExpr);
+        cmStoreBefore == null || rhsResetsLhs
+            ? null
+            : fieldValue(cmStoreBefore, lhsExpr, lhs, currentPath);
     AnnotationMirror cmAnno = null;
     if (cmValue != null) { // When store contains the lhs
       cmAnno = calledMethodsAnnotationOf(cmValue);
@@ -2361,6 +2363,67 @@ public class MustCallConsistencyAnalyzer {
             " Non-final owning field might be overwritten");
       }
     }
+  }
+
+  /**
+   * Returns the value of a field in a store, or null if the store has no value for it. A store does
+   * not distinguish {@code this.f} from {@code Outer.this.f}, because {@link ThisReference#equals}
+   * ignores the type. This method returns null if the store's value was recorded for the same field
+   * of a different enclosing object.
+   *
+   * @param <V> the type of the values in the store
+   * @param <S> the type of the store
+   * @param store a store
+   * @param fieldExpr the expression to look up, which represents {@code field} without casts
+   * @param field a field access
+   * @param path a path to code in the class body that contains {@code field}
+   * @return the value of {@code field} in {@code store}, or null if there is none
+   */
+  private static <V extends CFAbstractValue<V>, S extends CFAbstractStore<V, S>>
+      @Nullable V fieldValue(
+          S store, JavaExpression fieldExpr, FieldAccessNode field, TreePath path) {
+    V value = store.getValue(fieldExpr);
+    if (value == null || field.isStatic()) {
+      return value;
+    }
+    ThisReference fieldThis =
+        fromNodeWithoutCasts(field, path).containedOfClass(ThisReference.class);
+    if (fieldThis == null) {
+      return value;
+    }
+    TypeElement fieldThisClass = TypesUtils.getTypeElement(fieldThis.getType());
+    for (FieldAccess key : store.getFieldValues().keySet()) {
+      if (key.equals(fieldExpr)) {
+        ThisReference keyThis = key.containedOfClass(ThisReference.class);
+        TypeElement keyThisClass =
+            keyThis == null ? null : TypesUtils.getTypeElement(keyThis.getType());
+        // The type of a `this` in a store might be a supertype of the class whose `this` it is, so
+        // a difference in type matters only if the type is that of an enclosing object.
+        boolean isDifferentObject =
+            keyThisClass != null
+                && !keyThisClass.equals(fieldThisClass)
+                && isEnclosingClass(keyThisClass, path);
+        return isDifferentObject ? null : value;
+      }
+    }
+    return value;
+  }
+
+  /**
+   * Returns true if the declaration of {@code clazz} encloses the leaf of {@code path}.
+   *
+   * @param clazz a class
+   * @param path a path
+   * @return true if the declaration of {@code clazz} encloses the leaf of {@code path}
+   */
+  private static boolean isEnclosingClass(TypeElement clazz, TreePath path) {
+    for (TreePath p = path; p != null; p = p.getParentPath()) {
+      if (p.getLeaf() instanceof ClassTree classTree
+          && clazz.equals(TreeUtils.elementFromDeclaration(classTree))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
