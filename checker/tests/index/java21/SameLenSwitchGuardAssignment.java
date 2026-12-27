@@ -7,32 +7,47 @@
 // @infer-stubs-skip-test
 
 // Test that a case does not restore a @SameLen fact about the selector expression that the guard of
-// an earlier case invalidated.
+// an earlier case invalidated.  The guard calls a method that assigns the fields, because Java
+// forbids a guard from assigning a field directly.
 
 import org.checkerframework.checker.index.qual.SameLen;
+import org.checkerframework.dataflow.qual.SideEffectFree;
 
 public class SameLenSwitchGuardAssignment {
 
   String field = "";
 
+  String selector = "";
+
+  boolean reassignFields() {
+    this.field = "long";
+    this.selector = "a";
+    return false;
+  }
+
+  @SideEffectFree
+  boolean noSideEffect() {
+    return false;
+  }
+
   void guardReassigns() {
-    String s = this.field;
-    switch (s) {
-      case String t when (this.field = "long").isEmpty() -> {}
+    this.selector = this.field;
+    switch (this.selector) {
+      case String t when reassignFields() -> {}
       case "a" -> {
         // :: error: (assignment)
-        @SameLen("this.field") String u = s;
+        @SameLen("this.field") String u = this.selector;
       }
       default -> {}
     }
   }
 
-  void guardDoesNotReassign(boolean b) {
-    String s = this.field;
-    switch (s) {
-      case String t when b -> {}
+  void guardDoesNotReassign() {
+    this.selector = this.field;
+    switch (this.selector) {
+      case String t when noSideEffect() -> {}
       case "a" -> {
-        @SameLen("this.field") String u = s;
+        @SameLen("this.field") String u = this.selector;
       }
       default -> {}
     }
