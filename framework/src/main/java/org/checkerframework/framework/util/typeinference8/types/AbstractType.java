@@ -627,6 +627,11 @@ public abstract class AbstractType {
    * bound, and it is equivalent to each qualifier equal bound. A qualifier bound comes from a
    * constraint such as {@code null <: B}, which gives B no type lower bound.
    *
+   * <p>An upper bound X must also be compatible with each proper upper bound Y of the variable: if
+   * X and Y have supertypes that are parameterizations of the same class, then incorporation
+   * requires the type arguments of those supertypes to be equal; see {@link
+   * VariableBounds#areCompatibleUpperBounds}.
+   *
    * <p>The constraint {@code X <= B}, where B is a use of an inference variable, reduces to {@code
    * X = B}; so if X is not compatible with the bounds of B, then incorporation fails.
    *
@@ -892,7 +897,11 @@ public abstract class AbstractType {
       } else if (kind == VariableBounds.BoundKind.EQUAL) {
         consistent = isConsistentWithEqualBound(other.type(), other.kind(), type);
       } else if (kind == other.kind()) {
-        consistent = true;
+        // Any two lower bounds are compatible.  The primary qualifiers of two upper bounds can
+        // differ, but not the type arguments of a class that is a supertype of both.
+        consistent =
+            kind == VariableBounds.BoundKind.LOWER
+                || impliedBound.variable().getBounds().areCompatibleUpperBounds(type, other.type());
       } else {
         ProperType lower = kind == VariableBounds.BoundKind.LOWER ? type : other.type();
         ProperType upper = kind == VariableBounds.BoundKind.LOWER ? other.type() : type;
@@ -1011,6 +1020,13 @@ public abstract class AbstractType {
     if (isLower) {
       for (ProperType upper : bounds.findProperUpperBounds()) {
         if (type.isSubType(upper) != ConstraintSet.TRUE) {
+          return false;
+        }
+      }
+    }
+    if (kind == VariableBounds.BoundKind.UPPER) {
+      for (ProperType upper : bounds.findProperUpperBounds()) {
+        if (!bounds.areCompatibleUpperBounds(type, upper)) {
           return false;
         }
       }
