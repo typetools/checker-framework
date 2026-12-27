@@ -554,6 +554,35 @@ public class DesugaredCalls {
     for (Object o : r) {}
   }
 
+  // The same, for a concrete method whose contract cannot be parsed.
+  static class UnparseableConcreteChildIterator extends LoggingParentIterator {
+    @Override
+    @Pure
+    public boolean hasNext() {
+      return false;
+    }
+
+    @Override
+    @SideEffectsOnly("this.noSuchField")
+    // :: error: (flowexpr.parse.error.sideeffectsonly)
+    public Object next() {
+      throw new java.util.NoSuchElementException();
+    }
+  }
+
+  @SideEffectsOnly("DesugaredCalls.log")
+  void enhancedForOverUnparseableConcreteChild(Source<UnparseableConcreteChildIterator> r) {
+    // :: error: (purity.unparseable.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverUnparseableConcreteChildNotPermitted(
+      Source<UnparseableConcreteChildIterator> r) {
+    // :: error: (purity.unparseable.sideeffectsonly) :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
   // Two contracts that are not syntactically equal can still permit a common side effect.
   // `HolderObjectNext.next()` permits modifying `DesugaredCalls.holder` and everything reached
   // through it, and `HolderItemsStringNext.next()` permits modifying `DesugaredCalls.holder.items`.
@@ -704,6 +733,45 @@ public class DesugaredCalls {
   @SideEffectsOnly("this")
   <I extends BoxObjectNext & BoxStringNext> void enhancedForOverIntersectionBoundWithBox(
       Source<I> r) {
+    // :: error: (purity.unknown.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // `wideBox()` returns a `WideBox` in one contract and a `NarrowBox` in the other, so
+  // `this.wideBox().holder()` names `WideBox.holder` in one and `NarrowBox.holder` in the other.
+  // The one implementation of `wideBox()` returns a `NarrowBox`, so both denote the same object.
+  interface WideBox {
+    @Pure
+    Holder holder();
+  }
+
+  interface NarrowBox extends WideBox {
+    @Override
+    @Pure
+    Holder holder();
+  }
+
+  interface WideBoxObjectNext extends Iterator<Object> {
+    @Pure
+    WideBox wideBox();
+
+    @Override
+    @SideEffectsOnly("this.wideBox().holder()")
+    Object next();
+  }
+
+  interface NarrowBoxStringNext {
+    @Pure
+    NarrowBox wideBox();
+
+    @SideEffectsOnly("this.wideBox().holder()")
+    String next();
+  }
+
+  interface CovariantBoxNext extends WideBoxObjectNext, NarrowBoxStringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverCovariantNestedCalls(Source<CovariantBoxNext> r) {
     // :: error: (purity.unknown.sideeffectsonly)
     for (Object o : r) {}
   }

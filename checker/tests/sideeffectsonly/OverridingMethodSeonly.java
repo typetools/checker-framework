@@ -230,6 +230,43 @@ public class OverridingMethodSeonly {
     }
   }
 
+  interface HasContent {
+    @Pure
+    Box contentBox();
+  }
+
+  interface HasMoreContent extends HasContent {
+    @Override
+    @Pure
+    Box contentBox();
+  }
+
+  interface ReturnsHasContent {
+    @Pure
+    HasContent get();
+
+    @SideEffectsOnly("this.get().contentBox()")
+    void modify();
+  }
+
+  interface ReturnsHasMoreContent {
+    @Pure
+    HasMoreContent get();
+
+    @SideEffectsOnly("this.get().contentBox()")
+    void modify();
+  }
+
+  // On a `ReturnsBoth`, `this.get()` returns a `HasMoreContent`, so `this.get().contentBox()`
+  // denotes the same object in both inherited annotations, even though it names
+  // `HasContent.contentBox` in one and `HasMoreContent.contentBox` in the other.
+  abstract static class ReturnsBoth implements ReturnsHasContent, ReturnsHasMoreContent {
+    @Override
+    public void modify() {
+      get().contentBox().content = null;
+    }
+  }
+
   // `Inner` is nested in `Outer` and extends it.  Within `Inner`, `Outer.this` is the enclosing
   // instance, which is not `this`, so `Outer.this.box()` is not `this.box()`.
   static class Outer {
