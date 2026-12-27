@@ -2130,10 +2130,13 @@ final class IgnoredAnnotations {
    * Gives {@code target} the annotations of the sources of {@code copies}, in the hierarchy of
    * {@code top}. The result does not depend on the order of {@code copies}.
    *
-   * <p>A wildcard and its bound both correspond to the same position (see {@link
-   * #allCorrespondingPositionsMatch}), so {@code target} can get two copies from the same source:
-   * one from the wildcard and one from its bound. Then the wildcard's direction is used, so the
-   * bound does not become a requirement that the annotation equal that of the bound.
+   * <p>{@code target} can get several copies from the same source, if both types use a type
+   * parameter more than once. For example, given {@code class Wrap<X> implements Parent<Pair<?
+   * super X, X>>} and {@code class Repeat<S> extends Pair<S, S>}, the type arguments of {@code
+   * Wrap<T>} and {@code Parent<? super Repeat<@A String>>} correspond twice: {@code T} must be
+   * below {@code @A} and must equal it. If the directions of the copies from a source differ, then
+   * the annotation must equal that of the source: either some direction is {@link Direction#EQUAL},
+   * or the annotation must be both above and below that of the source.
    *
    * <p>In a hierarchy in which every copy is from the same source, {@code target} gets its primary
    * annotation as by {@link #copyPrimaryAnnotationInHierarchy}. Otherwise, the annotations that are
@@ -2164,12 +2167,12 @@ final class IgnoredAnnotations {
    */
   private static boolean combineCopies(
       AnnotatedTypeMirror target, List<Copy> copies, AnnotationMirror top, QualifierHierarchy qh) {
-    // The direction of each source.  A wildcard's direction overrides the EQUAL direction of a
-    // copy from its bound.
+    // The direction of each source.  If the copies from one source have different directions, then
+    // together they require equality.
     IdentityHashMap<AnnotatedTypeMirror, Direction> sources = new IdentityHashMap<>();
     for (Copy copy : copies) {
       if (copy.hierarchies().contains(top)) {
-        sources.merge(copy.source(), copy.direction(), (d1, d2) -> d1 == Direction.EQUAL ? d2 : d1);
+        sources.merge(copy.source(), copy.direction(), (d1, d2) -> d1 == d2 ? d1 : Direction.EQUAL);
       }
     }
     if (sources.isEmpty()) {

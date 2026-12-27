@@ -125,6 +125,22 @@ public class WildcardBoundOfIgnoredPosition {
     throw new RuntimeException();
   }
 
+  // Both the declaration of the supertype and that of the lower bound's supertype use a type
+  // parameter more than once, so the ignored position corresponds to the first type argument of
+  // TripleDerived twice:  once in the direction of a wildcard bound, and once for equality.
+  static class Triple<
+      X extends @Nullable Object, Y extends @Nullable Object, Z extends @Nullable Object> {}
+
+  static class TripleWrap<A extends @Nullable Object>
+      extends SuperParent<Triple<? super A, A, ? extends A>> {}
+
+  static class TripleDerived<P extends @Nullable Object, Q extends @Nullable Object>
+      extends Triple<P, P, Q> {}
+
+  static <A extends @Nullable Object> List<TripleWrap<A>> mkTriple(Box<@Nullable A> b, A other) {
+    throw new RuntimeException();
+  }
+
   static <S extends @Nullable Object> S id(S s) {
     return s;
   }
@@ -147,6 +163,15 @@ public class WildcardBoundOfIgnoredPosition {
 
   static void superBoundWithFixedArgument(Box<@Nullable String> nullableString, String nn) {
     List<? extends SuperParent<? super NonNullStrings>> r1 = id(mkSuper(nullableString, nn));
+  }
+
+  static <U extends @Nullable Object> void repeatedTypeParameters(
+      Box<@Nullable U> nullableU, @Nullable U nble) {
+    List<? extends SuperParent<? super TripleDerived<@Nullable U, @NonNull U>>> r1 =
+        id(mkTriple(nullableU, nble));
+    List<? extends SuperParent<? super TripleDerived<@NonNull U, @NonNull U>>> r2 =
+        // :: error: (type.arguments.not.inferred)
+        id(mkTriple(nullableU, nble));
   }
 
   static <U extends @Nullable Object> void enclosingTypeArgument(
