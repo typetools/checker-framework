@@ -989,6 +989,12 @@ defined with each of its elements being a list, as (for example)
 Make an annotation \emph{A} repeatable by defining a nested annotation (within
 \emph{A}'s definition) named \<List>, and writing
 \<@Repeatable(\emph{A}.List.class)> on \emph{A}'s definition.
+If \emph{A} is meta-annotated by
+\refqualclass{framework/qual}{PreconditionAnnotation},
+\refqualclass{framework/qual}{PostconditionAnnotation}, or
+\refqualclass{framework/qual}{ConditionalPostconditionAnnotation}, then write
+the same meta-annotation on the definition of \<List>.  Otherwise, the
+Checker Framework ignores repeated uses of \emph{A}.
 % This convention is encoded in
 % AnnotatedTypeFactory.isListForRepeatedAnnotationImplementation .
 

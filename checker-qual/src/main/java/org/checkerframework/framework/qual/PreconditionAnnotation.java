@@ -9,13 +9,17 @@ import java.lang.annotation.Target;
 
 /**
  * A meta-annotation that indicates that an annotation R is a precondition annotation, i.e., R is a
- * type-specialized version of {@link RequiresQualifier}. The value {@code qualifier} that is
- * necessary for a precondition specified with {@link RequiresQualifier} is specified here with the
- * value {@code qualifier}.
+ * type-specialized version of {@link RequiresQualifier} or of {@link RequiresQualifier.List}. The
+ * value {@code qualifier} that is necessary for a precondition specified with {@link
+ * RequiresQualifier} is specified here with the value {@code qualifier}.
  *
- * <p>The annotation R that is meta-annotated as {@link PreconditionAnnotation} must have an element
- * called {@code value} that is an array of {@code String}s of the same format and with the same
- * meaning as the value {@code expression} in {@link RequiresQualifier}.
+ * <ul>
+ *   <li>If R is a type-specialized version of {@link RequiresQualifier}, its {@code value} element
+ *       must be an array of {@code String}s, analogous to {@link RequiresQualifier#expression()}.
+ *   <li>If R is a type-specialized version of {@link RequiresQualifier.List}, its {@code value}
+ *       element must be an array of precondition annotations, analogous to {@link
+ *       RequiresQualifier.List#value()}.
+ * </ul>
  *
  * <p>The established precondition P has type specified by the {@code qualifier} field of this
  * annotation. If the annotation R has elements annotated by {@link QualifierArgument}, their values
