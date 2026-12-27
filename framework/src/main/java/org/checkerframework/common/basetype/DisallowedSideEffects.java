@@ -2253,7 +2253,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns true if an instance of the given class has an enclosing instance, directly or
-   * transitively, whose class is a subtype of the given type.
+   * transitively, whose class is a subtype of the given type. The given class might be a member of a
+   * local or anonymous class, which has an enclosing instance if the code that declares it does.
    *
    * @param classElt a class
    * @param type an erased type
@@ -2262,15 +2263,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   private boolean hasEnclosingInstanceOfSubtype(TypeElement classElt, TypeMirror type) {
     Types types = checker.getTypeUtils();
+    // `enclosing` is a class, or it is a method or variable whose body or initializer declares a
+    // local or anonymous class.  Code in a static element has no enclosing instance.
     for (Element enclosing = classElt;
         enclosing != null && !ElementUtils.isStatic(enclosing);
         enclosing = enclosing.getEnclosingElement()) {
-      Element outer = enclosing.getEnclosingElement();
-      if (!(outer instanceof TypeElement outerClass)) {
-        // A top-level class has no enclosing instance.  `thisClass` is not a local class.
-        return false;
-      }
-      if (types.isSubtype(types.erasure(outerClass.asType()), type)) {
+      if (enclosing.getEnclosingElement() instanceof TypeElement outerClass
+          && types.isSubtype(types.erasure(outerClass.asType()), type)) {
         return true;
       }
     }
@@ -2284,8 +2283,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>If the class has an enclosing instance, then a {@code this} whose type is a supertype of the
    * class might be that enclosing instance, as {@code Outer.this} is if the class extends {@code
-   * Outer}. So, for such a class, only a {@code this} whose type is the class itself is the object
-   * under construction: no enclosing instance has exactly that type.
+   * Outer}. So, for such a class, only a {@code this} whose type, in the sense of {@link
+   * #receiverType}, is the class itself is the object under construction: no enclosing instance has
+   * exactly that type.
    *
    * @param expr an expression
    * @return true if {@code expr} denotes the object that the constructor being checked creates
@@ -2302,7 +2302,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     Types types = checker.getTypeUtils();
     TypeMirror classType = types.erasure(classElt.asType());
-    TypeMirror exprType = types.erasure(expr.getType());
+    TypeMirror exprType = types.erasure(receiverType(expr));
     if (TypesUtils.hasEnclosingType(classElt.asType())) {
       return types.isSameType(classType, exprType);
     }

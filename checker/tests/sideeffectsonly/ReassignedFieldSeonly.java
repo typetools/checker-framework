@@ -1260,6 +1260,23 @@ public class ReassignedFieldSeonly {
     }
   }
 
+  // No enclosing instance is an `InnerLink`, so the receiver of an unqualified inherited field is
+  // the object under construction, which is not an argument of the constructor.
+  class InnerLinkChild extends InnerLink {
+    @SideEffectsOnly("#1")
+    InnerLinkChild(InnerLink p, InnerLink q) {
+      p.next = q;
+      next.value = 1;
+    }
+
+    @SideEffectsOnly({"#1", "#2"})
+    InnerLinkChild(InnerLink p, InnerLink q, InnerLink r) {
+      p.next = r;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      q.next.value = 1;
+    }
+  }
+
   // The enclosing instance might be an argument of the constructor, even if the class of the object
   // under construction is a subclass of the class of the enclosing instance.
   static class EnclosingLink {
@@ -1432,6 +1449,25 @@ public class ReassignedFieldSeonly {
       }
     }
   }
+
+  static class AnonymousOuter extends Base {
+    // `AnonymousOuter.this` is an enclosing instance of a `Member`, even though an anonymous class
+    // is between them, and it might be an `AnonymousOuterChild`.
+    Object makeMember() {
+      return new Object() {
+        class Member extends AnonymousOuter {
+          @SideEffectsOnly({"#1", "AnonymousOuter.this.next"})
+          void assignThenWriteThroughOuter(AnonymousOuterChild c) {
+            c.next = SHARED;
+            // :: error: (purity.incorrect.sideeffectsonly)
+            AnonymousOuter.this.next.value++;
+          }
+        }
+      };
+    }
+  }
+
+  static class AnonymousOuterChild extends AnonymousOuter {}
 
   // The enclosing instance of an `InnerLeft` is a `ReassignedFieldSeonly`, which is not a `Base`,
   // so the receiver of an unqualified inherited field is an `InnerLeft`, which cannot be a `Right`.
