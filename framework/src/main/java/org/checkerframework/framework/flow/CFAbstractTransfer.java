@@ -3931,18 +3931,30 @@ public abstract class CFAbstractTransfer<
      * uses {@link CFAbstractStore#sideEffectsOnlyMayChangeValue} only when the call cannot reach
      * any other mutable object, as for a write to a primitive field.
      *
+     * <p>If {@code seOnlyExpr} is a class literal, as for {@code @SideEffectsOnly("State.class")},
+     * then the call might write the static fields of the class and every object that is reached
+     * through them. The instance fields of the class do not matter: a final class {@code State}
+     * that has no instance fields might have a static field that refers to the object that holds
+     * {@code location}. See {@link #staticFieldsReachNoMutableObject}.
+     *
      * @param location a field access or an array access
      * @param seOnlyExpr an expression that a call side-effects
      * @return true if the call might write the location that {@code location} denotes
      */
     private boolean sideEffectsOnlyMayWrite(JavaExpression location, JavaExpression seOnlyExpr) {
-      // A fresh array that can hold no existing object, as `new Object[0]` cannot, reaches only
-      // itself, which no location in the comparison denotes.
+      boolean isClassName = seOnlyExpr instanceof ClassName;
+      // True if the call writes no object that `seOnlyExpr` reaches, other than the object that
+      // `seOnlyExpr` denotes, if any.  A fresh array that can hold no existing object, as `new
+      // Object[0]` cannot, reaches only itself, which no location in the comparison denotes.
       boolean writesOnlyItself =
-          reachesNoOtherMutableObject(seOnlyExpr.getType())
-              || (seOnlyExpr instanceof ArrayCreation arrayCreation
-                  && reachesNoExistingObject(arrayCreation));
-      if (analysis.designatesSideEffectedObject(seOnlyExpr) && writesOnlyItself) {
+          isClassName
+              ? staticFieldsReachNoMutableObject(seOnlyExpr.getType())
+              : (reachesNoOtherMutableObject(seOnlyExpr.getType())
+                  || (seOnlyExpr instanceof ArrayCreation arrayCreation
+                      && reachesNoExistingObject(arrayCreation)));
+      // A class name denotes no object that holds a location.  The code below handles the static
+      // fields of the class, including an access of one through a subclass.
+      if (!isClassName && writesOnlyItself && analysis.designatesSideEffectedObject(seOnlyExpr)) {
         return CFAbstractStore.sideEffectedObjectMayHoldLocation(analysis, location, seOnlyExpr);
       }
       if (location instanceof FieldAccess fa
@@ -3965,6 +3977,30 @@ public abstract class CFAbstractTransfer<
       }
       return CFAbstractStore.sideEffectsOnlyMayChangeValue(
           analysis, location, Collections.singletonList(seOnlyExpr));
+    }
+
+    /**
+     * Returns true if no mutable object is reached through the static fields that the given class
+     * declares: if each of them is of a primitive or an immutable final JDK type (see {@link
+     * CFAbstractTransfer#isImmutableWithSubtypes}). Then a call that side-effects only the class
+     * writes only those static fields. A final static field matters too: the call cannot reassign
+     * it, but might write the object that it refers to.
+     *
+     * @param type the type that a class literal names
+     * @return true if no static field that {@code type} declares might refer to a mutable object
+     */
+    private boolean staticFieldsReachNoMutableObject(TypeMirror type) {
+      TypeElement element = TypesUtils.getTypeElement(type);
+      if (element == null) {
+        // A primitive type has no static fields.
+        return true;
+      }
+      for (VariableElement field : ElementFilter.fieldsIn(element.getEnclosedElements())) {
+        if (ElementUtils.isStatic(field) && !isImmutableWithSubtypes(field.asType())) {
+          return false;
+        }
+      }
+      return true;
     }
 
     /**
