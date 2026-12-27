@@ -9,6 +9,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
+import java.util.regex.Pattern;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
@@ -55,6 +56,7 @@ import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
+import org.checkerframework.dataflow.expression.ValueLiteral;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAnalysis;
@@ -441,11 +443,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Returns true if {@code rhs}, the right-hand side of an assignment, is a conversion to {@code
    * float} of a {@code byte}, {@code short}, or {@code char}, possibly through assignments, as in
-   * {@code f = s} for a {@code short} {@code s}. Every value of those types is exactly
-   * representable as a {@code float}, so the conversion does not round the value, and the value's
-   * bound holds for the target. By contrast, a conversion of an {@code int} or {@code long} might
-   * round it. Returns false for an explicit cast, as in {@code f = (float) s}: its type does not
-   * have the bound of its operand.
+   * {@code f = s} or {@code f = (float) s} for a {@code short} {@code s}. Every value of those
+   * types is exactly representable as a {@code float}, so the conversion does not round the value,
+   * and the value's bound holds for the target. By contrast, a conversion of an {@code int} or
+   * {@code long} might round it. The type of an explicit cast does not have the bound of its
+   * operand, but it has a bound that is written in the cast, as in {@code f = (@LTLengthOf("a")
+   * float) s}.
    *
    * @param rhs the right-hand side of an assignment
    * @return true if {@code rhs} converts a {@code byte}, {@code short}, or {@code char} to {@code
@@ -456,10 +459,17 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     while (node instanceof AssignmentNode assignment) {
       node = assignment.getExpression();
     }
-    if (!(node instanceof WideningConversionNode widening)) {
+    Node operand;
+    if (node instanceof WideningConversionNode widening) {
+      operand = widening.getOperand();
+    } else if (node instanceof TypeCastNode cast && cast.getType().getKind() == TypeKind.FLOAT) {
+      // The control flow graph represents an explicit cast, as in `(float) s`, as a
+      // `TypeCastNode` rather than as a `WideningConversionNode`.
+      operand = cast.getOperand();
+    } else {
       return false;
     }
-    TypeKind operandKind = widening.getOperand().getType().getKind();
+    TypeKind operandKind = operand.getType().getKind();
     return operandKind == TypeKind.BYTE
         || operandKind == TypeKind.SHORT
         || operandKind == TypeKind.CHAR;
@@ -690,23 +700,40 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     return expression -> dependentTypesHelper.mightName(expression, variable, path);
   }
 
+  /** Matches an array index that is a decimal integer literal, with its brackets, as in "[1]". */
+  private static final Pattern LITERAL_INDEX = Pattern.compile("\\[(?:0|[1-9][0-9]*)\\]");
+
   /**
    * Returns a predicate that is true of each Java expression that might name the array element that
    * {@code targetExpr} denotes, or a predicate that is always false if {@code targetExpr} is not an
    * array access. An array element has no {@link VariableElement}, so {@link
    * #mightNameAssignedVariable} does not handle it. An expression names the element {@code rows[0]}
    * if it contains an array access whose array might alias {@code rows}, such as {@code rows[0]},
-   * {@code rows[i]}, or {@code alias[0]}, or a method call that might return the element. This
-   * method is conservative: it returns a predicate that is true of each expression that contains an
-   * array access or a method call (or a parenthesis, as in a cast).
+   * {@code rows[i]}, or {@code alias[0]}, or a method call that might return the element. An array
+   * access whose index is a different integer literal, such as {@code rows[1]}, denotes a different
+   * element, even if its array is an alias of {@code rows}.
+   *
+   * <p>This method is conservative: it returns a predicate that is true of each expression that
+   * contains a method call (or a parenthesis, as in a cast) or an array access, except an array
+   * access whose index is an integer literal that differs from the integer literal that is the
+   * index of {@code targetExpr}.
    *
    * @param targetExpr the Java expression for the left-hand side of an assignment
    * @return a predicate that is true of each Java expression that might name the array element that
    *     {@code targetExpr} denotes
    */
   private static Predicate<String> mightNameAssignedElement(JavaExpression targetExpr) {
-    if (!(targetExpr instanceof ArrayAccess)) {
+    if (!(targetExpr instanceof ArrayAccess target)) {
       return expression -> false;
+    }
+    if (target.getIndex() instanceof ValueLiteral literal
+        && literal.getValue() instanceof Integer targetIndex) {
+      String targetIndexString = "[" + targetIndex + "]";
+      // After the first two tests, every literal index in `expression` differs from the target's.
+      return expression ->
+          expression.indexOf('(') >= 0
+              || expression.contains(targetIndexString)
+              || LITERAL_INDEX.matcher(expression).replaceAll("").indexOf('[') >= 0;
     }
     return expression -> expression.indexOf('[') >= 0 || expression.indexOf('(') >= 0;
   }
