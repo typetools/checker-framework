@@ -252,8 +252,7 @@ public class TypesUtilsCanAliasTest {
 
   /**
    * A type variable can alias a type that can alias its erasure, even a final class that does not
-   * satisfy every bound of the type variable, but not one that is incompatible with its erasure. An
-   * intersection type is compared by every bound.
+   * satisfy every bound of the type variable, but not one that is incompatible with its erasure.
    */
   @Test
   public void typeVariableWithIntersectionBound() {
@@ -264,14 +263,26 @@ public class TypesUtilsCanAliasTest {
     // array creation of a U[] creates an Integer[], which can be passed as a T[], and an Integer
     // stored into that array is a T.
     assertCanAlias(true, typeVariable, type("java.lang.Integer"));
-    // No object is both a `Number & Runnable` and an Integer.
-    assertCanAlias(
-        false,
-        intersection(type("java.lang.Number"), type("java.lang.Runnable")),
-        type("java.lang.Integer"));
     assertCanAlias(false, typeVariable, type("java.lang.String"));
     // Thread is a Runnable, but no class is a subclass of both Number and Thread.
     assertCanAlias(false, typeVariable, type("java.lang.Thread"));
+  }
+
+  /**
+   * An intersection type is compared by its erasure, because javac can infer {@code (Number &
+   * Runnable)[]} as the type of a generic array creation that creates a {@code Number[]}, which can
+   * contain an {@code Integer}.
+   */
+  @Test
+  public void intersectionType() {
+    TypeMirror intersection = intersection(type("java.lang.Number"), type("java.lang.Runnable"));
+    assertCanAlias(true, intersection, type("java.lang.Runnable"));
+    assertCanAlias(true, intersection, type("java.lang.Integer"));
+    assertClassBoundsAreRelated(true, intersection, type("java.lang.Integer"));
+    assertCanAlias(false, intersection, type("java.lang.String"));
+    // Thread is a Runnable, but no class is a subclass of both Number and Thread.
+    assertCanAlias(false, intersection, type("java.lang.Thread"));
+    assertClassBoundsAreRelated(false, intersection, type("java.lang.Thread"));
   }
 
   /**
@@ -442,6 +453,26 @@ public class TypesUtilsCanAliasTest {
     TypeMirror integers = arrayOfTypeVariableWithArrayBound("java.lang.Integer");
     TypeMirror strings = arrayOfTypeVariableWithArrayBound("java.lang.String");
     Assert.assertFalse(TypesUtils.classBoundsAreRelated(integers, strings, javacTypes));
+    assertCanAlias(false, integers, strings);
+  }
+
+  /**
+   * A type variable whose bound is an array type is compared like the array type. Only a captured
+   * type variable can have such a bound.
+   */
+  @Test
+  public void typeVariableWithArrayBound() {
+    TypeMirror runnables = typeVariable(arrayOf(type("java.lang.Runnable")));
+    TypeMirror comparables = typeVariable(arrayOf(type("java.lang.Comparable")));
+    TypeMirror integers = typeVariable(arrayOf(type("java.lang.Integer")));
+    TypeMirror strings = typeVariable(arrayOf(type("java.lang.String")));
+    // A `D[]` has both types, if `D` implements both interfaces.
+    assertClassBoundsAreRelated(true, runnables, comparables);
+    assertCanAlias(true, runnables, comparables);
+    assertClassBoundsAreRelated(true, runnables, arrayOf(type("java.lang.Integer")));
+    assertCanAlias(true, runnables, arrayOf(type("java.lang.Integer")));
+    assertCanAlias(true, runnables, integers);
+    assertClassBoundsAreRelated(false, integers, strings);
     assertCanAlias(false, integers, strings);
   }
 

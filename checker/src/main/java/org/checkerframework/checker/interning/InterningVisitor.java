@@ -1,5 +1,6 @@
 package org.checkerframework.checker.interning;
 
+import com.sun.source.tree.ArrayAccessTree;
 import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.ClassTree;
@@ -169,7 +170,7 @@ public final class InterningVisitor extends BaseTypeVisitor<InterningAnnotatedTy
       return super.visitBinary(tree, p);
     }
 
-    if (suppressEqualsIfClassIsAnnotated(left, right)) {
+    if (suppressEqualsIfClassIsAnnotated(leftOp, left, rightOp, right)) {
       return super.visitBinary(tree, p);
     }
 
@@ -836,31 +837,91 @@ public final class InterningVisitor extends BaseTypeVisitor<InterningAnnotatedTy
    * Given {@code a == b}, where a has type A and b has type B, don't issue a warning when either
    * the declaration of A or that of B is annotated with @Interned because {@code a == b} will be
    * true only if a's run-time type is B (or lower), in which case a is actually interned.
+   *
+   * @param leftOp the left operand of the comparison
+   * @param left the type of {@code leftOp}
+   * @param rightOp the right operand of the comparison
+   * @param right the type of {@code rightOp}
+   * @return true if the declaration of either operand's type is annotated with @Interned
    */
   private boolean suppressEqualsIfClassIsAnnotated(
-      AnnotatedTypeMirror left, AnnotatedTypeMirror right) {
+      ExpressionTree leftOp,
+      AnnotatedTypeMirror left,
+      ExpressionTree rightOp,
+      AnnotatedTypeMirror right) {
     // It would be better to just test their greatest lower bound.
     // That could permit some comparisons that this forbids.
-    return classIsAnnotated(left) || classIsAnnotated(right);
+    return classIsAnnotated(leftOp, left) || classIsAnnotated(rightOp, right);
   }
 
-  /** Returns true if the type's declaration has an @Interned annotation. */
-  private boolean classIsAnnotated(AnnotatedTypeMirror type) {
+  /**
+   * Returns true if the declaration of the expression's type has an @Interned annotation. If a
+   * value of the expression might have only the erasure of its type (see {@link
+   * #mightHaveOnlyErasure}), this method examines the declaration of the erasure.
+   *
+   * @param tree an expression
+   * @param type the type of {@code tree}
+   * @return true if the type's declaration has an @Interned annotation
+   */
+  private boolean classIsAnnotated(ExpressionTree tree, AnnotatedTypeMirror type) {
 
     TypeMirror tm = type.getUnderlyingType();
     if (tm == null) {
       // Maybe a type variable or wildcard had no upper bound
       return false;
     }
+    tm = TypesUtils.findConcreteUpperBound(tm);
+    if (tm == null) {
+      // An unbounded wildcard has no upper bound.
+      return false;
+    }
+    if (mightHaveOnlyErasure(tree, tm)) {
+      tm = types.erasure(tm);
+    }
     return classIsAnnotated(tm);
+  }
+
+  /**
+   * Returns true if a value of the expression might not have every bound of its intersection type,
+   * or might not have the type of any alternative of its union type. The value does have the erasure
+   * of the type.
+   *
+   * <p>The run-time class of a generic array creation, such as for a varargs parameter, is an array
+   * of the erasure of the component type. For example, if {@code T extends Number & I}, a generic
+   * array creation of a {@code T[]} creates a {@code Number[]}. A {@code Number} that is not an
+   * {@code I} can be stored into the array through an expression of type {@code Number[]}, and then
+   * it is an element of the {@code T[]}. The type of an array element can be a union type if javac
+   * infers the array's type from a multi-catch exception parameter.
+   *
+   * <p>For a union type, this method returns true for every expression other than an exception
+   * parameter. For an intersection type, this method returns true only for an array access, because
+   * otherwise the checker would issue false positive warnings about ordinary uses of a type
+   * variable. That is unsound for an expression whose value was read from such an array, such as a
+   * variable that is initialized to an array element.
+   *
+   * @param tree an expression
+   * @param upperBound the concrete upper bound of the type of {@code tree}
+   * @return true if a value of {@code tree} might have only the erasure of {@code upperBound}
+   */
+  private boolean mightHaveOnlyErasure(ExpressionTree tree, TypeMirror upperBound) {
+    ExpressionTree expr = TreeUtils.withoutParens(tree);
+    return switch (upperBound.getKind()) {
+      case INTERSECTION -> expr instanceof ArrayAccessTree;
+      case UNION -> {
+        Element elt = expr instanceof IdentifierTree ? TreeUtils.elementFromUse(expr) : null;
+        yield elt == null || elt.getKind() != ElementKind.EXCEPTION_PARAMETER;
+      }
+      default -> false;
+    };
   }
 
   /**
    * Returns true if the declaration of the type, or of its concrete upper bound, has an @Interned
    * annotation. For an intersection type, returns true if the declaration of any of its bounds has
-   * an @Interned annotation, because every value of the intersection type is a value of each bound.
-   * For a union type, returns true if the declaration of every alternative has an @Interned
-   * annotation, because a value of the union type is a value of just one alternative.
+   * an @Interned annotation. For a union type, returns true if the declaration of every alternative
+   * has an @Interned annotation. That is correct for a value that has every bound of its
+   * intersection type or the type of some alternative of its union type; see {@link
+   * #mightHaveOnlyErasure}.
    *
    * @param tm a type
    * @return true if the type's declaration has an @Interned annotation

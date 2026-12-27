@@ -81,15 +81,12 @@ already computed.
 
 `canAlias(a, b)` returns true unless the types of `a` and `b` show that no
 object has both of them.  Roughly, it returns true if a cast between the
-erasures of the types is legal, but it also checks every bound of an
-intersection type, and it treats arrays specially; see the Javadoc of
-`TypesUtils.canAlias()`.  For example, it returns false for
-`Number & Runnable` and `Integer`, because `Integer` is final and does not
-implement `Runnable`, but if
-`T extends Number & Runnable`, it returns true for `T` and `Integer`, and for
-`T[]` and `Integer[]`, because a generic array creation can make a `T[]` be an
-`Integer[]`.  It returns false for `T` and `Thread`, because `Thread` is not a
-`Number`.  It previously
+erasures of the types is legal, but it treats arrays specially; see the Javadoc
+of `TypesUtils.canAlias()`.  For example, if `T extends Number & Runnable`, it
+returns true for `T` and `Integer`, and for `T[]` and `Integer[]`, because a
+generic array creation can make a `T[]` be an `Integer[]`, even though `Integer`
+is final and does not implement `Runnable`.  It returns false for `T` and
+`Thread`, because `Thread` is not a `Number`.  It previously
 required one type to be a subtype of the other, so it returned false for some
 values that can be the same object, such as values whose types are two
 different type variables, two parameterizations of a generic class, or two
