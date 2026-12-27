@@ -757,6 +757,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * example, a call that side-effects only a {@code String} {@code otherKey} does not change {@code
    * a.get(key)}, even though {@code key} and {@code otherKey} might be the same object.
    *
+   * <p>It is also the case if {@code seOnlyExpr} is a field, or an array element, that is reached
+   * from an object that might be the same object as {@code input} (see {@link
+   * #isReachedFromAliasOf}). For example, a call that side-effects {@code c.inner} might change the
+   * value of {@code a.getInnerItem()}, if {@code a} might be {@code c}.
+   *
    * @param analysis the analysis, which determines which expressions can alias
    * @param input the receiver or an argument of a stored method call
    * @param seOnlyExpr an expression that might be modified
@@ -771,14 +776,56 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       return true;
     }
     TypeMirror inputType = input.getType();
+    if (inputType.getKind() == TypeKind.NULL
+        || input instanceof ClassName
+        || CFAbstractTransfer.isImmutableWithSubtypes(inputType)) {
+      return false;
+    }
+    // This does not depend on the type of `seOnlyExpr`, because the call might write the location
+    // that `seOnlyExpr` denotes even if the location holds a primitive or an immutable object.
+    if (isReachedFromAliasOf(analysis, input, seOnlyExpr)) {
+      return true;
+    }
     TypeMirror seOnlyType = seOnlyExpr.getType();
-    return inputType.getKind() != TypeKind.NULL
-        && !(input instanceof ClassName)
-        && !CFAbstractTransfer.isImmutableWithSubtypes(inputType)
-        && seOnlyType.getKind() != TypeKind.NULL
+    return seOnlyType.getKind() != TypeKind.NULL
         && !(seOnlyExpr instanceof ClassName)
         && !CFAbstractTransfer.isImmutableWithSubtypes(seOnlyType)
         && mayBeReachedFromAlias(analysis, input, seOnlyExpr);
+  }
+
+  /**
+   * Returns true if {@code seOnlyExpr} is an instance field access or an array access, and the
+   * object that holds the field or element, or an object through which {@code seOnlyExpr} reaches
+   * that object, might be the same object as {@code input}. For example, if {@code seOnlyExpr} is
+   * {@code c.boxes[0]}, this method returns true if {@code input} might be the same object as
+   * {@code c.boxes} or as {@code c}.
+   *
+   * <p>This method does not test whether {@code input} might be the same object as {@code
+   * seOnlyExpr} itself; {@link #mayBeReachedFromAlias} does that.
+   *
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param input an expression that denotes an object
+   * @param seOnlyExpr an expression that might be modified
+   * @return true if {@code seOnlyExpr} is a field or array element that is reached from an object
+   *     that might be the same object as {@code input}
+   */
+  private static boolean isReachedFromAliasOf(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression input, JavaExpression seOnlyExpr) {
+    JavaExpression location = seOnlyExpr;
+    while (true) {
+      JavaExpression holder;
+      if (location instanceof FieldAccess fieldAccess && !fieldAccess.isStatic()) {
+        holder = fieldAccess.getReceiver();
+      } else if (location instanceof ArrayAccess arrayAccess) {
+        holder = arrayAccess.getArray();
+      } else {
+        return false;
+      }
+      if (mayBeSameObject(analysis, input, holder)) {
+        return true;
+      }
+      location = holder;
+    }
   }
 
   /**
