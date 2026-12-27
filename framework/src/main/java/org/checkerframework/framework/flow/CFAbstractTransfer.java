@@ -2312,7 +2312,9 @@ public abstract class CFAbstractTransfer<
    * switch (outer) { case List<String> inner when clearOnly(inner) -> ... }}}, then this method
    * unrefines the parts of both switches. If the selector expression is a conditional expression,
    * as in {@code switch (b ? xs : ys)}, then each branch might denote the tested value, and this
-   * method unrefines the switch temporary variable if the call might change a branch.
+   * method unrefines the switch temporary variable if the call might change a branch. If the call
+   * might change the tested value through one of its aliases, such as a binding variable, then this
+   * method also unrefines each stable branch.
    *
    * @param n a method call
    * @param store the store after {@code n}, or the store for an exceptional successor of {@code n};
@@ -2397,12 +2399,17 @@ public abstract class CFAbstractTransfer<
     // case List<String> inner when clearOnly(inner) -> ...`, the call changes `inner`, which is the
     // same object as `outer` and thus as `xs`.
     boolean[] affected = new boolean[groups.size()];
+    // For each group, whether the call might directly change one of its parts, as opposed to only
+    // one of its possible aliases.
+    boolean[] partAffected = new boolean[groups.size()];
     for (int i = 0; i < groups.size(); i++) {
+      SelectorAliasGroup group = groups.get(i);
+      partAffected[i] =
+          group.parts().stream().anyMatch(part -> store.isSideEffectedByMethodCall(n, part));
       affected[i] =
-          groups
-              .get(i)
-              .allExpressions()
-              .anyMatch(part -> store.isSideEffectedByMethodCall(n, part));
+          partAffected[i]
+              || group.possibleAliases().stream()
+                  .anyMatch(alias -> store.isSideEffectedByMethodCall(n, alias));
     }
     boolean changed = true;
     while (changed) {
@@ -2431,6 +2438,23 @@ public abstract class CFAbstractTransfer<
         if (isStableSelectorPart(part)) {
           store.clearValue(part);
           stableParts.add(part);
+        }
+      }
+      // If the call might change the tested value through a part, or through a part's alias in
+      // another affected group, then the refinement of each possible alias might be stale.  But if
+      // the call changes only a possible alias, such as `xs` in `switch (b ? xs : ys)`, then the
+      // store has already unrefined it, and the other possible aliases do not alias it.
+      boolean clearPossibleAliases = partAffected[i];
+      for (int j = 0; j < groups.size() && !clearPossibleAliases; j++) {
+        clearPossibleAliases = j != i && affected[j] && group.hasStablePartIn(groups.get(j));
+      }
+      if (clearPossibleAliases) {
+        // Do not add the possible aliases to `stableParts`, because they do not all denote the same
+        // object, so they must not share refinements.
+        for (JavaExpression possibleAlias : group.possibleAliases()) {
+          if (isStableSelectorPart(possibleAlias)) {
+            store.clearValue(possibleAlias);
+          }
         }
       }
       // Merge the stable parts with those of each overlapping affected group, so that
@@ -2520,6 +2544,20 @@ public abstract class CFAbstractTransfer<
       return allExpressions()
           .anyMatch(
               expr -> isStableSelectorPart(expr) && other.allExpressions().anyMatch(expr::equals));
+    }
+
+    /**
+     * Returns true if a stable part of this group (see {@link
+     * CFAbstractTransfer#isStableSelectorPart}) is among the expressions of {@code other}. Unlike
+     * {@link #sharesStableExpressionWith}, this method ignores the possible aliases of this group.
+     *
+     * @param other another group
+     * @return true if a stable part of this group is among the expressions of {@code other}
+     */
+    boolean hasStablePartIn(SelectorAliasGroup other) {
+      return parts.stream()
+          .anyMatch(
+              part -> isStableSelectorPart(part) && other.allExpressions().anyMatch(part::equals));
     }
   }
 
