@@ -302,20 +302,25 @@ public class OffsetEquation {
    */
   private void addTerm(char operator, String term) {
     term = term.trim();
-    if (operator == '-' && term.equals("2147483648")) {
-      addInt(-2147483648);
-      return;
-    }
     if (isIntLiteral(term)) {
-      int literal;
+      long value;
       try {
-        literal = Integer.parseInt(term);
+        value = Long.parseLong(term);
       } catch (NumberFormatException e) {
-        // The literal is outside the range of int, so it cannot be represented.
+        // The literal is outside the range of long, so it is outside the range of int.
         error = term;
         return;
       }
-      addInt(operator == '-' ? -1 * literal : literal);
+      // Apply the operator before checking the range:  2147483648 is not an int but its negation
+      // is, and -2147483648 is an int but its negation is not.
+      if (operator == '-') {
+        value = -value;
+      }
+      if (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE) {
+        error = term;
+        return;
+      }
+      addInt((int) value);
       return;
     }
     if (operator == '-') {
