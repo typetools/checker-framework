@@ -1220,6 +1220,22 @@ public class PredicateImplication {
         // :: error: argument
         requiresA(this.touch(OuterFluent.this));
       }
+
+      void touchPickThis(@CalledMethodsPredicate("c || d") InnerFluent this) {
+        requiresA(pick(this, this).touch(pick(this, this)));
+      }
+
+      void touchPickOuterThis(@CalledMethodsPredicate("c || d") InnerFluent this) {
+        // The receiver and the argument differ only in their second `this`.
+        // :: error: argument
+        requiresA(pick(this, this).touch(pick(this, OuterFluent.this)));
+      }
+    }
+
+    @Pure
+    @SuppressWarnings("calledmethods") // the body is irrelevant
+    static @CalledMethodsPredicate("c || d") InnerFluent pick(InnerFluent x, OuterFluent y) {
+      return x;
     }
   }
 
@@ -1284,6 +1300,60 @@ public class PredicateImplication {
     requiresB(t);
     // :: error: argument
     requiresNotB(t);
+  }
+
+  @EnsuresPredicate(value = "#1", predicate = "a && !b")
+  @EnsuresPredicateIf(expression = "#1", result = true, predicate = "a")
+  static boolean ensuresANotBAndAIf(@CalledMethodsPredicate("!b") Req r) {
+    r.a();
+    return true;
+  }
+
+  void twoPredicatePostconditions(@CalledMethodsPredicate("!b") Req r) {
+    if (ensuresANotBAndAIf(r)) {
+      // Both postconditions hold here.  The conditional one does not invalidate the "!b" that the
+      // unconditional one guarantees.
+      requiresANotB(r);
+    }
+  }
+
+  void callAWithContradictoryDisjunct(@CalledMethodsPredicate("(a && !a) || b") Req r) {
+    r.a();
+    requiresA(r);
+    // The predicate is not a subtype of "b", because of the contradiction in it.  Calling a() does
+    // not establish b.
+    // :: error: argument
+    requiresB(r);
+  }
+
+  static class GenericContainer<T extends Req> {
+    T[] items;
+    GenericBox<T> box;
+
+    GenericContainer(T[] items, GenericBox<T> box) {
+      this.items = items;
+      this.box = box;
+    }
+  }
+
+  void genericArrayFieldCallB(GenericContainer<@CalledMethodsPredicate("a && !b") Req> h) {
+    // The type of h.items[0], adapted to the type of h, is "a && !b".  The checker accumulates b
+    // into it.
+    h.items[0].b();
+    requiresA(h.items[0]);
+    requiresB(h.items[0]);
+    // :: error: argument
+    requiresNotB(h.items[0]);
+  }
+
+  void genericNestedFieldCallB(GenericContainer<@CalledMethodsPredicate("a && !b") Req> h) {
+    // The type of h.box.f, adapted to the type of h, is "a && !b".  The checker accumulates b into
+    // it.
+    h.box.f.b();
+    requiresA(h.box.f);
+    requiresB(h.box.f);
+    // :: error: argument
+    requiresNotB(h.box.f);
   }
 
   static class GetterBox<T extends Req> {

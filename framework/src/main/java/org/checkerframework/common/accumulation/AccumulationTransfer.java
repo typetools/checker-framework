@@ -630,6 +630,40 @@ public class AccumulationTransfer
   /**
    * {@inheritDoc}
    *
+   * <p>If {@code invocationNode} is a method invocation, then {@link
+   * #processConditionalPostconditions} must be called afterward, on {@code store} and on a copy of
+   * it.
+   */
+  @Override
+  protected void processPostconditions(
+      Node invocationNode,
+      AccumulationStore store,
+      ExecutableElement executableElement,
+      ExpressionTree invocationTree) {
+    store.startPostconditions();
+    super.processPostconditions(invocationNode, store, executableElement, invocationTree);
+    if (!(invocationNode instanceof MethodInvocationNode)) {
+      // An object creation has no conditional postconditions.
+      store.finishPostconditions();
+    }
+  }
+
+  @Override
+  protected void processConditionalPostconditions(
+      MethodInvocationNode invocationNode,
+      ExecutableElement methodElement,
+      ExpressionTree invocationTree,
+      AccumulationStore thenStore,
+      AccumulationStore elseStore) {
+    super.processConditionalPostconditions(
+        invocationNode, methodElement, invocationTree, thenStore, elseStore);
+    thenStore.finishPostconditions();
+    elseStore.finishPostconditions();
+  }
+
+  /**
+   * {@inheritDoc}
+   *
    * <p>A postcondition is about the values of the receiver and arguments when the method was
    * invoked, but every other part of it, such as a field access, is evaluated when the method
    * returns, after the arguments have been evaluated. Therefore, this implementation returns true
@@ -755,11 +789,19 @@ public class AccumulationTransfer
    * the target, this method fetches it and integrates it into the list of values in the new
    * annotation.
    *
+   * <p>This method is equivalent to {@link #updateValueAndInsertIntoStore(AccumulationStore,
+   * JavaExpression, List, AccumulationValue)} with a null {@code nodeValue}. This class calls the
+   * four-argument overload, not this one, so a subclass that customizes how a store is updated
+   * should override the four-argument overload.
+   *
    * @param store a store
    * @param target an insertable JavaExpression ({@code canInsertJavaExpression(target)} should have
    *     returned true)
    * @param values a list of newly-accumulated values
+   * @deprecated use {@link #updateValueAndInsertIntoStore(AccumulationStore, JavaExpression, List,
+   *     AccumulationValue)}, and override it rather than this method
    */
+  @Deprecated // 2026-12-26
   protected void updateValueAndInsertIntoStore(
       AccumulationStore store, JavaExpression target, List<String> values) {
     updateValueAndInsertIntoStore(store, target, values, null);
