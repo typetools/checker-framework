@@ -3,6 +3,10 @@
 
 import org.checkerframework.checker.calledmethods.qual.*;
 import org.checkerframework.common.returnsreceiver.qual.*;
+import org.checkerframework.dataflow.qual.Pure;
+import org.checkerframework.framework.qual.ConditionalPostconditionAnnotation;
+import org.checkerframework.framework.qual.PostconditionAnnotation;
+import org.checkerframework.framework.qual.QualifierArgument;
 
 public class PredicateImplication {
 
@@ -1193,5 +1197,145 @@ public class PredicateImplication {
       // :: error: argument
       requiresNotB(f);
     }
+  }
+
+  static void requiresA(OuterFluent.@CalledMethodsPredicate("a") InnerFluent inner) {}
+
+  static class OuterFluent {
+    void a() {}
+
+    class InnerFluent extends OuterFluent {
+      @EnsuresCalledMethods(value = "#1", methods = "a")
+      @This InnerFluent touch(OuterFluent o) {
+        o.a();
+        return this;
+      }
+
+      void touchThis(@CalledMethodsPredicate("c || d") InnerFluent this) {
+        requiresA(this.touch(this));
+      }
+
+      void touchOuterThis(@CalledMethodsPredicate("c || d") InnerFluent this) {
+        // The postcondition of touch() is about the enclosing instance, not about `this`.
+        // :: error: argument
+        requiresA(this.touch(OuterFluent.this));
+      }
+    }
+  }
+
+  @PostconditionAnnotation(qualifier = CalledMethodsPredicate.class)
+  @interface EnsuresPredicate {
+    String[] value();
+
+    @QualifierArgument("value")
+    String predicate();
+  }
+
+  @ConditionalPostconditionAnnotation(qualifier = CalledMethodsPredicate.class)
+  @interface EnsuresPredicateIf {
+    boolean result();
+
+    String[] expression();
+
+    @QualifierArgument("value")
+    String predicate();
+  }
+
+  @EnsuresPredicate(value = "#1", predicate = "b")
+  static void ensuresPredicateB(Req r) {
+    r.b();
+  }
+
+  @EnsuresPredicateIf(expression = "#1", result = true, predicate = "b")
+  static boolean ensuresPredicateBIf(Req r) {
+    r.b();
+    return true;
+  }
+
+  void predicatePostconditionThenDisjunction(@CalledMethodsPredicate("a || !b") Req r) {
+    // "a || !b" describes r before the call, so it must not be conjoined with "b".
+    ensuresPredicateB(r);
+    requiresB(r);
+    // :: error: argument
+    requiresA(r);
+  }
+
+  void conditionalPredicatePostcondition(@CalledMethodsPredicate("a || !b") Req r) {
+    if (ensuresPredicateBIf(r)) {
+      requiresB(r);
+      // :: error: argument
+      requiresA(r);
+    }
+  }
+
+  void predicatePostconditionRetainsPositive(@CalledMethodsPredicate("a && !b") Req r) {
+    ensuresPredicateB(r);
+    requiresA(r);
+    requiresB(r);
+    // :: error: argument
+    requiresNotB(r);
+  }
+
+  void predicatePostconditionOnField(Box h) {
+    // The declared type of h.f is "a && !b".
+    ensuresPredicateB(h.f);
+    Req t = h.f;
+    requiresA(t);
+    requiresB(t);
+    // :: error: argument
+    requiresNotB(t);
+  }
+
+  static class GetterBox<T extends Req> {
+    final T f;
+
+    GetterBox(T f) {
+      this.f = f;
+    }
+
+    @Pure
+    T get() {
+      return f;
+    }
+  }
+
+  void genericGetterCallB(GetterBox<@CalledMethodsPredicate("a") Req> h) {
+    // The return type of get(), adapted to the type of h, is "a".  The checker accumulates b into
+    // it.
+    h.get().b();
+    requiresA(h.get());
+  }
+
+  void repeatedEqualityTests(
+      @CalledMethodsPredicate("a || b || c || d || e || f || g") Req x,
+      @CalledMethodsPredicate("h || i || j || k || l || m || n") Req y) {
+    // Each test conjoins the predicates of x and y.  The size of the result must not double each
+    // time.
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    if (x != y) return;
+    // :: error: argument
+    requiresA(x);
   }
 }

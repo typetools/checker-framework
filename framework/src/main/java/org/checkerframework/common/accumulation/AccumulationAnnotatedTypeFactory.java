@@ -67,6 +67,7 @@ import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
+import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeSystemError;
 import org.checkerframework.javacutil.TypesUtils;
@@ -392,7 +393,8 @@ public abstract class AccumulationAnnotatedTypeFactory
    * {@code Outer.this} that denotes an enclosing instance) or a formal parameter whose argument is
    * the same expression as the receiver. In the latter case, whether it does is not known if the
    * expression is not deterministic or if evaluating the receiver or an earlier argument might
-   * change its value, as in {@code r.touch(r = s, r)} or {@code arr[i++].touch(arr[i++])}.
+   * change its value, as in {@code r.touch(r = s, r)} or {@code arr[i++].touch(arr[i++])}. The
+   * expressions {@code this} and {@code Outer.this} are not the same.
    *
    * @param expressionString the expression of a postcondition of the method that {@code tree}
    *     invokes
@@ -430,6 +432,18 @@ public abstract class AccumulationAnnotatedTypeFactory
       JavaExpression argExpr = JavaExpression.fromTree(args.get(index));
       if (!receiverExpr.syntacticEquals(argExpr)) {
         return false;
+      }
+      // syntacticEquals does not distinguish `this` from `Outer.this`.
+      ThisReference receiverThis = receiverExpr.containedOfClass(ThisReference.class);
+      ThisReference argThis = argExpr.containedOfClass(ThisReference.class);
+      if (receiverThis != null
+          && argThis != null
+          && !types.isSameType(
+              types.erasure(receiverThis.getType()), types.erasure(argThis.getType()))) {
+        // If each expression is itself a (possibly qualified) `this`, then they denote different
+        // enclosing instances.  Otherwise, it is not known whether they do, because the type of the
+        // implicit `this` in a field access `f` is the class that declares `f`.
+        return receiverExpr instanceof ThisReference ? false : null;
       }
       // The receiver is evaluated before the arguments.  The two expressions denote the same
       // object only if evaluating the receiver and the earlier arguments cannot change what the
@@ -697,14 +711,14 @@ public abstract class AccumulationAnnotatedTypeFactory
   /**
    * Returns the declared type of {@code expr}: the declared type of a variable or field, the
    * declared return type of a method, or the declared component type of an array. The declared type
-   * of a field whose type is a type variable or a wildcard is adapted to the declared type of its
-   * receiver, if that is known. For example, if {@code h} has declared type {@code
-   * Box<@CalledMethodsPredicate("a && !b") Req>} and field {@code f} of {@code Box<T>} has type
-   * {@code T}, then the declared type of {@code h.f} is {@code @CalledMethodsPredicate("a && !b")
-   * Req}. Likewise if the declared type of {@code h} is a type variable whose upper bound is {@code
-   * Box<@CalledMethodsPredicate("a && !b") Req>}. Likewise if the receiver is {@code this} and the
-   * field is inherited from such a type, as in a class that extends {@code
-   * Box<@CalledMethodsPredicate("a && !b") Req>}.
+   * of a field, or the declared return type of a method, that is a type variable or a wildcard is
+   * adapted to the declared type of its receiver, if that is known. For example, if {@code h} has
+   * declared type {@code Box<@CalledMethodsPredicate("a && !b") Req>} and field {@code f} of {@code
+   * Box<T>} has type {@code T}, then the declared type of {@code h.f} is
+   * {@code @CalledMethodsPredicate("a && !b") Req}. Likewise if the declared type of {@code h} is a
+   * type variable whose upper bound is {@code Box<@CalledMethodsPredicate("a && !b") Req>}.
+   * Likewise if the receiver is {@code this} and the field is inherited from such a type, as in a
+   * class that extends {@code Box<@CalledMethodsPredicate("a && !b") Req>}.
    *
    * @param expr an expression
    * @return the declared type of {@code expr}, or null if it is not known
@@ -715,34 +729,65 @@ public abstract class AccumulationAnnotatedTypeFactory
     } else if (expr instanceof FieldAccess fieldAccess) {
       VariableElement field = fieldAccess.getField();
       AnnotatedTypeMirror fieldType = getAnnotatedType(field);
-      TypeKind fieldKind = fieldType.getKind();
-      if (!fieldAccess.isStatic()
-          && (fieldKind == TypeKind.TYPEVAR || fieldKind == TypeKind.WILDCARD)) {
-        JavaExpression receiver = fieldAccess.getReceiver();
-        AnnotatedTypeMirror receiverType;
-        if (receiver instanceof ThisReference) {
-          // The field might be inherited from a generic superclass, as in a class that extends
-          // Box<@CalledMethodsPredicate("a && !b") Req>.
-          TypeElement thisClass = TypesUtils.getTypeElement(receiver.getType());
-          receiverType = thisClass == null ? null : getAnnotatedType(thisClass);
-        } else {
-          receiverType = declaredType(receiver);
-        }
-        // For a receiver whose type is a type variable, asMemberOf uses its upper bound.
-        if (receiverType != null
-            && (receiverType.getKind() == TypeKind.DECLARED
-                || receiverType.getKind() == TypeKind.TYPEVAR)) {
+      if (!fieldAccess.isStatic() && isTypeVarOrWildcard(fieldType)) {
+        AnnotatedTypeMirror receiverType = declaredReceiverType(fieldAccess.getReceiver());
+        if (receiverType != null) {
           return AnnotatedTypes.asMemberOf(types, this, receiverType, field);
         }
       }
       return fieldType;
     } else if (expr instanceof MethodCall methodCall) {
-      return getAnnotatedType(methodCall.getElement()).getReturnType();
+      ExecutableElement method = methodCall.getElement();
+      AnnotatedTypeMirror returnType = getAnnotatedType(method).getReturnType();
+      if (!ElementUtils.isStatic(method) && isTypeVarOrWildcard(returnType)) {
+        AnnotatedTypeMirror receiverType = declaredReceiverType(methodCall.getReceiver());
+        if (receiverType != null) {
+          return AnnotatedTypes.asMemberOf(types, this, receiverType, method).getReturnType();
+        }
+      }
+      return returnType;
     } else if (expr instanceof ArrayAccess arrayAccess) {
       AnnotatedTypeMirror arrayType = declaredType(arrayAccess.getArray());
       if (arrayType instanceof AnnotatedArrayType annotatedArrayType) {
         return annotatedArrayType.getComponentType();
       }
+    }
+    return null;
+  }
+
+  /**
+   * Returns true if {@code type} is a type variable or a wildcard.
+   *
+   * @param type a type
+   * @return true if {@code type} is a type variable or a wildcard
+   */
+  private static boolean isTypeVarOrWildcard(AnnotatedTypeMirror type) {
+    return type.getKind() == TypeKind.TYPEVAR || type.getKind() == TypeKind.WILDCARD;
+  }
+
+  /**
+   * Returns the declared type of {@code receiver}, for viewpoint-adapting the type of a member to
+   * it. If {@code receiver} is {@code this}, the result is the type of its class, because the
+   * member might be inherited from a generic superclass, as in a class that extends {@code
+   * Box<@CalledMethodsPredicate("a && !b") Req>}.
+   *
+   * @param receiver the receiver of a field access or a method call
+   * @return the declared type of {@code receiver}, or null if it is not known or if it is neither a
+   *     declared type nor a type variable (for which {@link AnnotatedTypes#asMemberOf} uses the
+   *     upper bound)
+   */
+  private @Nullable AnnotatedTypeMirror declaredReceiverType(JavaExpression receiver) {
+    AnnotatedTypeMirror receiverType;
+    if (receiver instanceof ThisReference) {
+      TypeElement thisClass = TypesUtils.getTypeElement(receiver.getType());
+      receiverType = thisClass == null ? null : getAnnotatedType(thisClass);
+    } else {
+      receiverType = declaredType(receiver);
+    }
+    if (receiverType != null
+        && (receiverType.getKind() == TypeKind.DECLARED
+            || receiverType.getKind() == TypeKind.TYPEVAR)) {
+      return receiverType;
     }
     return null;
   }
@@ -1414,13 +1459,25 @@ public abstract class AccumulationAnnotatedTypeFactory
   }
 
   /**
-   * Returns the conjunction of {@code p1} and {@code p2}, or a weaker predicate if the conjunction
-   * would contain more than {@link #MAX_NAMES_FOR_IMPLICATION} distinct names and a negation or a
-   * {@code false} literal. {@link #isPredicateSubtype} would not decide that such a conjunction
-   * implies any other predicate, not even one of the names that it requires, so a value whose type
-   * is the conjunction would be unusable. In that case, the result is the conjunction of the names
-   * that either predicate requires. That is weaker than the greatest lower bound, which is sound
-   * for a refinement: it retains fewer facts.
+   * Returns the conjunction of {@code p1} and {@code p2}, or a weaker predicate if either:
+   *
+   * <ul>
+   *   <li>The conjunction would contain more than {@link #MAX_NAMES_FOR_IMPLICATION} distinct names
+   *       and a negation or a {@code false} literal. {@link #isPredicateSubtype} would not decide
+   *       that such a conjunction implies any other predicate, not even one of the names that it
+   *       requires, so a value whose type is the conjunction would be unusable.
+   *   <li>The conjunction would contain more than {@link #MAX_NAME_OCCURRENCES_FOR_ACCUMULATION}
+   *       occurrences of names.
+   * </ul>
+   *
+   * In those cases, the result is the conjunction of the names that either predicate requires. That
+   * is weaker than the greatest lower bound, which is sound for a refinement: it retains fewer
+   * facts.
+   *
+   * <p>If the conjunction is usable and every conjunct of one predicate is also a conjunct of the
+   * other, then the result is the other predicate. Without this rule, repeated equality tests
+   * between two variables whose predicates have the same conjuncts in different orders would double
+   * the size of the predicate each time.
    *
    * @param p1 a non-empty predicate
    * @param p2 a non-empty predicate
@@ -1429,8 +1486,16 @@ public abstract class AccumulationAnnotatedTypeFactory
    */
   private AnnotationMirror boundedConjunction(String p1, String p2) {
     String conjunction = "(" + p1 + ") && (" + p2 + ")";
+    Set<String> conjuncts1 = new LinkedHashSet<>();
+    Set<String> conjuncts2 = new LinkedHashSet<>();
+    int numNameOccurrences;
     Expression expr;
     try {
+      Expression e1 = StaticJavaParser.parseExpression(p1);
+      Expression e2 = StaticJavaParser.parseExpression(p2);
+      addConjuncts(e1, conjuncts1);
+      addConjuncts(e2, conjuncts2);
+      numNameOccurrences = e1.findAll(NameExpr.class).size() + e2.findAll(NameExpr.class).size();
       expr = simplifyBooleanExpression(StaticJavaParser.parseExpression(conjunction));
     } catch (ParseProblemException e) {
       // The visitor reports the unparsable predicate.
@@ -1441,10 +1506,42 @@ public abstract class AccumulationAnnotatedTypeFactory
       nameSet.add(name.getNameAsString());
     }
     if (nameSet.size() <= MAX_NAMES_FOR_IMPLICATION || isPositive(expr)) {
-      return createPredicateAnnotation(conjunction);
+      boolean contains1 = conjuncts2.containsAll(conjuncts1);
+      boolean contains2 = conjuncts1.containsAll(conjuncts2);
+      if (contains1 && contains2) {
+        // Choose in a way that does not depend on the order of the operands.
+        return createPredicateAnnotation(p1.compareTo(p2) <= 0 ? p1 : p2);
+      } else if (contains1) {
+        return createPredicateAnnotation(p2);
+      } else if (contains2) {
+        return createPredicateAnnotation(p1);
+      }
+      if (numNameOccurrences <= MAX_NAME_OCCURRENCES_FOR_ACCUMULATION) {
+        return createPredicateAnnotation(conjunction);
+      }
     }
     Set<String> required = requiredNames(expr);
     return createPredicateAnnotation(required.isEmpty() ? "true" : String.join(" && ", required));
+  }
+
+  /**
+   * Adds the string representation of each conjunct of {@code expr} to {@code conjuncts}. For
+   * example, the conjuncts of {@code "a && ((b || c) && !d)"} are {@code "a"}, {@code "b || c"},
+   * and {@code "!d"}.
+   *
+   * @param expr a JavaParser boolean expression
+   * @param conjuncts the set to add to; side-effected by this method
+   */
+  private static void addConjuncts(Expression expr, Set<String> conjuncts) {
+    if (expr.isEnclosedExpr()) {
+      addConjuncts(expr.asEnclosedExpr().getInner(), conjuncts);
+    } else if (expr.isBinaryExpr()
+        && expr.asBinaryExpr().getOperator() == BinaryExpr.Operator.AND) {
+      addConjuncts(expr.asBinaryExpr().getLeft(), conjuncts);
+      addConjuncts(expr.asBinaryExpr().getRight(), conjuncts);
+    } else {
+      conjuncts.add(expr.toString());
+    }
   }
 
   /**
