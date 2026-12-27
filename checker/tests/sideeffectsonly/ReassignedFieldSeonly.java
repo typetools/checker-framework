@@ -1091,6 +1091,14 @@ public class ReassignedFieldSeonly {
     }
   }
 
+  // A `Node[]` is never a `Node[][]`, so assigning to `a[0][0]` does not change which array `a[0]`
+  // denotes.
+  @SideEffectsOnly("#1")
+  static void writeElementsOfNodeArrayOfArrays(Node[][] a) {
+    a[0][0] = SHARED;
+    a[0][1] = null;
+  }
+
   // `a[0]` might be `a` itself, so assigning to `a[0][0]` might change which array `a[0]` denotes
   // in the next iteration.
   @SideEffectsOnly("#1")
