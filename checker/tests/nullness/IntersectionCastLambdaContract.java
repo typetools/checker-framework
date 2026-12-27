@@ -136,6 +136,21 @@ public class IntersectionCastLambdaContract {
     Object o2 = (IntGet & OtherIntGet) nonNull::length;
   }
 
+  // The receiver error depends on the checker, so a suppression that names another checker of the
+  // same compound checker does not suppress it.
+  @SuppressWarnings("keyfor")
+  void methodReferenceReceiverSuppressOtherChecker(@Nullable String nullable) {
+    // :: error: [methodref.receiver.bound]
+    Object o1 = (IntGet & OtherIntGet) nullable::length;
+    // :: error: [methodref.receiver.bound]
+    IntGet o2 = nullable::length;
+  }
+
+  @SuppressWarnings("nullness")
+  void methodReferenceReceiverSuppressNullness(@Nullable String nullable) {
+    Object o1 = (IntGet & OtherIntGet) nullable::length;
+  }
+
   interface SideEffectFreeNarrow<T extends @Nullable Object> {
     @SideEffectFree
     T get();

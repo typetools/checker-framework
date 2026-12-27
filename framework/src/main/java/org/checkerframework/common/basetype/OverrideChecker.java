@@ -178,6 +178,15 @@ public class OverrideChecker {
   protected final @Nullable Map<TypeVariable, AnnotatedTypeMirror> typeVarMapping;
 
   /**
+   * True if the current type-checker has already issued a "methodref.receiver.bound" error for
+   * {@link #overriderTree}, in which case this does not issue another. {@link
+   * BaseTypeVisitor#checkMethodReferenceAsOverride} checks a method reference using one
+   * OverrideChecker for each method through which a call can run it, and propagates this value from
+   * each one to the next.
+   */
+  boolean receiverBoundErrorReported = false;
+
+  /**
    * Creates an OverrideChecker.
    *
    * <p>Notice that the return types are passed in separately. This is to support some types of
@@ -822,10 +831,13 @@ public class OverrideChecker {
         : "@AssumeAssertion(nullness): each remaining kind refers to a method with a receiver";
 
     boolean success = visitor.typeHierarchy.isSubtype(receiverArg, receiverDecl);
-    if (!success) {
-      // A method reference whose target is an intersection type is checked against the method of
-      // each bound, but this error does not depend on that method, so report it once.
-      visitor.checker.reportErrorOnce(
+    if (!success && !receiverBoundErrorReported) {
+      // A method reference is checked against each method through which a call can run it, but this
+      // error is about the receiver expression rather than about that method, so report it once.
+      // Do not use `reportErrorOnce`, because the error depends on the checker's qualifiers:  a
+      // `@SuppressWarnings` that names a different checker must not suppress it.
+      receiverBoundErrorReported = true;
+      visitor.checker.reportError(
           overriderTree,
           "methodref.receiver.bound",
           receiverArg,

@@ -6757,6 +6757,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               (AnnotatedDeclaredType) functionalInterface,
               functionTypeReturnType);
       boolean allowed = overrideChecker.checkOverride();
+      boolean receiverBoundErrorReported = overrideChecker.receiverBoundErrorReported;
       // A call through another method can also run the method reference, so check it as if the
       // invocation type overrides that method, too.  Resolve the polymorphic qualifiers of the
       // invocation type separately against each method.
@@ -6783,12 +6784,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
                 boundFunctionType,
                 (AnnotatedDeclaredType) bound.functionalInterfaceType(),
                 boundReturnType);
+        boundChecker.receiverBoundErrorReported = receiverBoundErrorReported;
         // The functional method as a member of another bound differs only in its type, so check
         // only the parts that depend on the type; `overrideChecker` checks the rest.
         allowed &=
             boundFunctionType.getElement().equals(functionType.getElement())
                 ? boundChecker.checkReturnAndParameters()
                 : boundChecker.checkOverride();
+        receiverBoundErrorReported = boundChecker.receiverBoundErrorReported;
       }
       return allowed;
     } else {
