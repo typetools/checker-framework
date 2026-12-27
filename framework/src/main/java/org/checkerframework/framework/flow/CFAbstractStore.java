@@ -300,10 +300,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * refinement: {@code expr} contains a method call, and the method that {@code
    * methodInvocationNode} calls is annotated as {@code @SideEffectsOnly} with an expression that
    * contains a static field. For example, if {@code getList()} returns the static field {@code
-   * list}, then a call to a {@code @SideEffectsOnly("list")} method can change the value that {@code
-   * getList()} returned. No annotation declares which static fields a method reads, so this method
-   * conservatively assumes that the method call within {@code expr} might read the field. (See
-   * {@link #callMayChangeValue}, which does not.)
+   * list}, then a call to a {@code @SideEffectsOnly("list")} method can change the value that
+   * {@code getList()} returned. No annotation declares which static fields a method reads, so this
+   * method conservatively assumes that the method call within {@code expr} might read the field.
+   * (See {@link #callMayChangeValue}, which does not.)
    *
    * @param methodInvocationNode a method call
    * @param expr an expression
