@@ -613,6 +613,40 @@ public class DesugaredCalls {
     try (c) {}
   }
 
+  // The bound of a type variable determines whether a getter's result can be modified.
+  @Pure
+  static <T extends String> T getImmutableBounded() {
+    throw new Error("not called");
+  }
+
+  @Pure
+  static <T extends Object> T getMutableBounded() {
+    throw new Error("not called");
+  }
+
+  interface ImmutableBoundedGetterCloseable extends AutoCloseable {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.getImmutableBounded()")
+    void close();
+  }
+
+  interface MutableBoundedGetterCloseable extends AutoCloseable {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.getMutableBounded()")
+    void close();
+  }
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnImmutableBoundedGetterCloseable(ImmutableBoundedGetterCloseable c) {
+    try (c) {}
+  }
+
+  @SideEffectsOnly("this")
+  void tryWithResourcesOnMutableBoundedGetterCloseable(MutableBoundedGetterCloseable c) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (c) {}
+  }
+
   @SideEffectsOnly("this")
   void tryWithResourcesOnUnannotatedClose(Reader reader) throws IOException {
     // `Reader.close()` has no side-effect annotation, so it might modify arbitrary state.
