@@ -40,10 +40,25 @@ public class UnattributedGetterSeonly {
     // :: error: (purity.incorrect.sideeffectsonly)
     h.items[h.tableSlot()] = null;
   }
+
+  // The getter returns `h.items[0].next`, which does not depend on `h.index`.
+  @SideEffectsOnly("#1")
+  static void writeThenWriteThroughElementGetter(UnattributedHolder h) {
+    h.index++;
+    h.getItemNext().value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void reassignElementThenWriteThroughElementGetter(UnattributedHolder h) {
+    h.items[0] = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.getItemNext().value++;
+  }
 }
 
 class UnattributedNode {
   int value;
+  UnattributedNode next;
 }
 
 final class UnattributedHolder {
@@ -71,6 +86,11 @@ final class UnattributedHolder {
   @Pure
   int tableSlot() {
     return this.table.index;
+  }
+
+  @Pure
+  UnattributedNode getItemNext() {
+    return items[0].next;
   }
 }
 
