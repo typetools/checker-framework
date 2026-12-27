@@ -505,6 +505,12 @@ public abstract class CFAbstractAnalysis<
           && !block.getExceptionalSuccessors().isEmpty()) {
         exceptionBlock = block;
         clearedExceptionalStore = clearedInput.copy().getRegularStore();
+        if (node instanceof MethodInvocationNode invocation) {
+          // The call's side effects might have occurred before it threw an exception, so discard
+          // the refinements that they might have made stale, such as that of a field that is the
+          // selector expression.
+          clearedExceptionalStore.updateForMethodCall(invocation, null);
+        }
         // A method call that might change one alias of the switch selector expression makes the
         // refinements of the other aliases stale, even if it throws an exception.
         transferFunction.unrefineSwitchSelectorAliasesForException(node, clearedExceptionalStore);
@@ -528,12 +534,15 @@ public abstract class CFAbstractAnalysis<
    * values of the switch selector expression before a node of a guard, that store is the store
    * before the clearing, which still contains the stale values. If the node throws an exception,
    * its side effect might already have occurred, so the exceptional successor must receive the
-   * cleared store instead. The cleared store does not contain the facts that the node establishes
-   * when it completes normally, such as a postcondition of a method that it calls.
+   * cleared store instead. If the node is a method call, the cleared store also lacks every
+   * refinement that the call's side effects might have made stale. The cleared store does not
+   * contain the facts that the node establishes when it completes normally, such as a postcondition
+   * of a method that it calls.
    *
    * @param result the result of the transfer function for the node of {@code block}
    * @param block the exception block whose node the transfer function analyzed
-   * @param defaultStore the store before the node, with the stale selector values cleared
+   * @param defaultStore the store before the node, with the stale selector values cleared and the
+   *     side effects of the node applied
    * @return {@code result}, with a store for each exceptional successor of {@code block}
    */
   private TransferResult<V, S> withExceptionalStores(

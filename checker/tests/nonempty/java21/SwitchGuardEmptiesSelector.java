@@ -54,6 +54,22 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // The guard might empty the list before it throws an exception.
+  void exceptionHandler(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    try {
+      switch (xs) {
+        case List<String> l when clear(xs) -> {}
+        case List<String> last -> {}
+      }
+    } catch (RuntimeException e) {
+      // :: error: (argument)
+      requireNonEmpty(xs);
+    }
+  }
+
   void middleCase(List<String> xs, boolean b) {
     if (xs.isEmpty()) {
       return;
@@ -296,6 +312,18 @@ public class SwitchGuardEmptiesSelector {
     }
     switch (getStaticList()) {
       case List<String> first when clearStaticList() -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
+  // The same, but the guard empties the list through the result of another call to the method.
+  void sideEffectsOnlyGetterResultMethodCallSelectorLastCase() {
+    if (getStaticList().isEmpty()) {
+      return;
+    }
+    switch (getStaticList()) {
+      case List<String> first when clearOnly(getStaticList()) -> {}
       // :: error: (argument)
       case List<String> last -> requireNonEmpty(last);
     }

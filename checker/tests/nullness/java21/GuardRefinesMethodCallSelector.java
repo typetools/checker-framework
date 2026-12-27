@@ -154,6 +154,20 @@ public class GuardRefinesMethodCallSelector {
     }
   }
 
+  // The same, but the selector is a static field.
+  void fieldFactInHandlerAfterThrowingSideEffect() {
+    try {
+      switch (selector) {
+        case null -> {}
+        case Circle c when clearAndThrow() -> {}
+        default -> {}
+      }
+    } catch (Boom e) {
+      // :: error: (dereference.of.nullable)
+      selector.hashCode();
+    }
+  }
+
   static class Holder {
     @Nullable Shape shape;
   }
