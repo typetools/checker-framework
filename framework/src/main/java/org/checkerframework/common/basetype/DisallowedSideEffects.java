@@ -12,6 +12,7 @@ import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.DoWhileLoopTree;
 import com.sun.source.tree.EnhancedForLoopTree;
+import com.sun.source.tree.ExpressionStatementTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.ForLoopTree;
 import com.sun.source.tree.IdentifierTree;
@@ -662,6 +663,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           && identifier.getName().contentEquals("super")) {
         // A `super` receiver is retained, because the call does not dispatch virtually.
         receiver = new SuperReference(thisType);
+      } else if (receiverTree != null) {
+        // Unlike `callSiteReceiver`, this does not replace a qualified `super`, as in
+        // `Outer.super.m()`, because that call does not dispatch virtually either.
+        receiver = expressionFromTree(receiverTree, thisType);
       } else {
         receiver = callSiteReceiver(invocation, method, thisType);
       }
@@ -693,14 +698,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * If the given tree is a qualified {@code super}, as in {@code Outer.super}, and it is the
-   * receiver of a field access, returns the object whose field is accessed: {@code Outer.this}.
-   * Otherwise, returns null.
+   * receiver of a field access or a method call, returns the object that it denotes: {@code
+   * Outer.this}. If the qualifier is an interface, as in {@code Iface.super}, that object is {@code
+   * this}. Otherwise, returns null.
    *
    * <p>{@code Outer.super.f} is the field {@code f} of the lexically enclosing instance {@code
    * Outer.this}, accessed as a member of the superclass of {@code Outer} (JLS 15.11.2). Do not use
-   * this for the receiver of a method call: {@code Outer.super.m()} does not dispatch virtually.
+   * this to represent the value of a method call: {@code Outer.super.m()} does not dispatch
+   * virtually, so its value might differ from that of {@code Outer.this.m()}. {@link
+   * #callSiteReceiver} uses this to determine which object a method call might modify.
    *
-   * @param receiverTree the receiver of a field access
+   * @param receiverTree the receiver of a field access or a method call
    * @return {@code Outer.this} if {@code receiverTree} is {@code Outer.super}, or null
    */
   private static @Nullable ThisReference qualifiedSuperAsThis(ExpressionTree receiverTree) {
@@ -1261,7 +1269,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * Returns the receiver of the given method or constructor invocation, as {@link
    * #expressionFromTree} represents it, but with {@code super} replaced by {@code this}. For
    * example, the receiver of {@code super.m()} is {@code this}, and so is that of {@code
-   * super(...)}.
+   * super(...)}. The receiver of {@code Outer.super.m()} is {@code Outer.this}. The receiver of
+   * {@code Iface.super.m()}, where {@code Iface} is a superinterface of the current class, is
+   * {@code this}, represented as a {@link ThisReference} of type {@code Iface}.
    *
    * @param node a method invocation, or a {@code this(...)} or {@code super(...)} call
    * @param invokedElem the invoked method or constructor
@@ -1275,7 +1285,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     ExpressionTree receiverTree = TreeUtils.getReceiverTree(node);
     if (receiverTree != null && !ElementUtils.isStatic(invokedElem)) {
-      return expressionFromTree(receiverTree, thisType);
+      ThisReference qualifiedSuper = qualifiedSuperAsThis(receiverTree);
+      return qualifiedSuper != null ? qualifiedSuper : expressionFromTree(receiverTree, thisType);
     }
     if (receiverTree == null && !ElementUtils.isStatic(invokedElem)) {
       TypeMirror receiverType = LocalAssignmentScanner.implicitReceiverType(invokedElem, thisType);
@@ -1701,9 +1712,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * site. (The receiver's class might instead inherit the callee from a superclass that is also an
    * inner class, as {@code Sub} does in {@code class Outer { class Super {} class Sub extends Super
    * {} }}. An object of class {@code Sub} has two enclosing instances of class {@code Outer}, which
-   * can differ.) At a superclass constructor invocation, such as {@code owner.super()} or {@code
-   * super()}, the enclosing instance of the superclass is determined by {@link
-   * #enclosingInstanceAtSuperCall}.
+   * can differ. If the receiver is {@code this} and the code being checked is not a constructor,
+   * then the result distinguishes them as {@link #inheritedExpression} does, so that it is
+   * comparable to an inherited annotation.) At a superclass constructor invocation, such as {@code
+   * owner.super()} or {@code super()}, the enclosing instance of the superclass is determined by
+   * {@link #enclosingInstanceAtSuperCall}.
    *
    * <p>For any other receiver, the result is an overapproximation: the receiver itself. An
    * enclosing instance is reached through the object that it encloses, as {@link
@@ -1744,6 +1757,26 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           return replaceThisAndParameters(
               atDeclaration, calleeThisType, receiver, enclosingInstance, arguments);
         }
+      }
+      TypeElement calleeClass = TypesUtils.getTypeElement(calleeThisType);
+      TypeElement thisClass = TypesUtils.getTypeElement(thisType);
+      // In a constructor, the enclosing instance of a superclass part is a pre-existing object that
+      // `this` does not cover, so it is handled below.  The callee's class is not a superclass of
+      // the class of `this` if the receiver is a cast, as in `((Sub) this).m()`.
+      if (thisCoversEnclosingInstances
+          && receiver instanceof ThisReference receiverThis
+          && denotesThis(receiverThis, thisType)
+          && calleeClass != null
+          && thisClass != null
+          && isSubclassOrSame(thisClass, calleeClass, new HashSet<>(4))) {
+        return replaceThisAndParameters(
+            atDeclaration,
+            calleeThisType,
+            receiver,
+            enclosing ->
+                superclassPartEnclosingInstance(
+                    enclosing, calleeClass, thisClass, checker.getTypeFactory()),
+            arguments);
       }
       boolean receiverIsNew =
           isFreshlyAllocated(receiver)
@@ -2013,14 +2046,35 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         if (!isPossiblyEnclosingInstance(thisExpr.getType(), declaringThisType)) {
           return thisExpr;
         }
-        TypeElement partClass =
-            mostDerivedClassWithSameEnclosingInstances(
-                declaringClass, inheritingClass, atypeFactory);
-        return partClass.equals(inheritingClass)
-            ? thisExpr
-            : new SuperclassPartEnclosingInstance(thisExpr.getType(), partClass);
+        return superclassPartEnclosingInstance(
+            thisExpr, declaringClass, inheritingClass, atypeFactory);
       }
     }.convert(expr);
+  }
+
+  /**
+   * Returns the given enclosing instance of the {@code superclass} part of {@code this}, written in
+   * the code of {@code subclass}. The result is {@code enclosing} itself if the two classes are
+   * known to have the same enclosing instances, and otherwise a {@link
+   * SuperclassPartEnclosingInstance}.
+   *
+   * @param enclosing an enclosing instance, such as {@code Outer.this}, written in the code of
+   *     {@code superclass}
+   * @param superclass a superclass of {@code subclass}
+   * @param subclass the class of {@code this}
+   * @param atypeFactory the type factory, used to find the declarations of constructors
+   * @return the enclosing instance, written in the code of {@code subclass}
+   */
+  private static JavaExpression superclassPartEnclosingInstance(
+      JavaExpression enclosing,
+      TypeElement superclass,
+      TypeElement subclass,
+      AnnotatedTypeFactory atypeFactory) {
+    TypeElement partClass =
+        mostDerivedClassWithSameEnclosingInstances(superclass, subclass, atypeFactory);
+    return partClass.equals(subclass)
+        ? enclosing
+        : new SuperclassPartEnclosingInstance(enclosing.getType(), partClass);
   }
 
   /**
@@ -2631,9 +2685,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * hold at the given call.
    *
    * <p>An assignment that appears after the call in the source code cannot affect the call, unless
-   * a loop contains both, because only a loop transfers control backward. The result is an
-   * overapproximation: it includes every other assignment to the variable, even one that a later
-   * assignment always overwrites before the call.
+   * a loop contains both, because only a loop transfers control backward. An assignment cannot
+   * affect the call either if a later assignment always overwrites it before the call: that is, if
+   * the later assignment is a statement of a block, and a subsequent statement of the same block
+   * contains the call. The result is an overapproximation: it includes every other assignment to
+   * the variable, even one that is overwritten in both branches of an {@code if} statement.
    *
    * @param local a local variable in {@link #freshLocals}
    * @param node the call site, which is the leaf of the current path or a child of that leaf
@@ -2651,18 +2707,33 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (nodeEnd == Diagnostic.NOPOS) {
       return creations;
     }
+    // The start of the last assignment to `local` that is always executed before `node`, or
+    // `Diagnostic.NOPOS` if none is found.  An assignment before that position cannot reach `node`.
+    long reachingStart = Diagnostic.NOPOS;
     // The end of the outermost loop that contains `node` and that might execute again without
-    // executing the declaration of `local` again.  An assignment before that position might reach
-    // `node`.
+    // executing the declaration of `local`, or the assignment at `reachingStart`, again.  An
+    // assignment before that position might reach `node`.
     long reachingEnd = nodeEnd;
+    // The child of `p` that is or contains `node`.
+    Tree child = node;
     for (TreePath p = path; p != null; p = p.getParentPath()) {
       Tree tree = p.getLeaf();
       if (tree instanceof MethodTree
           || tree instanceof ClassTree
-          || tree instanceof LambdaExpressionTree
-          || (tree instanceof BlockTree block && declaresLocal(block, local))) {
+          || tree instanceof LambdaExpressionTree) {
         break;
       }
+      if (tree instanceof BlockTree block) {
+        StatementTree overwriting = lastAssignmentBefore(block, child, local);
+        if (overwriting != null) {
+          reachingStart = positions.getStartPosition(root, overwriting);
+          break;
+        }
+        if (declaresLocal(block, local)) {
+          break;
+        }
+      }
+      child = tree;
       if (tree instanceof ForLoopTree
           || tree instanceof EnhancedForLoopTree
           || tree instanceof WhileLoopTree
@@ -2677,11 +2748,42 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     List<NewClassTree> result = new ArrayList<>(creations.size());
     for (NewClassTree creation : creations) {
       long creationStart = positions.getStartPosition(root, creation);
-      if (creationStart == Diagnostic.NOPOS || creationStart < reachingEnd) {
+      if (creationStart == Diagnostic.NOPOS
+          || ((reachingStart == Diagnostic.NOPOS || creationStart >= reachingStart)
+              && creationStart < reachingEnd)) {
         result.add(creation);
       }
     }
     return result;
+  }
+
+  /**
+   * Returns the last statement of the given block that precedes the given statement and that is an
+   * assignment to the given local variable, or null if there is none. An assignment that is nested
+   * within another statement, such as an {@code if} statement, is disregarded because it might not
+   * be executed. A declaration of the local variable is not an assignment.
+   *
+   * @param block a block
+   * @param statement a statement of {@code block}
+   * @param local a local variable
+   * @return the last assignment to {@code local} in {@code block} before {@code statement}, or null
+   */
+  private static @Nullable StatementTree lastAssignmentBefore(
+      BlockTree block, Tree statement, VariableElement local) {
+    StatementTree result = null;
+    for (StatementTree s : block.getStatements()) {
+      if (s == statement) {
+        return result;
+      }
+      if (s instanceof ExpressionStatementTree expressionStatement
+          && TreeUtils.withoutParens(expressionStatement.getExpression())
+              instanceof AssignmentTree assignment
+          && local.equals(TreeUtils.elementFromTree(assignment.getVariable()))) {
+        result = s;
+      }
+    }
+    // `statement` is not a statement of `block`.
+    return null;
   }
 
   /**
