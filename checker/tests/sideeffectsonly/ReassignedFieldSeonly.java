@@ -1411,6 +1411,30 @@ public class ReassignedFieldSeonly {
     h.items[h.slot()] = null;
   }
 
+  static final class ArrayBox<T> {
+    T[] contents;
+
+    @Pure
+    T first() {
+      return contents[0];
+    }
+  }
+
+  // The getter returns an element of a `Node[]`, which is never an element of an `Integer[]`.
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignIntegerElementThenWriteThroughGenericGetter(
+      ArrayBox<Node> box, Integer[] b, Integer q) {
+    b[0] = q;
+    box.first().value++;
+  }
+
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignNodeElementThenWriteThroughGenericGetter(ArrayBox<Node> box, Node[] b, Node q) {
+    b[0] = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    box.first().value++;
+  }
+
   // A method that always returns the same literal does so whatever its receiver is.
   @SideEffectsOnly({"#1.selector", "#1.items[#1.selector.slot()]"})
   static void reassignSelectorThenAssignConstantSlot(SelectorHolder h, Selector s) {
