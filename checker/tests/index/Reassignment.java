@@ -2190,4 +2190,58 @@ public class Reassignment {
       a[i] = 0;
     }
   }
+
+  @Pure
+  int sizeAt(int index) {
+    return index;
+  }
+
+  // The left operand, a postfix increment, reassigns `k` before the right operand reads it, so the
+  // comparison bounds the value that `sizeAt(k)` has afterward.
+  void comparisonPostfixLeftOperandReassignsArgumentOfRightOperand(int[] a, int k) {
+    if (k < a.length) {
+      if (k++ > sizeAt(k)) {
+        @LTLengthOf("a") int x = sizeAt(k);
+      }
+    }
+  }
+
+  // The right operand, a postfix increment, reassigns `k` after the left operand reads it, so the
+  // comparison does not bound the value that `sizeAt(k)` has afterward.
+  void comparisonPostfixRightOperandReassignsArgumentOfLeftOperand(int[] a, int k) {
+    if (k < a.length) {
+      if (sizeAt(k) < k++) {
+        // :: error: [assignment]
+        @LTLengthOf("a") int x = sizeAt(k);
+      }
+    }
+  }
+
+  int @SameLen("#2") [] sameLenAsSecond(int x, int[] y) {
+    throw new RuntimeException();
+  }
+
+  // The assignment writes `h.arr` after its right-hand side does, and nothing reassigns `h`, so
+  // afterward `h.arr` has the same length as `x`.
+  void finalAssignmentOverwritesFieldWriteInRhs(Holder h, int[] other, int[] x) {
+    h.arr = sameLenAsSecond((h.arr = other).length, x);
+    int @SameLen("h.arr") [] proof = x;
+  }
+
+  // The right-hand side reassigns `h` after the target `h.arr` was evaluated, so afterward `h.arr`
+  // denotes a field of a different object.
+  void rhsReassignsReceiverOfTarget(Holder h, Holder other, int[] x) {
+    h.arr = sameLenAsSecond(positiveOfObject(h = other), x);
+    // :: error: [assignment]
+    int @SameLen("h.arr") [] proof = x;
+  }
+
+  // The target's index reads `box.n` before it reassigns `box`, so afterward
+  // `rows[box.n + Box.width]` might denote a different element than the one that was assigned.
+  void targetReassignsItsOwnSelectorSameLen(
+      int @MinLen(21) [][] rows, Box box, Box other, int[] x) {
+    rows[box.n + (box = other).width] = x;
+    // :: error: [assignment]
+    int @SameLen("rows[box.n + Box.width]") [] proof = x;
+  }
 }

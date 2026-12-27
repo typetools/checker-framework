@@ -2196,7 +2196,7 @@ public class DependentTypesHelper {
    * @param node a node
    * @return the tree of the source code that {@code node} represents, or null if none
    */
-  private @Nullable Tree sourceTree(Node node) {
+  public @Nullable Tree sourceTree(Node node) {
     Tree tree = node.getTree();
     // The control flow graph unboxes a value by a synthetic call such as `tmp.intValue()`.  If its
     // receiver is a synthetic variable, examine the variable.

@@ -131,8 +131,8 @@ public final class IndexUtil {
    */
   @SuppressWarnings("interning:not.interned") // AST node comparison
   public static boolean isEvaluatedBefore(Node first, Node second, AnnotatedTypeFactory factory) {
-    Tree firstTree = operandTree(first);
-    Tree secondTree = operandTree(second);
+    Tree firstTree = operandTree(first, factory);
+    Tree secondTree = operandTree(second, factory);
     if (firstTree == null || secondTree == null) {
       return false;
     }
@@ -155,12 +155,15 @@ public final class IndexUtil {
    * the conversions that the control flow graph applies to an operand of a binary operation. The
    * tree of an unboxing conversion is a synthetic call such as {@code x.intValue()}, which does not
    * appear in the source code; for such a node, this method returns the tree for {@code x}.
+   * Likewise, the value of a postfix increment such as {@code i++} is represented by a use of a
+   * synthetic variable; for such a node, this method returns the tree for {@code i++}.
    *
    * @param node a node
+   * @param factory a type factory, which locates the trees of synthetic variables
    * @return the tree of the expression that {@code node} converts, or the tree of {@code node} if
    *     it is not a conversion; null if there is no such tree
    */
-  private static @Nullable Tree operandTree(Node node) {
+  private static @Nullable Tree operandTree(Node node, AnnotatedTypeFactory factory) {
     // Binary numeric promotion unboxes an operand and then widens it.
     while (node instanceof WideningConversionNode widening) {
       node = widening.getOperand();
@@ -168,6 +171,6 @@ public final class IndexUtil {
     if (node instanceof MethodInvocationNode invocation && invocation.isUnboxing()) {
       node = invocation.getTarget().getReceiver();
     }
-    return node.getTree();
+    return factory.getDependentTypesHelper().sourceTree(node);
   }
 }

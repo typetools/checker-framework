@@ -260,11 +260,13 @@ public class SameLenTransfer extends CFTransfer {
   /**
    * Returns true if, after the assignment {@code node}, {@code target} denotes the variable that
    * {@code node} assigns. That is not so if {@code target} is not deterministic and
-   * side-effect-free (see {@link DependentTypesHelper#isPureThroughout}); if the right-hand side
-   * reassigns a variable that selects which variable {@code target} denotes, as {@code k = 1} does
-   * in {@code rows[k] = ((k = 1) == 1 ? x : y)}; or if the assignment itself might change which
-   * variable {@code target} denotes, as {@code boxes[holder.arr.length].arr = x} might if {@code
-   * holder} is {@code boxes[0]}.
+   * side-effect-free (see {@link DependentTypesHelper#isPureThroughout}); if either side reassigns
+   * a variable that selects which variable {@code target} denotes, as {@code k = 1} does in {@code
+   * rows[k] = ((k = 1) == 1 ? x : y)}; or if the assignment itself might change which variable
+   * {@code target} denotes, as {@code boxes[holder.arr.length].arr = x} might if {@code holder} is
+   * {@code boxes[0]}. A write to the target itself within the right-hand side, as {@code h.arr =
+   * other} in {@code h.arr = pick(h.arr = other, x)}, does not matter, because {@code node} writes
+   * the target after evaluating its right-hand side.
    *
    * @param target the left-hand side of {@code node}
    * @param node an assignment
@@ -278,8 +280,11 @@ public class SameLenTransfer extends CFTransfer {
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
     return dependentTypesHelper.isPureThroughout(target)
         && (IndexUtil.denotesFixedVariable(target)
-            || !dependentTypesHelper.mightNameVariableAssignedIn(
-                target.toString(), node.getTarget(), node.getExpression()))
+            || !IndexUtil.selectorMightName(
+                target,
+                expr ->
+                    dependentTypesHelper.mightNameVariableAssignedIn(
+                        expr, node.getTarget(), node.getExpression())))
         && !IndexUtil.selectorMightName(target, namesVariable);
   }
 
