@@ -102,7 +102,9 @@ method returns no qualifier for one of them, that one has the more specific of
 the unadapted qualifiers of the type factory's value and of the store's value.
 Second, it adapts the converted value; in a hierarchy for which the adaptation
 method returns no qualifier for it, the result has the qualifier from the first
-stage, not the qualifier of the converted value.  For example, suppose that
+stage, not the qualifier of the converted value.  For example, for a conversion
+other than of an enhanced for loop's element, suppose that the qualifier upper
+bound of the result type is top (so the limit has no effect), and that
 the adaptation method maps the type factory's qualifier `@B` to top and returns
 no qualifier for the converted value.  If the adaptation method returns a
 qualifier for the store's value, then the result is that adapted qualifier

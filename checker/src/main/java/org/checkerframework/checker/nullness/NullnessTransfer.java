@@ -501,8 +501,8 @@ public class NullnessTransfer
     // Do this only for a method without parameters, such as an unboxing method.  The method access
     // follows the arguments, and evaluating an argument might reassign an assignment's target, as
     // in `(a = x).m(a = null)`.
-    // Refine a cast's operand only if it is stable, as for an assignment's target:  evaluating
-    // the operand might change what it denotes, as in `(Boolean) h.values[(h = other).ZERO]`.
+    // Refine a cast's operand only if evaluating the operand cannot change what it denotes, as
+    // evaluating the operand of `(Boolean) h.values[(h = other).ZERO]` does.
     if (!n.isStatic() && n.getMethod().getParameters().isEmpty()) {
       // The exceptional successors of the invocation see these refinements, so the invoked method
       // must not be able to undo them.
@@ -510,8 +510,9 @@ public class NullnessTransfer
           !nonNullAssumptionAfterInvocation && !atypeFactory.isSideEffectFree(n.getMethod());
       while (receiver instanceof TypeCastNode cast && isReferenceCast(cast)) {
         receiver = cast.getOperand();
-        if (isStableAssignmentTarget(receiver)
-            && !(mayHaveSideEffects && mayChangeByOtherCode(JavaExpression.fromNode(receiver)))) {
+        JavaExpression operandExpr = JavaExpression.fromNode(receiver);
+        if (isVariableOrFieldPath(operandExpr)
+            && !(mayHaveSideEffects && mayChangeByOtherCode(operandExpr))) {
           makeNonNull(result, receiver);
         }
       }
@@ -574,6 +575,34 @@ public class NullnessTransfer
   private static boolean isReferenceCast(TypeCastNode cast) {
     return !cast.getType().getKind().isPrimitive()
         && !cast.getOperand().getType().getKind().isPrimitive();
+  }
+
+  /**
+   * Returns true if {@code je} is a local variable, a static field, or a (possibly nested) field of
+   * a local variable, a static field, {@code this}, or {@code super}, as in {@code p.next.flag}.
+   * Evaluating such an expression only reads variables, so it does not change what the expression
+   * denotes.
+   *
+   * <p>Unlike {@link #isStableAssignmentTarget}, this method permits a field of any variable. It is
+   * for an expression whose value is used immediately, whereas the right-hand side of an assignment
+   * is evaluated after the assignment's target.
+   *
+   * @param je an expression
+   * @return true if {@code je} is a variable or a sequence of field accesses that starts at a
+   *     variable, {@code this}, {@code super}, or a class name
+   */
+  private static boolean isVariableOrFieldPath(JavaExpression je) {
+    if (je instanceof LocalVariable) {
+      return true;
+    }
+    if (je instanceof FieldAccess fieldAccess) {
+      JavaExpression fieldReceiver = fieldAccess.getReceiver();
+      return fieldReceiver instanceof ThisReference
+          || fieldReceiver instanceof SuperReference
+          || fieldReceiver instanceof ClassName
+          || isVariableOrFieldPath(fieldReceiver);
+    }
+    return false;
   }
 
   /**
