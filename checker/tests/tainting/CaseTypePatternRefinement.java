@@ -35,6 +35,16 @@ public class CaseTypePatternRefinement {
     }
   }
 
+  // The nearest bound that has a qualifier, `@Untainted T`, determines the qualifier of `o`.
+  <T extends @Tainted Object, U extends @Untainted T> void typeVariableNearestBound(U o) {
+    switch (o) {
+      case String s -> {
+        @Untainted String t = s;
+      }
+      default -> {}
+    }
+  }
+
   // The qualifier of the selector takes precedence over the upper bound of its type variable.
   <T extends @Tainted Object> void typeVariableUntaintedUse(@Untainted T o) {
     switch (o) {

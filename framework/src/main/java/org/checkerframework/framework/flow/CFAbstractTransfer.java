@@ -3368,40 +3368,6 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns the annotations of {@code value}, plus, if the type of {@code value} is a type
-   * variable, the annotations of the type variable's upper bound in each hierarchy in which {@code
-   * value} has no annotation. For example, if the type of {@code value} is {@code T}, which is
-   * declared as {@code T extends @Untainted Object}, and {@code value} has no annotation, the
-   * result is {@code @Untainted}.
-   *
-   * @param value an abstract value
-   * @return the annotations of {@code value}, or of its type variable's upper bound in each
-   *     hierarchy in which {@code value} has no annotation
-   */
-  private AnnotationMirrorSet effectiveAnnotations(V value) {
-    AnnotationMirrorSet valueAnnos = value.getAnnotations();
-    if (!(value.getUnderlyingType() instanceof TypeVariable typeVariable)) {
-      return valueAnnos;
-    }
-    QualifierHierarchy qualHierarchy = analysis.atypeFactory.getQualifierHierarchy();
-    if (valueAnnos.size() == qualHierarchy.getWidth()) {
-      // `value` has an annotation in every hierarchy.
-      return valueAnnos;
-    }
-    // AnnotatedTypes.findEffectiveAnnotations ignores the primary annotations of a type variable,
-    // so use the upper bound only in a hierarchy in which `value` has no annotation.
-    AnnotatedTypeMirror type = analysis.atypeFactory.getAnnotatedType(typeVariable.asElement());
-    AnnotationMirrorSet boundAnnos = AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, type);
-    AnnotationMirrorSet result = new AnnotationMirrorSet(valueAnnos);
-    for (AnnotationMirror boundAnno : boundAnnos) {
-      if (qualHierarchy.findAnnotationInSameHierarchy(valueAnnos, boundAnno) == null) {
-        result.add(boundAnno);
-      }
-    }
-    return result;
-  }
-
-  /**
    * Refines, in {@code store}, the binding variable {@code bindingExpr} of a type pattern that is a
    * case label by {@code matchedValue}, the value that the case matches.
    *
@@ -3418,7 +3384,7 @@ public abstract class CFAbstractTransfer<
   protected void refineCaseLabelBindingVariable(
       S store, JavaExpression bindingExpr, @Nullable V matchedValue) {
     if (matchedValue != null) {
-      refineBindingVariable(store, bindingExpr, effectiveAnnotations(matchedValue));
+      refineBindingVariable(store, bindingExpr, completeWithTypeVariableBound(matchedValue));
     }
   }
 
