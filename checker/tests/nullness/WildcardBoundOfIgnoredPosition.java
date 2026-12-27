@@ -125,6 +125,18 @@ public class WildcardBoundOfIgnoredPosition {
     throw new RuntimeException();
   }
 
+  static <A extends @Nullable Object>
+      List<SuperWrap<List<? extends Two<Integer, A>>>> mkMixedExtendsWildcard(
+          Box<@Nullable A> b, A other) {
+    throw new RuntimeException();
+  }
+
+  static <A extends @Nullable Object>
+      List<SuperWrap<List<? super Two<Integer, A>>>> mkMixedSuperWildcard(
+          Box<@Nullable A> b, A other) {
+    throw new RuntimeException();
+  }
+
   // Both the declaration of the supertype and that of the lower bound's supertype use a type
   // parameter more than once, so the ignored position corresponds to the first type argument of
   // TripleDerived twice:  once in the direction of a wildcard bound, and once for equality.
@@ -163,6 +175,26 @@ public class WildcardBoundOfIgnoredPosition {
 
   static void superBoundWithFixedArgument(Box<@Nullable String> nullableString, String nn) {
     List<? extends SuperParent<? super NonNullStrings>> r1 = id(mkSuper(nullableString, nn));
+  }
+
+  // The lower bound's declaration of its supertype has a wildcard whose bound uses the type
+  // parameter in one part and fixes the annotation of another.
+  static <U extends @Nullable Object> void superBoundWithFixedArgumentInWildcard(
+      Box<@Nullable U> nullableU, @NonNull U nn, @Nullable U nble) {
+    class ExtendsList<E extends @Nullable Object>
+        extends ArrayList<List<? extends Two<E, @NonNull U>>> {}
+    class SuperList<E extends @Nullable Object>
+        extends ArrayList<List<? super Two<E, @NonNull U>>> {}
+    List<? extends SuperParent<? super ExtendsList<Integer>>> r1 =
+        id(mkMixedExtendsWildcard(nullableU, nn));
+    List<? extends SuperParent<? super ExtendsList<Integer>>> r2 =
+        // :: error: (type.arguments.not.inferred)
+        id(mkMixedExtendsWildcard(nullableU, nble));
+    List<? extends SuperParent<? super SuperList<Integer>>> r3 =
+        id(mkMixedSuperWildcard(nullableU, nn));
+    List<? extends SuperParent<? super SuperList<Integer>>> r4 =
+        // :: error: (type.arguments.not.inferred)
+        id(mkMixedSuperWildcard(nullableU, nble));
   }
 
   static <U extends @Nullable Object> void repeatedTypeParameters(

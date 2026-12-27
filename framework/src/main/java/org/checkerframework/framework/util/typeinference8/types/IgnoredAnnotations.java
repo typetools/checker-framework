@@ -3714,12 +3714,14 @@ final class IgnoredAnnotations {
    * same position is matched against that part of {@code projected2}. Where a part of {@code
    * pattern2} is a declared type or an array type that uses a type parameter of {@code args2}, its
    * primary annotations are its own too, and its type arguments or component type are matched in
-   * the same way. Otherwise, the part of {@code arg1} is matched against that part of {@code
-   * pattern2} as by {@link #occurrencesMatch}. For example, given {@code class Wrap<A> implements
-   * Parent<List<A>>} and {@code class Mixed<E> extends ArrayList<Map<E, @NonNull String>>}, in the
-   * types {@code Wrap<Map<Integer, @A String>>} and {@code Parent<? super Mixed<Integer>>},
-   * {@code @A String} corresponds to the {@code @NonNull String} of the declaration of {@code
-   * Mixed}.
+   * the same way. Where a part of {@code pattern2} is a wildcard that uses a type parameter of
+   * {@code args2}, and the part of {@code arg1} is a wildcard of the same kind, their bounds are
+   * matched in the same way. Otherwise, the part of {@code arg1} is matched against that part of
+   * {@code pattern2} as by {@link #occurrencesMatch}. For example, given {@code class Wrap<A>
+   * implements Parent<List<A>>} and {@code class Mixed<E> extends ArrayList<Map<E, @NonNull
+   * String>>}, in the types {@code Wrap<Map<Integer, @A String>>} and {@code Parent<? super
+   * Mixed<Integer>>}, {@code @A String} corresponds to the {@code @NonNull String} of the
+   * declaration of {@code Mixed}.
    *
    * @param pattern2 a type written in terms of the type parameters of {@code args2}
    * @param arg1 the part of a type argument for a type parameter of {@code args1} that corresponds
@@ -3775,6 +3777,33 @@ final class IgnoredAnnotations {
               test,
               visitedWildcards,
               types);
+    }
+    if (pattern2.getKind() == TypeKind.WILDCARD
+        && arg1 instanceof AnnotatedWildcardType argWT
+        && projected2 instanceof AnnotatedWildcardType projectedWT) {
+      WildcardType patternWT = (WildcardType) pattern2;
+      TypeMirror patternSuper = patternWT.getSuperBound();
+      // At most one of the bounds is non-null, and the bound that #boundOf returns corresponds to
+      // it.  `pattern2` uses a type parameter, so it has a bound.
+      TypeMirror patternBound = patternSuper != null ? patternSuper : patternWT.getExtendsBound();
+      AnnotatedTypeMirror argBound = boundOf(argWT);
+      if (patternBound != null
+          && (patternSuper != null) == (argWT.getSuperBound().getKind() != TypeKind.NULL)
+          && (patternBound.getKind() != TypeKind.DECLARED
+              || types.isSameType(
+                  types.erasure(patternBound), types.erasure(argBound.getUnderlyingType())))) {
+        // The type hierarchy compares two wildcards that it compares for equality by comparing
+        // their bounds for equality.
+        return mixedPatternMatches(
+            patternBound,
+            argBound,
+            boundOf(projectedWT),
+            args1,
+            args2,
+            test,
+            visitedWildcards,
+            types);
+      }
     }
     if (pattern2.getKind() != TypeKind.DECLARED
         || !(arg1 instanceof AnnotatedDeclaredType argDT)
