@@ -362,8 +362,11 @@ public class NullnessTransfer
     NullnessStore elseStore = result.getElseStore();
     // `n` evaluates to true only if its operand is non-null.  So, in the then store, the operand
     // is non-null, and so is the binding variable of `n`'s pattern, if that pattern is a type
-    // pattern.
-    makeNonNull(thenStore, n.getOperand());
+    // pattern.  But a record accessor that the pattern invokes might reassign the operand, such as
+    // a field, after the test; then the operand expression might be null after the match.
+    if (!instanceOfPatternMightChangeOperand(n)) {
+      makeNonNull(thenStore, n.getOperand());
+    }
     LocalVariableNode bindingVar = n.getBindingPatternVariable();
     if (bindingVar != null) {
       makeNonNull(thenStore, bindingVar);
