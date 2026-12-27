@@ -54,6 +54,22 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // The guard might empty the list before it throws an exception.
+  void exceptionHandler(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    try {
+      switch (xs) {
+        case List<String> l when clear(xs) -> {}
+        case List<String> last -> {}
+      }
+    } catch (RuntimeException e) {
+      // :: error: (argument)
+      requireNonEmpty(xs);
+    }
+  }
+
   void middleCase(List<String> xs, boolean b) {
     if (xs.isEmpty()) {
       return;
