@@ -701,9 +701,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * package-private method of a class in another package, is omitted, because the run-time method
    * need not override it.
    *
-   * <p>A method whose contract cannot be parsed does not cause a method that it overrides to be
-   * omitted: the method that runs obeys the overridden method's contract too, and that contract
-   * might be usable.
+   * <p>A method whose contract cannot be used, such as one that cannot be parsed, does not cause a
+   * method that it overrides in its own class to be omitted: the method that runs obeys the
+   * overridden method's contract too, and that contract might be usable. If the method is concrete,
+   * it does cause the omission of a method that it overrides only in a subclass of its own class,
+   * whose contract it need not obey.
    *
    * @param type a receiver type
    * @param methodName a method name
@@ -755,10 +757,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // The candidates that can cause another candidate to be omitted:  those whose contract can be
     // used, and the concrete methods, one of which might be the method that runs.
     List<ExecutableElement> overriders = new ArrayList<>(candidates.size());
+    // The overriders that have a contract that cannot be used.
+    Set<ExecutableElement> unusable = new HashSet<>(2);
     for (ExecutableElement candidate : candidates) {
-      if (isConcreteClassMethod(candidate)
-          || parseImplicitCallContract(candidate, new ArrayList<>(2)) == null) {
+      if (parseImplicitCallContract(candidate, new ArrayList<>(2)) == null) {
         overriders.add(candidate);
+      } else if (isConcreteClassMethod(candidate)) {
+        overriders.add(candidate);
+        if (hasSideEffectContract(candidate)) {
+          unusable.add(candidate);
+        }
       }
     }
     // The overriders that another method overrides in the class or interface that declares the
@@ -780,6 +788,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (!isOverriddenByAny(
           method,
           overriders,
+          unusable,
           shadowed,
           supertypesOfOrigin,
           intersectionBound,
@@ -819,8 +828,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * of the other. A method in {@code shadowed} is not a member of the origins, so it is not
    * considered to override anything as a member of an origin or of an intersection type.
    *
+   * <p>A method in {@code unusable} is not considered to override a method that it overrides as a
+   * member of the class that declares it. It must obey that method's contract, which might be
+   * usable even though its own is not.
+   *
    * @param method a method
    * @param others methods, possibly including {@code method}
+   * @param unusable methods of {@code others} that have a contract that cannot be used
    * @param shadowed methods of {@code others} that another method, which is not necessarily in
    *     {@code others}, overrides in the class or interface that declares the overriding method
    * @param supertypesOfOrigin the supertypes, including itself, of each class or interface of which
@@ -834,6 +848,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   private static boolean isOverriddenByAny(
       ExecutableElement method,
       List<ExecutableElement> others,
+      Set<ExecutableElement> unusable,
       Set<ExecutableElement> shadowed,
       Map<TypeElement, Set<TypeElement>> supertypesOfOrigin,
       @Nullable IntersectionType intersectionBound,
@@ -846,6 +861,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       TypeElement otherOwner = (TypeElement) other.getEnclosingElement();
       if (elements.overrides(other, method, otherOwner)) {
+        if (unusable.contains(other)) {
+          continue;
+        }
         return true;
       }
       if (shadowed.contains(other)) {
@@ -1768,7 +1786,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *       example, in a class {@code C} that implements an interface {@code I} and overrides its
    *       method {@code box()}, the result for {@code this.box()} names {@code C.box}, whether
    *       {@code this.box()} is written in {@code I}, where it names {@code I.box}, or in {@code
-   *       C}.
+   *       C}. If the call's receiver is itself a call, then its type is the most specific return
+   *       type that the called method has in its own receiver's class; see {@link #dispatchType}.
    * </ul>
    *
    * <p>A call whose receiver is {@code super} does not dispatch virtually, so the result retains
@@ -1823,12 +1842,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             if (receiver instanceof SuperReference) {
               return converted;
             }
-            TypeMirror receiverType = receiver.getType();
-            if (receiver instanceof ThisReference
-                && isErasedSubtype(thisType, receiverType, types)
-                && !isPossiblyEnclosingInstance(receiverType, thisType)) {
-              receiverType = thisType;
-            }
+            TypeMirror receiverType = dispatchType(receiver, thisType, atypeFactory);
             TypeElement receiverClass = classForDispatch(receiverType, types);
             if (receiverClass == null) {
               return converted;
@@ -1848,6 +1862,58 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           }
         };
     return converter.convert(expr);
+  }
+
+  /**
+   * Returns the most specific type that is known for the value of the given expression, which is
+   * the receiver of a method call. This is the expression's own type, with two exceptions:
+   *
+   * <ul>
+   *   <li>For {@code this}, it is {@code thisType}, unless the expression might denote an enclosing
+   *       instance.
+   *   <li>For a call that dispatches virtually, it is the most specific return type among the
+   *       methods that the call might invoke. For example, suppose that a class {@code C} implements
+   *       two unrelated interfaces {@code I} and {@code J}, where {@code I} declares {@code Box
+   *       box()} and {@code J} declares {@code SubBox box()}. In {@code C}, the result for {@code
+   *       this.box()} is {@code SubBox}, whether {@code this.box()} is written in {@code I} or in
+   *       {@code J}, because every implementation of {@code box()} in {@code C} returns a {@code
+   *       SubBox}.
+   * </ul>
+   *
+   * @param receiver the receiver of a method call
+   * @param thisType the type of the object that {@code this} denotes in {@code receiver}; see
+   *     {@link #canonicalize}
+   * @param atypeFactory the type factory
+   * @return the most specific type that is known for the value of {@code receiver}
+   */
+  private static TypeMirror dispatchType(
+      JavaExpression receiver, TypeMirror thisType, AnnotatedTypeFactory atypeFactory) {
+    ProcessingEnvironment env = atypeFactory.getProcessingEnv();
+    Types types = env.getTypeUtils();
+    TypeMirror result = receiver.getType();
+    if (receiver instanceof ThisReference) {
+      return isErasedSubtype(thisType, result, types)
+              && !isPossiblyEnclosingInstance(result, thisType)
+          ? thisType
+          : result;
+    }
+    if (!(receiver instanceof MethodCall call) || call.getReceiver() instanceof SuperReference) {
+      return result;
+    }
+    TypeMirror callReceiverType = dispatchType(call.getReceiver(), thisType, atypeFactory);
+    TypeElement callReceiverClass = classForDispatch(callReceiverType, types);
+    if (callReceiverClass == null) {
+      return result;
+    }
+    for (ExecutableElement method :
+        dispatchCandidates(call.getElement(), callReceiverClass, atypeFactory)) {
+      TypeMirror returnType = TypesUtils.substituteMethodReturnType(method, callReceiverType, env);
+      if (isErasedSubtype(returnType, result, types)
+          && !isErasedSubtype(result, returnType, types)) {
+        result = returnType;
+      }
+    }
+    return result;
   }
 
   /**
@@ -1965,8 +2031,49 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   private static ExecutableElement dispatchRepresentative(
       ExecutableElement method, TypeElement receiverClass, AnnotatedTypeFactory atypeFactory) {
+    List<ExecutableElement> candidates = dispatchCandidates(method, receiverClass, atypeFactory);
+    if (candidates.size() == 1) {
+      return candidates.get(0);
+    }
+    ExecutableElement result = method;
+    String resultClassName = null;
+    for (ExecutableElement m : candidates) {
+      if (!m.getModifiers().contains(Modifier.ABSTRACT)) {
+        // Several implementations, none of which overrides the others.  The call might run
+        // either one.
+        return method;
+      }
+      TypeElement mClass = ElementUtils.enclosingTypeElement(m);
+      if (mClass == null) {
+        return method;
+      }
+      String mClassName = ElementUtils.getBinaryName(mClass);
+      if (resultClassName == null || mClassName.compareTo(resultClassName) < 0) {
+        result = m;
+        resultClassName = mClassName;
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns the methods that {@code receiverClass} declares or inherits, that have the same
+   * signature as {@code method}, and that no other such method overrides in {@code receiverClass}.
+   * A call of {@code method} on an instance of {@code receiverClass} runs one of them or an
+   * override of it.
+   *
+   * @param method a method that a call invokes
+   * @param receiverClass the class of the call's receiver, which might be one that javac
+   *     synthesizes for an intersection type; see {@link #classForDispatch}
+   * @param atypeFactory the type factory
+   * @return the methods that a call of {@code method} on an instance of {@code receiverClass} might
+   *     invoke; empty if {@code method} is static or private, or if {@code receiverClass} is not a
+   *     subtype of the class that declares {@code method}
+   */
+  private static List<ExecutableElement> dispatchCandidates(
+      ExecutableElement method, TypeElement receiverClass, AnnotatedTypeFactory atypeFactory) {
     if (ElementUtils.isStatic(method) || method.getModifiers().contains(Modifier.PRIVATE)) {
-      return method;
+      return Collections.emptyList();
     }
     TypeElement declaringClass = ElementUtils.enclosingTypeElement(method);
     ProcessingEnvironment env = atypeFactory.getProcessingEnv();
@@ -1975,7 +2082,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     DeclaredType receiverClassType = (DeclaredType) receiverClass.asType();
     if (declaringClass == null
         || !isErasedSubtype(receiverClassType, declaringClass.asType(), types)) {
-      return method;
+      return Collections.emptyList();
     }
     ExecutableType methodType = (ExecutableType) types.asMemberOf(receiverClassType, method);
 
@@ -2016,29 +2123,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         notOverridden.add(m);
       }
     }
-
-    if (notOverridden.size() == 1) {
-      return notOverridden.get(0);
-    }
-    ExecutableElement result = method;
-    String resultClassName = null;
-    for (ExecutableElement m : notOverridden) {
-      if (!m.getModifiers().contains(Modifier.ABSTRACT)) {
-        // Several implementations, none of which overrides the others.  The call might run
-        // either one.
-        return method;
-      }
-      TypeElement mClass = ElementUtils.enclosingTypeElement(m);
-      if (mClass == null) {
-        return method;
-      }
-      String mClassName = ElementUtils.getBinaryName(mClass);
-      if (resultClassName == null || mClassName.compareTo(resultClassName) < 0) {
-        result = m;
-        resultClassName = mClassName;
-      }
-    }
-    return result;
+    return notOverridden;
   }
 
   /**
