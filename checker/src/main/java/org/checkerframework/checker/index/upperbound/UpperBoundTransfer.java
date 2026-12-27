@@ -63,6 +63,7 @@ import org.checkerframework.dataflow.cfg.node.TernaryExpressionNode;
 import org.checkerframework.dataflow.cfg.node.ThisNode;
 import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.cfg.node.UnaryOperationNode;
+import org.checkerframework.dataflow.cfg.node.ValueLiteralNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
@@ -1404,13 +1405,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * as {@code @LTEqLengthOf("#1")}. Viewpoint adaptation replaces {@code #1} by the argument
    * expression, such as {@code a}, but a later argument might reassign {@code a}, as in {@code
    * len(a, (a = new int[0]).length)}, so the adapted qualifier might not hold for the value of
-   * {@code a} when the call completes. The exception is a call with no arguments whose receiver is
-   * a local variable, a formal parameter, {@code this}, {@code super}, or a class name, as in
-   * {@code other.size()} where {@code size()} returns {@code @LTEqLengthOf("this.values")}. Nothing
-   * is evaluated between the receiver and the call, and the call cannot change what the receiver
-   * denotes, so the adapted qualifier holds when the call completes, even if the call reassigns
-   * {@code other.values}. The declared qualifier of any other method's return type also holds when
-   * the call completes.
+   * {@code a} when the call completes. Likewise, the call itself might reassign a field that is an
+   * argument, as in {@code len(this.arr)}. The exception is a call whose receiver and arguments are
+   * all local variables, formal parameters, {@code this}, {@code super}, class names, or literals
+   * (see {@link #isUnchangedByCall}), as in {@code other.resize(n)} where {@code resize} returns
+   * {@code @LTEqLengthOf("this.values")}. Evaluating them writes nothing, and the call cannot change
+   * what they denote, so the adapted qualifier holds when the call completes, even if the call
+   * reassigns {@code other.values}. The declared qualifier of any other method's return type also
+   * holds when the call completes.
    *
    * <p>Also looks through a boxing or unboxing conversion, whose value and qualifier are those of
    * the converted value.
@@ -1428,12 +1430,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       } else if (node instanceof MethodInvocationNode invocation
           && returnQualifierMightDependOnOperands(invocation)) {
         Node receiver = invocation.getTarget().getReceiver();
-        if ((receiver instanceof LocalVariableNode
-                || receiver instanceof ThisNode
-                || receiver instanceof SuperNode
-                || receiver instanceof ClassNameNode)
-            && invocation.getArguments().isEmpty()
-            && !hasPolymorphicReturnQualifier(invocation)) {
+        if (!hasPolymorphicReturnQualifier(invocation)
+            && isUnchangedByCall(receiver)
+            && invocation.getArguments().stream().allMatch(UpperBoundTransfer::isUnchangedByCall)) {
           return node;
         } else if (sourcePath(receiver) != null) {
           node = receiver;
@@ -1468,6 +1467,25 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         return node;
       }
     }
+  }
+
+  /**
+   * Returns true if evaluating {@code operand}, the receiver or an argument of a call, writes
+   * nothing, and the call cannot change what {@code operand} denotes: that is, if it is a local
+   * variable, a formal parameter, {@code this}, {@code super}, a class name, or a literal. Returns
+   * false for the temporary variable that the control flow graph uses for the value of a postfix
+   * increment or decrement such as {@code i++}, whose evaluation writes {@code i}.
+   *
+   * @param operand the receiver or an argument of a call
+   * @return true if neither evaluating {@code operand} nor the call can change what {@code operand}
+   *     denotes
+   */
+  private static boolean isUnchangedByCall(Node operand) {
+    return (operand instanceof LocalVariableNode && operand.getInSource())
+        || operand instanceof ThisNode
+        || operand instanceof SuperNode
+        || operand instanceof ClassNameNode
+        || operand instanceof ValueLiteralNode;
   }
 
   /**
