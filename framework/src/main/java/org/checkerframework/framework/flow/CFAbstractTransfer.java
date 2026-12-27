@@ -3259,11 +3259,12 @@ public abstract class CFAbstractTransfer<
    * method call, not only of the whole selector expression. For example, for {@code switch
    * (holder().shape)}, it clears the values of both {@code holder().shape} and {@code holder()}.
    *
+   * <p>If {@code clearModifiable} is true, this method also clears the value of each binding
+   * variable of a type pattern that is a label of {@code n}, if code with side effects might change
+   * it, because the binding variable is an alias of the value that the switch tests.
+   *
    * @param store a store; not modified
    * @param n a case node
-   *     <p>If {@code clearModifiable} is true, this method also clears the value of each binding
-   *     variable of a type pattern that is a label of {@code n}, if code with side effects might
-   *     change it, because the binding variable is an alias of the value that the switch tests.
    * @param clearModifiable if true, also clear the value of each part that code with side effects
    *     might change, not only of each part that contains a method call
    * @param storeAppliesSideEffects true if {@link CFAbstractStore#updateForUnknownSideEffect}
