@@ -1075,6 +1075,12 @@ public final class ElementUtils {
    * Every method that the call dispatches to at run time overrides each of them, so it obeys the
    * specification of each of them. Otherwise, the result has one element.
    *
+   * <p>That a method obeys the specification of each method that it overrides is an assumption, as
+   * it is for an explicit call. It can be violated if a class inherits an implementation from a
+   * superclass that does not implement an interface that the class implements: the implementation
+   * overrides the interface's method only in the class, where no declaration is checked against the
+   * interface's specification.
+   *
    * <p>As {@link #resolveNoArgumentCall} explains, the first element might be a different
    * declaration from the one that javac chooses, even when both have the same signature and return
    * type as members of {@code receiverType}. A caller that reads declaration annotations must not
