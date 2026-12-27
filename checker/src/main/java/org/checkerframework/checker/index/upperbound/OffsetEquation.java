@@ -402,8 +402,8 @@ public class OffsetEquation {
    *
    * <p>A + or - that is within parentheses, brackets, braces, or a literal is part of a term. For
    * example, the terms of {@code "s.length() - (b + 1)"} are {@code "s.length()"} and {@code "(b +
-   * 1)"}. Likewise, a unary + or - is part of a term, as in {@code "x * -y"}. However, a sign at the
-   * start of a term is combined with the operator before the term: the equation for {@code "x +
+   * 1)"}. Likewise, a unary + or - is part of a term, as in {@code "x * -y"}. However, a sign at
+   * the start of a term is combined with the operator before the term: the equation for {@code "x +
    * -y"} is that for {@code "x - y"}.
    *
    * @param expressionEquation a Java expression made up of sums and differences
