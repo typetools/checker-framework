@@ -10,15 +10,16 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.VariableElement;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
-import org.checkerframework.dataflow.cfg.node.ObjectCreationNode;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizer;
 import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.framework.flow.CFAbstractAnalysis;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAbstractValue;
+import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -106,7 +107,11 @@ public class InitializationStore<V extends CFAbstractValue<V>, S extends Initial
    */
   @Override
   public void updateForMethodCall(MethodInvocationNode n, @Nullable V val) {
-    removeInvariantFields();
+    // Remove invariant annotated fields to avoid performance issue reported in #1438.
+    for (FieldAccess invariantField : invariantFields.keySet()) {
+      fieldValues.remove(invariantField);
+    }
+
     super.updateForMethodCall(n, val);
 
     // Add invariant annotation again.
@@ -116,25 +121,31 @@ public class InitializationStore<V extends CFAbstractValue<V>, S extends Initial
   /**
    * {@inheritDoc}
    *
-   * <p>Additionally, the {@link InitializationStore} keeps all field values for fields that have
-   * the 'invariant' annotation.
+   * <p>If the side effect might change a field that has the 'invariant' annotation, then the
+   * field's new value is the invariant.
    */
   @Override
-  public void updateForObjectCreation(ObjectCreationNode n) {
-    removeInvariantFields();
-    super.updateForObjectCreation(n);
-    // Add invariant annotation again.
-    fieldValues.putAll(invariantFields);
+  protected V newFieldValueAfterMethodCall(
+      FieldAccess fieldAccess, GenericAnnotatedTypeFactory<V, S, ?, ?> atypeFactory, V value) {
+    V invariantValue = invariantFields.get(fieldAccess);
+    if (invariantValue != null && fieldAccess.isAssignableByOtherCode()) {
+      // Not calling `super` avoids the performance issue reported in #1438.
+      return invariantValue;
+    }
+    return super.newFieldValueAfterMethodCall(fieldAccess, atypeFactory, value);
   }
 
   /**
-   * Removes the invariant fields from {@link #fieldValues}. Doing so before processing a side
-   * effect avoids the performance issue reported in #1438. The caller must add the fields again.
+   * {@inheritDoc}
+   *
+   * <p>Additionally, this forgets the invariant of each field access that contains {@code var},
+   * because the field access now denotes a field of a different object, which might not be
+   * initialized.
    */
-  private void removeInvariantFields() {
-    for (FieldAccess invariantField : invariantFields.keySet()) {
-      fieldValues.remove(invariantField);
-    }
+  @Override
+  protected void removeConflicting(LocalVariable var) {
+    super.removeConflicting(var);
+    invariantFields.keySet().removeIf(fa -> fa.containsSyntacticEqualJavaExpression(var));
   }
 
   /**
