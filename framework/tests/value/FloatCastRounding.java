@@ -57,6 +57,47 @@ public class FloatCastRounding {
     @IntRange(from = 9007199254740993L, to = 9007199254741100L) double d2 = (double) d;
   }
 
+  // TODO: Each annotation.intrange.on.noninteger error in this file is a false positive.
+
+  // These casts unbox a Float or a Double, so they change no value.
+  <F extends Float, D extends Double> void exactTypeVariableCasts(
+      // :: error: (annotation.intrange.on.noninteger)
+      @IntRange(from = 16777217, to = 16777300) F f,
+      // :: error: (annotation.intrange.on.noninteger)
+      @IntRange(from = 9007199254740993L, to = 9007199254741100L) D d) {
+    // :: error: (annotation.intrange.on.noninteger)
+    @IntRange(from = 16777217, to = 16777300) float f1 = (float) f;
+    // :: error: (annotation.intrange.on.noninteger)
+    @IntRange(from = 16777217, to = 16777300) double d1 = (double) f;
+    // :: error: (annotation.intrange.on.noninteger)
+    @IntRange(from = 9007199254740993L, to = 9007199254741100L) double d2 = (double) d;
+  }
+
+  // Each of these casts succeeds only if its operand is a Float or a Double, respectively, so it
+  // changes no value.
+  void exactReferenceCasts(
+      @IntRange(from = 16777217, to = 16777300) Object o,
+      @IntRange(from = 9007199254740993L, to = 9007199254741100L) Number n) {
+    @IntRange(from = 16777217, to = 16777300) float f = (float) o;
+    @IntRange(from = 9007199254740993L, to = 9007199254741100L) double d = (double) n;
+  }
+
+  // These casts unbox to an integral type and then round.
+  <I extends Integer, L extends Long> void integralTypeVariableCasts(
+      // :: error: (annotation.intrange.on.noninteger)
+      @IntRange(from = 16777217, to = 16777300) I i,
+      // :: error: (annotation.intrange.on.noninteger)
+      @IntRange(from = 9007199254740993L, to = 9007199254741100L) L l) {
+    // :: error: (annotation.intrange.on.noninteger) :: error: (assignment)
+    @IntRange(from = 16777217, to = 16777300) float f1 = (float) i;
+    // :: error: (annotation.intrange.on.noninteger)
+    @IntRange(from = 16777216, to = 16777300) float f2 = (float) i;
+    // :: error: (annotation.intrange.on.noninteger) :: error: (assignment)
+    @IntRange(from = 9007199254740993L, to = 9007199254741100L) double d1 = (double) l;
+    // :: error: (annotation.intrange.on.noninteger)
+    @IntRange(from = 9007199254740992L, to = 9007199254741100L) double d2 = (double) l;
+  }
+
   // The remaining methods contain no cast, so no range is rounded.
 
   void copy(@IntRange(from = 0) double d) {

@@ -971,16 +971,24 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * {@code int} to {@code float} produces [16777216, 16777300], but a cast from {@code float} to
    * {@code float} or {@code double} produces {@code range}, because that cast changes no value.
    *
+   * <p>If {@code exprType} is a boxed primitive or a type variable whose bound is a boxed
+   * primitive, then the cast unboxes the value and converts the result. If {@code exprType} is any
+   * other reference type, such as {@code Object}, then a cast to {@code float} succeeds only if the
+   * value is a {@code Float}, so the cast changes no value; likewise for {@code double}.
+   *
    * @param range the range of a value that a cast converts
    * @param exprType the type of the value that the cast converts
    * @param castType the numeric type that the cast converts the value to
    * @return the range of the values that casting each value in {@code range} from {@code exprType}
    *     to {@code castType} produces
    */
-  private static Range convertRange(Range range, TypeMirror exprType, TypeMirror castType) {
-    TypeKind exprKind = TypeKindUtils.primitiveOrBoxedToTypeKind(exprType);
+  private Range convertRange(Range range, TypeMirror exprType, TypeMirror castType) {
+    TypeKind exprKind = TypesUtils.unboxedTypeOrSelf(exprType, types).getKind();
     TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
-    if (castKind == TypeKind.FLOAT && exprKind != TypeKind.FLOAT) {
+    if (!exprKind.isPrimitive()) {
+      // The cast is a checked cast followed by unboxing, neither of which changes a value.
+      return NumberUtils.castRange(castType, range);
+    } else if (castKind == TypeKind.FLOAT && exprKind != TypeKind.FLOAT) {
       return range.floatRange();
     } else if (castKind == TypeKind.DOUBLE
         && exprKind != TypeKind.FLOAT
