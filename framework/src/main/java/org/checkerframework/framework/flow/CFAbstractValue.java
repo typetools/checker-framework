@@ -8,11 +8,14 @@ import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.WildcardType;
+import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -432,8 +435,8 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
   /**
    * Returns the more specific of the underlying types of {@code this} and {@code other}. If neither
    * is more specific than the other, or if each is, then returns the one whose string
-   * representation is lexicographically smaller, or, for distinct type variables with the same
-   * name, the one whose declaration's string representation is smaller (see {@link
+   * representation is lexicographically smaller, or, for distinct type variables or classes with
+   * the same name, the one whose declaration's string representation is smaller (see {@link
    * #declarationString}). The result does not depend on the order of the two values, which makes
    * {@link #greatestLowerBound} commutative.
    *
@@ -469,12 +472,22 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
    * Returns a string that distinguishes {@code type} from other types with the same string
    * representation. For a type variable, the string includes the elements that enclose the type
    * variable's declaration, such as its declaring class or method and the enclosing classes and
-   * package. For any other type, it is the string representation of {@code type}.
+   * package. For a class or interface type, it includes the binary name of the class. For any other
+   * type, it is the string representation of {@code type}.
+   *
+   * <p>A class is represented by its binary name, such as {@code C$1L}, because two local classes
+   * in the same method can have the same simple name.
    *
    * @param type a type
    * @return a string that distinguishes the declaration of {@code type}, if it is a type variable
+   *     or a class or interface type
    */
-  private static String declarationString(TypeMirror type) {
+  private String declarationString(TypeMirror type) {
+    Elements elements = analysis.getEnv().getElementUtils();
+    if (type instanceof DeclaredType declaredType
+        && declaredType.asElement() instanceof TypeElement typeElement) {
+      return type + " " + elements.getBinaryName(typeElement);
+    }
     if (type.getKind() != TypeKind.TYPEVAR) {
       return type.toString();
     }
@@ -482,7 +495,12 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
     for (Element enclosing = ((TypeVariable) type).asElement().getEnclosingElement();
         enclosing != null;
         enclosing = enclosing.getEnclosingElement()) {
-      result.append(" in ").append(enclosing);
+      result.append(" in ");
+      if (enclosing instanceof TypeElement typeElement) {
+        result.append(elements.getBinaryName(typeElement));
+      } else {
+        result.append(enclosing);
+      }
       if (enclosing.getKind() == ElementKind.PACKAGE || enclosing.getKind() == ElementKind.MODULE) {
         break;
       }
