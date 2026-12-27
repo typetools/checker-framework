@@ -192,6 +192,10 @@ public class WildcardBoundOfIgnoredPosition {
 
   static <U extends @Nullable Object> void covariantArgumentsInWildcardBound(
       Box<@Nullable U> nullableU, @NonNull U nn, @Nullable U nble) {
+    // TODO: This is a false positive.  Inference requires A to equal both type arguments of
+    // CovariantPair, although they are covariant.  See
+    // https://github.com/typetools/checker-framework/issues/7708 .
+    // :: error: (argument)
     List<? extends CovariantPair<@NonNull U, @Nullable U>> r1 = id(mkRepeat(nullableU, nn));
     List<? extends CovariantPair<@NonNull U, @Nullable U>> r2 =
         // :: error: (type.arguments.not.inferred)
