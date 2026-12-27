@@ -1071,8 +1071,8 @@ public class QualifierDefaults {
    *
    * <p>This method removes nothing if the type system's canonicalization depends on the type being
    * annotated, because then which hierarchy a {@link Default} lands in is not known here. An
-   * applier that overrides {@link DefaultApplierElement#addAnnotation} does not use this method's
-   * result; see {@link #applyDefaultsElement}.
+   * applier for which {@link #applierIsCustomized} returns true does not use this method's result;
+   * see {@link #applyDefaultsElement}.
    *
    * @param defaults a precedence list
    * @return the precedence list, without the redundant entries
@@ -1106,17 +1106,22 @@ public class QualifierDefaults {
 
   /**
    * For each class of applier that has been used, whether it overrides {@link
-   * DefaultApplierElement#applyDefault} or {@link DefaultApplierElement#addAnnotation}.
+   * DefaultApplierElement#applyDefault}, {@link DefaultApplierElement#addAnnotation}, or {@link
+   * DefaultApplierElement#shouldBeAnnotated}.
    */
   private static final Map<Class<?>, Boolean> applierIsCustomizedCache = new ConcurrentHashMap<>();
 
   /**
-   * Returns true if the given class overrides {@link DefaultApplierElement#applyDefault} or {@link
-   * DefaultApplierElement#addAnnotation}, either of which might apply a default other than in the
-   * way that {@link #minimizeDefaults} assumes. Such an applier is given every default.
+   * Returns true if the given class overrides {@link DefaultApplierElement#applyDefault}, {@link
+   * DefaultApplierElement#addAnnotation}, or {@link DefaultApplierElement#shouldBeAnnotated}, any
+   * of which may apply a default other than in the way that {@link #minimizeDefaults} assumes. For
+   * example, an override of {@code shouldBeAnnotated} may reject a type until some other default
+   * has annotated it, so a default may apply even though an earlier one for the same location and
+   * hierarchy did not. Such an applier is given every default.
    *
    * @param applierClass {@link DefaultApplierElement} or a subclass of it
-   * @return true if {@code applierClass} overrides {@code applyDefault} or {@code addAnnotation}
+   * @return true if {@code applierClass} overrides {@code applyDefault}, {@code addAnnotation}, or
+   *     {@code shouldBeAnnotated}
    */
   private static boolean applierIsCustomized(Class<?> applierClass) {
     return applierIsCustomizedCache.computeIfAbsent(
@@ -1128,7 +1133,13 @@ public class QualifierDefaults {
                     DefaultApplierElement.class,
                     "addAnnotation",
                     AnnotatedTypeMirror.class,
-                    AnnotationMirror.class));
+                    AnnotationMirror.class)
+                || isOverridden(
+                    c,
+                    DefaultApplierElement.class,
+                    "shouldBeAnnotated",
+                    AnnotatedTypeMirror.class,
+                    boolean.class));
   }
 
   /**
