@@ -263,8 +263,8 @@ public class InvocationTypeInference {
    * href="https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html#jls-18.5.2">JLS
    * 18.5.2</a>.
    *
-   * <p>This method does not record the types of lambda parameters on the type factory. A caller that
-   * uses the result should then call {@link #recordLambdaParameterTypes}.
+   * <p>This method does not record the types of lambda parameters on the type factory. A caller
+   * that uses the result should then call {@link #recordLambdaParameterTypes}.
    *
    * @param invocation invocation which needs inference
    * @param executableType type of the method invocation

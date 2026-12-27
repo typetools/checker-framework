@@ -15,6 +15,7 @@ import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.SwitchExpressionTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TypeCastTree;
+import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreeScanner;
 import com.sun.tools.javac.code.Symbol;
@@ -303,10 +304,10 @@ public class InferenceFactory {
   }
 
   /**
-   * Returns true if the expression for which type arguments are being inferred is the initializer of
-   * a local variable whose type is a type variable, and the local-variable default changes the type
-   * of the local variable. For example, for {@code U local = m();} in the Nullness Checker, the
-   * type of {@code local} is {@code @Nullable U} with the default and {@code U} without it.
+   * Returns true if the expression for which type arguments are being inferred is the initializer
+   * of a local variable whose type is a type variable, and the local-variable default changes the
+   * type of the local variable. For example, for {@code U local = m();} in the Nullness Checker,
+   * the type of {@code local} is {@code @Nullable U} with the default and {@code U} without it.
    *
    * <p>{@link #getTargetType} does not apply the default, for the reason given at {@link
    * #assignedToVariable}. But {@code local} can hold any value of the type with the default, so if
@@ -321,7 +322,7 @@ public class InferenceFactory {
       return false;
     }
     Tree contextTree = TreePathUtil.getContextForPolyExpression(context.getPathToExpression());
-    if (contextTree == null || contextTree.getKind() != Tree.Kind.VARIABLE) {
+    if (!(contextTree instanceof VariableTree)) {
       return false;
     }
     AnnotatedTypeMirror withoutDefault = assignedToVariable(factory, contextTree);
