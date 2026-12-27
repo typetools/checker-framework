@@ -6997,13 +6997,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * lower bound, such as {@code Map<? extends @Nullable String, ? extends String>} for the lower
    * bound {@code Map<@Nullable String, String>}. Otherwise, the result is the supertype of the
    * lower bound whose class is that of javac's type argument, which keeps the nested qualifiers of
-   * the lower bound, such as {@code @Nullable} in {@code Consumer<? super
-   * ArrayList<@Nullable String>>} when javac's type argument is {@code List<String>}. The type
-   * arguments of that supertype come from the lower bound, so its Java type can differ from javac's
-   * type argument: for example, it can be {@code List<String>} where javac's type argument is
-   * {@code List<? extends String>}. In that case, neither type of javac's shape is suitable. By
-   * contrast, a supertype of the lower bound describes every value that the target permits, so the
-   * check of the lambda's parameter is sound.
+   * the lower bound, such as {@code @Nullable} in {@code Consumer<? super ArrayList<@Nullable
+   * String>>} when javac's type argument is {@code List<String>}. The type arguments of that
+   * supertype come from the lower bound, so its Java type can differ from javac's type argument:
+   * for example, it can be {@code List<String>} where javac's type argument is {@code List<?
+   * extends String>}. In that case, neither type of javac's shape is suitable. By contrast, a
+   * supertype of the lower bound describes every value that the target permits, so the check of the
+   * lambda's parameter is sound.
    *
    * @param index the index of the type argument
    * @param functionalType the functional interface type, whose type argument at {@code index} is a
