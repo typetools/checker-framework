@@ -1204,18 +1204,39 @@ public final class ElementUtils {
     // Java requires an overriding method to throw only the checked exceptions that the overridden
     // method permits, but it imposes no such rule on unchecked exceptions.  So, unlike javac,
     // retain every unchecked exception type that some merged method declares, even if a type in
-    // the result is a supertype of it.
-    List<Type> result = new ArrayList<>(thrownTypes);
+    // the result is a supertype of it.  Take the unchecked types only from `allThrownTypes`, not
+    // from the intersection, which might contain the erasure of a type variable of the receiver's
+    // class, such as `RuntimeException` for `F extends RuntimeException`.
     Symtab symtab = Symtab.instance(ctx);
+    List<Type> result = new ArrayList<>();
+    for (Type t : thrownTypes) {
+      if (!isUncheckedException(t, symtab, javacTypes)) {
+        result.add(t);
+      }
+    }
     for (com.sun.tools.javac.util.List<Type> clause : allThrownTypes) {
       for (Type t : clause) {
-        if (javacTypes.isSubtype(t, symtab.runtimeExceptionType)
-            || javacTypes.isSubtype(t, symtab.errorType)) {
+        if (isUncheckedException(t, symtab, javacTypes)) {
           addIfAbsent(t, result, javacTypes);
         }
       }
     }
     return new ArrayList<>(result);
+  }
+
+  /**
+   * Returns true if {@code t} is an unchecked exception type: a subtype of {@code RuntimeException}
+   * or {@code Error}.
+   *
+   * @param t an exception type
+   * @param symtab the javac symbol table
+   * @param javacTypes the javac type utilities
+   * @return true if {@code t} is an unchecked exception type
+   */
+  private static boolean isUncheckedException(
+      Type t, Symtab symtab, com.sun.tools.javac.code.Types javacTypes) {
+    return javacTypes.isSubtype(t, symtab.runtimeExceptionType)
+        || javacTypes.isSubtype(t, symtab.errorType);
   }
 
   /**

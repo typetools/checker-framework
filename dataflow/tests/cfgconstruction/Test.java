@@ -509,6 +509,28 @@ public class Test {
     }
   }
 
+  public <E extends IOException & Tag<? extends Number>> void throwNumberTagged() throws E {}
+
+  // Like selfSuppressionParameterizedPrimary, but the type argument in the bound is a wildcard.  A
+  // StringTaggedException is not a Tag<? extends Number>.  So the addSuppressed() call for that
+  // primary exception cannot throw IllegalArgumentException.
+  public <E extends IOException & Tag<? extends Number>> void selfSuppressionWildcardPrimary(
+      CloseThrowsStringTagged resource) throws IOException {
+    try (CloseThrowsStringTagged r = resource) {
+      this.<E>throwNumberTagged();
+    }
+  }
+
+  // An IntegerTaggedException is a Tag<? extends Number>.  So the addSuppressed() call for that
+  // primary exception might throw IllegalArgumentException.
+  public <E extends IOException & Tag<? extends Number>>
+      void selfSuppressionWildcardPrimaryMatching(CloseThrowsIntegerTagged resource)
+          throws IOException {
+    try (CloseThrowsIntegerTagged r = resource) {
+      this.<E>throwNumberTagged();
+    }
+  }
+
   // A final class that implements the raw type Tag.  javac accepts an instance of it as an argument
   // of type `E extends IOException & Tag<String>`, with an unchecked warning.
   @SuppressWarnings("rawtypes")
@@ -526,6 +548,15 @@ public class Test {
       CloseThrowsRawTagged resource) throws IOException {
     try (CloseThrowsRawTagged r = resource) {
       this.<E>throwStringTagged();
+    }
+  }
+
+  // A RawTaggedException is also assignable to Tag<? extends Number> by an unchecked conversion.
+  // So the addSuppressed() call for that primary exception might throw IllegalArgumentException.
+  public <E extends IOException & Tag<? extends Number>> void selfSuppressionRawWildcardPrimary(
+      CloseThrowsRawTagged resource) throws IOException {
+    try (CloseThrowsRawTagged r = resource) {
+      this.<E>throwNumberTagged();
     }
   }
 
