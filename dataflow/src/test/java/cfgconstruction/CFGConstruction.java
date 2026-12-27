@@ -260,6 +260,30 @@ public class CFGConstruction {
       cfg.checkInvariants();
       checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwNumberTagged", "E", true);
     }
+    // Likewise if the exception that close() throws is not final:  no subclass of a class that
+    // implements Tag<String> is a Tag<? extends Number> or a Tag<? super Integer>.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionWildcardPrimaryNonFinal", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwNumberTagged", "E", false);
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, "throwNumberTagged", "java.lang.RuntimeException", true);
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionSuperWildcardPrimaryNonFinal", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwSuperIntegerTagged", "E", false);
+    for (String methodName :
+        List.of(
+            "selfSuppressionWildcardPrimaryNonFinalMatching",
+            "selfSuppressionRawWildcardPrimaryNonFinal")) {
+      cfg =
+          CFGVisualizeLauncher.generateMethodCFG(
+              inputFile, methodName, clazz, /* analysis= */ null);
+      cfg.checkInvariants();
+      checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwNumberTagged", "E", true);
+    }
     // close() can throw a SealedCloseException, which is not final, but whose only permitted
     // subclass is a final class that does not implement Tagged (in selfSuppressionSealedClose).  So
     // close() cannot throw the primary exception of type `E extends IOException & Tagged`.
@@ -284,6 +308,28 @@ public class CFGConstruction {
             inputFile, "selfSuppressionSealedDiamondMatching", clazz, /* analysis= */ null);
     cfg.checkInvariants();
     checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwSealedRoot", "E", true);
+    // close() cannot throw the primary exception if no single class satisfies all the bounds of E
+    // and is an exception that close() can throw, even if some permitted subclass of a sealed type
+    // satisfies each bound.  The sealed type is in the throws clause (in
+    // selfSuppressionSealedSplit) or is a bound of E (in selfSuppressionSealedSplitBound).
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionSealedSplit", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwLeftRight", "E", false);
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, "throwLeftRight", "java.lang.RuntimeException", true);
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionSealedSplitBound", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwSplitLeft", "E", false);
+    // It can if one permitted subclass satisfies all the bounds (in selfSuppressionSealedJoint).
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionSealedJoint", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwLeftRight", "E", true);
     // The throws clause of close() is `E extends IOException & Tagged` (in
     // selfSuppressionIntersectionBound), but an override that javac accepts with an unchecked
     // warning might throw any IOException, such as the UntaggedException that the try block throws.
@@ -923,12 +969,8 @@ public class CFGConstruction {
         addSuppressedBlocks.add(exceptionBlock);
         continue;
       }
+      // For an ExceptionBlock, this includes the exceptional successors.
       worklist.addAll(block.getSuccessors());
-      if (block instanceof ExceptionBlock exceptionBlock) {
-        for (Set<Block> successors : exceptionBlock.getExceptionalSuccessors().values()) {
-          worklist.addAll(successors);
-        }
-      }
     }
     if (addSuppressedBlocks.isEmpty()) {
       throw new Error("Expected " + primaryLabel + " to reach an addSuppressed() call");
