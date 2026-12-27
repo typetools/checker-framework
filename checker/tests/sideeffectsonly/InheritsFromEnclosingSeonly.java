@@ -168,6 +168,22 @@ public class InheritsFromEnclosingSeonly {
       a.val++;
     }
 
+    // A copy of an alias is an alias too.
+    @SideEffectsOnly("this.pick(InheritsFromEnclosingSeonly.this)")
+    void copyOfAliasOfPickEnclosingInstance() {
+      Cell a = this.pick(InheritsFromEnclosingSeonly.this);
+      Cell b = a;
+      b.val++;
+    }
+
+    @SideEffectsOnly("this.pick(InheritsFromEnclosingSeonly.this)")
+    void copyOfAliasOfPickThis() {
+      Cell a = this.pick(this);
+      Cell b = a;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      b.val++;
+    }
+
     @SideEffectsOnly("this.pick(InheritsFromEnclosingSeonly.this)")
     void aliasOfPickThis() {
       Cell a = this.pick(this);

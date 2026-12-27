@@ -471,6 +471,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     this.checker = checker;
     this.assumeSideEffectFree = assumeSideEffectFree;
     this.assumePureGetters = assumePureGetters;
+    // `localsWithNonFreshContents`, which is called below, depends on this field.
+    if (constructorBeingChecked != null
+        && checker.getTypeFactory().declarationFromElement(constructorBeingChecked)
+            instanceof MethodTree constructorTree) {
+      this.explicitConstructorCall = TreeUtils.getExplicitConstructorCall(constructorTree);
+    }
     LocalAssignmentScanner localAssignments =
         new LocalAssignmentScanner(thisType, checker.getProcessingEnvironment().getTypeUtils());
     for (Tree tree : checkedCode) {
@@ -3601,9 +3607,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // through `expr`.  If `expr` is reached from an alias, as `a.next` is after `Node a = p;`,
       // the side effect is permitted if it is permitted through each value of the alias.
       return permitsModifyingObject(canonicalExpr, false, null)
-          || permitsModifyingThroughRootAlias(canonicalExpr, false, null, new HashSet<>(1));
+          || permitsModifyingThroughRootAlias(
+              canonicalExpr, false, null, new HashSet<>(1), new HashSet<>(1));
     }
-    if (isPermittedListedTarget(canonicalExpr, singleExecutionSite, new HashSet<>(1))) {
+    if (isPermittedListedTarget(
+        canonicalExpr, singleExecutionSite, new HashSet<>(1), new HashSet<>(1))) {
       return true;
     }
     // The object whose state the side effect changes.  A static field is not part of any object,
@@ -3617,9 +3625,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return true;
     }
     if (modified instanceof LocalVariable local) {
-      return singleExecutionSite != null && isPermittedAliasAtSite(local, singleExecutionSite);
+      return singleExecutionSite != null
+          && isPermittedAliasAtSite(local, singleExecutionSite, new HashSet<>(1));
     }
-    return permitsModifyingThroughRootAlias(modified, true, singleExecutionSite, new HashSet<>(1));
+    return permitsModifyingThroughRootAlias(
+        modified, true, singleExecutionSite, new HashSet<>(1), new HashSet<>(1));
   }
 
   /**
@@ -3632,14 +3642,24 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * executes at most once, and it reads the local variable before it executes, so it cannot have
    * changed the object that the local variable holds. For example, under
    * {@code @SideEffectsOnly("this.pick(Outer.this)")}, the store {@code a.val++} is permitted after
-   * {@code Cell a = this.pick(Outer.this);}, as {@code this.pick(Outer.this).val++} is.
+   * {@code Cell a = this.pick(Outer.this);}, as {@code this.pick(Outer.this).val++} is. The same
+   * holds for {@code b.val++} after {@code Cell b = a;}, because a value that is a local variable
+   * is permitted if it satisfies this predicate.
    *
-   * @param local a local variable that is the receiver or array of an assignment target
+   * @param local a local variable that is the receiver or array of an assignment target, or whose
+   *     value is copied, directly or indirectly, to one that is
    * @param singleExecutionSite the store, which executes at most once per execution of the code
    *     being checked
+   * @param visited the local variables that this check has already examined; this method adds to it.
+   *     Every local variable must be permitted for the check to succeed, so examining one twice
+   *     would be redundant.
    * @return true if the {@link SideEffectsOnly} annotation permits the store
    */
-  private boolean isPermittedAliasAtSite(LocalVariable local, Tree singleExecutionSite) {
+  private boolean isPermittedAliasAtSite(
+      LocalVariable local, Tree singleExecutionSite, Set<LocalVariable> visited) {
+    if (!visited.add(local)) {
+      return true;
+    }
     List<JavaExpression> values = aliasValues.get(local);
     if (values == null) {
       return false;
@@ -3647,7 +3667,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     for (JavaExpression value : values) {
       if (!permitsModifyingObject(value, true, singleExecutionSite)
           && !permitsModifyingThroughRootAlias(
-              value, true, singleExecutionSite, new HashSet<>(1))) {
+              value, true, singleExecutionSite, new HashSet<>(1), new HashSet<>(1))
+          && !(value instanceof LocalVariable copied
+              && isPermittedAliasAtSite(copied, singleExecutionSite, visited))) {
         return false;
       }
     }
@@ -3675,7 +3697,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * that is checked. A different expression that starts from a local variable that is already being
    * substituted, such as {@code a.next.next} after {@code a = a.next;}, is rejected, because
    * substitution could make the expression grow without bound. An expression that a completed check
-   * of another alternative examined, as in {@code b = flag ? a : a}, is checked again.
+   * of another alternative examined, such as {@code p.next} after {@code a = p; b = p; c = flag ? a
+   * : b;}, is not checked again: a check that fails makes the whole check fail, so every completed
+   * check succeeded.
    *
    * @param objectExpr an expression for an object whose state a side effect changes, or through
    *     which the side effect reaches the object whose state it changes
@@ -3686,6 +3710,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     per execution of the code being checked; otherwise null. See {@link #isNotRedirected}.
    * @param active the expressions that enclosing calls of this method are checking; used to stop
    *     the recursion
+   * @param completed expressions that completed calls of this method, within the same outermost
+   *     call, found to be permitted; this method adds to it
    * @return true if the {@link SideEffectsOnly} annotation permits modifying the object that {@code
    *     objectExpr} denotes, because of the values of the local variable that it is reached from
    */
@@ -3693,7 +3719,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       JavaExpression objectExpr,
       boolean isModifiedObject,
       @Nullable Tree singleExecutionSite,
-      Set<JavaExpression> active) {
+      Set<JavaExpression> active,
+      Set<JavaExpression> completed) {
     if (!(objectExpr instanceof FieldAccess || objectExpr instanceof ArrayAccess)) {
       return false;
     }
@@ -3701,8 +3728,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (!(root instanceof LocalVariable local) || localsMightHoldNewObject.contains(local)) {
       return false;
     }
-    if (active.contains(objectExpr)) {
-      // This expression is being checked by an enclosing call.
+    if (active.contains(objectExpr) || completed.contains(objectExpr)) {
+      // This expression is being checked by an enclosing call, or was found to be permitted.
       return true;
     }
     for (JavaExpression activeExpr : active) {
@@ -3723,13 +3750,28 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                 withRoot(objectExpr, value), thisType, checker.getTypeFactory(), representatives);
         if (!permitsModifyingObject(substituted, isModifiedObject, singleExecutionSite)
             && !permitsModifyingThroughRootAlias(
-                substituted, isModifiedObject, singleExecutionSite, active)) {
+                substituted, isModifiedObject, singleExecutionSite, active, completed)) {
           return false;
         }
       }
+      addCompleted(objectExpr, completed);
       return true;
     } finally {
       active.remove(objectExpr);
+    }
+  }
+
+  /**
+   * Adds {@code expr} to {@code completed}, unless {@code expr} contains {@code this}. {@link
+   * JavaExpression#equals} does not distinguish {@code this} from an enclosing instance, so a later
+   * lookup of a different expression might find such an expression.
+   *
+   * @param expr an expression that was found to be permitted
+   * @param completed the set to add to
+   */
+  private static void addCompleted(JavaExpression expr, Set<JavaExpression> completed) {
+    if (thisReferences(expr).isEmpty()) {
+      completed.add(expr);
     }
   }
 
@@ -3868,11 +3910,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     of the code being checked; otherwise null. See {@link #isNotRedirected}.
    * @param active the targets that enclosing calls of this method are checking; used to stop the
    *     recursion
+   * @param completed targets that completed calls of this method, within the same outermost call,
+   *     found to be permitted; this method adds to it
    * @return true if the {@link SideEffectsOnly} annotation permits assigning to {@code target}
    *     because it lists {@code target}
    */
   private boolean isPermittedListedTarget(
-      JavaExpression target, @Nullable Tree singleExecutionSite, Set<JavaExpression> active) {
+      JavaExpression target,
+      @Nullable Tree singleExecutionSite,
+      Set<JavaExpression> active,
+      Set<JavaExpression> completed) {
     JavaExpression receiver = receiverOfTarget(target);
     for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
       // `syntacticEquals` does not distinguish `this` from an enclosing instance such as
@@ -3903,6 +3950,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // a value that is checked.
       return true;
     }
+    if (completed.contains(target)) {
+      // The check of another alternative found the target to be permitted.
+      return true;
+    }
     for (JavaExpression activeTarget : active) {
       if (chainRoot(activeTarget).equals(local)) {
         // The substitution grows the target, as for `a.next.f` after `a = a.next;`.
@@ -3920,10 +3971,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             canonicalize(
                 withRoot(target, value), thisType, checker.getTypeFactory(), representatives),
             singleExecutionSite,
-            active)) {
+            active,
+            completed)) {
           return false;
         }
       }
+      addCompleted(target, completed);
       return true;
     } finally {
       active.remove(target);
@@ -4221,19 +4274,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     JavaExpression resolvedExpr = withReturnedFieldsResolved(canonicalExpr);
     AnnotationProvider provider = checker.getTypeFactory();
     for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
-      if (canonicalExpr.containsAsReceiver(provider, seOnlyExpression)
+      // If a call in `canonicalExpr` was resolved, then compare the resolved expressions.  That
+      // permits `p.shared().value` if the annotation lists the static field that `shared()`
+      // returns, even though `p.shared()` does not mention that field.
+      JavaExpression permittedExpr =
+          resolvedExpr == canonicalExpr
+              ? seOnlyExpression
+              : withReturnedFieldsResolved(seOnlyExpression);
+      if (resolvedExpr.containsAsReceiver(provider, permittedExpr)
           && containsAsReceiverSameInstances(
-              canonicalExpr, seOnlyExpression, thisType, thisCoversEnclosingInstances)
+              resolvedExpr, permittedExpr, thisType, thisCoversEnclosingInstances)
           && !mightChangeIndexWithin(seOnlyExpression, singleExecutionSite)) {
-        if (resolvedExpr == canonicalExpr) {
-          return true;
-        }
-        JavaExpression resolvedSeOnly = withReturnedFieldsResolved(seOnlyExpression);
-        if (resolvedExpr.containsAsReceiver(provider, resolvedSeOnly)
-            && containsAsReceiverSameInstances(
-                resolvedExpr, resolvedSeOnly, thisType, thisCoversEnclosingInstances)) {
-          return true;
-        }
+        return true;
       }
     }
     for (LocalVariable local : sideEffectsOnlyReceiverLocals) {
@@ -4326,14 +4378,30 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         return false;
       }
     }
-    // The enclosing instance of a superclass part of the object must be known to be an enclosing
-    // instance of the object itself, each of which the loop above found to be permitted.
+    // If the enclosing instance of each superclass part of the object is known to be an enclosing
+    // instance of the object itself, then the loop above found it to be permitted.
+    boolean superclassPartsShareEnclosingInstances = true;
     for (TypeElement c = TypesUtils.getTypeElement(thisClass.getSuperclass());
         c != null;
         c = TypesUtils.getTypeElement(c.getSuperclass())) {
       if (LocalAssignmentScanner.immediatelyEnclosingInstanceClass(c) != null
           && !mostDerivedClassWithSameEnclosingInstances(c, thisClass, checker.getTypeFactory())
               .equals(thisClass)) {
+        superclassPartsShareEnclosingInstances = false;
+        break;
+      }
+    }
+    if (superclassPartsShareEnclosingInstances) {
+      return true;
+    }
+    // Otherwise, the enclosing instances of the superclass parts, such as `outer` after
+    // `outer.super();`, must be known and must be permitted too.
+    List<JavaExpression> superclassEnclosing = superclassPartEnclosingInstances();
+    if (superclassEnclosing == null) {
+      return false;
+    }
+    for (JavaExpression enclosing : superclassEnclosing) {
+      if (!sideEffectsOnlyPermitsModificationImpl(enclosing, false, null)) {
         return false;
       }
     }
@@ -5805,13 +5873,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // checked with each value of that alias in its place.
           if (sideEffectsOnlyReceiverLocals.contains(local)
               && !permitsModifyingObject(value, false, null)
-              && !permitsModifyingThroughRootAlias(value, false, null, new HashSet<>(1))) {
+              && !permitsModifyingThroughRootAlias(
+                  value, false, null, new HashSet<>(1), new HashSet<>(1))) {
             sideEffectsOnlyReceiverLocals.remove(local);
             changed = true;
           }
           if (sideEffectsOnlyLocals.contains(local)
               && !permitsModifyingObject(value, true, null)
-              && !permitsModifyingThroughRootAlias(value, true, null, new HashSet<>(1))) {
+              && !permitsModifyingThroughRootAlias(
+                  value, true, null, new HashSet<>(1), new HashSet<>(1))) {
             sideEffectsOnlyLocals.remove(local);
             changed = true;
           }
@@ -6909,7 +6979,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       } else if (!localAssignments.ownFieldStoreClasses.isEmpty()) {
         // A store into a field of an object of a nested class changes only such an object.
         for (VariableElement local : published) {
-          if (mightHoldObjectOf(local.asType(), localAssignments.ownFieldStoreClasses)) {
+          if (mightReachObjectOf(
+              local,
+              localAssignments.ownFieldStoreClasses,
+              identityPairs,
+              localAssignments.contentAliasPairs,
+              containmentPairs)) {
             changed |= sets.addDeepUnpermitted(local);
           }
         }
@@ -6983,6 +7058,74 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param value the stored value
    */
   private record UntrackedStore(@Nullable VariableElement container, ExpressionTree value) {}
+
+  /**
+   * Returns true if the object that the given local variable holds might be or reach an object of
+   * one of the given classes. That is so if the local variable's type permits it, in the sense of
+   * {@link #mightHoldObjectOf}, or if the object might contain, directly or indirectly, the object
+   * that another local variable holds and that might be of one of the classes. An example of the
+   * latter is {@code a} after {@code Wrapper[] a = {new Wrapper(l)};}, where {@code l} is of one of
+   * the classes: a {@code Wrapper} cannot be of that class, but it might hold {@code l}'s object.
+   *
+   * @param local a local variable
+   * @param classes classes declared within the code being checked
+   * @param identityPairs pairs of local variables that might hold the same object
+   * @param contentAliasPairs pairs of local variables such that the object that the first holds
+   *     might contain the object that the second holds
+   * @param containmentPairs more such pairs
+   * @return true if the object that {@code local} holds might be or reach an object of one of
+   *     {@code classes}
+   */
+  private boolean mightReachObjectOf(
+      VariableElement local,
+      Set<TypeElement> classes,
+      List<IPair<VariableElement, VariableElement>> identityPairs,
+      List<IPair<VariableElement, VariableElement>> contentAliasPairs,
+      Set<IPair<VariableElement, VariableElement>> containmentPairs) {
+    if (mightHoldObjectOf(local.asType(), classes)) {
+      return true;
+    }
+    // The local variables whose object might be, or might be reached from, `local`'s object.
+    Set<VariableElement> reached = new HashSet<>(2);
+    reached.add(local);
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (IPair<VariableElement, VariableElement> pair : identityPairs) {
+        if (reached.contains(pair.first)) {
+          changed |= reached.add(pair.second);
+        }
+        if (reached.contains(pair.second)) {
+          changed |= reached.add(pair.first);
+        }
+      }
+      for (IPair<VariableElement, VariableElement> pair : contentAliasPairs) {
+        if (reached.contains(pair.first)) {
+          changed |= reached.add(pair.second);
+        }
+      }
+      for (IPair<VariableElement, VariableElement> pair : containmentPairs) {
+        if (reached.contains(pair.first)) {
+          changed |= reached.add(pair.second);
+        }
+      }
+    }
+    for (VariableElement other : reached) {
+      TypeMirror type = other.asType();
+      if (type.getKind() == TypeKind.ARRAY) {
+        if (mightHoldObjectOf(type, classes)) {
+          return true;
+        }
+      } else if (!type.getKind().isPrimitive()) {
+        for (TypeElement c : classes) {
+          if (mightBeSameObject(c.asType(), type)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
 
   /**
    * Returns true if a value of the given type might be, or might be an array whose elements
@@ -7825,7 +7968,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * the given local variables. That is, the expression is a {@code new} expression for an array of
    * primitives, the {@code null} literal, or one of the given local variables, possibly within
    * parentheses and reference casts, or it is a conditional expression of reference type each of
-   * whose branches is such an expression.
+   * whose branches is such an expression, a {@code switch} expression of reference type each of
+   * whose {@linkplain #switchResults results} is, or an assignment expression of reference type
+   * whose right-hand side is such an expression.
    *
    * @param tree an expression tree
    * @param primitiveArrayLocals local variables that always hold {@code null} or an array of
@@ -7848,6 +7993,23 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         yield !TreeUtils.typeOf(conditional).getKind().isPrimitive()
             && isNewPrimitiveArrayOrNull(conditional.getTrueExpression(), primitiveArrayLocals)
             && isNewPrimitiveArrayOrNull(conditional.getFalseExpression(), primitiveArrayLocals);
+      }
+      case ASSIGNMENT -> {
+        AssignmentTree assignment = (AssignmentTree) t;
+        yield !TreeUtils.typeOf(assignment).getKind().isPrimitive()
+            && isNewPrimitiveArrayOrNull(assignment.getExpression(), primitiveArrayLocals);
+      }
+      case SWITCH_EXPRESSION -> {
+        SwitchExpressionTree switchExpression = (SwitchExpressionTree) t;
+        if (TreeUtils.typeOf(switchExpression).getKind().isPrimitive()) {
+          yield false;
+        }
+        for (ExpressionTree result : switchResults(switchExpression)) {
+          if (!isNewPrimitiveArrayOrNull(result, primitiveArrayLocals)) {
+            yield false;
+          }
+        }
+        yield true;
       }
       default -> false;
     };
@@ -8912,19 +9074,69 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // The constructor of a local or anonymous class runs here, not where the class is declared,
       // so a `catch` clause that encloses this expression might catch a value that it throws.  An
       // anonymous class body is scanned by `super.visitNewClass`, which records its values.
+      for (ThrownAlternative alternative : thrownByCreation(node)) {
+        linkThrownValue(alternative);
+      }
+      return null;
+    }
+
+    /**
+     * Returns the values that the given {@code new} expression might throw from the body of a local
+     * or anonymous class; see {@link #creationThrows(ClassTree, TypeElement)}. If a constructor
+     * throws one of its formal parameters, then the result also contains the corresponding argument
+     * of the {@code new} expression. If the constructor is not the one that the {@code new}
+     * expression invokes, but might be run by it through {@code this(...)} or {@code super(...)},
+     * then the result contains each argument whose type is compatible with the formal parameter's.
+     *
+     * @param node a {@code new} expression
+     * @return the values that {@code node} might throw from the body of a local or anonymous class
+     */
+    private List<ThrownAlternative> thrownByCreation(NewClassTree node) {
+      ClassTree body = node.getClassBody();
       TypeElement createdClass =
-          node.getClassBody() == null
-              ? classElt
-              : TreeUtils.elementFromDeclaration(node.getClassBody());
-      if (createdClass != null) {
-        List<ThrownAlternative> thrown = creationThrows.get(createdClass);
-        if (thrown != null) {
-          for (ThrownAlternative alternative : thrown) {
-            linkThrownValue(alternative);
+          body == null
+              ? TypesUtils.getTypeElement(TreeUtils.typeOf(node))
+              : TreeUtils.elementFromDeclaration(body);
+      if (createdClass == null) {
+        return Collections.emptyList();
+      }
+      List<ThrownAlternative> thrown = creationThrows.get(createdClass);
+      if (thrown == null) {
+        if (body == null) {
+          return Collections.emptyList();
+        }
+        // An anonymous class within a class body that this scanner has not yet visited.
+        thrown = creationThrows(body, createdClass);
+      }
+      ExecutableElement constructor = TreeUtils.elementFromUse(node);
+      List<? extends ExpressionTree> arguments = node.getArguments();
+      List<ThrownAlternative> result = new ArrayList<>(thrown);
+      for (ThrownAlternative alternative : thrown) {
+        if (!(alternative.value() instanceof IdentifierTree identifier)
+            || !(TreeUtils.elementFromUse(identifier) instanceof VariableElement parameter)
+            || parameter.getKind() != ElementKind.PARAMETER
+            || parameter.getEnclosingElement().getKind() != ElementKind.CONSTRUCTOR
+            || !(parameter.getEnclosingElement().getEnclosingElement()
+                instanceof TypeElement declaringClass)
+            || !creationThrows.containsKey(declaringClass)) {
+          continue;
+        }
+        int index = constructor.getParameters().indexOf(parameter);
+        for (int i = 0; i < arguments.size(); i++) {
+          if (index != -1 && index != i) {
+            continue;
+          }
+          for (ThrownAlternative argument : thrownAlternatives(arguments.get(i))) {
+            // The thrown value is of both types, so the more specific one is used.
+            if (types.isSubtype(argument.type(), alternative.type())) {
+              result.add(argument);
+            } else if (types.isSubtype(alternative.type(), argument.type())) {
+              result.add(new ThrownAlternative(argument.value(), alternative.type()));
+            }
           }
         }
       }
-      return null;
+      return result;
     }
 
     /**
@@ -8932,8 +9144,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * from code in the class's body: its constructors, instance initializers, and instance field
      * initializers, but not code within a lambda body or class body nested in them. Also includes
      * the values that the superclass's such code might throw, if the superclass is a local class
-     * that this scanner has already visited. Each conditional or {@code switch} expression is split
-     * into its {@linkplain #thrownAlternatives alternatives}.
+     * that this scanner has already visited, and the values that a {@code new} expression in the
+     * code might throw; see {@link #thrownByCreation}. Each conditional or {@code switch} expression
+     * is split into its {@linkplain #thrownAlternatives alternatives}.
      *
      * @param node the declaration of a local or anonymous class
      * @param classElt the element for {@code node}
@@ -8947,6 +9160,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             public Void visitThrow(ThrowTree t, Void p) {
               super.visitThrow(t, p);
               result.addAll(thrownAlternatives(t.getExpression()));
+              return null;
+            }
+
+            @Override
+            public Void visitNewClass(NewClassTree t, Void p) {
+              super.visitNewClass(t, p);
+              result.addAll(thrownByCreation(t));
               return null;
             }
 

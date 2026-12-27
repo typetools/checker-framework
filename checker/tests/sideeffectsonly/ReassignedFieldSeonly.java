@@ -1286,6 +1286,40 @@ public class ReassignedFieldSeonly {
     fillObject(p.data);
   }
 
+  // Each result of the `switch` expression is a new array of primitives.
+  @SideEffectsOnly("#1")
+  static void reassignPrimitiveArraySwitchToObjectFieldThenCall(ObjectHolder p, int tag) {
+    Object scratch =
+        switch (tag) {
+          case 0 -> new int[1];
+          default -> {
+            yield new long[2];
+          }
+        };
+    p.data = scratch;
+    fillObject(p.data);
+  }
+
+  @SideEffectsOnly("#1")
+  static void reassignMixedArraySwitchToObjectFieldThenCall(ObjectHolder p, int tag) {
+    Object scratch =
+        switch (tag) {
+          case 0 -> new int[1];
+          default -> new Node[] {SHARED};
+        };
+    p.data = scratch;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    fillObject(p.data);
+  }
+
+  // The value of an assignment expression is the assigned array.
+  @SideEffectsOnly("#1")
+  static void reassignPrimitiveArrayAssignmentToObjectFieldThenCall(ObjectHolder p) {
+    Object scratch;
+    p.data = (scratch = new int[1]);
+    fillObject(p.data);
+  }
+
   @SideEffectsOnly({"#1.next", "identity(#1.next)"})
   static void reassignThenWriteThroughIdentity(Node p) {
     p.next = SHARED;
@@ -1352,6 +1386,18 @@ public class ReassignedFieldSeonly {
   static void writeThroughAliasOfGlobalGetter(GlobalGetter p) {
     Node a = p.shared();
     // :: error: (purity.incorrect.sideeffectsonly)
+    a.value++;
+  }
+
+  // The annotation lists the static field that the getter returns.
+  @SideEffectsOnly("ReassignedFieldSeonly.SHARED")
+  static void writeThroughGlobalGetterPermittingGlobal(GlobalGetter p) {
+    p.shared().value++;
+  }
+
+  @SideEffectsOnly({"#1", "ReassignedFieldSeonly.SHARED"})
+  static void writeThroughAliasOfGlobalGetterPermittingGlobal(GlobalGetter p) {
+    Node a = p.shared();
     a.value++;
   }
 

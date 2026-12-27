@@ -185,6 +185,39 @@ public class LocalClassSeonly {
     clearFirst(a);
   }
 
+  static class Wrapper {
+    Object held;
+
+    @SideEffectsOnly("this")
+    Wrapper(Object held) {
+      this.held = held;
+    }
+  }
+
+  Wrapper[] savedWrappers;
+
+  // A published array might reach an object of the local class through a `Wrapper`, and other code
+  // might then store any object into that object.
+  @SideEffectsOnly("this.savedWrappers")
+  void ownFieldStoreInLocalClassWithPublishedWrapper() {
+    class Local {
+      Cell own;
+
+      @SideEffectFree
+      Local() {}
+
+      @SideEffectsOnly("this")
+      void set(Cell b) {
+        this.own = b;
+      }
+    }
+    Local l = new Local();
+    Wrapper[] a = {new Wrapper(l)};
+    this.savedWrappers = a;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modify(a);
+  }
+
   @SideEffectsOnly("#1")
   void capturesUnpermittedParameter(Cell permitted, Cell other) {
     class Local {
