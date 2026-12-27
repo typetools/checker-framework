@@ -19,12 +19,10 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Objects;
 import java.util.Set;
-import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.VariableElement;
 import org.checkerframework.checker.nullness.qual.Nullable;
-import org.checkerframework.dataflow.util.PurityChecker;
 import org.checkerframework.javacutil.SwitchExpressionScanner;
 import org.checkerframework.javacutil.SwitchExpressionScanner.FunctionalSwitchExpressionScanner;
 import org.checkerframework.javacutil.TreeUtils;
@@ -45,9 +43,6 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
 
   /** The functional method of the type of {@link #parameter}. */
   private final ExecutableElement parameterFunction;
-
-  /** The processing environment. */
-  private final ProcessingEnvironment env;
 
   /** True if a use that relies on the purity of the argument has been found. */
   boolean found = false;
@@ -70,13 +65,10 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
    *
    * @param parameter a functional-interface parameter
    * @param parameterFunction the functional method of {@code parameter}'s type
-   * @param env the processing environment
    */
-  FunctionalParameterUseScanner(
-      VariableElement parameter, ExecutableElement parameterFunction, ProcessingEnvironment env) {
+  FunctionalParameterUseScanner(VariableElement parameter, ExecutableElement parameterFunction) {
     this.parameter = parameter;
     this.parameterFunction = parameterFunction;
-    this.env = env;
   }
 
   @Override
@@ -297,12 +289,34 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
   }
 
   /**
+   * Returns true if a call of {@code invoked} on {@link #parameter} might run the argument's
+   * implementation of {@link #parameterFunction}.
+   *
+   * <p>That is so not only if {@code invoked} is {@link #parameterFunction} or overrides it. A cast
+   * of the parameter can select a method that {@link #parameterFunction} overrides, or a method of
+   * an unrelated interface that the argument implements with the same method. For example, if the
+   * type of {@code f} is a subinterface of {@code Function} that redeclares {@code apply}, then
+   * {@code ((Function<String, Integer>) f).apply("")} invokes {@code Function.apply}. A method can
+   * implement both methods only if they have the same name and number of parameters. This method
+   * conservatively returns true for every such method, even if it is an unrelated overload.
+   *
+   * @param invoked a method that is called on, or referenced through, {@link #parameter}
+   * @return true if a call of {@code invoked} might run the implementation of {@link
+   *     #parameterFunction}
+   */
+  private boolean mightRunParameterFunction(ExecutableElement invoked) {
+    return invoked.getSimpleName().contentEquals(parameterFunction.getSimpleName())
+        && invoked.getParameters().size() == parameterFunction.getParameters().size();
+  }
+
+  /**
    * {@inheritDoc}
    *
-   * <p>A call of a method other than {@link #parameterFunction} and its overrides, such as {@code
-   * f.hashCode()} or {@code (enabled ? f : null).hashCode()}, does not rely on the purity of the
-   * argument, so its receiver is scanned as {@link #scanUnlessParameter} does. Its arguments, and
-   * any other code in its receiver, are scanned as usual.
+   * <p>A call of a method that cannot run the argument's implementation of {@link
+   * #parameterFunction} (see {@link #mightRunParameterFunction}), such as {@code f.hashCode()} or
+   * {@code (enabled ? f : null).hashCode()}, does not rely on the purity of the argument, so its
+   * receiver is scanned as {@link #scanUnlessParameter} does. Its arguments, and any other code in
+   * its receiver, are scanned as usual.
    */
   @Override
   public Void visitMethodInvocation(MethodInvocationTree tree, Void p) {
@@ -310,8 +324,7 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
     // throw.
     if (tree.getMethodSelect() instanceof MemberSelectTree select
         && mightBeParameter(select.getExpression())
-        && !PurityChecker.isSameOrOverrides(
-            TreeUtils.elementFromUse(tree), parameterFunction, env)) {
+        && !mightRunParameterFunction(TreeUtils.elementFromUse(tree))) {
       scanUnlessParameter(select.getExpression());
       scan(tree.getTypeArguments(), p);
       scan(tree.getArguments(), p);
@@ -325,17 +338,15 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
    *
    * <p>A method reference whose qualifier is {@link #parameter}, such as {@code f::hashCode}, is
    * treated like a call of the referenced method on the parameter: it relies on the purity of the
-   * argument only if the referenced method is {@link #parameterFunction} or overrides it, as for
-   * {@code f::get}. Only for such a method reference does the checker assume the purity that the
-   * caller guarantees; see {@code PurityChecker.functionalParameterCallPurity}. As for a method
-   * invocation, the qualifier can also be a conditional expression or switch expression, as in
-   * {@code (enabled ? f : null)::hashCode}.
+   * argument only if the referenced method might run the argument's implementation of {@link
+   * #parameterFunction} (see {@link #mightRunParameterFunction}), as for {@code f::get}. As for a
+   * method invocation, the qualifier can also be a conditional expression or switch expression, as
+   * in {@code (enabled ? f : null)::hashCode}.
    */
   @Override
   public Void visitMemberReference(MemberReferenceTree tree, Void p) {
     if (mightBeParameter(tree.getQualifierExpression())
-        && !PurityChecker.isSameOrOverrides(
-            TreeUtils.elementFromUse(tree), parameterFunction, env)) {
+        && !mightRunParameterFunction(TreeUtils.elementFromUse(tree))) {
       scanUnlessParameter(tree.getQualifierExpression());
       scan(tree.getTypeArguments(), p);
       return null;

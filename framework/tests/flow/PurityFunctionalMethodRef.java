@@ -837,6 +837,41 @@ public class PurityFunctionalMethodRef {
     UnannotatedHasher c = PurityFunctionalMethodRef::conditionalQualifier;
   }
 
+  /**
+   * Calls f's implementation of {@code PlainFunction.apply} by invoking {@code Function.apply},
+   * which {@code PlainFunction.apply} overrides.
+   */
+  @SideEffectFree
+  static Object superinterfaceCall(PlainFunction f) {
+    // :: error: [purity.call]
+    return ((Function<String, Integer>) (enabled ? f : null)).apply("");
+  }
+
+  /** Refers to {@code Function.apply}, which {@code PlainFunction.apply} overrides. */
+  @SideEffectFree
+  static Function<String, Integer> superinterfaceReference(PlainFunction f) {
+    return ((Function<String, Integer>) f)::apply;
+  }
+
+  /** Calls a method of a superinterface that is not a functional method. */
+  @SideEffectFree
+  static Object superinterfaceHashCode(PlainFunction f) {
+    return ((Function<String, Integer>) f).hashCode();
+  }
+
+  @FunctionalInterface
+  interface UnannotatedPlainMaker {
+    Object make(PlainFunction f);
+  }
+
+  void superinterfaceMethodsOfParameter() {
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedPlainMaker a = PurityFunctionalMethodRef::superinterfaceCall;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedPlainMaker b = PurityFunctionalMethodRef::superinterfaceReference;
+    UnannotatedPlainMaker c = PurityFunctionalMethodRef::superinterfaceHashCode;
+  }
+
   static int mode;
 
   /** Returns f or null through a switch expression; no result expression calls f. */

@@ -334,7 +334,10 @@ rely on the assumption if it uses the parameter only to store it, overwrite
 it, return it (including as the body of an expression lambda, as in
 \code{() -> f}), compare it with \<==> or \<!=>, concatenate it to a string,
 test its type with a plain \<instanceof> such as \<f instanceof Serializable>,
-cast it, or call a method other than the functional method on it.  Each of
+cast it, or call a method other than the functional method on it.  (For this
+purpose, any method with the same name and number of parameters as the
+functional method, such as one that the functional method overrides, is
+treated as the functional method.)  Each of
 these uses can be a result of a conditional expression or a switch
 expression, possibly cast, as in \<return enabled ? f : null;>,
 \<return (Object) (enabled ? f : null);>, \<(enabled ? f : null).hashCode()>,

@@ -2153,14 +2153,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * {@code parameter} only as an operand of a binary operator such as {@code ==}, as the
    * destination or the value of an assignment, as the value of a variable initializer or of a
    * return statement, or as the receiver of a call to, or the qualifier of a method reference to, a
-   * method other than {@code parameterFunction} and its overrides, such as {@code hashCode}. Each
-   * such use can also be a result expression of a conditional expression or switch expression. The
-   * call runs {@code method}'s own body if {@code method} cannot be overridden, if every receiver
-   * of the call is an instance of a final class that neither declares nor inherits an override of
-   * {@code method} (a final class has no subclass that could override it), or if the call is
-   * through a {@code super} method reference such as {@code super::m}, which is not dispatched
-   * dynamically (JLS 15.13.3). Otherwise the result is true, because the body of an override that
-   * the checker does not see might rely on the assumption.
+   * method that cannot run the argument's implementation of {@code parameterFunction}, such as
+   * {@code hashCode}. Each such use can also be a result expression of a conditional expression or
+   * switch expression. (Storing the parameter in a variable does not rely on the assumption,
+   * because the Purity Checker does not assume that a call through that variable is pure: it issues
+   * an error at such a call.) The call runs {@code method}'s own body if {@code method} cannot be
+   * overridden, if every receiver of the call is an instance of a final class that neither declares
+   * nor inherits an override of {@code method} (a final class has no subclass that could override
+   * it), or if the call is through a {@code super} method reference such as {@code super::m}, which
+   * is not dispatched dynamically (JLS 15.13.3). Otherwise the result is true, because the body of
+   * an override that the checker does not see might rely on the assumption.
    *
    * <p>The body might not have been attributed yet. In an unattributed body, every identifier that
    * has the name of {@code parameter}, other than the destination of an assignment, is treated as a
@@ -2230,8 +2232,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       return true;
     }
     FunctionalParameterUseScanner scanner =
-        new FunctionalParameterUseScanner(
-            parameter, parameterFunction, atypeFactory.getProcessingEnv());
+        new FunctionalParameterUseScanner(parameter, parameterFunction);
     scanner.scan(methodTree.getBody(), null);
     // A scan of an unattributed body treats more identifiers as uses than a scan of the attributed
     // body does, so only its negative result also holds once javac attributes the body.
