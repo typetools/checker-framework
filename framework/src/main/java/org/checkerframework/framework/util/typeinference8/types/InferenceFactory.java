@@ -322,7 +322,7 @@ public class InferenceFactory {
       return false;
     }
     Tree contextTree = TreePathUtil.getContextForPolyExpression(context.getPathToExpression());
-    if (contextTree == null || !(contextTree instanceof VariableTree)) {
+    if (!(contextTree instanceof VariableTree)) {
       return false;
     }
     AnnotatedTypeMirror withoutDefault = assignedToVariable(factory, contextTree);
