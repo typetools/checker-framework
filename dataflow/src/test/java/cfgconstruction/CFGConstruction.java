@@ -240,6 +240,26 @@ public class CFGConstruction {
             inputFile, "selfSuppressionRawPrimary", clazz, /* analysis= */ null);
     cfg.checkInvariants();
     checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwStringTagged", "E", true);
+    // The same distinctions apply if the type argument of Tag is a wildcard, `? extends Number`.
+    // close() cannot throw the primary exception if it throws only a StringTaggedException (in
+    // selfSuppressionWildcardPrimary), but it can if it throws an IntegerTaggedException (in
+    // selfSuppressionWildcardPrimaryMatching) or a RawTaggedException (in
+    // selfSuppressionRawWildcardPrimary).
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionWildcardPrimary", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwNumberTagged", "E", false);
+    checkAddSuppressedThrowsIllegalArgumentException(
+        cfg, "throwNumberTagged", "java.lang.RuntimeException", true);
+    for (String methodName :
+        List.of("selfSuppressionWildcardPrimaryMatching", "selfSuppressionRawWildcardPrimary")) {
+      cfg =
+          CFGVisualizeLauncher.generateMethodCFG(
+              inputFile, methodName, clazz, /* analysis= */ null);
+      cfg.checkInvariants();
+      checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwNumberTagged", "E", true);
+    }
     // close() can throw a SealedCloseException, which is not final, but whose only permitted
     // subclass is a final class that does not implement Tagged (in selfSuppressionSealedClose).  So
     // close() cannot throw the primary exception of type `E extends IOException & Tagged`.

@@ -3447,10 +3447,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Returns true if a value of type {@code sub} is assignable to {@code sup}, possibly with an
    * unchecked conversion (JLS 5.1.9). That holds if {@code sub} is a subtype of {@code sup}, or if
-   * it is a subtype of the erasure of {@code sup} and has no supertype that is a parameterization
-   * of the same generic type as {@code sup} with different type arguments. For example, a class
-   * that implements the raw type {@code Tag} is assignable to {@code Tag<String>}, but a class that
-   * implements {@code Tag<Integer>} is not.
+   * {@code sub} or one of its supertypes is the raw type that corresponds to {@code sup}. For
+   * example, a class that implements the raw type {@code Tag} is assignable to {@code Tag<String>}
+   * and to {@code Tag<? extends Number>}. A class that implements {@code Tag<Integer>} is not
+   * assignable to {@code Tag<String>}, and a class that implements {@code Tag<String>} is not
+   * assignable to {@code Tag<? extends Number>}.
    *
    * @param sub a type
    * @param sup a type
@@ -3458,8 +3459,37 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    */
   private boolean isSubtypeUnchecked(TypeMirror sub, TypeMirror sup) {
     return types.isSubtype(sub, sup)
-        || (types.isSubtype(sub, types.erasure(sup))
-            && !haveConflictingParameterizations(sub, sup));
+        || (types.isSubtype(sub, types.erasure(sup)) && hasRawSupertype(sub, types.asElement(sup)));
+  }
+
+  /**
+   * Returns true if {@code type} or one of its supertypes is the raw type that corresponds to the
+   * generic type {@code genericElement}.
+   *
+   * @param type a type
+   * @param genericElement the element of a type, or null; if null, the result is false
+   * @return true if {@code type} or one of its supertypes is the raw type of {@code genericElement}
+   */
+  private boolean hasRawSupertype(TypeMirror type, @Nullable Element genericElement) {
+    Set<Element> visited = new HashSet<>();
+    List<TypeMirror> worklist = new ArrayList<>();
+    worklist.add(type);
+    while (!worklist.isEmpty()) {
+      TypeMirror t = worklist.remove(worklist.size() - 1);
+      if (t.getKind() != TypeKind.DECLARED) {
+        continue;
+      }
+      Element element = types.asElement(t);
+      if (element == null || !visited.add(element)) {
+        continue;
+      }
+      if (element.equals(genericElement)) {
+        // A class has only one supertype whose element is `genericElement` (JLS 8.1.5).
+        return TypesUtils.isRaw(t);
+      }
+      worklist.addAll(types.directSupertypes(t));
+    }
+    return false;
   }
 
   /**
