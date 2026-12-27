@@ -35,7 +35,9 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 `accumulateInExceptionalStores()`, which takes the value of the target before
 the invocation.  The three-argument overload is deprecated.  A subclass that
 overrides the three-argument overload should override the four-argument one
-instead.
+instead.  Likewise, `AccumulationTransfer` calls a new four-argument overload of
+`updateValueAndInsertIntoStore()`, and the three-argument overload is
+deprecated.
 
 A default that a type system registers for an element through
 `QualifierDefaults.addElementDefault()` takes precedence over a
