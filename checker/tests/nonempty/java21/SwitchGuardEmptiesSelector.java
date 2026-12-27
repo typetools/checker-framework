@@ -317,6 +317,18 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // The same, but the guard empties the list through the result of another call to the method.
+  void sideEffectsOnlyGetterResultMethodCallSelectorLastCase() {
+    if (getStaticList().isEmpty()) {
+      return;
+    }
+    switch (getStaticList()) {
+      case List<String> first when clearOnly(getStaticList()) -> {}
+      // :: error: (argument)
+      case List<String> last -> requireNonEmpty(last);
+    }
+  }
+
   static @NonEmpty List<String> fresh() {
     List<String> result = new ArrayList<>();
     result.add("");
