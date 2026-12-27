@@ -1,0 +1,6 @@
+BoxingNarrowingFoundType.java:7: error: [assignment] incompatible types in assignment.
+    @Interned Short s = 1000;
+                        ^
+  found   : Short
+  required: @Interned Short
+1 error

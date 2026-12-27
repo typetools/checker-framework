@@ -1,0 +1,6 @@
+WideningFoundType.java:6: error: [assignment] incompatible types in assignment.
+    @SignednessBottom int i = c;
+                              ^
+  found   : @SignedPositive int
+  required: @SignednessBottom int
+1 error

@@ -213,4 +213,36 @@ public class Test {
   public void enhancedForUnboundedWildcard(NumberIterable<?> iterable) {
     for (Object o : iterable) {}
   }
+
+  // The body of the loop is empty, so the loop is 1 empty block whose successor is itself.
+  public void emptyInfiniteLoop() {
+    for (; ; ) {}
+  }
+
+  // The loop is a cycle of empty blocks.
+  public void continueInfiniteLoop() {
+    for (; ; ) {
+      continue;
+    }
+  }
+
+  // The loops are a cycle of empty blocks.
+  public void nestedContinueInfiniteLoop() {
+    outer:
+    for (; ; ) {
+      for (; ; ) {
+        continue outer;
+      }
+    }
+  }
+
+  // Several blocks, one of which is a conditional block, precede a cycle of empty blocks.
+  public void continueInfiniteLoopAfterIf(boolean b) {
+    if (b) {
+      log();
+    }
+    for (; ; ) {
+      continue;
+    }
+  }
 }
