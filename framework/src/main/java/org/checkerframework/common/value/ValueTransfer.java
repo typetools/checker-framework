@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.LongPredicate;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
@@ -1990,7 +1991,10 @@ public class ValueTransfer extends CFTransfer {
       // and `je` is its operand.
       AnnotationMirror newAnno =
           qualHierarchy.greatestLowerBoundShallow(
-              convertToTypeOf(anno, je), je.getType(), currentAnno, je.getType());
+              writtenAs(convertToTypeOf(anno, je), currentAnno, je.getType()),
+              je.getType(),
+              currentAnno,
+              je.getType());
       if (newAnno != null) {
         if (storedWideRange
             && (AnnotationUtils.areSameByName(newAnno, ValueAnnotatedTypeFactory.DOUBLEVAL_NAME)
@@ -2013,6 +2017,108 @@ public class ValueTransfer extends CFTransfer {
         refineAtLengthInvocation(miNode, store);
       }
     }
+  }
+
+  /**
+   * Returns {@code anno}, with each value written the way that {@code currentAnno} writes it.
+   *
+   * <p>An {@code @IntVal} annotation can write a negative value as the unsigned number with the
+   * same bits; see {@link #valuesAsWritten}. An expression and its cast might be written
+   * differently. For example, if {@code b} is a {@code byte} that is {@code @IntVal(-56)}, then
+   * {@code (@Unsigned byte) b} is {@code @IntVal(200)}. The two annotations represent the same
+   * value, but their greatest lower bound is bottom.
+   *
+   * @param anno a value annotation for an expression of type {@code type}
+   * @param currentAnno the current value annotation of the expression
+   * @param type the type of the expression
+   * @return an annotation that represents the values of {@code anno} that {@code currentAnno}
+   *     permits, written as in {@code currentAnno}; or {@code anno} itself if either annotation is
+   *     neither {@code @IntVal} nor {@code @IntRange}, or if {@code type} has no alternate way to
+   *     write a value
+   */
+  private AnnotationMirror writtenAs(
+      AnnotationMirror anno, AnnotationMirror currentAnno, TypeMirror type) {
+    TypeKind kind = TypeKindUtils.primitiveOrBoxedToTypeKind(type);
+    if (kind != TypeKind.BYTE && kind != TypeKind.SHORT && kind != TypeKind.INT) {
+      // A `char` is never negative, and a `long` annotation element cannot hold the unsigned number
+      // for a negative `long`.
+      return anno;
+    }
+    boolean isIntVal = AnnotationUtils.areSameByName(anno, ValueAnnotatedTypeFactory.INTVAL_NAME);
+    boolean currentIsIntVal =
+        AnnotationUtils.areSameByName(currentAnno, ValueAnnotatedTypeFactory.INTVAL_NAME);
+    if (!(isIntVal || atypeFactory.isIntRange(anno))
+        || !(currentIsIntVal || atypeFactory.isIntRange(currentAnno))) {
+      return anno;
+    }
+    // The number of values of the type, which is the difference between the two ways to write a
+    // negative value.
+    long modulus = TypeKindUtils.maxValue(kind) - TypeKindUtils.minValue(kind) + 1;
+
+    if (isIntVal) {
+      LongPredicate isPermitted = containsPredicate(currentAnno, currentIsIntVal);
+      List<Long> result = new ArrayList<>();
+      for (long value : atypeFactory.getIntValues(anno)) {
+        if (isPermitted.test(value)) {
+          result.add(value);
+        } else if (isPermitted.test(value - modulus)) {
+          result.add(value - modulus);
+        } else if (isPermitted.test(value + modulus)) {
+          result.add(value + modulus);
+        }
+      }
+      return atypeFactory.createIntValAnnotation(result);
+    }
+
+    if (currentIsIntVal) {
+      LongPredicate isInAnno = containsPredicate(anno, false);
+      List<Long> result = new ArrayList<>();
+      for (long value : atypeFactory.getIntValues(currentAnno)) {
+        if (isInAnno.test(value)
+            || isInAnno.test(value - modulus)
+            || isInAnno.test(value + modulus)) {
+          result.add(value);
+        }
+      }
+      return atypeFactory.createIntValAnnotation(result);
+    }
+
+    Range range = atypeFactory.getRange(anno);
+    Range currentRange = atypeFactory.getRange(currentAnno);
+    if (range.isNothing()
+        || currentRange.isNothing()
+        || !currentRange.isWithin(-modulus, modulus)) {
+      // The last test prevents overflow in the arithmetic below.
+      return anno;
+    }
+    Range rewritten = Range.NOTHING;
+    for (long shift : new long[] {-modulus, modulus}) {
+      // The values of `anno` that `currentAnno` permits when they are written differently.
+      Range shifted =
+          Range.create(currentRange.from + shift, currentRange.to + shift).intersect(range);
+      if (!shifted.isNothing()) {
+        rewritten = rewritten.union(Range.create(shifted.from - shift, shifted.to - shift));
+      }
+    }
+    return rewritten.isNothing()
+        ? anno
+        : atypeFactory.createIntRangeAnnotation(rewritten.union(range.intersect(currentRange)));
+  }
+
+  /**
+   * Returns a predicate that tests whether the given annotation contains a value.
+   *
+   * @param anno an {@code @IntVal} or {@code @IntRange} annotation
+   * @param isIntVal true if {@code anno} is an {@code @IntVal} annotation
+   * @return a predicate that tests whether {@code anno} contains a value
+   */
+  private LongPredicate containsPredicate(AnnotationMirror anno, boolean isIntVal) {
+    if (isIntVal) {
+      List<Long> values = atypeFactory.getIntValues(anno);
+      return values::contains;
+    }
+    Range range = atypeFactory.getRange(anno);
+    return range::contains;
   }
 
   /**
