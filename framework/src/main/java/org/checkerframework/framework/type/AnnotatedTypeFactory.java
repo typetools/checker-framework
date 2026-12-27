@@ -388,18 +388,30 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   private final AnnotationMirrorSet inheritedAnnotations = new AnnotationMirrorSet();
 
   /**
-   * Maps a method to the {@code @SideEffectsOnly} expressions that it inherits from the methods it
-   * overrides: a map from a method declaration to the expressions written in the
-   * {@code @SideEffectsOnly} annotation on that declaration. A method that inherits no such
-   * expression has no entry.
+   * Maps a method to the methods from which it inherits a {@code @SideEffectsOnly} contract: those
+   * that it overrides and to which a {@code @SideEffectsOnly} annotation applies. A method that
+   * inherits no such contract has no entry.
+   *
+   * <p>{@link #inheritOverriddenDeclAnnos} populates this map, in lockstep with {@link
+   * #cacheDeclAnnos}, so an entry is present only after {@link #getDeclAnnotations} has been called
+   * on the method.
+   */
+  private final Map<ExecutableElement, List<ExecutableElement>> inheritedSideEffectsOnlyMethods =
+      new HashMap<>();
+
+  /**
+   * A cache for {@link #getSideEffectsOnlyExpressionMap}. Maps a method to the
+   * {@code @SideEffectsOnly} expressions that it inherits from the methods it overrides: a map from
+   * a method declaration to the expressions written in the {@code @SideEffectsOnly} annotation on
+   * that declaration.
    *
    * <p>The declaring method is retained, rather than just the expression strings, because each
    * expression must be parsed in the scope of the method that declares it; see {@link
    * #getSideEffectsOnlyExpressionMap}.
    *
-   * <p>{@link #inheritOverriddenDeclAnnos} populates this map, in lockstep with {@link
-   * #cacheDeclAnnos}, so an entry is present only after {@link #getDeclAnnotations} has been called
-   * on the method.
+   * <p>This is computed on demand from {@link #inheritedSideEffectsOnlyMethods}, rather than by
+   * {@link #getDeclAnnotations}. Computing it requires the purity of the methods that the
+   * expressions call, and an expression can call the very method that inherits it.
    */
   private final Map<ExecutableElement, Map<ExecutableElement, List<String>>>
       inheritedSideEffectsOnlyExpressions = new HashMap<>();
@@ -1103,6 +1115,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       }
       cacheDeclAnnos.clear();
       // Populated in lockstep with `cacheDeclAnnos`.
+      inheritedSideEffectsOnlyMethods.clear();
+      // Computed from `inheritedSideEffectsOnlyMethods`.
       inheritedSideEffectsOnlyExpressions.clear();
     }
   }
@@ -5068,21 +5082,22 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // `intersectSideEffectsOnly`.  Furthermore, each expression must be remembered along with the
     // method that declares it, because the expression is parsed in that method's scope.  A
     // `@SideEffectsOnly` written on `elt` itself is authoritative, so in that case nothing is
-    // inherited.
+    // inherited.  This method records only which methods `elt` inherits a contract from;
+    // `getSideEffectsOnlyExpressionMap` intersects the contracts, because that requires
+    // declaration annotations, possibly including those of `elt`.
     boolean inheritSideEffectsOnly = !containsSameByClass(results, SideEffectsOnly.class);
-    // The `@SideEffectsOnly` expressions of each overridden method that has any.
-    List<Map<ExecutableElement, List<String>>> superSideEffectsOnlys = new ArrayList<>(1);
+    // The overridden methods to which a `@SideEffectsOnly` annotation applies.
+    List<ExecutableElement> superSideEffectsOnlyMethods = new ArrayList<>(1);
 
     for (ExecutableElement superElt : overriddenMethods.values()) {
-      if (inheritSideEffectsOnly) {
-        Map<ExecutableElement, List<String>> superSideEffectsOnly =
-            getSideEffectsOnlyExpressionMap(superElt);
-        if (superSideEffectsOnly != null) {
-          superSideEffectsOnlys.add(superSideEffectsOnly);
-        }
-      }
-
+      // This call also populates `inheritedSideEffectsOnlyMethods` for `superElt`.
       AnnotationMirrorSet superAnnos = getDeclAnnotations(superElt);
+
+      if (inheritSideEffectsOnly
+          && (getDeclAnnotation(superElt, SideEffectsOnly.class) != null
+              || inheritedSideEffectsOnlyMethods.containsKey(superElt))) {
+        superSideEffectsOnlyMethods.add(superElt);
+      }
 
       for (AnnotationMirror annotation : superAnnos) {
         List<? extends AnnotationMirror> annotationsOnAnnotation;
@@ -5105,9 +5120,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       }
     }
 
-    if (!superSideEffectsOnlys.isEmpty()) {
-      inheritedSideEffectsOnlyExpressions.put(
-          elt, intersectSideEffectsOnly(elt, superSideEffectsOnlys));
+    if (!superSideEffectsOnlyMethods.isEmpty()) {
+      inheritedSideEffectsOnlyMethods.put(elt, superSideEffectsOnlyMethods);
     }
   }
 
@@ -5141,7 +5155,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // annotations are comparable to one another, because `JavaExpression.syntacticEquals`
     // compares a formal parameter by its index and a field by its element, neither of which
     // depends on the scope.  The expressions are canonicalized as at a call site, where `this` is
-    // an instance of the overriding method's class.
+    // an instance of the overriding method's class and each formal parameter has the type that the
+    // overriding method declares, which specializes any type variable of the declaring class.
     TypeMirror thisType = overrider.getEnclosingElement().asType();
     Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives = new HashMap<>();
     List<List<JavaExpression>> parsedContracts = new ArrayList<>(contracts.size());
@@ -5152,8 +5167,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           try {
             parsed.add(
                 DisallowedSideEffects.canonicalize(
-                    JavaExpression.superToThisExceptCallReceivers(
-                        StringToJavaExpression.atMethodDecl(exprString, entry.getKey(), checker)),
+                    DisallowedSideEffects.withParametersOf(
+                        JavaExpression.superToThisExceptCallReceivers(
+                            StringToJavaExpression.atMethodDecl(
+                                exprString, entry.getKey(), checker)),
+                        overrider),
                     thisType,
                     this,
                     representatives));
@@ -5232,8 +5250,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * all, in the subclass.
    *
    * <p>A {@code @SideEffectsOnly} annotation written on {@code method} itself is authoritative.
-   * Otherwise, {@code method} inherits the union of the annotations on the methods that it
-   * overrides.
+   * Otherwise, {@code method} inherits what the annotations on all the methods that it overrides
+   * permit.
    *
    * <p>Clients should not side-effect the returned value, which might be aliased to internal state.
    *
@@ -5243,14 +5261,35 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   public @Nullable Map<ExecutableElement, List<String>> getSideEffectsOnlyExpressionMap(
       ExecutableElement method) {
-    // This call also populates `inheritedSideEffectsOnlyExpressions` for `method`.  Because
+    // This call also populates `inheritedSideEffectsOnlyMethods` for `method`.  Because
     // `@SideEffectsOnly` is not inherited as an annotation, the result is non-null only if the
     // annotation is written on `method` itself.
     AnnotationMirror sideEffectsOnly = getDeclAnnotation(method, SideEffectsOnly.class);
     if (sideEffectsOnly != null) {
       return Collections.singletonMap(method, getSideEffectsOnlyExpressions(sideEffectsOnly));
     }
-    return inheritedSideEffectsOnlyExpressions.get(method);
+    List<ExecutableElement> superMethods = inheritedSideEffectsOnlyMethods.get(method);
+    if (superMethods == null) {
+      return null;
+    }
+    Map<ExecutableElement, List<String>> cachedValue =
+        inheritedSideEffectsOnlyExpressions.get(method);
+    if (cachedValue != null) {
+      return cachedValue;
+    }
+    List<Map<ExecutableElement, List<String>>> contracts = new ArrayList<>(superMethods.size());
+    for (ExecutableElement superMethod : superMethods) {
+      Map<ExecutableElement, List<String>> contract = getSideEffectsOnlyExpressionMap(superMethod);
+      if (contract != null) {
+        contracts.add(contract);
+      }
+    }
+    if (contracts.isEmpty()) {
+      return null;
+    }
+    Map<ExecutableElement, List<String>> result = intersectSideEffectsOnly(method, contracts);
+    inheritedSideEffectsOnlyExpressions.put(method, result);
+    return result;
   }
 
   /**

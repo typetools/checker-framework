@@ -5,6 +5,8 @@
 
 import org.checkerframework.checker.tainting.qual.Tainted;
 import org.checkerframework.checker.tainting.qual.Untainted;
+import org.checkerframework.dataflow.qual.Deterministic;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.framework.qual.EnsuresQualifier;
@@ -104,5 +106,55 @@ public class SideEffectsOnlyInherit {
     makeGUntainted(c);
     receiver.m(c);
     @Untainted Object y = c.g;
+  }
+
+  interface Container {
+    @Pure
+    Cell cell();
+  }
+
+  interface SubContainer extends Container {
+    @Override
+    @Pure
+    Cell cell();
+  }
+
+  interface GenericParameter<T extends Container> {
+    @SideEffectsOnly("#1.cell()")
+    void m(T container);
+  }
+
+  interface NonGenericParameter {
+    @SideEffectsOnly("#1.cell()")
+    void m(SubContainer container);
+  }
+
+  // `#1.cell()` names `Container.cell` in one inherited annotation and `SubContainer.cell` in the
+  // other.  In `SpecializesParameter.m`, `#1` is a `SubContainer`, so the two calls denote the same
+  // object, and both supertypes permit side-effecting it.
+  static class SpecializesParameter implements GenericParameter<SubContainer>, NonGenericParameter {
+    @Override
+    public void m(SubContainer container) {
+      container.cell().f = null;
+    }
+  }
+
+  // Determining what `Recursive.f` inherits requires the purity of `Recursive.f`, because the
+  // annotation on `CallsRecursive.f` calls it.  This test checks that the checker terminates.
+  interface CallsRecursive {
+    @Deterministic
+    @SideEffectsOnly("#1.f(#1)")
+    // :: error: (purity.impure.sideeffectsonly)
+    Object f(Recursive r);
+  }
+
+  interface PermitsParameter {
+    @SideEffectsOnly("#1")
+    Object f(Recursive r);
+  }
+
+  interface Recursive extends CallsRecursive, PermitsParameter {
+    @Override
+    Object f(Recursive r);
   }
 }

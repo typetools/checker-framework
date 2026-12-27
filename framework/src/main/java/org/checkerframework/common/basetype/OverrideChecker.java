@@ -397,14 +397,18 @@ public class OverrideChecker {
     // This method canonicalizes both methods' expressions as at a call site, so that, for example,
     // `this.box()` in the overridden method's annotation equals `this.box()` in the overriding
     // method's annotation, even if the overriding method's class overrides `box()`.  `this` is an
-    // instance of the overriding method's class.
+    // instance of the overriding method's class, and each formal parameter has the type that the
+    // overriding method declares.
     TypeMirror thisType = overriderType.getUnderlyingType();
     Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives = new HashMap<>();
     List<JavaExpression> permitted =
         CollectionsP.mapList(
             e ->
                 DisallowedSideEffects.canonicalize(
-                    e, thisType, visitor.atypeFactory, representatives),
+                    DisallowedSideEffects.withParametersOf(e, overriderElement),
+                    thisType,
+                    visitor.atypeFactory,
+                    representatives),
             parsedPermitted);
     Map<ExecutableElement, List<String>> overriderExpressionStrings =
         visitor.atypeFactory.getSideEffectsOnlyExpressionMap(overriderElement);
@@ -430,7 +434,10 @@ public class OverrideChecker {
         }
         expr =
             DisallowedSideEffects.canonicalize(
-                expr, thisType, visitor.atypeFactory, representatives);
+                DisallowedSideEffects.withParametersOf(expr, overriderElement),
+                thisType,
+                visitor.atypeFactory,
+                representatives);
         if (!isPermittedSideEffect(expr, permitted)) {
           reportSideEffectsOnlyOverride(
               overriderExpressionStrings, overriddenExpressionStrings, exprString);

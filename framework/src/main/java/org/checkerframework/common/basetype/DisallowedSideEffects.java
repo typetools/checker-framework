@@ -1700,6 +1700,37 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
+   * Returns the given expression with every formal parameter replaced by the formal parameter of
+   * {@code overrider} that has the same index. {@link #canonicalize} uses a formal parameter's type
+   * to determine which method a call on it dispatches to, and the type that {@code overrider}
+   * declares can be more specific than the one in the overridden method. For example, if {@code
+   * A<T extends Box>} declares {@code m(T)}, then a method {@code m(SubBox)} in a subclass of
+   * {@code A<SubBox>} overrides it.
+   *
+   * @param expr an expression written at the declaration of {@code overrider} or of a method that
+   *     {@code overrider} overrides
+   * @param overrider a method
+   * @return the expression, written in terms of the formal parameters of {@code overrider}
+   */
+  public static JavaExpression withParametersOf(JavaExpression expr, ExecutableElement overrider) {
+    if (!expr.containsOfClass(FormalParameter.class)) {
+      return expr;
+    }
+    List<? extends VariableElement> parameters = overrider.getParameters();
+    JavaExpressionConverter converter =
+        new JavaExpressionConverter() {
+          @Override
+          protected JavaExpression visitFormalParameter(
+              FormalParameter parameterExpr, Void unused) {
+            // `FormalParameter.getIndex` is 1-based.
+            int index = parameterExpr.getIndex();
+            return new FormalParameter(index, parameters.get(index - 1));
+          }
+        };
+    return converter.convert(expr);
+  }
+
+  /**
    * Returns true if the given expression is listed in the {@link SideEffectsOnly} annotation of the
    * method being checked or is reached through one of the listed expressions.
    *
