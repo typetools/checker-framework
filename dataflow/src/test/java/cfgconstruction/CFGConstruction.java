@@ -286,7 +286,8 @@ public class CFGConstruction {
       checkAddSuppressedThrowsIllegalArgumentException(cfg, "throwNumberTagged", "E", true);
     }
     // The primary exception is the result of an unchecked cast to `IOException & Tag<String>`.  The
-    // cast does not check the type argument of Tag, so close() can throw the primary exception if it
+    // cast does not check the type argument of Tag, so close() can throw the primary exception if
+    // it
     // throws an exception that implements Tag<Integer>, or any IOException.
     for (String methodName :
         List.of(

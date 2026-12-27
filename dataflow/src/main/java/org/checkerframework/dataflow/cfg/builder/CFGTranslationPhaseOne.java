@@ -3323,8 +3323,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *
    * <p>If either type is itself an intersection type, rather than a type variable whose bound is
    * one, then this method disregards the type arguments of its bounds. Such a type usually comes
-   * from a cast, as in {@code throw (IOException & Tag<String>) o}. The cast is unchecked, so at run
-   * time {@code o} might be an instance of a class that implements {@code Tag<Integer>}.
+   * from a cast, as in {@code throw (IOException & Tag<String>) o}. The cast is unchecked, so at
+   * run time {@code o} might be an instance of a class that implements {@code Tag<Integer>}.
    *
    * @param exceptionType the type of an exception
    * @param thrownType a type in a {@code throws} clause
