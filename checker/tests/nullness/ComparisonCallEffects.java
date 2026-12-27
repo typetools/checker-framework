@@ -323,6 +323,51 @@ public class ComparisonCallEffects {
     }
   }
 
+  // `State` is final and has no instance fields, but its static fields refer to mutable objects.
+  static final class State {
+    static LabelHolder root = new LabelHolder();
+    static @Nullable Object[] row = {null};
+  }
+
+  @SideEffectsOnly("ComparisonCallEffects.State.class")
+  static Object clearState(Object witness) {
+    State.root.label = null;
+    State.row[0] = null;
+    return witness;
+  }
+
+  // `h` might be `State.root`.
+  void effectOnClassReachesField(LabelHolder h, Object witness) {
+    if (h.label == clearState(witness)) {
+      // :: error: [dereference.of.nullable]
+      h.label.toString();
+    }
+  }
+
+  // `a` might be `State.row`.
+  void effectOnClassReachesElement(@Nullable Object[] a, Object witness) {
+    if (a[0] == clearState(witness)) {
+      // :: error: [dereference.of.nullable]
+      a[0].toString();
+    }
+  }
+
+  @SideEffectsOnly("ComparisonCallEffects.Counter.class")
+  static Object countAndReturn(Object witness) {
+    Counter.count++;
+    return witness;
+  }
+
+  // The only static field of `Counter` is an `int`, through which the call reaches no object.
+  void effectOnClassReachesNoObject(LabelHolder h, @Nullable Object[] a, Object witness) {
+    if (h.label == countAndReturn(witness)) {
+      h.label.toString();
+    }
+    if (a[0] == countAndReturn(witness)) {
+      a[0].toString();
+    }
+  }
+
   // As for `fieldOfCallResult`, but the call is to a static method.
   void fieldOfStaticCallResult() {
     if (ComparisonCallEffects.shared().value != null) {
