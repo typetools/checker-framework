@@ -3894,6 +3894,34 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * The name of the owner of an import on demand can denote a member type that the classpath
+   * declares and that the stub file omits. Such a member type hides one of the same name that the
+   * stub declaration of its enclosing type inherits, so the import does not make available the
+   * member types of the inherited one.
+   */
+  @Test
+  public void testOnDemandImportOwnerOmittedByStubHidesInherited() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.AbstractMap.SimpleEntry.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(X x) {}",
+            "}",
+            "package r;",
+            "public class X {}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> implements I {}",
+            "public interface I {",
+            "  class SimpleEntry {",
+            "    public static class X {}",
+            "  }",
+            "}");
+    assertMethod(jaif, "C", "m(Lr/X;)V");
+  }
+
+  /**
    * A partial stub declaration of a type on the classpath can omit a supertype. Via an import on
    * demand, a member type that the type inherits on the classpath takes precedence over a name that
    * the converter would guess from the stub declaration. A name of a member type that neither the

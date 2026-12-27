@@ -1449,14 +1449,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * Returns the type declaration of the stub file that {@code identifiers} names, where {@code
-   * topLevel} is the type that its first element names. Each later identifier names a member type
-   * that the stub file declares, or that a type inherits from a supertype that the stub file
-   * declares, as for {@link #memberBinaryName}.
+   * topLevel} is the type that its first element names. Each later identifier names a member type,
+   * declared or inherited, as for {@link #memberType}.
    *
    * @param topLevel the type declaration that the first element of {@code identifiers} names
    * @param identifiers a type name that has been split at its {@code .} separators
    * @return the type declaration that {@code identifiers} names, or null if an identifier names no
-   *     member type that the stub file declares
+   *     member type or one that is on the classpath rather than declared in the stub file
    * @throws UndeterminedNameException if whether an identifier names a member type cannot be
    *     determined
    */
@@ -1464,19 +1463,17 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       TypeDeclaration<?> topLevel, @Identifier String[] identifiers) {
     TypeDeclaration<?> declaration = topLevel;
     for (int i = 1; i < identifiers.length; i++) {
-      TypeDeclaration<?> nestedType = memberTypeDeclaration(declaration, identifiers[i]);
-      if (nestedType == null) {
-        Object inherited = inheritedMemberType(declaration, identifiers[i]);
-        if (inherited instanceof UndeterminedMemberType) {
-          throw new UndeterminedNameException();
-        } else if (!(inherited instanceof TypeDeclaration<?> inheritedDecl)) {
-          // There is no such member type, or it is on the classpath.
-          return null;
-        } else {
-          nestedType = inheritedDecl;
-        }
+      // A member type that only the classpath counterpart of `declaration` declares hides the
+      // inherited ones, so do not search only the stub file's declarations.
+      Object nestedType = memberType(declaration, identifiers[i]);
+      if (nestedType instanceof UndeterminedMemberType) {
+        throw new UndeterminedNameException();
+      } else if (!(nestedType instanceof TypeDeclaration<?> nestedDecl)) {
+        // There is no such member type, or it is on the classpath.
+        return null;
+      } else {
+        declaration = nestedDecl;
       }
-      declaration = nestedType;
     }
     return declaration;
   }
