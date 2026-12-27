@@ -1914,13 +1914,39 @@ public class ValueTransfer extends CFTransfer {
    */
   private void createAnnotationFromRangeAndAddToStore(
       CFStore store, Range range, Node node, AnnotationMirror nodeAnno) {
-    if (TypesUtils.isFloatingPoint(JavaExpression.fromNode(node).getType())
+    TypeMirror type = JavaExpression.fromNode(node).getType();
+    if (TypesUtils.isFloatingPoint(type)
         && !atypeFactory.isIntRange(nodeAnno)
         && !AnnotationUtils.areSameByName(nodeAnno, ValueAnnotatedTypeFactory.INTVAL_NAME)) {
       return;
     }
-    AnnotationMirror anno = atypeFactory.createIntRangeAnnotation(range);
+    AnnotationMirror anno = atypeFactory.createIntRangeAnnotation(includeRoundedBounds(range, type));
     addAnnotationToStore(store, anno, node);
+  }
+
+  /**
+   * Returns {@code range}, widened to include the result of converting each of its values to {@code
+   * type}, if {@code type} is floating-point. Otherwise, returns {@code range}.
+   *
+   * <p>The range of a floating-point expression might describe integers from before a conversion
+   * rounded them. For example, if {@code i} is {@code @IntVal(16777217)}, then after {@code float f
+   * = i;} the range of {@code f} is [16777217, 16777217], but {@code f} is 16777216f. Rounding is
+   * monotonic, so the rounded values lie between the rounded bounds of the range.
+   *
+   * @param range a range of integers
+   * @param type the type of an expression whose value is in {@code range}, or is the result of
+   *     converting a value in {@code range} to {@code type}
+   * @return a range that contains both the values in {@code range} and the results of converting
+   *     them to {@code type}
+   */
+  private static Range includeRoundedBounds(Range range, TypeMirror type) {
+    if (range.isNothing() || !TypesUtils.isFloatingPoint(type)) {
+      return range;
+    }
+    boolean isFloat = TypeKindUtils.primitiveOrBoxedToTypeKind(type) == TypeKind.FLOAT;
+    long roundedFrom = isFloat ? (long) (float) range.from : (long) (double) range.from;
+    long roundedTo = isFloat ? (long) (float) range.to : (long) (double) range.to;
+    return Range.create(Math.min(range.from, roundedFrom), Math.max(range.to, roundedTo));
   }
 
   /**
