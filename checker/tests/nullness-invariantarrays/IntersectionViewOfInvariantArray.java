@@ -1,7 +1,9 @@
 // The upper bound of H is an intersection type whose components give different views of H as a
-// Holder.  Inference views H through a component whose type arguments are consistent with the bounds
+// Holder.  Inference views H through a component whose type arguments are consistent with the
+// bounds
 // of the inference variable B.  With -AinvariantArrays, `@NonNull U[]` is not a subtype of
-// `@Nullable U[]`, so if B is `@Nullable U`, then only `@Nullable U[]` is consistent with `? extends
+// `@Nullable U[]`, so if B is `@Nullable U`, then only `@Nullable U[]` is consistent with `?
+// extends
 // B[]`.
 
 import org.checkerframework.checker.nullness.qual.NonNull;
@@ -46,7 +48,8 @@ public class IntersectionViewOfInvariantArray {
 
   static <B extends @Nullable Object> void takeRepeated(Holder2<? extends B[], B> h) {}
 
-  // B has no bounds other than those that the view of H gives it, and those that the first component
+  // B has no bounds other than those that the view of H gives it, and those that the first
+  // component
   // gives it conflict with one another.
   static <U extends @Nullable Object, H extends NonNullArrayHolder2<U> & NullableArrayHolder2<U>>
       void repeatedVariable(H h) {
