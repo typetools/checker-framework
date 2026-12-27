@@ -2,8 +2,10 @@ package org.checkerframework.dataflow.util;
 
 import com.sun.source.tree.MethodTree;
 import java.util.EnumSet;
+import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.dataflow.expression.ArrayAccess;
@@ -226,7 +228,9 @@ public final class PurityUtils {
    * returns true for a unary or binary operation, such as {@code i + 1}, whose operands are pure,
    * whose result is primitive, and that is not an increment or decrement. A non-primitive
    * operation, such as the string concatenation {@code s + t}, creates a new object at each
-   * evaluation, so this method returns false for it.
+   * evaluation, so this method returns false for it. For the same reason, this method returns false
+   * for a method call that boxes a primitive argument, such as {@code identity(i + 1)} where the
+   * formal parameter of {@code identity} has type {@code Object}.
    *
    * @param provider how to get annotations
    * @param expression an expression
@@ -257,8 +261,17 @@ public final class PurityUtils {
       if (!isPureSubexpression(provider, methodCall.getReceiver())) {
         return false;
       }
-      for (JavaExpression argument : methodCall.getArguments()) {
+      List<JavaExpression> arguments = methodCall.getArguments();
+      List<? extends VariableElement> parameters = methodCall.getElement().getParameters();
+      for (int i = 0; i < arguments.size(); i++) {
+        JavaExpression argument = arguments.get(i);
         if (!isPureSubexpression(provider, argument)) {
+          return false;
+        }
+        if (argument.getType().getKind().isPrimitive()
+            && i < parameters.size()
+            && !parameters.get(i).asType().getKind().isPrimitive()) {
+          // The invocation boxes the argument, which might create a new object at each evaluation.
           return false;
         }
       }

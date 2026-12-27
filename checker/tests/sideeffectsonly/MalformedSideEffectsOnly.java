@@ -104,6 +104,25 @@ public class MalformedSideEffectsOnly {
   // :: error: (purity.impure.sideeffectsonly)
   void stringConcatenationArgument(Holder h, String s) {}
 
+  // Passing a primitive to a formal parameter of type `Object` boxes it, which might create a new
+  // object each time the expression is evaluated.
+  @SideEffectsOnly("#1.getPureForObject(#2 + 1)")
+  // :: error: (purity.impure.sideeffectsonly)
+  void boxedOperationArgument(Holder h, double d) {}
+
+  @SideEffectsOnly("#1.getPureForObject(-#2)")
+  // :: error: (purity.impure.sideeffectsonly)
+  void boxedUnaryOperationArgument(Holder h, double d) {}
+
+  @SideEffectsOnly("#1.getPureForObject(#2)")
+  // :: error: (purity.impure.sideeffectsonly)
+  void boxedArgument(Holder h, double d) {}
+
+  @SideEffectsOnly("#1.getPureForObject(#2)")
+  void referenceArgument(Holder h, String s) {
+    h.getPureForObject(s).add("x");
+  }
+
   // An operation denotes no location that a method could modify, so it cannot be the whole
   // expression.
   @SideEffectsOnly("#1 + 1")
@@ -129,6 +148,11 @@ public class MalformedSideEffectsOnly {
 
     @Pure
     java.util.List<String> getPureFor(String s) {
+      throw new Error("not called");
+    }
+
+    @Pure
+    java.util.List<String> getPureForObject(Object o) {
       throw new Error("not called");
     }
 

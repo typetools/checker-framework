@@ -157,9 +157,12 @@ public class FieldAccess extends JavaExpression {
       // it, however the receiver is written.  Testing the declaring class, rather than the
       // receiver, keeps this relation transitive: every access to the same static field contains
       // the same expressions.
+      // The classes are compared by element, because `ClassName.syntacticEquals` compares printed
+      // types, and distinct local classes can have the same printed type.
       TypeElement declaringClass = ElementUtils.enclosingTypeElement(field);
       return declaringClass != null
-          && new ClassName(declaringClass.asType()).containsAsReceiver(provider, other);
+          && other instanceof ClassName className
+          && declaringClass.equals(TypesUtils.getTypeElement(className.getType()));
     }
     return receiver.containsAsReceiver(provider, other);
   }

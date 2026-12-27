@@ -433,7 +433,8 @@ public class OverrideChecker {
               DisallowedSideEffects.inheritedExpression(
                   StringToJavaExpression.atMethodDecl(exprString, declaringMethod, visitor.checker),
                   declaringMethod.getEnclosingElement().asType(),
-                  thisType);
+                  thisType,
+                  visitor.atypeFactory);
         } catch (JavaExpressionParseException ex) {
           // The parse error is reported at the declaration that writes the expression.
           continue;
@@ -503,7 +504,8 @@ public class OverrideChecker {
               DisallowedSideEffects.inheritedExpression(
                   StringToJavaExpression.atMethodDecl(exprString, declaringMethod, visitor.checker),
                   declaringMethod.getEnclosingElement().asType(),
-                  thisType));
+                  thisType,
+                  visitor.atypeFactory));
         } catch (JavaExpressionParseException ex) {
           return null;
         }
