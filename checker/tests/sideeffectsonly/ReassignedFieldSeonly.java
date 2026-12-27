@@ -744,6 +744,26 @@ public class ReassignedFieldSeonly {
     }
   }
 
+  // The same holds if the conditional expression is first assigned to a local variable.
+  @SideEffectsOnly("#1.next")
+  static void reassignLocalNewOrNullLocalThenWrite(Node p, boolean b) {
+    Node empty = null;
+    Node local = b ? new Node() : empty;
+    p.next = local;
+    if (b) {
+      p.next.value = 1;
+    }
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void reassignLocalNewOrExistingLocalThenWrite(Node p, boolean b) {
+    Node existing = SHARED;
+    Node local = b ? new Node() : existing;
+    p.next = local;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.value = 1;
+  }
+
   // A local variable that always holds a new object is as fresh as a `new` expression.
   @SideEffectsOnly("#1.next")
   static void reassignFreshLocalThenWrite(Node p) {
