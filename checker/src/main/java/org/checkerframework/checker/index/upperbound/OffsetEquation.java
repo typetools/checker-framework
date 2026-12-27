@@ -289,7 +289,9 @@ public class OffsetEquation {
   /**
    * Adds the term to this equation. If {@code term} is an integer, then it is added or subtracted,
    * depending on operator, from the int value of this equation. Otherwise, the term is placed in
-   * the added or subtracted terms set, depending on operator.
+   * the added or subtracted terms set, depending on operator. If {@code term} is an integer literal
+   * whose value (with the operator applied) is outside the range of {@code int}, then this equation
+   * gets an error.
    *
    * @param operator '+' or '-'
    * @param term an int value or Java expression to add to this equation
@@ -301,7 +303,14 @@ public class OffsetEquation {
       return;
     }
     if (isIntLiteral(term)) {
-      int literal = Integer.parseInt(term);
+      int literal;
+      try {
+        literal = Integer.parseInt(term);
+      } catch (NumberFormatException e) {
+        // The literal is outside the range of int, so it cannot be represented.
+        error = term;
+        return;
+      }
       addInt(operator == '-' ? -1 * literal : literal);
       return;
     }

@@ -12,21 +12,21 @@ public class MustCallAliasNotThis implements Closeable {
   // Both of these constructors are wrong: the first assigns to the owning field of another
   // object of the same class, but not the "this" object; the second assigns to another
   // class' owning field entirely. Both of these assignments would require
-  // @CreatesMustCallFor annotations to verify, so it's okay that the @MustCallAlias
-  // annotations are verified here (because it is impossible to write the required
+  // @CreatesMustCallFor annotations to verify (but it is impossible to write the required
   // @CreatesMustCallFor annotations, since they can only be written on methods, not on
-  // constructors). If we ever permit @CreatesMustCallFor annotations on constructors, this
-  // test should be revisited: it might be necessary to make a corresponding change in the
-  // rules for verifying @MustCallAlias.
+  // constructors). Neither assignment satisfies the obligation of the @MustCallAlias parameter,
+  // because closing the constructed object need not close the other object's field.
 
   // :: error: missing.creates.mustcall.for
   public @MustCallAlias MustCallAliasNotThis(
+      // :: error: mustcallalias.out.of.scope
       @MustCallAlias Closeable foo, MustCallAliasNotThis other) throws IOException {
     other.close();
     other.foo = foo;
   }
 
   // :: error: missing.creates.mustcall.for
+  // :: error: mustcallalias.out.of.scope
   public @MustCallAlias MustCallAliasNotThis(@MustCallAlias Closeable foo, Bar other)
       throws IOException {
     other.close();

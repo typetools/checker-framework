@@ -23,6 +23,7 @@ import org.checkerframework.dataflow.cfg.node.ObjectCreationNode;
 import org.checkerframework.dataflow.cfg.node.SwitchExpressionNode;
 import org.checkerframework.dataflow.cfg.node.TernaryExpressionNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
@@ -98,6 +99,22 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
   }
 
   /**
+   * {@inheritDoc}
+   *
+   * <p>Returns false if {@code node} is a temporary variable, because no source code can assign to
+   * a temporary variable. Returning early also avoids computing the {@code TreePath} of the
+   * temporary variable's tree, which is not in the source; searching for that path would scan the
+   * whole compilation unit.
+   */
+  @Override
+  protected boolean mightHaveBeenReassigned(Node node, JavaExpression target, int invocationIndex) {
+    if (rlTypeFactory.isTempVar(node)) {
+      return false;
+    }
+    return super.mightHaveBeenReassigned(node, target, invocationIndex);
+  }
+
+  /**
    * Clears the called-methods stores, including the exceptional stores, of all information about
    * the target if an @CreatesMustCallFor method is invoked and the type factory can create
    * obligations. Otherwise, does nothing.
@@ -115,7 +132,15 @@ public class RLCCalledMethodsTransfer extends CalledMethodsTransfer {
         CreatesMustCallForToJavaExpression.getCreatesMustCallForExpressionsAtInvocation(
             n, rlTypeFactory, rlTypeFactory);
     AnnotationMirror defaultType = rlTypeFactory.top;
-    for (JavaExpression targetExpr : targetExprs) {
+    for (JavaExpression adaptedTargetExpr : targetExprs) {
+      // A qualified `super`, as in `Outer.super` or `Iface.super`, denotes a `this` object, but it
+      // is represented as a field access.  Clear the store's information about `this` instead,
+      // which the store also uses for `super`.  The store does not distinguish `this` from
+      // `Outer.this`, so this clears at least the information about the reset object.
+      JavaExpression targetExpr =
+          MustCallConsistencyAnalyzer.qualifierOfQualifiedSuper(adaptedTargetExpr) != null
+              ? new ThisReference(adaptedTargetExpr.getType())
+              : adaptedTargetExpr;
       AccumulationValue defaultTypeValue =
           analysis.createSingleAnnotationValue(defaultType, targetExpr.getType());
       if (result.containsTwoStores()) {
