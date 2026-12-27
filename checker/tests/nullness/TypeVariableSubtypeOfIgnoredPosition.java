@@ -528,4 +528,166 @@ public class TypeVariableSubtypeOfIgnoredPosition {
     // :: error: [type.arguments.not.inferred]
     @NonNull U u = getSame(h);
   }
+
+  interface NullableUExtendsHolderIHolder2<U extends @Nullable Object>
+      extends IHolder2<Holder<? extends @Nullable U>, @NonNull U> {}
+
+  interface NonNullUExtendsHolderIHolder2<U extends @Nullable Object>
+      extends IHolder2<Holder<? extends @NonNull U>, @NonNull U> {}
+
+  interface NullableUSuperHolderIHolder2<U extends @Nullable Object>
+      extends IHolder2<Holder<? super @Nullable U>, @NonNull U> {}
+
+  interface NonNullUSuperHolderIHolder2<U extends @Nullable Object>
+      extends IHolder2<Holder<? super @NonNull U>, @NonNull U> {}
+
+  static <B extends @Nullable Object> void takeNestedExtends(IHolder2<Holder<? extends B>, B> h) {}
+
+  static <B extends @Nullable Object> void takeNestedSuper(IHolder2<Holder<? super B>, B> h) {}
+
+  static <B extends @Nullable Object> void takeExtendsNestedExtends(
+      IHolder2<? extends Holder<? extends B>, B> h) {}
+
+  // One use of B is the bound of a wildcard that is nested in Holder, and another is not nested.
+  // The first component of the upper bound of H would give B conflicting bounds that involve both
+  // @Nullable U and @NonNull U, so inference views H through the second component.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUExtendsHolderIHolder2<U> & NonNullUExtendsHolderIHolder2<U>>
+      void testIntersectionNestedExtendsWildcard(H h) {
+    takeNestedExtends(h);
+    takeExtendsNestedExtends(h);
+  }
+
+  static <
+          U extends @Nullable Object,
+          H extends NullableUSuperHolderIHolder2<U> & NonNullUSuperHolderIHolder2<U>>
+      void testIntersectionNestedSuperWildcard(H h) {
+    takeNestedSuper(h);
+  }
+
+  interface NullableUNonNullUHolders<U extends @Nullable Object>
+      extends IHolder2<Holder<@Nullable U>, Holder<@NonNull U>> {}
+
+  interface NonNullUNullableUHolders<U extends @Nullable Object>
+      extends IHolder2<Holder<@NonNull U>, Holder<@Nullable U>> {}
+
+  interface NonNullUNonNullUHolders<U extends @Nullable Object>
+      extends IHolder2<Holder<@NonNull U>, Holder<@NonNull U>> {}
+
+  // The type arguments of this interface differ only in their primary annotations.
+  interface NullableHolderNonNullHolder<U extends @Nullable Object>
+      extends IHolder2<@Nullable Holder<@NonNull U>, @NonNull Holder<@NonNull U>> {}
+
+  interface NullableUSubPairNonNullUPair<U extends @Nullable Object>
+      extends IHolder2<SubPair<@Nullable U, String>, Pair<@NonNull U, String>> {}
+
+  interface NonNullUSubPairNonNullUPair<U extends @Nullable Object>
+      extends IHolder2<SubPair<@NonNull U, String>, Pair<@NonNull U, String>> {}
+
+  static <B extends @Nullable Object> void takeSuperSuper(IHolder2<? super B, ? super B> h) {}
+
+  static <B extends @Nullable Object> void takeSuperAndSuper(
+      IHolder<? super B> i, IHolder2<? super B, ?> h) {}
+
+  // The first component of the upper bound of H would give B the upper bounds Holder<@Nullable U>
+  // and Holder<@NonNull U>.  Those conflict, because two parameterizations of a class that are
+  // supertypes of one type have the same type arguments.  So inference views H through the second
+  // component.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUNonNullUHolders<U> & NonNullUNonNullUHolders<U>>
+      void testIntersectionParameterizedUpperBounds(H h) {
+    takeSuperSuper(h);
+  }
+
+  // Two upper bounds whose primary annotations differ do not conflict.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUNonNullUHolders<U> & NullableHolderNonNullHolder<U>>
+      void testIntersectionParameterizedUpperBoundsPrimaryAnnotations(H h) {
+    takeSuperSuper(h);
+  }
+
+  // The two upper bounds are of different classes.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUSubPairNonNullUPair<U> & NonNullUSubPairNonNullUPair<U>>
+      void testIntersectionParameterizedUpperBoundsSubclass(H h) {
+    takeSuperSuper(h);
+  }
+
+  // The first argument, rather than another part of the view, gives B the upper bound
+  // Holder<@NonNull U>, which conflicts with the upper bound from the first component.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUNonNullUHolders<U> & NonNullUNonNullUHolders<U>>
+      void testIntersectionParameterizedUpperBoundOfVariable(IHolder<Holder<@NonNull U>> i, H h) {
+    takeSuperAndSuper(i, h);
+  }
+
+  // Each component gives B conflicting upper bounds.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUNonNullUHolders<U> & NonNullUNullableUHolders<U>>
+      void testIntersectionParameterizedUpperBoundsError(H h) {
+    // :: error: [type.arguments.not.inferred]
+    takeSuperSuper(h);
+  }
+
+  static class Outer<O extends @Nullable Object> {
+    class Inner {}
+
+    class GenericInner<I extends @Nullable Object> {}
+  }
+
+  interface NullableUOuterIHolder2<U extends @Nullable Object>
+      extends IHolder2<Outer<@Nullable U>.Inner, @NonNull U> {}
+
+  interface NonNullUOuterIHolder2<U extends @Nullable Object>
+      extends IHolder2<Outer<@NonNull U>.Inner, @NonNull U> {}
+
+  interface NullableUOuterGenericIHolder2<U extends @Nullable Object>
+      extends IHolder2<Outer<@Nullable U>.GenericInner<@NonNull U>, @NonNull String> {}
+
+  interface NonNullUOuterGenericIHolder2<U extends @Nullable Object>
+      extends IHolder2<Outer<@NonNull U>.GenericInner<@NonNull U>, @NonNull String> {}
+
+  static <B extends @Nullable Object> void takeOuter(IHolder2<Outer<B>.Inner, B> h) {}
+
+  static <B extends @Nullable Object> void takeExtendsOuter(
+      IHolder2<? extends Outer<B>.Inner, B> h) {}
+
+  static <B extends @Nullable Object> void takeOuterGeneric(
+      IHolder2<Outer<B>.GenericInner<B>, @NonNull String> h) {}
+
+  static <B extends @Nullable Object> void takeOuterFirst(
+      IHolder2<Outer<B>.Inner, ?> h, Box<B> b) {}
+
+  // One use of B is a type argument of an enclosing type.  The first component of the upper bound
+  // of H would make B equal to both @Nullable U and @NonNull U, so inference views H through the
+  // second component.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUOuterIHolder2<U> & NonNullUOuterIHolder2<U>>
+      void testIntersectionEnclosingType(H h) {
+    takeOuter(h);
+    takeExtendsOuter(h);
+  }
+
+  static <
+          U extends @Nullable Object,
+          H extends NullableUOuterGenericIHolder2<U> & NonNullUOuterGenericIHolder2<U>>
+      void testIntersectionEnclosingTypeOfGeneric(H h) {
+    takeOuterGeneric(h);
+  }
+
+  // At the type argument that contains B, the components differ only in the enclosing type.  The
+  // second argument makes B @NonNull U, so inference must defer its choice of a component.
+  static <
+          U extends @Nullable Object,
+          H extends NullableUOuterIHolder2<U> & NonNullUOuterIHolder2<U>>
+      void testIntersectionEnclosingTypeFirst(H h, Box<@NonNull U> nonNullU) {
+    takeOuterFirst(h, nonNullU);
+  }
 }

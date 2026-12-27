@@ -582,6 +582,28 @@ public class VariableBounds {
   }
 
   /**
+   * Returns true if this variable can have both {@code s} and {@code t} as upper bounds: the
+   * constraints that incorporating the two bounds implies (see {@link
+   * #getConstraintsFromParameterized}) all reduce to true. For example, {@code List<@Nullable
+   * String>} and {@code List<@NonNull String>} are not compatible, but {@code @Nullable
+   * List<String>} and {@code @NonNull List<String>} are. This method does not change any bounds.
+   *
+   * @param s a proper type that is not a wildcard
+   * @param t a proper type that is not a wildcard
+   * @return true if {@code s} and {@code t} are compatible as upper bounds of this variable
+   */
+  boolean areCompatibleUpperBounds(ProperType s, ProperType t) {
+    // Because `s` and `t` are proper types, each constraint is an equality of two proper types that
+    // are not wildcards, so a single reduction step determines whether it holds.
+    for (Constraint constraint : getConstraintsFromParameterized(null, s, t)) {
+      if (constraint.reduce(context) != ConstraintSet.TRUE) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
    * Adds to {@code constraints} the constraints between the type arguments of {@code sAsSuper} and
    * those of {@code tAsSuper}, which are parameterizations of the same generic class: either a
    * supertype of both {@code s} and {@code t}, or an enclosing type of that supertype.
