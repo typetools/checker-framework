@@ -1,4 +1,5 @@
-// A constructor call retains what is known about a field whose declared type is @NonNull, unless the
+// A constructor call retains what is known about a field whose declared type is @NonNull, unless
+// the
 // constructor might invalidate it.  Reassigning the variable through which the field is accessed
 // discards what is known about the field, and a later call does not restore it.
 
