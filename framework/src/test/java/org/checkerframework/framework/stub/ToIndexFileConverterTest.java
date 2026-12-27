@@ -4171,6 +4171,34 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * The name of the owner of an import on demand can denote a member type that the classpath
+   * declares and that the stub file omits. Such a member type hides one of the same name that the
+   * stub declaration of its enclosing type inherits, so the import does not make available the
+   * member types of the inherited one.
+   */
+  @Test
+  public void testOnDemandImportOwnerOmittedByStubHidesInherited() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.AbstractMap.SimpleEntry.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(X x) {}",
+            "}",
+            "package r;",
+            "public class X {}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> implements I {}",
+            "public interface I {",
+            "  class SimpleEntry {",
+            "    public static class X {}",
+            "  }",
+            "}");
+    assertMethod(jaif, "C", "m(Lr/X;)V");
+  }
+
+  /**
    * A partial stub declaration of a type on the classpath can omit a supertype. Via an import on
    * demand, a member type that the type inherits on the classpath takes precedence over a name that
    * the converter would guess from the stub declaration. A name of a member type that neither the
@@ -4949,6 +4977,33 @@ public class ToIndexFileConverterTest {
             "  public static class Extra {}",
             "}");
     assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$Extra;)V");
+  }
+
+  /**
+   * The name of the owner of an import on demand can denote a member type that a stub type inherits
+   * through a classpath class that the stub file does not declare. If the stub file declares that
+   * member type, then the import makes available the member types that only the stub file declares
+   * in it. The stub class {@code Holder} extends {@code HashMap}, which the stub file does not
+   * declare, and which inherits {@code SimpleEntry} from {@code AbstractMap}.
+   */
+  @Test
+  public void testOnDemandImportOwnerInheritedThroughClasspathOnlySupertype() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import p.Holder.SimpleEntry.*;",
+            "class C {",
+            "  void m(X x) {}",
+            "}",
+            "package p;",
+            "public class Holder extends java.util.HashMap {}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> {",
+            "  public static class SimpleEntry<K, V> {",
+            "    public static class X {}",
+            "  }",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$SimpleEntry$X;)V");
   }
 
   /**
