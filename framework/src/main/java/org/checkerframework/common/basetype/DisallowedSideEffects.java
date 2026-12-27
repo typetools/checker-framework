@@ -1163,12 +1163,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * {@code reset(p.next)} is not covered by {@code @SideEffectsOnly("#1")}, even though {@code
    * p.next.value = 0} is.
    *
-   * <p>If the expression's value is mutated and its type is immutable, such as {@code int}, then an
-   * assignment to the expression itself does not matter, only an assignment to a receiver strictly
-   * within it. A callee cannot modify such a value; at most, it assigns to the field or array
-   * element that the expression denotes. For example, after {@code p.value = 1}, {@code p.value}
-   * still denotes a field of the same object. But after {@code p.next = q}, {@code p.next.value}
-   * denotes a field of {@code q}.
+   * <p>If the expression's value is mutated and its type (see {@link #instantiatedType}) is
+   * immutable, such as {@code int}, then an assignment to the expression itself does not matter,
+   * only an assignment to a receiver strictly within it. A callee cannot modify such a value; at
+   * most, it assigns to the field or array element that the expression denotes. For example, after
+   * {@code p.value = 1}, {@code p.value} still denotes a field of the same object. But after {@code
+   * p.next = q}, {@code p.next.value} denotes a field of {@code q}.
    *
    * <p>This method compares each assignment target with the object's expression and its receivers
    * by field rather than syntactically, in the sense of {@link #mightDenoteReceiverWithin}. For
@@ -1236,7 +1236,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // `p.next = q;` the target `p.next.value` is `q.value`.
     // If the value of `modified` is immutable, then a callee can only assign to the location that
     // `modified` denotes, so an assignment to `modified` itself is irrelevant.
-    boolean isImmutable = TypesUtils.isImmutableTypeInJdk(modified.getType());
+    boolean isImmutable =
+        TypesUtils.isImmutableTypeInJdk(modified.getType())
+            || TypesUtils.isImmutableTypeInJdk(instantiatedType(modified));
     for (JavaExpression target : candidateTargets(nonFreshTargetIndex, modified, isImmutable)) {
       if (mightDenoteReceiverWithin(target, modified, isImmutable)) {
         return false;
@@ -1258,6 +1260,37 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     return true;
+  }
+
+  /**
+   * Returns the type of the given expression, where the type of an instance field is its type as a
+   * member of its receiver's type. For example, suppose that a class {@code Box<T>} declares a
+   * field {@code T value}. If {@code b} has type {@code Box<String>}, then the result for {@code
+   * b.value} is {@code String}. By contrast, if {@code b.value} came from a {@link SideEffectsOnly}
+   * annotation, then {@link JavaExpression#getType} returns the field's declared type, {@code T}.
+   *
+   * @param expr an expression
+   * @return the type of {@code expr}, in terms of the type arguments of its receivers
+   */
+  private TypeMirror instantiatedType(JavaExpression expr) {
+    if (expr instanceof FieldAccess fieldAccess && !fieldAccess.isStatic()) {
+      TypeMirror receiverType = instantiatedType(fieldAccess.getReceiver());
+      VariableElement field = fieldAccess.getField();
+      TypeElement declaringClass = ElementUtils.enclosingTypeElement(field);
+      Types types = checker.getTypeFactory().getProcessingEnv().getTypeUtils();
+      // `asMemberOf` throws an exception if the field is not a member of the type.
+      if (declaringClass != null
+          && receiverType.getKind() == TypeKind.DECLARED
+          && types.isSubtype(types.erasure(receiverType), types.erasure(declaringClass.asType()))) {
+        return types.asMemberOf((DeclaredType) receiverType, field);
+      }
+    } else if (expr instanceof ArrayAccess arrayAccess) {
+      TypeMirror arrayType = instantiatedType(arrayAccess.getArray());
+      if (arrayType.getKind() == TypeKind.ARRAY) {
+        return ((ArrayType) arrayType).getComponentType();
+      }
+    }
+    return expr.getType();
   }
 
   /**

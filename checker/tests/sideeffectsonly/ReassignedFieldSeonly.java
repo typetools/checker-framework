@@ -588,6 +588,59 @@ public class ReassignedFieldSeonly {
     fillObject(p.value);
   }
 
+  static class GenericBox<T> {
+    T contents;
+    T[] array;
+  }
+
+  static class GenericBoxHolder {
+    GenericBox<String> box;
+  }
+
+  @SideEffectsOnly("#1.contents")
+  static void setContents(GenericBox<String> b) {
+    b.contents = "x";
+  }
+
+  @SideEffectsOnly("#1.array[0]")
+  static void setFirst(GenericBox<String> b) {
+    b.array[0] = "x";
+  }
+
+  // The declared type of the field is `T`, but in a `GenericBox<String>` its value is a String.
+  @SideEffectsOnly("#1")
+  static void assignGenericFieldThenCallSetter(GenericBox<String> b) {
+    b.contents = "y";
+    setContents(b);
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignElementOfGenericFieldThenCallSetter(GenericBox<String> b) {
+    b.array[0] = "y";
+    setFirst(b);
+  }
+
+  // The callee assigns to `other.contents`.
+  @SideEffectsOnly("#1")
+  static void reassignThenCallGenericSetter(GenericBoxHolder h, GenericBox<String> other) {
+    h.box = other;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    setContents(h.box);
+  }
+
+  @SideEffectsOnly("#1.contents")
+  static void incrementContents(GenericBox<Node> b) {
+    b.contents.value++;
+  }
+
+  // The value of the generic field is a `Node`, which the callee can modify.
+  @SideEffectsOnly("#1")
+  static void assignMutableGenericFieldThenCall(GenericBox<Node> b) {
+    b.contents = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementContents(b);
+  }
+
   static class StringHolder {
     String name;
   }
