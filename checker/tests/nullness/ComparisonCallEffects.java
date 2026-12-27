@@ -368,6 +368,102 @@ public class ComparisonCallEffects {
     }
   }
 
+  static final LabelHolder GLOBAL = new LabelHolder();
+
+  // `OwnedToken` has no field that refers to a mutable object, but `owner()` returns one.
+  static final class OwnedToken {
+    int count;
+
+    @Pure
+    LabelHolder owner() {
+      return GLOBAL;
+    }
+  }
+
+  interface Owned {
+    @Pure
+    default LabelHolder owner() {
+      return GLOBAL;
+    }
+  }
+
+  static final class InheritingToken implements Owned {
+    int count;
+  }
+
+  // The annotation permits this side effect, because `token.owner()` is assumed to be reached
+  // through `token`.
+  @SideEffectsOnly("#1")
+  static Object clearOwner(OwnedToken token, Object witness) {
+    token.owner().label = null;
+    return witness;
+  }
+
+  @SideEffectsOnly("#1")
+  static Object clearInheritedOwner(InheritingToken token, Object witness) {
+    token.owner().label = null;
+    return witness;
+  }
+
+  // `h` might be `GLOBAL`.
+  void effectThroughGetter(LabelHolder h, OwnedToken token, Object witness) {
+    if (h.label == clearOwner(token, witness)) {
+      // :: error: [dereference.of.nullable]
+      h.label.toString();
+    }
+  }
+
+  void effectThroughInheritedGetter(LabelHolder h, InheritingToken token, Object witness) {
+    if (h.label == clearInheritedOwner(token, witness)) {
+      // :: error: [dereference.of.nullable]
+      h.label.toString();
+    }
+  }
+
+  // `GetterState` has no static field, but its static method returns a mutable object.
+  static final class GetterState {
+    @Pure
+    static LabelHolder owner() {
+      return GLOBAL;
+    }
+  }
+
+  @SideEffectsOnly("ComparisonCallEffects.GetterState.class")
+  static Object clearStaticOwner(Object witness) {
+    GetterState.owner().label = null;
+    return witness;
+  }
+
+  void effectThroughStaticGetter(LabelHolder h, Object witness) {
+    if (h.label == clearStaticOwner(witness)) {
+      // :: error: [dereference.of.nullable]
+      h.label.toString();
+    }
+  }
+
+  static class Relabeler {
+    @Nullable Token token;
+
+    @SideEffectsOnly("this.token")
+    Object replaceToken(Object witness) {
+      token = null;
+      return witness;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void touchToken(@Nullable Token token) {}
+
+  // The call to `touchToken` side-effects the object `r.token`, but the call to `replaceToken`
+  // reassigns the field `r.token`.
+  void sameFieldAsObjectAndAsLocation(Relabeler r, Object witness) {
+    touchToken(r.token);
+    if (r.token == r.replaceToken(witness)) {
+      // :: error: [dereference.of.nullable]
+      r.token.toString();
+    }
+  }
+
   // As for `fieldOfCallResult`, but the call is to a static method.
   void fieldOfStaticCallResult() {
     if (ComparisonCallEffects.shared().value != null) {
