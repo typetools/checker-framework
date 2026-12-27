@@ -2215,8 +2215,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    */
   protected TypeMirror withoutPrimaryAnnotations(TypeMirror type) {
     if (type instanceof ArrayType arrayType) {
-      // getArrayType always creates a new, unannotated type.
-      return types.getArrayType(arrayType.getComponentType());
+      // Create a new, unannotated type.  Do not call types.getArrayType, which throws an exception
+      // if the component type is a union type.  That is the case for the type of `toArray(e)`, for
+      // a multi-catch parameter `e` and a method `<T> T[] toArray(T... elements)`.
+      return new Type.ArrayType((Type) arrayType.getComponentType(), ((Type) type).tsym);
     } else if (type instanceof DeclaredType declaredType) {
       TypeElement typeElement = (TypeElement) declaredType.asElement();
       TypeMirror[] typeArgs = declaredType.getTypeArguments().toArray(new TypeMirror[0]);
