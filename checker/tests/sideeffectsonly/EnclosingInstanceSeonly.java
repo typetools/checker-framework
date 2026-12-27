@@ -351,7 +351,8 @@ public class EnclosingInstanceSeonly {
     this.new Nested("");
   }
 
-  // A subclass of `Nested` might have a different enclosing instance than its `Nested` part does.
+  // Every constructor passes this class's own enclosing instance to `Nested`, so the enclosing
+  // instance of the `Nested` part is `EnclosingInstanceSeonly.this`.
   class SubNested extends Nested {
     @SideEffectsOnly("this")
     void callInherited() {
@@ -361,8 +362,8 @@ public class EnclosingInstanceSeonly {
 
     @SideEffectsOnly("EnclosingInstanceSeonly.this")
     void callInheritedPermittingEnclosing() {
-      // :: error: (purity.incorrect.sideeffectsonly)
       shrink();
+      super.shrink();
     }
 
     @SideEffectFree
@@ -581,6 +582,62 @@ public class EnclosingInstanceSeonly {
     void edit() {
       size++;
     }
+  }
+
+  // `super.edit()` modifies the enclosing instance of the `Parent` part of the object, which is what
+  // the inherited annotation names, even though this class's own enclosing instance might differ.
+  class ChildCallingSuper extends Parent {
+    ChildCallingSuper(EnclosingInstanceSeonly other) {
+      other.super();
+    }
+
+    @Override
+    void edit() {
+      super.edit();
+    }
+
+    // The enclosing instance of the `Parent` part is reached through `this`.
+    @SideEffectsOnly("this")
+    void editPermittingThis() {
+      super.edit();
+    }
+
+    // The enclosing instance of the `Parent` part might not be `EnclosingInstanceSeonly.this`.
+    @SideEffectsOnly("EnclosingInstanceSeonly.this")
+    void editPermittingEnclosing() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      super.edit();
+    }
+  }
+
+  // The enclosing instance of the `Parent` part of an object is the same whichever subclass's code
+  // refers to it.
+  class GrandchildCallingSuper extends ChildCallingSuper {
+    GrandchildCallingSuper(EnclosingInstanceSeonly other) {
+      super(other);
+    }
+
+    @Override
+    void edit() {
+      super.edit();
+    }
+  }
+
+  // The enclosing instance of the anonymous class is `this`, but that of its `Parent` part is
+  // `other`.
+  void declareAnonymousClass(EnclosingInstanceSeonly other) {
+    other.new Parent() {
+      @Override
+      void edit() {
+        super.edit();
+      }
+
+      @SideEffectsOnly("EnclosingInstanceSeonly.this")
+      void editPermittingEnclosing() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        super.edit();
+      }
+    };
   }
 
   static class Hooked {
@@ -871,6 +928,70 @@ public class EnclosingInstanceSeonly {
       b.bump();
       b = other.new InnerBumper();
     }
+  }
+
+  // The second assignment always overwrites the first one before each call.
+  @SideEffectsOnly("#1")
+  static void callAfterOverwriting(int[] a, EnclosingInstanceSeonly other) {
+    Bumper b = other.new InnerBumper();
+    b = new PlainBumper();
+    b.bump();
+    if (a.length > 0) {
+      b.bump();
+    }
+  }
+
+  // Each iteration overwrites the value that the previous iteration assigned.
+  @SideEffectsOnly("#1")
+  static void callAfterOverwritingInLoop(int[] a, EnclosingInstanceSeonly other) {
+    Bumper b = other.new InnerBumper();
+    for (int i = 0; i < 2; i++) {
+      b = new PlainBumper();
+      b.bump();
+      b = other.new InnerBumper();
+    }
+  }
+
+  // The assignment in the loop reaches the call in the next iteration.
+  @SideEffectsOnly("#1")
+  static void callInLoopAfterOverwriting(int[] a, EnclosingInstanceSeonly other) {
+    Bumper b = new PlainBumper();
+    b = new PlainBumper();
+    for (int i = 0; i < 2; i++) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      b.bump();
+      b = other.new InnerBumper();
+    }
+  }
+
+  // The second assignment might not be executed, so the first one might reach the call.
+  @SideEffectsOnly("#1")
+  static void callAfterConditionalOverwriting(int[] a, EnclosingInstanceSeonly other) {
+    Bumper b = other.new InnerBumper();
+    if (a.length > 0) {
+      b = new PlainBumper();
+    }
+    // :: error: (purity.incorrect.sideeffectsonly)
+    b.bump();
+  }
+
+  EnclosingInstanceSeonly ownerField;
+
+  // The enclosing instance of the overwritten object cannot be written at the call, but the call
+  // does not modify it.
+  @SideEffectsOnly("this")
+  void callAfterOverwritingUnnameable() {
+    Grower g = ownerField.new Grower();
+    g = new Grower();
+    g.grow();
+  }
+
+  @SideEffectsOnly("this")
+  void callAfterOverwritingWithUnnameable() {
+    Grower g = new Grower();
+    g = ownerField.new Grower();
+    // :: error: (purity.unknown.sideeffectsonly)
+    g.grow();
   }
 
   static class Counter {
