@@ -42,6 +42,11 @@ public class InheritsFromEnclosingSeonly {
     c.val++;
   }
 
+  @SideEffectsOnly("#1")
+  static void bumpFirst(Cell[] a) {
+    a[0].val++;
+  }
+
   static class CellBumper {
     @SideEffectsOnly("#1")
     CellBumper(Cell c) {
@@ -168,6 +173,22 @@ public class InheritsFromEnclosingSeonly {
       a.val++;
     }
 
+    // A copy of an alias is an alias too.
+    @SideEffectsOnly("this.pick(InheritsFromEnclosingSeonly.this)")
+    void copyOfAliasOfPickEnclosingInstance() {
+      Cell a = this.pick(InheritsFromEnclosingSeonly.this);
+      Cell b = a;
+      b.val++;
+    }
+
+    @SideEffectsOnly("this.pick(InheritsFromEnclosingSeonly.this)")
+    void copyOfAliasOfPickThis() {
+      Cell a = this.pick(this);
+      Cell b = a;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      b.val++;
+    }
+
     @SideEffectsOnly("this.pick(InheritsFromEnclosingSeonly.this)")
     void aliasOfPickThis() {
       Cell a = this.pick(this);
@@ -227,6 +248,14 @@ public class InheritsFromEnclosingSeonly {
       bumpCell(cell);
       // :: error: (purity.incorrect.sideeffectsonly)
       new CellBumper(cell);
+    }
+
+    // An unqualified inherited field is a field of `this`, even as an element of a new array.
+    @SideEffectsOnly("InheritsFromEnclosingSeonly.this.cell")
+    void inheritedFieldInNewArrayPermittingEnclosing() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpFirst(new Cell[] {cell});
+      bumpFirst(new Cell[] {InheritsFromEnclosingSeonly.this.cell});
     }
 
     @SideEffectsOnly("this.cells")
@@ -349,6 +378,81 @@ public class InheritsFromEnclosingSeonly {
         Holder.super.cell.val++;
         // :: error: (purity.incorrect.sideeffectsonly)
         Holder.super.other.val++;
+      }
+    }
+  }
+
+  static class CounterParent {
+    int n;
+
+    @SideEffectFree
+    CounterParent() {}
+
+    @SideEffectsOnly("this")
+    void bump() {
+      n++;
+    }
+  }
+
+  interface DefaultBumper {
+    @SideEffectsOnly("this")
+    default void bumpDefault() {}
+  }
+
+  // The receiver of `CounterChild.super.bump()` is `CounterChild.this`.
+  static class CounterChild extends CounterParent implements DefaultBumper {
+    @SideEffectsOnly("this")
+    void bumpViaOwnQualifiedSuper() {
+      CounterChild.super.bump();
+      DefaultBumper.super.bumpDefault();
+    }
+
+    @SideEffectsOnly("#1")
+    void bumpViaOwnQualifiedSuperNotPermitted(int[] a) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      CounterChild.super.bump();
+      // :: error: (purity.incorrect.sideeffectsonly)
+      DefaultBumper.super.bumpDefault();
+    }
+
+    class InCounterChild extends CounterParent implements DefaultBumper {
+      @SideEffectsOnly("CounterChild.this")
+      void bumpViaQualifiedSuper() {
+        CounterChild.super.bump();
+        // :: error: (purity.incorrect.sideeffectsonly)
+        super.bump();
+      }
+
+      @SideEffectsOnly("CounterChild.this.n")
+      void bumpViaQualifiedSuperNotPermitted() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        CounterChild.super.bump();
+      }
+
+      // A qualified `super` that names an interface denotes `this`, even though the enclosing class
+      // also implements the interface.
+      @SideEffectsOnly("this.n")
+      void bumpViaInterfaceNotPermitted() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        DefaultBumper.super.bumpDefault();
+      }
+
+      @SideEffectsOnly("CounterChild.this")
+      void bumpViaInterfacePermittingEnclosing() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        DefaultBumper.super.bumpDefault();
+      }
+
+      @SideEffectsOnly("this")
+      void bumpViaInterface() {
+        DefaultBumper.super.bumpDefault();
+      }
+
+      // A constructor may modify the object under construction, but not its enclosing instance.
+      @SideEffectsOnly("this")
+      InCounterChild() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        CounterChild.super.bump();
       }
     }
   }

@@ -52,6 +52,26 @@ public class TopLevelSubclassOfInnerSeonly extends TopLevelSubclassOfInnerSeonly
     touch();
   }
 
+  // A callee that may modify the array may modify the enclosing instance of the `Parent` part of
+  // its element, which is `outer`.
+  @SideEffectsOnly("#1")
+  TopLevelSubclassOfInnerSeonly(TopLevelSubclassOfInnerSeonlyOuter outer, boolean b) {
+    outer.super();
+    touchFirst(new TopLevelSubclassOfInnerSeonly[] {this});
+  }
+
+  @SideEffectsOnly("this")
+  TopLevelSubclassOfInnerSeonly(TopLevelSubclassOfInnerSeonlyOuter outer, char c) {
+    outer.super();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    touchFirst(new TopLevelSubclassOfInnerSeonly[] {this});
+  }
+
+  @SideEffectsOnly("#1")
+  static void touchFirst(TopLevelSubclassOfInnerSeonly[] a) {
+    a[0].touch();
+  }
+
   // The enclosing instance of the `Parent` part is reached through `this`.
   @SideEffectsOnly("this")
   void touch() {

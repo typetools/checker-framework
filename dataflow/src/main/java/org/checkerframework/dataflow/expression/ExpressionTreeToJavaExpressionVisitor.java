@@ -274,6 +274,19 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
     TypeMirror componentType = ((ArrayType) arrayType).getComponentType();
 
     JavaExpression index = exprTree.getIndex().accept(this, null);
+    // JLS 15.10.3:  an index undergoes unary numeric promotion, and the promoted type must be int.
+    TypeKind indexKind = TypesUtils.unboxedTypeOrSelf(index.getType(), types).getKind();
+    if (indexKind != TypeKind.BYTE
+        && indexKind != TypeKind.SHORT
+        && indexKind != TypeKind.CHAR
+        && indexKind != TypeKind.INT) {
+      throw new JavaExpressionParseExceptionUnchecked(
+          JavaExpressionParseException.construct(
+              exprTree.toString(),
+              String.format(
+                  "expected an array index of type int, found %s of type %s",
+                  index, index.getType())));
+    }
 
     return new ArrayAccess(componentType, array, index);
   }

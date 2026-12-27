@@ -689,6 +689,53 @@ public class ReassignedFieldSeonly {
     alias.value++;
   }
 
+  // The annotation permits modifying the object that `p.next` denotes after the assignment.
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignPermittedParameterThenWrite(Node p, Node q) {
+    p.next = q;
+    p.next.value++;
+    p.next.next.value++;
+    increment(p.next);
+  }
+
+  @SideEffectsOnly({"#1.next", "#2"})
+  static void assignPermittedParameterToListedThenWrite(Node p, Node q, boolean flag) {
+    p.next = flag ? q : null;
+    p.next.value++;
+  }
+
+  // The annotation permits modifying `q.next`, but not `q`.
+  @SideEffectsOnly({"#1.next", "#2.next"})
+  static void assignPartlyPermittedParameterThenWrite(Node p, Node q) {
+    p.next = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.value++;
+  }
+
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignPermittedParameterOrSharedThenWrite(Node p, Node q, boolean flag) {
+    p.next = flag ? q : SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.value++;
+  }
+
+  // `p.next.next` is `SHARED`.
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignPermittedParameterAndItsFieldThenWrite(Node p, Node q) {
+    p.next = q;
+    q.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.next.value++;
+  }
+
+  // The store might lead `pick()` to return an object other than the parameter.
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignPermittedParameterThenWriteThroughCall(Node p, Node q) {
+    p.next = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.pick(p).value++;
+  }
+
   // Assigning to a field of an object that the method created does not change what a listed
   // expression denotes.
   @SideEffectsOnly("#1.next")
@@ -908,6 +955,26 @@ public class ReassignedFieldSeonly {
     if (b) {
       p.next.value = 1;
     }
+  }
+
+  // The same holds if the conditional expression is first assigned to a local variable.
+  @SideEffectsOnly("#1.next")
+  static void reassignLocalNewOrNullLocalThenWrite(Node p, boolean b) {
+    Node empty = null;
+    Node local = b ? new Node() : empty;
+    p.next = local;
+    if (b) {
+      p.next.value = 1;
+    }
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void reassignLocalNewOrExistingLocalThenWrite(Node p, boolean b) {
+    Node existing = SHARED;
+    Node local = b ? new Node() : existing;
+    p.next = local;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.value = 1;
   }
 
   // A local variable that always holds a new object is as fresh as a `new` expression.
@@ -1499,6 +1566,149 @@ public class ReassignedFieldSeonly {
     fillObject(p.data);
   }
 
+  // Each result of the `switch` expression is a new array of primitives.
+  @SideEffectsOnly("#1")
+  static void reassignPrimitiveArraySwitchToObjectFieldThenCall(ObjectHolder p, int tag) {
+    Object scratch =
+        switch (tag) {
+          case 0 -> new int[1];
+          default -> {
+            yield new long[2];
+          }
+        };
+    p.data = scratch;
+    fillObject(p.data);
+  }
+
+  @SideEffectsOnly("#1")
+  static void reassignMixedArraySwitchToObjectFieldThenCall(ObjectHolder p, int tag) {
+    Object scratch =
+        switch (tag) {
+          case 0 -> new int[1];
+          default -> new Node[] {SHARED};
+        };
+    p.data = scratch;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    fillObject(p.data);
+  }
+
+  // The value of an assignment expression is the assigned array.
+  @SideEffectsOnly("#1")
+  static void reassignPrimitiveArrayAssignmentToObjectFieldThenCall(ObjectHolder p) {
+    Object scratch;
+    p.data = (scratch = new int[1]);
+    fillObject(p.data);
+  }
+
+  // A copy of a local variable that always holds a new array of primitives does too.
+  @SideEffectsOnly("#1")
+  static void reassignCopiedPrimitiveArrayLocalToObjectFieldThenCall(ObjectHolder p) {
+    Object scratch = new int[1];
+    Object copy = scratch;
+    p.data = copy;
+    fillObject(p.data);
+  }
+
+  // The copy might hold an array that existed before the call.
+  @SideEffectsOnly("#1")
+  static void reassignCopiedMaybeExistingArrayLocalToObjectFieldThenCall(
+      ObjectHolder p, int[] existing, boolean b) {
+    Object scratch = b ? new int[1] : existing;
+    Object copy = scratch;
+    p.data = copy;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    fillObject(p.data);
+  }
+
+  // A callee cannot modify a primitive value or a String.
+  @SideEffectsOnly("#1")
+  static void assignPrimitiveThenPass(Node p) {
+    p.value = 1;
+    fillObject(p.value);
+  }
+
+  static class GenericBox<T> {
+    T contents;
+    T[] array;
+  }
+
+  static class GenericBoxHolder {
+    GenericBox<String> box;
+  }
+
+  @SideEffectsOnly("#1.contents")
+  static void setContents(GenericBox<String> b) {
+    b.contents = "x";
+  }
+
+  @SideEffectsOnly("#1.array[0]")
+  static void setFirst(GenericBox<String> b) {
+    b.array[0] = "x";
+  }
+
+  // The declared type of the field is `T`, but in a `GenericBox<String>` its value is a String.
+  @SideEffectsOnly("#1")
+  static void assignGenericFieldThenCallSetter(GenericBox<String> b) {
+    b.contents = "y";
+    setContents(b);
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignElementOfGenericFieldThenCallSetter(GenericBox<String> b) {
+    b.array[0] = "y";
+    setFirst(b);
+  }
+
+  // The callee assigns to `other.contents`.
+  @SideEffectsOnly("#1")
+  static void reassignThenCallGenericSetter(GenericBoxHolder h, GenericBox<String> other) {
+    h.box = other;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    setContents(h.box);
+  }
+
+  @SideEffectsOnly("#1.contents")
+  static void incrementContents(GenericBox<Node> b) {
+    b.contents.value++;
+  }
+
+  // The value of the generic field is a `Node`, which the callee can modify.
+  @SideEffectsOnly("#1")
+  static void assignMutableGenericFieldThenCall(GenericBox<Node> b) {
+    b.contents = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementContents(b);
+  }
+
+  static class StringHolder {
+    String name;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignStringThenPass(StringHolder p, String s) {
+    p.name = s;
+    fillObject(p.name);
+  }
+
+  @SideEffectsOnly("#1.value")
+  static void setValue(Node n) {
+    n.value = 1;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignPrimitiveThenCallSetter(Node p) {
+    p.value = 2;
+    setValue(p);
+  }
+
+  // The callee assigns to `SHARED.value`, even though the type of `p.next.value` is primitive.
+  @SideEffectsOnly("#1")
+  static void reassignThenCallSetter(Node p) {
+    p.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    setValue(p.next);
+  }
+
   @SideEffectsOnly({"#1.next", "identity(#1.next)"})
   static void reassignThenWriteThroughIdentity(Node p) {
     p.next = SHARED;
@@ -1565,6 +1775,18 @@ public class ReassignedFieldSeonly {
   static void writeThroughAliasOfGlobalGetter(GlobalGetter p) {
     Node a = p.shared();
     // :: error: (purity.incorrect.sideeffectsonly)
+    a.value++;
+  }
+
+  // The annotation lists the static field that the getter returns.
+  @SideEffectsOnly("ReassignedFieldSeonly.SHARED")
+  static void writeThroughGlobalGetterPermittingGlobal(GlobalGetter p) {
+    p.shared().value++;
+  }
+
+  @SideEffectsOnly({"#1", "ReassignedFieldSeonly.SHARED"})
+  static void writeThroughAliasOfGlobalGetterPermittingGlobal(GlobalGetter p) {
+    Node a = p.shared();
     a.value++;
   }
 
@@ -1680,6 +1902,14 @@ public class ReassignedFieldSeonly {
     }
   }
 
+  // A `Node[]` is never a `Node[][]`, so assigning to `a[0][0]` does not change which array `a[0]`
+  // denotes.
+  @SideEffectsOnly("#1")
+  static void writeElementsOfNodeArrayOfArrays(Node[][] a) {
+    a[0][0] = SHARED;
+    a[0][1] = null;
+  }
+
   // `a[0]` might be `a` itself, so assigning to `a[0][0]` might change which array `a[0]` denotes
   // in the next iteration.
   @SideEffectsOnly("#1")
@@ -1787,7 +2017,7 @@ public class ReassignedFieldSeonly {
     @SideEffectsOnly("#1")
     Link(Link p, int unused) {
       this.next = p;
-      // :: error: (purity.incorrect.sideeffectsonly)
+      // This modifies `p`, which the annotation permits.
       this.next.value++;
     }
 
@@ -1844,8 +2074,25 @@ public class ReassignedFieldSeonly {
     @SideEffectsOnly("#1")
     InnerLink(InnerLink p, int unused) {
       this.next = p;
-      // :: error: (purity.incorrect.sideeffectsonly)
+      // This modifies `p`, which the annotation permits.
       this.next.value++;
+    }
+  }
+
+  // No enclosing instance is an `InnerLink`, so the receiver of an unqualified inherited field is
+  // the object under construction, which is not an argument of the constructor.
+  class InnerLinkChild extends InnerLink {
+    @SideEffectsOnly("#1")
+    InnerLinkChild(InnerLink p, InnerLink q) {
+      p.next = q;
+      next.value = 1;
+    }
+
+    @SideEffectsOnly({"#1", "#2"})
+    InnerLinkChild(InnerLink p, InnerLink q, InnerLink r) {
+      p.next = r;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      q.next.value = 1;
     }
   }
 
@@ -1994,6 +2241,30 @@ public class ReassignedFieldSeonly {
     h.items[h.slot()] = null;
   }
 
+  static final class ArrayBox<T> {
+    T[] contents;
+
+    @Pure
+    T first() {
+      return contents[0];
+    }
+  }
+
+  // The getter returns an element of a `Node[]`, which is never an element of an `Integer[]`.
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignIntegerElementThenWriteThroughGenericGetter(
+      ArrayBox<Node> box, Integer[] b, Integer q) {
+    b[0] = q;
+    box.first().value++;
+  }
+
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignNodeElementThenWriteThroughGenericGetter(ArrayBox<Node> box, Node[] b, Node q) {
+    b[0] = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    box.first().value++;
+  }
+
   // A method that always returns the same literal does so whatever its receiver is.
   @SideEffectsOnly({"#1.selector", "#1.items[#1.selector.slot()]"})
   static void reassignSelectorThenAssignConstantSlot(SelectorHolder h, Selector s) {
@@ -2038,6 +2309,25 @@ public class ReassignedFieldSeonly {
       }
     }
   }
+
+  static class AnonymousOuter extends Base {
+    // `AnonymousOuter.this` is an enclosing instance of a `Member`, even though an anonymous class
+    // is between them, and it might be an `AnonymousOuterChild`.
+    Object makeMember() {
+      return new Object() {
+        class Member extends AnonymousOuter {
+          @SideEffectsOnly({"#1", "AnonymousOuter.this.next"})
+          void assignThenWriteThroughOuter(AnonymousOuterChild c) {
+            c.next = SHARED;
+            // :: error: (purity.incorrect.sideeffectsonly)
+            AnonymousOuter.this.next.value++;
+          }
+        }
+      };
+    }
+  }
+
+  static class AnonymousOuterChild extends AnonymousOuter {}
 
   // The enclosing instance of an `InnerLeft` is a `ReassignedFieldSeonly`, which is not a `Base`,
   // so the receiver of an unqualified inherited field is an `InnerLeft`, which cannot be a `Right`.

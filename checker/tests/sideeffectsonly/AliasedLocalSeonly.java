@@ -1109,6 +1109,20 @@ public class AliasedLocalSeonly {
     modifyFirstElement(b);
   }
 
+  // `row` might be a part of the object that `h` holds:  the array that `a` and `b` hold.
+  @SideEffectsOnly("this")
+  void storeIntoArrayReturnedByGetter(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    RowHolder h = new RowHolder();
+    h.row = a;
+    Cell[] row = h.getRow();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    row[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
   // `row` is the array that `a` and `b` hold, and it escapes.
   @SideEffectsOnly("this")
   void projectedRowEscapes(Cell n) {
@@ -1928,6 +1942,8 @@ public class AliasedLocalSeonly {
       bumpArgument(alias2);
       // :: error: (purity.incorrect.sideeffectsonly)
       new ArgumentBumper(alias);
+      // :: error: (purity.incorrect.sideeffectsonly)
+      bumpFirstArgument(alias);
     }
 
     @SideEffectsOnly("AliasedLocalSeonly.this")
@@ -1959,6 +1975,11 @@ public class AliasedLocalSeonly {
   @SideEffectsOnly("#1")
   static void bumpArgument(InnerWithAlias i) {
     i.bumpThroughThis();
+  }
+
+  @SideEffectsOnly("#1[0]")
+  static void bumpFirstArgument(InnerWithAlias... a) {
+    a[0].bumpThroughThis();
   }
 
   static class ArgumentBumper {

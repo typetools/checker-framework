@@ -37,17 +37,15 @@ because the callee might modify an object that is reached through the new
 object, and that object might have existed before the call.  For example, in a
 constructor annotated `@SideEffectsOnly("this")`, the checker reports
 `items.add(1)` if the class declares `List<Integer> items = new ArrayList<>();`.
-The check does not issue the error if the field's declared type, or the static
-type of the assigned expression after removing parentheses and casts between
-reference types, is an array of primitives, such as `int[]`:  such an array
-refers to no other object.  For example, `p.data = new int[1];` qualifies, but
-`Object fresh = new int[1]; p.data = fresh;` does not if `p.data` has type
-`Object`.  More generally, the check can issue the error at a write or call
-after a store that changes which object or location an expression in the
-annotation denotes.  Such a store can assign `null`, as when it changes the
-value of a method call that is used as an array index.  An assignment of a
-non-null value does not cause the error if it cannot change what the annotation
-covers.
+The check does not issue the error if the assigned value is a new array of
+primitives, such as `new int[1]`, or a local variable that always holds one:
+such an array refers to no other object.  This is so even if the field or the
+local variable has type `Object`.  More generally, the check can issue the error
+at a write or call after a store that changes which object or location an
+expression in the annotation denotes.  Such a store can assign `null`, as when
+it changes the value of a method call that is used as an array index.  An
+assignment of a non-null value does not cause the error if it cannot change what
+the annotation covers.
 
 ### Changes for type system implementers
 

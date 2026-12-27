@@ -133,7 +133,13 @@ public class BinaryOperation extends JavaExpression {
     if (!(je instanceof BinaryOperation other)) {
       return false;
     }
+    // Viewpoint adaptation can replace an operand by one of a narrower type.  For example, `#1 +
+    // 1`,
+    // where `#1` is a long, becomes `i + 1`, where `i` is an int.  The adapted operation still has
+    // type long, so it has a different value than the int operation `i + 1` if the latter
+    // overflows.
     return operationKind == other.getOperationKind()
+        && getType().getKind() == other.getType().getKind()
         && left.syntacticEquals(other.left)
         && right.syntacticEquals(other.right);
   }
