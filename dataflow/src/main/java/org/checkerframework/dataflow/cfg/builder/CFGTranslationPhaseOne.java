@@ -318,6 +318,24 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   private int extraExceptionalFinallyNodes = 0;
 
   /**
+   * The maximum nesting depth at which a call to an {@link AssertMethod} method is translated like
+   * an assertion. A call that is nested more deeply than this, within the later arguments of other
+   * such calls, is translated like a call to an ordinary method.
+   *
+   * <p>The arguments after the condition are translated twice (see {@link #treatMethodAsAssert}),
+   * so without a limit, the size of the CFG would be exponential in the nesting depth. With the
+   * limit, these calls cause an expression to be translated at most 2<sup>{@code
+   * MAX_ASSERT_METHOD_NESTING}</sup> times.
+   */
+  private static final int MAX_ASSERT_METHOD_NESTING = 4;
+
+  /**
+   * The number of calls to {@link AssertMethod} methods that are being translated like assertions
+   * and whose later arguments (those after the condition) contain the current program point.
+   */
+  private int assertMethodNesting = 0;
+
+  /**
    * Maps from AST {@link Tree}s to sets of {@link Node}s. Every Tree that produces a value will
    * have at least one corresponding Node. Trees that undergo implicit conversions, such as boxing
    * or unboxing, can map to two distinct Nodes. The Node for the value before implicit conversion
@@ -1371,8 +1389,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
                     TreeUtils.typeOf(actualExprs.get(numActuals - 1)),
                     formals.get(numFormals - 1)));
 
+    // Treating an assert method as an ordinary method is sound:  its call may throw an exception,
+    // and the call does not refine any types.
+    AssertMethodTuple assertMethodTuple =
+        assertMethodNesting < MAX_ASSERT_METHOD_NESTING
+            ? getAssertMethodTuple(method)
+            : AssertMethodTuple.NONE;
+
     return convertCallArgumentsFrom(
-        0, tree, formals, actualExprs, createsVarargsArray, getAssertMethodTuple(method));
+        0, tree, formals, actualExprs, createsVarargsArray, assertMethodTuple);
   }
 
   /**
@@ -1386,7 +1411,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *     start}
    * @param createsVarargsArray true if the call creates an array that holds the actuals that
    *     correspond to the last formal parameter
-   * @param assertMethodTuple the assert method tuple for the method that {@code tree} invokes
+   * @param assertMethodTuple the assert method tuple for the method that {@code tree} invokes, or
+   *     {@link AssertMethodTuple#NONE} to translate {@code tree} like a call to an ordinary method
    * @return the converted arguments, starting with the argument at index {@code start}
    */
   private List<Node> convertCallArgumentsFrom(
@@ -1411,6 +1437,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       }
       if (i == assertMethodTuple.booleanParam) {
         int next = i + 1;
+        // Translate the later arguments twice:  where the assertion fails, then where it succeeds.
+        assertMethodNesting++;
         treatMethodAsAssert(
             (MethodInvocationTree) tree,
             assertMethodTuple,
@@ -1418,6 +1446,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
             () ->
                 convertCallArgumentsFrom(
                     next, tree, formals, actualExprs, createsVarargsArray, assertMethodTuple));
+        convertedNodes.add(methodInvocationConvert(actualVal, formals.get(i)));
+        convertedNodes.addAll(
+            convertCallArgumentsFrom(
+                next, tree, formals, actualExprs, createsVarargsArray, assertMethodTuple));
+        assertMethodNesting--;
+        return convertedNodes;
       }
       convertedNodes.add(methodInvocationConvert(actualVal, formals.get(i)));
     }
