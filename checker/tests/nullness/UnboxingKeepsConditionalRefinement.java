@@ -317,6 +317,31 @@ public class UnboxingKeepsConditionalRefinement {
     o.toString();
   }
 
+  void castOfField(Holder p) {
+    // :: error: [dereference.of.nullable]
+    ((Boolean) p.flag).booleanValue();
+    p.flag.toString();
+  }
+
+  static class HolderHolder {
+    Holder holder = new Holder();
+  }
+
+  void castOfNestedField(HolderHolder hh) {
+    // :: error: [condition.nullable]
+    if ((Boolean) hh.holder.flag) {
+      hh.holder.flag.toString();
+    }
+  }
+
+  void castOfFieldOfReassignedVariable(Holder p, Holder q) {
+    // :: error: [dereference.of.nullable]
+    ((Boolean) p.flag).booleanValue();
+    p = q;
+    // :: error: [dereference.of.nullable]
+    p.flag.toString();
+  }
+
   static class ArrayHolder {
     static final int ZERO = 0;
     @Nullable Boolean[] values = new @Nullable Boolean[1];
