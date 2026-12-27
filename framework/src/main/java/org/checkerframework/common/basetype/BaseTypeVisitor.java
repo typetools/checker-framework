@@ -3948,7 +3948,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * value.
    *
    * <p>If the new value is a conditional expression, then each of its two result expressions is
-   * checked separately.
+   * checked separately. An unreachable result expression is not checked.
    *
    * <p>If the new value cannot be expressed as a {@link JavaExpression}, as for {@code m = new
    * HashMap<>()}, then this method reports nothing. Reporting an error would reject common code
@@ -3972,6 +3972,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       ExpressionTree valueTree,
       TreePath path,
       ExpressionTree reassignmentTree) {
+    // The reassignment is reachable, but a result expression of a conditional expression might not
+    // be, as in `a = flag ? a : new int[] {abort(a)}` where `abort` never returns.
+    if (atypeFactory.isUnreachable(valueTree)) {
+      return;
+    }
     if (TreeUtils.withoutParens(valueTree) instanceof ConditionalExpressionTree conditionalTree) {
       checkOwnDeclaredType(
           varElt,
