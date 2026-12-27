@@ -34,9 +34,9 @@ import org.junit.Test;
 
 /**
  * Tests that {@link JavaExpression#toString} parenthesizes an operand of a postfix operation, such
- * as the receiver of a method call or the array of an array access, when necessary; that it prints a
- * class name without type arguments; and that it prints a cast of {@code null} with the type that is
- * written in the cast.
+ * as the receiver of a method call or the array of an array access, when necessary; that it prints
+ * a class name without type arguments; and that it prints a cast of {@code null} with the type that
+ * is written in the cast.
  */
 public class JavaExpressionToStringTest {
 
